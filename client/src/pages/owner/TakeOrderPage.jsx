@@ -1,0 +1,347 @@
+import { useState, useEffect, useCallback } from 'react';
+import { useSearchParams, useNavigate } from 'react-router-dom';
+import axios from '../../api/axiosInstance.js';
+import { useAuthStore } from '../../store/authStore.js';
+import PageHeader from '../../components/ui/PageHeader.jsx';
+import Button from '../../components/ui/Button.jsx';
+import Alert from '../../components/ui/Alert.jsx';
+import Card from '../../components/ui/Card.jsx';
+import EmptyState from '../../components/ui/EmptyState.jsx';
+import Skeleton from '../../components/ui/Skeleton.jsx';
+import Input from '../../components/ui/Input.jsx';
+import { IconOrders } from '../../components/icons/index.jsx';
+
+function CartLine({ line, onQtyChange, onRemove }) {
+  return (
+    <div className="flex items-center justify-between gap-2 border-b border-gray-100 py-2 last:border-0">
+      <div className="min-w-0 flex-1">
+        <p className="font-medium text-gray-900">{line.name}</p>
+        {line.instructions && (
+          <p className="text-xs text-gray-500">{line.instructions}</p>
+        )}
+      </div>
+      <div className="flex items-center gap-2">
+        <input
+          type="number"
+          min={1}
+          max={99}
+          value={line.quantity}
+          onChange={(e) => onQtyChange(line.menuItemId, Math.max(1, parseInt(e.target.value, 10) || 1))}
+          className="w-14 rounded border border-gray-300 px-2 py-1 text-center text-sm"
+        />
+        <span className="w-16 text-right text-sm font-medium text-gray-700">
+          ₹{(line.price * line.quantity).toFixed(0)}
+        </span>
+        <button
+          type="button"
+          onClick={() => onRemove(line.menuItemId)}
+          className="text-gray-400 hover:text-red-600"
+          aria-label="Remove"
+        >
+          <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export default function TakeOrderPage() {
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const user = useAuthStore((s) => s.user);
+  const restaurantId = user?.restaurantId;
+
+  const tableIdFromUrl = searchParams.get('tableId') || '';
+
+  const [tables, setTables] = useState([]);
+  const [items, setItems] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const [selectedTableId, setSelectedTableId] = useState(tableIdFromUrl || '');
+  const [cart, setCart] = useState([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [vegFilter, setVegFilter] = useState('');
+
+  useEffect(() => {
+    if (tableIdFromUrl) setSelectedTableId(tableIdFromUrl);
+  }, [tableIdFromUrl]);
+
+  const fetchTables = useCallback(() => {
+    if (!restaurantId) return;
+    axios
+      .get(`/restaurants/${restaurantId}/tables/for-order`)
+      .then(({ data }) => setTables(data))
+      .catch(() => setError('Failed to load tables'));
+  }, [restaurantId]);
+
+  const fetchMenu = useCallback(() => {
+    if (!restaurantId) return;
+    Promise.all([
+      axios.get(`/restaurants/${restaurantId}/menu/order-items`, { params: { isAvailable: 'true' } }),
+      axios.get(`/restaurants/${restaurantId}/menu/order-categories`),
+    ])
+      .then(([itemsRes, catRes]) => {
+        setItems(itemsRes.data);
+        setCategories(catRes.data);
+      })
+      .catch(() => setError('Failed to load menu'))
+      .finally(() => setLoading(false));
+  }, [restaurantId]);
+
+  useEffect(() => {
+    fetchTables();
+  }, [fetchTables]);
+
+  useEffect(() => {
+    fetchMenu();
+  }, [fetchMenu]);
+
+  const addToCart = (item, quantity = 1, price = null, instructions = '') => {
+    const p = price != null ? price : item.price;
+    setCart((prev) => {
+      const existing = prev.find((c) => c.menuItemId === item._id && c.price === p);
+      if (existing) {
+        return prev.map((c) =>
+          c.menuItemId === item._id && c.price === p
+            ? { ...c, quantity: c.quantity + quantity, instructions: instructions || c.instructions }
+            : c
+        );
+      }
+      return [...prev, { menuItemId: item._id, name: item.name, price: p, quantity, instructions }];
+    });
+  };
+
+  const updateCartQty = (menuItemId, quantity) => {
+    setCart((prev) =>
+      prev.map((c) => (c.menuItemId === menuItemId ? { ...c, quantity } : c)).filter((c) => c.quantity > 0)
+    );
+  };
+
+  const removeFromCart = (menuItemId) => {
+    setCart((prev) => prev.filter((c) => c.menuItemId !== menuItemId));
+  };
+
+  const subtotal = cart.reduce((sum, c) => sum + c.price * c.quantity, 0);
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    if (!restaurantId || !selectedTableId) {
+      setError('Please select a table');
+      return;
+    }
+    if (cart.length === 0) {
+      setError('Add at least one item');
+      return;
+    }
+    setError('');
+    setSubmitting(true);
+    axios
+      .post(`/restaurants/${restaurantId}/orders/manual`, {
+        tableId: selectedTableId,
+        items: cart.map((c) => ({
+          menuItemId: c.menuItemId,
+          quantity: c.quantity,
+          price: c.price,
+          instructions: c.instructions || undefined,
+        })),
+      })
+      .then(() => {
+        setSuccess('Order placed.');
+        setCart([]);
+        setTimeout(() => {
+          setSuccess('');
+          navigate('/table-map');
+        }, 1500);
+      })
+      .catch((err) => setError(err.response?.data?.error || 'Failed to place order'))
+      .finally(() => setSubmitting(false));
+  };
+
+  const filteredItems = items.filter((i) => {
+    const matchSearch =
+      !searchQuery.trim() ||
+      (i.name && i.name.toLowerCase().includes(searchQuery.trim().toLowerCase())) ||
+      (i.description && i.description.toLowerCase().includes(searchQuery.trim().toLowerCase()));
+    const matchCategory = !categoryFilter || i.category === categoryFilter;
+    const matchVeg =
+      !vegFilter ||
+      (vegFilter === 'veg' && i.isVeg === true) ||
+      (vegFilter === 'nonveg' && i.isVeg === false);
+    return matchSearch && matchCategory && matchVeg;
+  });
+
+  const itemsByCategory =
+    categories.length && !searchQuery.trim()
+      ? categories
+          .filter((cat) => !categoryFilter || cat === categoryFilter)
+          .map((cat) => ({ name: cat, items: filteredItems.filter((i) => i.category === cat) }))
+          .filter((g) => g.items.length > 0)
+      : [{ name: searchQuery.trim() ? 'Results' : '', items: filteredItems }].filter((g) => g.items.length > 0);
+
+  if (!restaurantId) return null;
+
+  return (
+    <div className="mx-auto max-w-4xl">
+      <PageHeader
+        title="Take order"
+        description="Select a table and add items. Session starts automatically if the table is free."
+      />
+
+      {error && (
+        <Alert variant="error" className="mb-4" onDismiss={() => setError('')}>
+          {error}
+        </Alert>
+      )}
+      {success && (
+        <Alert variant="success" className="mb-4">
+          {success}
+        </Alert>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-6">
+        <Card>
+          <label className="mb-2 block text-sm font-medium text-gray-700">Table</label>
+          <select
+            value={selectedTableId}
+            onChange={(e) => setSelectedTableId(e.target.value)}
+            className="w-full max-w-xs rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20"
+            required
+          >
+            <option value="">Select table</option>
+            {tables.map((t) => (
+              <option key={t._id} value={t._id}>
+                Table {t.tableNumber}
+                {t.label ? ` — ${t.label}` : ''}
+              </option>
+            ))}
+          </select>
+        </Card>
+
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div>
+            <h2 className="mb-3 text-lg font-semibold text-gray-900">Menu</h2>
+            {!loading && items.length > 0 && (
+              <div className="mb-4 flex flex-wrap items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <Input
+                    type="search"
+                    placeholder="Search by name or description…"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full"
+                    aria-label="Search menu"
+                  />
+                </div>
+                <select
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20"
+                  aria-label="Filter by category"
+                >
+                  <option value="">All categories</option>
+                  {categories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={vegFilter}
+                  onChange={(e) => setVegFilter(e.target.value)}
+                  className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20"
+                  aria-label="Filter by type"
+                >
+                  <option value="">All</option>
+                  <option value="veg">Veg</option>
+                  <option value="nonveg">Non-veg</option>
+                </select>
+              </div>
+            )}
+            {loading ? (
+              <div className="space-y-2">
+                {[1, 2, 3, 4, 5].map((i) => (
+                  <Skeleton key={i} className="h-14 w-full rounded-lg" />
+                ))}
+              </div>
+            ) : items.length === 0 ? (
+              <EmptyState
+                icon={<IconOrders />}
+                title="No menu items"
+                description="Add items in Menu or ensure some are available."
+              />
+            ) : filteredItems.length === 0 ? (
+              <p className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-6 text-center text-sm text-gray-600">
+                No items match your search or filters. Try a different term or clear filters.
+              </p>
+            ) : (
+              <div className="space-y-4">
+                {itemsByCategory.map((group) => (
+                  <div key={group.name || 'other'}>
+                    {group.name && (
+                      <h3 className="mb-2 text-sm font-medium text-gray-500">{group.name}</h3>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      {group.items.map((item) => (
+                        <button
+                          key={item._id}
+                          type="button"
+                          onClick={() => addToCart(item)}
+                          className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-left text-sm shadow-sm transition hover:border-primary-300 hover:bg-primary-50"
+                        >
+                          <span className="font-medium text-gray-900">{item.name}</span>
+                          <span className="ml-2 text-gray-600">₹{item.price}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <Card>
+            <h2 className="mb-3 text-lg font-semibold text-gray-900">Order</h2>
+            {cart.length === 0 ? (
+              <p className="py-4 text-sm text-gray-500">Add items from the menu.</p>
+            ) : (
+              <>
+                <div className="max-h-64 overflow-y-auto">
+                  {cart.map((line) => (
+                    <CartLine
+                      key={`${line.menuItemId}-${line.price}`}
+                      line={line}
+                      onQtyChange={updateCartQty}
+                      onRemove={removeFromCart}
+                    />
+                  ))}
+                </div>
+                <div className="mt-4 border-t border-gray-200 pt-4">
+                  <div className="flex justify-between text-lg font-semibold text-gray-900">
+                    <span>Subtotal</span>
+                    <span>₹{subtotal.toFixed(0)}</span>
+                  </div>
+                </div>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  className="mt-4 w-full"
+                  loading={submitting}
+                  disabled={cart.length === 0 || !selectedTableId}
+                >
+                  Place order
+                </Button>
+              </>
+            )}
+          </Card>
+        </div>
+      </form>
+    </div>
+  );
+}

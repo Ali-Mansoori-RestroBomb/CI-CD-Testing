@@ -1,0 +1,87 @@
+import Staff from '../models/Staff.js';
+import Restaurant from '../models/Restaurant.js';
+import { hashPassword } from '../services/auth.service.js';
+import { getAllowedStaffRoles } from '../config/plans.js';
+
+function assertRestaurantMatch(req) {
+  const restaurantId = req.params.restaurantId;
+  if (!restaurantId || req.user.restaurantId?.toString() !== restaurantId) {
+    const err = new Error('Forbidden');
+    err.status = 403;
+    throw err;
+  }
+  return restaurantId;
+}
+
+export async function list(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const staff = await Staff.find({ restaurantId })
+      .select('-passwordHash')
+      .sort({ createdAt: -1 })
+      .lean();
+    res.json(staff);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function create(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const restaurant = await Restaurant.findById(restaurantId).select('plan').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    const allowedRoles = getAllowedStaffRoles(restaurant);
+    const { email, password, name, role } = req.body || {};
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Email and password required' });
+    }
+    if (!allowedRoles.includes(role)) {
+      return res.status(400).json({
+        error: `Role must be one of: ${allowedRoles.join(', ')}. Starter plan allows kitchen and manager only.`,
+      });
+    }
+    if (role === 'manager' && req.user.role !== 'owner') {
+      return res.status(403).json({ error: 'Only owner can create a manager' });
+    }
+    const existing = await Staff.findOne({ restaurantId, email: email.trim().toLowerCase() });
+    if (existing) {
+      return res.status(409).json({ error: 'Email already used for this restaurant' });
+    }
+    const passwordHash = await hashPassword(password);
+    const createdBy = req.user.id;
+    const createdByModel = req.user.role === 'owner' ? 'Restaurant' : 'Staff';
+    const staff = await Staff.create({
+      restaurantId,
+      email: email.trim().toLowerCase(),
+      passwordHash,
+      name: name ? String(name).trim().slice(0, 200) : undefined,
+      role,
+      createdBy,
+      createdByModel,
+    });
+    const out = staff.toObject();
+    delete out.passwordHash;
+    res.status(201).json(out);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function remove(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { staffId } = req.params;
+    const staff = await Staff.findOne({ _id: staffId, restaurantId });
+    if (!staff) {
+      return res.status(404).json({ error: 'Staff not found' });
+    }
+    if (req.user.role !== 'owner' && req.user.id === staffId) {
+      return res.status(400).json({ error: 'Cannot delete yourself' });
+    }
+    await Staff.deleteOne({ _id: staffId, restaurantId });
+    res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+}

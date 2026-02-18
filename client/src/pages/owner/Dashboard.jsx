@@ -1,0 +1,228 @@
+import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
+import { useAuthStore } from '../../store/authStore.js';
+import axios from '../../api/axiosInstance.js';
+import { useSocket } from '../../hooks/useSocket.js';
+import Card from '../../components/ui/Card.jsx';
+import Button from '../../components/ui/Button.jsx';
+import StatCard from '../../components/ui/StatCard.jsx';
+import { SkeletonCard } from '../../components/ui/Skeleton.jsx';
+import { IconShoppingBag, IconCurrency, IconChart } from '../../components/icons/index.jsx';
+import { hasPlanFeature } from '../../config/plans.js';
+
+const MAX_READY_ALERTS = 10;
+
+function todayYYYYMMDD() {
+  const d = new Date();
+  return [
+    d.getFullYear(),
+    String(d.getMonth() + 1).padStart(2, '0'),
+    String(d.getDate()).padStart(2, '0'),
+  ].join('-');
+}
+
+function getGreeting() {
+  const h = new Date().getHours();
+  if (h < 12) return 'Good morning';
+  if (h < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
+export default function Dashboard() {
+  const user = useAuthStore((s) => s.user);
+  const restaurantId = user?.restaurantId;
+  const socket = useSocket();
+  const [todayStats, setTodayStats] = useState(null);
+  const [restaurant, setRestaurant] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [readyAlerts, setReadyAlerts] = useState([]);
+
+  useEffect(() => {
+    if (!restaurantId) {
+      setLoading(false);
+      return;
+    }
+    const today = todayYYYYMMDD();
+    axios
+      .get('/restaurants/me')
+      .then((meRes) => {
+        setRestaurant(meRes.data);
+        if (hasPlanFeature(meRes.data, 'analytics')) {
+          return axios
+            .get(`/restaurants/${restaurantId}/analytics/revenue`, { params: { from: today, to: today } })
+            .then((revRes) => setTodayStats(revRes.data))
+            .catch(() => setError('Failed to load today\'s stats'))
+            .finally(() => setLoading(false));
+        }
+        setLoading(false);
+      })
+      .catch(() => {
+        setError('Failed to load restaurant');
+        setLoading(false);
+      });
+  }, [restaurantId]);
+
+  useEffect(() => {
+    if (!socket || !restaurantId) return;
+    const onReady = (order) => {
+      const label = order.orderType === 'delivery'
+        ? `Delivery ${order.orderNumber || ''}`
+        : `Table ${order.tableNumber ?? ''}`;
+      setReadyAlerts((prev) => [
+        { id: order._id, label, orderNumber: order.orderNumber, at: Date.now() },
+        ...prev.slice(0, MAX_READY_ALERTS - 1),
+      ]);
+    };
+    socket.on('order:ready', onReady);
+    return () => socket.off('order:ready', onReady);
+  }, [socket, restaurantId]);
+
+  const formatMoney = (n) => (n == null ? '—' : `₹${Number(n).toLocaleString('en-IN')}`);
+  const restaurantName = restaurant?.name || 'there';
+  const canAnalytics = restaurant && hasPlanFeature(restaurant, 'analytics');
+  const canDigest = restaurant && hasPlanFeature(restaurant, 'digest');
+
+  return (
+    <div className="mx-auto max-w-4xl">
+      {/* Hero / Welcome */}
+      <div className="mb-8 rounded-2xl border border-gray-100 bg-gradient-to-br from-primary-50/80 to-white p-6 shadow-card md:p-8">
+        <h1 className="text-2xl font-bold text-gray-900 sm:text-3xl">
+          {getGreeting()}, {restaurantName}
+        </h1>
+        <p className="mt-1 text-sm text-gray-500">
+          Here&apos;s what&apos;s happening today.
+        </p>
+      </div>
+
+      {/* Alerts */}
+      {restaurant?.plan?.tier === 'starter' && (
+        <div className="mb-6 rounded-lg border border-primary-200 bg-primary-50 px-4 py-3 text-sm text-primary-800">
+          Upgrade to Growth for Analytics, AI Mood, Delivery and weekly digest.
+        </div>
+      )}
+      {restaurant?.warningCount > 0 && (
+        <div className="mb-6 rounded-lg border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">
+          You have {restaurant.warningCount} warning(s). Contact support if you have questions.
+        </div>
+      )}
+
+      {/* Stats row */}
+      <div className="mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {loading ? (
+          <>
+            <SkeletonCard />
+            <SkeletonCard />
+            <SkeletonCard />
+          </>
+        ) : error ? (
+          <Card className="sm:col-span-2">
+            <p className="text-danger-600">{error}</p>
+          </Card>
+        ) : !canAnalytics ? (
+          <Card className="sm:col-span-2">
+            <p className="text-gray-500">Upgrade to Growth to see today&apos;s stats.</p>
+          </Card>
+        ) : (
+          <>
+            <StatCard
+              label="Today's orders"
+              value={todayStats?.orderCount ?? 0}
+              icon={<IconShoppingBag />}
+            />
+            <StatCard
+              label="Today's revenue"
+              value={formatMoney(todayStats?.totalRevenue)}
+              icon={<IconCurrency />}
+            />
+            <StatCard
+              label="AOV"
+              value={todayStats?.orderCount ? formatMoney((todayStats?.totalRevenue ?? 0) / todayStats.orderCount) : '—'}
+              icon={<IconChart />}
+            />
+          </>
+        )}
+      </div>
+
+      {/* Digest / Monday Briefing card */}
+      {canDigest && (restaurant?.digestLastBriefing || restaurant?.digestLastText) && (
+        <Card title="Monday Briefing" className="mb-8 border-l-4 border-l-primary-500">
+          {restaurant.digestLastBriefing?.observation != null || restaurant.digestLastBriefing?.action != null ? (
+            <div className="space-y-4">
+              {restaurant.digestLastBriefing.observation && (
+                <div>
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Observation</h4>
+                  <p className="mt-1 text-gray-700">{restaurant.digestLastBriefing.observation}</p>
+                </div>
+              )}
+              {restaurant.digestLastBriefing.analysis && (
+                <div>
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500">AI Analysis</h4>
+                  <p className="mt-1 text-gray-700">{restaurant.digestLastBriefing.analysis}</p>
+                </div>
+              )}
+              {restaurant.digestLastBriefing.action && (
+                <div className="rounded-lg bg-primary-50 p-3">
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-primary-700">Recommended action</h4>
+                  <p className="mt-1 font-medium text-primary-900">{restaurant.digestLastBriefing.action}</p>
+                </div>
+              )}
+              {restaurant.digestLastBriefing.expectedLift && (
+                <div>
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Expected lift</h4>
+                  <p className="mt-1 text-gray-700">{restaurant.digestLastBriefing.expectedLift}</p>
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="whitespace-pre-wrap text-gray-700">{restaurant.digestLastText}</p>
+          )}
+          {restaurant.digestLastAt && (
+            <p className="mt-2 text-sm text-gray-500">
+              Generated on {new Date(restaurant.digestLastAt).toLocaleDateString()}
+            </p>
+          )}
+          {canAnalytics && (
+            <Link to="/analytics" className="mt-4 inline-block">
+              <Button variant="secondary" size="sm">View Analytics</Button>
+            </Link>
+          )}
+        </Card>
+      )}
+
+      {/* Staff alerts: order ready */}
+      {readyAlerts.length > 0 && (
+        <Card title="Order ready" className="mb-8 border-l-4 border-l-green-500">
+          <p className="mb-2 text-sm text-gray-600">Pick up and serve:</p>
+          <ul className="space-y-1">
+            {readyAlerts.map((a) => (
+              <li key={`${a.id}-${a.at}`} className="flex items-center justify-between rounded bg-green-50 px-3 py-2 text-sm">
+                <span className="font-medium text-gray-900">{a.label} – {a.orderNumber || 'Ready'}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      {/* Quick actions */}
+      <Card title="Quick actions">
+        <div className="flex flex-wrap gap-3">
+          <Link to="/orders">
+            <Button size="lg">Orders</Button>
+          </Link>
+          {canAnalytics && (
+            <Link to="/analytics">
+              <Button variant="secondary" size="lg">Analytics</Button>
+            </Link>
+          )}
+          <Link to="/table-map">
+            <Button variant="secondary" size="lg">Table map</Button>
+          </Link>
+          <Link to="/kitchen">
+            <Button variant="secondary" size="lg">Kitchen</Button>
+          </Link>
+        </div>
+      </Card>
+    </div>
+  );
+}

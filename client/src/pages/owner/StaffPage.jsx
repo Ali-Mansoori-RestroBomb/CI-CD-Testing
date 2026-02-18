@@ -1,0 +1,187 @@
+import { useState, useEffect, useCallback } from 'react';
+import axios from '../../api/axiosInstance.js';
+import { useAuthStore } from '../../store/authStore.js';
+import { useRestaurant } from '../../context/RestaurantContext.jsx';
+import { hasPlanFeature } from '../../config/plans.js';
+import PageHeader from '../../components/ui/PageHeader.jsx';
+import Button from '../../components/ui/Button.jsx';
+import Input from '../../components/ui/Input.jsx';
+import Alert from '../../components/ui/Alert.jsx';
+import Skeleton from '../../components/ui/Skeleton.jsx';
+
+export default function StaffPage() {
+  const user = useAuthStore((s) => s.user);
+  const restaurant = useRestaurant();
+  const restaurantId = user?.restaurantId;
+  const canAddSupervisor = restaurant && hasPlanFeature(restaurant, 'delivery');
+  const [staff, setStaff] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [addOpen, setAddOpen] = useState(false);
+  const [addEmail, setAddEmail] = useState('');
+  const [addPassword, setAddPassword] = useState('');
+  const [addName, setAddName] = useState('');
+  const [addRole, setAddRole] = useState('manager');
+  const [addLoading, setAddLoading] = useState(false);
+  const [deleteId, setDeleteId] = useState(null);
+
+  const fetchStaff = useCallback(() => {
+    if (!restaurantId) return;
+    axios
+      .get(`/restaurants/${restaurantId}/staff`)
+      .then(({ data }) => setStaff(data))
+      .catch(() => setError('Failed to load staff'))
+      .finally(() => setLoading(false));
+  }, [restaurantId]);
+
+  useEffect(() => {
+    fetchStaff();
+  }, [fetchStaff]);
+
+  const roleOptions = user?.role === 'owner'
+    ? [{ value: 'manager', label: 'Manager' }]
+    : [
+        { value: 'manager', label: 'Manager' },
+        ...(canAddSupervisor ? [{ value: 'supervisor', label: 'Supervisor' }] : []),
+        { value: 'kitchen', label: 'Kitchen' },
+        { value: 'cashier', label: 'Cashier' },
+      ];
+
+  const handleAdd = (e) => {
+    e.preventDefault();
+    if (!restaurantId) return;
+    setError('');
+    setAddLoading(true);
+    axios
+      .post(`/restaurants/${restaurantId}/staff`, {
+        email: addEmail.trim(),
+        password: addPassword,
+        name: addName.trim() || undefined,
+        role: addRole,
+      })
+      .then(() => {
+        setAddEmail('');
+        setAddPassword('');
+        setAddName('');
+        setAddRole('manager');
+        setAddOpen(false);
+        fetchStaff();
+      })
+      .catch((err) => setError(err.response?.data?.error || 'Failed to add staff'))
+      .finally(() => setAddLoading(false));
+  };
+
+  const handleDelete = (staffId) => {
+    if (!restaurantId || !window.confirm('Remove this team member?')) return;
+    setDeleteId(staffId);
+    axios
+      .delete(`/restaurants/${restaurantId}/staff/${staffId}`)
+      .then(() => fetchStaff())
+      .catch((err) => setError(err.response?.data?.error || 'Failed to remove'))
+      .finally(() => setDeleteId(null));
+  };
+
+  const roleLabel = (r) => (r === 'manager' ? 'Manager' : r === 'supervisor' ? 'Supervisor' : r === 'cashier' ? 'Cashier' : 'Kitchen');
+
+  return (
+    <div className="mx-auto max-w-4xl">
+      <PageHeader
+        title="Team"
+        description="Manage managers, supervisors, kitchen, and cashiers. Owner can create managers; managers can create any role."
+      />
+      {error && (
+        <Alert variant="error" className="mb-4" onDismiss={() => setError('')}>
+          {error}
+        </Alert>
+      )}
+      <div className="mb-4">
+        <Button variant="secondary" onClick={() => setAddOpen((v) => !v)}>
+          {addOpen ? 'Cancel' : 'Add staff'}
+        </Button>
+      </div>
+      {addOpen && (
+        <form onSubmit={handleAdd} className="mb-6 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+          <h3 className="mb-3 text-lg font-semibold text-gray-900">New staff member</h3>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Input
+              type="email"
+              label="Email"
+              value={addEmail}
+              onChange={(e) => setAddEmail(e.target.value)}
+              required
+              placeholder="staff@example.com"
+            />
+            <Input
+              type="password"
+              label="Password"
+              value={addPassword}
+              onChange={(e) => setAddPassword(e.target.value)}
+              required
+              placeholder="••••••••"
+            />
+            <Input
+              label="Name (optional)"
+              value={addName}
+              onChange={(e) => setAddName(e.target.value)}
+              placeholder="Full name"
+            />
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700">Role</label>
+              <select
+                value={addRole}
+                onChange={(e) => setAddRole(e.target.value)}
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
+              >
+                {roleOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <Button type="submit" variant="primary" loading={addLoading} className="mt-3">
+            Add
+          </Button>
+        </form>
+      )}
+      {loading ? (
+        <Skeleton className="h-64 w-full rounded-xl" />
+      ) : staff.length === 0 ? (
+        <p className="rounded-xl border border-gray-200 bg-white p-6 text-gray-500">No staff yet. Add someone above.</p>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+          <table className="min-w-full divide-y divide-gray-200">
+            <thead className="bg-gray-50">
+              <tr>
+                <th className="px-4 py-3 text-left text-sm font-semibold text-gray-900">Name</th>
+                <th className="px-4 py-3 text-left text-sm font-semibold text-gray-900">Email</th>
+                <th className="px-4 py-3 text-left text-sm font-semibold text-gray-900">Role</th>
+                <th className="px-4 py-3 text-right text-sm font-semibold text-gray-900">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-200 bg-white">
+              {staff.map((s) => (
+                <tr key={s._id}>
+                  <td className="px-4 py-3 text-sm text-gray-900">{s.name || '—'}</td>
+                  <td className="px-4 py-3 text-sm text-gray-600">{s.email}</td>
+                  <td className="px-4 py-3 text-sm text-gray-600">{roleLabel(s.role)}</td>
+                  <td className="px-4 py-3 text-right">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      loading={deleteId === s._id}
+                      onClick={() => handleDelete(s._id)}
+                    >
+                      Remove
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

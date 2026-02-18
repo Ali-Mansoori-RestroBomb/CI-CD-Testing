@@ -1,0 +1,13 @@
+import express from 'express';
+import { requireRiderAuth } from '../middleware/auth.middleware.js';
+import * as riderAuthController from '../controllers/riderAuth.controller.js';
+import * as riderDeliveryController from '../controllers/riderDelivery.controller.js';
+
+const router = express.Router();
+
+router.post('/login', riderAuthController.riderLogin);
+router.get('/orders', requireRiderAuth, riderDeliveryController.listMyDeliveries);
+router.get('/orders/:orderId', requireRiderAuth, riderDeliveryController.getDeliveryDetail);
+router.patch('/orders/:orderId/status', requireRiderAuth, riderDeliveryController.markDelivered);
+
+export default router;

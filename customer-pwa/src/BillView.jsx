@@ -1,0 +1,95 @@
+import { useMemo } from 'react';
+
+function formatTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+export default function BillView({ session, onOrderMore, onRequestBill, requestBillLoading, requestBillSent }) {
+  const { orders = [], restaurantName, tableNumber } = session;
+  const { grandTotal, byOrder } = useMemo(() => {
+    let total = 0;
+    const list = orders.map((o) => {
+      const orderTotal = Number(o.total) ?? Number(o.subtotal) ?? 0;
+      total += orderTotal;
+      return { ...o, orderTotal };
+    });
+    return { grandTotal: total, byOrder: list };
+  }, [orders]);
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-2xl border border-gray-200/80 bg-white p-5 shadow-sm ring-1 ring-gray-100">
+        <div className="mb-1 flex items-center gap-2">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-100 text-primary-600">
+            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
+          </span>
+          <h2 className="text-lg font-semibold text-gray-900">Bill summary</h2>
+        </div>
+        {restaurantName && (
+          <p className="text-gray-700 font-medium">{restaurantName}</p>
+        )}
+        {tableNumber != null && (
+          <p className="text-sm text-gray-500">Table {tableNumber}</p>
+        )}
+      </div>
+
+      <div className="rounded-2xl border border-gray-200/80 bg-white p-5 shadow-sm ring-1 ring-gray-100">
+        {byOrder.length === 0 ? (
+          <p className="py-4 text-center text-gray-500">No orders in this session.</p>
+        ) : (
+          <div className="space-y-4">
+            {byOrder.map((order) => (
+              <div key={order._id || order.orderNumber} className="border-b border-gray-100 pb-4 last:border-0 last:pb-0">
+                <div className="mb-2 flex justify-between text-sm">
+                  <span className="font-medium text-gray-900">Order #{order.orderNumber}</span>
+                  <span className="text-gray-500">{formatTime(order.createdAt)}</span>
+                </div>
+                <ul className="space-y-1.5 text-sm text-gray-700">
+                  {(order.items || []).map((item, i) => (
+                    <li key={i} className="flex justify-between gap-2">
+                      <span className="min-w-0 truncate">{item.name} × {item.quantity}</span>
+                      <span className="shrink-0">₹{(item.price * item.quantity).toFixed(2)}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-2 flex justify-end text-sm font-medium text-gray-900">
+                  Order total: ₹{(order.orderTotal ?? 0).toFixed(2)}
+                </div>
+              </div>
+            ))}
+            <div className="space-y-1.5 border-t border-gray-200 pt-4">
+              <div className="flex justify-between text-sm text-gray-600">
+                <span>Item total</span>
+                <span>₹{grandTotal.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between text-base font-semibold text-gray-900 pt-1">
+                <span>To pay</span>
+                <span>₹{grandTotal.toFixed(2)}</span>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-3 pt-1">
+        <button
+          type="button"
+          onClick={onOrderMore}
+          className="w-full rounded-xl bg-primary-600 py-3.5 font-semibold text-white shadow-sm transition active:scale-[0.98] hover:bg-primary-700"
+        >
+          Order more
+        </button>
+        <button
+          type="button"
+          onClick={onRequestBill}
+          disabled={requestBillLoading || requestBillSent}
+          className="w-full rounded-xl border-2 border-amber-400 bg-amber-50 py-3.5 font-semibold text-amber-800 disabled:opacity-60 transition active:scale-[0.98] hover:bg-amber-100"
+        >
+          {requestBillSent ? 'Sent' : requestBillLoading ? 'Sending…' : 'Request bill'}
+        </button>
+      </div>
+    </div>
+  );
+}

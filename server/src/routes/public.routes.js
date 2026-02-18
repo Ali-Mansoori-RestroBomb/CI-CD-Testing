@@ -1,0 +1,27 @@
+import express from 'express';
+import * as publicController from '../controllers/public.controller.js';
+import * as uploadController from '../controllers/upload.controller.js';
+
+const router = express.Router();
+
+router.get('/tables/resolve', publicController.resolveTable);
+router.post('/tables/start-session', publicController.startTableSession);
+router.get('/restaurants/:restaurantId/menu', publicController.getPublicMenu);
+router.get('/restaurants/:restaurantId/waitlist-view', publicController.getWaitlistView);
+router.get('/restaurants/:restaurantId/reviews/dish-summary', publicController.getDishSummary);
+router.post('/restaurants/:restaurantId/customers/identify', publicController.identifyCustomer);
+router.get('/restaurants/:restaurantId/customers/suggestions', publicController.getCustomerSuggestions);
+router.post('/restaurants/:restaurantId/mood-suggestions', publicController.getMoodSuggestions);
+router.post('/restaurants/:restaurantId/menu-chat', publicController.menuChat);
+router.post('/restaurants/:restaurantId/bill-request', publicController.requestBill);
+router.post('/restaurants/:restaurantId/group/start', publicController.startGroup);
+router.get('/restaurants/:restaurantId/group/:groupId/cart', publicController.getGroupCart);
+router.post('/restaurants/:restaurantId/group/:groupId/cart', publicController.updateGroupCart);
+router.get('/orders/status', publicController.getOrderStatus);
+router.post('/orders/:orderId/push-subscription', publicController.savePushSubscription);
+router.post('/reviews', publicController.submitReview);
+router.post('/complaints', publicController.submitComplaint);
+router.post('/leads', publicController.submitLead);
+router.post('/upload-photo', uploadController.uploadPhoto);
+
+export default router;

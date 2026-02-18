@@ -1,0 +1,69 @@
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import OwnerLogin from './pages/owner/OwnerLogin.jsx';
+import ForgotPasswordPage from './pages/owner/ForgotPasswordPage.jsx';
+import SuperadminLogin from './pages/superadmin/SuperadminLogin.jsx';
+import OnboardingWizard from './pages/owner/OnboardingWizard.jsx';
+import Dashboard from './pages/owner/Dashboard.jsx';
+import MenuManager from './pages/owner/MenuManager.jsx';
+import OwnerLayout from './layouts/OwnerLayout.jsx';
+import SuperadminLayout from './layouts/SuperadminLayout.jsx';
+import SuperadminDashboard from './pages/superadmin/SuperadminDashboard.jsx';
+import KitchenDisplay from './pages/kitchen/KitchenDisplay.jsx';
+import ReviewsPage from './pages/owner/ReviewsPage.jsx';
+import ComplaintsPage from './pages/owner/ComplaintsPage.jsx';
+import RidersPage from './pages/owner/RidersPage.jsx';
+import OrdersPage from './pages/owner/OrdersPage.jsx';
+import ComplaintsQueue from './pages/superadmin/ComplaintsQueue.jsx';
+import LandingPage from './pages/LandingPage.jsx';
+import LeadsPage from './pages/superadmin/LeadsPage.jsx';
+import CreateRestaurantPage from './pages/superadmin/CreateRestaurantPage.jsx';
+import RestaurantsPage from './pages/superadmin/RestaurantsPage.jsx';
+import AnalyticsPage from './pages/owner/AnalyticsPage.jsx';
+import TableMapPage from './pages/owner/TableMapPage.jsx';
+import TablesPage from './pages/owner/TablesPage.jsx';
+import TakeOrderPage from './pages/owner/TakeOrderPage.jsx';
+import StaffPage from './pages/owner/StaffPage.jsx';
+import OffersPage from './pages/owner/OffersPage.jsx';
+import SwitchGuidePage from './pages/help/SwitchGuidePage.jsx';
+
+function App() {
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route path="/landing" element={<LandingPage />} />
+        <Route path="/login" element={<OwnerLogin />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/register" element={<Navigate to="/login" replace />} />
+        <Route path="/superadmin/login" element={<SuperadminLogin />} />
+        <Route path="/" element={<OwnerLayout />}>
+          <Route index element={<Navigate to="/dashboard" replace />} />
+          <Route path="dashboard" element={<Dashboard />} />
+          <Route path="analytics" element={<AnalyticsPage />} />
+          <Route path="menu" element={<MenuManager />} />
+          <Route path="offers" element={<OffersPage />} />
+          <Route path="orders" element={<OrdersPage />} />
+          <Route path="tables" element={<TablesPage />} />
+          <Route path="table-map" element={<TableMapPage />} />
+          <Route path="take-order" element={<TakeOrderPage />} />
+          <Route path="riders" element={<RidersPage />} />
+          <Route path="reviews" element={<ReviewsPage />} />
+          <Route path="complaints" element={<ComplaintsPage />} />
+          <Route path="onboarding" element={<OnboardingWizard />} />
+          <Route path="staff" element={<StaffPage />} />
+          <Route path="kitchen" element={<KitchenDisplay />} />
+          <Route path="help/:slug" element={<SwitchGuidePage />} />
+        </Route>
+        <Route path="/superadmin" element={<SuperadminLayout />}>
+          <Route index element={<SuperadminDashboard />} />
+          <Route path="restaurants/new" element={<CreateRestaurantPage />} />
+          <Route path="restaurants" element={<RestaurantsPage />} />
+          <Route path="complaints" element={<ComplaintsQueue />} />
+          <Route path="leads" element={<LeadsPage />} />
+        </Route>
+        <Route path="*" element={<Navigate to="/login" replace />} />
+      </Routes>
+    </BrowserRouter>
+  );
+}
+
+export default App;

@@ -1,0 +1,115 @@
+import express from 'express';
+import { requireOwnerOrManager, requireOrdersTableMap, requireBilling } from '../middleware/auth.middleware.js';
+import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
+import * as tableController from '../controllers/table.controller.js';
+
+const router = express.Router();
+
+router.get(
+  '/:restaurantId/tables/for-order',
+  requireOrdersTableMap,
+  requireActivePlan,
+  tableController.list
+);
+router.get(
+  '/:restaurantId/tables',
+  requireBilling,
+  requireActivePlan,
+  tableController.list
+);
+router.post(
+  '/:restaurantId/tables',
+  requireOwnerOrManager,
+  requireActivePlan,
+  tableController.create
+);
+router.post(
+  '/:restaurantId/tables/bulk',
+  requireOwnerOrManager,
+  requireActivePlan,
+  tableController.bulkCreate
+);
+router.get(
+  '/:restaurantId/tables/csv-template',
+  requireOwnerOrManager,
+  requireActivePlan,
+  tableController.getTableCsvTemplate
+);
+router.post(
+  '/:restaurantId/tables/import-csv',
+  requireOwnerOrManager,
+  requireActivePlan,
+  tableController.importTableCsv
+);
+router.patch(
+  '/:restaurantId/tables/:tableId',
+  requireOwnerOrManager,
+  requireActivePlan,
+  tableController.update
+);
+router.get(
+  '/:restaurantId/tables/qr-pdf',
+  requireOwnerOrManager,
+  requireActivePlan,
+  tableController.getQrPdf
+);
+router.get(
+  '/:restaurantId/tables/waitlist-qr-pdf',
+  requireOwnerOrManager,
+  requireActivePlan,
+  requirePlanFeature('waitlist'),
+  tableController.getWaitlistCounterQrPdf
+);
+router.get(
+  '/:restaurantId/tables/:tableId/qr-pdf',
+  requireOwnerOrManager,
+  requireActivePlan,
+  tableController.getSingleTableQrPdf
+);
+router.get(
+  '/:restaurantId/tables/:tableId/bill',
+  requireBilling,
+  requireActivePlan,
+  tableController.getTableBill
+);
+router.get(
+  '/:restaurantId/tables/:tableId/invoice-pdf',
+  requireBilling,
+  requireActivePlan,
+  requirePlanFeature('invoice'),
+  tableController.getInvoicePdf
+);
+router.post(
+  '/:restaurantId/tables/:tableId/invoice-email',
+  requireBilling,
+  requireActivePlan,
+  requirePlanFeature('invoice'),
+  tableController.postInvoiceEmail
+);
+router.post(
+  '/:restaurantId/tables/:tableId/print-invoice',
+  requireBilling,
+  requireActivePlan,
+  requirePlanFeature('invoice'),
+  tableController.postPrintInvoice
+);
+router.post(
+  '/:restaurantId/tables/:tableId/close-session',
+  requireBilling,
+  requireActivePlan,
+  tableController.closeSession
+);
+router.get(
+  '/:restaurantId/bill-requests',
+  requireBilling,
+  requireActivePlan,
+  tableController.getBillRequests
+);
+router.patch(
+  '/:restaurantId/bill-requests/:sessionId/acknowledge',
+  requireBilling,
+  requireActivePlan,
+  tableController.acknowledgeBillRequest
+);
+
+export default router;

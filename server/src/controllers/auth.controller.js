@@ -1,0 +1,226 @@
+import Restaurant from '../models/Restaurant.js';
+import Admin from '../models/Admin.js';
+import Staff from '../models/Staff.js';
+import { hashPassword, comparePassword, signToken, generateOtp } from '../services/auth.service.js';
+import { isEmailConfigured, sendPasswordResetOtp } from '../services/email.service.js';
+
+function slugify(name) {
+  return name
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/[^a-z0-9-]/g, '');
+}
+
+async function ensureUniqueSlug(baseSlug, excludeId = null) {
+  let slug = baseSlug;
+  let n = 0;
+  const filter = { slug };
+  if (excludeId) filter._id = { $ne: excludeId };
+  while (await Restaurant.findOne(filter)) {
+    n += 1;
+    slug = `${baseSlug}-${n}`;
+    filter.slug = slug;
+  }
+  return slug;
+}
+
+export async function register(req, res, next) {
+  try {
+    const { ownerName, email, phone, password, restaurantName, city, address } = req.body;
+    if (!ownerName || !email || !phone || !password || !restaurantName) {
+      return res.status(400).json({
+        error: 'Missing required fields: ownerName, email, phone, password, restaurantName',
+      });
+    }
+    const existing = await Restaurant.findOne({ 'owner.email': email });
+    if (existing) {
+      return res.status(409).json({ error: 'Email already registered' });
+    }
+    const passwordHash = await hashPassword(password);
+    const baseSlug = slugify(restaurantName) || 'restaurant';
+    const slug = await ensureUniqueSlug(baseSlug);
+    const restaurant = await Restaurant.create({
+      name: restaurantName,
+      slug,
+      owner: { name: ownerName, email, phone, passwordHash },
+      city: city || undefined,
+      address: address || undefined,
+      plan: { tier: 'starter', isActive: false },
+    });
+    const token = signToken({
+      id: restaurant._id.toString(),
+      restaurantId: restaurant._id.toString(),
+      email: restaurant.owner.email,
+      role: 'owner',
+    });
+    res.status(201).json({
+      token,
+      user: {
+        id: restaurant._id,
+        restaurantId: restaurant._id,
+        email: restaurant.owner.email,
+        role: 'owner',
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+const RESTAURANT_ROLES = ['owner', 'manager', 'supervisor', 'kitchen', 'cashier'];
+
+export async function login(req, res, next) {
+  try {
+    const { email, password, role: requestedRole } = req.body;
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Email and password required' });
+    }
+    const roleHint = requestedRole && RESTAURANT_ROLES.includes(requestedRole) ? requestedRole : 'owner';
+
+    const restaurant = await Restaurant.findOne({ 'owner.email': email });
+    if (restaurant) {
+      const match = await comparePassword(password, restaurant.owner.passwordHash);
+      if (!match) return res.status(401).json({ error: 'Invalid email or password' });
+      if (roleHint !== 'owner') return res.status(401).json({ error: 'Wrong role for this account' });
+      const token = signToken({
+        id: restaurant._id.toString(),
+        restaurantId: restaurant._id.toString(),
+        email: restaurant.owner.email,
+        role: 'owner',
+      });
+      return res.json({
+        token,
+        user: {
+          id: restaurant._id,
+          restaurantId: restaurant._id,
+          email: restaurant.owner.email,
+          role: 'owner',
+        },
+      });
+    }
+
+    const staff = await Staff.findOne({ email: email.trim().toLowerCase() });
+    if (!staff) return res.status(401).json({ error: 'Invalid email or password' });
+    const match = await comparePassword(password, staff.passwordHash);
+    if (!match) return res.status(401).json({ error: 'Invalid email or password' });
+    if (roleHint !== staff.role) return res.status(401).json({ error: 'Wrong role for this account' });
+    const token = signToken({
+      id: staff._id.toString(),
+      restaurantId: staff.restaurantId.toString(),
+      email: staff.email,
+      role: staff.role,
+    });
+    return res.json({
+      token,
+      user: {
+        id: staff._id,
+        restaurantId: staff.restaurantId,
+        email: staff.email,
+        role: staff.role,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function superadminLogin(req, res, next) {
+  try {
+    const { username, password } = req.body;
+    if (!username || !password) {
+      return res.status(400).json({ error: 'Username and password required' });
+    }
+    const admin = await Admin.findOne({ username });
+    if (!admin) {
+      return res.status(401).json({ error: 'Invalid credentials' });
+    }
+    const match = await comparePassword(password, admin.passwordHash);
+    if (!match) {
+      return res.status(401).json({ error: 'Invalid credentials' });
+    }
+    const token = signToken({
+      id: admin._id.toString(),
+      email: username,
+      role: 'superadmin',
+    });
+    res.json({
+      token,
+      user: {
+        id: admin._id,
+        email: username,
+        role: 'superadmin',
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+const FORGOT_PASSWORD_MESSAGE = "If an account exists for this email, we've sent a reset code.";
+const OTP_EXPIRY_MS = 10 * 60 * 1000;
+
+export async function requestPasswordReset(req, res, next) {
+  try {
+    const email = req.body.email?.trim?.();
+    if (!email) {
+      return res.status(400).json({ error: 'Email required' });
+    }
+    const restaurant = await Restaurant.findOne({ 'owner.email': email }).lean();
+    if (!restaurant) {
+      return res.status(200).json({ message: FORGOT_PASSWORD_MESSAGE });
+    }
+    if (!isEmailConfigured()) {
+      return res.status(503).json({ error: 'Email is not configured. Please contact support.' });
+    }
+    const otp = generateOtp(6);
+    const expiresAt = new Date(Date.now() + OTP_EXPIRY_MS);
+    await Restaurant.findOneAndUpdate(
+      { 'owner.email': email },
+      { $set: { 'owner.otpCode': otp, 'owner.otpExpiresAt': expiresAt } }
+    );
+    await sendPasswordResetOtp({ to: email, otp });
+    return res.status(200).json({ message: FORGOT_PASSWORD_MESSAGE });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function resetPasswordWithOtp(req, res, next) {
+  try {
+    const email = req.body.email?.trim?.();
+    const otp = req.body.otp?.trim?.();
+    const newPassword = req.body.newPassword;
+    if (!email || !otp || !newPassword) {
+      return res.status(400).json({ error: 'Email, otp and newPassword required' });
+    }
+    if (String(newPassword).length < 8) {
+      return res.status(400).json({ error: 'Password must be at least 8 characters' });
+    }
+    const restaurant = await Restaurant.findOne({ 'owner.email': email }).lean();
+    if (!restaurant) {
+      return res.status(400).json({ error: 'Invalid or expired reset code.' });
+    }
+    const storedOtp = restaurant.owner?.otpCode;
+    const expiresAt = restaurant.owner?.otpExpiresAt;
+    const now = new Date();
+    if (!storedOtp || !expiresAt || now > new Date(expiresAt) || otp !== storedOtp) {
+      return res.status(400).json({ error: 'Invalid or expired reset code.' });
+    }
+    const passwordHash = await hashPassword(newPassword);
+    await Restaurant.findOneAndUpdate(
+      { 'owner.email': email },
+      {
+        $set: { 'owner.passwordHash': passwordHash },
+        $unset: { 'owner.otpCode': 1, 'owner.otpExpiresAt': 1 },
+      }
+    );
+    return res.status(200).json({ message: 'Password reset successfully. You can now log in.' });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function kitchenLogin(req, res) {
+  res.status(501).json({ error: 'Kitchen login in Phase 2' });
+}

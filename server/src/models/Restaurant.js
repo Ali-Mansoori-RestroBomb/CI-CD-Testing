@@ -1,0 +1,94 @@
+import mongoose from 'mongoose';
+
+const { Schema } = mongoose;
+
+const RestaurantSchema = new Schema(
+  {
+    name: { type: String, required: true },
+    slug: { type: String, unique: true, sparse: true },
+    owner: {
+      name: { type: String, required: true },
+      email: { type: String, required: true, unique: true },
+      phone: { type: String, required: true },
+      passwordHash: { type: String, required: true },
+      otpCode: { type: String },
+      otpExpiresAt: { type: Date },
+    },
+    logo: { type: String },
+    city: { type: String },
+    address: { type: String },
+    addressLine2: { type: String },
+    state: { type: String },
+    stateCode: { type: String },
+    pincode: { type: String },
+    gstin: { type: String },
+    legalName: { type: String },
+    plan: {
+      tier: {
+        type: String,
+        enum: ['starter', 'growth', 'pro', 'enterprise'],
+        default: 'starter',
+      },
+      billingInterval: {
+        type: String,
+        enum: ['monthly', 'yearly'],
+        default: 'monthly',
+      },
+      isActive: { type: Boolean, default: false },
+      activatedAt: { type: Date },
+      activatedBy: { type: String },
+      notes: { type: String },
+      trialEndsAt: { type: Date },
+      trialTableLimit: { type: Number, default: 2 },
+      currentPeriodEndsAt: { type: Date },
+    },
+    settings: {
+      deliveryEnabled: { type: Boolean, default: false },
+      deliveryCharge: { type: Number, default: 0 },
+      deliveryRadius: { type: Number, default: 5 },
+      minOrderValue: { type: Number, default: 0 },
+      currency: { type: String, default: 'INR' },
+      timezone: { type: String, default: 'Asia/Kolkata' },
+      printerType: { type: String, enum: ['none', 'local', 'network'], default: 'none' },
+      printerUrl: { type: String },
+      gstRatePercent: { type: Number },
+      avgDiningDurationMinutes: { type: Number, default: 45 },
+      turnoverBufferMinutes: { type: Number, default: 5 },
+      previousSystem: { type: String, default: null },
+    },
+    complaintScore: { type: Number, default: 0 },
+    warningCount: { type: Number, default: 0 },
+    lastWarningAt: { type: Date },
+    isSuspended: { type: Boolean, default: false },
+    suspendedAt: { type: Date },
+    digestLastText: { type: String },
+    digestLastAt: { type: Date },
+    digestLastBriefing: {
+      observation: { type: String },
+      analysis: { type: String },
+      action: { type: String },
+      expectedLift: { type: String },
+    },
+    moodPresets: {
+      generatedAt: { type: Date },
+      presets: { type: Schema.Types.Mixed, default: {} },
+    },
+    lastInvoiceNumber: { type: Number, default: 0 },
+    banners: {
+      type: [
+        {
+          title: { type: String, default: '' },
+          imageUrl: { type: String, required: true },
+          link: { type: String, default: '' },
+          startAt: { type: Date },
+          endAt: { type: Date },
+          sortOrder: { type: Number, default: 0 },
+        },
+      ],
+      default: [],
+    },
+  },
+  { timestamps: true }
+);
+
+export default mongoose.model('Restaurant', RestaurantSchema);

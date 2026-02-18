@@ -1,0 +1,743 @@
+import Order from '../models/Order.js';
+import Table from '../models/Table.js';
+import TableSession from '../models/TableSession.js';
+import WaitlistEntry from '../models/WaitlistEntry.js';
+import MergedTable from '../models/MergedTable.js';
+import MenuItem from '../models/MenuItem.js';
+import Restaurant from '../models/Restaurant.js';
+import Rider from '../models/Rider.js';
+import Customer from '../models/Customer.js';
+import { calculateETA } from '../services/eta.service.js';
+import { printOrderReceipt } from '../services/printer.service.js';
+import { sendPushForOrder } from '../services/push.service.js';
+import { hasPlanFeature } from '../config/plans.js';
+
+const VALID_STATUSES = [
+  'received',
+  'preparing',
+  'ready',
+  'served',
+  'out_for_delivery',
+  'delivered',
+  'cancelled',
+];
+
+function assertRestaurantMatch(req) {
+  const restaurantId = req.params.restaurantId;
+  if (!restaurantId || req.user.restaurantId?.toString() !== restaurantId) {
+    const err = new Error('Forbidden');
+    err.status = 403;
+    throw err;
+  }
+  return restaurantId;
+}
+
+export async function createOrder(req, res, next) {
+  try {
+    const {
+      restaurantId,
+      tableId,
+      tableToken,
+      orderType = 'dine_in',
+      items,
+      customerId: customerIdBody,
+      customerName,
+      customerPhone,
+      delivery: deliveryPayload,
+      moodSelected,
+    } = req.body;
+
+    if (!restaurantId || !items || !Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: 'restaurantId and items (array) required' });
+    }
+
+    const isDelivery = orderType === 'delivery';
+    let table = null;
+    if (!isDelivery) {
+      if (tableId) {
+        table = await Table.findOne({ _id: tableId, restaurantId, isActive: true });
+      } else if (tableToken) {
+        table = await Table.findOne({ qrToken: tableToken, restaurantId, isActive: true });
+      }
+      if (!table) {
+        return res.status(400).json({ error: 'Valid tableId or tableToken required' });
+      }
+    } else {
+      if (!deliveryPayload?.address?.trim()) {
+        return res.status(400).json({ error: 'Delivery address required for delivery orders' });
+      }
+      const restaurant = await Restaurant.findById(restaurantId).select('settings plan.tier').lean();
+      if (!restaurant?.settings?.deliveryEnabled) {
+        return res.status(400).json({ error: 'Delivery not enabled for this restaurant' });
+      }
+      if (!hasPlanFeature(restaurant, 'delivery')) {
+        return res.status(403).json({ error: 'Delivery is available on Growth plan and above' });
+      }
+    }
+
+    const menuItemIds = items.map((i) => i.menuItemId).filter(Boolean);
+    const menuItems = await MenuItem.find({
+      _id: { $in: menuItemIds },
+      restaurantId,
+      isAvailable: true,
+    }).lean();
+    const menuMap = new Map(menuItems.map((m) => [m._id.toString(), m]));
+
+    const orderItems = [];
+    let subtotal = 0;
+    const prepTimes = [];
+    for (const line of items) {
+      const menuItem = menuMap.get(line.menuItemId?.toString());
+      if (!menuItem || !line.quantity || line.quantity < 1) continue;
+      const qty = Number(line.quantity);
+      let price = menuItem.price;
+      const sentPrice = line.price != null ? Number(line.price) : null;
+      if (sentPrice !== null && !Number.isNaN(sentPrice)) {
+        const validPrices = [menuItem.price];
+        if (menuItem.priceVariants?.length) {
+          menuItem.priceVariants.forEach((v) => validPrices.push(v.price));
+        }
+        if (validPrices.includes(sentPrice)) {
+          price = sentPrice;
+        }
+      }
+      orderItems.push({
+        menuItemId: menuItem._id,
+        name: menuItem.name,
+        price,
+        quantity: qty,
+        instructions: line.instructions ? String(line.instructions).slice(0, 200) : undefined,
+      });
+      subtotal += price * qty;
+      prepTimes.push({ prepTime: menuItem.prepTime ?? 10 });
+    }
+
+    if (orderItems.length === 0) {
+      return res.status(400).json({ error: 'No valid items' });
+    }
+
+    const restaurant = await Restaurant.findById(restaurantId).select('settings name').lean();
+    const settings = restaurant?.settings || {};
+    let deliveryCharge = 0;
+    if (isDelivery) {
+      deliveryCharge = Number(settings.deliveryCharge) || 0;
+      const minOrderValue = Number(settings.minOrderValue) || 0;
+      if (subtotal < minOrderValue) {
+        return res.status(400).json({
+          error: `Minimum order value is ₹${minOrderValue}`,
+        });
+      }
+    }
+
+    const estimatedTime = await calculateETA(restaurantId, prepTimes);
+
+    let customerId = null;
+    let customerNameFinal = customerName ? String(customerName).trim().slice(0, 100) : undefined;
+    let customerPhoneFinal = customerPhone ? String(customerPhone).trim().slice(0, 20) : undefined;
+    if (customerIdBody) {
+      const customer = await Customer.findOne({
+        _id: customerIdBody,
+        restaurantId,
+      }).lean();
+      if (customer) {
+        customerId = customer._id;
+        if (!customerNameFinal && customer.name) customerNameFinal = customer.name;
+        if (!customerPhoneFinal && customer.phone) customerPhoneFinal = customer.phone;
+      }
+    }
+
+    let sessionId = null;
+    if (!isDelivery && table) {
+      let session = await TableSession.findOne({
+        restaurantId,
+        tableId: table._id,
+        endedAt: null,
+      });
+      if (!session) {
+        session = await TableSession.create({
+          restaurantId,
+          tableId: table._id,
+          startedAt: new Date(),
+        });
+      }
+      sessionId = session._id;
+    }
+
+    const orderData = {
+      restaurantId,
+      orderType: isDelivery ? 'delivery' : 'dine_in',
+      tableId: table?._id,
+      tableNumber: table?.tableNumber,
+      sessionId,
+      customerId: customerId || undefined,
+      customerName: customerNameFinal,
+      customerPhone: customerPhoneFinal,
+      items: orderItems,
+      subtotal,
+      deliveryCharge,
+      total: subtotal + deliveryCharge,
+      status: 'received',
+      estimatedTime,
+      moodSelected: moodSelected ? String(moodSelected).trim().slice(0, 100) : undefined,
+    };
+    if (isDelivery && deliveryPayload) {
+      orderData.delivery = {
+        address: String(deliveryPayload.address).trim().slice(0, 300),
+        landmark: deliveryPayload.landmark ? String(deliveryPayload.landmark).trim().slice(0, 100) : undefined,
+        phone: deliveryPayload.phone ? String(deliveryPayload.phone).trim().slice(0, 20) : undefined,
+      };
+    }
+    const order = new Order(orderData);
+    await order.save();
+
+    if (order.customerId) {
+      await Customer.updateOne(
+        { _id: order.customerId },
+        {
+          $set: { lastOrderAt: order.createdAt, lastOrderId: order._id },
+          $inc: { orderCount: 1 },
+        }
+      );
+    }
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
+    }
+
+    await printOrderReceipt(order, restaurant?.name || 'Restaurant');
+
+    res.status(201).json(order);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Staff-only: create dine-in order for a table; starts session if none. */
+export async function createManualOrder(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { tableId, items } = req.body;
+
+    if (!items || !Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: 'items (array) required' });
+    }
+
+    const table = await Table.findOne({ _id: tableId, restaurantId, isActive: true });
+    if (!table) {
+      return res.status(400).json({ error: 'Valid tableId required' });
+    }
+
+    const menuItemIds = items.map((i) => i.menuItemId).filter(Boolean);
+    const menuItems = await MenuItem.find({
+      _id: { $in: menuItemIds },
+      restaurantId,
+      isAvailable: true,
+    }).lean();
+    const menuMap = new Map(menuItems.map((m) => [m._id.toString(), m]));
+
+    const orderItems = [];
+    let subtotal = 0;
+    const prepTimes = [];
+    for (const line of items) {
+      const menuItem = menuMap.get(line.menuItemId?.toString());
+      if (!menuItem || !line.quantity || line.quantity < 1) continue;
+      const qty = Number(line.quantity);
+      let price = menuItem.price;
+      const sentPrice = line.price != null ? Number(line.price) : null;
+      if (sentPrice !== null && !Number.isNaN(sentPrice)) {
+        const validPrices = [menuItem.price];
+        if (menuItem.priceVariants?.length) {
+          menuItem.priceVariants.forEach((v) => validPrices.push(v.price));
+        }
+        if (validPrices.includes(sentPrice)) {
+          price = sentPrice;
+        }
+      }
+      orderItems.push({
+        menuItemId: menuItem._id,
+        name: menuItem.name,
+        price,
+        quantity: qty,
+        instructions: line.instructions ? String(line.instructions).slice(0, 200) : undefined,
+      });
+      subtotal += price * qty;
+      prepTimes.push({ prepTime: menuItem.prepTime ?? 10 });
+    }
+
+    if (orderItems.length === 0) {
+      return res.status(400).json({ error: 'No valid items' });
+    }
+
+    const restaurant = await Restaurant.findById(restaurantId).select('settings name').lean();
+    let session = await TableSession.findOne({
+      restaurantId,
+      tableId: table._id,
+      endedAt: null,
+    });
+    if (!session) {
+      session = await TableSession.create({
+        restaurantId,
+        tableId: table._id,
+        startedAt: new Date(),
+      });
+    }
+
+    const estimatedTime = await calculateETA(restaurantId, prepTimes);
+    const orderData = {
+      restaurantId,
+      orderType: 'dine_in',
+      tableId: table._id,
+      tableNumber: table.tableNumber,
+      sessionId: session._id,
+      items: orderItems,
+      subtotal,
+      deliveryCharge: 0,
+      total: subtotal,
+      status: 'received',
+      estimatedTime,
+    };
+    const order = new Order(orderData);
+    await order.save();
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
+    }
+
+    await printOrderReceipt(order, restaurant?.name || 'Restaurant');
+
+    res.status(201).json(order);
+  } catch (err) {
+    next(err);
+  }
+}
+
+const DEFAULT_ETA_MIN = 15;
+const GUEST_WAITING_URGENT_MIN = 20;
+const SIMPLE_ORDER_MAX_ITEMS = 2;
+
+function getExpectedReadyAt(order) {
+  const created = new Date(order.createdAt).getTime();
+  const etaMin = order.estimatedTime != null ? Number(order.estimatedTime) : DEFAULT_ETA_MIN;
+  return created + etaMin * 60 * 1000;
+}
+
+function enrichOrderForKitchen(order) {
+  const now = Date.now();
+  const created = new Date(order.createdAt).getTime();
+  const guestWaitingMinutes = Math.floor((now - created) / 60000);
+  const readyAt = getExpectedReadyAt(order);
+  const minutesRemaining = Math.floor((readyAt - now) / 60000);
+  const isOverdue = minutesRemaining <= 0 && order.status !== 'ready' && order.status !== 'served' && order.status !== 'delivered';
+  const isHigh = isOverdue || (order.orderType === 'dine_in' && guestWaitingMinutes >= GUEST_WAITING_URGENT_MIN);
+  const isMedium = !isHigh && (guestWaitingMinutes >= 10 || minutesRemaining <= 5);
+  const priorityLabel = isHigh ? 'High' : isMedium ? 'Medium' : 'Low';
+  const itemCount = (order.items || []).length;
+  const isSimpleOrder = itemCount <= SIMPLE_ORDER_MAX_ITEMS;
+  return {
+    ...order,
+    guestWaitingMinutes: order.orderType === 'dine_in' ? guestWaitingMinutes : undefined,
+    priorityLabel,
+    isSimpleOrder,
+  };
+}
+
+function sortOrdersByKitchenPriority(orders) {
+  const now = Date.now();
+  return [...orders].sort((a, b) => {
+    const readyA = getExpectedReadyAt(a);
+    const readyB = getExpectedReadyAt(b);
+    const overdueA = readyA <= now && a.status !== 'ready' && a.status !== 'served' && a.status !== 'delivered' ? 1 : 0;
+    const overdueB = readyB <= now && b.status !== 'ready' && b.status !== 'served' && b.status !== 'delivered' ? 1 : 0;
+    if (overdueB !== overdueA) return overdueA - overdueB;
+    if (readyA !== readyB) return readyA - readyB;
+    return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+  });
+}
+
+export async function listOrders(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { status, limit = 50, view } = req.query;
+    const filter = { restaurantId };
+    if (status) {
+      const statuses = status.split(',').map((s) => s.trim()).filter(Boolean);
+      if (statuses.length) filter.status = { $in: statuses };
+    }
+    let orders = await Order.find(filter)
+      .sort({ createdAt: -1 })
+      .limit(Math.min(Number(limit) || 50, 100))
+      .lean();
+    if (view === 'kitchen' && orders.length > 0) {
+      orders = sortOrdersByKitchenPriority(orders);
+      orders = orders.map(enrichOrderForKitchen);
+    }
+    res.json(orders);
+  } catch (err) {
+    next(err);
+  }
+}
+
+const ACTIVE_STATUSES = ['received', 'preparing', 'ready'];
+
+const DEFAULT_AVG_DINING_MINUTES = 45;
+const DEFAULT_TURNOVER_BUFFER_MINUTES = 5;
+const BILL_TO_FREE_MINUTES = 10;
+const LEARNED_DINING_MIN_SESSIONS = 10;
+const LEARNED_DINING_OUTLIER_MIN = 5;
+const LEARNED_DINING_OUTLIER_MAX = 180;
+
+/** Returns learned average dining duration in minutes from closed sessions (last 30 days), or null if insufficient data. */
+export async function getLearnedAvgDiningMinutes(restaurantId) {
+  const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const sessions = await TableSession.find({
+    restaurantId,
+    endedAt: { $exists: true, $ne: null },
+    startedAt: { $gte: cutoff },
+  })
+    .select('startedAt endedAt')
+    .lean();
+  const durations = sessions
+    .map((s) => (new Date(s.endedAt).getTime() - new Date(s.startedAt).getTime()) / 60000)
+    .filter((m) => m >= LEARNED_DINING_OUTLIER_MIN && m <= LEARNED_DINING_OUTLIER_MAX);
+  if (durations.length < LEARNED_DINING_MIN_SESSIONS) return null;
+  return Math.round(durations.reduce((a, b) => a + b, 0) / durations.length);
+}
+
+export function computeWaitEstimates(openSessions, waitlistEntries, avgDiningMin, turnoverBufferMin) {
+  const now = Date.now();
+  const avgMs = avgDiningMin * 60 * 1000;
+  const cycleMinutes = avgDiningMin + turnoverBufferMin;
+
+  const expectedFreeAtList = openSessions
+    .map((s) => ({
+      ...s,
+      expectedFreeAt:
+        typeof s.expectedFreeAt === 'number'
+          ? s.expectedFreeAt
+          : (s.startedAt.getTime ? s.startedAt.getTime() : new Date(s.startedAt).getTime()) + avgMs,
+    }))
+    .sort((a, b) => a.expectedFreeAt - b.expectedFreeAt);
+
+  const numOccupied = expectedFreeAtList.length;
+  return waitlistEntries.map((entry, k) => {
+    let estimatedFreeAtMs;
+    if (numOccupied === 0) {
+      estimatedFreeAtMs = now;
+    } else if (k < numOccupied) {
+      estimatedFreeAtMs = expectedFreeAtList[k].expectedFreeAt;
+    } else {
+      const base = expectedFreeAtList[k % numOccupied].expectedFreeAt;
+      const cycles = Math.floor(k / numOccupied);
+      estimatedFreeAtMs = base + cycleMinutes * 60 * 1000 * cycles;
+    }
+    const minutesUntilFree = Math.max(0, (estimatedFreeAtMs - now) / 60000);
+    const estimatedWaitMinutes = Math.round(minutesUntilFree + turnoverBufferMin);
+    return { ...entry, position: k + 1, estimatedWaitMinutes };
+  });
+}
+
+export async function getActiveOrdersByTable(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const [restaurant, tables, openSessions, waitlistEntries, learnedAvgDining] = await Promise.all([
+      Restaurant.findById(restaurantId).select('settings').lean(),
+      Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }).select('_id tableNumber label capacity').lean(),
+      TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt').lean(),
+      WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
+      getLearnedAvgDiningMinutes(restaurantId),
+    ]);
+    const settings = restaurant?.settings || {};
+    const avgDiningMin =
+      learnedAvgDining != null
+        ? learnedAvgDining
+        : Number(settings.avgDiningDurationMinutes) || DEFAULT_AVG_DINING_MINUTES;
+    const turnoverBufferMin = Number(settings.turnoverBufferMinutes) || DEFAULT_TURNOVER_BUFFER_MINUTES;
+
+    const now = new Date();
+    const nowMs = now.getTime();
+    const avgMs = avgDiningMin * 60 * 1000;
+    const billToFreeMs = BILL_TO_FREE_MINUTES * 60 * 1000;
+
+    const openSessionsWithExpectedFreeAt = openSessions.map((s) => {
+      const startedAtMs = s.startedAt?.getTime ? s.startedAt.getTime() : new Date(s.startedAt).getTime();
+      let expectedFreeAtMs = startedAtMs + avgMs;
+      if (s.billRequestedAt) {
+        const billRequestedMs = s.billRequestedAt.getTime ? s.billRequestedAt.getTime() : new Date(s.billRequestedAt).getTime();
+        expectedFreeAtMs = Math.min(expectedFreeAtMs, billRequestedMs + billToFreeMs);
+      }
+      return { ...s, expectedFreeAt: expectedFreeAtMs };
+    });
+
+    const sessionByTableId = new Map(openSessionsWithExpectedFreeAt.map((s) => [s.tableId.toString(), s]));
+
+    const result = await Promise.all(
+      tables.map(async (table) => {
+        const openSession = sessionByTableId.get(table._id.toString());
+        if (!openSession) {
+          return {
+            tableId: table._id,
+            tableNumber: table.tableNumber,
+            label: table.label,
+            capacity: table.capacity ?? 4,
+            status: 'free',
+            orderId: null,
+            orderNumber: null,
+            hasOpenSession: false,
+          };
+        }
+        const activeOrder = await Order.findOne({
+          restaurantId,
+          tableId: table._id,
+          sessionId: openSession._id,
+          status: { $in: ACTIVE_STATUSES },
+        })
+          .sort({ createdAt: -1 })
+          .select('_id orderNumber status')
+          .lean();
+        const latestOrder = await Order.findOne({
+          restaurantId,
+          tableId: table._id,
+          sessionId: openSession._id,
+        })
+          .sort({ createdAt: -1 })
+          .select('_id orderNumber status')
+          .lean();
+        const status = activeOrder ? activeOrder.status : 'pending_bill';
+        const startedAt = openSession.startedAt;
+        const expectedFreeAtMs = openSession.expectedFreeAt;
+        const estimatedMinutesUntilFree = Math.max(0, Math.round((expectedFreeAtMs - nowMs) / 60000));
+        return {
+          tableId: table._id,
+          tableNumber: table.tableNumber,
+          label: table.label,
+          capacity: table.capacity ?? 4,
+          status,
+          orderId: latestOrder?._id,
+          orderNumber: latestOrder?.orderNumber,
+          hasOpenSession: true,
+          sessionStartedAt: startedAt,
+          expectedFreeAt: new Date(expectedFreeAtMs),
+          estimatedMinutesUntilFree,
+          billRequested: !!openSession.billRequestedAt,
+          ...(openSession.billRequestedAt && { billRequestedAt: openSession.billRequestedAt }),
+        };
+      })
+    );
+
+    const waitlistWithEstimates = computeWaitEstimates(
+      openSessionsWithExpectedFreeAt,
+      waitlistEntries,
+      avgDiningMin,
+      turnoverBufferMin
+    );
+
+    res.json({
+      tables: result,
+      waitingCount: waitlistEntries.length,
+      waitlist: waitlistWithEstimates.map(({ _id, guestName, partySize, createdAt, position, estimatedWaitMinutes }) => ({
+        _id,
+        guestName,
+        partySize,
+        createdAt,
+        position,
+        estimatedWaitMinutes,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Rule-based seating suggestions: match waitlist order to free tables/merged groups by capacity. */
+export async function getSeatingSuggestions(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const [restaurant, tables, openSessions, waitlistEntries, mergedGroups] = await Promise.all([
+      Restaurant.findById(restaurantId).select('plan').lean(),
+      Table.find({ restaurantId, isActive: true }).select('_id tableNumber label capacity').lean(),
+      TableSession.find({ restaurantId, endedAt: null }).select('tableId').lean(),
+      WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
+      MergedTable.find({ restaurantId }).lean(),
+    ]);
+    if (!hasPlanFeature(restaurant, 'waitlist')) {
+      return res.status(403).json({ error: 'Waitlist is available on Growth plan and above' });
+    }
+
+    const occupiedTableIds = new Set(openSessions.map((s) => s.tableId.toString()));
+    const tableMap = new Map(tables.map((t) => [t._id.toString(), t]));
+
+    const freeTables = tables
+      .filter((t) => !occupiedTableIds.has(t._id.toString()))
+      .map((t) => ({
+        id: t._id,
+        tableNumber: t.tableNumber,
+        label: t.label,
+        capacity: t.capacity ?? 4,
+      }))
+      .sort((a, b) => a.capacity - b.capacity);
+
+    const availableMerged = mergedGroups.filter((group) => {
+      const ids = (group.tableIds || []).map((id) => id.toString());
+      return ids.length >= 2 && ids.every((id) => !occupiedTableIds.has(id));
+    }).map((g) => ({
+      id: g._id,
+      tableIds: (g.tableIds || []).map((id) => id.toString()),
+      label: g.label || `Merged (${(g.tableIds || []).length} tables)`,
+      combinedCapacity: g.combinedCapacity ?? 0,
+    })).sort((a, b) => a.combinedCapacity - b.combinedCapacity);
+
+    const usedTableIds = new Set();
+    const usedMergedIds = new Set();
+
+    const suggestions = waitlistEntries.map((entry, index) => {
+      const position = index + 1;
+      const partySize = Math.max(1, Number(entry.partySize) || 1);
+      const guestName = entry.guestName || '';
+
+      const stillFreeTables = freeTables.filter((t) => !usedTableIds.has(t.id.toString()));
+      const stillFreeMerged = availableMerged.filter((g) => !usedMergedIds.has(g.id.toString()));
+
+      const tableMatch = stillFreeTables.find((t) => t.capacity >= partySize);
+      const mergedMatch = stillFreeMerged.find((g) => g.combinedCapacity >= partySize);
+
+      let suggestedTableId = null;
+      let suggestedTableLabel = null;
+      let suggestedMergedGroupId = null;
+      let suggestedMergedGroupLabel = null;
+      let reason = null;
+
+      if (tableMatch && (!mergedMatch || tableMatch.capacity <= mergedMatch.combinedCapacity)) {
+        suggestedTableId = tableMatch.id;
+        suggestedTableLabel = `Table ${tableMatch.tableNumber}${tableMatch.label ? ` — ${tableMatch.label}` : ''}`;
+        usedTableIds.add(tableMatch.id.toString());
+      } else if (mergedMatch) {
+        suggestedMergedGroupId = mergedMatch.id;
+        suggestedMergedGroupLabel = mergedMatch.label;
+        usedMergedIds.add(mergedMatch.id.toString());
+        mergedMatch.tableIds.forEach((id) => usedTableIds.add(id));
+      } else {
+        reason = `No table with capacity ${partySize}`;
+      }
+
+      return {
+        waitlistEntryId: entry._id,
+        guestName,
+        partySize,
+        position,
+        suggestedTableId,
+        suggestedTableLabel,
+        suggestedMergedGroupId,
+        suggestedMergedGroupLabel,
+        reason,
+      };
+    });
+
+    res.json({ suggestions });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateOrderStatus(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { orderId } = req.params;
+    const { status } = req.body;
+    if (!status || !VALID_STATUSES.includes(status)) {
+      return res.status(400).json({ error: 'Valid status required' });
+    }
+    const update = { status };
+    if (status === 'preparing') {
+      update.preparingAt = new Date();
+      const existingOrder = await Order.findOne({ _id: orderId, restaurantId }).select('items').lean();
+      if (existingOrder?.items?.length) {
+        const menuItemIds = [...new Set((existingOrder.items || []).map((i) => i.menuItemId).filter(Boolean))];
+        const menuItems = await MenuItem.find({ _id: { $in: menuItemIds }, restaurantId })
+          .select('_id prepTime')
+          .lean();
+        const prepTimeByItem = Object.fromEntries(menuItems.map((m) => [m._id.toString(), m.prepTime ?? 10]));
+        const orderItemsWithPrepTime = (existingOrder.items || []).map((i) => ({
+          menuItemId: i.menuItemId,
+          prepTime: prepTimeByItem[i.menuItemId?.toString()] ?? 10,
+        }));
+        const newEta = await calculateETA(restaurantId, orderItemsWithPrepTime);
+        update.estimatedTime = newEta;
+      }
+    }
+    if (status === 'ready') update.readyAt = new Date();
+    const order = await Order.findOneAndUpdate(
+      { _id: orderId, restaurantId },
+      { $set: update },
+      { new: true }
+    );
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+
+    const io = req.app.get('io');
+    if (io) {
+      const payload = order.toObject();
+      io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+      io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
+      if (order.status === 'ready') {
+        io.to(`restaurant:${restaurantId}`).emit('order:ready', payload);
+      }
+    }
+
+    if (order.status === 'ready') {
+      sendPushForOrder(order._id, 'Order ready', 'Your order is ready.')
+        .catch((err) => console.error('[push]', err.message));
+    }
+    if (order.status === 'out_for_delivery') {
+      sendPushForOrder(order._id, 'Out for delivery', 'Your order is on the way.')
+        .catch((err) => console.error('[push]', err.message));
+    }
+
+    res.json(order);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function assignRider(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { orderId } = req.params;
+    const { riderId } = req.body;
+    if (!riderId) {
+      return res.status(400).json({ error: 'riderId required' });
+    }
+    const rider = await Rider.findOne({ _id: riderId, restaurantId, isActive: true }).lean();
+    if (!rider) {
+      return res.status(404).json({ error: 'Rider not found' });
+    }
+    const order = await Order.findOne({ _id: orderId, restaurantId });
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+    if (order.orderType !== 'delivery') {
+      return res.status(400).json({ error: 'Only delivery orders can have a rider assigned' });
+    }
+    order.delivery = order.delivery || {};
+    order.delivery.riderId = rider._id;
+    order.delivery.riderName = rider.name;
+    order.status = 'out_for_delivery';
+    await order.save();
+
+    const io = req.app.get('io');
+    if (io) {
+      const payload = order.toObject();
+      io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+      io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
+    }
+
+    sendPushForOrder(order._id, 'Out for delivery', 'Your order is on the way.')
+      .catch((err) => console.error('[push]', err.message));
+
+    res.json(order);
+  } catch (err) {
+    next(err);
+  }
+}

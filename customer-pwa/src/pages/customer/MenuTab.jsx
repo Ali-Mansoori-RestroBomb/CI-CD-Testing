@@ -1,0 +1,280 @@
+import { useEffect, useMemo } from 'react';
+import { RECOMMENDED_CATEGORY, ALL_CATEGORY } from '../../constants/menu.js';
+import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
+import {
+  MenuHeader,
+  BannerCarousel,
+  VegFilter,
+  GroupOrderBanner,
+  RecommendedStrip,
+  MenuCategoryTabs,
+  MenuItemCard,
+} from '../../components/menu/index.js';
+
+export default function MenuTab() {
+  const ctx = useCustomerSession();
+  const {
+    deliveryOnly,
+    tableInfo,
+    menu,
+    error,
+    setError,
+    menuSearchQuery,
+    setMenuSearchQuery,
+    restaurantName,
+    restaurantRating,
+    welcomeBackName,
+    activeCategory,
+    setActiveCategory,
+    vegFilter,
+    setVegFilter,
+    cart,
+    instructions,
+    customerSuggestions,
+    dishSummaryMap,
+    suggestionIds,
+    tablePriceZone,
+    showVariantSelector,
+    selectedVariantByItem,
+    setReviewModalDish,
+    setSelectedItemDetail,
+    setDetailSheetQty,
+    addToCart,
+    setCartInstruction,
+    handleVariantSelect,
+    getEffectivePrice,
+    isGroupOrder,
+    isGroupStarter,
+    joinCode,
+    copyJoinLink,
+    handleLeaveGroup,
+  } = ctx;
+
+  const allItems = menu?.items || [];
+  const searchLower = (menuSearchQuery || '').trim().toLowerCase();
+  const itemsFilteredBySearch =
+    searchLower === ''
+      ? allItems
+      : allItems.filter(
+          (item) =>
+            (item.name && item.name.toLowerCase().includes(searchLower)) ||
+            (item.description && item.description.toLowerCase().includes(searchLower))
+        );
+  const itemsFilteredByVeg =
+    vegFilter === 'all'
+      ? itemsFilteredBySearch
+      : vegFilter === 'veg'
+        ? itemsFilteredBySearch.filter((item) => item.isVeg !== false)
+        : itemsFilteredBySearch.filter((item) => item.isVeg === false);
+  const itemsByCategory = useMemo(
+    () =>
+      itemsFilteredByVeg.reduce((acc, item) => {
+        (acc[item.category] = acc[item.category] || []).push(item);
+        return acc;
+      }, {}),
+    [itemsFilteredByVeg]
+  );
+  const categoryKeys = Object.keys(itemsByCategory);
+  const recommendedFilteredBySearch =
+    activeCategory === RECOMMENDED_CATEGORY && searchLower
+      ? customerSuggestions.filter(
+          (s) =>
+            (s.name && s.name.toLowerCase().includes(searchLower)) ||
+            (s.description && s.description.toLowerCase().includes(searchLower))
+        )
+      : customerSuggestions;
+
+  useEffect(() => {
+    const validKeys = categoryKeys.length > 0 ? [ALL_CATEGORY, ...categoryKeys] : [];
+    if (customerSuggestions.length > 0) validKeys.push(RECOMMENDED_CATEGORY);
+    if (validKeys.length === 0) {
+      setActiveCategory('');
+      return;
+    }
+    setActiveCategory((prev) => {
+      if (!prev || !validKeys.includes(prev)) return validKeys[0];
+      return prev;
+    });
+  }, [menu?.items, menuSearchQuery, customerSuggestions.length, vegFilter]);
+
+  const handleVariantSelectLocal = (itemId, variant) => {
+    handleVariantSelect(itemId, variant);
+  };
+
+  return (
+    <>
+      {/* Single sticky bar: header + veg filter + category pills stay together (no gap on scroll) */}
+      <div className="sticky top-0 z-10 bg-white shadow-sm">
+        <MenuHeader
+          restaurantName={restaurantName}
+          tableNumber={tableInfo?.tableNumber}
+          welcomeBackName={welcomeBackName}
+          restaurantRating={restaurantRating}
+          menuSearchQuery={menuSearchQuery}
+          onSearchChange={setMenuSearchQuery}
+          deliveryOnly={deliveryOnly}
+        />
+        <VegFilter value={vegFilter} onChange={setVegFilter} />
+        {(categoryKeys.length > 0 || customerSuggestions.length > 0) && (
+          <MenuCategoryTabs
+            categoryKeys={categoryKeys}
+            activeCategory={activeCategory}
+            onCategoryChange={setActiveCategory}
+            hasRecommendations={customerSuggestions.length > 0}
+          />
+        )}
+      </div>
+
+      {menu?.banners?.length > 0 && <BannerCarousel banners={menu.banners} />}
+
+      {isGroupOrder && (
+        <GroupOrderBanner
+          isGroupStarter={isGroupStarter}
+          joinCode={joinCode}
+          onCopyLink={copyJoinLink}
+          onLeaveGroup={handleLeaveGroup}
+        />
+      )}
+
+      <RecommendedStrip
+        title="Recommended for you"
+        subtitle="Based on your orders"
+        items={customerSuggestions}
+        onAddToCart={addToCart}
+      />
+
+      <main className="mx-auto max-w-2xl p-4 pb-6">
+        {error && (
+          <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+            {error}
+          </div>
+        )}
+
+        {activeCategory === RECOMMENDED_CATEGORY && (
+          <section className="mb-8">
+            <h2 className="mb-4 text-lg font-semibold text-gray-900">Recommended for you</h2>
+            <div className="space-y-4">
+              {recommendedFilteredBySearch.length === 0 ? (
+                <p className="text-sm text-gray-500">No matching recommendations.</p>
+              ) : (
+                recommendedFilteredBySearch.map((item) => {
+                  const itemId = item._id?.toString?.() ?? item._id;
+                  const qty =
+                    cart.find(
+                      (c) =>
+                        (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
+                        c.price === item.price
+                    )?.quantity || 0;
+                  return (
+                    <MenuItemCard
+                      key={item._id}
+                      item={item}
+                      effectivePrice={item.price}
+                      cartQty={qty}
+                      instructions={instructions[item._id] || ''}
+                      showVariantSelector={false}
+                      selectedVariant={null}
+                      dishSummary={dishSummaryMap[itemId]}
+                      isSuggested={suggestionIds.has(itemId)}
+                      tablePriceZone={tablePriceZone}
+                      onAddToCart={addToCart}
+                      onSetInstruction={(id, value) => setCartInstruction(id, value)}
+                      onVariantSelect={handleVariantSelectLocal}
+                      onSeeReviews={(_, summary) => setReviewModalDish({ item, summary })}
+                      onViewDetail={(item) => {
+                        setSelectedItemDetail(item);
+                        setDetailSheetQty(1);
+                      }}
+                    />
+                  );
+                })
+              )}
+            </div>
+          </section>
+        )}
+
+        {activeCategory === ALL_CATEGORY &&
+          categoryKeys.map((cat) => (
+            <section key={cat} className="mb-8">
+              <h2 className="mb-4 text-lg font-semibold text-gray-900">{cat}</h2>
+              <div className="space-y-4">
+                {itemsByCategory[cat].map((item) => {
+                  const itemId = item._id?.toString?.() ?? item._id;
+                  const qty =
+                    cart.find(
+                      (c) =>
+                        (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
+                        c.price === getEffectivePrice(item)
+                    )?.quantity || 0;
+                  return (
+                    <MenuItemCard
+                      key={item._id}
+                      item={item}
+                      effectivePrice={getEffectivePrice(item)}
+                      cartQty={qty}
+                      instructions={instructions[item._id] || ''}
+                      showVariantSelector={showVariantSelector}
+                      selectedVariant={selectedVariantByItem[itemId]}
+                      dishSummary={dishSummaryMap[itemId]}
+                      isSuggested={suggestionIds.has(itemId)}
+                      tablePriceZone={tablePriceZone}
+                      onAddToCart={addToCart}
+                      onSetInstruction={(id, value) => setCartInstruction(id, value)}
+                      onVariantSelect={handleVariantSelectLocal}
+                      onSeeReviews={(_, summary) => setReviewModalDish({ item, summary })}
+                      onViewDetail={(item) => {
+                        setSelectedItemDetail(item);
+                        setDetailSheetQty(1);
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+
+        {activeCategory &&
+          activeCategory !== RECOMMENDED_CATEGORY &&
+          activeCategory !== ALL_CATEGORY &&
+          itemsByCategory[activeCategory] && (
+            <section className="mb-8">
+              <h2 className="mb-4 text-lg font-semibold text-gray-900">{activeCategory}</h2>
+              <div className="space-y-4">
+                {itemsByCategory[activeCategory].map((item) => {
+                  const itemId = item._id?.toString?.() ?? item._id;
+                  const qty =
+                    cart.find(
+                      (c) =>
+                        (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
+                        c.price === getEffectivePrice(item)
+                    )?.quantity || 0;
+                  return (
+                    <MenuItemCard
+                      key={item._id}
+                      item={item}
+                      effectivePrice={getEffectivePrice(item)}
+                      cartQty={qty}
+                      instructions={instructions[item._id] || ''}
+                      showVariantSelector={showVariantSelector}
+                      selectedVariant={selectedVariantByItem[itemId]}
+                      dishSummary={dishSummaryMap[itemId]}
+                      isSuggested={suggestionIds.has(itemId)}
+                      tablePriceZone={tablePriceZone}
+                      onAddToCart={addToCart}
+                      onSetInstruction={(id, value) => setCartInstruction(id, value)}
+                      onVariantSelect={handleVariantSelectLocal}
+                      onSeeReviews={(_, summary) => setReviewModalDish({ item, summary })}
+                      onViewDetail={(item) => {
+                        setSelectedItemDetail(item);
+                        setDetailSheetQty(1);
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </section>
+          )}
+      </main>
+    </>
+  );
+}

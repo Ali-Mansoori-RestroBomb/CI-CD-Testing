@@ -1,0 +1,86 @@
+import Order from '../models/Order.js';
+import Restaurant from '../models/Restaurant.js';
+
+export async function listMyDeliveries(req, res, next) {
+  try {
+    const { restaurantId, riderId } = req.user;
+    const orders = await Order.find({
+      restaurantId,
+      'delivery.riderId': riderId,
+      status: { $in: ['out_for_delivery', 'delivered'] },
+    })
+      .sort({ updatedAt: -1 })
+      .select(
+        'orderNumber status delivery items subtotal total deliveryCharge createdAt estimatedTime readyAt customerName customerPhone'
+      )
+      .lean();
+    let restaurantName = null;
+    if (orders.length > 0) {
+      const r = await Restaurant.findById(restaurantId).select('name').lean();
+      restaurantName = r?.name ?? null;
+    }
+    res.json({
+      orders,
+      restaurantName,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getDeliveryDetail(req, res, next) {
+  try {
+    const { restaurantId, riderId } = req.user;
+    const { orderId } = req.params;
+    const order = await Order.findOne({
+      _id: orderId,
+      restaurantId,
+      'delivery.riderId': riderId,
+      status: { $in: ['out_for_delivery', 'delivered'] },
+    })
+      .lean();
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+    const restaurant = await Restaurant.findById(restaurantId).select('name').lean();
+    res.json({
+      ...order,
+      restaurantName: restaurant?.name ?? null,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function markDelivered(req, res, next) {
+  try {
+    const { restaurantId, riderId } = req.user;
+    const { orderId } = req.params;
+    const { status } = req.body;
+    if (status !== 'delivered') {
+      return res.status(400).json({ error: 'Only status "delivered" is allowed' });
+    }
+    const order = await Order.findOne({
+      _id: orderId,
+      restaurantId,
+      'delivery.riderId': riderId,
+      status: 'out_for_delivery',
+    });
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found or already delivered' });
+    }
+    order.status = 'delivered';
+    await order.save();
+
+    const io = req.app.get('io');
+    if (io) {
+      const payload = order.toObject();
+      io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+      io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
+    }
+
+    res.json(order);
+  } catch (err) {
+    next(err);
+  }
+}

@@ -1,0 +1,109 @@
+import { verifyToken } from '../services/auth.service.js';
+
+export function authenticate(req, res, next) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  const token = authHeader.slice(7);
+  try {
+    const decoded = verifyToken(token);
+    req.user = {
+      id: decoded.id,
+      email: decoded.email,
+      role: decoded.role,
+      restaurantId: decoded.restaurantId || null,
+    };
+    next();
+  } catch (err) {
+    return res.status(401).json({ error: 'Invalid or expired token' });
+  }
+}
+
+export function authorize(...roles) {
+  return (req, res, next) => {
+    if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
+    if (!roles.includes(req.user.role)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    next();
+  };
+}
+
+export const requireOwner = [authenticate, authorize('owner')];
+export const requireSuperadmin = [authenticate, authorize('superadmin')];
+
+/** Require user to have one of the roles and have restaurantId (for restaurant-scoped routes). */
+export function requireRestaurantRole(...roles) {
+  return (req, res, next) => {
+    if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
+    if (!req.user.restaurantId) return res.status(403).json({ error: 'Forbidden' });
+    if (!roles.includes(req.user.role)) return res.status(403).json({ error: 'Forbidden' });
+    next();
+  };
+}
+
+export const requireOwnerOrManager = [authenticate, requireRestaurantRole('owner', 'manager')];
+export const requireOrdersTableMap = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor')];
+export const requireKitchen = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen')];
+/** Billing-only: tables list, bill, invoice, close-session, bill-requests. Cashier can use these. */
+export const requireBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier')];
+/** Table map data (active-by-table). Cashier can see table status / asked for bill. */
+export const requireTableMapOrBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'cashier')];
+
+/** Any authenticated user with restaurantId (for GET /me). */
+export function requireRestaurantAuth(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
+  if (!req.user.restaurantId) return res.status(403).json({ error: 'Forbidden' });
+  next();
+}
+export const requireRestaurant = [authenticate, requireRestaurantAuth];
+
+/** Call in controllers: ensure req.user can access this restaurant with one of the roles. Returns restaurantId or throws 403. */
+export function assertRestaurantAccess(req, allowedRoles) {
+  const restaurantId = req.params.restaurantId;
+  if (!restaurantId || req.user.restaurantId?.toString() !== restaurantId) {
+    const err = new Error('Forbidden');
+    err.status = 403;
+    throw err;
+  }
+  if (!allowedRoles.includes(req.user.role)) {
+    const err = new Error('Forbidden');
+    err.status = 403;
+    throw err;
+  }
+  return restaurantId;
+}
+
+/** For rider-scoped routes: verify JWT and require role === 'rider'. Attach riderId, restaurantId. */
+export function authenticateRider(req, res, next) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  const token = authHeader.slice(7);
+  try {
+    const decoded = verifyToken(token);
+    if (decoded.role !== 'rider') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    req.user = {
+      id: decoded.id ?? decoded.riderId,
+      riderId: decoded.riderId ?? decoded.id,
+      restaurantId: decoded.restaurantId || null,
+      role: 'rider',
+    };
+    next();
+  } catch (err) {
+    return res.status(401).json({ error: 'Invalid or expired token' });
+  }
+}
+
+export function requireRider(req, res, next) {
+  if (!req.user || req.user.role !== 'rider' || !req.user.riderId) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  next();
+}
+
+export const requireRiderAuth = [authenticateRider, requireRider];

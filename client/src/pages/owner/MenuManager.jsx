@@ -1,0 +1,680 @@
+import { useState, useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
+import axios from '../../api/axiosInstance.js';
+import { useAuthStore } from '../../store/authStore.js';
+import { useRestaurant } from '../../context/RestaurantContext.jsx';
+import { hasPlanFeature } from '../../config/plans.js';
+import Card from '../../components/ui/Card.jsx';
+import Button from '../../components/ui/Button.jsx';
+import Input from '../../components/ui/Input.jsx';
+import Alert from '../../components/ui/Alert.jsx';
+import PageHeader from '../../components/ui/PageHeader.jsx';
+import Badge from '../../components/ui/Badge.jsx';
+import EmptyState from '../../components/ui/EmptyState.jsx';
+import Skeleton from '../../components/ui/Skeleton.jsx';
+import { IconMenu, IconDocument } from '../../components/icons/index.jsx';
+
+const SPICE_OPTIONS = ['none', 'mild', 'medium', 'hot'];
+
+export default function MenuManager() {
+  const user = useAuthStore((s) => s.user);
+  const restaurant = useRestaurant();
+  const restaurantId = user?.restaurantId;
+  const canImportCsv = restaurant && hasPlanFeature(restaurant, 'csvImport');
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [editingId, setEditingId] = useState(null);
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState({
+    category: '',
+    name: '',
+    description: '',
+    price: '',
+    imageUrl: '',
+    isVeg: true,
+    spiceLevel: 'none',
+    prepTime: 10,
+    sortOrder: 0,
+    priceVariants: [],
+    ingredients: '',
+    allergens: '',
+    tasteProfile: '',
+  });
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [categories, setCategories] = useState([]);
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [availabilityFilter, setAvailabilityFilter] = useState('');
+  const [vegFilter, setVegFilter] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showImport, setShowImport] = useState(false);
+  const [importMode, setImportMode] = useState('merge');
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState(null);
+  const [importFile, setImportFile] = useState(null);
+  const [zomatoSyncMessage, setZomatoSyncMessage] = useState(null);
+  const csvFileInputRef = useRef(null);
+
+  const fetchCategories = () => {
+    if (!restaurantId) return;
+    axios.get(`/restaurants/${restaurantId}/menu/categories`).then(({ data }) => setCategories(data)).catch(() => {});
+  };
+
+  const fetchItems = () => {
+    if (!restaurantId) return;
+    const params = new URLSearchParams();
+    if (categoryFilter) params.set('category', categoryFilter);
+    if (availabilityFilter) params.set('isAvailable', availabilityFilter);
+    if (vegFilter) params.set('isVeg', vegFilter);
+    if (searchQuery.trim()) params.set('search', searchQuery.trim());
+    axios
+      .get(`/restaurants/${restaurantId}/menu/items?${params.toString()}`)
+      .then(({ data }) => setItems(data))
+      .catch(() => setError('Failed to load menu'))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    fetchCategories();
+  }, [restaurantId]);
+
+  useEffect(() => {
+    setLoading(true);
+    fetchItems();
+  }, [restaurantId, categoryFilter, availabilityFilter, vegFilter, searchQuery]);
+
+  const resetForm = () => {
+    setForm({
+      category: '',
+      name: '',
+      description: '',
+      price: '',
+      imageUrl: '',
+      isVeg: true,
+      spiceLevel: 'none',
+      prepTime: 10,
+      sortOrder: 0,
+      priceVariants: [],
+      ingredients: '',
+      allergens: '',
+      tasteProfile: '',
+    });
+    setEditingId(null);
+    setShowForm(false);
+  };
+
+  const usePriceVariants = form.priceVariants.length > 0;
+  const addPriceVariant = () => {
+    const keys = ['default', 'ac', 'non_ac'];
+    let nextKey = keys.find((k) => !form.priceVariants.some((v) => v.key === k)) || `variant_${form.priceVariants.length}`;
+    setForm((p) => ({
+      ...p,
+      priceVariants: [...p.priceVariants, { key: nextKey, label: nextKey === 'ac' ? 'AC' : nextKey === 'non_ac' ? 'Non-AC' : nextKey, price: '' }],
+    }));
+  };
+  const updatePriceVariant = (index, field, value) => {
+    setForm((p) => {
+      const next = [...p.priceVariants];
+      next[index] = { ...next[index], [field]: value };
+      if (field === 'key' && !next[index].label) next[index].label = value;
+      return { ...p, priceVariants: next };
+    });
+  };
+  const removePriceVariant = (index) => {
+    setForm((p) => ({ ...p, priceVariants: p.priceVariants.filter((_, i) => i !== index) }));
+  };
+
+  const downloadTemplate = () => {
+    if (!restaurantId) return;
+    axios
+      .get(`/restaurants/${restaurantId}/menu/csv-template`, { responseType: 'blob' })
+      .then(({ data }) => {
+        const url = URL.createObjectURL(data);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'menu-import-template.csv';
+        a.click();
+        URL.revokeObjectURL(url);
+      })
+      .catch(() => setError('Failed to download template'));
+  };
+
+  const handleImportSubmit = () => {
+    if (!restaurantId || !importFile) {
+      setError('Select a CSV file');
+      return;
+    }
+    setError('');
+    setImporting(true);
+    setImportResult(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const csv = reader.result;
+      axios
+        .post(`/restaurants/${restaurantId}/menu/import-csv`, { csv, mode: importMode })
+        .then(({ data }) => {
+          setImportResult(data);
+          fetchCategories();
+          fetchItems();
+          setImportFile(null);
+        })
+        .catch((err) => setError(err.response?.data?.error || 'Import failed'))
+        .finally(() => setImporting(false));
+    };
+    reader.readAsText(importFile);
+  };
+
+  const handleSyncZomato = () => {
+    if (!restaurantId) return;
+    setZomatoSyncMessage(null);
+    axios
+      .post(`/restaurants/${restaurantId}/menu/sync-zomato`)
+      .then(() => setZomatoSyncMessage('Sync completed.'))
+      .catch((err) => setZomatoSyncMessage(err.response?.data?.error || 'Sync not available. Use CSV import.'));
+  };
+
+  const handleImageUpload = (e) => {
+    const file = e.target?.files?.[0];
+    if (!file || !file.type.startsWith('image/')) return;
+    setUploadingImage(true);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = reader.result;
+      axios
+        .post('/public/upload-photo', { image: dataUrl })
+        .then(({ data }) => setForm((p) => ({ ...p, imageUrl: data.url || '' })))
+        .catch(() => setError('Image upload failed'))
+        .finally(() => setUploadingImage(false));
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    setError('');
+    let price = Number(form.price) || 0;
+    let priceVariants = undefined;
+    if (usePriceVariants && form.priceVariants.length > 0) {
+      priceVariants = form.priceVariants
+        .map((v) => ({ key: String(v.key).trim() || 'default', label: String(v.label).trim() || v.key, price: Number(v.price) || 0 }))
+        .filter((v) => v.key && v.label);
+      if (priceVariants.length > 0) price = priceVariants[0].price;
+    }
+    const payload = {
+      ...form,
+      price,
+      prepTime: Number(form.prepTime) || 10,
+      sortOrder: Number(form.sortOrder) || 0,
+      imageUrl: form.imageUrl || undefined,
+      priceVariants: priceVariants && priceVariants.length > 0 ? priceVariants : undefined,
+      ingredients: form.ingredients?.trim() || undefined,
+      allergens: form.allergens ? form.allergens.split(',').map((a) => a.trim()).filter(Boolean) : undefined,
+      tasteProfile: form.tasteProfile?.trim() || undefined,
+    };
+    if (editingId) {
+      axios
+        .patch(`/restaurants/${restaurantId}/menu/items/${editingId}`, payload)
+        .then(() => { fetchCategories(); fetchItems(); resetForm(); })
+        .catch((err) => setError(err.response?.data?.error || 'Update failed'));
+    } else {
+      axios
+        .post(`/restaurants/${restaurantId}/menu/items`, payload)
+        .then(() => { fetchCategories(); fetchItems(); resetForm(); })
+        .catch((err) => setError(err.response?.data?.error || 'Create failed'));
+    }
+  };
+
+  const handleToggleAvailable = (item) => {
+    axios
+      .patch(`/restaurants/${restaurantId}/menu/items/${item._id}`, {
+        isAvailable: !item.isAvailable,
+      })
+      .then(() => { fetchCategories(); fetchItems(); })
+      .catch(() => setError('Update failed'));
+  };
+
+  const handleDelete = (itemId) => {
+    if (!window.confirm('Delete this item?')) return;
+    axios
+      .delete(`/restaurants/${restaurantId}/menu/items/${itemId}`)
+      .then(() => { fetchCategories(); fetchItems(); })
+      .catch(() => setError('Delete failed'));
+  };
+
+  const startEdit = (item) => {
+    setForm({
+      category: item.category,
+      name: item.name,
+      description: item.description || '',
+      price: item.price,
+      imageUrl: item.imageUrl || '',
+      isVeg: item.isVeg !== false,
+      spiceLevel: item.spiceLevel || 'none',
+      prepTime: item.prepTime ?? 10,
+      sortOrder: item.sortOrder ?? 0,
+      priceVariants: Array.isArray(item.priceVariants) && item.priceVariants.length > 0
+        ? item.priceVariants.map((v) => ({ key: v.key, label: v.label, price: v.price }))
+        : [],
+      ingredients: item.ingredients || '',
+      allergens: Array.isArray(item.allergens) ? item.allergens.join(', ') : (item.allergens || ''),
+      tasteProfile: item.tasteProfile || '',
+    });
+    setEditingId(item._id);
+    setShowForm(true);
+  };
+
+  return (
+    <div className="mx-auto max-w-4xl">
+      <PageHeader
+        title="Menu"
+        description="Manage your menu items."
+        actions={
+          !showForm ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" size="sm" onClick={downloadTemplate}>
+                Download template
+              </Button>
+              {canImportCsv && (
+                <Button variant="secondary" size="sm" onClick={() => { setShowImport(true); setImportResult(null); setImportFile(null); }}>
+                  Import CSV
+                </Button>
+              )}
+              <Button onClick={() => setShowForm(true)}>Add item</Button>
+            </div>
+          ) : null
+        }
+      />
+
+      {error && (
+        <Alert variant="error" className="mb-6">
+          {error}
+        </Alert>
+      )}
+
+      {!showImport && (
+        <div className="mb-6 rounded-xl border border-primary-100 bg-primary-50/50 p-4">
+          <h3 className="mb-1 text-sm font-semibold text-gray-900">Import / Zomato</h3>
+          {restaurant?.settings?.previousSystem && restaurant.settings.previousSystem !== 'none' && (
+            <p className="mb-2 text-sm text-gray-700">
+              You&apos;re switching from {restaurant.settings.previousSystem === 'petpooja' ? 'Petpooja' : restaurant.settings.previousSystem === 'posist' ? 'POSist' : restaurant.settings.previousSystem === 'zomato' ? 'Zomato' : restaurant.settings.previousSystem === 'dotpe' ? 'DotPe' : 'Excel/Sheets'} — download our template and follow the guide below.
+            </p>
+          )}
+          <p className="mb-3 text-sm text-gray-600">
+            Zomato doesn&apos;t offer a direct menu CSV download. You can (1) Use our CSV template and fill from your Zomato listing manually, or (2) Use any export tool that outputs name, category, price, veg/non-veg, then import here.
+          </p>
+          <p className="mb-2 text-sm text-gray-600">Switching from Petpooja, POSist, or Excel? See our guides below.</p>
+          <div className="mb-3 flex flex-wrap gap-2">
+            <Link to="/help/switch-from-petpooja" className="text-sm font-medium text-primary-600 hover:underline">Switch from Petpooja</Link>
+            <span className="text-gray-400">·</span>
+            <Link to="/help/switch-from-posist" className="text-sm font-medium text-primary-600 hover:underline">Switch from POSist</Link>
+            <span className="text-gray-400">·</span>
+            <Link to="/help/switch-from-zomato" className="text-sm font-medium text-primary-600 hover:underline">Switch from Zomato</Link>
+            <span className="text-gray-400">·</span>
+            <Link to="/help/import-from-excel" className="text-sm font-medium text-primary-600 hover:underline">Import from Excel</Link>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={downloadTemplate}>Download CSV template</Button>
+            {canImportCsv && (
+              <Button variant="secondary" size="sm" onClick={() => { setShowImport(true); setImportResult(null); setImportFile(null); setZomatoSyncMessage(null); }}>Import CSV</Button>
+            )}
+            <Button variant="secondary" size="sm" onClick={handleSyncZomato}>Sync from Zomato</Button>
+            {zomatoSyncMessage && <span className="text-sm text-gray-600">{zomatoSyncMessage}</span>}
+          </div>
+        </div>
+      )}
+
+      {showImport && (
+        <Card className="mb-6">
+          <h3 className="mb-2 text-lg font-semibold text-gray-900">Import from CSV</h3>
+          <p className="mb-4 text-sm text-gray-500">
+            Zomato doesn&apos;t provide a direct menu CSV export. Use our template and fill from your menu or any source.
+          </p>
+          <div className="mb-4 flex flex-wrap items-start gap-6">
+            <div className="shrink-0">
+              <input
+                ref={csvFileInputRef}
+                type="file"
+                accept=".csv,text/csv,text/plain"
+                onChange={(e) => setImportFile(e.target.files?.[0] || null)}
+                className="sr-only"
+              />
+              <button
+                type="button"
+                onClick={() => csvFileInputRef.current?.click()}
+                className="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-gray-300 bg-surface-50 px-8 py-6 text-center transition hover:border-primary-400 hover:bg-primary-50/30 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2"
+              >
+                <span className="rounded-full bg-gray-200 p-3 text-gray-500">
+                  <IconDocument />
+                </span>
+                <span className="text-sm font-medium text-gray-700">
+                  {importFile ? importFile.name : 'Choose CSV file'}
+                </span>
+                <span className="text-xs text-gray-500">
+                  {importFile ? 'Click to change' : '.csv or .txt'}
+                </span>
+              </button>
+              {importFile && (
+                <Button variant="ghost" size="sm" className="mt-2 text-gray-500" onClick={() => setImportFile(null)}>
+                  Clear file
+                </Button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-4">
+              <label className="flex items-center gap-2">
+                <input type="radio" name="importMode" checked={importMode === 'merge'} onChange={() => setImportMode('merge')} className="rounded border-gray-300" />
+                Merge (update existing by name+category)
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="radio" name="importMode" checked={importMode === 'replace'} onChange={() => setImportMode('replace')} className="rounded border-gray-300" />
+                Replace (delete all, then import)
+              </label>
+            </div>
+            <Button onClick={handleImportSubmit} disabled={!importFile || importing} loading={importing}>
+              Import
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => { setShowImport(false); setImportResult(null); }}>Close</Button>
+          </div>
+          {importResult && (
+            <div className="rounded-lg border border-gray-200 bg-surface-50 p-3 text-sm">
+              <p className="font-medium text-gray-900">Result: {importResult.created} created, {importResult.updated} updated.</p>
+              {importResult.errors?.length > 0 && (
+                <div>
+                  <p className="mt-1 text-danger-600">{importResult.errors.length} row(s) had errors:</p>
+                  <ul className="mt-1 list-inside list-disc text-gray-700">
+                    {importResult.errors.slice(0, 10).map((e, i) => (
+                      <li key={i}>Row {e.row}: {e.message}</li>
+                    ))}
+                    {importResult.errors.length > 10 && <li>… and {importResult.errors.length - 10} more</li>}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </Card>
+      )}
+
+      {loading ? (
+        <div className="space-y-4 mb-6">
+          <Skeleton className="h-32 w-full rounded-xl" />
+          <Skeleton className="h-24 w-full rounded-xl" />
+          <Skeleton className="h-24 w-full rounded-xl" />
+        </div>
+      ) : showForm ? (
+      <Card className="mb-6">
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <Input
+              label="Category"
+              value={form.category}
+              onChange={(e) => setForm((p) => ({ ...p, category: e.target.value }))}
+              placeholder="e.g. Starters, Mains"
+              required
+            />
+            <Input
+              label="Name"
+              value={form.name}
+              onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
+              required
+            />
+            <Input
+              label="Description"
+              value={form.description}
+              onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
+            />
+            <Input
+              label="Ingredients (optional)"
+              value={form.ingredients}
+              onChange={(e) => setForm((p) => ({ ...p, ingredients: e.target.value }))}
+              placeholder="e.g. Paneer, tomatoes, spices"
+            />
+            <Input
+              label="Allergens (optional, comma-separated)"
+              value={form.allergens}
+              onChange={(e) => setForm((p) => ({ ...p, allergens: e.target.value }))}
+              placeholder="e.g. Dairy, Nuts"
+            />
+            <Input
+              label="Taste profile (optional)"
+              value={form.tasteProfile}
+              onChange={(e) => setForm((p) => ({ ...p, tasteProfile: e.target.value }))}
+              placeholder="e.g. Creamy, mild, smoky"
+            />
+            <div>
+              <label className="mb-2 block text-sm font-medium text-gray-700">Pricing</label>
+              <div className="flex gap-4 mb-2">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="priceMode"
+                    checked={!usePriceVariants}
+                    onChange={() => setForm((p) => ({ ...p, priceVariants: [] }))}
+                    className="rounded border-gray-300"
+                  />
+                  Single price
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="priceMode"
+                    checked={usePriceVariants}
+                    onChange={() => { if (!form.priceVariants.length) addPriceVariant(); }}
+                    className="rounded border-gray-300"
+                  />
+                  Multiple (e.g. AC / Non-AC)
+                </label>
+              </div>
+              {!usePriceVariants ? (
+                <Input
+                  type="number"
+                  step="0.01"
+                  label="Price (₹)"
+                  value={form.price}
+                  onChange={(e) => setForm((p) => ({ ...p, price: e.target.value }))}
+                  required
+                />
+              ) : (
+                <div className="space-y-2">
+                  {form.priceVariants.map((v, i) => (
+                    <div key={i} className="flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 p-2">
+                      <input
+                        type="text"
+                        placeholder="Key (e.g. ac)"
+                        value={v.key}
+                        onChange={(e) => updatePriceVariant(i, 'key', e.target.value)}
+                        className="w-24 rounded border border-gray-300 px-2 py-1 text-sm"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Label (e.g. AC)"
+                        value={v.label}
+                        onChange={(e) => updatePriceVariant(i, 'label', e.target.value)}
+                        className="w-24 rounded border border-gray-300 px-2 py-1 text-sm"
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        placeholder="Price"
+                        value={v.price}
+                        onChange={(e) => updatePriceVariant(i, 'price', e.target.value)}
+                        className="w-20 rounded border border-gray-300 px-2 py-1 text-sm"
+                      />
+                      <Button type="button" variant="ghost" size="sm" onClick={() => removePriceVariant(i)}>Remove</Button>
+                    </div>
+                  ))}
+                  <Button type="button" variant="secondary" size="sm" onClick={addPriceVariant}>Add variant</Button>
+                </div>
+              )}
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700">Image</label>
+              <div className="flex items-center gap-3">
+                {uploadingImage ? (
+                  <Skeleton className="h-20 w-20 shrink-0 rounded-lg" />
+                ) : form.imageUrl ? (
+                  <div className="flex items-center gap-2">
+                    <img src={form.imageUrl} alt="" className="h-20 w-20 rounded-lg border border-gray-200 object-cover" />
+                    <Button type="button" variant="ghost" size="sm" onClick={() => setForm((p) => ({ ...p, imageUrl: '' }))}>
+                      Remove
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="h-20 w-20 shrink-0 rounded-lg border border-dashed border-gray-300 bg-surface-50 flex items-center justify-center text-xs text-gray-500">
+                    No image
+                  </div>
+                )}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/gif,image/webp"
+                  onChange={handleImageUpload}
+                  disabled={uploadingImage}
+                  className="text-sm"
+                />
+                {uploadingImage && <span className="text-sm text-gray-500">Uploading…</span>}
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700">Veg</label>
+              <input
+                type="checkbox"
+                checked={form.isVeg}
+                onChange={(e) => setForm((p) => ({ ...p, isVeg: e.target.checked }))}
+                className="rounded border-gray-300"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700">Spice</label>
+              <select
+                value={form.spiceLevel}
+                onChange={(e) => setForm((p) => ({ ...p, spiceLevel: e.target.value }))}
+                className="w-full rounded-lg border border-gray-300 px-3 py-2"
+              >
+                {SPICE_OPTIONS.map((o) => (
+                  <option key={o} value={o}>{o}</option>
+                ))}
+              </select>
+            </div>
+            <Input
+              type="number"
+              label="Prep time (min)"
+              value={form.prepTime}
+              onChange={(e) => setForm((p) => ({ ...p, prepTime: e.target.value }))}
+            />
+            <div className="flex gap-2">
+              <Button type="submit">{editingId ? 'Save' : 'Add'}</Button>
+              <Button type="button" variant="secondary" onClick={resetForm}>Cancel</Button>
+            </div>
+          </form>
+      </Card>
+      ) : null}
+
+      {!loading && items.length === 0 && !showForm && (
+        <EmptyState
+          icon={<IconMenu />}
+          title="No menu items yet"
+          description="Add your first item or adjust filters."
+          action={<Button onClick={() => setShowForm(true)}>Add item</Button>}
+        />
+      )}
+
+      {!loading && items.length > 0 && (
+        <>
+          <div className="mb-4 flex flex-wrap items-center gap-3">
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+            >
+              <option value="">All categories</option>
+              {(categories.length ? categories : [...new Set(items.map((i) => i.category))].filter(Boolean).sort()).map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+            <select
+              value={availabilityFilter}
+              onChange={(e) => setAvailabilityFilter(e.target.value)}
+              className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+            >
+              <option value="">All</option>
+              <option value="true">Available</option>
+              <option value="false">Unavailable</option>
+            </select>
+            <select
+              value={vegFilter}
+              onChange={(e) => setVegFilter(e.target.value)}
+              className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+            >
+              <option value="">All</option>
+              <option value="true">Veg</option>
+              <option value="false">Non-veg</option>
+            </select>
+            <input
+              type="search"
+              placeholder="Search name or description..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="rounded-lg border border-gray-300 px-3 py-2 text-sm min-w-[200px] focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+            />
+          </div>
+          <Card padding="none">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-gray-200 bg-surface-50">
+                    <th className="px-4 py-3 font-medium text-gray-600">Image</th>
+                    <th className="px-4 py-3 font-medium text-gray-600">Category</th>
+                    <th className="px-4 py-3 font-medium text-gray-600">Name</th>
+                    <th className="px-4 py-3 font-medium text-gray-600">Description</th>
+                    <th className="px-4 py-3 font-medium text-gray-600">Price</th>
+                    <th className="px-4 py-3 font-medium text-gray-600">Veg</th>
+                    <th className="px-4 py-3 font-medium text-gray-600">Spice</th>
+                    <th className="px-4 py-3 font-medium text-gray-600">Availability</th>
+                    <th className="px-4 py-3 font-medium text-gray-600">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map((item) => (
+                    <tr key={item._id} className="border-b border-gray-100 hover:bg-surface-50/50 transition">
+                      <td className="px-4 py-3">
+                        {item.imageUrl ? (
+                          <img src={item.imageUrl} alt="" className="h-10 w-10 rounded object-cover" />
+                        ) : (
+                          <div className="h-10 w-10 rounded bg-gray-200" />
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-gray-700">{item.category}</td>
+                      <td className="px-4 py-3 font-medium text-gray-900">{item.name}</td>
+                      <td className="px-4 py-3 max-w-[200px] truncate text-gray-600">{item.description || '—'}</td>
+                      <td className="px-4 py-3 font-medium text-gray-700">
+                        {item.priceVariants?.length > 0
+                          ? item.priceVariants.map((v) => `₹${v.price} (${v.label})`).join(' / ')
+                          : `₹${item.price}`}
+                      </td>
+                      <td className="px-4 py-3">
+                        {item.isVeg !== false ? <Badge variant="success">Veg</Badge> : <Badge variant="neutral">Non-veg</Badge>}
+                      </td>
+                      <td className="px-4 py-3">
+                        {item.spiceLevel && item.spiceLevel !== 'none' ? <Badge variant="neutral">{item.spiceLevel}</Badge> : '—'}
+                      </td>
+                      <td className="px-4 py-3">
+                        <Badge variant={item.isAvailable ? 'success' : 'danger'}>{item.isAvailable ? 'Available' : 'Unavailable'}</Badge>
+                        <Button variant="ghost" size="sm" className="ml-1" onClick={() => handleToggleAvailable(item)}>
+                          {item.isAvailable ? 'Off' : 'On'}
+                        </Button>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex gap-1">
+                          <Button variant="secondary" size="sm" onClick={() => startEdit(item)}>Edit</Button>
+                          <Button variant="ghost" size="sm" className="text-danger-600 hover:bg-danger-50" onClick={() => handleDelete(item._id)}>Delete</Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </>
+      )}
+    </div>
+  );
+}

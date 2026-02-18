@@ -1,0 +1,580 @@
+import { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
+import axios from '../../api/axiosInstance.js';
+import { useAuthStore } from '../../store/authStore.js';
+import Card from '../../components/ui/Card.jsx';
+import Alert from '../../components/ui/Alert.jsx';
+import Input from '../../components/ui/Input.jsx';
+import Button from '../../components/ui/Button.jsx';
+import Skeleton from '../../components/ui/Skeleton.jsx';
+import { getTableLimit } from '../../config/plans.js';
+
+const STEPS = ['Restaurant details', 'Tables', 'Printer', 'Download QR'];
+
+export default function OnboardingWizard() {
+  const navigate = useNavigate();
+  const user = useAuthStore((s) => s.user);
+  const restaurantId = user?.restaurantId;
+  const [step, setStep] = useState(0);
+  const [restaurant, setRestaurant] = useState(null);
+  const [tables, setTables] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [form, setForm] = useState({
+    name: '',
+    city: '',
+    address: '',
+    addressLine2: '',
+    state: '',
+    stateCode: '',
+    pincode: '',
+    gstin: '',
+    legalName: '',
+    gstRatePercent: '',
+  });
+  const [tableInput, setTableInput] = useState({ count: 5, defaultIsAc: false, defaultCapacity: 4 });
+  const [previousSystem, setPreviousSystem] = useState('');
+  const [printer, setPrinter] = useState({ printerType: 'none', printerUrl: '' });
+  const [testPrintMessage, setTestPrintMessage] = useState('');
+  const [tableImportFile, setTableImportFile] = useState(null);
+  const [tableImporting, setTableImporting] = useState(false);
+  const [tableImportError, setTableImportError] = useState('');
+  const [tableImportSuccess, setTableImportSuccess] = useState('');
+  const tableCsvInputRef = useRef(null);
+
+  useEffect(() => {
+    if (!restaurantId) return;
+    axios
+      .get('/restaurants/me')
+      .then(({ data }) => {
+        setRestaurant(data);
+        setForm({
+          name: data.name || '',
+          city: data.city || '',
+          address: data.address || '',
+          addressLine2: data.addressLine2 || '',
+          state: data.state || '',
+          stateCode: data.stateCode || '',
+          pincode: data.pincode || '',
+          gstin: data.gstin || '',
+          legalName: data.legalName || '',
+          gstRatePercent: data.settings?.gstRatePercent ?? '',
+        });
+        setPrinter({
+          printerType: data.settings?.printerType || 'none',
+          printerUrl: data.settings?.printerUrl || '',
+        });
+        setPreviousSystem(data.settings?.previousSystem || '');
+      })
+      .catch(() => setError('Failed to load restaurant'))
+      .finally(() => setLoading(false));
+  }, [restaurantId]);
+
+  useEffect(() => {
+    if (step !== 1 || !restaurantId) return;
+    axios
+      .get(`/restaurants/${restaurantId}/tables`)
+      .then(({ data }) => setTables(data))
+      .catch(() => setError('Failed to load tables'));
+  }, [step, restaurantId]);
+
+  const handleSaveDetails = (e) => {
+    e.preventDefault();
+    setError('');
+    setSaving(true);
+    const { gstRatePercent, ...rest } = form;
+    const payload = { ...rest };
+    payload.settings = { previousSystem: previousSystem || null };
+    if (gstRatePercent !== '' && gstRatePercent != null) {
+      const num = Number(gstRatePercent);
+      if (Number.isFinite(num)) payload.settings.gstRatePercent = num;
+    }
+    axios
+      .patch('/restaurants/me', payload)
+      .then(({ data }) => {
+        setRestaurant(data);
+        setStep(1);
+      })
+      .catch((err) => setError(err.response?.data?.error || 'Save failed'))
+      .finally(() => setSaving(false));
+  };
+
+  const handleAddTables = (e) => {
+    e.preventDefault();
+    setError('');
+    setSaving(true);
+    const count = Number(tableInput.count) || 0;
+    if (count < 1 || count > 100) {
+      setError('Count between 1 and 100');
+      setSaving(false);
+      return;
+    }
+    axios
+      .post(`/restaurants/${restaurantId}/tables/bulk`, {
+        count,
+        isAc: tableInput.defaultIsAc === true,
+        capacity: Math.max(1, Math.min(99, Number(tableInput.defaultCapacity) || 4)),
+      })
+      .then(({ data }) => {
+        setTables((prev) => [...prev, ...data].sort((a, b) => a.tableNumber - b.tableNumber));
+      })
+      .catch((err) => setError(err.response?.data?.error || 'Failed to add tables'))
+      .finally(() => setSaving(false));
+  };
+
+  const handleDownloadTableTemplate = () => {
+    if (!restaurantId) return;
+    axios
+      .get(`/restaurants/${restaurantId}/tables/csv-template`, { responseType: 'blob' })
+      .then(({ data }) => {
+        const url = URL.createObjectURL(data);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'tables-import-template.csv';
+        a.click();
+        URL.revokeObjectURL(url);
+      })
+      .catch(() => setError('Failed to download template'));
+  };
+
+  const handleTableImportSubmit = () => {
+    if (!restaurantId || !tableImportFile) {
+      setTableImportError('Select a CSV file');
+      return;
+    }
+    setTableImportError('');
+    setTableImportSuccess('');
+    setTableImporting(true);
+    const reader = new FileReader();
+    reader.onload = () => {
+      axios
+        .post(`/restaurants/${restaurantId}/tables/import-csv`, { csv: reader.result })
+        .then(({ data }) => {
+          setTableImportSuccess(`${data.created ?? 0} table(s) created.`);
+          setTableImportFile(null);
+          if (tableCsvInputRef.current) tableCsvInputRef.current.value = '';
+          return axios.get(`/restaurants/${restaurantId}/tables`);
+        })
+        .then(({ data }) => setTables(data.sort((a, b) => a.tableNumber - b.tableNumber)))
+        .catch((err) => setTableImportError(err.response?.data?.error || 'Import failed'))
+        .finally(() => setTableImporting(false));
+    };
+    reader.readAsText(tableImportFile);
+  };
+
+  const handleDownloadPdf = () => {
+    setError('');
+    const url = `${import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1'}/restaurants/${restaurantId}/tables/qr-pdf`;
+    const token = useAuthStore.getState().token;
+    fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => {
+        if (!res.ok) throw new Error('No tables or failed to generate PDF');
+        return res.blob();
+      })
+      .then((blob) => {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `tableos-qr-${restaurant?.name || 'tables'}.pdf`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+      })
+      .catch((err) => setError(err.message));
+  };
+
+  const handleSavePrinter = (e) => {
+    e.preventDefault();
+    setError('');
+    setSaving(true);
+    axios
+      .patch('/restaurants/me', {
+        settings: {
+          printerType: printer.printerType,
+          printerUrl: printer.printerType === 'network' ? printer.printerUrl : undefined,
+        },
+      })
+      .then(({ data }) => {
+        setRestaurant(data);
+      })
+      .catch((err) => setError(err.response?.data?.error || 'Save failed'))
+      .finally(() => setSaving(false));
+  };
+
+  const handleTestPrint = () => {
+    setError('');
+    setTestPrintMessage('');
+    axios
+      .post('/restaurants/me/settings/test-print')
+      .then(() => {
+        setTestPrintMessage('Test print requested.');
+        setTimeout(() => setTestPrintMessage(''), 3000);
+      })
+      .catch((err) => setError(err.response?.data?.error || 'Test print failed'));
+  };
+
+  const handleFinish = () => {
+    navigate('/dashboard', { replace: true });
+  };
+
+  if (loading && step === 0) {
+    return (
+      <div className="mx-auto max-w-xl space-y-6 p-6">
+        <Skeleton className="h-8 w-48" />
+        <Skeleton className="h-4 w-full" />
+        <Skeleton className="h-64 w-full rounded-xl" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-xl">
+      <h1 className="mb-1 text-2xl font-bold text-gray-900">Setup</h1>
+      <p className="mb-8 text-sm text-gray-500">
+        Step {step + 1} of {STEPS.length}: {STEPS[step]}
+      </p>
+
+      <div className="mb-8 flex items-center gap-0">
+        {STEPS.map((_, i) => (
+          <div key={i} className="flex flex-1 items-center">
+            <div
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 text-sm font-semibold transition duration-200 ${
+                i < step
+                  ? 'border-primary-500 bg-primary-500 text-white'
+                  : i === step
+                    ? 'border-primary-500 bg-white text-primary-600'
+                    : 'border-gray-200 bg-white text-gray-400'
+              }`}
+              aria-hidden
+            >
+              {i < step ? '✓' : i + 1}
+            </div>
+            {i < STEPS.length - 1 && (
+              <div
+                className={`h-0.5 flex-1 ${i < step ? 'bg-primary-500' : 'bg-gray-200'}`}
+                aria-hidden
+              />
+            )}
+          </div>
+        ))}
+      </div>
+
+      {error && (
+        <Alert variant="error" className="mb-4">
+          {error}
+        </Alert>
+      )}
+
+      {step === 0 && (
+        <Card>
+          <form onSubmit={handleSaveDetails} className="space-y-4">
+            <Input
+              label="Restaurant name"
+              value={form.name}
+              onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
+            />
+            <Input
+              label="City"
+              value={form.city}
+              onChange={(e) => setForm((p) => ({ ...p, city: e.target.value }))}
+            />
+            <Input
+              label="Address"
+              value={form.address}
+              onChange={(e) => setForm((p) => ({ ...p, address: e.target.value }))}
+            />
+            <Input
+              label="Address line 2 (optional)"
+              value={form.addressLine2}
+              onChange={(e) => setForm((p) => ({ ...p, addressLine2: e.target.value }))}
+            />
+            <Input
+              label="State"
+              value={form.state}
+              onChange={(e) => setForm((p) => ({ ...p, state: e.target.value }))}
+              placeholder="e.g. Maharashtra"
+            />
+            <Input
+              label="State code (optional)"
+              value={form.stateCode}
+              onChange={(e) => setForm((p) => ({ ...p, stateCode: e.target.value }))}
+              placeholder="e.g. 27"
+            />
+            <Input
+              label="Pincode"
+              value={form.pincode}
+              onChange={(e) => setForm((p) => ({ ...p, pincode: e.target.value }))}
+            />
+            <Input
+              label="GSTIN (optional)"
+              value={form.gstin}
+              onChange={(e) => setForm((p) => ({ ...p, gstin: e.target.value }))}
+              placeholder="e.g. 27AABCU9603R1ZM"
+            />
+            <Input
+              label="Legal name (optional, for invoice)"
+              value={form.legalName}
+              onChange={(e) => setForm((p) => ({ ...p, legalName: e.target.value }))}
+            />
+            <Input
+              type="number"
+              min={0}
+              max={100}
+              step={0.5}
+              label="GST % (optional, e.g. 5 for 5%)"
+              value={form.gstRatePercent}
+              onChange={(e) => setForm((p) => ({ ...p, gstRatePercent: e.target.value }))}
+              placeholder="5"
+            />
+            <div>
+              <label className="mb-2 block text-sm font-medium text-gray-700">Are you switching from another system?</label>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { value: 'none', label: 'None' },
+                  { value: 'petpooja', label: 'Petpooja' },
+                  { value: 'posist', label: 'POSist' },
+                  { value: 'dotpe', label: 'DotPe' },
+                  { value: 'zomato', label: 'Zomato' },
+                  { value: 'excel', label: 'Excel/Sheets' },
+                ].map(({ value, label }) => (
+                  <label key={value} className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50">
+                    <input
+                      type="radio"
+                      name="previousSystem"
+                      checked={previousSystem === value}
+                      onChange={() => setPreviousSystem(value)}
+                      className="rounded border-gray-300"
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <Button type="submit" disabled={saving} loading={saving}>
+                Save and continue
+              </Button>
+            </div>
+          </form>
+        </Card>
+      )}
+
+      {step === 1 && (
+        <Card>
+          <form onSubmit={handleAddTables} className="space-y-4">
+            <Input
+              type="number"
+              min={1}
+              max={100}
+              label="How many tables do you have?"
+              value={tableInput.count}
+              onChange={(e) => setTableInput((p) => ({ ...p, count: e.target.value }))}
+            />
+            <p className="text-sm text-gray-500">We&apos;ll create that many tables; you can edit labels and capacity below.</p>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700">New tables are</label>
+              <div className="flex gap-4">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="defaultIsAc"
+                    checked={tableInput.defaultIsAc === false}
+                    onChange={() => setTableInput((p) => ({ ...p, defaultIsAc: false }))}
+                    className="rounded border-gray-300"
+                  />
+                  Non-AC
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="defaultIsAc"
+                    checked={tableInput.defaultIsAc === true}
+                    onChange={() => setTableInput((p) => ({ ...p, defaultIsAc: true }))}
+                    className="rounded border-gray-300"
+                  />
+                  AC
+                </label>
+              </div>
+              <p className="mt-1 text-xs text-gray-500">Guests scanning this table&apos;s QR will see AC or Non-AC menu prices.</p>
+            </div>
+            <Input
+              type="number"
+              min={1}
+              max={99}
+              label="Default seating capacity per table"
+              value={tableInput.defaultCapacity}
+              onChange={(e) => setTableInput((p) => ({ ...p, defaultCapacity: e.target.value }))}
+            />
+            {(() => {
+              const tableLimit = getTableLimit(restaurant);
+              const atLimit = tableLimit != null && tables.length >= tableLimit;
+              return (
+                <>
+                  <Button type="submit" disabled={saving || atLimit} loading={saving}>
+                    Add tables
+                  </Button>
+                  {atLimit && (
+                    <p className="mt-2 text-sm text-amber-700">
+                      Starter plan: max {tableLimit} tables. Upgrade for unlimited.
+                    </p>
+                  )}
+                </>
+              );
+            })()}
+          </form>
+          <div className="mt-6 border-t border-gray-200 pt-6">
+            <p className="mb-2 text-sm font-medium text-gray-700">Or import from CSV</p>
+            <p className="mb-3 text-xs text-gray-500">Already have a list? Download the template, fill table number, label, capacity, AC (yes/no), then upload.</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" variant="ghost" size="sm" onClick={handleDownloadTableTemplate}>
+                Download template
+              </Button>
+              <input
+                ref={tableCsvInputRef}
+                type="file"
+                accept=".csv,text/csv,text/plain"
+                onChange={(e) => { setTableImportFile(e.target.files?.[0] || null); setTableImportError(''); setTableImportSuccess(''); }}
+                className="hidden"
+              />
+              <Button type="button" variant="secondary" size="sm" onClick={() => tableCsvInputRef.current?.click()}>
+                {tableImportFile ? tableImportFile.name : 'Choose CSV'}
+              </Button>
+              <Button type="button" size="sm" disabled={!tableImportFile || tableImporting} loading={tableImporting} onClick={handleTableImportSubmit}>
+                Import tables
+              </Button>
+            </div>
+            {tableImportError && <p className="mt-2 text-sm text-red-600">{tableImportError}</p>}
+            {tableImportSuccess && <p className="mt-2 text-sm text-green-600">{tableImportSuccess}</p>}
+          </div>
+          {tables.length > 0 && (
+            <div className="mt-6">
+              <p className="mb-3 text-sm font-medium text-gray-700">Your tables — set AC and seating capacity per table</p>
+              <ul className="space-y-2">
+                {tables.map((t) => (
+                  <li
+                    key={t._id}
+                    className="flex flex-wrap items-center gap-3 rounded-lg border border-gray-200 bg-surface-50 px-3 py-2"
+                  >
+                    <span className="font-medium text-gray-900">Table {t.tableNumber}</span>
+                    <div className="flex items-center gap-2">
+                      <label className="text-sm text-gray-600">Seats:</label>
+                      <select
+                        value={t.capacity ?? 4}
+                        onChange={(e) => {
+                          const cap = Math.max(1, Math.min(99, Number(e.target.value) || 4));
+                          axios.patch(`/restaurants/${restaurantId}/tables/${t._id}`, { capacity: cap }).then(({ data }) => {
+                            setTables((prev) => prev.map((x) => (x._id === data._id ? data : x)));
+                          });
+                        }}
+                        className="rounded border border-gray-300 px-2 py-1 text-sm"
+                      >
+                        {[2, 3, 4, 5, 6, 8, 10, 12].map((n) => (
+                          <option key={n} value={n}>{n}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label className="flex items-center gap-1.5 text-sm">
+                        <input
+                          type="radio"
+                          name={`ac-${t._id}`}
+                          checked={t.isAc !== true}
+                          onChange={() => {
+                            axios.patch(`/restaurants/${restaurantId}/tables/${t._id}`, { isAc: false }).then(({ data }) => {
+                              setTables((prev) => prev.map((x) => (x._id === data._id ? data : x)));
+                            });
+                          }}
+                          className="rounded border-gray-300"
+                        />
+                        Non-AC
+                      </label>
+                      <label className="flex items-center gap-1.5 text-sm">
+                        <input
+                          type="radio"
+                          name={`ac-${t._id}`}
+                          checked={t.isAc === true}
+                          onChange={() => {
+                            axios.patch(`/restaurants/${restaurantId}/tables/${t._id}`, { isAc: true }).then(({ data }) => {
+                              setTables((prev) => prev.map((x) => (x._id === data._id ? data : x)));
+                            });
+                          }}
+                          className="rounded border-gray-300"
+                        />
+                        AC
+                      </label>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <Button type="button" variant="secondary" className="mt-4" onClick={() => setStep(2)}>
+            Next: Printer
+          </Button>
+        </Card>
+      )}
+
+      {step === 2 && (
+        <Card>
+          <form onSubmit={handleSavePrinter} className="space-y-4">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700">Printer type</label>
+              <select
+                value={printer.printerType}
+                onChange={(e) => setPrinter((p) => ({ ...p, printerType: e.target.value }))}
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+              >
+                <option value="none">None</option>
+                <option value="local">Local</option>
+                <option value="network">Network</option>
+              </select>
+            </div>
+            {printer.printerType === 'network' && (
+              <Input
+                label="Printer URL"
+                placeholder="http://..."
+                value={printer.printerUrl}
+                onChange={(e) => setPrinter((p) => ({ ...p, printerUrl: e.target.value }))}
+              />
+            )}
+            <div className="flex flex-wrap gap-3">
+              <Button type="submit" disabled={saving} loading={saving}>
+                Save printer settings
+              </Button>
+              <Button type="button" variant="secondary" onClick={handleTestPrint}>
+                Test print
+              </Button>
+            </div>
+            {testPrintMessage && (
+              <p className="text-sm text-green-600">{testPrintMessage}</p>
+            )}
+          </form>
+          <Button
+            type="button"
+            variant="secondary"
+            className="mt-4"
+            onClick={() => setStep(3)}
+          >
+            Next: Download QR PDF
+          </Button>
+        </Card>
+      )}
+
+      {step === 3 && (
+        <Card>
+          <p className="mb-4 text-gray-600">
+            Download a PDF with QR codes for all your tables. Print and place one
+            per table.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <Button type="button" onClick={handleDownloadPdf}>
+              Download QR PDF
+            </Button>
+            <Button type="button" variant="secondary" onClick={handleFinish}>
+              Finish and go to Dashboard
+            </Button>
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}

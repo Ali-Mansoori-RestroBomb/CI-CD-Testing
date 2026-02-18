@@ -1,0 +1,25 @@
+import mongoose from 'mongoose';
+
+const { Schema } = mongoose;
+
+const StaffSchema = new Schema(
+  {
+    restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
+    email: { type: String, required: true },
+    passwordHash: { type: String, required: true },
+    name: { type: String },
+    role: {
+      type: String,
+      enum: ['manager', 'supervisor', 'kitchen', 'cashier'],
+      required: true,
+    },
+    createdBy: { type: Schema.Types.ObjectId, refPath: 'createdByModel' },
+    createdByModel: { type: String, enum: ['Restaurant', 'Staff'] },
+  },
+  { timestamps: true }
+);
+
+StaffSchema.index({ restaurantId: 1, email: 1 }, { unique: true });
+StaffSchema.index({ email: 1 });
+
+export default mongoose.model('Staff', StaffSchema);

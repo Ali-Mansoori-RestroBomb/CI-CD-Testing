@@ -1,0 +1,947 @@
+import Anthropic from '@anthropic-ai/sdk';
+import Table from '../models/Table.js';
+import TableSession from '../models/TableSession.js';
+import Restaurant from '../models/Restaurant.js';
+import MenuItem from '../models/MenuItem.js';
+import Order from '../models/Order.js';
+import Review from '../models/Review.js';
+import Complaint from '../models/Complaint.js';
+import Lead from '../models/Lead.js';
+import WaitlistEntry from '../models/WaitlistEntry.js';
+import Customer, { normalizePhoneForLookup } from '../models/Customer.js';
+import { computeWaitEstimates, getLearnedAvgDiningMinutes } from './order.controller.js';
+import { saveSubscription as savePushSubscriptionToDb, isPushConfigured } from '../services/push.service.js';
+import { getPlanFeatures, hasPlanFeature } from '../config/plans.js';
+import {
+  createGroup,
+  getCart,
+  setCart,
+  groupExists,
+  getGroupRestaurantId,
+} from '../services/groupCart.service.js';
+import {
+  PRD_MOODS,
+  MOOD_LABELS,
+  generateSuggestionsForMood,
+} from '../services/moodPresets.service.js';
+import { checkAndIncrement as claudeBudgetCheck } from '../services/claudeBudget.js';
+
+const moodRateLimit = new Map();
+const MOOD_RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const MOOD_RATE_LIMIT_MAX = 10;
+
+const moodCache = new Map();
+const MOOD_CACHE_TTL_MS = 2 * 60 * 1000;
+const MOOD_CUSTOM_CACHE_TTL_MS = Number(process.env.MOOD_CUSTOM_CACHE_TTL_MS) || 30 * 60 * 1000;
+
+export async function resolveTable(req, res, next) {
+  try {
+    const { token } = req.query;
+    if (!token) {
+      return res.status(400).json({ error: 'token required' });
+    }
+    const table = await Table.findOne({ qrToken: token, isActive: true }).populate(
+      'restaurantId',
+      'name isSuspended'
+    );
+    if (!table || !table.restaurantId) {
+      return res.status(404).json({ error: 'Table not found' });
+    }
+    const restaurant = table.restaurantId;
+    if (restaurant.isSuspended) {
+      return res.status(403).json({ error: 'Restaurant unavailable' });
+    }
+    res.json({
+      tableId: table._id,
+      tableNumber: table.tableNumber,
+      restaurantId: table.restaurantId._id,
+      restaurantName: restaurant.name,
+      isAc: table.isAc === true,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function startTableSession(req, res, next) {
+  try {
+    const token = req.body?.token ?? req.query?.token;
+    if (!token) {
+      return res.status(400).json({ error: 'token required' });
+    }
+    const table = await Table.findOne({ qrToken: token, isActive: true }).populate(
+      'restaurantId',
+      'name isSuspended'
+    );
+    if (!table || !table.restaurantId) {
+      return res.status(404).json({ error: 'Table not found' });
+    }
+    const restaurant = table.restaurantId;
+    if (restaurant.isSuspended) {
+      return res.status(403).json({ error: 'Restaurant unavailable' });
+    }
+    const restaurantId = table.restaurantId._id;
+    const tableId = table._id;
+    let session = await TableSession.findOne({
+      restaurantId,
+      tableId,
+      endedAt: null,
+    });
+    if (!session) {
+      session = await TableSession.create({
+        restaurantId,
+        tableId,
+        startedAt: new Date(),
+      });
+      return res.status(201).json({
+        sessionId: session._id,
+        tableId,
+        restaurantId,
+        started: true,
+      });
+    }
+    return res.status(200).json({
+      sessionId: session._id,
+      tableId,
+      restaurantId,
+      started: false,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getPublicMenu(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('name isSuspended plan.tier settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue banners')
+      .lean();
+    if (!restaurant) {
+      return res.status(404).json({ error: 'Restaurant not found' });
+    }
+    if (restaurant.isSuspended) {
+      return res.status(403).json({ error: 'Restaurant unavailable' });
+    }
+    const planFeatures = getPlanFeatures(restaurant);
+    const items = await MenuItem.find({
+      restaurantId,
+      isAvailable: true,
+    })
+      .sort({ category: 1, sortOrder: 1 })
+      .select('name description price priceVariants category isVeg spiceLevel prepTime imageUrl')
+      .lean();
+    const now = new Date();
+    const activeBanners = (restaurant.banners || [])
+      .filter(
+        (b) =>
+          (!b.startAt || new Date(b.startAt) <= now) &&
+          (!b.endAt || new Date(b.endAt) >= now)
+      )
+      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+      .map((b) => ({ title: b.title || '', imageUrl: b.imageUrl, link: b.link || '' }));
+    res.json({
+      restaurantName: restaurant.name,
+      items,
+      banners: activeBanners,
+      moodEnabled: planFeatures.mood === true,
+      deliveryEnabled: (restaurant.settings?.deliveryEnabled ?? false) && planFeatures.delivery === true,
+      deliveryCharge: restaurant.settings?.deliveryCharge ?? 0,
+      minOrderValue: restaurant.settings?.minOrderValue ?? 0,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+const CUSTOM_MOOD_MAX_LEN = 150;
+
+function isSameCalendarDay(date, timezone = 'Asia/Kolkata') {
+  const d = new Date(date);
+  const now = new Date();
+  const dayStr = (dt) => dt.toLocaleDateString('en-CA', { timeZone: timezone });
+  return dayStr(d) === dayStr(now);
+}
+
+export async function getMoodSuggestions(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const customMood = (req.body?.customMood || '').trim().slice(0, CUSTOM_MOOD_MAX_LEN);
+    const moodRaw = (req.body?.mood || '').trim().toLowerCase().replace(/\s+/g, '_');
+    const useCustomMood = customMood.length > 0;
+    const mood = useCustomMood ? null : moodRaw;
+
+    if (!useCustomMood && (!mood || !PRD_MOODS.includes(mood))) {
+      return res.status(400).json({
+        error: 'mood or customMood required; mood must be one of: ' + PRD_MOODS.join(', '),
+      });
+    }
+
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('name isSuspended plan.tier moodPresets settings.timezone')
+      .lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    if (restaurant.isSuspended) return res.status(403).json({ error: 'Restaurant unavailable' });
+    if (!hasPlanFeature(restaurant, 'mood')) {
+      return res.status(403).json({ error: 'Mood suggestions are available on Growth plan and above' });
+    }
+
+    const now = Date.now();
+    const tz = restaurant.settings?.timezone || 'Asia/Kolkata';
+
+    if (!useCustomMood && restaurant.moodPresets?.generatedAt) {
+      if (isSameCalendarDay(restaurant.moodPresets.generatedAt, tz)) {
+        const preset = restaurant.moodPresets.presets?.[mood];
+        if (Array.isArray(preset) && preset.length > 0) {
+          return res.json({ suggestions: preset });
+        }
+      }
+    }
+
+    const customMoodNormalized = useCustomMood
+      ? customMood.toLowerCase().trim().replace(/\s+/g, ' ').slice(0, CUSTOM_MOOD_MAX_LEN)
+      : '';
+    const key = `${restaurantId}:${useCustomMood ? `custom:${customMoodNormalized}` : mood}`;
+    const cached = moodCache.get(key);
+    if (cached && cached.expires > now) {
+      return res.json({ suggestions: cached.suggestions });
+    }
+
+    let timestamps = moodRateLimit.get(restaurantId) || [];
+    timestamps = timestamps.filter((t) => t > now - MOOD_RATE_LIMIT_WINDOW_MS);
+    if (timestamps.length >= MOOD_RATE_LIMIT_MAX) {
+      return res.status(429).json({ error: 'Too many requests' });
+    }
+    timestamps.push(now);
+    moodRateLimit.set(restaurantId, timestamps);
+
+    const items = await MenuItem.find({ restaurantId, isAvailable: true })
+      .select('_id name description price priceVariants category imageUrl')
+      .sort({ category: 1, sortOrder: 1 })
+      .lean();
+    if (items.length === 0) {
+      return res.json({ suggestions: [] });
+    }
+
+    const moodLabel = useCustomMood ? customMood : (MOOD_LABELS[mood] || mood.replace(/_/g, ' '));
+    if (!claudeBudgetCheck()) {
+      const fallback = items.slice(0, 4).map((i) => ({
+        menuItemId: i._id,
+        name: i.name,
+        price: i.price,
+        imageUrl: i.imageUrl,
+        reason: 'Featured for your mood',
+      }));
+      moodCache.set(key, { suggestions: fallback, expires: now + (useCustomMood ? MOOD_CUSTOM_CACHE_TTL_MS : MOOD_CACHE_TTL_MS) });
+      return res.json({ suggestions: fallback });
+    }
+    const suggestions = await generateSuggestionsForMood(restaurantId, moodLabel);
+
+    if (!useCustomMood && suggestions.length > 0) {
+      const generatedAt = new Date();
+      await Restaurant.updateOne(
+        { _id: restaurantId },
+        {
+          $set: {
+            'moodPresets.generatedAt': generatedAt,
+            [`moodPresets.presets.${mood}`]: suggestions,
+          },
+        }
+      );
+    }
+
+    const moodCacheTtl = useCustomMood ? MOOD_CUSTOM_CACHE_TTL_MS : MOOD_CACHE_TTL_MS;
+    moodCache.set(key, { suggestions, expires: now + moodCacheTtl });
+    res.json({ suggestions });
+  } catch (err) {
+    next(err);
+  }
+}
+
+const menuChatRateLimit = new Map();
+const MENU_CHAT_RATE_WINDOW_MS = 60 * 1000;
+const MENU_CHAT_RATE_MAX = 10;
+
+const MENU_CHAT_CACHE_TTL_MS = Number(process.env.MENU_CHAT_CACHE_TTL_MS) || 30 * 60 * 1000;
+const MENU_CHAT_CACHE_MAX_PER_RESTAURANT = 100;
+const menuChatCache = new Map();
+const menuChatCacheKeysByRestaurant = new Map();
+
+async function getMenuVersion(restaurantId) {
+  const [count, last] = await Promise.all([
+    MenuItem.countDocuments({ restaurantId, isAvailable: true }),
+    MenuItem.findOne({ restaurantId, isAvailable: true }).select('updatedAt').sort({ updatedAt: -1 }).lean(),
+  ]);
+  return `${restaurantId}:${count}:${last?.updatedAt?.getTime() ?? 0}`;
+}
+
+function evictMenuChatCacheForRestaurant(restaurantId) {
+  const keys = menuChatCacheKeysByRestaurant.get(restaurantId);
+  if (!keys || keys.length <= MENU_CHAT_CACHE_MAX_PER_RESTAURANT) return;
+  while (keys.length > MENU_CHAT_CACHE_MAX_PER_RESTAURANT) {
+    const oldKey = keys.shift();
+    menuChatCache.delete(oldKey);
+  }
+}
+
+export async function menuChat(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const message = (req.body?.message || '').trim().slice(0, 500);
+    const moodContext = (req.body?.moodContext || '').trim().slice(0, 200);
+    const cartItemNames = req.body?.cartItemNames || req.body?.cartItemIds;
+    const cartNames = Array.isArray(cartItemNames)
+      ? cartItemNames.map((n) => (typeof n === 'string' ? n : String(n)).trim()).filter(Boolean)
+      : [];
+    if (!message) {
+      return res.status(400).json({ error: 'message required' });
+    }
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('name isSuspended')
+      .lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    if (restaurant.isSuspended) return res.status(403).json({ error: 'Restaurant unavailable' });
+
+    const now = Date.now();
+    const rateLimitKey = `menuChat:${restaurantId}`;
+    let timestamps = menuChatRateLimit.get(rateLimitKey) || [];
+    timestamps = timestamps.filter((t) => t > now - MENU_CHAT_RATE_WINDOW_MS);
+    if (timestamps.length >= MENU_CHAT_RATE_MAX) {
+      return res.status(429).json({ error: 'Too many requests' });
+    }
+
+    const normalizedMessage = message.toLowerCase().trim().replace(/\s+/g, ' ').slice(0, 500);
+    const menuVersion = await getMenuVersion(restaurantId);
+    const cartKey = [...cartNames].sort().join(',');
+    const cacheKey = [restaurantId, menuVersion, normalizedMessage, cartKey, moodContext].join('|');
+    const cached = menuChatCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return res.json({ reply: cached.reply, suggestedItemIds: cached.suggestedItemIds || [] });
+    }
+
+    timestamps.push(now);
+    menuChatRateLimit.set(rateLimitKey, timestamps);
+
+    const items = await MenuItem.find({ restaurantId, isAvailable: true })
+      .select('_id name description category ingredients allergens tasteProfile spiceLevel isVeg avgRating reviewCount')
+      .sort({ category: 1, sortOrder: 1 })
+      .lean();
+    if (items.length === 0) {
+      return res.json({ reply: 'This menu has no items right now.', suggestedItemIds: [] });
+    }
+
+    const menuSummary = items
+      .map((i) => {
+        const parts = [`id=${i._id}`, `name=${i.name}`, `category=${i.category}`, `description=${i.description || ''}`];
+        if (i.ingredients) parts.push(`ingredients=${i.ingredients}`);
+        if (i.allergens?.length) parts.push(`allergens=${i.allergens.join(', ')}`);
+        if (i.tasteProfile) parts.push(`tasteProfile=${i.tasteProfile}`);
+        if (i.spiceLevel) parts.push(`spiceLevel=${i.spiceLevel}`);
+        if (i.isVeg !== undefined) parts.push(`veg=${i.isVeg}`);
+        if (i.avgRating != null) parts.push(`avgRating=${i.avgRating}`);
+        if (i.reviewCount != null) parts.push(`reviewCount=${i.reviewCount}`);
+        return parts.join(' ');
+      })
+      .join('\n');
+
+    let cartContext = '';
+    if (cartNames.length > 0) {
+      cartContext = ` The customer currently has in cart: ${cartNames.join(', ')}. When relevant, suggest complementary drinks, sides, or desserts.`;
+    }
+    let moodContextLine = '';
+    if (moodContext.length > 0) {
+      moodContextLine = ` The customer previously said their mood is: ${moodContext}. You can suggest alternatives or other dishes that fit this mood.`;
+    }
+
+    const apiKey = process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY;
+    if (!apiKey || !claudeBudgetCheck()) {
+      return res.json({
+        reply: 'Suggestions are temporarily unavailable. Try browsing the menu by category.',
+        suggestedItemIds: [],
+      });
+    }
+
+    const anthropic = new Anthropic({ apiKey });
+    const systemPrompt = `You are a helpful assistant for the restaurant "${restaurant.name}". You can ONLY suggest dishes from the menu below. Be brief and friendly. Respond in the same language the customer wrote in (e.g. Hindi, Tamil, Telugu, or English). If the customer asks for recommendations, suggest 1-3 dishes and at the end of your reply include a line: SUGGESTED_IDS: id1,id2,id3 (the exact _id values from the menu, comma-separated). If you cannot suggest specific dishes, omit SUGGESTED_IDS. Use the menu's ingredients, allergens, and tasteProfile to answer questions accurately.${cartContext}${moodContextLine}
+
+Menu (one per line, id is the menu item _id):
+${menuSummary}`;
+
+    const chatMessage = await anthropic.messages.create({
+      max_tokens: 512,
+      model: process.env.CLAUDE_MODEL || 'claude-sonnet-4-5-20250929',
+      system: systemPrompt,
+      messages: [{ role: 'user', content: message }],
+    });
+    const text = chatMessage.content?.[0]?.type === 'text' ? chatMessage.content[0].text : '';
+    let reply = text.trim();
+    const suggestedItemIds = [];
+    const idsMatch = reply.match(/SUGGESTED_IDS:\s*([^\n]+)/);
+    if (idsMatch) {
+      const idsStr = idsMatch[1].trim();
+      reply = reply.replace(/\n?SUGGESTED_IDS:[^\n]+/, '').trim();
+      const validIds = new Set(items.map((i) => i._id.toString()));
+      idsStr.split(',').forEach((id) => {
+        const cleaned = id.trim();
+        if (validIds.has(cleaned)) suggestedItemIds.push(cleaned);
+      });
+    }
+
+    menuChatCache.set(cacheKey, {
+      reply,
+      suggestedItemIds,
+      expiresAt: now + MENU_CHAT_CACHE_TTL_MS,
+    });
+    if (!menuChatCacheKeysByRestaurant.has(restaurantId)) {
+      menuChatCacheKeysByRestaurant.set(restaurantId, []);
+    }
+    menuChatCacheKeysByRestaurant.get(restaurantId).push(cacheKey);
+    evictMenuChatCacheForRestaurant(restaurantId);
+
+    res.json({ reply, suggestedItemIds });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function startGroup(req, res, next) {
+  try {
+    const restaurantId = req.params.restaurantId;
+    const { tableId, sessionId, tableToken } = req.body || {};
+    if (!restaurantId) {
+      return res.status(400).json({ error: 'restaurantId required' });
+    }
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('name isSuspended plan')
+      .lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    if (restaurant.isSuspended) return res.status(403).json({ error: 'Restaurant unavailable' });
+    if (!hasPlanFeature(restaurant, 'groupOrder')) {
+      return res.status(403).json({ error: 'Group ordering is available on Growth plan and above' });
+    }
+
+    let table = null;
+    if (tableId) {
+      table = await Table.findOne({ _id: tableId, restaurantId, isActive: true }).lean();
+    } else if (tableToken) {
+      table = await Table.findOne({ qrToken: tableToken, restaurantId, isActive: true }).lean();
+    }
+    if (!table) {
+      return res.status(400).json({ error: 'Valid tableId or tableToken required' });
+    }
+
+    const groupId = createGroup(restaurantId);
+    const baseUrl = process.env.PWA_URL || process.env.CLIENT_URL || '';
+    const joinLink = baseUrl ? `${baseUrl.replace(/\/$/, '')}/menu?group=${groupId}` : null;
+    return res.status(201).json({
+      groupId,
+      joinCode: groupId,
+      joinLink,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getGroupCart(req, res, next) {
+  try {
+    const { restaurantId, groupId } = req.params;
+    if (!restaurantId || !groupId) {
+      return res.status(400).json({ error: 'restaurantId and groupId required' });
+    }
+    const restaurant = await Restaurant.findById(restaurantId).select('isSuspended plan').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    if (restaurant.isSuspended) return res.status(403).json({ error: 'Restaurant unavailable' });
+    if (!hasPlanFeature(restaurant, 'groupOrder')) {
+      return res.status(403).json({ error: 'Group ordering is available on Growth plan and above' });
+    }
+    const groupRestaurantId = getGroupRestaurantId(groupId);
+    if (groupRestaurantId !== restaurantId) {
+      return res.status(404).json({ error: 'Group not found' });
+    }
+    const items = getCart(groupId);
+    if (items === null) return res.status(404).json({ error: 'Group not found or expired' });
+    return res.json({ items });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateGroupCart(req, res, next) {
+  try {
+    const { restaurantId, groupId } = req.params;
+    const bodyItems = req.body?.items;
+    if (!restaurantId || !groupId) {
+      return res.status(400).json({ error: 'restaurantId and groupId required' });
+    }
+    const restaurant = await Restaurant.findById(restaurantId).select('isSuspended plan').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    if (restaurant.isSuspended) return res.status(403).json({ error: 'Restaurant unavailable' });
+    if (!hasPlanFeature(restaurant, 'groupOrder')) {
+      return res.status(403).json({ error: 'Group ordering is available on Growth plan and above' });
+    }
+    if (!groupExists(groupId)) {
+      return res.status(404).json({ error: 'Group not found or expired' });
+    }
+    const groupRestaurantId = getGroupRestaurantId(groupId);
+    if (groupRestaurantId !== restaurantId) {
+      return res.status(404).json({ error: 'Group not found' });
+    }
+    const items = setCart(groupId, Array.isArray(bodyItems) ? bodyItems : []);
+    const io = req.app.get('io');
+    if (io) {
+      const customerNs = io.of('/customer');
+      customerNs.to(`group:${groupId}`).emit('group:cart_updated', { items });
+    }
+    return res.json({ items });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function requestBill(req, res, next) {
+  try {
+    const restaurantId = req.params.restaurantId;
+    const tableToken = (req.body?.tableToken ?? req.query?.tableToken ?? '').trim();
+    if (!restaurantId || !tableToken) {
+      return res.status(400).json({ error: 'restaurantId and tableToken required' });
+    }
+    const restaurant = await Restaurant.findById(restaurantId).select('name isSuspended').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    if (restaurant.isSuspended) return res.status(403).json({ error: 'Restaurant unavailable' });
+
+    const table = await Table.findOne({ qrToken: tableToken, restaurantId, isActive: true }).lean();
+    if (!table) return res.status(404).json({ error: 'Table not found' });
+
+    const session = await TableSession.findOne({
+      restaurantId,
+      tableId: table._id,
+      endedAt: null,
+    });
+    if (!session) {
+      return res.status(400).json({ error: 'No active session for this table' });
+    }
+
+    session.billRequestedAt = session.billRequestedAt || new Date();
+    await session.save();
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`restaurant:${restaurantId}`).emit('bill:requested', {
+        tableId: table._id,
+        tableNumber: table.tableNumber,
+        tableLabel: table.label,
+        sessionId: session._id,
+        requestedAt: session.billRequestedAt,
+      });
+    }
+    return res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+const DEFAULT_AVG_DINING_MINUTES = 45;
+const DEFAULT_TURNOVER_BUFFER_MINUTES = 5;
+const BILL_TO_FREE_MINUTES = 10;
+
+/** Public (no auth): waitlist view for a restaurant. Requires waitlist feature and restaurant not suspended. */
+export async function getWaitlistView(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('name isSuspended plan settings.avgDiningDurationMinutes settings.turnoverBufferMinutes')
+      .lean();
+    if (!restaurant) {
+      return res.status(404).json({ error: 'Restaurant not found' });
+    }
+    if (restaurant.isSuspended) {
+      return res.status(403).json({ error: 'Restaurant unavailable' });
+    }
+    if (!hasPlanFeature(restaurant, 'waitlist')) {
+      return res.status(404).json({ error: 'Waitlist not available' });
+    }
+
+    const [waitlistEntries, openSessions, learnedAvgDining] = await Promise.all([
+      WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
+      TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt').lean(),
+      getLearnedAvgDiningMinutes(restaurantId),
+    ]);
+
+    const settings = restaurant?.settings || {};
+    const avgDiningMin =
+      learnedAvgDining != null
+        ? learnedAvgDining
+        : Number(settings.avgDiningDurationMinutes) || DEFAULT_AVG_DINING_MINUTES;
+    const turnoverBufferMin = Number(settings.turnoverBufferMinutes) || DEFAULT_TURNOVER_BUFFER_MINUTES;
+    const avgMs = avgDiningMin * 60 * 1000;
+    const billToFreeMs = BILL_TO_FREE_MINUTES * 60 * 1000;
+
+    const openSessionsWithExpectedFreeAt = openSessions.map((s) => {
+      const startedAtMs = s.startedAt?.getTime ? s.startedAt.getTime() : new Date(s.startedAt).getTime();
+      let expectedFreeAtMs = startedAtMs + avgMs;
+      if (s.billRequestedAt) {
+        const billRequestedMs = s.billRequestedAt.getTime ? s.billRequestedAt.getTime() : new Date(s.billRequestedAt).getTime();
+        expectedFreeAtMs = Math.min(expectedFreeAtMs, billRequestedMs + billToFreeMs);
+      }
+      return { ...s, expectedFreeAt: expectedFreeAtMs };
+    });
+
+    const withEstimates = computeWaitEstimates(
+      openSessionsWithExpectedFreeAt,
+      waitlistEntries,
+      avgDiningMin,
+      turnoverBufferMin
+    );
+
+    const entries = withEstimates.map((e) => ({
+      position: e.position,
+      guestName: e.guestName || '',
+      partySize: e.partySize ?? 1,
+      estimatedWaitMinutes: e.estimatedWaitMinutes ?? 0,
+    }));
+
+    res.json({
+      restaurantName: restaurant.name || '',
+      entries,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getOrderStatus(req, res, next) {
+  try {
+    const { orderNumber, restaurantId } = req.query;
+    if (!orderNumber || !restaurantId) {
+      return res.status(400).json({ error: 'orderNumber and restaurantId required' });
+    }
+    const order = await Order.findOne(
+      { orderNumber, restaurantId },
+      'status orderNumber restaurantId orderType'
+    ).lean();
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    res.json({
+      orderNumber: order.orderNumber,
+      restaurantId: order.restaurantId,
+      status: order.status,
+      orderType: order.orderType,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function savePushSubscription(req, res, next) {
+  try {
+    const { orderId } = req.params;
+    const subscription = req.body;
+    if (!orderId || !subscription) {
+      return res.status(400).json({ error: 'orderId and subscription required' });
+    }
+    const order = await Order.findById(orderId).select('_id restaurantId').lean();
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    const restaurant = await Restaurant.findById(order.restaurantId).select('plan').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    if (!hasPlanFeature(restaurant, 'push')) {
+      return res.status(403).json({ error: 'Push notifications are available on Growth plan and above' });
+    }
+    if (!isPushConfigured()) {
+      return res.status(503).json({ error: 'Push notifications not configured' });
+    }
+    await savePushSubscriptionToDb(orderId, subscription);
+    res.status(201).json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getDishSummary(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('name isSuspended')
+      .lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    if (restaurant.isSuspended) return res.status(403).json({ error: 'Restaurant unavailable' });
+
+    const reviews = await Review.find({ restaurantId, status: 'approved' })
+      .select('dishRatings orderId ownerReply createdAt')
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const byDish = {};
+    let totalStars = 0;
+    let totalCount = 0;
+
+    for (const rev of reviews) {
+      const orderId = rev.orderId?.toString();
+      const ownerReply = rev.ownerReply;
+      for (const dr of rev.dishRatings || []) {
+        const id = dr.menuItemId?.toString();
+        if (!id) continue;
+        if (!byDish[id]) {
+          byDish[id] = { sum: 0, count: 0, snippets: [] };
+        }
+        const n = Number(dr.stars) || 0;
+        byDish[id].sum += n;
+        byDish[id].count += 1;
+        totalStars += n;
+        totalCount += 1;
+        if (byDish[id].snippets.length < 3) {
+          byDish[id].snippets.push({
+            stars: dr.stars,
+            comment: dr.comment || undefined,
+            ownerReply: ownerReply || undefined,
+            verifiedOrder: true,
+          });
+        }
+      }
+    }
+
+    const dishSummaries = Object.entries(byDish).map(([menuItemId, data]) => ({
+      menuItemId,
+      avgStars: data.count > 0 ? Math.round((data.sum / data.count) * 10) / 10 : 0,
+      reviewCount: data.count,
+      snippets: data.snippets,
+    }));
+
+    const restaurantRating = {
+      avgStars: totalCount > 0 ? Math.round((totalStars / totalCount) * 10) / 10 : 0,
+      reviewCount: totalCount,
+    };
+
+    res.json({ dishSummaries, restaurantRating });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function identifyCustomer(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const { phone, name } = req.body || {};
+    const rawPhone = phone != null ? String(phone).trim() : '';
+    if (!rawPhone) {
+      return res.status(400).json({ error: 'phone required' });
+    }
+    const normalized = normalizePhoneForLookup(rawPhone);
+    if (!normalized) {
+      return res.status(400).json({ error: 'valid phone required' });
+    }
+    const restaurant = await Restaurant.findById(restaurantId).select('name isSuspended').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    if (restaurant.isSuspended) return res.status(403).json({ error: 'Restaurant unavailable' });
+
+    let customer = await Customer.findOne({ restaurantId, phone: normalized }).lean();
+    const now = new Date();
+    const nameStr = name != null ? String(name).trim().slice(0, 100) : '';
+
+    if (customer) {
+      await Customer.updateOne(
+        { _id: customer._id },
+        { $set: { lastSeenAt: now, ...(nameStr && { name: nameStr }) } }
+      );
+      customer = { ...customer, lastSeenAt: now, name: nameStr || customer.name };
+      return res.json({
+        customer: {
+          _id: customer._id,
+          name: customer.name || '',
+          phone: customer.phone,
+          orderCount: customer.orderCount ?? 0,
+          lastOrderAt: customer.lastOrderAt,
+        },
+        isReturning: true,
+      });
+    }
+
+    const newCustomer = await Customer.create({
+      restaurantId,
+      phone: normalized,
+      name: nameStr,
+      firstSeenAt: now,
+      lastSeenAt: now,
+    });
+    return res.status(201).json({
+      customer: {
+        _id: newCustomer._id,
+        name: newCustomer.name || '',
+        phone: newCustomer.phone,
+        orderCount: 0,
+        lastOrderAt: null,
+      },
+      isReturning: false,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getCustomerSuggestions(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const phone = req.query.phone;
+    const raw = phone != null ? String(phone).trim() : '';
+    const normalized = raw ? normalizePhoneForLookup(raw) : '';
+    if (!normalized) {
+      return res.json({ suggestions: [] });
+    }
+    const restaurant = await Restaurant.findById(restaurantId).select('name isSuspended').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    if (restaurant.isSuspended) return res.status(403).json({ error: 'Restaurant unavailable' });
+
+    const customer = await Customer.findOne({ restaurantId, phone: normalized })
+      .select('_id')
+      .lean();
+    if (!customer) return res.json({ suggestions: [] });
+
+    const orders = await Order.find({
+      restaurantId,
+      customerId: customer._id,
+      status: { $in: ['received', 'preparing', 'ready', 'served', 'delivered'] },
+    })
+      .select('items')
+      .lean();
+    const countByItem = new Map();
+    for (const o of orders) {
+      for (const line of o.items || []) {
+        const id = line.menuItemId?.toString?.();
+        if (!id) continue;
+        countByItem.set(id, (countByItem.get(id) || 0) + (line.quantity || 0));
+      }
+    }
+    const sorted = [...countByItem.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10)
+      .map(([menuItemId]) => menuItemId);
+    if (sorted.length === 0) return res.json({ suggestions: [] });
+
+    const items = await MenuItem.find({
+      _id: { $in: sorted },
+      restaurantId,
+      isAvailable: true,
+    })
+      .select('_id name price category imageUrl')
+      .lean();
+    const itemMap = new Map(items.map((i) => [i._id.toString(), i]));
+    const suggestions = sorted
+      .map((id) => itemMap.get(id))
+      .filter(Boolean)
+      .slice(0, 8);
+    res.json({ suggestions });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function submitReview(req, res, next) {
+  try {
+    const {
+      orderId,
+      sessionId,
+      customerId: customerIdBody,
+      customerName,
+      customerPhone,
+      dishRatings,
+      deliveryRating,
+    } = req.body;
+    if (!orderId) {
+      return res.status(400).json({ error: 'orderId required' });
+    }
+    const order = await Order.findById(orderId).lean();
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    if (!['served', 'delivered'].includes(order.status)) {
+      return res.status(400).json({ error: 'Order must be served or delivered before review' });
+    }
+    const existing = await Review.findOne({ orderId }).lean();
+    if (existing) return res.status(409).json({ error: 'Review already submitted for this order' });
+
+    let customerId = undefined;
+    if (customerIdBody) {
+      const cust = await Customer.findOne({
+        _id: customerIdBody,
+        restaurantId: order.restaurantId,
+      }).select('_id').lean();
+      if (cust) customerId = cust._id;
+    }
+
+    const payload = {
+      orderId,
+      restaurantId: order.restaurantId,
+      sessionId: sessionId || undefined,
+      customerId: customerId || undefined,
+      customerName: customerName ? String(customerName).slice(0, 100) : 'Anonymous',
+      customerPhone: customerPhone ? String(customerPhone).slice(0, 20) : undefined,
+      status: 'pending',
+    };
+    if (Array.isArray(dishRatings) && dishRatings.length) {
+      payload.dishRatings = dishRatings.slice(0, 50).map((r) => ({
+        menuItemId: r.menuItemId,
+        menuItemName: r.menuItemName,
+        stars: Math.min(5, Math.max(1, Number(r.stars) || 1)),
+        comment: r.comment ? String(r.comment).slice(0, 150) : undefined,
+      }));
+    }
+    if (order.orderType === 'delivery' && deliveryRating && typeof deliveryRating === 'object') {
+      const clamp = (n) => Math.min(5, Math.max(1, Number(n) || 1));
+      payload.deliveryRating = {
+        speed: clamp(deliveryRating.speed),
+        packaging: clamp(deliveryRating.packaging),
+        riderBehaviour: clamp(deliveryRating.riderBehaviour),
+        comment: deliveryRating.comment ? String(deliveryRating.comment).slice(0, 200) : undefined,
+      };
+    }
+    const review = await Review.create(payload);
+    await Order.updateOne({ _id: orderId }, { $set: { isReviewed: true } });
+    res.status(201).json(review);
+  } catch (err) {
+    next(err);
+  }
+}
+
+const AUTO_FLAG_CATEGORIES = ['wrong_charge', 'never_arrived', 'foreign_object'];
+
+export async function submitComplaint(req, res, next) {
+  try {
+    const { orderId, restaurantId, category, description, photos } = req.body;
+    if (!orderId || !restaurantId || !category) {
+      return res.status(400).json({ error: 'orderId, restaurantId, and category required' });
+    }
+    const order = await Order.findOne({ _id: orderId, restaurantId }).lean();
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    const complaint = await Complaint.create({
+      orderId,
+      restaurantId,
+      category: String(category).trim(),
+      description: description ? String(description).trim() : undefined,
+      photos: Array.isArray(photos) ? photos.filter((p) => typeof p === 'string') : [],
+      status: 'open',
+      autoFlagged: AUTO_FLAG_CATEGORIES.includes(String(category).toLowerCase()),
+    });
+    res.status(201).json(complaint);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function submitLead(req, res, next) {
+  try {
+    const { name, restaurantName, city, phone, email, tableCount, source } = req.body;
+    if (!name && !restaurantName && !email) {
+      return res.status(400).json({ error: 'At least one of name, restaurantName, or email required' });
+    }
+    const lead = await Lead.create({
+      name: name ? String(name).trim().slice(0, 100) : undefined,
+      restaurantName: restaurantName ? String(restaurantName).trim().slice(0, 100) : undefined,
+      city: city ? String(city).trim().slice(0, 80) : undefined,
+      phone: phone ? String(phone).trim().slice(0, 20) : undefined,
+      email: email ? String(email).trim().slice(0, 100) : undefined,
+      tableCount: tableCount != null ? Number(tableCount) : undefined,
+      source: source ? String(source).trim().slice(0, 50) : undefined,
+      status: 'new',
+    });
+    res.status(201).json(lead);
+  } catch (err) {
+    next(err);
+  }
+}

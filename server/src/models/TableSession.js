@@ -1,0 +1,19 @@
+import mongoose from 'mongoose';
+
+const { Schema } = mongoose;
+
+const TableSessionSchema = new Schema(
+  {
+    restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
+    tableId: { type: Schema.Types.ObjectId, ref: 'Table', required: true },
+    startedAt: { type: Date, default: Date.now },
+    endedAt: { type: Date },
+    closedBy: { type: String },
+    billRequestedAt: { type: Date },
+  },
+  { timestamps: true }
+);
+
+TableSessionSchema.index({ restaurantId: 1, tableId: 1, endedAt: 1 });
+
+export default mongoose.model('TableSession', TableSessionSchema);

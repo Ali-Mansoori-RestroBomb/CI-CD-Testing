@@ -1,0 +1,72 @@
+import { io } from 'socket.io-client';
+
+const baseURL =
+  import.meta.env.VITE_SOCKET_URL ||
+  (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1').replace(/\/api\/v1.*$/, '') ||
+  'http://localhost:5000';
+
+/**
+ * Connect to /customer namespace and join order room for real-time status.
+ * Returns cleanup function.
+ */
+export function subscribeOrderStatus(orderId, onStatusUpdate) {
+  if (!orderId) return () => {};
+  const socket = io(`${baseURL}/customer`, {
+    path: '/socket.io',
+    transports: ['websocket', 'polling'],
+  });
+  socket.on('connect', () => {
+    socket.emit('join_order', { orderId: String(orderId) });
+  });
+  socket.on('order:updated', (order) => {
+    if (order && order.status != null) onStatusUpdate(order.status);
+  });
+  return () => {
+    socket.disconnect();
+  };
+}
+
+/**
+ * Connect to /customer namespace and join table room; when restaurant closes session, call onSessionClosed(payload).
+ * Returns cleanup function.
+ */
+export function subscribeTableSession(restaurantId, tableId, onSessionClosed) {
+  if (!restaurantId || !tableId) return () => {};
+  const socket = io(`${baseURL}/customer`, {
+    path: '/socket.io',
+    transports: ['websocket', 'polling'],
+  });
+  socket.on('connect', () => {
+    socket.emit('join_table', {
+      restaurantId: String(restaurantId),
+      tableId: String(tableId),
+    });
+  });
+  socket.on('session:closed', (payload) => {
+    if (typeof onSessionClosed === 'function') onSessionClosed(payload);
+  });
+  return () => {
+    socket.disconnect();
+  };
+}
+
+/**
+ * Connect to /customer namespace and join group room; on group:cart_updated call onCartUpdated(payload).
+ * Returns cleanup function.
+ */
+export function subscribeGroupCart(groupId, onCartUpdated) {
+  if (!groupId) return () => {};
+  const socket = io(`${baseURL}/customer`, {
+    path: '/socket.io',
+    transports: ['websocket', 'polling'],
+  });
+  socket.on('connect', () => {
+    socket.emit('join_group', { groupId: String(groupId) });
+  });
+  socket.on('group:cart_updated', (payload) => {
+    if (payload && typeof onCartUpdated === 'function') onCartUpdated(payload);
+  });
+  return () => {
+    socket.disconnect();
+  };
+}

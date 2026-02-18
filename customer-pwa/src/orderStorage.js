@@ -1,0 +1,157 @@
+const KEY_PREFIX = 'tableos_order_';
+const SESSION_PREFIX = 'tableos_session_';
+const CUSTOMER_PREFIX = 'tableos_customer_';
+
+export function orderStorageKey(restaurantId, tableToken) {
+  return `${KEY_PREFIX}${restaurantId}_${tableToken}`;
+}
+
+export function sessionStorageKey(restaurantId, tableToken) {
+  return `${SESSION_PREFIX}${restaurantId}_${tableToken}`;
+}
+
+export function saveCurrentOrder(restaurantId, tableToken, order, tableInfo) {
+  try {
+    const payload = {
+      _id: order._id,
+      orderNumber: order.orderNumber,
+      restaurantId: order.restaurantId,
+      tableToken,
+      restaurantName: tableInfo?.restaurantName ?? order.restaurantName,
+      tableNumber: tableInfo?.tableNumber ?? order.tableNumber,
+      orderType: order.orderType,
+      items: order.items ?? [],
+      estimatedTime: order.estimatedTime,
+      createdAt: order.createdAt ?? new Date().toISOString(),
+    };
+    localStorage.setItem(orderStorageKey(restaurantId, tableToken), JSON.stringify(payload));
+  } catch (e) {
+    console.warn('orderStorage save failed', e);
+  }
+}
+
+export function loadCurrentOrder(restaurantId, tableToken) {
+  try {
+    const raw = localStorage.getItem(orderStorageKey(restaurantId, tableToken));
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (data.restaurantId !== restaurantId || data.tableToken !== tableToken) return null;
+    return data;
+  } catch (e) {
+    return null;
+  }
+}
+
+export function clearCurrentOrder(restaurantId, tableToken) {
+  try {
+    if (restaurantId && tableToken) {
+      localStorage.removeItem(orderStorageKey(restaurantId, tableToken));
+    } else {
+      const keys = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(KEY_PREFIX)) keys.push(k);
+      }
+      keys.forEach((k) => localStorage.removeItem(k));
+    }
+  } catch (e) {
+    console.warn('orderStorage clear failed', e);
+  }
+}
+
+// --- Session (multiple orders per dine-in) for bill ---
+
+function orderToSessionEntry(order, tableInfo) {
+  return {
+    _id: order._id,
+    orderNumber: order.orderNumber,
+    items: (order.items || []).map((i) => ({
+      name: i.name,
+      price: i.price,
+      quantity: i.quantity,
+      instructions: i.instructions,
+    })),
+    subtotal: order.subtotal,
+    total: order.total,
+    createdAt: order.createdAt ?? new Date().toISOString(),
+  };
+}
+
+export function loadSession(restaurantId, tableToken) {
+  try {
+    const raw = localStorage.getItem(sessionStorageKey(restaurantId, tableToken));
+    if (!raw) return { restaurantId, tableToken, restaurantName: '', tableNumber: null, orders: [] };
+    const data = JSON.parse(raw);
+    if (data.restaurantId !== restaurantId || data.tableToken !== tableToken) {
+      return { restaurantId, tableToken, restaurantName: '', tableNumber: null, orders: [] };
+    }
+    return { ...data, orders: data.orders || [] };
+  } catch (e) {
+    return { restaurantId, tableToken, restaurantName: '', tableNumber: null, orders: [] };
+  }
+}
+
+export function addOrderToSession(restaurantId, tableToken, order, tableInfo) {
+  try {
+    const session = loadSession(restaurantId, tableToken);
+    const entry = orderToSessionEntry(order, tableInfo);
+    const exists = session.orders.some((o) => o._id === entry._id || o.orderNumber === entry.orderNumber);
+    if (exists) return session;
+    session.orders.push(entry);
+    if (tableInfo?.restaurantName) session.restaurantName = tableInfo.restaurantName;
+    if (tableInfo?.tableNumber != null) session.tableNumber = tableInfo.tableNumber;
+    localStorage.setItem(sessionStorageKey(restaurantId, tableToken), JSON.stringify(session));
+    return session;
+  } catch (e) {
+    console.warn('session add failed', e);
+    return loadSession(restaurantId, tableToken);
+  }
+}
+
+export function clearSession(restaurantId, tableToken) {
+  try {
+    if (restaurantId && tableToken) {
+      localStorage.removeItem(sessionStorageKey(restaurantId, tableToken));
+    } else {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(SESSION_PREFIX)) localStorage.removeItem(k);
+      }
+    }
+  } catch (e) {
+    console.warn('session clear failed', e);
+  }
+}
+
+// --- Customer (per restaurant) for recognition ---
+
+export function customerStorageKey(restaurantId) {
+  return `${CUSTOMER_PREFIX}${restaurantId}`;
+}
+
+export function saveCustomerForRestaurant(restaurantId, customer) {
+  try {
+    if (!restaurantId || !customer?._id) return;
+    const payload = {
+      customerId: customer._id,
+      phone: customer.phone ?? '',
+      name: customer.name ?? '',
+    };
+    localStorage.setItem(customerStorageKey(restaurantId), JSON.stringify(payload));
+  } catch (e) {
+    console.warn('customer save failed', e);
+  }
+}
+
+export function loadCustomerForRestaurant(restaurantId) {
+  try {
+    if (!restaurantId) return null;
+    const raw = localStorage.getItem(customerStorageKey(restaurantId));
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!data.customerId) return null;
+    return data;
+  } catch (e) {
+    return null;
+  }
+}

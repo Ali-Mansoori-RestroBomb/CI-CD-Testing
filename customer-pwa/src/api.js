@@ -1,0 +1,111 @@
+import axios from 'axios';
+
+const baseURL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
+
+export const api = axios.create({
+  baseURL,
+  headers: { 'Content-Type': 'application/json' },
+  timeout: 15000,
+});
+
+export function resolveTable(token) {
+  return api.get('/public/tables/resolve', { params: { token } }).then((r) => r.data);
+}
+
+export function startTableSession(token) {
+  return api.post('/public/tables/start-session', { token }).then((r) => r.data);
+}
+
+export function getPublicMenu(restaurantId) {
+  return api.get(`/public/restaurants/${restaurantId}/menu`).then((r) => r.data);
+}
+
+export function getWaitlistView(restaurantId) {
+  return api.get(`/public/restaurants/${restaurantId}/waitlist-view`).then((r) => r.data);
+}
+
+export function getDishSummary(restaurantId) {
+  return api.get(`/public/restaurants/${restaurantId}/reviews/dish-summary`).then((r) => r.data);
+}
+
+export function identifyCustomer(restaurantId, { phone, name }) {
+  return api
+    .post(`/public/restaurants/${restaurantId}/customers/identify`, { phone: phone?.trim(), name: name?.trim() })
+    .then((r) => r.data);
+}
+
+export function getCustomerSuggestions(restaurantId, phone) {
+  return api
+    .get(`/public/restaurants/${restaurantId}/customers/suggestions`, { params: { phone: phone?.trim() } })
+    .then((r) => r.data);
+}
+
+export function getMoodSuggestions(restaurantId, { mood, customMood } = {}) {
+  const body = customMood ? { customMood: String(customMood).trim().slice(0, 150) } : { mood };
+  return api.post(`/public/restaurants/${restaurantId}/mood-suggestions`, body).then((r) => r.data);
+}
+
+export function menuChat(restaurantId, message, { cartItemNames = [], moodContext = '' } = {}) {
+  const body = {
+    message: message?.trim() || '',
+    cartItemNames: Array.isArray(cartItemNames) ? cartItemNames : [],
+  };
+  if (moodContext && String(moodContext).trim()) {
+    body.moodContext = String(moodContext).trim().slice(0, 200);
+  }
+  return api.post(`/public/restaurants/${restaurantId}/menu-chat`, body).then((r) => r.data);
+}
+
+export function requestBill(restaurantId, tableToken) {
+  return api
+    .post(`/public/restaurants/${restaurantId}/bill-request`, { tableToken })
+    .then((r) => r.data);
+}
+
+export function startGroup(restaurantId, { tableId, tableToken }) {
+  return api
+    .post(`/public/restaurants/${restaurantId}/group/start`, { tableId, tableToken })
+    .then((r) => r.data);
+}
+
+export function getGroupCart(restaurantId, groupId) {
+  return api
+    .get(`/public/restaurants/${restaurantId}/group/${groupId}/cart`)
+    .then((r) => r.data);
+}
+
+export function updateGroupCart(restaurantId, groupId, items) {
+  return api
+    .post(`/public/restaurants/${restaurantId}/group/${groupId}/cart`, { items })
+    .then((r) => r.data);
+}
+
+export function placeOrder(payload) {
+  return fetch(`${baseURL}/orders`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }).then((r) => r.json());
+}
+
+export function getOrderStatus(orderNumber, restaurantId) {
+  return api
+    .get('/public/orders/status', { params: { orderNumber, restaurantId } })
+    .then((r) => r.data);
+}
+
+export function submitReview(payload) {
+  return api.post('/public/reviews', payload).then((r) => r.data);
+}
+
+export function submitComplaint(payload) {
+  return api.post('/public/complaints', payload).then((r) => r.data);
+}
+
+export function uploadPhoto(dataUrl) {
+  return api.post('/public/upload-photo', { image: dataUrl }).then((r) => r.data);
+}
+
+export function registerPushSubscription(orderId, subscription) {
+  return api.post(`/public/orders/${orderId}/push-subscription`, subscription).then((r) => r.data);
+}

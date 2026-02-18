@@ -1,0 +1,116 @@
+import PDFDocument from 'pdfkit';
+
+const SAC_CODE = '9963'; // Restaurant service
+
+function numberToWords(n) {
+  if (n === 0) return '';
+  const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
+  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  const teens = ['Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  if (n < 10) return ones[n];
+  if (n < 20) return teens[n - 10];
+  if (n < 100) return (tens[Math.floor(n / 10)] + ' ' + ones[n % 10]).trim();
+  if (n < 1000) return (ones[Math.floor(n / 100)] + ' Hundred ' + numberToWords(n % 100)).trim();
+  if (n < 100000) return (numberToWords(Math.floor(n / 1000)) + ' Thousand ' + numberToWords(n % 1000)).trim();
+  if (n < 10000000) return (numberToWords(Math.floor(n / 100000)) + ' Lakh ' + numberToWords(n % 100000)).trim();
+  return (numberToWords(Math.floor(n / 10000000)) + ' Crore ' + numberToWords(n % 10000000)).trim();
+}
+
+function rupeesInWords(num) {
+  const n = Math.floor(Number(num));
+  if (n === 0) return 'Zero rupees only';
+  const words = numberToWords(n).trim();
+  return words ? words + ' rupees only' : 'Zero rupees only';
+}
+
+export function generateInvoicePdf({ restaurant, table, orders, gstBreakdown, invoiceNumber }) {
+  const doc = new PDFDocument({ size: 'A4', margin: 40 });
+  const chunks = [];
+  doc.on('data', (chunk) => chunks.push(chunk));
+  const bufferPromise = new Promise((resolve, reject) => {
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+  });
+
+  const supplierName = restaurant.legalName || restaurant.name;
+  const addressParts = [restaurant.address, restaurant.addressLine2, restaurant.city, restaurant.state, restaurant.pincode].filter(Boolean);
+  const supplierAddress = addressParts.join(', ');
+
+  doc.fontSize(16).font('Helvetica-Bold').text('TAX INVOICE', { align: 'center' });
+  doc.moveDown(0.5);
+  doc.font('Helvetica').fontSize(10);
+
+  doc.text('Supplier (Restaurant)', { continued: false });
+  doc.text(supplierName);
+  doc.text(supplierAddress || '—');
+  if (restaurant.gstin) doc.text(`GSTIN: ${restaurant.gstin}`);
+  if (restaurant.state) doc.text(`State: ${restaurant.state}${restaurant.stateCode ? ` (Code: ${restaurant.stateCode})` : ''}`);
+  doc.moveDown(0.5);
+
+  doc.text(`Invoice No: ${invoiceNumber}`);
+  doc.text(`Date: ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}`);
+  doc.text(`Table: ${table.tableNumber}`);
+  doc.text('Customer: Walk-in / Table ' + table.tableNumber);
+  doc.text(`Place of supply: ${restaurant.state || '—'}`);
+  doc.moveDown(0.5);
+
+  let y = doc.y;
+  const col1 = 50;
+  const col2 = 250;
+  const col3 = 320;
+  const col4 = 380;
+  doc.font('Helvetica-Bold');
+  doc.text('Item', col1, y);
+  doc.text('Qty', col2, y);
+  doc.text('Rate', col3, y);
+  doc.text('Amount', col4, y);
+  doc.font('Helvetica');
+  doc.moveDown(0.5);
+  y = doc.y;
+
+  let taxableValue = 0;
+  for (const order of orders) {
+    for (const item of order.items || []) {
+      const qty = item.quantity || 0;
+      const rate = item.price || 0;
+      const amount = qty * rate;
+      taxableValue += amount;
+      doc.text(String((item.name || 'Item').slice(0, 30)), col1, y);
+      doc.text(String(qty), col2, y);
+      doc.text('₹' + rate.toFixed(2), col3, y);
+      doc.text('₹' + amount.toFixed(2), col4, y);
+      y += 18;
+      if (y > 700) {
+        doc.addPage();
+        y = 40;
+      }
+    }
+  }
+
+  doc.moveDown(1);
+  y = doc.y;
+  doc.text('Subtotal:', col3, y);
+  doc.text('₹' + (gstBreakdown?.taxableValue ?? taxableValue).toFixed(2), col4, y);
+  y += 20;
+
+  if (gstBreakdown) {
+    doc.text(`CGST @ ${(gstBreakdown.cgstPercent ?? 0).toFixed(1)}%:`, col3, y);
+    doc.text('₹' + (gstBreakdown.cgstAmount ?? 0).toFixed(2), col4, y);
+    y += 18;
+    doc.text(`SGST @ ${(gstBreakdown.sgstPercent ?? 0).toFixed(1)}%:`, col3, y);
+    doc.text('₹' + (gstBreakdown.sgstAmount ?? 0).toFixed(2), col4, y);
+    y += 20;
+  }
+
+  doc.font('Helvetica-Bold');
+  doc.text('Grand Total:', col3, y);
+  doc.text('₹' + (gstBreakdown?.grandTotal ?? taxableValue).toFixed(2), col4, y);
+  doc.font('Helvetica');
+  doc.moveDown(0.5);
+  doc.fontSize(9).text(rupeesInWords(gstBreakdown?.grandTotal ?? taxableValue), { align: 'left' });
+  doc.moveDown(0.5);
+  doc.fontSize(8).text(`SAC: ${SAC_CODE} (Restaurant service)`, { align: 'right' });
+
+  doc.end();
+  return bufferPromise;
+}

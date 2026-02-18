@@ -1,0 +1,103 @@
+# Page snapshot
+
+```yaml
+- generic [ref=e3]:
+  - complementary [ref=e4]:
+    - generic [ref=e6]: TableOS
+    - navigation [ref=e7]:
+      - link "Dashboard" [ref=e8] [cursor=pointer]:
+        - /url: /dashboard
+        - img [ref=e9]
+        - generic [ref=e11]: Dashboard
+      - link "Menu" [ref=e12] [cursor=pointer]:
+        - /url: /menu
+        - img [ref=e13]
+        - generic [ref=e15]: Menu
+      - link "Orders" [ref=e16] [cursor=pointer]:
+        - /url: /orders
+        - img [ref=e17]
+        - generic [ref=e19]: Orders
+      - link "Take order" [ref=e20] [cursor=pointer]:
+        - /url: /take-order
+        - img [ref=e21]
+        - generic [ref=e23]: Take order
+      - link "Tables" [ref=e24] [cursor=pointer]:
+        - /url: /tables
+        - img [ref=e25]
+        - generic [ref=e27]: Tables
+      - link "Table map" [ref=e28] [cursor=pointer]:
+        - /url: /table-map
+        - img [ref=e29]
+        - generic [ref=e31]: Table map
+      - link "Reviews" [ref=e32] [cursor=pointer]:
+        - /url: /reviews
+        - img [ref=e33]
+        - generic [ref=e35]: Reviews
+      - link "Complaints" [ref=e36] [cursor=pointer]:
+        - /url: /complaints
+        - img [ref=e37]
+        - generic [ref=e39]: Complaints
+      - link "Setup" [ref=e40] [cursor=pointer]:
+        - /url: /onboarding
+        - img [ref=e41]
+        - generic [ref=e43]: Setup
+      - link "Kitchen" [ref=e44] [cursor=pointer]:
+        - /url: /kitchen
+        - img [ref=e45]
+        - generic [ref=e47]: Kitchen
+      - link "Team" [ref=e48] [cursor=pointer]:
+        - /url: /staff
+        - img [ref=e49]
+        - generic [ref=e51]: Team
+    - generic [ref=e52]:
+      - generic [ref=e53]:
+        - generic [ref=e54]: starter
+        - generic [ref=e55]: e2e-owner-1771398190278@test.com
+      - button "Log out" [ref=e56] [cursor=pointer]:
+        - img [ref=e57]
+        - text: Log out
+  - main [ref=e59]:
+    - generic [ref=e61]:
+      - heading "Setup" [level=1] [ref=e62]
+      - paragraph [ref=e63]: "Step 1 of 4: Restaurant details"
+      - generic [ref=e64]:
+        - generic [ref=e66]: "1"
+        - generic [ref=e69]: "2"
+        - generic [ref=e72]: "3"
+        - generic [ref=e75]: "4"
+      - generic [ref=e77]:
+        - generic [ref=e78]:
+          - generic [ref=e79]: Restaurant name
+          - textbox [ref=e80]: E2E Restaurant 1771398188825
+        - generic [ref=e81]:
+          - generic [ref=e82]: City
+          - textbox [ref=e83]: Mumbai
+        - generic [ref=e84]:
+          - generic [ref=e85]: Address
+          - textbox [ref=e86]: E2E Address
+        - generic [ref=e87]:
+          - generic [ref=e88]: Address line 2 (optional)
+          - textbox [ref=e89]
+        - generic [ref=e90]:
+          - generic [ref=e91]: State
+          - textbox "State" [ref=e92]:
+            - /placeholder: e.g. Maharashtra
+        - generic [ref=e93]:
+          - generic [ref=e94]: State code (optional)
+          - textbox "State code (optional)" [ref=e95]:
+            - /placeholder: e.g. 27
+        - generic [ref=e96]:
+          - generic [ref=e97]: Pincode
+          - textbox [ref=e98]
+        - generic [ref=e99]:
+          - generic [ref=e100]: GSTIN (optional)
+          - textbox "GSTIN (optional)" [ref=e101]:
+            - /placeholder: e.g. 27AABCU9603R1ZM
+        - generic [ref=e102]:
+          - generic [ref=e103]: Legal name (optional, for invoice)
+          - textbox [ref=e104]
+        - generic [ref=e105]:
+          - generic [ref=e106]: GST % (optional, e.g. 5 for 5%)
+          - spinbutton "GST % (optional, e.g. 5 for 5%)" [ref=e107]
+        - button "Save and continue" [ref=e109] [cursor=pointer]
+```
