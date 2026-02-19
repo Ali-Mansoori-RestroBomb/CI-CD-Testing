@@ -22,6 +22,7 @@ export default function CartPage() {
     subtotal,
     total,
     canPlaceDelivery,
+    canPlaceOrder,
     placing,
     handlePlaceOrder,
     error,
@@ -160,17 +161,23 @@ export default function CartPage() {
           <span>₹{displayTotal.toFixed(2)}</span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setError('');
-            handlePlaceOrder();
-          }}
-          disabled={!canPlaceDelivery || placing}
-          className="w-full rounded-lg bg-primary-600 py-3 font-medium text-white disabled:opacity-50"
-        >
-          {placing ? 'Placing…' : `Place order – ₹${displayTotal.toFixed(2)}`}
-        </button>
+        {canPlaceOrder ? (
+          <button
+            type="button"
+            onClick={() => {
+              setError('');
+              handlePlaceOrder();
+            }}
+            disabled={!canPlaceDelivery || placing}
+            className="w-full rounded-lg bg-primary-600 py-3 font-medium text-white disabled:opacity-50"
+          >
+            {placing ? 'Placing…' : `Place order – ₹${displayTotal.toFixed(2)}`}
+          </button>
+        ) : (
+          <p className="text-center text-sm text-gray-500">
+            Only the person who started the group can place the order.
+          </p>
+        )}
       </div>
     </div>
   );

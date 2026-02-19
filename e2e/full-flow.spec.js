@@ -63,7 +63,7 @@ test('Full E2E: Super Admin -> Owner -> Customer PWA -> Kitchen -> Session close
 
   await page.getByLabel(/restaurant name/i).fill('E2E Restaurant');
   await page.getByRole('button', { name: 'Save and continue' }).click();
-  await page.getByLabel(/number of tables to add/i).fill('1');
+  await page.getByLabel(/how many tables do you have/i).fill('1');
   await page.getByRole('button', { name: 'Add tables' }).click();
   await expect(page.getByText(/Table 1/)).toBeVisible({ timeout: 5000 });
 
@@ -71,7 +71,7 @@ test('Full E2E: Super Admin -> Owner -> Customer PWA -> Kitchen -> Session close
   await page.getByRole('button', { name: 'Add item' }).click();
   await page.getByLabel('Category').fill('Main');
   await page.getByLabel('Name').fill('E2E Dish');
-  await page.getByLabel(/price/i).fill('99');
+  await page.getByRole('spinbutton', { name: /price/i }).fill('99');
   await page.getByRole('button', { name: 'Add' }).click();
   await expect(page.getByText('E2E Dish')).toBeVisible({ timeout: 5000 });
 
@@ -104,15 +104,27 @@ test('Full E2E: Super Admin -> Owner -> Customer PWA -> Kitchen -> Session close
 
   // --- Phase 3: Customer PWA places order ---
   const pwaPage = await page.context().newPage();
+  // Match menu API response regardless of host/port (PWA may use different E2E_API_BASE_URL)
+  const menuResponsePromise = pwaPage.waitForResponse(
+    (resp) => resp.url().includes('/public/restaurants/') && resp.url().includes('/menu') && resp.status() === 200,
+    { timeout: 20000 }
+  );
   await pwaPage.goto(`${pwaBaseURL}/r/${restaurantId}/t/${tableToken}`);
+  await menuResponsePromise;
   await pwaPage.waitForLoadState('networkidle');
 
-  const skipBtn = pwaPage.getByRole('button', { name: 'Skip' });
-  if (await skipBtn.isVisible()) {
-    await skipBtn.click();
-  }
+  // Step 1: Dismiss "Who's dining?" popup (always shown after scan)
+  await expect(pwaPage.getByRole('button', { name: 'Skip' })).toBeVisible({ timeout: 10000 });
+  await pwaPage.getByRole('button', { name: 'Skip' }).click();
 
-  await expect(pwaPage.getByText('E2E Dish').first()).toBeVisible({ timeout: 15000 });
+  // Step 2: If Growth plan, "What's your vibe?" (mood) is shown — skip to reach menu
+  const moodSkipBtn = pwaPage.getByRole('button', { name: /skip, show me everything/i });
+  await moodSkipBtn.click({ timeout: 5000 }).catch(() => {});
+
+  // Step 3: Wait for menu and E2E Dish
+  const dishLocator = pwaPage.getByText('E2E Dish').first();
+  await dishLocator.scrollIntoViewIfNeeded();
+  await expect(dishLocator).toBeVisible({ timeout: 15000 });
   await pwaPage.getByRole('button', { name: /add/i }).first().click();
   await pwaPage.getByRole('button', { name: /place order/i }).click();
   await expect(pwaPage.getByText(/ORD-/)).toBeVisible({ timeout: 15000 });

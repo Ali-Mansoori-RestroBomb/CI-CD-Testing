@@ -317,11 +317,12 @@ export async function update(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const { tableId } = req.params;
-    const { label, isAc, capacity } = req.body;
+    const { label, isAc, capacity, orderingEnabled } = req.body;
     const updates = {};
     if (label !== undefined) updates.label = label || undefined;
     if (typeof isAc === 'boolean') updates.isAc = isAc;
     if (capacity != null) updates.capacity = Math.max(1, Math.min(99, Number(capacity) || 4));
+    if (typeof orderingEnabled === 'boolean') updates.orderingEnabled = orderingEnabled;
     const table = await Table.findOneAndUpdate(
       { _id: tableId, restaurantId },
       { $set: updates },

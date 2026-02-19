@@ -13,91 +13,99 @@
         - /url: /menu
         - img [ref=e13]
         - generic [ref=e15]: Menu
-      - link "Orders" [ref=e16] [cursor=pointer]:
+      - link "Offers" [ref=e16] [cursor=pointer]:
+        - /url: /offers
+        - generic [ref=e17]: Offers
+      - link "Orders" [ref=e18] [cursor=pointer]:
         - /url: /orders
-        - img [ref=e17]
-        - generic [ref=e19]: Orders
-      - link "Take order" [ref=e20] [cursor=pointer]:
+        - img [ref=e19]
+        - generic [ref=e21]: Orders
+      - link "Take order" [ref=e22] [cursor=pointer]:
         - /url: /take-order
-        - img [ref=e21]
-        - generic [ref=e23]: Take order
-      - link "Tables" [ref=e24] [cursor=pointer]:
+        - img [ref=e23]
+        - generic [ref=e25]: Take order
+      - link "Tables" [ref=e26] [cursor=pointer]:
         - /url: /tables
-        - img [ref=e25]
-        - generic [ref=e27]: Tables
-      - link "Table map" [ref=e28] [cursor=pointer]:
+        - img [ref=e27]
+        - generic [ref=e29]: Tables
+      - link "Table map" [ref=e30] [cursor=pointer]:
         - /url: /table-map
-        - img [ref=e29]
-        - generic [ref=e31]: Table map
-      - link "Reviews" [ref=e32] [cursor=pointer]:
+        - img [ref=e31]
+        - generic [ref=e33]: Table map
+      - link "Reviews" [ref=e34] [cursor=pointer]:
         - /url: /reviews
-        - img [ref=e33]
-        - generic [ref=e35]: Reviews
-      - link "Complaints" [ref=e36] [cursor=pointer]:
+        - img [ref=e35]
+        - generic [ref=e37]: Reviews
+      - link "Complaints" [ref=e38] [cursor=pointer]:
         - /url: /complaints
-        - img [ref=e37]
-        - generic [ref=e39]: Complaints
-      - link "Setup" [ref=e40] [cursor=pointer]:
+        - img [ref=e39]
+        - generic [ref=e41]: Complaints
+      - link "Setup" [ref=e42] [cursor=pointer]:
         - /url: /onboarding
-        - img [ref=e41]
-        - generic [ref=e43]: Setup
-      - link "Kitchen" [ref=e44] [cursor=pointer]:
+        - img [ref=e43]
+        - generic [ref=e45]: Setup
+      - link "Kitchen" [ref=e46] [cursor=pointer]:
         - /url: /kitchen
-        - img [ref=e45]
-        - generic [ref=e47]: Kitchen
-      - link "Team" [ref=e48] [cursor=pointer]:
+        - img [ref=e47]
+        - generic [ref=e49]: Kitchen
+      - link "Team" [ref=e50] [cursor=pointer]:
         - /url: /staff
-        - img [ref=e49]
-        - generic [ref=e51]: Team
-    - generic [ref=e52]:
-      - generic [ref=e53]:
-        - generic [ref=e54]: starter
-        - generic [ref=e55]: e2e-owner-1771398190278@test.com
-      - button "Log out" [ref=e56] [cursor=pointer]:
-        - img [ref=e57]
+        - img [ref=e51]
+        - generic [ref=e53]: Team
+    - generic [ref=e54]:
+      - generic [ref=e56]: e2e-manager@test.com
+      - button "Log out" [ref=e57] [cursor=pointer]:
+        - img [ref=e58]
         - text: Log out
-  - main [ref=e59]:
-    - generic [ref=e61]:
-      - heading "Setup" [level=1] [ref=e62]
-      - paragraph [ref=e63]: "Step 1 of 4: Restaurant details"
+  - main [ref=e60]:
+    - generic [ref=e62]:
       - generic [ref=e64]:
-        - generic [ref=e66]: "1"
-        - generic [ref=e69]: "2"
-        - generic [ref=e72]: "3"
-        - generic [ref=e75]: "4"
-      - generic [ref=e77]:
-        - generic [ref=e78]:
-          - generic [ref=e79]: Restaurant name
-          - textbox [ref=e80]: E2E Restaurant 1771398188825
-        - generic [ref=e81]:
-          - generic [ref=e82]: City
-          - textbox [ref=e83]: Mumbai
-        - generic [ref=e84]:
-          - generic [ref=e85]: Address
-          - textbox [ref=e86]: E2E Address
-        - generic [ref=e87]:
-          - generic [ref=e88]: Address line 2 (optional)
-          - textbox [ref=e89]
-        - generic [ref=e90]:
-          - generic [ref=e91]: State
-          - textbox "State" [ref=e92]:
-            - /placeholder: e.g. Maharashtra
-        - generic [ref=e93]:
-          - generic [ref=e94]: State code (optional)
-          - textbox "State code (optional)" [ref=e95]:
-            - /placeholder: e.g. 27
-        - generic [ref=e96]:
-          - generic [ref=e97]: Pincode
-          - textbox [ref=e98]
-        - generic [ref=e99]:
-          - generic [ref=e100]: GSTIN (optional)
-          - textbox "GSTIN (optional)" [ref=e101]:
-            - /placeholder: e.g. 27AABCU9603R1ZM
-        - generic [ref=e102]:
-          - generic [ref=e103]: Legal name (optional, for invoice)
-          - textbox [ref=e104]
-        - generic [ref=e105]:
-          - generic [ref=e106]: GST % (optional, e.g. 5 for 5%)
-          - spinbutton "GST % (optional, e.g. 5 for 5%)" [ref=e107]
-        - button "Save and continue" [ref=e109] [cursor=pointer]
+        - heading "Team" [level=1] [ref=e65]
+        - paragraph [ref=e66]: Manage managers, supervisors, kitchen, and cashiers. Owner can create managers; managers can create any role.
+      - alert [ref=e67]: Email already used for this restaurant
+      - button "Cancel" [ref=e69] [cursor=pointer]
+      - generic [ref=e70]:
+        - heading "New staff member" [level=3] [ref=e71]
+        - generic [ref=e72]:
+          - generic [ref=e73]:
+            - generic [ref=e74]: Email
+            - textbox "Email" [ref=e75]:
+              - /placeholder: staff@example.com
+              - text: e2e-kitchen@test.com
+          - generic [ref=e76]:
+            - generic [ref=e77]: Password
+            - textbox "Password" [ref=e78]:
+              - /placeholder: ••••••••
+              - text: E2EKitchenPass1
+          - generic [ref=e79]:
+            - generic [ref=e80]: Name (optional)
+            - textbox "Name (optional)" [ref=e81]:
+              - /placeholder: Full name
+          - generic [ref=e82]:
+            - generic [ref=e83]: Role
+            - combobox [ref=e84]:
+              - option "Manager"
+              - option "Kitchen" [selected]
+              - option "Cashier"
+        - button "Add" [ref=e85] [cursor=pointer]
+      - table [ref=e87]:
+        - rowgroup [ref=e88]:
+          - row "Name Email Role Actions" [ref=e89]:
+            - columnheader "Name" [ref=e90]
+            - columnheader "Email" [ref=e91]
+            - columnheader "Role" [ref=e92]
+            - columnheader "Actions" [ref=e93]
+        - rowgroup [ref=e94]:
+          - row "— e2e-kitchen@test.com Kitchen Remove" [ref=e95]:
+            - cell "—" [ref=e96]
+            - cell "e2e-kitchen@test.com" [ref=e97]
+            - cell "Kitchen" [ref=e98]
+            - cell "Remove" [ref=e99]:
+              - button "Remove" [ref=e100] [cursor=pointer]
+          - row "— e2e-manager@test.com Manager Remove" [ref=e101]:
+            - cell "—" [ref=e102]
+            - cell "e2e-manager@test.com" [ref=e103]
+            - cell "Manager" [ref=e104]
+            - cell "Remove" [ref=e105]:
+              - button "Remove" [ref=e106] [cursor=pointer]
 ```

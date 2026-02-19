@@ -24,6 +24,20 @@ export function getWaitlistView(restaurantId) {
   return api.get(`/public/restaurants/${restaurantId}/waitlist-view`).then((r) => r.data);
 }
 
+export function joinWaitlist(restaurantId, { guestName, partySize } = {}) {
+  return api
+    .post(`/public/restaurants/${restaurantId}/waitlist/join`, { guestName: guestName?.trim(), partySize })
+    .then((r) => r.data);
+}
+
+export function getMyWaitlistEntry(restaurantId, entryId, viewToken) {
+  return api
+    .get(`/public/restaurants/${restaurantId}/waitlist/entry/${entryId}`, {
+      params: { viewToken: viewToken || '' },
+    })
+    .then((r) => r.data);
+}
+
 export function getDishSummary(restaurantId) {
   return api.get(`/public/restaurants/${restaurantId}/reviews/dish-summary`).then((r) => r.data);
 }
@@ -71,6 +85,18 @@ export function startGroup(restaurantId, { tableId, tableToken }) {
 export function getGroupCart(restaurantId, groupId) {
   return api
     .get(`/public/restaurants/${restaurantId}/group/${groupId}/cart`)
+    .then((r) => r.data);
+}
+
+export function joinGroup(restaurantId, groupId) {
+  return api
+    .post(`/public/restaurants/${restaurantId}/group/${groupId}/join`)
+    .then((r) => r.data);
+}
+
+export function leaveGroup(restaurantId, groupId) {
+  return api
+    .post(`/public/restaurants/${restaurantId}/group/${groupId}/leave`)
     .then((r) => r.data);
 }
 

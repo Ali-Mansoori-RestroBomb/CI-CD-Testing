@@ -10,6 +10,7 @@ export default function CartFooter({
   onPlaceOrder,
   placing,
   disabled,
+  canPlaceOrder = true,
 }) {
   const displayTotal = orderType === 'delivery' ? total : subtotal;
 
@@ -36,14 +37,20 @@ export default function CartFooter({
           onChange={(e) => onCustomerPhoneChange(e.target.value)}
           className="w-28 rounded-lg border border-gray-300 px-2 py-2 text-sm"
         />
-        <button
-          type="button"
-          onClick={onPlaceOrder}
-          disabled={disabled || placing}
-          className="min-w-[10rem] flex-1 rounded-lg bg-primary-600 px-4 py-3 font-medium text-white disabled:opacity-50 sm:flex-none"
-        >
-          {placing ? 'Placing…' : `Place order – ₹${displayTotal}`}
-        </button>
+        {canPlaceOrder ? (
+          <button
+            type="button"
+            onClick={onPlaceOrder}
+            disabled={disabled || placing}
+            className="min-w-[10rem] flex-1 rounded-lg bg-primary-600 px-4 py-3 font-medium text-white disabled:opacity-50 sm:flex-none"
+          >
+            {placing ? 'Placing…' : `Place order – ₹${displayTotal}`}
+          </button>
+        ) : (
+          <p className="min-w-[10rem] flex-1 text-sm text-gray-500 sm:flex-none">
+            Only the person who started the group can place the order.
+          </p>
+        )}
       </div>
     </footer>
   );

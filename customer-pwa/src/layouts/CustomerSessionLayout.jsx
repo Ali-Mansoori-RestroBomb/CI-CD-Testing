@@ -12,6 +12,8 @@ import {
   requestBill,
   startGroup,
   getGroupCart,
+  joinGroup,
+  leaveGroup,
   updateGroupCart,
   placeOrder,
   getOrderStatus,
@@ -101,6 +103,10 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [groupJoinCodeInput, setGroupJoinCodeInput] = useState('');
   const [groupJoinError, setGroupJoinError] = useState('');
   const [groupStarting, setGroupStarting] = useState(false);
+  const [groupMemberCount, setGroupMemberCount] = useState(1);
+  const [tableOccupied, setTableOccupied] = useState(false);
+  const [tableNotOccupied, setTableNotOccupied] = useState(false);
+  const [sessionStartedByMe, setSessionStartedByMe] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const [requestBillLoading, setRequestBillLoading] = useState(false);
   const [requestBillSent, setRequestBillSent] = useState(false);
@@ -250,23 +256,38 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     resolveTable(tableToken)
       .then((data) => {
         setTableInfo(data);
-        startTableSession(tableToken).catch(() => {});
+        return startTableSession(tableToken).then((sessionRes) => ({ ...data, sessionRes }));
+      })
+      .then(({ restaurantId: rid, sessionRes }) => {
+        const groupParam = searchParams.get('group')?.trim();
+        if (sessionRes.started === false && !groupParam) {
+          setTableOccupied(true);
+          setLoading(false);
+          return;
+        }
+        setSessionStartedByMe(sessionRes.started === true);
         return Promise.all([
-          getPublicMenu(data.restaurantId),
-          getDishSummary(data.restaurantId).catch(() => ({
+          getPublicMenu(rid),
+          getDishSummary(rid).catch(() => ({
             dishSummaries: [],
             restaurantRating: { avgStars: 0, reviewCount: 0 },
           })),
         ]);
       })
-      .then(([menuData, summaryData]) => {
+      .then((result) => {
+        if (!result) return;
+        const [menuData, summaryData] = result;
         setMenu(menuData);
         setDishSummary(summaryData);
         setView('menu');
         setShowWhoDiningModal(true);
       })
       .catch((err) => {
-        setError(err.response?.status === 404 ? 'Invalid or expired QR' : 'Failed to load');
+        if (err.response?.status === 403 && err.response?.data?.error === 'TABLE_NOT_OCCUPIED') {
+          setTableNotOccupied(true);
+        } else {
+          setError(err.response?.status === 404 ? 'Invalid or expired QR' : 'Failed to load');
+        }
       })
       .finally(() => setLoading(false));
   }, [restaurantId, tableToken, deliveryOnly]);
@@ -290,9 +311,10 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     const g = searchParams.get('group')?.trim();
     if (!g || !tableInfo?.restaurantId || !menu) return;
     if (groupId === g) return;
-    getGroupCart(tableInfo.restaurantId, g)
+    joinGroup(tableInfo.restaurantId, g)
       .then((data) => {
         setCart(data.items || []);
+        setGroupMemberCount(data.memberCount ?? 1);
         setGroupId(g.trim());
         setJoinCode(g.trim());
         setIsGroupOrder(true);
@@ -310,6 +332,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     if (!isGroupOrder || !groupId) return;
     const cleanup = subscribeGroupCart(groupId, (payload) => {
       if (payload?.items) setCart(payload.items);
+      if (payload?.memberCount != null) setGroupMemberCount(payload.memberCount);
     });
     return cleanup;
   }, [isGroupOrder, groupId]);
@@ -464,6 +487,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           setJoinLink('');
           setIsGroupOrder(false);
           setIsGroupStarter(false);
+          setGroupMemberCount(1);
         }
         tryRegisterPushForOrder(data._id);
       })
@@ -548,6 +572,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         setJoinLink(data.joinLink || '');
         setIsGroupOrder(true);
         setIsGroupStarter(true);
+        setGroupMemberCount(1);
       })
       .catch(() => setGroupJoinError('Could not start group order'))
       .finally(() => setGroupStarting(false));
@@ -557,9 +582,10 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     const code = (groupJoinCodeInput || '').trim().toUpperCase();
     if (!code || !tableInfo?.restaurantId) return;
     setGroupJoinError('');
-    getGroupCart(tableInfo.restaurantId, code)
+    joinGroup(tableInfo.restaurantId, code)
       .then((data) => {
         setCart(data.items || []);
+        setGroupMemberCount(data.memberCount ?? 1);
         setGroupId(code);
         setJoinCode(code);
         setIsGroupOrder(true);
@@ -570,6 +596,13 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   };
 
   const handleLeaveGroup = () => {
+    if (isGroupStarter && groupMemberCount > 1) {
+      setError('Others are still in the group. You can leave only when they leave first.');
+      return;
+    }
+    if (tableInfo?.restaurantId && groupId) {
+      leaveGroup(tableInfo.restaurantId, groupId).catch(() => {});
+    }
     setGroupId(null);
     setJoinCode('');
     setJoinLink('');
@@ -577,6 +610,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     setIsGroupStarter(false);
     setCart([]);
     setGroupJoinError('');
+    setGroupMemberCount(1);
+    setError('');
   };
 
   const copyJoinLink = () => {
@@ -714,6 +749,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     subtotal,
     total,
     canPlaceDelivery,
+    canPlaceOrder,
     restaurantName,
     restaurantRating,
     welcomeBackName,
@@ -733,6 +769,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     groupJoinError,
     setGroupJoinError,
     groupStarting,
+    groupMemberCount,
     menuChatOpen,
     setMenuChatOpen,
     menuChatMessages,
@@ -775,11 +812,36 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     handleAskMoreFromSuggestions,
   };
 
+  const canPlaceOrder = !isGroupOrder || isGroupStarter;
+
   // --- Render ---
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-gray-50 p-4">
         <p className="text-gray-500">Loading menu…</p>
+      </div>
+    );
+  }
+
+  if (tableOccupied) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-gray-50 p-6 text-center">
+        <h1 className="text-xl font-semibold text-gray-900">This table is occupied.</h1>
+        <p className="mt-3 text-gray-600">
+          If you&apos;re joining a group order, use the link shared by your friend.
+        </p>
+      </div>
+    );
+  }
+
+  if (tableNotOccupied) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-gray-50 p-6 text-center">
+        <h1 className="text-xl font-semibold text-gray-900">This table is not currently in use.</h1>
+        <p className="mt-3 text-gray-600">
+          Please ask a staff member to activate ordering for you.
+        </p>
+        <p className="mt-1 text-sm text-gray-500">Staff can activate this table from the table map.</p>
       </div>
     );
   }

@@ -48,6 +48,7 @@ export default function MenuTab() {
     joinCode,
     copyJoinLink,
     handleLeaveGroup,
+    groupMemberCount,
   } = ctx;
 
   const allItems = menu?.items || [];
@@ -133,6 +134,7 @@ export default function MenuTab() {
           joinCode={joinCode}
           onCopyLink={copyJoinLink}
           onLeaveGroup={handleLeaveGroup}
+          canLeave={!isGroupStarter || groupMemberCount <= 1}
         />
       )}
 

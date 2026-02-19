@@ -13,6 +13,7 @@ const WaitlistEntrySchema = new Schema(
       enum: ['waiting', 'seated', 'cancelled'],
       default: 'waiting',
     },
+    viewToken: { type: String },
   },
   { timestamps: true }
 );

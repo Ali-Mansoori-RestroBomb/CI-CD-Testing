@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import WaitlistEntry from '../models/WaitlistEntry.js';
 
 function assertRestaurantMatch(req) {
@@ -22,17 +23,23 @@ export async function list(req, res, next) {
   }
 }
 
+function generateViewToken() {
+  return crypto.randomBytes(16).toString('hex');
+}
+
 export async function create(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const { guestName, partySize } = req.body || {};
+    const viewToken = generateViewToken();
     const entry = await WaitlistEntry.create({
       restaurantId,
       guestName: guestName ? String(guestName).trim().slice(0, 200) : undefined,
       partySize: partySize != null ? Math.max(1, Math.min(99, Number(partySize) || 1)) : undefined,
       status: 'waiting',
+      viewToken,
     });
-    res.status(201).json(entry);
+    res.status(201).json({ ...entry.toObject(), viewToken: entry.viewToken });
   } catch (err) {
     next(err);
   }

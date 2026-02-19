@@ -1,5 +1,6 @@
 import path from 'path';
 import { fileURLToPath } from 'url';
+import cluster from 'cluster';
 import dotenv from 'dotenv';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -26,13 +27,29 @@ const io = new Server(server, {
   cors: { origin: socketOrigins },
 });
 app.set('io', io);
+
+async function setupRedisAdapter() {
+  if (!cluster.isWorker) return;
+  const { createClient } = await import('redis');
+  const { createAdapter } = await import('@socket.io/redis-adapter');
+  const redisUrl = process.env.REDIS_URL || 'redis://localhost:6379';
+  const pubClient = createClient({ url: redisUrl });
+  const subClient = pubClient.duplicate();
+  await Promise.all([pubClient.connect(), subClient.connect()]);
+  io.adapter(createAdapter(pubClient, subClient));
+}
+
+await setupRedisAdapter();
 attachOrderSocket(io);
 
 connectDB().then(() => {
-  startComplaintEscalationCron();
-  startWhatsAppReviewNudgeCron();
-  startDigestCron();
-  startMoodPresetsCron();
+  const runCrons = !cluster.isWorker || cluster.worker.id === 1;
+  if (runCrons) {
+    startComplaintEscalationCron();
+    startWhatsAppReviewNudgeCron();
+    startDigestCron();
+    startMoodPresetsCron();
+  }
   server.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
   });

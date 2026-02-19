@@ -3,6 +3,7 @@ export default function GroupOrderBanner({
   joinCode,
   onCopyLink,
   onLeaveGroup,
+  canLeave = true,
 }) {
   return (
     <div className="border-b border-primary-200 bg-primary-50 px-4 py-3">
@@ -25,13 +26,17 @@ export default function GroupOrderBanner({
         {!isGroupStarter && (
           <span className="text-sm text-primary-700">You&apos;re in a group order</span>
         )}
-        <button
-          type="button"
-          onClick={onLeaveGroup}
-          className="text-sm font-medium text-primary-600 underline"
-        >
-          Leave group
-        </button>
+        {canLeave ? (
+          <button
+            type="button"
+            onClick={onLeaveGroup}
+            className="text-sm font-medium text-primary-600 underline"
+          >
+            Leave group
+          </button>
+        ) : (
+          <span className="text-sm text-gray-500">You can leave only when others have left.</span>
+        )}
       </div>
     </div>
   );

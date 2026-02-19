@@ -16,15 +16,13 @@ export async function getSuperadminToken(request) {
     headers: corsHeaders,
     data: { username: superadminUsername, password: superadminPassword },
   });
-  console.log(superadminUsername, superadminPassword)
-  console.log(res)
   if (!res.ok()) {
     const body = await res.text();
     const serverHeader = res.headers()['server'] || '';
     if (res.status() === 403 && /AirTunes|Apple/i.test(serverHeader)) {
       throw new Error(
         `E2E got 403 from ${apiBaseURL} — that port is used by macOS AirPlay Receiver, not your API. ` +
-          `Run the server on port 8000 (or set E2E_API_BASE_URL in e2e/.env to your API URL)`
+          `Run the server on port 5000 (or set E2E_API_BASE_URL in e2e/.env.e2e to your API URL)`
       );
     }
     throw new Error(`Superadmin login failed: ${res.status()} ${body}`);
@@ -56,7 +54,7 @@ export async function getOwnerToken(request, email, password) {
  * @param {import('@playwright/test').APIRequestContext} request
  * @param {string} email
  * @param {string} password
- * @param {'manager'|'supervisor'|'kitchen'} role
+ * @param {'manager'|'supervisor'|'kitchen'|'cashier'} role
  * @returns {Promise<{ token: string, user: object }>}
  */
 export async function getStaffToken(request, email, password, role) {

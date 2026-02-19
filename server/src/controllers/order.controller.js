@@ -118,6 +118,12 @@ export async function createOrder(req, res, next) {
 
     const restaurant = await Restaurant.findById(restaurantId).select('settings name').lean();
     const settings = restaurant?.settings || {};
+    if (!isDelivery && table && settings.requireTableOccupancy === true && table.orderingEnabled !== true) {
+      return res.status(403).json({
+        error: 'TABLE_NOT_OCCUPIED',
+        message: 'This table is not currently in use. Please ask a staff member to activate ordering for you.',
+      });
+    }
     let deliveryCharge = 0;
     if (isDelivery) {
       deliveryCharge = Number(settings.deliveryCharge) || 0;
@@ -443,7 +449,7 @@ export async function getActiveOrdersByTable(req, res, next) {
     const restaurantId = assertRestaurantMatch(req);
     const [restaurant, tables, openSessions, waitlistEntries, learnedAvgDining] = await Promise.all([
       Restaurant.findById(restaurantId).select('settings').lean(),
-      Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }).select('_id tableNumber label capacity').lean(),
+      Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }).select('_id tableNumber label capacity orderingEnabled').lean(),
       TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt').lean(),
       WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
       getLearnedAvgDiningMinutes(restaurantId),
@@ -481,6 +487,7 @@ export async function getActiveOrdersByTable(req, res, next) {
             tableNumber: table.tableNumber,
             label: table.label,
             capacity: table.capacity ?? 4,
+            orderingEnabled: table.orderingEnabled !== false,
             status: 'free',
             orderId: null,
             orderNumber: null,
@@ -513,6 +520,7 @@ export async function getActiveOrdersByTable(req, res, next) {
           tableNumber: table.tableNumber,
           label: table.label,
           capacity: table.capacity ?? 4,
+          orderingEnabled: table.orderingEnabled !== false,
           status,
           orderId: latestOrder?._id,
           orderNumber: latestOrder?.orderNumber,
@@ -535,6 +543,7 @@ export async function getActiveOrdersByTable(req, res, next) {
 
     res.json({
       tables: result,
+      requireTableOccupancy: !!settings.requireTableOccupancy,
       waitingCount: waitlistEntries.length,
       waitlist: waitlistWithEstimates.map(({ _id, guestName, partySize, createdAt, position, estimatedWaitMinutes }) => ({
         _id,

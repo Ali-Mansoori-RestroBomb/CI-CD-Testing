@@ -13,6 +13,7 @@ const TableSchema = new Schema(
     isActive: { type: Boolean, default: true },
     isAc: { type: Boolean, default: false },
     capacity: { type: Number, default: 4 },
+    orderingEnabled: { type: Boolean, default: true },
   },
   { timestamps: true }
 );

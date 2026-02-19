@@ -4,12 +4,12 @@ End-to-end tests for the full flow: **Super Admin** → **Restaurant Owner** →
 
 ## Prerequisites
 
-- **Server** (API + Socket.io) running on port **8000**
+- **Server** (API + Socket.io) running on port **5000** (default for `npm run dev` in server)
 - **Client** (owner dashboard) running on port **5173**
 - **Customer PWA** running on port **5174**
 - **MongoDB** with superadmin seeded (run `npm run seed` in `server/`)
 
-If your backend runs on a different port, set `E2E_API_BASE_URL` in `e2e/.env` (e.g. `E2E_API_BASE_URL=http://localhost:8000`).
+If your backend runs on a different port, set `E2E_API_BASE_URL` in `e2e/.env.e2e` (e.g. `E2E_API_BASE_URL=http://localhost:5000`).
 
 ## Quick start
 
@@ -19,7 +19,7 @@ If your backend runs on a different port, set `E2E_API_BASE_URL` in `e2e/.env` (
    cd server && npm run seed
    ```
 
-   Default credentials: `tableos_admin` / `change-me` (override with `SUPERADMIN_USERNAME`, `SUPERADMIN_PASSWORD`).
+   E2E superadmin credentials must match the server seed: default `tableos_admin` / `change-me` (override when seeding with `SUPERADMIN_USERNAME`, `SUPERADMIN_PASSWORD`).
 
 2. Start all three apps (in separate terminals or use a process manager):
 
@@ -49,7 +49,7 @@ Optional env vars (defaults work for local):
 |----------|---------|-------------|
 | `E2E_BASE_URL_DASHBOARD` | `http://localhost:5173` | Owner dashboard origin |
 | `E2E_BASE_URL_PWA` | `http://localhost:5174` | Customer PWA origin |
-| `E2E_API_BASE_URL` | `http://localhost:8000` | API origin |
+| `E2E_API_BASE_URL` | `http://localhost:5000` | API origin (must match server port) |
 | `E2E_SUPERADMIN_USERNAME` | `tableos_admin` | Superadmin login (must match seed) |
 | `E2E_SUPERADMIN_PASSWORD` | `change-me` | Superadmin password (must match seed) |
 
@@ -72,4 +72,4 @@ Copy `.env.e2e.example` to `.env.e2e` and adjust if needed. Load with `dotenv` o
 
 ## CI
 
-Run server, client, and customer-pwa (e.g. with `concurrently` or a single script), wait for `GET http://localhost:8000/api/v1/health` to return 200, seed the DB, then run `npx playwright test --config=e2e/playwright.config.js`. Use a dedicated MongoDB (e.g. CI service or in-memory) so tests don’t affect other environments.
+Run server, client, and customer-pwa (e.g. with `concurrently` or a single script), wait for `GET http://localhost:5000/api/v1/health` (or your `E2E_API_BASE_URL`) to return 200, seed the DB, then run `npx playwright test --config=e2e/playwright.config.js`. Use a dedicated MongoDB (e.g. CI service or in-memory) so tests don’t affect other environments.

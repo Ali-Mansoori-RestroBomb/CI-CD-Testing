@@ -29,9 +29,10 @@ function getStatusLabel(status) {
   return status.replace(/_/g, ' ');
 }
 
-function TableTile({ table, onTakeOrder, mergedGroupLabel }) {
+function TableTile({ table, onTakeOrder, mergedGroupLabel, showOccupiedToggle, onToggleOccupied, occupancyToggling }) {
   const variant = BADGE_VARIANT[table.status] || 'neutral';
   const billRequested = !!table.billRequested;
+  const orderingEnabled = table.orderingEnabled !== false;
   const borderColor = billRequested
     ? 'border-amber-400 border-l-amber-500'
     : {
@@ -62,6 +63,34 @@ function TableTile({ table, onTakeOrder, mergedGroupLabel }) {
           <Badge variant={variant}>{getStatusLabel(table.status)}</Badge>
         </div>
       </div>
+      {showOccupiedToggle && (
+        <div className="mt-2 flex items-center gap-2">
+          <span className="text-xs text-gray-600">Ordering:</span>
+          <div className="flex rounded-lg border border-gray-200 p-0.5">
+            <button
+              type="button"
+              disabled={occupancyToggling}
+              onClick={() => onToggleOccupied(table.tableId, false)}
+              className={`rounded-md px-2 py-1 text-xs font-medium ${!orderingEnabled ? 'bg-gray-200 text-gray-900' : 'text-gray-600'}`}
+            >
+              Off
+            </button>
+            <button
+              type="button"
+              disabled={occupancyToggling}
+              onClick={() => onToggleOccupied(table.tableId, true)}
+              className={`rounded-md px-2 py-1 text-xs font-medium ${orderingEnabled ? 'bg-success-100 text-success-800' : 'text-gray-600'}`}
+            >
+              On
+            </button>
+          </div>
+          {orderingEnabled ? (
+            <span className="text-xs text-success-600">Orders allowed</span>
+          ) : (
+            <span className="text-xs text-amber-600">Blocked</span>
+          )}
+        </div>
+      )}
       {table.orderNumber && (
         <p className="mt-2 text-sm text-gray-500">Order #{table.orderNumber}</p>
       )}
@@ -105,10 +134,21 @@ export default function TableMapPage() {
   const [addPartySize, setAddPartySize] = useState('');
   const [addPartyLoading, setAddPartyLoading] = useState(false);
   const [updateEntryId, setUpdateEntryId] = useState(null);
+  const [seatEntryId, setSeatEntryId] = useState(null);
   const [waitlistQrLoading, setWaitlistQrLoading] = useState(false);
   const [suggestions, setSuggestions] = useState(null);
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
   const [mergedGroups, setMergedGroups] = useState([]);
+  const [allTables, setAllTables] = useState([]);
+  const [createMergedOpen, setCreateMergedOpen] = useState(false);
+  const [createMergedTableIds, setCreateMergedTableIds] = useState([]);
+  const [createMergedLabel, setCreateMergedLabel] = useState('');
+  const [createMergedSaving, setCreateMergedSaving] = useState(false);
+  const [deleteMergedId, setDeleteMergedId] = useState(null);
+
+  const [requireTableOccupancy, setRequireTableOccupancy] = useState(false);
+  const [requireTableOccupancySaving, setRequireTableOccupancySaving] = useState(false);
+  const [occupancyTogglingId, setOccupancyTogglingId] = useState(null);
 
   const fetchTables = useCallback(() => {
     if (!restaurantId) return;
@@ -116,6 +156,7 @@ export default function TableMapPage() {
       .get(`/restaurants/${restaurantId}/orders/active-by-table`)
       .then((res) => {
         setTables(res.data.tables || []);
+        setRequireTableOccupancy(!!res.data.requireTableOccupancy);
         setWaitingCount(showWaitlist ? (res.data.waitingCount ?? 0) : 0);
         setWaitlist(showWaitlist ? (res.data.waitlist || []) : []);
       })
@@ -129,12 +170,24 @@ export default function TableMapPage() {
     return () => clearInterval(id);
   }, [fetchTables]);
 
-  useEffect(() => {
+  const fetchMergedGroups = useCallback(() => {
     if (!restaurantId || !showWaitlist) return;
     axios
       .get(`/restaurants/${restaurantId}/merged-tables`)
       .then((res) => setMergedGroups(Array.isArray(res.data) ? res.data : []))
       .catch(() => setMergedGroups([]));
+  }, [restaurantId, showWaitlist]);
+
+  useEffect(() => {
+    fetchMergedGroups();
+  }, [fetchMergedGroups]);
+
+  useEffect(() => {
+    if (!restaurantId || !showWaitlist) return;
+    axios
+      .get(`/restaurants/${restaurantId}/tables`)
+      .then((res) => setAllTables(Array.isArray(res.data) ? res.data : []))
+      .catch(() => setAllTables([]));
   }, [restaurantId, showWaitlist]);
 
   const handleAddParty = (e) => {
@@ -167,6 +220,29 @@ export default function TableMapPage() {
   };
 
   const firstWaitMin = waitlist.length > 0 ? waitlist[0].estimatedWaitMinutes : null;
+
+  const handleRequireTableOccupancyChange = (enabled) => {
+    if (!restaurantId) return;
+    setRequireTableOccupancySaving(true);
+    axios
+      .patch('/restaurants/me', { settings: { requireTableOccupancy: enabled } })
+      .then(() => {
+        setRequireTableOccupancy(enabled);
+        fetchTables();
+      })
+      .catch(() => setError('Failed to update setting'))
+      .finally(() => setRequireTableOccupancySaving(false));
+  };
+
+  const handleToggleTableOccupied = (tableId, nextOrderingEnabled) => {
+    if (!restaurantId) return;
+    setOccupancyTogglingId(tableId);
+    axios
+      .patch(`/restaurants/${restaurantId}/tables/${tableId}`, { orderingEnabled: nextOrderingEnabled })
+      .then(() => fetchTables())
+      .catch(() => setError('Failed to update table'))
+      .finally(() => setOccupancyTogglingId(null));
+  };
 
   const handleDownloadWaitlistQr = () => {
     if (!restaurantId) return;
@@ -203,6 +279,38 @@ export default function TableMapPage() {
     return m;
   }, [mergedGroups]);
 
+  const handleCreateMergedTable = (e) => {
+    e.preventDefault();
+    if (!restaurantId || createMergedTableIds.length < 2) return;
+    setCreateMergedSaving(true);
+    setError('');
+    axios
+      .post(`/restaurants/${restaurantId}/merged-tables`, {
+        tableIds: createMergedTableIds,
+        label: createMergedLabel.trim() || undefined,
+      })
+      .then(({ data }) => {
+        setMergedGroups((prev) => [...prev, data]);
+        setCreateMergedOpen(false);
+        setCreateMergedTableIds([]);
+        setCreateMergedLabel('');
+      })
+      .catch((err) => setError(err.response?.data?.error || 'Failed to create merged group'))
+      .finally(() => setCreateMergedSaving(false));
+  };
+
+  const handleDeleteMergedTable = (groupId) => {
+    if (!restaurantId) return;
+    setDeleteMergedId(groupId);
+    axios
+      .delete(`/restaurants/${restaurantId}/merged-tables/${groupId}`)
+      .then(() => {
+        setMergedGroups((prev) => prev.filter((g) => g._id !== groupId));
+      })
+      .catch(() => setError('Failed to remove merged group'))
+      .finally(() => setDeleteMergedId(null));
+  };
+
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader
@@ -214,6 +322,34 @@ export default function TableMapPage() {
         <Alert variant="error" className="mb-6" onDismiss={() => setError('')}>
           {error}
         </Alert>
+      )}
+
+      {!isCashier && (
+        <div className="mb-6 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-medium text-gray-900">Require table occupancy</p>
+              <p className="text-sm text-gray-500">
+                When on, customers can order only from tables marked &quot;Ordering: On&quot;. Mark a table On when you seat guests to prevent off-premises or spam orders.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-gray-600">{requireTableOccupancy ? 'On' : 'Off'}</span>
+              <button
+                type="button"
+                disabled={requireTableOccupancySaving}
+                onClick={() => handleRequireTableOccupancyChange(!requireTableOccupancy)}
+                className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none ${requireTableOccupancy ? 'bg-success-500' : 'bg-gray-200'}`}
+                role="switch"
+                aria-checked={requireTableOccupancy}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition ${requireTableOccupancy ? 'translate-x-5' : 'translate-x-1'}`}
+                />
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {showWaitlist && (waitingCount > 0 || addPartyOpen) && (
@@ -314,7 +450,7 @@ export default function TableMapPage() {
                       variant="secondary"
                       size="sm"
                       loading={updateEntryId === entry._id}
-                      onClick={() => handleWaitlistUpdate(entry._id, 'seated')}
+                      onClick={() => setSeatEntryId(entry._id)}
                     >
                       Seated
                     </Button>
@@ -331,6 +467,43 @@ export default function TableMapPage() {
               ))}
             </ul>
           )}
+        </div>
+      )}
+
+      {seatEntryId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-sm rounded-xl bg-white shadow-xl p-4">
+            <h2 className="text-lg font-semibold text-gray-900 mb-2">Select table</h2>
+            <p className="text-sm text-gray-500 mb-3">Choose the table where this party will be seated.</p>
+            <ul className="space-y-1 max-h-60 overflow-y-auto">
+              {[...tables]
+                .sort((a, b) => (a.tableNumber ?? 0) - (b.tableNumber ?? 0))
+                .map((t) => (
+                  <li key={t.tableId}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleWaitlistUpdate(seatEntryId, 'seated', t.tableId);
+                        setSeatEntryId(null);
+                      }}
+                      className="w-full rounded-lg border border-gray-200 px-3 py-2 text-left text-sm font-medium text-gray-900 hover:bg-gray-50"
+                    >
+                      Table {t.tableNumber}
+                      {t.label ? ` — ${t.label}` : ''}
+                      {t.status ? ` (${getStatusLabel(t.status)})` : ''}
+                    </button>
+                  </li>
+                ))}
+            </ul>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="mt-3 w-full"
+              onClick={() => setSeatEntryId(null)}
+            >
+              Cancel
+            </Button>
+          </div>
         </div>
       )}
 
@@ -375,6 +548,116 @@ export default function TableMapPage() {
         </div>
       )}
 
+      {showWaitlist && (
+        <div className="mb-6 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+          <h2 className="text-base font-semibold text-gray-900 mb-1">Merged table groups</h2>
+          <p className="text-sm text-gray-500 mb-3">
+            Merge two or more tables into one group for large parties. The group is available for seating only when <strong>all</strong> its tables are free. Each table tile below shows its merged group label when applicable.
+          </p>
+          <div className="space-y-3">
+            {mergedGroups.length === 0 ? (
+              <p className="text-sm text-gray-500">No merged groups yet. Create one to combine tables (e.g. Table 1 + Table 2) for big groups.</p>
+            ) : (
+              <ul className="space-y-2">
+                {mergedGroups.map((group) => {
+                  const ids = group.tableIds || [];
+                  const numbers = ids
+                    .map((tid) => {
+                      const idStr = (tid?._id ?? tid)?.toString?.();
+                      const t = allTables.find((tbl) => (tbl._id?.toString?.() ?? tbl._id) === idStr);
+                      return t?.tableNumber;
+                    })
+                    .filter((n) => n != null)
+                    .sort((a, b) => a - b);
+                  const label = group.label || (numbers.length ? `Tables ${numbers.join(', ')}` : 'Merged group');
+                  return (
+                    <li
+                      key={group._id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-100 bg-gray-50 px-3 py-2"
+                    >
+                      <span className="font-medium text-gray-900">{label}</span>
+                      <span className="text-sm text-gray-500">
+                        {ids.length} tables · {group.combinedCapacity} seats
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        loading={deleteMergedId === group._id}
+                        onClick={() => handleDeleteMergedTable(group._id)}
+                      >
+                        Remove merge
+                      </Button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <Button size="sm" variant="secondary" onClick={() => setCreateMergedOpen(true)}>
+              Create merged group
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {createMergedOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white shadow-xl p-4">
+            <h2 className="text-lg font-semibold text-gray-900 mb-3">Merge tables</h2>
+            <p className="text-sm text-gray-500 mb-3">Select at least 2 tables to treat as one group for seating (e.g. for large parties).</p>
+            <form onSubmit={handleCreateMergedTable} className="space-y-3">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Tables</label>
+                <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto border border-gray-200 rounded-lg p-2">
+                  {allTables.map((t) => {
+                    const id = t._id?.toString?.() ?? t._id;
+                    const selected = createMergedTableIds.includes(id);
+                    return (
+                      <label key={id} className="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setCreateMergedTableIds((prev) => [...prev, id]);
+                            } else {
+                              setCreateMergedTableIds((prev) => prev.filter((x) => x !== id));
+                            }
+                          }}
+                          className="rounded border-gray-300"
+                        />
+                        <span className="text-sm">Table {t.tableNumber}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+              <Input
+                label="Label (optional)"
+                placeholder="e.g. Large booth"
+                value={createMergedLabel}
+                onChange={(e) => setCreateMergedLabel(e.target.value)}
+              />
+              <div className="flex gap-2 justify-end">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    setCreateMergedOpen(false);
+                    setCreateMergedTableIds([]);
+                    setCreateMergedLabel('');
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" loading={createMergedSaving} disabled={createMergedTableIds.length < 2}>
+                  Create merged group
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {loading ? (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
           {Array.from({ length: 12 }, (_, i) => (
@@ -403,6 +686,9 @@ export default function TableMapPage() {
                       table={t}
                       onTakeOrder={!isCashier ? (id) => navigate(`/take-order?tableId=${id}`) : undefined}
                       mergedGroupLabel={tableToMergedLabel.get(t.tableId?.toString?.() ?? t.tableId)}
+                      showOccupiedToggle={requireTableOccupancy && !isCashier}
+                      onToggleOccupied={handleToggleTableOccupied}
+                      occupancyToggling={occupancyTogglingId === (t.tableId?.toString?.() ?? t.tableId)}
                     />
                   ))}
               </div>
@@ -423,6 +709,9 @@ export default function TableMapPage() {
                     table={t}
                     onTakeOrder={!isCashier ? (id) => navigate(`/take-order?tableId=${id}`) : undefined}
                     mergedGroupLabel={tableToMergedLabel.get(t.tableId?.toString?.() ?? t.tableId)}
+                    showOccupiedToggle={requireTableOccupancy && !isCashier}
+                    onToggleOccupied={handleToggleTableOccupied}
+                    occupancyToggling={occupancyTogglingId === (t.tableId?.toString?.() ?? t.tableId)}
                   />
                 ))}
             </div>

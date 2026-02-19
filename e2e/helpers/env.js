@@ -13,7 +13,3 @@ export const superadminUsername =
   process.env.E2E_SUPERADMIN_USERNAME || process.env.SUPERADMIN_USERNAME || 'admin@admin.com';
 export const superadminPassword =
   process.env.E2E_SUPERADMIN_PASSWORD || process.env.SUPERADMIN_PASSWORD || 'admin@123';
-
-
-  console.log(superadminPassword)
-  console.log(superadminUsername)

@@ -123,9 +123,11 @@ export default function KitchenDisplay() {
   }, [socket, restaurantId, fetchOrders]);
 
   const updateStatus = (orderId, status) => {
+    setError('');
     axios
       .patch(`/restaurants/${restaurantId}/orders/${orderId}/status`, { status })
-      .catch(() => setError('Update failed'));
+      .then(() => fetchOrders())
+      .catch((err) => setError(err.response?.data?.error || 'Update failed'));
   };
 
   const getNextStatus = (current, orderType) => {

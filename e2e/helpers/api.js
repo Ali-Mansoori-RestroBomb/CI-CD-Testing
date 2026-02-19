@@ -31,6 +31,44 @@ export async function createRestaurant(request, token, body) {
 }
 
 /**
+ * Activate plan for a restaurant (superadmin).
+ * @param {import('@playwright/test').APIRequestContext} request
+ * @param {string} token - Superadmin JWT
+ * @param {string} restaurantId
+ * @returns {Promise<void>}
+ */
+export async function activateRestaurantPlan(request, token, restaurantId) {
+  const res = await request.patch(
+    `${apiBaseURL}/api/v1/superadmin/restaurants/${restaurantId}`,
+    { headers: { ...corsHeaders, Authorization: `Bearer ${token}` }, data: { planActive: true } }
+  );
+  if (!res.ok()) {
+    const text = await res.text();
+    throw new Error(`Activate plan failed: ${res.status()} ${text}`);
+  }
+}
+
+/**
+ * Create a staff member (owner or manager token).
+ * @param {import('@playwright/test').APIRequestContext} request
+ * @param {string} token - Owner or manager JWT
+ * @param {string} restaurantId
+ * @param {{ email: string, password: string, role: string, name?: string }} body
+ * @returns {Promise<object>}
+ */
+export async function createStaff(request, token, restaurantId, body) {
+  const res = await request.post(
+    `${apiBaseURL}/api/v1/restaurants/${restaurantId}/staff`,
+    { headers: { ...corsHeaders, Authorization: `Bearer ${token}` }, data: body }
+  );
+  if (!res.ok()) {
+    const text = await res.text();
+    throw new Error(`Create staff failed: ${res.status()} ${text}`);
+  }
+  return res.json();
+}
+
+/**
  * Get tables for a restaurant (owner or staff token).
  * @param {import('@playwright/test').APIRequestContext} request
  * @param {string} token - Owner or staff JWT

@@ -6,7 +6,9 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "start:cluster": "node cluster.js",
     "dev": "node --watch server.js",
+    "dev:cluster": "node --watch cluster.js",
     "seed": "node src/scripts/seedAdmin.js"
   },
   "engines": {
@@ -28,6 +30,8 @@
     "pdfkit": "^0.15.0",
     "qrcode": "^1.5.3",
     "socket.io": "^4.8.3",
-    "web-push": "^3.6.7"
+    "web-push": "^3.6.7",
+    "@socket.io/redis-adapter": "^8.3.0",
+    "redis": "^4.7.0"
   }
 }

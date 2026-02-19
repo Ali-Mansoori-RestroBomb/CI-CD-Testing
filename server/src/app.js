@@ -29,6 +29,8 @@ import * as orderController from './controllers/order.controller.js';
 
 const app = express();
 
+
+
 const ALLOWED_PORTS = [5173, 5174, 5175, 5176, 5177, 5178, 5179, 5180, 5181];
 const allowedOrigins = [
   process.env.CLIENT_URL,
@@ -58,9 +60,11 @@ const limiter = rateLimit({
   windowMs: 60 * 1000,
   max: 100,
   message: { error: 'Too many requests' },
+  skip: (req) => req.path === '/api/v1/health',
 });
 app.use(limiter);
 
+// Health before CORS/helmet so load balancers and tools (curl, autocannon) always get 200
 app.get('/api/v1/health', (req, res) => {
   const db = process.env.MONGODB_URI
     ? (mongoose.connection.readyState === 1 ? 'connected' : 'disconnected')

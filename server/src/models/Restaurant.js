@@ -55,6 +55,7 @@ const RestaurantSchema = new Schema(
       avgDiningDurationMinutes: { type: Number, default: 45 },
       turnoverBufferMinutes: { type: Number, default: 5 },
       previousSystem: { type: String, default: null },
+      requireTableOccupancy: { type: Boolean, default: false },
     },
     complaintScore: { type: Number, default: 0 },
     warningCount: { type: Number, default: 0 },
