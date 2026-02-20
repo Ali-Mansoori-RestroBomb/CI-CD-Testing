@@ -1,4 +1,4 @@
-import { registerPushSubscription } from '../api.js';
+import { registerPushSubscription } from '@/api.js';
 
 const VAPID_PUBLIC = import.meta.env.VITE_VAPID_PUBLIC_KEY;
 

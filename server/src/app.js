@@ -34,9 +34,25 @@ const app = express();
 const ALLOWED_PORTS = [5173, 5174, 5175, 5176, 5177, 5178, 5179, 5180, 5181];
 const allowedOrigins = [
   process.env.CLIENT_URL,
+  process.env.PWA_URL,
   ...ALLOWED_PORTS.map((p) => `http://localhost:${p}`),
   ...ALLOWED_PORTS.map((p) => `http://127.0.0.1:${p}`),
 ].filter(Boolean);
+
+/** If set (e.g. restrobomb.com), allow any subdomain for PWA: restaurantname.restrobomb.com */
+const pwaDomain = process.env.PWA_DOMAIN ? process.env.PWA_DOMAIN.trim().toLowerCase() : null;
+
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  if (allowedOrigins.includes(origin)) return true;
+  if (pwaDomain && origin) {
+    try {
+      const host = new URL(origin).hostname.toLowerCase();
+      if (host === pwaDomain || host.endsWith('.' + pwaDomain)) return true;
+    } catch (_) {}
+  }
+  return false;
+}
 
 app.use(
   helmet({
@@ -46,7 +62,7 @@ app.use(
 app.use(
   cors({
     origin: (origin, cb) => {
-      if (!origin || allowedOrigins.includes(origin)) return cb(null, origin || true);
+      if (isAllowedOrigin(origin)) return cb(null, origin || true);
       cb(null, false);
     },
     optionsSuccessStatus: 200,

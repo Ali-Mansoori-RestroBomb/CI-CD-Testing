@@ -15,7 +15,7 @@ Run `npm audit` in `server`, `client`, and `customer-pwa`; run `npm audit fix` (
 - **MongoDB** 6+ (or a hosted MongoDB URI).
 - **Nginx**.
 - **PM2** (to run the Node API).
-- A **domain** pointing to the server (e.g. `app.example.com`, `order.example.com`).
+- A **domain** pointing to the server (e.g. `app.restrobomb.com`, `order.restrobomb.com`).
 
 ### Install Node.js 20 and npm
 
@@ -86,45 +86,45 @@ JWT_SECRET=your-strong-secret-min-32-chars
 JWT_EXPIRES_IN=7d
 
 # Must match the URL users use to open the dashboard (no trailing slash)
-CLIENT_URL=https://app.example.com
+CLIENT_URL=https://app.restrobomb.com
 # Used in emails for login links
-LOGIN_URL=https://app.example.com
+LOGIN_URL=https://app.restrobomb.com
 
 SUPERADMIN_USERNAME=tableos_admin
 SUPERADMIN_PASSWORD=change-me-in-production
 
 # Optional: SMTP for emails
-SMTP_HOST=smtp.example.com
+SMTP_HOST=smtp.restrobomb.com
 SMTP_PORT=587
 SMTP_USER=
 SMTP_PASS=
-SMTP_FROM=noreply@example.com
+SMTP_FROM=noreply@restrobomb.com
 
 # Optional: DO Spaces, Web Push, Twilio (see server/.env.example)
 ```
 
-Use your real domain for `CLIENT_URL` and `LOGIN_URL`. If the customer PWA is on a different host (e.g. `https://order.example.com`), add that origin to CORS in `server/src/app.js` and `server/server.js` (see step 6).
+Use your real domain for `CLIENT_URL` and `LOGIN_URL`. For per-restaurant PWA subdomains (`restaurantname.restrobomb.com`), set `PWA_DOMAIN=restrobomb.com` and see [§7](#7-per-restaurant-pwa-subdomains-restaurantnamerestrobombcom).
 
 ### 3.2 Dashboard client (build-time)
 
 Create `client/.env.production` (or set env when running `npm run build`):
 
 ```env
-VITE_API_BASE_URL=https://app.example.com/api/v1
-VITE_SOCKET_URL=https://app.example.com
+VITE_API_BASE_URL=https://app.restrobomb.com/api/v1
+VITE_SOCKET_URL=https://app.restrobomb.com
 ```
 
-Replace `app.example.com` with your actual dashboard domain.
+Replace `app.restrobomb.com` with your actual dashboard domain.
 
 ### 3.3 Customer PWA (build-time)
 
 Create `customer-pwa/.env.production`:
 
 ```env
-VITE_API_BASE_URL=https://app.example.com/api/v1
+VITE_API_BASE_URL=https://app.restrobomb.com/api/v1
 ```
 
-If the PWA is served at a different domain (e.g. `https://order.example.com`), use that for the PWA’s API base so requests go to the same API origin or your proxy.
+If the PWA is served at a different domain (e.g. `https://order.restrobomb.com`), use that for the PWA’s API base so requests go to the same API origin or your proxy.
 
 ---
 
@@ -171,10 +171,10 @@ node src/scripts/seedAdmin.js
 
 We’ll serve:
 
-- **Dashboard (client)** at `https://app.example.com/`
-- **Customer PWA** at `https://app.example.com/order/` (or use a separate server block for `https://order.example.com`)
-- **API** at `https://app.example.com/api/v1`
-- **Socket.IO** at `https://app.example.com/socket.io`
+- **Dashboard (client)** at `https://app.restrobomb.com/`
+- **Customer PWA** at `https://app.restrobomb.com/order/`, **or** per-restaurant at `https://<restaurant-slug>.restrobomb.com` (e.g. `joes-pizza.restrobomb.com`) — see [§7](#7-per-restaurant-pwa-subdomains-restaurantnamerestrobombcom)
+- **API** at `https://app.restrobomb.com/api/v1`
+- **Socket.IO** at `https://app.restrobomb.com/socket.io`
 
 Create a site config (e.g. `/etc/nginx/sites-available/restrobomb`):
 
@@ -188,16 +188,16 @@ upstream restrobomb_api {
 # Redirect HTTP -> HTTPS (uncomment after SSL is set up)
 # server {
 #     listen 80;
-#     server_name app.example.com order.example.com;
+#     server_name app.restrobomb.com order.restrobomb.com;
 #     return 301 https://$host$request_uri;
 # }
 
 server {
     listen 80;
     # listen 443 ssl http2;   # Uncomment when using SSL
-    # ssl_certificate /etc/letsencrypt/live/app.example.com/fullchain.pem;
-    # ssl_certificate_key /etc/letsencrypt/live/app.example.com/privkey.pem;
-    server_name app.example.com;
+    # ssl_certificate /etc/letsencrypt/live/app.restrobomb.com/fullchain.pem;
+    # ssl_certificate_key /etc/letsencrypt/live/app.restrobomb.com/privkey.pem;
+    server_name app.restrobomb.com;
 
     root /var/www/restrobomb/client/dist;
     index index.html;
@@ -244,12 +244,12 @@ server {
 }
 ```
 
-If you use a **separate domain for the PWA** (e.g. `order.example.com`), add a second server block:
+If you use a **single shared PWA domain** (e.g. `order.restrobomb.com`) instead of per-restaurant subdomains, add a second server block:
 
 ```nginx
 server {
     listen 80;
-    server_name order.example.com;
+    server_name order.restrobomb.com;
 
     root /var/www/restrobomb/customer-pwa/dist;
     index index.html;
@@ -288,9 +288,122 @@ This example matches the current client (Inter from Google Fonts, Vite bundles, 
 
 ---
 
-## 7. PWA base path (if under `/order/`)
+## 7. Per-restaurant PWA subdomains (restaurantname.restrobomb.com)
 
-If the customer app is served at `https://app.example.com/order/`, the PWA must be built with base path `/order/`.
+Each restaurant can have its own PWA URL for branding and QR codes: **`<slug>.restrobomb.com`** (e.g. `joes-pizza.restrobomb.com`, `downtown-cafe.restrobomb.com`). The same customer PWA app is served for all; the path still uses `/r/:restaurantId/t/:tableToken`. QR codes then look like: `https://joes-pizza.restrobomb.com/r/<restaurantId>/t/<tableToken>`.
+
+### 7.1 GoDaddy: DNS for wildcard subdomain
+
+1. Log in at [GoDaddy](https://www.godaddy.com) → **My Products** → select domain **restrobomb.com** → **DNS** (or **Manage DNS**).
+2. Add a **wildcard** record so *any* subdomain points to your server:
+   - **Type:** `A`
+   - **Name:** `*` (asterisk; some panels show it as “*.restrobomb.com” or “*.restrobomb”)
+   - **Value:** your server’s **public IP**
+   - **TTL:** 600 (or default)
+   - **Save.**
+
+   **Alternatively**, if you already have an A record for `app.restrobomb.com` and want the wildcard to follow it:
+   - **Type:** `CNAME`
+   - **Name:** `*`
+   - **Value:** `app.restrobomb.com` (or the hostname that points to your server)
+   - **Save.**
+
+3. Optional: ensure `app.restrobomb.com` has an **A** record to the same IP (for the dashboard).
+4. Wait for DNS to propagate (minutes to a few hours). Test: `ping joes-pizza.restrobomb.com` (should resolve to your server IP).
+
+**Note:** With a wildcard, you do *not* need to add a DNS record per restaurant; any subdomain (e.g. `joes-pizza.restrobomb.com`) will resolve. Restaurant slugs are just used in the URL; the app does not need to “create” the subdomain in GoDaddy.
+
+### 7.2 Nginx: wildcard server block for *.restrobomb.com
+
+Add a **separate** server block that serves the customer PWA for *any* subdomain of `restrobomb.com`. Do **not** put `app.restrobomb.com` in this block (dashboard stays on the main block above).
+
+Create or edit the same site file (e.g. `/etc/nginx/sites-available/restrobomb`) and add:
+
+```nginx
+# Per-restaurant PWA: any subdomain *.restrobomb.com (e.g. joes-pizza.restrobomb.com)
+server {
+    listen 80;
+    server_name *.restrobomb.com;
+
+    root /var/www/restrobomb/customer-pwa/dist;
+    index index.html;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache";
+    }
+}
+```
+
+**Important:** The main dashboard block must use `server_name app.restrobomb.com;` only (no wildcard), so Nginx routes `app.restrobomb.com` to the dashboard and every other `*.restrobomb.com` to the PWA.
+
+After adding the block:
+
+```bash
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+### 7.3 SSL: wildcard certificate for *.restrobomb.com
+
+Let’s Encrypt does **not** issue wildcard certs via HTTP challenge; you must use a **DNS challenge**. On the server:
+
+1. Install Certbot and the DNS plugin (e.g. for GoDaddy or manual DNS):
+
+   ```bash
+   sudo apt-get install -y certbot
+   # If using GoDaddy API for automatic DNS (optional):
+   # sudo apt-get install -y python3-certbot-dns-godaddy
+   # Or use certbot's manual DNS (you add TXT records in GoDaddy when prompted).
+   ```
+
+2. **Option A – Manual DNS (works with any registrar):**
+
+   ```bash
+   sudo certbot certonly --manual -d "*.restrobomb.com" -d restrobomb.com --preferred-challenges dns
+   ```
+
+   Certbot will ask you to add a **TXT** record at `_acme-challenge.restrobomb.com` (and possibly `_acme-challenge.restrobomb.com` for the root). In GoDaddy: DNS → Add **TXT** → Name `_acme-challenge` (or the exact name Certbot shows), Value = the token Certbot prints. Save, wait 1–2 minutes, then press Enter in Certbot. Certificates will be in `/etc/letsencrypt/live/restrobomb.com/`.
+
+   **Renewal:** Wildcard certs renewed with `--manual` will ask for DNS again. To automate, use a DNS plugin or a hook script that updates GoDaddy via API.
+
+3. **Option B – GoDaddy DNS plugin (automated):**  
+   If you use `certbot-dns-godaddy`, set your GoDaddy API key/secret in env and run:
+
+   ```bash
+   sudo certbot certonly --dns-godaddy -d "*.restrobomb.com" -d restrobomb.com --dns-godaddy-credentials /path/to/godaddy-credentials.ini
+   ```
+
+4. Point the wildcard Nginx server block to the cert:
+
+   In the `server { server_name *.restrobomb.com; ... }` block, switch to HTTPS and set:
+
+   ```nginx
+   listen 443 ssl http2;
+   ssl_certificate /etc/letsencrypt/live/restrobomb.com/fullchain.pem;
+   ssl_certificate_key /etc/letsencrypt/live/restrobomb.com/privkey.pem;
+   ```
+
+   Reload Nginx. Add an HTTP→HTTPS redirect for `*.restrobomb.com` if desired (e.g. a separate `server { listen 80; server_name *.restrobomb.com; return 301 https://$host$request_uri; }`).
+
+### 7.4 CORS and Socket.IO: allow *.restrobomb.com
+
+The API and Socket.IO must accept requests from any PWA subdomain. Set in `server/.env`:
+
+```env
+# Allow all PWA subdomains (restaurantname.restrobomb.com)
+PWA_DOMAIN=restrobomb.com
+```
+
+The server is already configured to allow origins whose hostname ends with `.restrobomb.com` when `PWA_DOMAIN` is set (see `server/src/app.js` and `server/server.js`). No need to list each subdomain.
+
+QR codes and links: use `https://<restaurant-slug>.restrobomb.com/r/<restaurantId>/t/<tableToken>`. The dashboard can generate these URLs when assigning a slug to a restaurant (e.g. from `Restaurant.slug` or a dedicated “PWA subdomain” field).
+
+---
+
+## 8. PWA base path (if under `/order/`)
+
+If the customer app is served at `https://app.restrobomb.com/order/`, the PWA must be built with base path `/order/`.
 
 In `customer-pwa/vite.config.js`:
 
@@ -310,48 +423,33 @@ cd /var/www/restrobomb/customer-pwa
 npm run build
 ```
 
-Ensure any QR codes or links that open the PWA use the full URL (e.g. `https://app.example.com/order/r/<restaurantId>/t/<tableToken>`).
+Ensure any QR codes or links that open the PWA use the full URL (e.g. `https://app.restrobomb.com/order/r/<restaurantId>/t/<tableToken>`).
 
 ---
 
-## 8. SSL with Let’s Encrypt (recommended)
+## 9. SSL with Let’s Encrypt (recommended)
 
 ```bash
 sudo apt-get install -y certbot python3-certbot-nginx
-sudo certbot --nginx -d app.example.com
-# If using order.example.com:
-# sudo certbot --nginx -d app.example.com -d order.example.com
+sudo certbot --nginx -d app.restrobomb.com
+# If using order.restrobomb.com:
+# sudo certbot --nginx -d app.restrobomb.com -d order.restrobomb.com
 ```
 
 Then uncomment the `listen 443 ssl http2` and `ssl_*` lines in the Nginx config, and the HTTP→HTTPS redirect block, and reload Nginx.
 
 ---
 
-## 9. CORS and Socket.IO origins
+## 10. CORS and Socket.IO origins
 
-The server uses `CLIENT_URL` for CORS and Socket.IO. If you add another origin (e.g. customer PWA on `https://order.example.com`), update:
+The server uses `CLIENT_URL` for the dashboard. For the customer PWA you can use either:
 
-**`server/src/app.js`** – add to `allowedOrigins`:
-
-```js
-const allowedOrigins = [
-  process.env.CLIENT_URL,
-  process.env.PWA_URL,  // e.g. https://order.example.com
-  // ...
-].filter(Boolean);
-```
-
-**`server/server.js`** – add the same to `socketOrigins` so Socket.IO accepts the PWA origin.
-
-Set in `server/.env`:
-
-```env
-PWA_URL=https://order.example.com
-```
+- **Single PWA domain** (e.g. `order.restrobomb.com`): set `PWA_URL=https://order.restrobomb.com` in `server/.env`. Add that value to `allowedOrigins` in `server/src/app.js` and to `socketOrigins` in `server/server.js` (if not already present).
+- **Per-restaurant subdomains** (`restaurantname.restrobomb.com`): set `PWA_DOMAIN=restrobomb.com` in `server/.env`. The server allows any origin whose hostname ends with `.restrobomb.com` for CORS and Socket.IO (see §7.4).
 
 ---
 
-## 10. Checklist
+## 11. Checklist
 
 | Step | Action |
 |------|--------|
@@ -363,13 +461,14 @@ PWA_URL=https://order.example.com
 | 5 | Build client and customer-pwa (`npm ci && npm run build`) |
 | 6 | Run API with PM2: `pm2 start server.js --name restrobomb-api` |
 | 7 | Add Nginx site, proxy `/api/` and `/socket.io/` to the API, serve dashboard and PWA |
-| 8 | If PWA is under `/order/`, set `base: '/order/'` in customer-pwa vite.config and rebuild |
-| 9 | Enable SSL with certbot and reload Nginx |
-| 10 | Optionally seed superadmin and set a strong `SUPERADMIN_PASSWORD` |
+| 8 | If using per-restaurant PWA subdomains: add GoDaddy wildcard `*` DNS, Nginx `*.restrobomb.com` server block, wildcard SSL (§7), and `PWA_DOMAIN=restrobomb.com` in server/.env |
+| 9 | If PWA is under `/order/`, set `base: '/order/'` in customer-pwa vite.config and rebuild |
+| 10 | Enable SSL with certbot and reload Nginx |
+| 11 | Optionally seed superadmin and set a strong `SUPERADMIN_PASSWORD` |
 
 ---
 
-## 11. Updating the app
+## 12. Updating the app
 
 ```bash
 cd /var/www/restrobomb

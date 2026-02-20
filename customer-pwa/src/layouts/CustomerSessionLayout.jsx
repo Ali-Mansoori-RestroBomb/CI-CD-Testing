@@ -17,7 +17,7 @@ import {
   updateGroupCart,
   placeOrder,
   getOrderStatus,
-} from '../api.js';
+} from '@/api.js';
 import {
   saveCurrentOrder,
   loadCurrentOrder,

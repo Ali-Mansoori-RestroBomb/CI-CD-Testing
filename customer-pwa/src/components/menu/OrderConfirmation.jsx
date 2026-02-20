@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { submitReview, submitComplaint, uploadPhoto } from '../../api.js';
-import { COMPLAINT_CATEGORIES } from '../../constants/menu.js';
+import { submitReview, submitComplaint, uploadPhoto } from '@/api.js';
+import { COMPLAINT_CATEGORIES } from '@/constants/menu.js';
 
 export default function OrderConfirmation({
   orderResult,

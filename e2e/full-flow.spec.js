@@ -121,11 +121,14 @@ test('Full E2E: Super Admin -> Owner -> Customer PWA -> Kitchen -> Session close
   const moodSkipBtn = pwaPage.getByRole('button', { name: /skip, show me everything/i });
   await moodSkipBtn.click({ timeout: 5000 }).catch(() => {});
 
-  // Step 3: Wait for menu and E2E Dish
+  // Step 3: Wait for menu and E2E Dish, add to cart
   const dishLocator = pwaPage.getByText('E2E Dish').first();
   await dishLocator.scrollIntoViewIfNeeded();
   await expect(dishLocator).toBeVisible({ timeout: 15000 });
   await pwaPage.getByRole('button', { name: /add/i }).first().click();
+  // Step 4: Go to Cart tab and place order (Place order button is only on Cart page)
+  await pwaPage.getByRole('link', { name: 'Cart' }).click();
+  await expect(pwaPage.getByRole('button', { name: /place order/i })).toBeVisible({ timeout: 5000 });
   await pwaPage.getByRole('button', { name: /place order/i }).click();
   await expect(pwaPage.getByText(/ORD-/)).toBeVisible({ timeout: 15000 });
   const orderText = await pwaPage.getByText(/ORD-\d+/).first().textContent();
@@ -161,12 +164,10 @@ test('Full E2E: Super Admin -> Owner -> Customer PWA -> Kitchen -> Session close
   await page.getByRole('button', { name: /close session/i }).first().click();
   await expect(page.getByText(/session closed|table is free/i)).toBeVisible({ timeout: 5000 });
 
-  // --- Customer sees goodbye ---
-  await pwaPage.reload();
-  await pwaPage.waitForLoadState('networkidle');
+  // --- Customer sees goodbye (socket session:closed; do not reload or a new session would start) ---
   await expect(
     pwaPage.getByText(/Goodbye|Scan again to order/i).first()
-  ).toBeVisible({ timeout: 10000 });
+  ).toBeVisible({ timeout: 15000 });
 
   await pwaPage.close();
 });

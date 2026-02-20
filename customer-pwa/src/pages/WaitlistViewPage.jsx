@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
-import { getWaitlistView, joinWaitlist, getMyWaitlistEntry } from '../api.js';
+import { getWaitlistView, joinWaitlist, getMyWaitlistEntry } from '@/api.js';
 
 const WAITLIST_STORAGE_KEY = (rid) => `waitlist:${rid}`;
 const POLL_INTERVAL_MS = 12000;
