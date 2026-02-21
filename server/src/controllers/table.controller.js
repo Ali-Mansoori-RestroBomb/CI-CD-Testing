@@ -129,7 +129,7 @@ export async function create(req, res, next) {
     if (tableNumber == null) {
       return res.status(400).json({ error: 'tableNumber required' });
     }
-    const restaurant = await Restaurant.findById(restaurantId).select('plan.tier plan.trialEndsAt plan.trialTableLimit').lean();
+    const restaurant = await getRestaurantWithSlug(restaurantId, 'plan.tier plan.trialEndsAt plan.trialTableLimit slug');
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
@@ -155,7 +155,6 @@ export async function create(req, res, next) {
       ...(cap !== undefined && { capacity: cap }),
     });
     const token = generateTableToken(restaurantId, table._id.toString());
-    const restaurant = await getRestaurantWithSlug(restaurantId, 'slug');
     const qrUrl = getQrUrlForToken(restaurantId, token, restaurant?.slug);
     table.qrToken = token;
     table.qrUrl = qrUrl;
