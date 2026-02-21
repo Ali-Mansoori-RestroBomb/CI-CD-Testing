@@ -1,29 +1,9 @@
 import Restaurant from '../models/Restaurant.js';
 import Admin from '../models/Admin.js';
 import Staff from '../models/Staff.js';
+import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { hashPassword, comparePassword, signToken, generateOtp } from '../services/auth.service.js';
 import { isEmailConfigured, sendPasswordResetOtp } from '../services/email.service.js';
-
-function slugify(name) {
-  return name
-    .toLowerCase()
-    .trim()
-    .replace(/\s+/g, '-')
-    .replace(/[^a-z0-9-]/g, '');
-}
-
-async function ensureUniqueSlug(baseSlug, excludeId = null) {
-  let slug = baseSlug;
-  let n = 0;
-  const filter = { slug };
-  if (excludeId) filter._id = { $ne: excludeId };
-  while (await Restaurant.findOne(filter)) {
-    n += 1;
-    slug = `${baseSlug}-${n}`;
-    filter.slug = slug;
-  }
-  return slug;
-}
 
 export async function register(req, res, next) {
   try {

@@ -2,11 +2,25 @@ import Table from '../models/Table.js';
 import Restaurant from '../models/Restaurant.js';
 import Order from '../models/Order.js';
 import TableSession from '../models/TableSession.js';
+import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { generateTableToken, getQrUrlForToken, generateQRPdf, generateSingleTableQRPdf, generateWaitlistCounterQRPdf } from '../services/qr.service.js';
 import { generateInvoicePdf } from '../services/invoice.service.js';
 import { sendInvoiceEmail } from '../services/email.service.js';
 import { printPdfToNetwork } from '../services/printer.service.js';
 import { getTableLimit, hasPlanFeature } from '../config/plans.js';
+
+/** Load restaurant and ensure it has a slug (backfill from name if missing). Returns { name, slug, ... } with slug set. */
+async function getRestaurantWithSlug(restaurantId, select = 'name slug') {
+  const restaurant = await Restaurant.findById(restaurantId).select(select).lean();
+  if (!restaurant) return null;
+  let slug = restaurant.slug;
+  if (!slug || !String(slug).trim()) {
+    const baseSlug = slugify(restaurant.name || 'restaurant') || 'restaurant';
+    slug = await ensureUniqueSlug(baseSlug, restaurantId);
+    await Restaurant.updateOne({ _id: restaurantId }, { $set: { slug } });
+  }
+  return { ...restaurant, slug };
+}
 
 /** Build invoice PDF and return buffer + meta. Uses current open session for table (or optional sessionId). */
 async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null, sessionIdParam = null) {
@@ -95,8 +109,14 @@ function assertRestaurantMatch(req) {
 export async function list(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const tables = await Table.find({ restaurantId }).sort({ tableNumber: 1 });
-    res.json(tables);
+    const restaurant = await getRestaurantWithSlug(restaurantId, 'name slug');
+    const tables = await Table.find({ restaurantId }).sort({ tableNumber: 1 }).lean();
+    const slug = restaurant?.slug;
+    const tablesWithQrUrl = tables.map((t) => ({
+      ...t,
+      qrUrl: t.qrToken ? getQrUrlForToken(restaurantId, t.qrToken, slug) : t.qrUrl,
+    }));
+    res.json(tablesWithQrUrl);
   } catch (err) {
     next(err);
   }
@@ -135,7 +155,8 @@ export async function create(req, res, next) {
       ...(cap !== undefined && { capacity: cap }),
     });
     const token = generateTableToken(restaurantId, table._id.toString());
-    const qrUrl = getQrUrlForToken(restaurantId, token);
+    const restaurant = await getRestaurantWithSlug(restaurantId, 'slug');
+    const qrUrl = getQrUrlForToken(restaurantId, token, restaurant?.slug);
     table.qrToken = token;
     table.qrUrl = qrUrl;
     await table.save();
@@ -175,11 +196,12 @@ export async function bulkCreate(req, res, next) {
     if (items.length === 0) {
       return res.status(400).json({ error: 'No tables to create' });
     }
-    const restaurant = await Restaurant.findById(restaurantId).select('plan.tier plan.trialEndsAt plan.trialTableLimit').lean();
+    const restaurant = await getRestaurantWithSlug(restaurantId, 'plan.tier plan.trialEndsAt plan.trialTableLimit slug');
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
     const tableLimit = getTableLimit(restaurant);
+    const slug = restaurant.slug;
     if (tableLimit != null) {
       const currentCount = await Table.countDocuments({ restaurantId });
       if (currentCount + items.length > tableLimit) {
@@ -201,7 +223,7 @@ export async function bulkCreate(req, res, next) {
         capacity: cap,
       });
       const token = generateTableToken(restaurantId, table._id.toString());
-      const qrUrl = getQrUrlForToken(restaurantId, token);
+      const qrUrl = getQrUrlForToken(restaurantId, token, slug);
       table.qrToken = token;
       table.qrUrl = qrUrl;
       await table.save();
@@ -280,9 +302,10 @@ export async function importTableCsv(req, res, next) {
     if (items.length === 0) {
       return res.status(400).json({ error: 'No valid rows. Need tableNumber (1-999) per row.', errors });
     }
-    const restaurant = await Restaurant.findById(restaurantId).select('plan.tier plan.trialEndsAt plan.trialTableLimit').lean();
+    const restaurant = await getRestaurantWithSlug(restaurantId, 'plan.tier plan.trialEndsAt plan.trialTableLimit slug');
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
     const tableLimit = getTableLimit(restaurant);
+    const slug = restaurant.slug;
     const currentCount = await Table.countDocuments({ restaurantId });
     if (tableLimit != null && currentCount + items.length > tableLimit) {
       return res.status(403).json({
@@ -301,7 +324,7 @@ export async function importTableCsv(req, res, next) {
         capacity,
       });
       const token = generateTableToken(restaurantId, table._id.toString());
-      const qrUrl = getQrUrlForToken(restaurantId, token);
+      const qrUrl = getQrUrlForToken(restaurantId, token, slug);
       table.qrToken = token;
       table.qrUrl = qrUrl;
       await table.save();
@@ -340,11 +363,11 @@ export async function update(req, res, next) {
 export async function getQrPdf(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const restaurant = await Restaurant.findById(restaurantId).select('name');
+    const restaurant = await getRestaurantWithSlug(restaurantId, 'name slug');
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
-    const buffer = await generateQRPdf(restaurantId, restaurant.name);
+    const buffer = await generateQRPdf(restaurantId, restaurant.name, restaurant.slug);
     if (!buffer) {
       return res.status(404).json({ error: 'No tables found. Add tables first.' });
     }
@@ -367,13 +390,13 @@ export async function getSingleTableQrPdf(req, res, next) {
     if (!table) {
       return res.status(404).json({ error: 'Table not found' });
     }
+    const restaurant = await getRestaurantWithSlug(restaurantId, 'name slug');
     if (!table.qrToken) {
       table.qrToken = generateTableToken(restaurantId, table._id.toString());
-      table.qrUrl = getQrUrlForToken(restaurantId, table.qrToken);
+      table.qrUrl = getQrUrlForToken(restaurantId, table.qrToken, restaurant?.slug);
       await table.save();
     }
-    const restaurant = await Restaurant.findById(restaurantId).select('name').lean();
-    const buffer = await generateSingleTableQRPdf(table, restaurantId, restaurant?.name || 'Restaurant');
+    const buffer = await generateSingleTableQRPdf(table, restaurantId, restaurant?.name || 'Restaurant', restaurant?.slug);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(
       'Content-Disposition',
@@ -388,14 +411,14 @@ export async function getSingleTableQrPdf(req, res, next) {
 export async function getWaitlistCounterQrPdf(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const restaurant = await Restaurant.findById(restaurantId).select('name plan').lean();
+    const restaurant = await getRestaurantWithSlug(restaurantId, 'name plan slug');
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
     if (!hasPlanFeature(restaurant, 'waitlist')) {
       return res.status(403).json({ error: 'Waitlist is available on Growth plan and above' });
     }
-    const buffer = await generateWaitlistCounterQRPdf(restaurantId, restaurant?.name || 'Restaurant');
+    const buffer = await generateWaitlistCounterQRPdf(restaurantId, restaurant?.name || 'Restaurant', restaurant?.slug);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(
       'Content-Disposition',

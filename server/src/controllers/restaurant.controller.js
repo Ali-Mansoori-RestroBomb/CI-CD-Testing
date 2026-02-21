@@ -1,4 +1,5 @@
 import Restaurant from '../models/Restaurant.js';
+import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { hasPlanFeature } from '../config/plans.js';
 
 export async function getMe(req, res, next) {
@@ -34,6 +35,13 @@ export async function patchMe(req, res, next) {
     if (req.body.pincode !== undefined) updates.pincode = req.body.pincode;
     if (req.body.gstin !== undefined) updates.gstin = req.body.gstin;
     if (req.body.legalName !== undefined) updates.legalName = req.body.legalName;
+    if (req.body.slug !== undefined) {
+      const raw = req.body.slug != null ? String(req.body.slug).trim() : '';
+      const baseSlug = raw ? slugify(raw) : null;
+      if (baseSlug) {
+        updates.slug = await ensureUniqueSlug(baseSlug, restaurantId);
+      }
+    }
     if (req.body.settings && typeof req.body.settings === 'object') {
       const current = await Restaurant.findById(restaurantId).select('settings plan.tier').lean();
       updates.settings = { ...(current?.settings || {}), ...req.body.settings };

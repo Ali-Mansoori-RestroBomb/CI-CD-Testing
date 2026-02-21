@@ -1,6 +1,8 @@
 # Deploying RestroBomb to Ubuntu with Nginx
 
-This guide covers uploading and running the full stack (API, dashboard, customer PWA) on a dedicated Ubuntu server with Nginx as the reverse proxy.
+**For a simple, linear guide:** use **[DEPLOYMENT-STEPS.md](DEPLOYMENT-STEPS.md)** — one step after another with copy-paste commands.
+
+This document (DEPLOYMENT.md) is the full reference with all options, troubleshooting, and details.
 
 ### Before you start
 
@@ -172,7 +174,7 @@ node src/scripts/seedAdmin.js
 We’ll serve:
 
 - **Dashboard (client)** at `https://app.restrobomb.com/`
-- **Customer PWA** at `https://app.restrobomb.com/order/`, **or** per-restaurant at `https://<restaurant-slug>.restrobomb.com` (e.g. `joes-pizza.restrobomb.com`) — see [§7](#7-per-restaurant-pwa-subdomains-restaurantnamerestrobombcom)
+- **Customer PWA** at `https://<restaurant-slug>.restrobomb.com` (e.g. `joes-pizza.restrobomb.com`) — each restaurant has its own subdomain; see [§7](#7-per-restaurant-pwa-subdomains-restaurantnamerestrobombcom). We do **not** use `app.restrobomb.com/order/` in this setup.
 - **API** at `https://app.restrobomb.com/api/v1`
 - **Socket.IO** at `https://app.restrobomb.com/socket.io`
 
@@ -208,12 +210,12 @@ server {
         add_header Cache-Control "no-cache";
     }
 
-    # Customer PWA under /order/
-    location /order/ {
-        alias /var/www/restrobomb/customer-pwa/dist/;
-        try_files $uri $uri/ /order/index.html;
-        add_header Cache-Control "no-cache";
-    }
+    # (Optional: only if you also serve PWA at app.restrobomb.com/order/. With per-restaurant subdomains we do not use this.)
+    # location /order/ {
+    #     alias /var/www/restrobomb/customer-pwa/dist/;
+    #     try_files $uri $uri/ /order/index.html;
+    #     add_header Cache-Control "no-cache";
+    # }
 
     # API
     location /api/ {
@@ -268,6 +270,100 @@ sudo nginx -t
 sudo systemctl reload nginx
 ```
 
+### Final Nginx config (HTTPS + dashboard + API + Socket.IO + per-restaurant PWA)
+
+PWA is served only at **restaurantname.restrobomb.com** (wildcard). **app.restrobomb.com** serves only the dashboard, API, and Socket.IO — no `/order/` path.
+
+Use this config once you have **both** certificates:
+
+- **app.restrobomb.com** (e.g. `sudo certbot --nginx -d app.restrobomb.com`)
+- **\*.restrobomb.com** (wildcard via DNS challenge; cert in `/etc/letsencrypt/live/restrobomb.com/`)
+
+Path: `/etc/nginx/sites-available/restrobomb`. Then: `sudo nginx -t && sudo systemctl reload nginx`.
+
+```nginx
+# Upstream for the Node API (Socket.IO + HTTP)
+upstream restrobomb_api {
+    server 127.0.0.1:8000;
+    keepalive 64;
+}
+
+# ----- app.restrobomb.com: dashboard + API + Socket.IO (no /order/) -----
+# Redirect HTTP -> HTTPS
+server {
+    listen 80;
+    server_name app.restrobomb.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name app.restrobomb.com;
+
+    ssl_certificate /etc/letsencrypt/live/app.restrobomb.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/app.restrobomb.com/privkey.pem;
+
+    root /var/www/restrobomb/client/dist;
+    index index.html;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache";
+    }
+
+    location /api/ {
+        proxy_pass http://restrobomb_api;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location /socket.io/ {
+        proxy_pass http://restrobomb_api;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+}
+
+# ----- *.restrobomb.com (except app): per-restaurant PWA -----
+# Regex excludes "app" so app.restrobomb.com is only matched by the dashboard blocks above.
+# Nginx gives wildcard higher priority than exact name, so *.restrobomb.com would otherwise catch app.
+server {
+    listen 80;
+    server_name ~^(?!app\.)[a-z0-9][a-z0-9-]*\.restrobomb\.com$;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name ~^(?!app\.)[a-z0-9][a-z0-9-]*\.restrobomb\.com$;
+
+    ssl_certificate /etc/letsencrypt/live/restrobomb.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/restrobomb.com/privkey.pem;
+
+    root /var/www/restrobomb/customer-pwa/dist;
+    index index.html;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache";
+    }
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+}
+```
+
+**Note:** You need two certs. Dashboard: `sudo certbot --nginx -d app.restrobomb.com`. Wildcard: `sudo certbot certonly --manual -d "*.restrobomb.com" -d restrobomb.com --preferred-challenges dns` (then add TXT in GoDaddy and press Enter). Do **not** put `app.restrobomb.com` in the wildcard cert request; keep dashboard and wildcard separate.
+
 ### Optional: Security headers for dashboard and PWA
 
 You can add security headers for the static frontends inside the main `server { ... }` block (for the HTTPS server block only, after SSL is enabled). Add to the block that has `listen 443 ssl http2`:
@@ -320,10 +416,12 @@ Add a **separate** server block that serves the customer PWA for *any* subdomain
 Create or edit the same site file (e.g. `/etc/nginx/sites-available/restrobomb`) and add:
 
 ```nginx
-# Per-restaurant PWA: any subdomain *.restrobomb.com (e.g. joes-pizza.restrobomb.com)
+# Per-restaurant PWA: subdomains of restrobomb.com EXCEPT app (e.g. joes-pizza.restrobomb.com)
+# Use regex so "app" is excluded; Nginx gives wildcard higher priority than exact name, so
+# server_name *.restrobomb.com would otherwise catch app.restrobomb.com and serve PWA there.
 server {
     listen 80;
-    server_name *.restrobomb.com;
+    server_name ~^(?!app\.)[a-z0-9][a-z0-9-]*\.restrobomb\.com$;
 
     root /var/www/restrobomb/customer-pwa/dist;
     index index.html;
@@ -335,7 +433,7 @@ server {
 }
 ```
 
-**Important:** The main dashboard block must use `server_name app.restrobomb.com;` only (no wildcard), so Nginx routes `app.restrobomb.com` to the dashboard and every other `*.restrobomb.com` to the PWA.
+**Important:** The PWA block must **not** match `app.restrobomb.com`. Using a regex that excludes `app` ensures the dashboard block (exact `server_name app.restrobomb.com`) is the only one that handles the admin site.
 
 After adding the block:
 
@@ -363,9 +461,26 @@ Let’s Encrypt does **not** issue wildcard certs via HTTP challenge; you must u
    sudo certbot certonly --manual -d "*.restrobomb.com" -d restrobomb.com --preferred-challenges dns
    ```
 
-   Certbot will ask you to add a **TXT** record at `_acme-challenge.restrobomb.com` (and possibly `_acme-challenge.restrobomb.com` for the root). In GoDaddy: DNS → Add **TXT** → Name `_acme-challenge` (or the exact name Certbot shows), Value = the token Certbot prints. Save, wait 1–2 minutes, then press Enter in Certbot. Certificates will be in `/etc/letsencrypt/live/restrobomb.com/`.
+   Certbot will print a hostname and a value. You must add that **TXT** record in your DNS (e.g. GoDaddy) **before** pressing Enter.
+
+   **GoDaddy – exact steps:**
+   1. Go to [GoDaddy](https://www.godaddy.com) → **My Products** → click **restrobomb.com** → **DNS** (or **Manage DNS**).
+   2. Click **Add** (or **Add New Record**).
+   3. **Type:** select **TXT**.
+   4. **Name:** enter **`_acme-challenge`** only (no `.restrobomb.com` – GoDaddy adds the domain). Some panels show “Host” or “Subdomain” – use `_acme-challenge`.
+   5. **Value** (or “TXT Value”): paste the **exact** value Certbot showed (e.g. `3KYW-FuXRJyT9VCSCKR-BbQnXlijVvnTddgiGGWMh-s`). No quotes, no extra spaces.
+   6. **TTL:** 600 seconds (or 1 Hour). Save.
+   7. **Wait 3–5 minutes** for DNS to propagate (GoDaddy can take a few minutes).
+   8. Verify from your server or laptop:  
+      `dig TXT _acme-challenge.restrobomb.com +short`  
+      You should see the same value in quotes. If it’s empty, wait longer and try again.
+   9. **Then** go back to Certbot and press **Enter**. Do not press Enter before the TXT record is visible globally.
+
+   Certificates will be in `/etc/letsencrypt/live/restrobomb.com/`.
 
    **Renewal:** Wildcard certs renewed with `--manual` will ask for DNS again. To automate, use a DNS plugin or a hook script that updates GoDaddy via API.
+
+   **If you see "Another instance of Certbot is already running":** A previous run may be stuck or left a lock. Check for running certbot: `ps aux | grep certbot`. If another certbot is waiting for input in another terminal, use that one or close it (Ctrl+C). If no other certbot is running, remove the lock: `sudo rm -f /var/lib/letsencrypt/.certbot.lock` then run certbot again.
 
 3. **Option B – GoDaddy DNS plugin (automated):**  
    If you use `certbot-dns-godaddy`, set your GoDaddy API key/secret in env and run:
@@ -401,29 +516,22 @@ QR codes and links: use `https://<restaurant-slug>.restrobomb.com/r/<restaurantI
 
 ---
 
-## 8. PWA base path (if under `/order/`)
+## 8. PWA base path
 
-If the customer app is served at `https://app.restrobomb.com/order/`, the PWA must be built with base path `/order/`.
-
-In `customer-pwa/vite.config.js`:
+With **per-restaurant subdomains** (`restaurantname.restrobomb.com`), the PWA is served at the **root** of each subdomain. Use **base `'/'`** (or omit `base`) in `customer-pwa/vite.config.js`:
 
 ```js
 export default defineConfig({
   plugins: [react()],
-  base: '/order/',
+  // base: '/',   // default — use this when PWA is at joes-pizza.restrobomb.com
   server: { port: 5174 },
   build: { outDir: 'dist', sourcemap: false },
 });
 ```
 
-Then rebuild:
+Do **not** set `base: '/order/'` when the PWA is only at `restaurantname.restrobomb.com`. QR codes and links use e.g. `https://joes-pizza.restrobomb.com/r/<restaurantId>/t/<tableToken>`.
 
-```bash
-cd /var/www/restrobomb/customer-pwa
-npm run build
-```
-
-Ensure any QR codes or links that open the PWA use the full URL (e.g. `https://app.restrobomb.com/order/r/<restaurantId>/t/<tableToken>`).
+**If** you ever serve the PWA at `https://app.restrobomb.com/order/` as well, then set `base: '/order/'` and add the `/order/` location block to the app.restrobomb.com Nginx server.
 
 ---
 
@@ -461,10 +569,9 @@ The server uses `CLIENT_URL` for the dashboard. For the customer PWA you can use
 | 5 | Build client and customer-pwa (`npm ci && npm run build`) |
 | 6 | Run API with PM2: `pm2 start server.js --name restrobomb-api` |
 | 7 | Add Nginx site, proxy `/api/` and `/socket.io/` to the API, serve dashboard and PWA |
-| 8 | If using per-restaurant PWA subdomains: add GoDaddy wildcard `*` DNS, Nginx `*.restrobomb.com` server block, wildcard SSL (§7), and `PWA_DOMAIN=restrobomb.com` in server/.env |
-| 9 | If PWA is under `/order/`, set `base: '/order/'` in customer-pwa vite.config and rebuild |
-| 10 | Enable SSL with certbot and reload Nginx |
-| 11 | Optionally seed superadmin and set a strong `SUPERADMIN_PASSWORD` |
+| 8 | If using per-restaurant PWA subdomains: add GoDaddy wildcard `*` DNS, Nginx `*.restrobomb.com` server block, wildcard SSL (§7), and `PWA_DOMAIN=restrobomb.com` in server/.env. PWA vite `base` stays default (`/`) — no `/order/`. |
+| 9 | Enable SSL with certbot and reload Nginx |
+| 10 | Optionally seed superadmin and set a strong `SUPERADMIN_PASSWORD` |
 
 ---
 

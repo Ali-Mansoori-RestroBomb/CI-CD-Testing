@@ -23,6 +23,7 @@ export default function OnboardingWizard() {
   const [error, setError] = useState('');
   const [form, setForm] = useState({
     name: '',
+    slug: '',
     city: '',
     address: '',
     addressLine2: '',
@@ -51,6 +52,7 @@ export default function OnboardingWizard() {
         setRestaurant(data);
         setForm({
           name: data.name || '',
+          slug: data.slug || '',
           city: data.city || '',
           address: data.address || '',
           addressLine2: data.addressLine2 || '',
@@ -272,6 +274,15 @@ export default function OnboardingWizard() {
               value={form.name}
               onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
             />
+            <div>
+              <Input
+                label="Ordering link subdomain (slug)"
+                value={form.slug}
+                onChange={(e) => setForm((p) => ({ ...p, slug: e.target.value.replace(/\s/g, '-').toLowerCase() }))}
+                placeholder="e.g. joes-pizza"
+              />
+              <p className="mt-1 text-xs text-gray-500">Table QR codes will open: https://<strong>{form.slug || 'your-slug'}</strong>.restrobomb.com — use only letters, numbers, hyphens</p>
+            </div>
             <Input
               label="City"
               value={form.city}

@@ -2,29 +2,9 @@ import Complaint from '../models/Complaint.js';
 import Lead from '../models/Lead.js';
 import Restaurant from '../models/Restaurant.js';
 import Order from '../models/Order.js';
+import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { hashPassword, generateSecurePassword } from '../services/auth.service.js';
 import { isEmailConfigured, sendRestaurantOwnerCredentials } from '../services/email.service.js';
-
-function slugify(name) {
-  return name
-    .toLowerCase()
-    .trim()
-    .replace(/\s+/g, '-')
-    .replace(/[^a-z0-9-]/g, '');
-}
-
-async function ensureUniqueSlug(baseSlug, excludeId = null) {
-  let slug = baseSlug;
-  let n = 0;
-  const filter = { slug };
-  if (excludeId) filter._id = { $ne: excludeId };
-  while (await Restaurant.findOne(filter)) {
-    n += 1;
-    slug = `${baseSlug}-${n}`;
-    filter.slug = slug;
-  }
-  return slug;
-}
 
 export async function listComplaints(req, res, next) {
   try {
@@ -243,7 +223,7 @@ export async function createRestaurant(req, res, next) {
       return res.status(400).json({ error: 'owner and restaurant objects required' });
     }
     const { name: ownerName, email, phone, password: providedPassword } = owner;
-    const { name: restaurantName, city, address, planTier: restPlanTier, billingInterval: restBillingInterval, trialDays: restTrialDays } = rest;
+    const { name: restaurantName, city, address, planTier: restPlanTier, billingInterval: restBillingInterval, trialDays: restTrialDays, slug: restSlug } = rest;
     if (!ownerName || !email || !phone || !restaurantName) {
       return res.status(400).json({
         error: 'owner.name, owner.email, owner.phone, restaurant.name required',
@@ -259,8 +239,8 @@ export async function createRestaurant(req, res, next) {
       : generateSecurePassword();
     const passwordHash = await hashPassword(plainPassword);
 
-    const baseSlug = slugify(restaurantName) || 'restaurant';
-    const slug = await ensureUniqueSlug(baseSlug);
+    const baseSlug = (restSlug && String(restSlug).trim()) ? slugify(restSlug) : slugify(restaurantName);
+    const slug = await ensureUniqueSlug(baseSlug || 'restaurant');
     const planTier = ['starter', 'growth', 'pro', 'enterprise'].includes(restPlanTier) ? restPlanTier : 'starter';
     const billingInterval = ['monthly', 'yearly'].includes(restBillingInterval) ? restBillingInterval : 'monthly';
     const plan = { tier: planTier, billingInterval, isActive: false };

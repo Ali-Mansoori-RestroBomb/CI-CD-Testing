@@ -10,6 +10,7 @@ export default function CreateRestaurantPage() {
     ownerEmail: '',
     ownerPhone: '',
     restaurantName: '',
+    slug: '',
     city: '',
     address: '',
   });
@@ -35,6 +36,7 @@ export default function CreateRestaurantPage() {
         },
         restaurant: {
           name: form.restaurantName,
+          slug: form.slug?.trim() || undefined,
           city: form.city || undefined,
           address: form.address || undefined,
         },
@@ -46,6 +48,7 @@ export default function CreateRestaurantPage() {
           ownerEmail: '',
           ownerPhone: '',
           restaurantName: '',
+          slug: '',
           city: '',
           address: '',
         });
@@ -72,6 +75,11 @@ export default function CreateRestaurantPage() {
             <p className="mt-2 text-sm">
               Restaurant: {result.restaurant?.name} · Owner: {result.restaurant?.owner?.email}
             </p>
+            {result.restaurant?.slug && (
+              <p className="mt-1 text-sm text-gray-700">
+                Ordering link: <strong>https://{result.restaurant.slug}.restrobomb.com</strong> (table QR codes will use this)
+              </p>
+            )}
             {result.emailSent === false && result.temporaryPassword && (
               <p className="mt-2 text-sm font-medium text-gray-800">
                 Temporary password (share with owner): <code className="rounded bg-gray-100 px-1.5 py-0.5">{result.temporaryPassword}</code>
@@ -118,6 +126,16 @@ export default function CreateRestaurantPage() {
             onChange={(e) => setForm((p) => ({ ...p, restaurantName: e.target.value }))}
             className="w-full rounded border border-gray-300 px-3 py-2"
           />
+          <div>
+            <input
+              type="text"
+              placeholder="Subdomain / slug (optional, e.g. joes-pizza)"
+              value={form.slug}
+              onChange={(e) => setForm((p) => ({ ...p, slug: e.target.value.replace(/\s/g, '-').toLowerCase() }))}
+              className="w-full rounded border border-gray-300 px-3 py-2"
+            />
+            <p className="mt-1 text-xs text-gray-500">Customer ordering link: https://<strong>{form.slug || 'slug'}</strong>.restrobomb.com — leave empty to auto-generate from name</p>
+          </div>
           <input
             type="text"
             placeholder="City"

@@ -8,23 +8,48 @@ export function generateTableToken(restaurantId, tableId) {
   return crypto.createHash('sha256').update(payload).digest('hex').slice(0, 32);
 }
 
-export function getQrUrlForToken(restaurantId, token) {
-  const base = process.env.CLIENT_URL || 'http://localhost:5173';
-  return `${base}/r/${restaurantId}/t/${token}`;
+/**
+ * Build the customer PWA URL for a table QR code.
+ * When PWA_DOMAIN is set and restaurant has a slug, returns https://<slug>.<PWA_DOMAIN>/r/<restaurantId>/t/<token>
+ * so the scan opens the PWA on that restaurant's subdomain.
+ * @param {string} restaurantId
+ * @param {string} token - table qrToken
+ * @param {string} [slug] - restaurant slug (subdomain), e.g. "joes-pizza"
+ */
+export function getQrUrlForToken(restaurantId, token, slug = null) {
+  const pwaDomain = process.env.PWA_DOMAIN ? process.env.PWA_DOMAIN.trim().toLowerCase() : null;
+  const path = `/r/${restaurantId}/t/${token}`;
+  if (pwaDomain && slug && String(slug).trim()) {
+    const subdomain = String(slug).trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+    if (subdomain) {
+      const protocol = process.env.NODE_ENV === 'production' ? 'https' : 'http';
+      return `${protocol}://${subdomain}.${pwaDomain}${path}`;
+    }
+  }
+  const base = process.env.PWA_URL || process.env.CUSTOMER_PWA_URL || process.env.CLIENT_URL || 'http://localhost:5174';
+  return `${base.replace(/\/$/, '')}${path}`;
 }
 
-/** Base URL for customer-facing PWA (waitlist view, etc.). */
-export function getPwaBaseUrl() {
+/** Base URL for customer-facing PWA (waitlist view, etc.). Optional slug for subdomain mode. */
+export function getPwaBaseUrl(slug = null) {
+  const pwaDomain = process.env.PWA_DOMAIN ? process.env.PWA_DOMAIN.trim().toLowerCase() : null;
+  if (pwaDomain && slug && String(slug).trim()) {
+    const subdomain = String(slug).trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+    if (subdomain) {
+      const protocol = process.env.NODE_ENV === 'production' ? 'https' : 'http';
+      return `${protocol}://${subdomain}.${pwaDomain}`;
+    }
+  }
   return process.env.PWA_URL || process.env.CUSTOMER_PWA_URL || process.env.CLIENT_URL || 'http://localhost:5174';
 }
 
-export function getWaitlistCounterUrl(restaurantId) {
-  const base = getPwaBaseUrl().replace(/\/$/, '');
+export function getWaitlistCounterUrl(restaurantId, slug = null) {
+  const base = getPwaBaseUrl(slug).replace(/\/$/, '');
   return `${base}/w/${restaurantId}`;
 }
 
-export async function generateWaitlistCounterQRPdf(restaurantId, restaurantName = 'Restaurant') {
-  const url = getWaitlistCounterUrl(restaurantId);
+export async function generateWaitlistCounterQRPdf(restaurantId, restaurantName = 'Restaurant', slug = null) {
+  const url = getWaitlistCounterUrl(restaurantId, slug);
   const qrSize = 200;
   const buf = await QRCode.toBuffer(url, { width: qrSize, margin: 1, type: 'png' });
 
@@ -50,7 +75,7 @@ export async function generateWaitlistCounterQRPdf(restaurantId, restaurantName 
   return bufferPromise;
 }
 
-export async function generateQRPdf(restaurantId, restaurantName = 'Restaurant') {
+export async function generateQRPdf(restaurantId, restaurantName = 'Restaurant', slug = null) {
   const tables = await Table.find({ restaurantId, isActive: true }).sort({
     tableNumber: 1,
   });
@@ -79,7 +104,7 @@ export async function generateQRPdf(restaurantId, restaurantName = 'Restaurant')
   let count = 0;
 
   for (const table of tables) {
-    const url = table.qrUrl || getQrUrlForToken(restaurantId, table.qrToken);
+    const url = getQrUrlForToken(restaurantId, table.qrToken, slug);
     const buf = await QRCode.toBuffer(url, { width: qrSize, margin: 1, type: 'png' });
     const col = count % 2;
     const row = Math.floor(count / 2);
@@ -102,8 +127,8 @@ export async function generateQRPdf(restaurantId, restaurantName = 'Restaurant')
   return bufferPromise;
 }
 
-export async function generateSingleTableQRPdf(table, restaurantId, restaurantName = 'Restaurant') {
-  const url = table.qrUrl || getQrUrlForToken(restaurantId, table.qrToken);
+export async function generateSingleTableQRPdf(table, restaurantId, restaurantName = 'Restaurant', slug = null) {
+  const url = getQrUrlForToken(restaurantId, table.qrToken, slug);
   const qrSize = 200;
   const buf = await QRCode.toBuffer(url, { width: qrSize, margin: 1, type: 'png' });
 
