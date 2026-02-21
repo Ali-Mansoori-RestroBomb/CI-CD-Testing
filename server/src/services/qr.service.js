@@ -9,16 +9,32 @@ export function generateTableToken(restaurantId, tableId) {
 }
 
 /**
+ * Get the PWA root domain for subdomain URLs (slug.restrobomb.com).
+ * Uses PWA_DOMAIN env, or derives from CLIENT_URL (e.g. https://app.restrobomb.com → restrobomb.com).
+ */
+function getPwaRootDomain() {
+  const explicit = process.env.PWA_DOMAIN ? process.env.PWA_DOMAIN.trim().toLowerCase() : null;
+  if (explicit) return explicit;
+  const clientUrl = process.env.CLIENT_URL || '';
+  try {
+    const u = new URL(clientUrl);
+    const parts = u.hostname.toLowerCase().split('.');
+    if (parts.length >= 2) return parts.slice(-2).join('.');
+  } catch (_) {}
+  return null;
+}
+
+/**
  * Build the customer PWA URL for a table QR code.
- * When PWA_DOMAIN is set and restaurant has a slug, returns https://<slug>.<PWA_DOMAIN>/r/<restaurantId>/t/<token>
- * so the scan opens the PWA on that restaurant's subdomain.
+ * When restaurant has a slug, returns https://<slug>.<domain>/r/<restaurantId>/t/<token>
+ * (domain from PWA_DOMAIN or derived from CLIENT_URL).
  * @param {string} restaurantId
  * @param {string} token - table qrToken
- * @param {string} [slug] - restaurant slug (subdomain), e.g. "joes-pizza"
+ * @param {string} [slug] - restaurant slug (subdomain), e.g. "textbomb"
  */
 export function getQrUrlForToken(restaurantId, token, slug = null) {
-  const pwaDomain = process.env.PWA_DOMAIN ? process.env.PWA_DOMAIN.trim().toLowerCase() : null;
   const path = `/r/${restaurantId}/t/${token}`;
+  const pwaDomain = getPwaRootDomain();
   if (pwaDomain && slug && String(slug).trim()) {
     const subdomain = String(slug).trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
     if (subdomain) {
@@ -32,7 +48,7 @@ export function getQrUrlForToken(restaurantId, token, slug = null) {
 
 /** Base URL for customer-facing PWA (waitlist view, etc.). Optional slug for subdomain mode. */
 export function getPwaBaseUrl(slug = null) {
-  const pwaDomain = process.env.PWA_DOMAIN ? process.env.PWA_DOMAIN.trim().toLowerCase() : null;
+  const pwaDomain = getPwaRootDomain();
   if (pwaDomain && slug && String(slug).trim()) {
     const subdomain = String(slug).trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
     if (subdomain) {
