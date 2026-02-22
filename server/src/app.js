@@ -29,7 +29,8 @@ import * as orderController from './controllers/order.controller.js';
 
 const app = express();
 
-
+// Required when running behind Nginx/reverse proxy so rate-limit and req.ip use X-Forwarded-For correctly
+app.set('trust proxy', 1);
 
 const ALLOWED_PORTS = [5173, 5174, 5175, 5176, 5177, 5178, 5179, 5180, 5181];
 const allowedOrigins = [
