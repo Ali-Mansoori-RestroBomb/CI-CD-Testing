@@ -1,14 +1,32 @@
-import { Suspense, lazy } from 'react';
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { Suspense, lazy, useEffect } from 'react';
+import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
 import InstallPrompt from './InstallPrompt.jsx';
 import LandingPage from './pages/LandingPage.jsx';
 import WaitlistViewPage from './pages/WaitlistViewPage.jsx';
+import { RouteErrorBoundary } from './RouteErrorBoundary.jsx';
+import { debug } from './debug.js';
 
 const SessionRoutesDineIn = lazy(() =>
-  import('./SessionRoutes.jsx').then((m) => ({ default: m.SessionRoutesDineIn }))
+  import('./SessionRoutes.jsx')
+    .then((m) => {
+      debug('SessionChunk', 'dine-in chunk loaded');
+      return { default: m.SessionRoutesDineIn };
+    })
+    .catch((err) => {
+      debug('SessionChunk', 'dine-in chunk load FAILED', err);
+      throw err;
+    })
 );
 const SessionRoutesDelivery = lazy(() =>
-  import('./SessionRoutes.jsx').then((m) => ({ default: m.SessionRoutesDelivery }))
+  import('./SessionRoutes.jsx')
+    .then((m) => {
+      debug('SessionChunk', 'delivery chunk loaded');
+      return { default: m.SessionRoutesDelivery };
+    })
+    .catch((err) => {
+      debug('SessionChunk', 'delivery chunk load FAILED', err);
+      throw err;
+    })
 );
 
 function SessionFallback() {
@@ -19,30 +37,54 @@ function SessionFallback() {
   );
 }
 
-export default function App() {
+function AppRoutes() {
+  const location = useLocation();
+  useEffect(() => {
+    debug('Router', 'location', location.pathname);
+  }, [location.pathname]);
+
   return (
-    <BrowserRouter>
-      <InstallPrompt />
-      <Routes>
-        <Route path="/w/:restaurantId" element={<WaitlistViewPage />} />
-        <Route
-          path="/r/:restaurantId/t/:tableToken/*"
-          element={
+    <Routes>
+      <Route path="/w/:restaurantId" element={<WaitlistViewPage />} />
+      <Route
+        path="/r/:restaurantId/t/:tableToken/*"
+        element={
+          <RouteErrorBoundary>
             <Suspense fallback={<SessionFallback />}>
               <SessionRoutesDineIn />
             </Suspense>
-          }
-        />
-        <Route
-          path="/r/:restaurantId/delivery/*"
-          element={
+          </RouteErrorBoundary>
+        }
+      />
+      <Route
+        path="/r/:restaurantId/delivery/*"
+        element={
+          <RouteErrorBoundary>
             <Suspense fallback={<SessionFallback />}>
               <SessionRoutesDelivery />
             </Suspense>
-          }
-        />
-        <Route path="*" element={<LandingPage />} />
-      </Routes>
+          </RouteErrorBoundary>
+        }
+      />
+      <Route path="*" element={<LandingPage />} />
+    </Routes>
+  );
+}
+
+export default function App() {
+  useEffect(() => {
+    debug('App', 'mounted');
+  }, []);
+
+  return (
+    <BrowserRouter
+      future={{
+        v7_startTransition: true,
+        v7_relativeSplatPath: true,
+      }}
+    >
+      <InstallPrompt />
+      <AppRoutes />
     </BrowserRouter>
   );
 }

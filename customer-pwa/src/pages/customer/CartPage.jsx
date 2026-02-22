@@ -6,6 +6,7 @@ export default function CartPage() {
   const ctx = useCustomerSession();
   const {
     cart,
+    sessionBasePath,
     customerName,
     setCustomerName,
     customerPhone,
@@ -45,7 +46,7 @@ export default function CartPage() {
         <p className="text-gray-600">Your cart is empty.</p>
         <button
           type="button"
-          onClick={() => navigate('menu')}
+          onClick={() => navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu')}
           className="mt-4 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white"
         >
           Browse menu

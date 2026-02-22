@@ -25,6 +25,8 @@ import {
   loadSession,
   addOrderToSession,
   clearSession,
+  saveTableSessionId,
+  loadTableSessionId,
   saveCustomerForRestaurant,
   loadCustomerForRestaurant,
 } from './orderStorage.js';
@@ -226,7 +228,15 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
       })
       .then(({ restaurantId: rid, sessionRes }) => {
         const groupParam = searchParams.get('group')?.trim();
-        if (sessionRes.started === false && !groupParam) {
+        if (sessionRes.started === true) {
+          saveTableSessionId(rid, tableToken, sessionRes.sessionId);
+        }
+        const isResume =
+          sessionRes.started === false &&
+          !groupParam &&
+          sessionRes?.sessionId != null &&
+          loadTableSessionId(rid, tableToken) === String(sessionRes.sessionId);
+        if (sessionRes.started === false && !groupParam && !isResume) {
           setTableOccupied(true);
           setLoading(false);
           return;

@@ -1,10 +1,14 @@
 import { NavLink } from 'react-router-dom';
 
-export default function BottomNav({ cartCount = 0 }) {
+export default function BottomNav({ cartCount = 0, sessionBasePath = '' }) {
   const base =
     'flex flex-col items-center justify-center gap-0.5 py-2 px-3 text-xs font-medium transition-all duration-200 active:scale-95';
   const active = 'text-primary-600';
   const inactive = 'text-gray-500 hover:text-gray-700';
+  const toMenu = sessionBasePath ? `${sessionBasePath}/menu` : 'menu';
+  const toOrders = sessionBasePath ? `${sessionBasePath}/orders` : 'orders';
+  const toCart = sessionBasePath ? `${sessionBasePath}/cart` : 'cart';
+  const toMore = sessionBasePath ? `${sessionBasePath}/more` : 'more';
 
   return (
     <nav
@@ -14,7 +18,7 @@ export default function BottomNav({ cartCount = 0 }) {
     >
       <div className="mx-auto flex max-w-2xl items-stretch justify-around">
         <NavLink
-          to="menu"
+          to={toMenu}
           end
           className={({ isActive }) =>
             `${base} ${isActive ? active : inactive}`
@@ -38,7 +42,7 @@ export default function BottomNav({ cartCount = 0 }) {
           <span>Menu</span>
         </NavLink>
         <NavLink
-          to="orders"
+          to={toOrders}
           className={({ isActive }) =>
             `${base} ${isActive ? active : inactive}`
           }
@@ -61,7 +65,7 @@ export default function BottomNav({ cartCount = 0 }) {
           <span>Orders</span>
         </NavLink>
         <NavLink
-          to="cart"
+          to={toCart}
           className={({ isActive }) =>
             `${base} ${isActive ? active : inactive}`
           }
@@ -94,7 +98,7 @@ export default function BottomNav({ cartCount = 0 }) {
           <span>Cart</span>
         </NavLink>
         <NavLink
-          to="more"
+          to={toMore}
           className={({ isActive }) =>
             `${base} ${isActive ? active : inactive}`
           }

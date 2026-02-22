@@ -1,15 +1,13 @@
 import { useEffect, useMemo } from 'react';
 import { RECOMMENDED_CATEGORY, ALL_CATEGORY } from '../../constants/menu.js';
 import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
-import {
-  MenuHeader,
-  BannerCarousel,
-  VegFilter,
-  GroupOrderBanner,
-  RecommendedStrip,
-  MenuCategoryTabs,
-  MenuItemCard,
-} from '../../components/menu/index.js';
+import MenuHeader from '../../components/menu/MenuHeader.jsx';
+import BannerCarousel from '../../components/menu/BannerCarousel.jsx';
+import VegFilter from '../../components/menu/VegFilter.jsx';
+import GroupOrderBanner from '../../components/menu/GroupOrderBanner.jsx';
+import RecommendedStrip from '../../components/menu/RecommendedStrip.jsx';
+import MenuCategoryTabs from '../../components/menu/MenuCategoryTabs.jsx';
+import MenuItemCard from '../../components/menu/MenuItemCard.jsx';
 
 export default function MenuTab() {
   const ctx = useCustomerSession();

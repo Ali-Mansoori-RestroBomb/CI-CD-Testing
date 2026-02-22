@@ -1,5 +1,6 @@
 const KEY_PREFIX = 'tableos_order_';
 const SESSION_PREFIX = 'tableos_session_';
+const TABLE_SESSION_ID_PREFIX = 'tableos_table_session_id_';
 const CUSTOMER_PREFIX = 'tableos_customer_';
 
 export function orderStorageKey(restaurantId, tableToken) {
@@ -8,6 +9,48 @@ export function orderStorageKey(restaurantId, tableToken) {
 
 export function sessionStorageKey(restaurantId, tableToken) {
   return `${SESSION_PREFIX}${restaurantId}_${tableToken}`;
+}
+
+function tableSessionIdKey(restaurantId, tableToken) {
+  return `${TABLE_SESSION_ID_PREFIX}${restaurantId}_${tableToken}`;
+}
+
+/** Store the table session id when this device started the session (so refresh can resume). */
+export function saveTableSessionId(restaurantId, tableToken, sessionId) {
+  try {
+    if (!restaurantId || !tableToken || !sessionId) return;
+    const id = typeof sessionId === 'string' ? sessionId : sessionId?.toString?.();
+    if (!id) return;
+    localStorage.setItem(tableSessionIdKey(restaurantId, tableToken), id);
+  } catch (e) {
+    console.warn('saveTableSessionId failed', e);
+  }
+}
+
+/** Get stored table session id for this table (if we started it). */
+export function loadTableSessionId(restaurantId, tableToken) {
+  try {
+    if (!restaurantId || !tableToken) return null;
+    return localStorage.getItem(tableSessionIdKey(restaurantId, tableToken)) || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Clear stored table session id (e.g. when session is ended by staff). */
+export function clearTableSessionId(restaurantId, tableToken) {
+  try {
+    if (restaurantId && tableToken) {
+      localStorage.removeItem(tableSessionIdKey(restaurantId, tableToken));
+    } else {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(TABLE_SESSION_ID_PREFIX)) localStorage.removeItem(k);
+      }
+    }
+  } catch (e) {
+    console.warn('clearTableSessionId failed', e);
+  }
 }
 
 export function saveCurrentOrder(restaurantId, tableToken, order, tableInfo) {
@@ -112,10 +155,12 @@ export function clearSession(restaurantId, tableToken) {
   try {
     if (restaurantId && tableToken) {
       localStorage.removeItem(sessionStorageKey(restaurantId, tableToken));
+      clearTableSessionId(restaurantId, tableToken);
     } else {
       for (let i = localStorage.length - 1; i >= 0; i--) {
         const k = localStorage.key(i);
         if (k && k.startsWith(SESSION_PREFIX)) localStorage.removeItem(k);
+        if (k && k.startsWith(TABLE_SESSION_ID_PREFIX)) localStorage.removeItem(k);
       }
     }
   } catch (e) {

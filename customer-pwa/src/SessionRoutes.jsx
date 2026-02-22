@@ -1,20 +1,27 @@
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useParams } from 'react-router-dom';
 import CustomerSessionLayout from './layouts/CustomerSessionLayout.jsx';
 import MenuTab from './pages/customer/MenuTab.jsx';
 import OrdersPage from './pages/customer/OrdersPage.jsx';
 import CartPage from './pages/customer/CartPage.jsx';
 import MorePage from './pages/customer/MorePage.jsx';
+import { debug } from './debug.js';
 
 /**
  * Session route trees in one module so they load in a single chunk.
  * Lazy-loaded from App to avoid "Cannot access before initialization" (circular deps).
+ * Index route uses absolute path to avoid v7_relativeSplatPath appending "menu" repeatedly.
  */
 
 export function SessionRoutesDineIn() {
+  const pathname = window.location?.pathname ?? '';
+  const { restaurantId, tableToken } = useParams();
+  const indexRedirectTo =
+    restaurantId && tableToken ? `/r/${restaurantId}/t/${tableToken}/menu` : 'menu';
+  debug('SessionRoutes', 'SessionRoutesDineIn render', { pathname });
   return (
     <Routes>
-      <Route path="/r/:restaurantId/t/:tableToken" element={<CustomerSessionLayout />}>
-        <Route index element={<Navigate to="menu" replace />} />
+      <Route path="*" element={<CustomerSessionLayout />}>
+        <Route index element={<Navigate to={indexRedirectTo} replace />} />
         <Route path="menu" element={<MenuTab />} />
         <Route path="orders" element={<OrdersPage />} />
         <Route path="cart" element={<CartPage />} />
@@ -25,10 +32,13 @@ export function SessionRoutesDineIn() {
 }
 
 export function SessionRoutesDelivery() {
+  const { restaurantId } = useParams();
+  const indexRedirectTo = restaurantId ? `/r/${restaurantId}/delivery/menu` : 'menu';
+  debug('SessionRoutes', 'SessionRoutesDelivery render');
   return (
     <Routes>
-      <Route path="/r/:restaurantId/delivery" element={<CustomerSessionLayout deliveryOnly />}>
-        <Route index element={<Navigate to="menu" replace />} />
+      <Route path="*" element={<CustomerSessionLayout deliveryOnly />}>
+        <Route index element={<Navigate to={indexRedirectTo} replace />} />
         <Route path="menu" element={<MenuTab />} />
         <Route path="orders" element={<OrdersPage />} />
         <Route path="cart" element={<CartPage />} />

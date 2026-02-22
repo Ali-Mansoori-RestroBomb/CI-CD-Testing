@@ -25,6 +25,8 @@ import {
   loadSession,
   addOrderToSession,
   clearSession,
+  saveTableSessionId,
+  loadTableSessionId,
   saveCustomerForRestaurant,
   loadCustomerForRestaurant,
 } from '../orderStorage.js';
@@ -41,6 +43,7 @@ import ReviewModal from '../components/menu/ReviewModal.jsx';
 import ItemDetailSheet from '../components/menu/ItemDetailSheet.jsx';
 import { CustomerSessionContext } from '../context/CustomerSessionContext.jsx';
 import BottomNav from '../components/BottomNav.jsx';
+import { debug } from '../debug.js';
 
 export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp = false }) {
   const { restaurantId, tableToken } = useParams();
@@ -48,6 +51,19 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const deliveryOnly = deliveryOnlyProp || location.pathname.includes('/delivery');
   const effectiveTableToken = deliveryOnly ? 'delivery' : tableToken;
   const navigate = useNavigate();
+
+  debug('SessionLayout', 'render start', { restaurantId, tableToken, pathname: location.pathname });
+
+  const sessionBasePath =
+    restaurantId && effectiveTableToken
+      ? deliveryOnly
+        ? `/r/${restaurantId}/delivery`
+        : `/r/${restaurantId}/t/${effectiveTableToken}`
+      : '';
+
+  useEffect(() => {
+    debug('SessionLayout', 'mounted', { restaurantId, tableToken, deliveryOnly });
+  }, []);
 
   const [tableInfo, setTableInfo] = useState(null);
   const [menu, setMenu] = useState(null);
@@ -110,6 +126,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [requestBillSent, setRequestBillSent] = useState(false);
   const [selectedVariantByItem, setSelectedVariantByItem] = useState({});
   const pollRef = useRef(null);
+  const sessionSuccessRef = useRef(false); // so we don't set tableOccupied when a parallel request already started
   const [currentOrderFromStorage, setCurrentOrderFromStorage] = useState(null);
   const [currentOrderStatus, setCurrentOrderStatus] = useState(null);
 
@@ -222,14 +239,18 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
 
   // --- Data loading ---
   useEffect(() => {
+    debug('SessionLayout', 'data load effect start', { restaurantId, tableToken, deliveryOnly });
     if (!restaurantId) {
+      debug('SessionLayout', 'no restaurantId → invalid link');
       setError('Invalid link');
       setLoading(false);
       return;
     }
     if (deliveryOnly) {
+      debug('SessionLayout', 'delivery mode → getPublicMenu');
       getPublicMenu(restaurantId)
         .then((menuData) => {
+          debug('SessionLayout', 'delivery menu loaded', !!menuData?.items);
           if (!menuData.deliveryEnabled) {
             setError('Delivery is not available for this restaurant.');
             return;
@@ -241,29 +262,53 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           setShowWhoDiningModal(true);
         })
         .catch((err) => {
+          debug('SessionLayout', 'delivery menu FAILED', err?.message || err);
           setError(err.response?.status === 404 ? 'Restaurant not found' : 'Failed to load');
         })
         .finally(() => setLoading(false));
       return;
     }
     if (!tableToken) {
+      debug('SessionLayout', 'no tableToken → invalid link');
       setError('Invalid link');
       setLoading(false);
       return;
     }
+    debug('SessionLayout', 'calling resolveTable', tableToken);
     resolveTable(tableToken)
       .then((data) => {
+        debug('SessionLayout', 'resolveTable ok', { tableId: data?.tableId, restaurantName: data?.restaurantName });
         setTableInfo(data);
         return startTableSession(tableToken).then((sessionRes) => ({ ...data, sessionRes }));
       })
       .then(({ restaurantId: rid, sessionRes }) => {
+        debug('SessionLayout', 'startTableSession ok', { started: sessionRes?.started, sessionId: sessionRes?.sessionId });
         const groupParam = searchParams.get('group')?.trim();
-        if (sessionRes.started === false && !groupParam) {
+        if (sessionRes.started === true) {
+          saveTableSessionId(rid, tableToken, sessionRes.sessionId);
+        }
+        const isResume =
+          sessionRes.started === false &&
+          !groupParam &&
+          sessionRes?.sessionId != null &&
+          loadTableSessionId(rid, tableToken) === String(sessionRes.sessionId);
+        if (sessionRes.started === false && !groupParam && !isResume) {
+          if (sessionSuccessRef.current) {
+            debug('SessionLayout', 'ignoring started:false (another request already started)');
+            return null;
+          }
+          debug('SessionLayout', 'table occupied (session already existed)');
           setTableOccupied(true);
           setLoading(false);
-          return;
+          return null;
         }
+        if (isResume) {
+          debug('SessionLayout', 'resuming same session (refresh)');
+        }
+        sessionSuccessRef.current = true;
+        setTableOccupied(false);
         setSessionStartedByMe(sessionRes.started === true);
+        debug('SessionLayout', 'calling getPublicMenu + getDishSummary');
         return Promise.all([
           getPublicMenu(rid),
           getDishSummary(rid).catch(() => ({
@@ -275,12 +320,15 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       .then((result) => {
         if (!result) return;
         const [menuData, summaryData] = result;
+        debug('SessionLayout', 'menu + summary loaded', { items: menuData?.items?.length });
+        setTableOccupied(false);
         setMenu(menuData);
         setDishSummary(summaryData);
         setView('menu');
         setShowWhoDiningModal(true);
       })
       .catch((err) => {
+        debug('SessionLayout', 'data load FAILED', err?.message || err, err?.response?.data);
         if (err.response?.status === 403 && err.response?.data?.error === 'TABLE_NOT_OCCUPIED') {
           setTableNotOccupied(true);
         } else {
@@ -541,8 +589,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     setComplaintSubmitted(false);
   };
 
-  const handleViewBill = () => navigate('orders');
-  const handleBillOrderMore = () => navigate('menu');
+  const handleViewBill = () => navigate(sessionBasePath ? `${sessionBasePath}/orders` : 'orders');
+  const handleBillOrderMore = () => navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu');
   const handleRequestBill = () => {
     if (
       deliveryOnly ||
@@ -709,6 +757,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       .finally(() => setMenuChatLoading(false));
   };
 
+  const canPlaceOrder = !isGroupOrder || isGroupStarter;
+
   const contextValue = {
     deliveryOnly,
     effectiveTableToken,
@@ -808,9 +858,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     handleFeedbackComplete,
     handleOrderAgain,
     handleAskMoreFromSuggestions,
+    sessionBasePath,
   };
-
-  const canPlaceOrder = !isGroupOrder || isGroupStarter;
 
   // --- Render ---
   if (loading) {
@@ -920,7 +969,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         }}
         onSkip={() => {
             setView('menu');
-            navigate('menu');
+            navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu');
           }}
         suggestionsLoading={suggestionsLoading}
       />
@@ -935,7 +984,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         onAddToCart={addToCart}
         onSeeFullMenu={() => {
             setView('menu');
-            navigate('menu');
+            navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu');
           }}
         onAskMore={handleAskMoreFromSuggestions}
         moodDisplayText={moodDisplayText}
@@ -1027,7 +1076,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           />
         </>
       )}
-      <BottomNav cartCount={cart.length} />
+      <BottomNav cartCount={cart.length} sessionBasePath={sessionBasePath} />
     </CustomerSessionContext.Provider>
   );
 }

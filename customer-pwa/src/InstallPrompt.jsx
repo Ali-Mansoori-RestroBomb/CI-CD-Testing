@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { debug } from './debug.js';
 
 const DISMISS_KEY = 'tableos-install-dismissed';
 
@@ -9,12 +10,20 @@ export default function InstallPrompt() {
 
   useEffect(() => {
     const dismissed = sessionStorage.getItem(DISMISS_KEY);
+    debug('InstallPrompt', 'mount', { dismissed: !!dismissed });
     if (dismissed) return;
 
+    let bannerTimer;
     const handler = (e) => {
+      debug('InstallPrompt', 'beforeinstallprompt fired, preventDefault + delay 1.5s');
       e.preventDefault();
       setDeferredPrompt(e);
-      setShowBanner(true);
+      // Delay showing our banner so we don't show it on a blank/crashed page.
+      // We will call prompt() when the user clicks "Add to Home Screen".
+      bannerTimer = setTimeout(() => {
+        debug('InstallPrompt', 'showing banner');
+        setShowBanner(true);
+      }, 1500);
     };
     window.addEventListener('beforeinstallprompt', handler);
 
@@ -22,7 +31,10 @@ export default function InstallPrompt() {
       || window.navigator.standalone === true;
     if (standalone) setInstalled(true);
 
-    return () => window.removeEventListener('beforeinstallprompt', handler);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handler);
+      if (bannerTimer) clearTimeout(bannerTimer);
+    };
   }, []);
 
   const handleInstall = async () => {
