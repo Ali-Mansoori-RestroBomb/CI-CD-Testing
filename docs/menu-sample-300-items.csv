@@ -1,0 +1,301 @@
+name,category,description,price,isVeg,spiceLevel,prepTime,sortOrder,price_non_ac,price_ac
+Paneer Tikka,Starters,Grilled cottage cheese with spices,120,yes,mild,12,1,120,140
+Veg Spring Rolls,Starters,Crispy rolls with vegetable filling,95,yes,none,10,2,95,110
+Chicken 65,Starters,Spicy fried chicken chunks,150,no,hot,15,3,150,175
+Mushroom Chilli,Starters,Stir-fried mushrooms in chilli sauce,130,yes,medium,12,4,130,150
+Hara Bhara Kabab,Starters,Spinach and potato kebabs,110,yes,mild,14,5,110,130
+Fish Fingers,Starters,Crispy fried fish strips,160,no,mild,15,6,160,185
+Aloo Tikki,Starters,Spiced potato patties,80,yes,medium,10,7,80,95
+Tandoori Paneer,Starters,Clay oven roasted paneer,140,yes,mild,15,8,140,165
+Chicken Lollipop,Starters,Spicy chicken wings,145,no,hot,18,9,145,170
+Corn Cheese Balls,Starters,Fried corn and cheese balls,100,yes,none,12,10,100,120
+Veg Manchurian,Starters,Crispy veg balls in Manchurian sauce,105,yes,medium,12,11,105,125
+Prawn Tempura,Starters,Light fried prawns,180,no,none,15,12,180,200
+Dahi Ke Kabab,Starters,Yogurt and nut kebabs,125,yes,mild,15,13,125,145
+Mutton Seekh Kebab,Starters,Minced lamb kebabs,185,no,medium,20,14,185,210
+Cheese Garlic Bread,Starters,Toasted bread with cheese and garlic,90,yes,none,8,15,90,105
+Onion Rings,Starters,Crispy fried onion rings,85,yes,none,10,16,85,100
+Chicken Tikka,Starters,Marinated grilled chicken,155,no,medium,18,17,155,180
+Paneer Pakora,Starters,Fried paneer fritters,95,yes,medium,12,18,95,110
+Egg Roll,Starters,Paratha with egg and veggies,75,no,medium,10,19,75,90
+Veg Cutlet,Starters,Vegetable and potato cutlet,80,yes,mild,12,20,80,95
+Gobi 65,Starters,Spicy fried cauliflower,100,yes,hot,12,21,100,120
+Tandoori Chicken Half,Starters,Half chicken clay oven roasted,220,no,mild,25,22,220,250
+Jalapeño Poppers,Starters,Cheese stuffed jalapeños,110,yes,medium,12,23,110,130
+Chicken Wings,Starters,Crispy buffalo style wings,140,no,hot,15,24,140,165
+Schezwan Paneer,Starters,Paneer in Schezwan sauce,130,yes,hot,12,25,130,150
+Baby Corn Fry,Starters,Crispy fried baby corn,95,yes,medium,10,26,95,110
+Mutton Galouti,Starters,Soft minced lamb kebabs,195,no,mild,22,27,195,220
+Veg Crispy,Starters,Crispy fried vegetables,90,yes,none,10,28,90,105
+Chicken Popcorn,Starters,Bite-sized fried chicken,130,no,mild,12,29,130,150
+Cheese Balls,Starters,Melted cheese balls,100,yes,none,10,30,100,120
+Tomato Soup,Soups,Classic tomato soup,75,yes,mild,8,1,75,90
+Veg Clear Soup,Soups,Light vegetable broth,70,yes,none,8,2,70,85
+Chicken Soup,Soups,Hearty chicken soup,90,no,mild,10,3,90,105
+Sweet Corn Soup,Soups,Creamy corn soup,80,yes,none,8,4,80,95
+Manchow Soup,Soups,Spicy Indo-Chinese soup,85,yes,medium,10,5,85,100
+Hot and Sour Soup,Soups,Tangy spicy soup,85,yes,medium,10,6,85,100
+Mushroom Soup,Soups,Cream of mushroom,90,yes,mild,10,7,90,105
+Dal Shorba,Soups,Lentil soup with spices,75,yes,mild,10,8,75,90
+Noodle Soup,Soups,Vegetable noodle soup,80,yes,medium,10,9,80,95
+Lemon Coriander Soup,Soups,Refreshing lemon soup,75,yes,mild,8,10,75,90
+Mutton Soup,Soups,Mutton broth,100,no,mild,12,11,100,115
+Broccoli Soup,Soups,Cream of broccoli,85,yes,none,10,12,85,100
+Pumpkin Soup,Soups,Roasted pumpkin soup,80,yes,mild,10,13,80,95
+French Onion Soup,Soups,Caramelised onion soup,95,yes,mild,12,14,95,110
+Egg Drop Soup,Soups,Chinese egg soup,70,no,none,8,15,70,85
+Greek Salad,Salads,Fresh salad with feta,120,yes,none,8,1,120,140
+Caesar Salad,Salads,Romaine with Caesar dressing,130,yes,none,8,2,130,150
+Veggie Salad,Salads,Mixed fresh vegetables,95,yes,none,6,3,95,110
+Chicken Salad,Salads,Grilled chicken with greens,145,no,none,10,4,145,165
+Paneer Salad,Salads,Paneer and vegetable salad,115,yes,none,8,5,115,135
+Quinoa Salad,Salads,Quinoa with veggies,125,yes,none,10,6,125,145
+Coleslaw,Salads,Creamy cabbage salad,75,yes,none,6,7,75,90
+Fruit Salad,Salads,Fresh seasonal fruits,100,yes,none,6,8,100,120
+Sprout Salad,Salads,Healthy sprout salad,85,yes,none,6,9,85,100
+Waldorf Salad,Salads,Apple walnut salad,110,yes,none,8,10,110,130
+Kachumber,Salads,Indian chopped salad,65,yes,mild,5,11,65,80
+Raita,Salads,Cooling yogurt with cucumber,55,yes,none,5,12,55,65
+Green Salad,Salads,Mixed greens,80,yes,none,5,13,80,95
+Pasta Salad,Salads,Cold pasta with dressing,105,yes,none,10,14,105,125
+Tuna Salad,Salads,Tuna with greens,155,no,none,10,15,155,175
+Palak Paneer,Main Course - Veg,Cottage cheese in spinach gravy,140,yes,mild,15,1,140,165
+Dal Makhani,Main Course - Veg,Creamy black lentils,130,yes,mild,20,2,130,155
+Mixed Veg Curry,Main Course - Veg,Seasonal vegetables in gravy,120,yes,medium,15,3,120,140
+Chana Masala,Main Course - Veg,Spiced chickpeas,100,yes,medium,12,4,100,120
+Rajma Chawal,Main Course - Veg,Kidney beans with rice,110,yes,medium,18,5,110,130
+Aloo Gobi,Main Course - Veg,Potato and cauliflower dry,95,yes,medium,12,6,95,110
+Bhindi Masala,Main Course - Veg,Okra with spices,105,yes,medium,12,7,105,125
+Paneer Butter Masala,Main Course - Veg,Paneer in rich tomato gravy,150,yes,mild,15,8,150,175
+Veg Kadai,Main Course - Veg,Mixed veg in kadai masala,125,yes,medium,15,9,125,145
+Dal Tadka,Main Course - Veg,Tempered yellow lentils,90,yes,mild,12,10,90,105
+Malai Kofta,Main Course - Veg,Cottage cheese balls in gravy,155,yes,mild,18,11,155,180
+Jeera Aloo,Main Course - Veg,Cumin potatoes,85,yes,medium,10,12,85,100
+Mushroom Masala,Main Course - Veg,Mushrooms in onion tomato gravy,135,yes,medium,14,13,135,155
+Navratan Korma,Main Course - Veg,Nine vegetable korma,145,yes,mild,18,14,145,170
+Baingan Bharta,Main Course - Veg,Roasted eggplant mash,110,yes,medium,15,15,110,130
+Dal Fry,Main Course - Veg,Fried tempered dal,85,yes,mild,12,16,85,100
+Veg Kolhapuri,Main Course - Veg,Spicy mixed vegetable,130,yes,hot,15,17,130,150
+Paneer Tikka Masala,Main Course - Veg,Grilled paneer in gravy,155,yes,mild,18,18,155,180
+Corn Palak,Main Course - Veg,Corn in spinach gravy,115,yes,mild,12,19,115,135
+Lauki Kofta,Main Course - Veg,Bottle gourd balls in gravy,120,yes,mild,18,20,120,140
+Dum Aloo,Main Course - Veg,Potato in rich gravy,110,yes,medium,15,21,110,130
+Kadai Paneer,Main Course - Veg,Paneer in kadai masala,150,yes,medium,15,22,150,175
+Veg Jaipuri,Main Course - Veg,Rajasthani style vegetables,125,yes,medium,15,23,125,145
+Dal Palak,Main Course - Veg,Lentils with spinach,95,yes,mild,14,24,95,110
+Chole,Main Course - Veg,Punjabi chickpea curry,100,yes,medium,15,25,100,120
+Aloo Matar,Main Course - Veg,Potato and pea curry,90,yes,medium,12,26,90,105
+Paneer Do Pyaza,Main Course - Veg,Paneer with double onion,145,yes,mild,15,27,145,170
+Mix Dal,Main Course - Veg,Three lentil mix,95,yes,mild,15,28,95,110
+Veg Handi,Main Course - Veg,Creamy mixed vegetable,135,yes,mild,18,29,135,155
+Bharwa Bhindi,Main Course - Veg,Stuffed okra,115,yes,medium,18,30,115,135
+Matar Paneer,Main Course - Veg,Peas and paneer curry,130,yes,mild,14,31,130,155
+Dal Bukhara,Main Course - Veg,Slow cooked black dal,145,yes,mild,25,32,145,170
+Kashmiri Dal,Main Course - Veg,Kashmiri style lentils,100,yes,mild,15,33,100,120
+Veg Korma,Main Course - Veg,Mild vegetable korma,125,yes,mild,15,34,125,145
+Paneer Pasanda,Main Course - Veg,Stuffed paneer in gravy,160,yes,mild,20,35,160,185
+Aloo Jeera,Main Course - Veg,Cumin potatoes dry,80,yes,medium,10,36,80,95
+Gobi Masala,Main Course - Veg,Cauliflower curry,100,yes,medium,12,37,100,120
+Dal Panchmel,Main Course - Veg,Five lentil mix,100,yes,mild,18,38,100,120
+Veg Hyderabadi,Main Course - Veg,Hyderabadi style veg,130,yes,medium,15,39,130,150
+Paneer Lababdar,Main Course - Veg,Rich paneer gravy,155,yes,mild,18,40,155,180
+Bhindi Fry,Main Course - Veg,Crispy fried okra,100,yes,medium,12,41,100,120
+Chana Pulao,Main Course - Veg,Chickpea rice,95,yes,mild,15,42,95,110
+Veg Diwani Handi,Main Course - Veg,Creamy handi preparation,140,yes,mild,18,43,140,165
+Dal Dhokli,Main Course - Veg,Gujarati dal with dumplings,105,yes,mild,20,44,105,125
+Ker Sangri,Main Course - Veg,Rajasthani ker berries,120,yes,medium,15,45,120,140
+Butter Chicken,Main Course - Non Veg,Chicken in butter tomato gravy,180,no,mild,18,1,180,210
+Chicken Curry,Main Course - Non Veg,Classic chicken curry,165,no,medium,18,2,165,190
+Mutton Rogan Josh,Main Course - Non Veg,Kashmiri lamb curry,250,no,medium,25,3,250,285
+Fish Curry,Main Course - Non Veg,South Indian fish curry,175,no,medium,20,4,175,200
+Kadai Chicken,Main Course - Non Veg,Chicken in kadai masala,185,no,medium,18,5,185,215
+Mutton Curry,Main Course - Non Veg,Spiced lamb curry,235,no,medium,25,6,235,265
+Prawn Curry,Main Course - Non Veg,Prawns in coconut gravy,220,no,medium,20,7,220,250
+Chicken Korma,Main Course - Non Veg,Mild chicken korma,175,no,mild,20,8,175,200
+Lamb Biryani,Main Course - Non Veg,Layered lamb rice,280,no,medium,30,9,280,320
+Egg Curry,Main Course - Non Veg,Boiled eggs in gravy,120,no,medium,15,10,120,140
+Chicken Tikka Masala,Main Course - Non Veg,Grilled chicken in gravy,190,no,mild,20,11,190,220
+Mutton Korma,Main Course - Non Veg,Mild lamb korma,255,no,mild,28,12,255,290
+Goan Fish Curry,Main Course - Non Veg,Coconut fish curry,185,no,medium,22,13,185,210
+Chicken Do Pyaza,Main Course - Non Veg,Chicken with double onion,175,no,mild,18,14,175,200
+Mutton Nihari,Main Course - Non Veg,Slow cooked lamb shank,265,no,medium,35,15,265,300
+Chicken Chettinad,Main Course - Non Veg,Spicy Tamil chicken,185,no,hot,20,16,185,215
+Prawn Masala,Main Course - Non Veg,Prawns in onion tomato masala,225,no,medium,20,17,225,255
+Kerala Fish Fry,Main Course - Non Veg,Spiced fried fish,180,no,medium,18,18,180,205
+Chicken Hyderabadi,Main Course - Non Veg,Hyderabadi chicken,180,no,medium,20,19,180,210
+Mutton Dalcha,Main Course - Non Veg,Lamb with lentils,245,no,medium,28,20,245,275
+Egg Bhurji,Main Course - Non Veg,Spiced scrambled eggs,95,no,medium,10,21,95,110
+Chicken Handi,Main Course - Non Veg,Chicken in handi gravy,185,no,mild,20,22,185,215
+Mutton Rara,Main Course - Non Veg,Mined mutton curry,255,no,medium,25,23,255,285
+Fish Amritsari,Main Course - Non Veg,Fried fish Punjabi style,175,no,medium,18,24,175,200
+Chicken Afghani,Main Course - Non Veg,Creamy Afghan chicken,195,no,mild,22,25,195,225
+Mutton Kali Mirch,Main Course - Non Veg,Black pepper lamb,260,no,medium,28,26,260,295
+Prawn Koliwada,Main Course - Non Veg,Crispy spiced prawns,230,no,medium,18,27,230,260
+Chicken Kolhapuri,Main Course - Non Veg,Spicy Kolhapuri chicken,185,no,hot,20,28,185,215
+Mutton Keema,Main Course - Non Veg,Spiced minced lamb,240,no,medium,22,29,240,270
+Crab Curry,Main Course - Non Veg,Crab in spicy gravy,275,no,hot,25,30,275,310
+Chicken 65 Curry,Main Course - Non Veg,Chicken 65 in gravy,175,no,hot,18,31,175,200
+Mutton Bhuna,Main Course - Non Veg,Dry lamb bhuna,250,no,medium,28,32,250,285
+Fish Molee,Main Course - Non Veg,Kerala fish in coconut,180,no,mild,20,33,180,205
+Chicken Patiala,Main Course - Non Veg,Punjabi chicken curry,175,no,medium,20,34,175,200
+Mutton Pasanda,Main Course - Non Veg,Lamb in mild gravy,265,no,mild,30,35,265,300
+Prawn Balchao,Main Course - Non Veg,Goan prawn pickle curry,235,no,hot,22,36,235,265
+Chicken Xacutti,Main Course - Non Veg,Goan chicken curry,190,no,medium,22,37,190,220
+Mutton Saag,Main Course - Non Veg,Lamb with spinach,255,no,mild,28,38,255,290
+Squid Masala,Main Course - Non Veg,Squid in spicy masala,200,no,medium,18,39,200,230
+Chicken Laal Maas,Main Course - Non Veg,Rajasthani red chicken,195,no,hot,25,40,195,225
+Mutton Paya,Main Course - Non Veg,Trotters soup curry,240,no,medium,35,41,240,270
+Fish Tikka,Main Course - Non Veg,Grilled fish tikka,185,no,mild,20,42,185,210
+Chicken Reshmi,Main Course - Non Veg,Cream and cashew chicken,190,no,mild,20,43,190,220
+Mutton Haleem,Main Course - Non Veg,Slow cooked meat and lentil,260,no,mild,45,44,260,295
+Lobster Butter Garlic,Main Course - Non Veg,Lobster in butter garlic,450,no,mild,25,45,450,500
+Veg Biryani,Biryani & Rice,Basmati rice with vegetables,150,yes,mild,25,1,150,175
+Chicken Biryani,Biryani & Rice,Hyderabadi chicken biryani,220,no,medium,30,2,220,255
+Mutton Biryani,Biryani & Rice,Lamb biryani,280,no,medium,35,3,280,320
+Egg Biryani,Biryani & Rice,Egg biryani,160,no,medium,25,4,160,185
+Prawn Biryani,Biryani & Rice,Prawn biryani,260,no,medium,30,5,260,295
+Paneer Biryani,Biryani & Rice,Cottage cheese biryani,165,yes,mild,25,6,165,190
+Dal Khichdi,Biryani & Rice,Lentil and rice one pot,100,yes,mild,20,7,100,120
+Jeera Rice,Biryani & Rice,Cumin flavoured rice,90,yes,none,15,8,90,105
+Steamed Rice,Biryani & Rice,Plain basmati rice,70,yes,none,12,9,70,85
+Lemon Rice,Biryani & Rice,Tangy lemon rice,95,yes,mild,15,10,95,110
+Tamarind Rice,Biryani & Rice,South Indian puliyodarai,100,yes,medium,15,11,100,120
+Curd Rice,Biryani & Rice,Yogurt rice,85,yes,none,10,12,85,100
+Fried Rice Veg,Biryani & Rice,Chinese veg fried rice,120,yes,medium,15,13,120,140
+Fried Rice Chicken,Biryani & Rice,Chicken fried rice,150,no,medium,18,14,150,175
+Schewan Fried Rice,Biryani & Rice,Spicy Schezwan rice,130,yes,hot,15,15,130,150
+Egg Fried Rice,Biryani & Rice,Egg fried rice,135,no,medium,15,16,135,155
+Veg Pulao,Biryani & Rice,Vegetable pulao,110,yes,mild,18,17,110,130
+Kashmiri Pulao,Biryani & Rice,Fruit and nut pulao,140,yes,mild,20,18,140,165
+Peas Pulao,Biryani & Rice,Green pea rice,95,yes,mild,15,19,95,110
+Bohri Biryani,Biryani & Rice,Bohri style biryani,240,no,medium,35,20,240,275
+Dum Biryani Veg,Biryani & Rice,Dum cooked veg biryani,165,yes,mild,30,21,165,190
+Kolkata Biryani,Biryani & Rice,Potato and egg biryani,200,no,mild,35,22,200,230
+Fish Biryani,Biryani & Rice,Fish biryani,235,no,medium,30,23,235,265
+Saffron Rice,Biryani & Rice,Saffron infused rice,130,yes,none,18,24,130,150
+Ghee Rice,Biryani & Rice,Ghee tempered rice,100,yes,none,15,25,100,120
+Plain Naan,Breads,Leavened clay oven bread,45,yes,none,5,1,45,55
+Butter Naan,Breads,Naan with butter,55,yes,none,5,2,55,65
+Garlic Naan,Breads,Garlic flavoured naan,65,yes,none,5,3,65,75
+Paneer Naan,Breads,Naan stuffed with paneer,95,yes,none,8,4,95,110
+Laccha Paratha,Breads,Layered whole wheat paratha,50,yes,none,8,5,50,60
+Aloo Paratha,Breads,Potato stuffed paratha,80,yes,mild,12,6,80,95
+Methi Paratha,Breads,Fenugreek paratha,65,yes,none,10,7,65,75
+Missi Roti,Breads,Spiced gram flour roti,45,yes,none,8,8,45,55
+Tandoori Roti,Breads,Clay oven whole wheat,35,yes,none,5,9,35,45
+Rumali Roti,Breads,Thin handkerchief bread,40,yes,none,5,10,40,50
+Kulcha,Breads,Leavened white flour bread,50,yes,none,8,11,50,60
+Bhatura,Breads,Fried puffed bread,55,yes,none,8,12,55,65
+Puri,Breads,Fried puffed wheat bread,40,yes,none,5,13,40,50
+Phulka,Breads,Thin whole wheat roti,30,yes,none,5,14,30,40
+Cheese Naan,Breads,Naan with cheese,85,yes,none,8,15,85,100
+Keema Naan,Breads,Mutton mince stuffed naan,110,no,medium,10,16,110,130
+Onion Kulcha,Breads,Onion stuffed kulcha,65,yes,none,8,17,65,75
+Gobi Paratha,Breads,Cauliflower stuffed paratha,85,yes,medium,12,18,85,100
+Paneer Paratha,Breads,Paneer stuffed paratha,95,yes,none,12,19,95,110
+Chilli Garlic Naan,Breads,Chilli garlic naan,75,yes,medium,8,20,75,90
+Gulab Jamun,Desserts,Milk solid balls in sugar syrup,60,yes,none,5,1,60,70
+Rasmalai,Desserts,Cottage cheese in sweet milk,80,yes,none,5,2,80,95
+Gajar Halwa,Desserts,Carrot pudding,75,yes,none,15,3,75,90
+Kheer,Desserts,Rice pudding,65,yes,none,20,4,65,80
+Rasgulla,Desserts,Bengali cheese balls in syrup,55,yes,none,5,5,55,65
+Kulfi,Desserts,Traditional Indian ice cream,70,yes,none,5,6,70,85
+Phirni,Desserts,Ground rice dessert,70,yes,none,15,7,70,85
+Seviyan,Desserts,Sweet vermicelli,65,yes,none,15,8,65,80
+Jalebi,Desserts,Crispy sweet spirals,55,yes,none,10,9,55,65
+Soan Papdi,Desserts,Flaky sugar sweet,50,yes,none,5,10,50,60
+Moong Dal Halwa,Desserts,Lentil pudding,80,yes,none,25,11,80,95
+Shrikhand,Desserts,Sweet strained yogurt,65,yes,none,5,12,65,80
+Double Ka Meetha,Desserts,Bread pudding Hyderabadi,70,yes,none,15,13,70,85
+Basundi,Desserts,Reduced milk dessert,75,yes,none,30,14,75,90
+Malai Kulfi,Desserts,Cream kulfi,80,yes,none,5,15,80,95
+Mysore Pak,Desserts,Gram flour fudge,55,yes,none,20,16,55,65
+Ladoo,Desserts,Besan or boondi balls,50,yes,none,15,17,50,60
+Halwa,Desserts,Semolina halwa,60,yes,none,15,18,60,75
+Kaju Katli,Desserts,Cashew fudge,90,yes,none,20,19,90,105
+Chocolate Brownie,Desserts,Walnut brownie with ice cream,95,yes,none,10,20,95,110
+Ice Cream Scoop,Desserts,Single scoop,60,yes,none,3,21,60,70
+Fruit Salad with Ice Cream,Desserts,Fresh fruits with scoop,100,yes,none,8,22,100,120
+Tiramisu,Desserts,Italian coffee dessert,120,yes,none,5,23,120,140
+Cheesecake,Desserts,New York style slice,110,yes,none,5,24,110,130
+Mango Mousse,Desserts,Fresh mango mousse,95,yes,none,5,25,95,110
+Sweet Lassi,Beverages,Sweet yogurt drink,55,yes,none,5,1,55,65
+Salt Lassi,Beverages,Salted spiced lassi,55,yes,none,5,2,55,65
+Mango Lassi,Beverages,Mango yogurt drink,65,yes,none,5,3,65,75
+Fresh Lime Soda,Beverages,Lime with soda,45,yes,none,3,4,45,55
+Mint Lemonade,Beverages,Mint and lemon,50,yes,none,5,5,50,60
+Watermelon Juice,Beverages,Fresh watermelon,60,yes,none,5,6,60,70
+Mango Shake,Beverages,Mango milkshake,70,yes,none,5,7,70,85
+Chocolate Shake,Beverages,Chocolate milkshake,75,yes,none,5,8,75,90
+Oreo Shake,Beverages,Oreo milkshake,85,yes,none,5,9,85,100
+Cold Coffee,Beverages,Iced coffee,65,yes,none,5,10,65,75
+Masala Chai,Beverages,Spiced Indian tea,30,yes,mild,5,11,30,40
+Ginger Tea,Beverages,Ginger lemon tea,35,yes,mild,5,12,35,45
+Green Tea,Beverages,Hot green tea,40,yes,none,5,13,40,50
+Filter Coffee,Beverages,South Indian filter coffee,45,yes,none,5,14,45,55
+Fresh Orange Juice,Beverages,Orange juice,60,yes,none,5,15,60,70
+Pineapple Juice,Beverages,Pineapple juice,60,yes,none,5,16,60,70
+Pomegranate Juice,Beverages,Pomegranate juice,70,yes,none,5,17,70,85
+Coconut Water,Beverages,Tender coconut,55,yes,none,3,18,55,65
+Smoothie Mixed Fruit,Beverages,Mixed fruit smoothie,80,yes,none,8,19,80,95
+Iced Tea,Beverages,Lemon iced tea,50,yes,none,5,20,50,60
+Virgin Mojito,Beverages,Mint lime mocktail,65,yes,none,5,21,65,75
+Blue Lagoon,Beverages,Blue mocktail,70,yes,none,5,22,70,85
+Kiwi Cooler,Beverages,Kiwi mocktail,75,yes,none,5,23,75,90
+Water Bottle,Beverages,Packaged water,25,yes,none,1,24,25,30
+Soft Drink,Beverages,Cold drink 300ml,40,yes,none,2,25,40,50
+Fresh Sugarcane,Beverages,Sugarcane juice,45,yes,none,5,26,45,55
+Banana Shake,Beverages,Banana milkshake,65,yes,none,5,27,65,75
+Strawberry Shake,Beverages,Strawberry milkshake,75,yes,none,5,28,75,90
+Thandai,Beverages,Festive spiced milk,70,yes,mild,10,29,70,85
+Aam Panna,Beverages,Raw mango drink,55,yes,mild,5,30,55,65
+Samosa,Snacks,Crispy potato stuffed,40,yes,medium,10,1,40,50
+Vada,Snacks,Lentil donut,35,yes,medium,10,2,35,45
+Pav Bhaji,Snacks,Spiced veg with butter pav,90,yes,medium,15,3,90,105
+Bhel Puri,Snacks,Puffed rice chaat,55,yes,medium,8,4,55,65
+Dahi Puri,Snacks,Yogurt filled puris,60,yes,mild,8,5,60,70
+Papdi Chaat,Snacks,Crispy papdi with chutneys,65,yes,medium,10,6,65,75
+Aloo Chaat,Snacks,Spiced potato chaat,50,yes,medium,8,7,50,60
+Kachori,Snacks,Stuffed fried snack,35,yes,medium,10,8,35,45
+Pakora,Snacks,Mixed vegetable fritters,55,yes,medium,12,9,55,65
+Upma,Snacks,Semolina breakfast,45,yes,mild,10,10,45,55
+Poha,Snacks,Flattened rice,40,yes,mild,8,11,40,50
+Idli,Snacks,Steamed rice cakes,45,yes,none,5,12,45,55
+Dosa Plain,Snacks,Crispy rice crepe,55,yes,none,10,13,55,65
+Masala Dosa,Snacks,Dosa with potato filling,75,yes,medium,12,14,75,90
+Medu Vada,Snacks,Lentil donuts,50,yes,none,12,15,50,60
+Uttapam,Snacks,Thick rice pancake,65,yes,mild,15,16,65,75
+Vada Pav,Snacks,Potato vada in bread,45,yes,medium,10,17,45,55
+Misal Pav,Snacks,Spicy curry with pav,85,yes,hot,15,18,85,100
+Pani Puri,Snacks,Hollow puri with tamarind water,50,yes,medium,8,19,50,60
+Sev Puri,Snacks,Crispy base with sev,55,yes,medium,8,20,55,65
+Raj Kachori,Snacks,Large stuffed kachori,75,yes,medium,12,21,75,90
+Bhajiya,Snacks,Gram flour fritters,50,yes,medium,10,22,50,60
+Egg Bhurji Pav,Snacks,Scrambled egg with pav,65,no,medium,10,23,65,75
+Chole Bhature,Snacks,Chickpea with bhatura,95,yes,medium,15,24,95,110
+Pav Bhaji Combo,Snacks,Pav bhaji with drink,110,yes,medium,15,25,110,130
+Veg Thali,Combos,Full veg meal,180,yes,medium,15,1,180,210
+Non Veg Thali,Combos,Full non-veg meal,250,no,medium,20,2,250,285
+Mini Veg Thali,Combos,Small veg thali,120,yes,medium,12,3,120,140
+Mini Non Veg Thali,Combos,Small non-veg thali,180,no,medium,15,4,180,210
+Biryani Combo,Combos,Biryani with raita and salan,240,no,medium,25,5,240,275
+North Indian Combo,Combos,Curry rice roti dal,160,yes,medium,15,6,160,185
+South Indian Combo,Combos,Meals style,140,yes,medium,15,7,140,165
+Chinese Combo,Combos,Noodles manchurian fried rice,150,yes,medium,18,8,150,175
+Kids Meal,Combos,Pasta or nuggets with drink,120,yes,none,12,9,120,140
+Office Lunch,Combos,Rice curry dal salad,130,yes,medium,12,10,130,150
+Executive Thali,Combos,Premium thali,220,yes,mild,18,11,220,255
+Rajma Chawal Combo,Combos,Rajma rice with sides,110,yes,medium,18,12,110,130
+Chole Kulche Combo,Combos,Chole with kulcha,100,yes,medium,12,13,100,120
+Idli Dosa Combo,Combos,Idli dosa vada,95,yes,mild,15,14,95,110
+Breakfast Combo,Combos,Poha upma or idli with chai,80,yes,mild,10,15,80,95
+Pav Bhaji Combo,Combos,Double pav bhaji,100,yes,medium,15,16,100,120
+Biryani Family Pack,Combos,Four biryani with raita,450,no,medium,35,17,450,500
+Tandoori Combo,Combos,Tandoori with naan dal,220,no,mild,25,18,220,255
+Grill Combo,Combos,Mixed grill with bread,245,no,medium,25,19,245,280
+Veg Grill Combo,Combos,Paneer tikka with naan,185,yes,mild,20,20,185,210
+Soup Salad Combo,Combos,Soup and salad,140,yes,mild,10,21,140,165
+Starter Combo,Combos,Three starters,280,yes,medium,20,22,280,320
+Curry Rice Combo,Combos,Two curries with rice,150,yes,medium,18,23,150,175
+Dal Rice Roti,Combos,Simple dal chawal roti,100,yes,mild,15,24,100,120
+Full Meals,Combos,South Indian full meals,130,yes,medium,15,25,130,155

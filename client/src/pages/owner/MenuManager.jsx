@@ -52,8 +52,44 @@ export default function MenuManager() {
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState(null);
   const [importFile, setImportFile] = useState(null);
+  const [importDropActive, setImportDropActive] = useState(false);
   const [zomatoSyncMessage, setZomatoSyncMessage] = useState(null);
   const csvFileInputRef = useRef(null);
+
+  const isAcceptableCsvFile = (file) =>
+    file && file.type && (file.type === 'text/csv' || file.type === 'text/plain' || file.name?.toLowerCase().endsWith('.csv') || file.name?.toLowerCase().endsWith('.txt'));
+
+  const setFileFromInput = (file) => {
+    if (!file) {
+      setImportFile(null);
+      return;
+    }
+    if (isAcceptableCsvFile(file)) setImportFile(file);
+    else setError('Please choose a CSV or text file.');
+  };
+
+  const handleImportDragOver = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer.types.includes('Files')) setImportDropActive(true);
+  };
+
+  const handleImportDragLeave = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.currentTarget.contains(e.relatedTarget)) setImportDropActive(false);
+  };
+
+  const handleImportDrop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setImportDropActive(false);
+    const file = e.dataTransfer.files?.[0];
+    if (isAcceptableCsvFile(file)) {
+      setError('');
+      setImportFile(file);
+    } else if (file) setError('Please drop a CSV or .txt file.');
+  };
 
   const fetchCategories = () => {
     if (!restaurantId) return;
@@ -336,26 +372,43 @@ export default function MenuManager() {
                 ref={csvFileInputRef}
                 type="file"
                 accept=".csv,text/csv,text/plain"
-                onChange={(e) => setImportFile(e.target.files?.[0] || null)}
+                onChange={(e) => setFileFromInput(e.target.files?.[0] || null)}
                 className="sr-only"
               />
-              <button
-                type="button"
+              <div
+                role="button"
+                tabIndex={0}
                 onClick={() => csvFileInputRef.current?.click()}
-                className="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-gray-300 bg-surface-50 px-8 py-6 text-center transition hover:border-primary-400 hover:bg-primary-50/30 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2"
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); csvFileInputRef.current?.click(); } }}
+                onDragOver={handleImportDragOver}
+                onDragLeave={handleImportDragLeave}
+                onDrop={handleImportDrop}
+                className={`flex min-w-[200px] flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-8 py-6 text-center transition focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 ${
+                  importDropActive
+                    ? 'border-primary-500 bg-primary-100'
+                    : 'border-gray-300 bg-surface-50 hover:border-primary-400 hover:bg-primary-50/30'
+                }`}
               >
-                <span className="rounded-full bg-gray-200 p-3 text-gray-500">
+                <span className={`rounded-full p-3 ${importDropActive ? 'bg-primary-200 text-primary-700' : 'bg-gray-200 text-gray-500'}`}>
                   <IconDocument />
                 </span>
                 <span className="text-sm font-medium text-gray-700">
-                  {importFile ? importFile.name : 'Choose CSV file'}
+                  {importFile ? importFile.name : importDropActive ? 'Drop CSV here' : 'Choose or drop CSV file'}
                 </span>
                 <span className="text-xs text-gray-500">
                   {importFile ? 'Click to change' : '.csv or .txt'}
                 </span>
-              </button>
+              </div>
               {importFile && (
-                <Button variant="ghost" size="sm" className="mt-2 text-gray-500" onClick={() => setImportFile(null)}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="mt-2 text-gray-500"
+                  onClick={() => {
+                    setImportFile(null);
+                    if (csvFileInputRef.current) csvFileInputRef.current.value = '';
+                  }}
+                >
                   Clear file
                 </Button>
               )}
