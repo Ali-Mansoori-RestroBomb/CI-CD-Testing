@@ -31,16 +31,14 @@ import {
 import { subscribeOrderStatus, subscribeTableSession, subscribeGroupCart } from '../orderSocket.js';
 import { tryRegisterPushForOrder } from '../utils/push.js';
 import { MOOD_OPTIONS } from '../constants/menu.js';
-import {
-  WhoDiningModal,
-  GoodbyeView,
-  OrderConfirmation,
-  MoodView,
-  SuggestionsView,
-  MenuChatDrawer,
-  ReviewModal,
-  ItemDetailSheet,
-} from '../components/menu/index.js';
+import WhoDiningModal from '../components/menu/WhoDiningModal.jsx';
+import GoodbyeView from '../components/menu/GoodbyeView.jsx';
+import OrderConfirmation from '../components/menu/OrderConfirmation.jsx';
+import MoodView from '../components/menu/MoodView.jsx';
+import SuggestionsView from '../components/menu/SuggestionsView.jsx';
+import MenuChatDrawer from '../components/menu/MenuChatDrawer.jsx';
+import ReviewModal from '../components/menu/ReviewModal.jsx';
+import ItemDetailSheet from '../components/menu/ItemDetailSheet.jsx';
 import { CustomerSessionContext } from '../context/CustomerSessionContext.jsx';
 import BottomNav from '../components/BottomNav.jsx';
 
