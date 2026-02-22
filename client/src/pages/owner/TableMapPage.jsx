@@ -250,10 +250,13 @@ export default function TableMapPage() {
     axios
       .get(`/restaurants/${restaurantId}/tables/waitlist-qr-pdf`, { responseType: 'blob' })
       .then((res) => {
-        const url = URL.createObjectURL(res.data);
-        const w = window.open(url, '_blank');
-        if (w) w.focus();
-        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        const blob = new Blob([res.data], { type: 'application/pdf' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = res.headers['content-disposition']?.match(/filename="?([^"]+)"?/)?.[1] || 'waitlist-counter-qr.pdf';
+        link.click();
+        URL.revokeObjectURL(url);
       })
       .catch(() => setError('Failed to download waitlist counter QR'))
       .finally(() => setWaitlistQrLoading(false));
