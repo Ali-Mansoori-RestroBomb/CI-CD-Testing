@@ -17,6 +17,8 @@ const MenuItemSchema = new Schema(
     priceVariants: { type: [PriceVariantSchema], default: undefined },
     imageUrl: { type: String },
     isVeg: { type: Boolean, default: true },
+    isJain: { type: Boolean, default: false },
+    isVegan: { type: Boolean, default: false },
     spiceLevel: {
       type: String,
       enum: ['none', 'mild', 'medium', 'hot'],

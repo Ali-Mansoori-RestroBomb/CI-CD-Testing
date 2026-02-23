@@ -1,0 +1,34 @@
+import { Inter } from "next/font/google";
+import "./globals.css";
+
+const inter = Inter({
+  subsets: ["latin"],
+  variable: "--font-inter",
+});
+
+export const metadata = {
+  title: "RestroBomb — Your Restaurant, Digitally Supercharged",
+  description:
+    "QR table ordering, AI menu chat, real-time kitchen display. One platform for modern restaurants.",
+  openGraph: {
+    title: "RestroBomb",
+    description:
+      "QR table ordering, AI menu chat, real-time kitchen display. One platform for modern restaurants.",
+    images: ["/logo-dark.png"],
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "RestroBomb — Your Restaurant, Digitally Supercharged",
+    description:
+      "QR table ordering, AI menu chat, real-time kitchen display. One platform for modern restaurants.",
+  },
+};
+
+export default function RootLayout({ children }) {
+  return (
+    <html lang="en" className="scroll-smooth">
+      <body className={`${inter.variable} antialiased`}>{children}</body>
+    </html>
+  );
+}

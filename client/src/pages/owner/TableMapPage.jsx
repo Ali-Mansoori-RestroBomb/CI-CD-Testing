@@ -29,6 +29,14 @@ function getStatusLabel(status) {
   return status.replace(/_/g, ' ');
 }
 
+const BILL_WAITING_THRESHOLD_MIN = 3;
+function billWaitingMinutes(billRequestedAt) {
+  if (!billRequestedAt) return null;
+  const at = new Date(billRequestedAt).getTime();
+  const min = Math.floor((Date.now() - at) / 60000);
+  return min >= 0 ? min : null;
+}
+
 function TableTile({ table, onTakeOrder, mergedGroupLabel, showOccupiedToggle, onToggleOccupied, occupancyToggling }) {
   const variant = BADGE_VARIANT[table.status] || 'neutral';
   const billRequested = !!table.billRequested;
@@ -56,9 +64,12 @@ function TableTile({ table, onTakeOrder, mergedGroupLabel, showOccupiedToggle, o
             <span className="ml-1 text-xs text-gray-500">· {mergedGroupLabel}</span>
           )}
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {billRequested && (
             <Badge variant="warning" className="shrink-0">Asked for bill</Badge>
+          )}
+          {table.returningGuest && (
+            <Badge variant="neutral" className="shrink-0">Returning</Badge>
           )}
           <Badge variant={variant}>{getStatusLabel(table.status)}</Badge>
         </div>
@@ -94,11 +105,22 @@ function TableTile({ table, onTakeOrder, mergedGroupLabel, showOccupiedToggle, o
       {table.orderNumber && (
         <p className="mt-2 text-sm text-gray-500">Order #{table.orderNumber}</p>
       )}
-      {table.hasOpenSession && table.estimatedMinutesUntilFree != null && !billRequested && (
-        <p className="mt-1 text-xs text-gray-500">Free in ~{table.estimatedMinutesUntilFree} min</p>
+      {table.hasOpenSession && table.estimatedMinutesUntilFree != null && (
+        <p className="mt-1 text-xs text-gray-500">
+          {table.estimatedMinutesUntilFree <= 5 ? 'Free soon' : `Free in ${table.estimatedMinutesUntilFree} min`}
+        </p>
       )}
       {billRequested && (
-        <p className="mt-1 text-xs font-medium text-amber-800">Asked for bill — close after billing</p>
+        <p className="mt-1 text-xs font-medium text-amber-800">
+          Asked for bill — close after billing
+          {table.billRequestedAt && (() => {
+            const waitMin = billWaitingMinutes(table.billRequestedAt);
+            if (waitMin != null && waitMin >= BILL_WAITING_THRESHOLD_MIN) {
+              return <span className="block mt-0.5 text-amber-700">Waiting {waitMin} min</span>;
+            }
+            return null;
+          })()}
+        </p>
       )}
       {table.status === 'pending_bill' && !billRequested && (
         <p className="mt-1 text-xs text-gray-500">Session open — close after billing</p>
@@ -282,6 +304,29 @@ export default function TableMapPage() {
     return m;
   }, [mergedGroups]);
 
+  const occupiedTableIds = useMemo(
+    () => new Set(tables.filter((t) => t.status !== 'free').map((t) => (t.tableId?.toString?.() ?? t.tableId).toString())),
+    [tables]
+  );
+  const tableIdToNumber = useMemo(() => new Map(tables.map((t) => [(t.tableId?.toString?.() ?? t.tableId).toString(), t.tableNumber])), [tables]);
+  const freeMergedGroups = useMemo(
+    () =>
+      mergedGroups.filter((group) => {
+        const ids = (group.tableIds || []).map((tid) => (tid?._id ?? tid).toString());
+        return ids.length >= 2 && ids.every((id) => !occupiedTableIds.has(id));
+      }),
+    [mergedGroups, occupiedTableIds]
+  );
+
+  const rush = useMemo(() => {
+    const activeOrders = tables.filter((t) => ['received', 'preparing', 'ready'].includes(t.status)).length;
+    return activeOrders >= 5 || waitingCount >= 3;
+  }, [tables, waitingCount]);
+  const activeOrderCount = useMemo(
+    () => tables.filter((t) => ['received', 'preparing', 'ready'].includes(t.status)).length,
+    [tables]
+  );
+
   const handleCreateMergedTable = (e) => {
     e.preventDefault();
     if (!restaurantId || createMergedTableIds.length < 2) return;
@@ -390,21 +435,36 @@ export default function TableMapPage() {
             <div className="mb-4 rounded-lg border border-primary-100 bg-primary-50/50 p-3">
               <p className="mb-2 text-sm font-medium text-gray-700">Who to seat first</p>
               <ul className="space-y-1.5 text-sm">
-                {suggestions.map((s) => (
-                  <li key={s.waitlistEntryId} className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-gray-900">
-                      #{s.position} {s.guestName || '—'} (party of {s.partySize})
-                    </span>
-                    <span className="text-gray-500">→</span>
-                    {s.suggestedTableLabel ? (
-                      <span className="text-primary-700">{s.suggestedTableLabel}</span>
-                    ) : s.suggestedMergedGroupLabel ? (
-                      <span className="text-primary-700">{s.suggestedMergedGroupLabel}</span>
-                    ) : (
-                      <span className="text-amber-700">{s.reason || 'No table'}</span>
-                    )}
-                  </li>
-                ))}
+                {suggestions.map((s) => {
+                  const primaryLabel = s.suggestedTableLabel || s.suggestedMergedGroupLabel;
+                  const primaryWithTime =
+                    primaryLabel && s.expectedFreeInMinutes != null && s.expectedFreeInMinutes > 0
+                      ? `${primaryLabel} (free in ${s.expectedFreeInMinutes} min)`
+                      : primaryLabel;
+                  const altParts = (s.alternatives || [])
+                    .slice(0, 3)
+                    .map((a) => {
+                      const lbl = a.tableLabel || a.mergedGroupLabel;
+                      return a.expectedFreeInMinutes > 0 ? `${lbl} (in ${a.expectedFreeInMinutes} min)` : lbl;
+                    });
+                  const altText = altParts.length > 0 ? ` or ${altParts.join(', ')}` : '';
+                  return (
+                    <li key={s.waitlistEntryId} className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-gray-900">
+                        #{s.position} {s.guestName || '—'} (party of {s.partySize})
+                      </span>
+                      <span className="text-gray-500">→</span>
+                      {primaryWithTime ? (
+                        <span className="text-primary-700">
+                          {primaryWithTime}
+                          {altText && <span className="text-gray-600">{altText}</span>}
+                        </span>
+                      ) : (
+                        <span className="text-amber-700">{s.reason || 'No table'}</span>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           )}
@@ -475,33 +535,76 @@ export default function TableMapPage() {
 
       {seatEntryId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-sm rounded-xl bg-white shadow-xl p-4">
+          <div className="w-full max-w-sm rounded-xl bg-white shadow-xl p-4 max-h-[85vh] flex flex-col">
             <h2 className="text-lg font-semibold text-gray-900 mb-2">Select table</h2>
-            <p className="text-sm text-gray-500 mb-3">Choose the table where this party will be seated.</p>
-            <ul className="space-y-1 max-h-60 overflow-y-auto">
-              {[...tables]
-                .sort((a, b) => (a.tableNumber ?? 0) - (b.tableNumber ?? 0))
-                .map((t) => (
-                  <li key={t.tableId}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleWaitlistUpdate(seatEntryId, 'seated', t.tableId);
-                        setSeatEntryId(null);
-                      }}
-                      className="w-full rounded-lg border border-gray-200 px-3 py-2 text-left text-sm font-medium text-gray-900 hover:bg-gray-50"
-                    >
-                      Table {t.tableNumber}
-                      {t.label ? ` — ${t.label}` : ''}
-                      {t.status ? ` (${getStatusLabel(t.status)})` : ''}
-                    </button>
-                  </li>
-                ))}
-            </ul>
+            <p className="text-sm text-gray-500 mb-3">Choose the table or merged group where this party will be seated.</p>
+            <div className="space-y-3 overflow-y-auto flex-1 min-h-0">
+              {freeMergedGroups.length > 0 && (
+                <div>
+                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-1">Merged groups</p>
+                  <ul className="space-y-1">
+                    {freeMergedGroups.map((group) => {
+                      const ids = group.tableIds || [];
+                      const numbers = ids.map((tid) => tableIdToNumber.get((tid?._id ?? tid).toString())).filter((n) => n != null);
+                      const label = numbers.length >= 2
+                        ? `Table ${numbers.join(' + ')} — ${group.combinedCapacity ?? '?'} seats`
+                        : (group.label || `Merged — ${group.combinedCapacity ?? '?'} seats`);
+                      const firstTableId = ids[0]?._id ?? ids[0];
+                      return (
+                        <li key={group._id}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleWaitlistUpdate(seatEntryId, 'seated', firstTableId);
+                              setSeatEntryId(null);
+                            }}
+                            className="w-full rounded-lg border border-primary-200 bg-primary-50/50 px-3 py-2 text-left text-sm font-medium text-primary-900 hover:bg-primary-100"
+                          >
+                            {label}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+              <div>
+                <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-1">Single tables</p>
+                <ul className="space-y-1">
+                  {[...tables]
+                    .sort((a, b) => (a.tableNumber ?? 0) - (b.tableNumber ?? 0))
+                    .map((t) => {
+                      const freeNow = t.status === 'free';
+                      const minUntilFree = t.estimatedMinutesUntilFree != null ? t.estimatedMinutesUntilFree : 0;
+                      return (
+                        <li key={t.tableId?.toString?.() ?? t.tableId}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleWaitlistUpdate(seatEntryId, 'seated', t.tableId);
+                              setSeatEntryId(null);
+                            }}
+                            className="w-full rounded-lg border border-gray-200 px-3 py-2 text-left text-sm font-medium text-gray-900 hover:bg-gray-50"
+                          >
+                            Table {t.tableNumber}
+                            {t.label ? ` — ${t.label}` : ''}
+                            {t.status ? ` (${getStatusLabel(t.status)})` : ''}
+                            {freeNow ? (
+                              <span className="ml-1 text-green-600">· Free now</span>
+                            ) : minUntilFree > 0 ? (
+                              <span className="ml-1 text-gray-500">· Free in {minUntilFree} min</span>
+                            ) : null}
+                          </button>
+                        </li>
+                      );
+                    })}
+                </ul>
+              </div>
+            </div>
             <Button
               variant="ghost"
               size="sm"
-              className="mt-3 w-full"
+              className="mt-3 w-full shrink-0"
               onClick={() => setSeatEntryId(null)}
             >
               Cancel
@@ -531,21 +634,36 @@ export default function TableMapPage() {
             <p className="text-sm text-gray-500">No waitlist entries or no matching tables.</p>
           ) : (
             <ul className="space-y-1.5 text-sm">
-              {suggestions.map((s) => (
-                <li key={s.waitlistEntryId} className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium text-gray-900">
-                    #{s.position} {s.guestName || '—'} (party of {s.partySize})
-                  </span>
-                  <span className="text-gray-500">→</span>
-                  {s.suggestedTableLabel ? (
-                    <span className="text-primary-700">{s.suggestedTableLabel}</span>
-                  ) : s.suggestedMergedGroupLabel ? (
-                    <span className="text-primary-700">{s.suggestedMergedGroupLabel}</span>
-                  ) : (
-                    <span className="text-amber-700">{s.reason || 'No table'}</span>
-                  )}
-                </li>
-              ))}
+              {suggestions.map((s) => {
+                const primaryLabel = s.suggestedTableLabel || s.suggestedMergedGroupLabel;
+                const primaryWithTime =
+                  primaryLabel && s.expectedFreeInMinutes != null && s.expectedFreeInMinutes > 0
+                    ? `${primaryLabel} (free in ${s.expectedFreeInMinutes} min)`
+                    : primaryLabel;
+                const altParts = (s.alternatives || [])
+                  .slice(0, 3)
+                  .map((a) => {
+                    const lbl = a.tableLabel || a.mergedGroupLabel;
+                    return a.expectedFreeInMinutes > 0 ? `${lbl} (in ${a.expectedFreeInMinutes} min)` : lbl;
+                  });
+                const altText = altParts.length > 0 ? ` or ${altParts.join(', ')}` : '';
+                return (
+                  <li key={s.waitlistEntryId} className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-gray-900">
+                      #{s.position} {s.guestName || '—'} (party of {s.partySize})
+                    </span>
+                    <span className="text-gray-500">→</span>
+                    {primaryWithTime ? (
+                      <span className="text-primary-700">
+                        {primaryWithTime}
+                        {altText && <span className="text-gray-600">{altText}</span>}
+                      </span>
+                    ) : (
+                      <span className="text-amber-700">{s.reason || 'No table'}</span>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
@@ -661,6 +779,12 @@ export default function TableMapPage() {
         </div>
       )}
 
+      {rush && !loading && (
+        <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm font-medium text-amber-900">
+          Rush — {activeOrderCount} active orders, {waitingCount} waiting
+        </div>
+      )}
+
       {loading ? (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
           {Array.from({ length: 12 }, (_, i) => (
@@ -675,6 +799,25 @@ export default function TableMapPage() {
         />
       ) : (
         <>
+          {tables.some((t) => t.billRequested) && (
+            <div className="sticky top-0 z-10 -mx-4 mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 shadow-sm sm:mx-0">
+              <span className="text-sm font-semibold text-amber-900">
+                Bill requested: {tables.filter((t) => t.billRequested).map((t) => `Table ${t.tableNumber}`).join(', ')}
+              </span>
+              {tables
+                .filter((t) => t.billRequested && t.billRequestedAt)
+                .map((t) => {
+                  const waitMin = billWaitingMinutes(t.billRequestedAt);
+                  if (waitMin == null || waitMin < BILL_WAITING_THRESHOLD_MIN) return null;
+                  return (
+                    <span key={t.tableId} className="text-xs text-amber-800">
+                      Table {t.tableNumber} waiting {waitMin} min
+                    </span>
+                  );
+                })
+                .filter(Boolean)}
+            </div>
+          )}
           {tables.some((t) => t.billRequested) && (
             <div className="mb-6">
               <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-amber-700">

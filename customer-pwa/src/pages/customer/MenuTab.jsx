@@ -64,7 +64,13 @@ export default function MenuTab() {
       ? itemsFilteredBySearch
       : vegFilter === 'veg'
         ? itemsFilteredBySearch.filter((item) => item.isVeg !== false)
-        : itemsFilteredBySearch.filter((item) => item.isVeg === false);
+        : vegFilter === 'non_veg'
+          ? itemsFilteredBySearch.filter((item) => item.isVeg === false)
+          : vegFilter === 'jain'
+            ? itemsFilteredBySearch.filter((item) => item.isJain === true)
+            : vegFilter === 'vegan'
+              ? itemsFilteredBySearch.filter((item) => item.isVegan === true)
+              : itemsFilteredBySearch.filter((item) => item.isVeg === false);
   const itemsByCategory = useMemo(
     () =>
       itemsFilteredByVeg.reduce((acc, item) => {

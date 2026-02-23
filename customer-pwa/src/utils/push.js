@@ -1,4 +1,4 @@
-import { registerPushSubscription } from '@/api.js';
+import { registerPushSubscription, registerMarketingPushSubscription } from '@/api.js';
 
 const VAPID_PUBLIC = import.meta.env.VITE_VAPID_PUBLIC_KEY;
 
@@ -44,4 +44,35 @@ export function tryRegisterPushForOrder(orderId) {
       .catch(() => {});
   }
   doRegister();
+}
+
+/**
+ * Subscribe for push and return subscription JSON, or null if unavailable.
+ */
+export function getPushSubscription() {
+  if (!VAPID_PUBLIC || typeof Notification === 'undefined' || !navigator.serviceWorker) return Promise.resolve(null);
+  return navigator.serviceWorker.ready
+    .then((reg) =>
+      reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC),
+      })
+    )
+    .then((sub) => {
+      const json = sub.toJSON ? sub.toJSON() : null;
+      if (!json?.endpoint || !json?.keys?.p256dh || !json?.keys?.auth) return null;
+      return json;
+    })
+    .catch(() => null);
+}
+
+/**
+ * Register this device for marketing push for a restaurant. No-op if VAPID not set or permission not granted.
+ */
+export function tryRegisterMarketingPush(restaurantId) {
+  if (!restaurantId || !VAPID_PUBLIC || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+  getPushSubscription().then((json) => {
+    if (!json) return;
+    registerMarketingPushSubscription(restaurantId, json).catch(() => {});
+  });
 }

@@ -1,4 +1,5 @@
 import MenuItem from '../models/MenuItem.js';
+import Order from '../models/Order.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -36,6 +37,80 @@ export async function listCategories(req, res, next) {
     const restaurantId = assertRestaurantMatch(req);
     const categories = await MenuItem.distinct('category', { restaurantId });
     res.json(categories.filter(Boolean).sort());
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Aggregate item quantities from orders (served/delivered) in the last 90 days. */
+function buildItemQuantityMap(orders) {
+  const map = {};
+  orders.forEach((order) => {
+    (order.items || []).forEach((item) => {
+      const id = item.menuItemId?.toString?.();
+      if (!id) return;
+      if (!map[id]) map[id] = { quantity: 0, revenue: 0 };
+      const q = Number(item.quantity) || 0;
+      const p = Number(item.price) || 0;
+      map[id].quantity += q;
+      map[id].revenue += p * q;
+    });
+  });
+  return map;
+}
+
+export async function getUpsellIntelligence(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const since = new Date();
+    since.setDate(since.getDate() - 90);
+    const orders = await Order.find({
+      restaurantId,
+      status: { $in: ['served', 'delivered'] },
+      createdAt: { $gte: since },
+    })
+      .select('items')
+      .lean();
+    const qtyMap = buildItemQuantityMap(orders);
+    const menuItems = await MenuItem.find({ restaurantId })
+      .select('_id name category')
+      .lean();
+    const byId = {};
+    menuItems.forEach((m) => {
+      byId[m._id.toString()] = { _id: m._id, name: m.name, category: m.category || '' };
+    });
+    const withQty = menuItems.map((m) => {
+      const id = m._id.toString();
+      const q = qtyMap[id];
+      return {
+        _id: m._id,
+        name: m.name,
+        category: m.category || '',
+        quantity: q ? q.quantity : 0,
+        revenue: q ? q.revenue : 0,
+      };
+    });
+    const byQuantity = [...withQty].filter((d) => d.quantity > 0).sort((a, b) => b.quantity - a.quantity);
+    const bestSelling = byQuantity.slice(0, 20).map((d) => ({
+      _id: d._id,
+      name: d.name,
+      category: d.category,
+      quantity: d.quantity,
+    }));
+    const notSelling = withQty.filter((d) => d.quantity === 0).map((d) => ({ _id: d._id, name: d.name, category: d.category }));
+    const byCategory = {};
+    withQty.forEach((d) => {
+      const cat = d.category || 'Other';
+      if (!byCategory[cat]) byCategory[cat] = [];
+      byCategory[cat].push(d);
+    });
+    const bestByCategory = {};
+    Object.keys(byCategory).forEach((cat) => {
+      const list = [...byCategory[cat]].sort((a, b) => b.quantity - a.quantity);
+      const top = list[0];
+      if (top) bestByCategory[cat] = { _id: top._id, name: top.name, category: top.category, quantity: top.quantity };
+    });
+    res.json({ bestSelling, notSelling, bestByCategory: Object.values(bestByCategory) });
   } catch (err) {
     next(err);
   }
@@ -87,6 +162,8 @@ export async function createItem(req, res, next) {
       price: Number(price),
       priceVariants: priceVariants || undefined,
       isVeg: isVeg !== false,
+      isJain: req.body.isJain === true,
+      isVegan: req.body.isVegan === true,
       spiceLevel: ['none', 'mild', 'medium', 'hot'].includes(spiceLevel) ? spiceLevel : 'none',
       prepTime: Number(prepTime) || 10,
       sortOrder: Number(sortOrder) || 0,
@@ -115,6 +192,8 @@ export async function updateItem(req, res, next) {
       'price',
       'imageUrl',
       'isVeg',
+      'isJain',
+      'isVegan',
       'spiceLevel',
       'prepTime',
       'isAvailable',

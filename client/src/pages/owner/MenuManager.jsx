@@ -33,6 +33,8 @@ export default function MenuManager() {
     price: '',
     imageUrl: '',
     isVeg: true,
+    isJain: false,
+    isVegan: false,
     spiceLevel: 'none',
     prepTime: 10,
     sortOrder: 0,
@@ -127,6 +129,8 @@ export default function MenuManager() {
       price: '',
       imageUrl: '',
       isVeg: true,
+      isJain: false,
+      isVegan: false,
       spiceLevel: 'none',
       prepTime: 10,
       sortOrder: 0,
@@ -286,6 +290,8 @@ export default function MenuManager() {
       price: item.price,
       imageUrl: item.imageUrl || '',
       isVeg: item.isVeg !== false,
+      isJain: item.isJain === true,
+      isVegan: item.isVegan === true,
       spiceLevel: item.spiceLevel || 'none',
       prepTime: item.prepTime ?? 10,
       sortOrder: item.sortOrder ?? 0,
@@ -593,6 +599,26 @@ export default function MenuManager() {
                 onChange={(e) => setForm((p) => ({ ...p, isVeg: e.target.checked }))}
                 className="rounded border-gray-300"
               />
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700">Jain</label>
+              <input
+                type="checkbox"
+                checked={form.isJain}
+                onChange={(e) => setForm((p) => ({ ...p, isJain: e.target.checked }))}
+                className="rounded border-gray-300"
+              />
+              <span className="ml-1 text-xs text-gray-500">No onion, no garlic</span>
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700">Vegan</label>
+              <input
+                type="checkbox"
+                checked={form.isVegan}
+                onChange={(e) => setForm((p) => ({ ...p, isVegan: e.target.checked }))}
+                className="rounded border-gray-300"
+              />
+              <span className="ml-1 text-xs text-gray-500">No dairy, no eggs</span>
             </div>
             <div>
               <label className="mb-1 block text-sm font-medium text-gray-700">Spice</label>

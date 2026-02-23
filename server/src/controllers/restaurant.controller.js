@@ -1,6 +1,7 @@
 import Restaurant from '../models/Restaurant.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { hasPlanFeature } from '../config/plans.js';
+import { sendPushForMarketing, isPushConfigured } from '../services/push.service.js';
 
 export async function getMe(req, res, next) {
   try {
@@ -71,6 +72,26 @@ export async function testPrint(req, res, next) {
     }
     console.log(`[test-print] Restaurant ${restaurantId} requested test print`);
     res.json({ success: true, message: 'Test print requested' });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function sendMarketingPush(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    if (!restaurantId) {
+      return res.status(404).json({ error: 'Restaurant not found' });
+    }
+    const { title, body } = req.body || {};
+    if (!title || !String(title).trim()) {
+      return res.status(400).json({ error: 'title required' });
+    }
+    if (!isPushConfigured()) {
+      return res.status(503).json({ error: 'Push notifications not configured' });
+    }
+    await sendPushForMarketing(restaurantId, String(title).trim().slice(0, 100), (body && String(body).trim().slice(0, 200)) || '');
+    res.json({ ok: true });
   } catch (err) {
     next(err);
   }

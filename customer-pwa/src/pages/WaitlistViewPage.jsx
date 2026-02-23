@@ -3,7 +3,29 @@ import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import { getWaitlistView, joinWaitlist, getMyWaitlistEntry } from '@/api.js';
 
 const WAITLIST_STORAGE_KEY = (rid) => `waitlist:${rid}`;
+const WAITLIST_NOTIFIED_3RD_KEY = (entryId) => `waitlist-notified-3rd-${entryId}`;
+const WAITLIST_NOTIFIED_SOON_KEY = (entryId) => `waitlist-notified-soon-${entryId}`;
 const POLL_INTERVAL_MS = 12000;
+
+function vibrateWaitlist() {
+  try {
+    if (navigator.vibrate) navigator.vibrate([200, 100, 200, 100, 200]);
+  } catch (_) {}
+}
+
+function showWaitlistNotification(title, body) {
+  try {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    const n = new Notification(title, {
+      body,
+      icon: '/favicon.svg',
+      tag: 'waitlist-notify',
+      requireInteraction: false,
+      vibrate: [200, 100, 200],
+    });
+    setTimeout(() => n.close(), 8000);
+  } catch (_) {}
+}
 
 export default function WaitlistViewPage() {
   const { restaurantId } = useParams();
@@ -63,10 +85,48 @@ export default function WaitlistViewPage() {
 
   const pollMyEntry = useCallback(() => {
     if (!restaurantId || !myEntry?.entryId || !myEntry?.viewToken) return;
+    const entryId = myEntry.entryId;
     getMyWaitlistEntry(restaurantId, myEntry.entryId, myEntry.viewToken)
-      .then((res) => setMyStatus(res))
+      .then((res) => {
+        setMyStatus(res);
+        if (res?.status !== 'waiting' || !entryId) return;
+        const total = res.totalWaitingCount ?? 0;
+        const pos = res.position ?? 0;
+        const etaMin = res.estimatedWaitMinutes ?? 0;
+        // Condition A: position 3 and queue has more than 3
+        if (pos === 3 && total > 3) {
+          try {
+            if (!sessionStorage.getItem(WAITLIST_NOTIFIED_3RD_KEY(entryId))) {
+              sessionStorage.setItem(WAITLIST_NOTIFIED_3RD_KEY(entryId), '1');
+              vibrateWaitlist();
+              showWaitlistNotification("You're almost up", "You're 3rd in line.");
+            }
+          } catch (_) {}
+        }
+        // Condition B: 1–5 minutes before
+        if (etaMin >= 1 && etaMin <= 5) {
+          try {
+            if (!sessionStorage.getItem(WAITLIST_NOTIFIED_SOON_KEY(entryId))) {
+              sessionStorage.setItem(WAITLIST_NOTIFIED_SOON_KEY(entryId), '1');
+              vibrateWaitlist();
+              showWaitlistNotification(
+                'Table almost ready',
+                `Your table is almost ready – about ${Math.round(etaMin)} min.`
+              );
+            }
+          } catch (_) {}
+        }
+      })
       .catch(() => setMyStatus(null));
   }, [restaurantId, myEntry?.entryId, myEntry?.viewToken]);
+
+  // Request notification permission when on waitlist so we can notify when 3rd or 1–5 min
+  useEffect(() => {
+    if (!myEntry?.entryId || typeof Notification === 'undefined') return;
+    if (Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {});
+    }
+  }, [myEntry?.entryId]);
 
   useEffect(() => {
     if (!myEntry?.entryId) return;

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useParams, useNavigate, useSearchParams, useLocation, Outlet } from 'react-router-dom';
 import {
   resolveTable,
@@ -10,6 +10,7 @@ import {
   getCustomerSuggestions,
   menuChat,
   requestBill,
+  getSessionStatus,
   startGroup,
   getGroupCart,
   joinGroup,
@@ -27,6 +28,8 @@ import {
   clearSession,
   saveTableSessionId,
   loadTableSessionId,
+  saveWhoDiningDone,
+  loadWhoDiningDone,
   saveCustomerForRestaurant,
   loadCustomerForRestaurant,
 } from '../orderStorage.js';
@@ -38,12 +41,19 @@ import GoodbyeView from '../components/menu/GoodbyeView.jsx';
 import OrderConfirmation from '../components/menu/OrderConfirmation.jsx';
 import MoodView from '../components/menu/MoodView.jsx';
 import SuggestionsView from '../components/menu/SuggestionsView.jsx';
+import CinematicWhoDiningView from '../components/menu/CinematicWhoDiningView.jsx';
+import CinematicMoodView from '../components/menu/CinematicMoodView.jsx';
+import CinematicSuggestionsView from '../components/menu/CinematicSuggestionsView.jsx';
+import WaiterWidget from '../components/menu/WaiterWidget.jsx';
 import MenuChatDrawer from '../components/menu/MenuChatDrawer.jsx';
+import NotificationMarketingBanner from '../components/NotificationMarketingBanner.jsx';
 import ReviewModal from '../components/menu/ReviewModal.jsx';
 import ItemDetailSheet from '../components/menu/ItemDetailSheet.jsx';
 import { CustomerSessionContext } from '../context/CustomerSessionContext.jsx';
 import BottomNav from '../components/BottomNav.jsx';
 import { debug } from '../debug.js';
+import { useWaiterNudge, getCartCategories } from '../hooks/useWaiterNudge.js';
+import { notifyOrderReady } from '../utils/readyNotify.js';
 
 export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp = false }) {
   const { restaurantId, tableToken } = useParams();
@@ -124,16 +134,28 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [searchParams, setSearchParams] = useSearchParams();
   const [requestBillLoading, setRequestBillLoading] = useState(false);
   const [requestBillSent, setRequestBillSent] = useState(false);
+  const [billRequestedAtFromServer, setBillRequestedAtFromServer] = useState(null);
+  const [requestedAtFromResponse, setRequestedAtFromResponse] = useState(null);
   const [selectedVariantByItem, setSelectedVariantByItem] = useState({});
   const pollRef = useRef(null);
   const sessionSuccessRef = useRef(false); // so we don't set tableOccupied when a parallel request already started
   const [currentOrderFromStorage, setCurrentOrderFromStorage] = useState(null);
   const [currentOrderStatus, setCurrentOrderStatus] = useState(null);
+  const [showReadyBanner, setShowReadyBanner] = useState(false);
+  const readyNotifiedRef = useRef(false);
 
   // Reset scroll to top when switching tabs (Menu / Orders / Cart / More) so the new tab always starts at top
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [location.pathname]);
+
+  // When on Orders/Bill view, fetch session status so "Waiting for bill" persists after refresh
+  useEffect(() => {
+    if (!location.pathname.endsWith('/orders') || !tableInfo?.restaurantId || !effectiveTableToken) return;
+    getSessionStatus(tableInfo.restaurantId, effectiveTableToken)
+      .then((data) => setBillRequestedAtFromServer(data?.billRequestedAt ?? null))
+      .catch(() => {});
+  }, [location.pathname, tableInfo?.restaurantId, effectiveTableToken]);
 
   const tablePriceZone =
     tableInfo?.isAc === true ? 'ac' : tableInfo?.isAc === false ? 'non_ac' : null;
@@ -258,8 +280,17 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           setTableInfo({ restaurantId, restaurantName: menuData.restaurantName });
           setMenu(menuData);
           setDishSummary({ dishSummaries: [], restaurantRating: { avgStars: 0, reviewCount: 0 } });
-          setView('menu');
-          setShowWhoDiningModal(true);
+          const storedCustomer = loadCustomerForRestaurant(restaurantId);
+          if (storedCustomer?.phone) {
+            setCustomerName(storedCustomer.name || '');
+            setCustomerPhone(storedCustomer.phone || '');
+          }
+          if (loadWhoDiningDone(restaurantId, 'delivery')) {
+            setView('menu');
+            navigate(`/r/${restaurantId}/delivery/menu`);
+          } else {
+            setView('whoDining');
+          }
         })
         .catch((err) => {
           debug('SessionLayout', 'delivery menu FAILED', err?.message || err);
@@ -324,8 +355,17 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         setTableOccupied(false);
         setMenu(menuData);
         setDishSummary(summaryData);
-        setView('menu');
-        setShowWhoDiningModal(true);
+        const storedCustomer = loadCustomerForRestaurant(restaurantId);
+        if (storedCustomer?.phone) {
+          setCustomerName(storedCustomer.name || '');
+          setCustomerPhone(storedCustomer.phone || '');
+        }
+        if (loadWhoDiningDone(rid, tableToken)) {
+          setView('menu');
+          navigate(`/r/${rid}/t/${tableToken}/menu`);
+        } else {
+          setView('whoDining');
+        }
       })
       .catch((err) => {
         debug('SessionLayout', 'data load FAILED', err?.message || err, err?.response?.data);
@@ -414,6 +454,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           if (data.status === 'cancelled') {
             clearCurrentOrder(orderResult.restaurantId, orderResult.tableToken);
             setOrderResult(null);
+          } else if (data.estimatedTime != null) {
+            setOrderResult((prev) => (prev ? { ...prev, estimatedTime: data.estimatedTime } : prev));
           }
         })
         .catch(() => {});
@@ -424,6 +466,21 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       if (pollRef.current) clearInterval(pollRef.current);
     };
   }, [orderResult?.orderNumber, orderResult?.restaurantId, orderResult?.tableToken]);
+
+  // ── Order-ready notification: vibrate + chime + browser notification + banner ──
+  useEffect(() => {
+    if (orderStatus !== 'ready' || readyNotifiedRef.current) return;
+    readyNotifiedRef.current = true;
+    notifyOrderReady(orderResult?.orderNumber);
+    setShowReadyBanner(true);
+    const timer = setTimeout(() => setShowReadyBanner(false), 8000);
+    return () => clearTimeout(timer);
+  }, [orderStatus, orderResult?.orderNumber]);
+
+  // Reset the ready-notified flag when a new order is placed
+  useEffect(() => {
+    if (orderResult?._id) readyNotifiedRef.current = false;
+  }, [orderResult?._id]);
 
   useEffect(() => {
     if (!tableInfo?.restaurantId || (!deliveryOnly && !tableInfo?.tableId) || !effectiveTableToken)
@@ -473,7 +530,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   }, [tableInfo?.restaurantId, effectiveTableToken, orderResult]);
 
   // --- Handlers ---
-  const handlePlaceOrder = () => {
+  const handlePlaceOrder = (onSuccess) => {
     if (!tableInfo || cart.length === 0) return;
     if (orderType === 'delivery') {
       if (!deliveryAddress.trim()) {
@@ -536,8 +593,47 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           setGroupMemberCount(1);
         }
         tryRegisterPushForOrder(data._id);
+        if (typeof onSuccess === 'function') onSuccess();
       })
       .catch((err) => setError(err.message || 'Order failed'))
+      .finally(() => setPlacing(false));
+  };
+
+  const handlePlaceWaterOrder = (cold, onSuccess) => {
+    if (!tableInfo || orderType !== 'dine_in') return;
+    setError('');
+    setPlacing(true);
+    const payload = {
+      restaurantId: tableInfo.restaurantId,
+      orderType: 'dine_in',
+      items: [
+        {
+          name: cold ? 'Water (Cold) – Please serve' : 'Water (Room temp) – Please serve',
+          quantity: 1,
+        },
+      ],
+      customerName: customerName.trim() || undefined,
+      customerPhone: customerPhone.trim() || undefined,
+    };
+    if (customer?._id) payload.customerId = customer._id;
+    payload.tableToken = effectiveTableToken === 'delivery' ? undefined : tableToken;
+    placeOrder(payload)
+      .then((data) => {
+        if (data.error) throw new Error(data.error);
+        const orderWithToken = { ...data, tableToken: data.tableToken ?? effectiveTableToken };
+        setOrderResult(orderWithToken);
+        saveCurrentOrder(tableInfo.restaurantId, effectiveTableToken, orderWithToken, tableInfo);
+        const session = addOrderToSession(
+          tableInfo.restaurantId,
+          effectiveTableToken,
+          orderWithToken,
+          tableInfo
+        );
+        setSessionOrders(session.orders || []);
+        tryRegisterPushForOrder(data._id);
+        if (typeof onSuccess === 'function') onSuccess();
+      })
+      .catch((err) => setError(err.message || 'Water order failed'))
       .finally(() => setPlacing(false));
   };
 
@@ -557,7 +653,13 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         if (data.isReturning && data.customer?.name) setWelcomeBackName(data.customer.name);
         else setWelcomeBackName('');
         setShowWhoDiningModal(false);
-        if (menu?.moodEnabled) setView('mood');
+        saveWhoDiningDone(tableInfo.restaurantId, effectiveTableToken);
+        if (menu?.moodEnabled) {
+          setView('mood');
+        } else {
+          setView('menu');
+          navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu');
+        }
       })
       .catch((err) => setError(err.response?.data?.error || 'Something went wrong'))
       .finally(() => setWhoDiningLoading(false));
@@ -567,7 +669,13 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     setCustomer(null);
     setWelcomeBackName('');
     setShowWhoDiningModal(false);
-    if (menu?.moodEnabled) setView('mood');
+    saveWhoDiningDone(tableInfo.restaurantId, effectiveTableToken);
+    if (menu?.moodEnabled) {
+      setView('mood');
+    } else {
+      setView('menu');
+      navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu');
+    }
   };
 
   const handleFeedbackComplete = () => {
@@ -602,7 +710,10 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       return;
     setRequestBillLoading(true);
     requestBill(tableInfo.restaurantId, effectiveTableToken)
-      .then(() => setRequestBillSent(true))
+      .then((data) => {
+        setRequestBillSent(true);
+        if (data?.requestedAt) setRequestedAtFromResponse(data.requestedAt);
+      })
       .catch(() => setError('Could not send request. Try again.'))
       .finally(() => setRequestBillLoading(false));
   };
@@ -677,16 +788,85 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     }
   };
 
-  const handleMenuChatSend = () => {
-    const msg = menuChatInput.trim();
+  const ADD_IT_PHRASES = [
+    'add it', 'add', 'yes add', 'add that', 'add to cart', 'yes', 'add both', 'add all',
+    'add them', 'add these', 'sure', 'ok add', 'please add', 'add please',
+  ];
+
+  const sendMessage = (msg) => {
     if (!msg || !tableInfo?.restaurantId || menuChatLoading) return;
-    setMenuChatInput('');
+
+    const normalizedMsg = msg.toLowerCase().replace(/\s+/g, ' ').trim();
+    const isAddConfirmation = ADD_IT_PHRASES.some((p) => normalizedMsg === p || normalizedMsg.startsWith(p + ' ') || normalizedMsg.endsWith(' ' + p));
+    const lastAssistantWithSuggestions = [...menuChatMessages].reverse().find(
+      (m) => m.role === 'assistant' && (m.suggestedItemIds?.length > 0)
+    );
+    const lastSuggestedIds = lastAssistantWithSuggestions?.suggestedItemIds || [];
+
+    if (isAddConfirmation && lastSuggestedIds.length > 0 && menu?.items?.length) {
+      const itemMap = Object.fromEntries(menu.items.map((i) => [i._id?.toString(), i]));
+      const toAdd = lastSuggestedIds.map((id) => itemMap[id]).filter(Boolean);
+      if (toAdd.length > 0) {
+        toAdd.forEach((item) => addToCart(item, 1));
+        let confirmationText;
+        if (toAdd.length === 1) {
+          confirmationText = `Done! I've added ${toAdd[0].name} to your order.`;
+        } else if (toAdd.length === 2) {
+          confirmationText = `Done! I've added ${toAdd[0].name} and ${toAdd[1].name} to your order.`;
+        } else {
+          confirmationText = `Done! I've added ${toAdd.length} items to your order.`;
+        }
+        setMenuChatMessages((prev) => [
+          ...prev,
+          { role: 'user', content: msg },
+          { role: 'assistant', content: confirmationText },
+        ]);
+        return;
+      }
+    }
+
     setMenuChatMessages((prev) => [...prev, { role: 'user', content: msg }]);
     setMenuChatLoading(true);
     menuChat(tableInfo.restaurantId, msg, {
       cartItemNames: cart.map((c) => c.name).filter(Boolean),
+      cartCategories: getCartCategories(cart, menu),
+      moodContext: moodDisplayText || '',
+      dietaryPreference: vegFilter === 'all' ? '' : vegFilter,
     })
       .then((data) => {
+        if (data.intent === 'place_order') {
+          if (cart.length === 0) {
+            setMenuChatMessages((prev) => [
+              ...prev,
+              {
+                role: 'assistant',
+                content: "Your cart is empty. Add something from the menu and then say when you're ready to order.",
+              },
+            ]);
+            return;
+          }
+          if (!canPlaceOrder) {
+            setMenuChatMessages((prev) => [
+              ...prev,
+              {
+                role: 'assistant',
+                content: 'Only the person who started the group can place the order.',
+              },
+            ]);
+            return;
+          }
+          setMenuChatMessages((prev) => [
+            ...prev,
+            { role: 'assistant', content: data.reply || '' },
+            {
+              type: 'place_order_confirm',
+              role: 'assistant',
+              content: '',
+              payload: { itemCount: cart.length },
+            },
+          ]);
+          return;
+        }
         setMenuChatMessages((prev) => [
           ...prev,
           {
@@ -695,16 +875,6 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             suggestedItemIds: data.suggestedItemIds || [],
           },
         ]);
-        const ids = data.suggestedItemIds || [];
-        if (ids.length > 0 && menu?.items?.length) {
-          const itemMap = Object.fromEntries(menu.items.map((i) => [i._id?.toString(), i]));
-          const first = ids.map((id) => itemMap[id]).find(Boolean);
-          if (first) {
-            setActiveCategory(first.category);
-            setSelectedItemDetail(first);
-            setDetailSheetQty(1);
-          }
-        }
       })
       .catch(() => {
         setMenuChatMessages((prev) => [
@@ -712,14 +882,46 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           {
             role: 'assistant',
             content: "Sorry, I couldn't get a response. Try again or browse the menu.",
+            suggestedItemIds: [],
           },
         ]);
       })
       .finally(() => setMenuChatLoading(false));
   };
 
+  const handleMenuChatSend = () => {
+    const msg = menuChatInput.trim();
+    if (!msg) return;
+    setMenuChatInput('');
+    sendMessage(msg);
+  };
+
+  const handleQuickReply = (text) => {
+    const msg = (text || '').trim();
+    if (!msg) return;
+    sendMessage(msg);
+  };
+
   const handleVariantSelect = (itemId, variant) => {
     setSelectedVariantByItem((p) => ({ ...p, [itemId]: variant }));
+  };
+
+  const suggestedItems = useMemo(() => {
+    const lastAssistant = [...menuChatMessages].reverse().find((m) => m.role === 'assistant' && (m.suggestedItemIds?.length > 0));
+    const ids = lastAssistant?.suggestedItemIds || [];
+    if (ids.length === 0 || !menu?.items?.length) return [];
+    const itemMap = Object.fromEntries(menu.items.map((i) => [i._id?.toString(), i]));
+    return ids.map((id) => itemMap[id]).filter(Boolean);
+  }, [menuChatMessages, menu?.items]);
+
+  const handleSuggestedItemClick = (item) => {
+    setActiveCategory(item.category);
+    setSelectedItemDetail(item);
+    setDetailSheetQty(1);
+  };
+
+  const handleMenuChatQuickAdd = (item) => {
+    addToCart(item, 1);
   };
 
   const handleAskMoreFromSuggestions = (moodText) => {
@@ -730,7 +932,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     setMenuChatLoading(true);
     menuChat(tableInfo.restaurantId, firstMessage, {
       cartItemNames: cart.map((c) => c.name).filter(Boolean),
+      cartCategories: getCartCategories(cart, menu),
       moodContext: moodText || '',
+      dietaryPreference: vegFilter === 'all' ? '' : vegFilter,
     })
       .then((data) => {
         setMenuChatMessages((prev) => [
@@ -742,22 +946,196 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             suggestedItemIds: data.suggestedItemIds || [],
           },
         ]);
-        const ids = data.suggestedItemIds || [];
-        if (ids.length > 0 && menu?.items?.length) {
-          const itemMap = Object.fromEntries(menu.items.map((i) => [i._id?.toString(), i]));
-          const first = ids.map((id) => itemMap[id]).find(Boolean);
-          if (first) {
-            setActiveCategory(first.category);
-            setSelectedItemDetail(first);
-            setDetailSheetQty(1);
-          }
-        }
       })
       .catch(() => setError('Could not get more suggestions'))
       .finally(() => setMenuChatLoading(false));
   };
 
   const canPlaceOrder = !isGroupOrder || isGroupStarter;
+
+  const handlePlaceOrderFromChat = () => {
+    handlePlaceOrder(() => {
+      setMenuChatMessages((prev) => [
+        ...prev,
+        { role: 'assistant', content: "Order placed! You'll get updates here." },
+      ]);
+    });
+  };
+
+  const handlePlaceOrderCancel = () => {
+    setMenuChatMessages((prev) => {
+      const idx = prev.findIndex((m) => m.type === 'place_order_confirm');
+      if (idx < 0) return prev;
+      return [
+        ...prev.slice(0, idx),
+        { role: 'assistant', content: "No problem. Say when you're ready to order." },
+        ...prev.slice(idx + 1),
+      ];
+    });
+  };
+
+  // ── Open waiter widget with "next meal" suggestions (e.g. after "Enjoy your meal" notification click) ──
+  const openWaiterAfterServe = useCallback(
+    (orderNumber, restId) => {
+      const rid = tableInfo?.restaurantId?.toString?.() || tableInfo?.restaurantId;
+      if (rid != null && String(restId) !== String(rid)) return;
+      if (!tableInfo?.restaurantId || !menu) return;
+      setMenuChatOpen(true);
+      setMenuChatLoading(true);
+      getOrderStatus(orderNumber, restId)
+        .then((data) => {
+          const names = data.itemNames || [];
+          const prompt =
+            names.length > 0
+              ? `Suggest something to have next after ${names.join(', ')}.`
+              : 'Suggest something to try next.';
+          return menuChat(tableInfo.restaurantId, prompt, {
+            cartItemNames: cart.map((c) => c.name).filter(Boolean),
+            cartCategories: getCartCategories(cart, menu),
+            dietaryPreference: vegFilter === 'all' ? '' : vegFilter,
+          });
+        })
+        .then((data) => {
+          setMenuChatMessages((prev) => [
+            ...prev,
+            { role: 'user', content: 'Suggest something to have next.' },
+            {
+              role: 'assistant',
+              content: data.reply || '',
+              suggestedItemIds: data.suggestedItemIds || [],
+            },
+          ]);
+        })
+        .catch(() => {
+          setMenuChatMessages((prev) => [
+            ...prev,
+            { role: 'assistant', content: "Couldn't load suggestions. Try asking in the chat.", suggestedItemIds: [] },
+          ]);
+        })
+        .finally(() => setMenuChatLoading(false));
+    },
+    [tableInfo?.restaurantId, menu, cart, vegFilter]
+  );
+
+  useEffect(() => {
+    const onMessage = (event) => {
+      const d = event.data;
+      if (d?.type === 'OPEN_WAITER_AFTER_SERVE' && d.orderNumber && d.restaurantId) {
+        openWaiterAfterServe(d.orderNumber, d.restaurantId);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [openWaiterAfterServe]);
+  useEffect(() => {
+    const openWaiter = searchParams.get('openWaiter');
+    const orderNumber = searchParams.get('orderNumber');
+    const restId = searchParams.get('restaurantId');
+    if (openWaiter !== '1' || !orderNumber || !restId || !tableInfo?.restaurantId) return;
+    const rid = tableInfo.restaurantId?.toString?.() || tableInfo.restaurantId;
+    if (String(rid) !== String(restId)) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('openWaiter');
+    next.delete('orderNumber');
+    next.delete('restaurantId');
+    setSearchParams(next, { replace: true });
+    openWaiterAfterServe(orderNumber, restId);
+  }, [searchParams, tableInfo?.restaurantId, openWaiterAfterServe, setSearchParams]);
+
+  // ── AI Waiter nudge (meal-journey aware) ──
+  const { nudge: waiterNudge, dismiss: waiterDismiss, silence: waiterSilence } = useWaiterNudge({
+    cart,
+    menu,
+    orderResult,
+    menuChatOpen,
+  });
+
+  const handleWaiterQuickAction = (action) => {
+    if (action.type === 'water_order') {
+      handlePlaceWaterOrder(action.cold, waiterDismiss);
+      return;
+    }
+    waiterDismiss();
+    if (action.type === 'chat') {
+      setMenuChatOpen(true);
+      const prompt = action.prompt?.trim();
+      if (prompt && tableInfo?.restaurantId) {
+        setMenuChatMessages((prev) => [...prev, { role: 'user', content: prompt }]);
+        setMenuChatLoading(true);
+        const cartNames = cart.map((c) => c.name).filter(Boolean);
+        const cartCats = getCartCategories(cart, menu);
+        menuChat(tableInfo.restaurantId, prompt, {
+          cartItemNames: cartNames,
+          cartCategories: cartCats,
+          moodContext: moodDisplayText || '',
+          dietaryPreference: vegFilter === 'all' ? '' : vegFilter,
+        })
+          .then((data) => {
+            if (data.intent === 'place_order') {
+              if (cart.length === 0) {
+                setMenuChatMessages((prev) => [
+                  ...prev,
+                  {
+                    role: 'assistant',
+                    content: "Your cart is empty. Add something from the menu and then say when you're ready to order.",
+                  },
+                ]);
+                return;
+              }
+              if (!canPlaceOrder) {
+                setMenuChatMessages((prev) => [
+                  ...prev,
+                  {
+                    role: 'assistant',
+                    content: 'Only the person who started the group can place the order.',
+                  },
+                ]);
+                return;
+              }
+              setMenuChatMessages((prev) => [
+                ...prev,
+                { role: 'assistant', content: data.reply || '' },
+                {
+                  type: 'place_order_confirm',
+                  role: 'assistant',
+                  content: '',
+                  payload: { itemCount: cart.length },
+                },
+              ]);
+              return;
+            }
+            setMenuChatMessages((prev) => [
+              ...prev,
+              {
+                role: 'assistant',
+                content: data.reply || '',
+                suggestedItemIds: data.suggestedItemIds || [],
+              },
+            ]);
+          })
+          .catch(() => {
+            setMenuChatMessages((prev) => [
+              ...prev,
+              {
+                role: 'assistant',
+                content: "Sorry, I couldn't get a response. Try again or browse the menu.",
+                suggestedItemIds: [],
+              },
+            ]);
+          })
+          .finally(() => setMenuChatLoading(false));
+      } else {
+        setMenuChatMessages((prev) => {
+          if (prev.length > 0) return prev;
+          const name = customerName?.trim() ? customerName.split(' ')[0] : '';
+          const greeting = name
+            ? `Hi ${name}! 👋 I'm your menu assistant. Are you looking for vegetarian or non-vegetarian options today?`
+            : "Hi there! 👋 I'm your menu assistant. Are you looking for vegetarian or non-vegetarian options today?";
+          return [{ role: 'assistant', content: greeting }];
+        });
+      }
+    }
+  };
 
   const contextValue = {
     deliveryOnly,
@@ -807,6 +1185,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     currentOrderStatusLabel,
     requestBillLoading,
     requestBillSent,
+    billRequestedAt: billRequestedAtFromServer,
+    requestedAt: requestedAtFromResponse ?? billRequestedAtFromServer,
+    rush: menu?.rush ?? false,
     groupId,
     joinCode,
     joinLink,
@@ -917,6 +1298,31 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   if (orderResult && !isOnOrdersRoute) {
     const served = orderStatus === 'served' || orderStatus === 'delivered';
     return (
+      <>
+        {showReadyBanner && (
+          <div
+            className="cinematic-enter fixed inset-x-0 top-0 z-50 flex items-center justify-between gap-3 bg-green-600 px-4 py-3 text-white shadow-lg safe-area-inset-top"
+            role="alert"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-xl leading-none" aria-hidden="true">🍽️</span>
+              <div className="min-w-0">
+                <p className="text-sm font-bold leading-tight">Order Ready!</p>
+                <p className="text-xs leading-tight opacity-90">
+                  #{orderResult.orderNumber} is about to be served
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowReadyBanner(false)}
+              className="flex-shrink-0 rounded-full bg-white/20 px-2 py-0.5 text-xs font-medium"
+              aria-label="Dismiss"
+            >
+              OK
+            </button>
+          </div>
+        )}
       <OrderConfirmation
         orderResult={orderResult}
         orderStatus={orderStatus}
@@ -937,12 +1343,29 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         quickAddItems={quickAddItems}
         onQuickAdd={(item) => addToCart(item, 1)}
       />
+      </>
+    );
+  }
+
+  if (view === 'whoDining') {
+    return (
+      <CinematicWhoDiningView
+        restaurantName={restaurantName}
+        customerName={customerName}
+        customerPhone={customerPhone}
+        setCustomerName={setCustomerName}
+        setCustomerPhone={setCustomerPhone}
+        onContinue={handleWhoDiningContinue}
+        onSkip={handleWhoDiningSkip}
+        loading={whoDiningLoading}
+        error={error}
+      />
     );
   }
 
   if (view === 'mood') {
     return (
-      <MoodView
+      <CinematicMoodView
         restaurantName={restaurantName}
         onSelectMood={(value) => {
           setMoodSelected(value);
@@ -968,9 +1391,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             .finally(() => setSuggestionsLoading(false));
         }}
         onSkip={() => {
-            setView('menu');
-            navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu');
-          }}
+          setView('menu');
+          navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu');
+        }}
         suggestionsLoading={suggestionsLoading}
       />
     );
@@ -978,14 +1401,14 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
 
   if (view === 'suggestions') {
     return (
-      <SuggestionsView
+      <CinematicSuggestionsView
         restaurantName={restaurantName}
         suggestions={moodSuggestions}
         onAddToCart={addToCart}
         onSeeFullMenu={() => {
-            setView('menu');
-            navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu');
-          }}
+          setView('menu');
+          navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu');
+        }}
         onAskMore={handleAskMoreFromSuggestions}
         moodDisplayText={moodDisplayText}
         error={error}
@@ -996,18 +1419,32 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   // Tabbed layout: navbar + outlet
   return (
     <CustomerSessionContext.Provider value={contextValue}>
-      {showWhoDiningModal && (
-        <WhoDiningModal
-          restaurantName={restaurantName}
-          customerName={customerName}
-          customerPhone={customerPhone}
-          setCustomerName={setCustomerName}
-          setCustomerPhone={setCustomerPhone}
-          onContinue={handleWhoDiningContinue}
-          onSkip={handleWhoDiningSkip}
-          loading={whoDiningLoading}
-          error={error}
-        />
+      {/* ── Order-ready banner ── */}
+      {showReadyBanner && (
+        <div
+          className="cinematic-enter fixed inset-x-0 top-0 z-50 flex items-center justify-between gap-3 bg-green-600 px-4 py-3 text-white shadow-lg safe-area-inset-top"
+          role="alert"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-xl leading-none" aria-hidden="true">🍽️</span>
+            <div className="min-w-0">
+              <p className="text-sm font-bold leading-tight">Order Ready!</p>
+              <p className="text-xs leading-tight opacity-90">
+                {orderResult?.orderNumber
+                  ? `#${orderResult.orderNumber} is about to be served`
+                  : 'Your order is about to be served'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowReadyBanner(false)}
+            className="flex-shrink-0 rounded-full bg-white/20 px-2 py-0.5 text-xs font-medium"
+            aria-label="Dismiss"
+          >
+            OK
+          </button>
+        </div>
       )}
       <ReviewModal dish={reviewModalDish} onClose={() => setReviewModalDish(null)} />
       <ItemDetailSheet
@@ -1039,32 +1476,51 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         onClose={() => setSelectedItemDetail(null)}
       />
       <div className="min-h-screen bg-gray-50 pb-20">
+        {menu?.rush && (
+          <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-center text-sm text-amber-900">
+            High demand — kitchen is working through orders; your order may take a bit longer.
+          </div>
+        )}
         <Outlet />
       </div>
       {tableInfo?.restaurantId && menu && (
         <>
-          <button
-            type="button"
-            onClick={() => setMenuChatOpen((o) => !o)}
-            className="fixed bottom-20 right-4 z-30 flex h-12 w-12 items-center justify-center rounded-full bg-primary-600 text-white shadow-lg safe-area-inset-bottom"
-            aria-label="Ask the menu"
-            title="Ask the menu"
-          >
-            <svg
-              className="h-5 w-5"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-              aria-hidden="true"
+          <NotificationMarketingBanner
+            restaurantId={tableInfo.restaurantId}
+            restaurantName={restaurantName}
+          />
+          {/* Waiter widget takes the FAB slot while active; chat FAB returns after */}
+          {waiterNudge ? (
+            <WaiterWidget
+              nudge={waiterNudge}
+              onDismiss={waiterDismiss}
+              onSilence={waiterSilence}
+              onQuickAction={handleWaiterQuickAction}
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setMenuChatOpen((o) => !o)}
+              className="fixed bottom-20 right-4 z-30 flex h-12 w-12 items-center justify-center rounded-full bg-primary-600 text-white shadow-lg safe-area-inset-bottom"
+              aria-label="Ask the menu"
+              title="Ask the menu"
             >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
-              />
-            </svg>
-          </button>
+              <svg
+                className="h-5 w-5"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
+                />
+              </svg>
+            </button>
+          )}
           <MenuChatDrawer
             open={menuChatOpen}
             onClose={() => setMenuChatOpen(false)}
@@ -1072,7 +1528,14 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             inputValue={menuChatInput}
             onInputChange={setMenuChatInput}
             onSend={handleMenuChatSend}
+            onQuickReply={handleQuickReply}
             loading={menuChatLoading}
+            suggestedItems={suggestedItems}
+            onSuggestedItemClick={handleSuggestedItemClick}
+            onQuickAdd={handleMenuChatQuickAdd}
+            onPlaceOrderConfirm={handlePlaceOrderFromChat}
+            onPlaceOrderCancel={handlePlaceOrderCancel}
+            placing={placing}
           />
         </>
       )}

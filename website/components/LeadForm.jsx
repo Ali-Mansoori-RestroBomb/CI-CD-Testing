@@ -1,0 +1,236 @@
+'use client';
+import { useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import ScrollReveal from './ui/ScrollReveal';
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api/v1';
+
+export default function LeadForm() {
+  const [form, setForm] = useState({
+    name: '',
+    restaurantName: '',
+    city: '',
+    email: '',
+    phone: '',
+    tableCount: '',
+  });
+  const [submitted, setSubmitted] = useState(false);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const set = (key) => (e) => setForm((p) => ({ ...p, [key]: e.target.value }));
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+
+    try {
+      const res = await fetch(`${API_URL}/public/leads`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: form.name.trim() || undefined,
+          restaurantName: form.restaurantName.trim() || undefined,
+          city: form.city.trim() || undefined,
+          email: form.email.trim() || undefined,
+          phone: form.phone.trim() || undefined,
+          tableCount: form.tableCount ? Number(form.tableCount) : undefined,
+          source: 'website_v2',
+        }),
+      });
+
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || 'Something went wrong');
+      }
+
+      setSubmitted(true);
+    } catch (err) {
+      setError(err.message || 'Something went wrong. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const inputClass =
+    'w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3.5 text-white placeholder-white/40 outline-none transition-all focus:border-primary-500 focus:bg-white/[0.08] focus:ring-1 focus:ring-primary-500/50';
+
+  return (
+    <section id="lead-form" className="relative bg-dark py-24 md:py-32 overflow-hidden">
+      {/* Background glow */}
+      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[600px] bg-primary-600/8 rounded-full blur-[150px] pointer-events-none" />
+
+      <div className="relative mx-auto max-w-2xl px-6">
+        <ScrollReveal>
+          <p className="mb-3 text-center text-sm font-semibold uppercase tracking-widest text-primary-500">
+            Get started
+          </p>
+          <h2 className="mb-4 text-center text-3xl font-bold text-white md:text-5xl">
+            Ready to Transform Your Restaurant?
+          </h2>
+          <p className="mx-auto mb-12 max-w-lg text-center text-white/50">
+            Fill in your details and we&apos;ll get you set up in minutes. No credit card required.
+          </p>
+        </ScrollReveal>
+
+        <AnimatePresence mode="wait">
+          {submitted ? (
+            <motion.div
+              key="success"
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              className="text-center py-12"
+            >
+              <div className="mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-full bg-green-500/10">
+                <motion.svg
+                  initial={{ pathLength: 0 }}
+                  animate={{ pathLength: 1 }}
+                  transition={{ duration: 0.6, delay: 0.2 }}
+                  className="h-10 w-10 text-green-400"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth={2.5}
+                >
+                  <motion.path
+                    initial={{ pathLength: 0 }}
+                    animate={{ pathLength: 1 }}
+                    transition={{ duration: 0.6, delay: 0.2 }}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M4.5 12.75l6 6 9-13.5"
+                  />
+                </motion.svg>
+              </div>
+              <h3 className="mb-2 text-2xl font-bold text-white">We&apos;ll be in touch!</h3>
+              <p className="text-white/50">
+                Thanks for your interest. Our team will reach out within 24 hours.
+              </p>
+            </motion.div>
+          ) : (
+            <motion.form
+              key="form"
+              onSubmit={handleSubmit}
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="space-y-5"
+            >
+              {error && (
+                <div className="rounded-xl bg-red-500/10 border border-red-500/20 px-4 py-3 text-sm text-red-400">
+                  {error}
+                </div>
+              )}
+
+              <div className="grid gap-5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-white/70">
+                    Your name
+                  </label>
+                  <input
+                    type="text"
+                    value={form.name}
+                    onChange={set('name')}
+                    className={inputClass}
+                    placeholder="John Doe"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-white/70">
+                    Restaurant name
+                  </label>
+                  <input
+                    type="text"
+                    value={form.restaurantName}
+                    onChange={set('restaurantName')}
+                    className={inputClass}
+                    placeholder="The Grand Kitchen"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-white/70">
+                    Email
+                  </label>
+                  <input
+                    type="email"
+                    value={form.email}
+                    onChange={set('email')}
+                    className={inputClass}
+                    placeholder="you@restaurant.com"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-white/70">
+                    Phone
+                  </label>
+                  <input
+                    type="tel"
+                    value={form.phone}
+                    onChange={set('phone')}
+                    className={inputClass}
+                    placeholder="+91 98765 43210"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-white/70">
+                    City
+                  </label>
+                  <input
+                    type="text"
+                    value={form.city}
+                    onChange={set('city')}
+                    className={inputClass}
+                    placeholder="Mumbai"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-white/70">
+                    Number of tables
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={form.tableCount}
+                    onChange={set('tableCount')}
+                    className={inputClass}
+                    placeholder="e.g. 10"
+                  />
+                </div>
+              </div>
+
+              <motion.button
+                type="submit"
+                disabled={loading}
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                className="w-full rounded-xl bg-primary-600 py-4 text-lg font-semibold text-white shadow-lg shadow-primary-600/25 transition-colors hover:bg-primary-700 disabled:opacity-50 cursor-pointer"
+              >
+                {loading ? (
+                  <span className="flex items-center justify-center gap-2">
+                    <svg className="h-5 w-5 animate-spin" viewBox="0 0 24 24" fill="none">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                    </svg>
+                    Submitting...
+                  </span>
+                ) : (
+                  'Request a Demo'
+                )}
+              </motion.button>
+
+              <p className="text-center text-xs text-white/30">
+                No credit card required. We&apos;ll reach out within 24 hours.
+              </p>
+            </motion.form>
+          )}
+        </AnimatePresence>
+      </div>
+    </section>
+  );
+}

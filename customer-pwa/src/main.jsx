@@ -6,7 +6,9 @@ import { debug } from './debug.js';
 
 debug('Bootstrap', 'main.jsx running', { dev: import.meta.env.DEV });
 
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
+// Register SW in production always; in dev too when VAPID is set so push subscription can be created (localhost testing)
+const vapidSet = !!import.meta.env.VITE_VAPID_PUBLIC_KEY;
+if ('serviceWorker' in navigator && (import.meta.env.PROD || vapidSet)) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
   });

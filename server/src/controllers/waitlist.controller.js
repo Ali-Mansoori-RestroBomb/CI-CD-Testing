@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import WaitlistEntry from '../models/WaitlistEntry.js';
+import Table from '../models/Table.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -64,6 +65,12 @@ export async function update(req, res, next) {
     );
     if (!entry) {
       return res.status(404).json({ error: 'Waitlist entry not found' });
+    }
+    if (status === 'seated' && tableId != null) {
+      await Table.updateOne(
+        { _id: tableId, restaurantId },
+        { $set: { orderingEnabled: true } }
+      );
     }
     res.json(entry);
   } catch (err) {

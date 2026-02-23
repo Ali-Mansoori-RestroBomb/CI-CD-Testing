@@ -11,7 +11,7 @@ import Lead from '../models/Lead.js';
 import WaitlistEntry from '../models/WaitlistEntry.js';
 import Customer, { normalizePhoneForLookup } from '../models/Customer.js';
 import { computeWaitEstimates, getLearnedAvgDiningMinutes } from './order.controller.js';
-import { saveSubscription as savePushSubscriptionToDb, isPushConfigured } from '../services/push.service.js';
+import { saveSubscription as savePushSubscriptionToDb, saveMarketingSubscription, isPushConfigured } from '../services/push.service.js';
 import { getPlanFeatures, hasPlanFeature } from '../config/plans.js';
 import {
   createGroup,
@@ -145,7 +145,7 @@ export async function getPublicMenu(req, res, next) {
       isAvailable: true,
     })
       .sort({ category: 1, sortOrder: 1 })
-      .select('name description price priceVariants category isVeg spiceLevel prepTime imageUrl')
+      .select('name description price priceVariants category isVeg isJain isVegan spiceLevel prepTime imageUrl')
       .lean();
     const now = new Date();
     const activeBanners = (restaurant.banners || [])
@@ -156,6 +156,15 @@ export async function getPublicMenu(req, res, next) {
       )
       .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
       .map((b) => ({ title: b.title || '', imageUrl: b.imageUrl, link: b.link || '' }));
+
+    const [activeOrderCount, waitingCount] = await Promise.all([
+      Order.countDocuments({ restaurantId, status: { $in: ['received', 'preparing', 'ready'] } }),
+      hasPlanFeature(restaurant, 'waitlist')
+        ? WaitlistEntry.countDocuments({ restaurantId, status: 'waiting' })
+        : Promise.resolve(0),
+    ]);
+    const rush = activeOrderCount >= 5 || waitingCount >= 3;
+
     res.json({
       restaurantName: restaurant.name,
       items,
@@ -164,6 +173,7 @@ export async function getPublicMenu(req, res, next) {
       deliveryEnabled: (restaurant.settings?.deliveryEnabled ?? false) && planFeatures.delivery === true,
       deliveryCharge: restaurant.settings?.deliveryCharge ?? 0,
       minOrderValue: restaurant.settings?.minOrderValue ?? 0,
+      rush,
     });
   } catch (err) {
     next(err);
@@ -309,11 +319,14 @@ export async function menuChat(req, res, next) {
     const cartNames = Array.isArray(cartItemNames)
       ? cartItemNames.map((n) => (typeof n === 'string' ? n : String(n)).trim()).filter(Boolean)
       : [];
+    const cartCategories = Array.isArray(req.body?.cartCategories)
+      ? req.body.cartCategories.map((c) => (typeof c === 'string' ? c : String(c)).trim()).filter(Boolean)
+      : [];
     if (!message) {
       return res.status(400).json({ error: 'message required' });
     }
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('name isSuspended')
+      .select('name isSuspended settings.upsell')
       .lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
     if (restaurant.isSuspended) return res.status(403).json({ error: 'Restaurant unavailable' });
@@ -329,17 +342,24 @@ export async function menuChat(req, res, next) {
     const normalizedMessage = message.toLowerCase().trim().replace(/\s+/g, ' ').slice(0, 500);
     const menuVersion = await getMenuVersion(restaurantId);
     const cartKey = [...cartNames].sort().join(',');
-    const cacheKey = [restaurantId, menuVersion, normalizedMessage, cartKey, moodContext].join('|');
+    const cartCategoryKey = [...cartCategories].sort().join(',');
+    const dietaryPreference = (req.body?.dietaryPreference || '').trim().toLowerCase();
+    const validDiet = ['veg', 'non_veg', 'jain', 'vegan'].includes(dietaryPreference) ? dietaryPreference : '';
+    const cacheKey = [restaurantId, menuVersion, normalizedMessage, cartKey, cartCategoryKey, validDiet, moodContext].join('|');
     const cached = menuChatCache.get(cacheKey);
     if (cached && cached.expiresAt > now) {
-      return res.json({ reply: cached.reply, suggestedItemIds: cached.suggestedItemIds || [] });
+      return res.json({
+        reply: cached.reply,
+        suggestedItemIds: cached.suggestedItemIds || [],
+        intent: cached.intent,
+      });
     }
 
     timestamps.push(now);
     menuChatRateLimit.set(rateLimitKey, timestamps);
 
     const items = await MenuItem.find({ restaurantId, isAvailable: true })
-      .select('_id name description category ingredients allergens tasteProfile spiceLevel isVeg avgRating reviewCount')
+      .select('_id name description category ingredients allergens tasteProfile spiceLevel isVeg isJain isVegan avgRating reviewCount')
       .sort({ category: 1, sortOrder: 1 })
       .lean();
     if (items.length === 0) {
@@ -354,6 +374,8 @@ export async function menuChat(req, res, next) {
         if (i.tasteProfile) parts.push(`tasteProfile=${i.tasteProfile}`);
         if (i.spiceLevel) parts.push(`spiceLevel=${i.spiceLevel}`);
         if (i.isVeg !== undefined) parts.push(`veg=${i.isVeg}`);
+        if (i.isJain === true) parts.push('jain=true');
+        if (i.isVegan === true) parts.push('vegan=true');
         if (i.avgRating != null) parts.push(`avgRating=${i.avgRating}`);
         if (i.reviewCount != null) parts.push(`reviewCount=${i.reviewCount}`);
         return parts.join(' ');
@@ -362,11 +384,36 @@ export async function menuChat(req, res, next) {
 
     let cartContext = '';
     if (cartNames.length > 0) {
-      cartContext = ` The customer currently has in cart: ${cartNames.join(', ')}. When relevant, suggest complementary drinks, sides, or desserts.`;
+      cartContext = ` The customer currently has in cart: ${cartNames.join(', ')}.`;
+      if (cartCategories.length > 0) {
+        cartContext += ` These items are in categories: ${[...new Set(cartCategories)].join(', ')}. Do NOT suggest dishes from these same categories again—suggest complementary items only (e.g. beverages or sides with mains, mains after starters, desserts or drinks after they have ordered).`;
+      } else {
+        cartContext += ` When relevant, suggest complementary drinks, sides, or desserts.`;
+      }
     }
     let moodContextLine = '';
     if (moodContext.length > 0) {
       moodContextLine = ` The customer previously said their mood is: ${moodContext}. You can suggest alternatives or other dishes that fit this mood.`;
+    }
+    let dietaryLine = '';
+    if (validDiet === 'veg') {
+      dietaryLine = " The customer prefers VEGETARIAN options only. Suggest only dishes with veg=true. Do not suggest any non-vegetarian dishes.";
+    } else if (validDiet === 'non_veg') {
+      dietaryLine = " The customer is open to non-vegetarian options. You may suggest both veg and non-veg dishes.";
+    } else if (validDiet === 'jain') {
+      dietaryLine = " The customer prefers JAIN options (no onion, no garlic, no root vegetables; vegetarian). Suggest only dishes that are jain=true, or clearly vegetarian without onion/garlic. Do not suggest non-veg or dishes with onion/garlic.";
+    } else if (validDiet === 'vegan') {
+      dietaryLine = " The customer prefers VEGAN options (no dairy, no eggs, no honey; plant-based only). Suggest only dishes that are vegan=true, or clearly free of dairy and eggs. Do not suggest non-veg or vegetarian dishes that contain dairy or eggs.";
+    }
+    let upsellLine = '';
+    const priorityIds = restaurant.settings?.upsell?.priorityItemIds;
+    if (Array.isArray(priorityIds) && priorityIds.length > 0) {
+      const validUpsellIds = priorityIds
+        .map((id) => (id && id.toString && id.toString()) || String(id))
+        .filter((id) => items.some((i) => i._id.toString() === id));
+      if (validUpsellIds.length > 0) {
+        upsellLine = ` When relevant, prefer suggesting these menu item IDs (restaurant's featured upsell items): ${validUpsellIds.join(', ')}.`;
+      }
     }
 
     const apiKey = process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY;
@@ -378,7 +425,8 @@ export async function menuChat(req, res, next) {
     }
 
     const anthropic = new Anthropic({ apiKey });
-    const systemPrompt = `You are a helpful assistant for the restaurant "${restaurant.name}". You can ONLY suggest dishes from the menu below. Be brief and friendly. Respond in the same language the customer wrote in (e.g. Hindi, Tamil, Telugu, or English). If the customer asks for recommendations, suggest 1-3 dishes and at the end of your reply include a line: SUGGESTED_IDS: id1,id2,id3 (the exact _id values from the menu, comma-separated). If you cannot suggest specific dishes, omit SUGGESTED_IDS. Use the menu's ingredients, allergens, and tasteProfile to answer questions accurately.${cartContext}${moodContextLine}
+    const placeOrderInstruction = ` If the customer wants to place their order (e.g. "place order", "order the food", "we're ready to order", "please place the order", "send the order"), reply in a friendly way confirming you will place it, and at the end of your reply add exactly one line: INTENT: place_order. Do NOT add INTENT for "bill please" or "check please" (that is a separate bill request). If the customer is only asking for recommendations or adding items, do not include INTENT: place_order.`;
+    const systemPrompt = `You are a helpful assistant for the restaurant "${restaurant.name}". You can ONLY suggest dishes from the menu below. Be brief and friendly. Respond in the same language the customer wrote in (e.g. Hindi, Tamil, Telugu, or English). Do not suggest dishes the customer has already added (same name or same category as in their cart). Suggest complementary items: e.g. beverages or sides with mains, mains after starters, desserts or drinks after they have ordered.${dietaryLine} If the customer asks for recommendations, suggest 1-3 dishes and at the end of your reply include a line: SUGGESTED_IDS: id1,id2,id3 (the exact _id values from the menu, comma-separated). If you cannot suggest specific dishes, omit SUGGESTED_IDS. Use the menu's ingredients, allergens, and tasteProfile to answer questions accurately.${placeOrderInstruction}${cartContext}${moodContextLine}${upsellLine}
 
 Menu (one per line, id is the menu item _id):
 ${menuSummary}`;
@@ -403,9 +451,17 @@ ${menuSummary}`;
       });
     }
 
+    let intent;
+    const placeOrderMatch = reply.match(/\n?INTENT:\s*place_order\s*$/im);
+    if (placeOrderMatch) {
+      reply = reply.replace(/\n?INTENT:\s*place_order\s*$/im, '').trim();
+      intent = 'place_order';
+    }
+
     menuChatCache.set(cacheKey, {
       reply,
       suggestedItemIds,
+      intent,
       expiresAt: now + MENU_CHAT_CACHE_TTL_MS,
     });
     if (!menuChatCacheKeysByRestaurant.has(restaurantId)) {
@@ -414,7 +470,7 @@ ${menuSummary}`;
     menuChatCacheKeysByRestaurant.get(restaurantId).push(cacheKey);
     evictMenuChatCacheForRestaurant(restaurantId);
 
-    res.json({ reply, suggestedItemIds });
+    res.json({ reply, suggestedItemIds, intent });
   } catch (err) {
     next(err);
   }
@@ -610,7 +666,31 @@ export async function requestBill(req, res, next) {
         requestedAt: session.billRequestedAt,
       });
     }
-    return res.json({ ok: true });
+    return res.json({ ok: true, requestedAt: session.billRequestedAt });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Public (no auth): session status for current table (e.g. bill requested). For PWA to show "Waiting for bill" on load/refresh. */
+export async function getSessionStatus(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const tableToken = (req.query?.tableToken ?? '').trim();
+    if (!restaurantId || !tableToken) {
+      return res.json({});
+    }
+    const table = await Table.findOne({ qrToken: tableToken, restaurantId, isActive: true }).lean();
+    if (!table) return res.json({});
+    const session = await TableSession.findOne({
+      restaurantId,
+      tableId: table._id,
+      endedAt: null,
+    })
+      .select('billRequestedAt')
+      .lean();
+    if (!session) return res.json({});
+    return res.json({ billRequestedAt: session.billRequestedAt ?? null });
   } catch (err) {
     next(err);
   }
@@ -818,6 +898,7 @@ export async function getMyWaitlistEntry(req, res, next) {
         status: 'waiting',
         position: myEstimate ? myEstimate.position : 0,
         estimatedWaitMinutes: myEstimate ? myEstimate.estimatedWaitMinutes ?? 0 : 0,
+        totalWaitingCount: waitlistEntries.length,
       });
     }
 
@@ -835,14 +916,17 @@ export async function getOrderStatus(req, res, next) {
     }
     const order = await Order.findOne(
       { orderNumber, restaurantId },
-      'status orderNumber restaurantId orderType'
+      'status orderNumber restaurantId orderType estimatedTime items'
     ).lean();
     if (!order) return res.status(404).json({ error: 'Order not found' });
+    const itemNames = (order.items || []).map((i) => i.name).filter(Boolean);
     res.json({
       orderNumber: order.orderNumber,
       restaurantId: order.restaurantId,
       status: order.status,
       orderType: order.orderType,
+      ...(order.estimatedTime != null && { estimatedTime: order.estimatedTime }),
+      ...(itemNames.length > 0 && { itemNames }),
     });
   } catch (err) {
     next(err);
@@ -867,6 +951,29 @@ export async function savePushSubscription(req, res, next) {
       return res.status(503).json({ error: 'Push notifications not configured' });
     }
     await savePushSubscriptionToDb(orderId, subscription);
+    res.status(201).json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function saveMarketingPushSubscription(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const subscription = req.body;
+    if (!restaurantId || !subscription) {
+      return res.status(400).json({ error: 'restaurantId and subscription required' });
+    }
+    const restaurant = await Restaurant.findById(restaurantId).select('name plan').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    if (restaurant.isSuspended) return res.status(403).json({ error: 'Restaurant unavailable' });
+    if (!hasPlanFeature(restaurant, 'push')) {
+      return res.status(403).json({ error: 'Push notifications are available on Growth plan and above' });
+    }
+    if (!isPushConfigured()) {
+      return res.status(503).json({ error: 'Push notifications not configured' });
+    }
+    await saveMarketingSubscription(restaurantId, subscription);
     res.status(201).json({ ok: true });
   } catch (err) {
     next(err);

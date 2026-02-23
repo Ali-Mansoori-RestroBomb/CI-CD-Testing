@@ -13,6 +13,8 @@ export default function OrdersPage() {
     sessionOrders,
     requestBillLoading,
     requestBillSent,
+    billRequestedAt,
+    requestedAt,
     handleViewOrderStatus,
     handleRequestBill,
     handleBillOrderMore,
@@ -68,6 +70,8 @@ export default function OrdersPage() {
           onRequestBill={handleRequestBill}
           requestBillLoading={requestBillLoading}
           requestBillSent={requestBillSent}
+          billRequestedAt={billRequestedAt}
+          requestedAt={requestedAt}
         />
       </div>
     </div>

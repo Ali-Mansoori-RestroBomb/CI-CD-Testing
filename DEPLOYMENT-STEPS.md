@@ -1,6 +1,18 @@
 # RestroBomb deployment — step by step
 
-One path, in order. Domain: **restrobomb.com**. Dashboard at **app.restrobomb.com**, customer PWA at **restaurantname.restrobomb.com** (e.g. joes-pizza.restrobomb.com).
+One path, in order. Domain: **restrobomb.com**.
+
+- **restrobomb.com** and **www.restrobomb.com** → Marketing website (Next.js, static).
+- **app.restrobomb.com** → Owner dashboard + API.
+- **restaurantname.restrobomb.com** (e.g. **joes-pizza.restrobomb.com**) → Customer PWA (scan-to-order).
+
+### How to achieve this
+
+1. **Website** — Next.js 16 app in `website/`. Built with `output: 'export'` so it produces static files in `website/out/`. No Node process: Nginx serves `website/out/` for **restrobomb.com** and **www.restrobomb.com**.
+2. **Dashboard + API** — Vite React app in `client/` and Express in `server/`. Built client → `client/dist/`; API runs with PM2. Nginx serves the dashboard at **app.restrobomb.com** and proxies `/api/` and `/socket.io/` to the API.
+3. **Customer PWA** — Vite PWA in `customer-pwa/`. Built → `customer-pwa/dist/`. Nginx serves it for every other subdomain (e.g. **joes-pizza.restrobomb.com**).
+
+All three use the same server (one machine), same Nginx, and SSL via Let’s Encrypt. Full step-by-step is below.
 
 ---
 
@@ -38,17 +50,28 @@ Install MongoDB (local or use [MongoDB Atlas](https://www.mongodb.com/cloud/atla
 
 In **GoDaddy** (or your DNS provider):
 
-1. **A record** for **app** (or “app.restrobomb.com”):  
-   - Name: `app`  
+1. **A record** for **@** (apex / restrobomb.com):  
+   - Name: `@`  
    - Value: your server’s **public IP**  
+   - Save.  
+   (So the main domain restrobomb.com points to your server for the marketing website.)
+
+2. **A record** for **www**:  
+   - Name: `www`  
+   - Value: same **public IP**  
    - Save.
 
-2. **A record** for **wildcard** (so any subdomain works):  
+3. **A record** for **app**:  
+   - Name: `app`  
+   - Value: same **public IP**  
+   - Save.
+
+4. **A record** for **wildcard** (so any subdomain works for the PWA):  
    - Name: `*`  
    - Value: same **public IP**  
    - Save.
 
-**Done when:** `ping app.restrobomb.com` and `ping test.restrobomb.com` resolve to your IP (may take a few minutes).
+**Done when:** `ping restrobomb.com`, `ping www.restrobomb.com`, `ping app.restrobomb.com`, and `ping test.restrobomb.com` all resolve to your IP (may take a few minutes).
 
 ---
 
@@ -66,7 +89,7 @@ cd restrobomb
 
 (Replace the URL with your repo. Or upload the folder with rsync/scp.)
 
-**Done when:** You see `server/`, `client/`, `customer-pwa/` in `/var/www/restrobomb`.
+**Done when:** You see `server/`, `client/`, `customer-pwa/`, and `website/` in `/var/www/restrobomb`.
 
 ---
 
@@ -128,7 +151,17 @@ npm ci
 npm run build
 ```
 
-**Done when:** `client/dist/` and `customer-pwa/dist/` exist and have files.
+**Marketing website (Next.js, static export):**
+
+```bash
+cd /var/www/restrobomb/website
+npm ci
+npm run build
+```
+
+This produces static files in `website/out/`. No env vars needed for the marketing site unless you add analytics or feature flags later.
+
+**Done when:** `client/dist/`, `customer-pwa/dist/`, and `website/out/` exist and have files.
 
 ---
 
@@ -169,6 +202,18 @@ upstream restrobomb_api {
     keepalive 64;
 }
 
+# Main domain + www: marketing website (Next.js static export) (HTTP for now)
+server {
+    listen 80;
+    server_name restrobomb.com www.restrobomb.com;
+    root /var/www/restrobomb/website/out;
+    index index.html;
+    location / {
+        try_files $uri $uri/ $uri.html /index.html;
+        add_header Cache-Control "public, max-age=0, must-revalidate";
+    }
+}
+
 # Dashboard + API at app.restrobomb.com (HTTP for now)
 server {
     listen 80;
@@ -199,11 +244,10 @@ server {
     }
 }
 
-# PWA at any subdomain EXCEPT app (e.g. joes-pizza.restrobomb.com) (HTTP for now)
-# Must use regex so "app" is excluded; otherwise *.restrobomb.com would match app and win over exact name
+# PWA at any subdomain EXCEPT app and www (e.g. joes-pizza.restrobomb.com) (HTTP for now)
 server {
     listen 80;
-    server_name ~^(?!app\.)[a-z0-9][a-z0-9-]*\.restrobomb\.com$;
+    server_name ~^(?!app\.|www\.)[a-z0-9][a-z0-9-]*\.restrobomb\.com$;
     root /var/www/restrobomb/customer-pwa/dist;
     index index.html;
     location / {
@@ -221,20 +265,20 @@ sudo nginx -t
 sudo systemctl reload nginx
 ```
 
-**Done when:** In a browser, `http://app.restrobomb.com` loads the dashboard (login page). No SSL yet.
+**Done when:** In a browser, `http://restrobomb.com` or `http://www.restrobomb.com` loads the marketing website, and `http://app.restrobomb.com` loads the dashboard (login page). No SSL yet.
 
 ---
 
-## Step 9: Get SSL for app.restrobomb.com
+## Step 9: Get SSL for app.restrobomb.com and the main domain
 
 ```bash
 sudo apt-get install -y certbot python3-certbot-nginx
-sudo certbot --nginx -d app.restrobomb.com
+sudo certbot --nginx -d app.restrobomb.com -d restrobomb.com -d www.restrobomb.com
 ```
 
-Follow the prompts (email, agree to terms). Certbot will add HTTPS for app.restrobomb.com.
+Follow the prompts (email, agree to terms). Certbot will add HTTPS for app, restrobomb.com, and www.
 
-**Done when:** `https://app.restrobomb.com` loads in the browser.
+**Done when:** `https://app.restrobomb.com` and `https://restrobomb.com` load in the browser.
 
 ---
 
@@ -290,6 +334,30 @@ upstream restrobomb_api {
     keepalive 64;
 }
 
+# restrobomb.com + www: redirect HTTP -> HTTPS
+server {
+    listen 80;
+    server_name restrobomb.com www.restrobomb.com;
+    return 301 https://$host$request_uri;
+}
+
+# restrobomb.com + www: marketing website (HTTPS)
+# Cert: use the cert from Step 9 (same as app if you used -d restrobomb.com -d www.restrobomb.com with app)
+server {
+    listen 443 ssl http2;
+    server_name restrobomb.com www.restrobomb.com;
+    ssl_certificate /etc/letsencrypt/live/restrobomb.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/restrobomb.com/privkey.pem;
+
+    root /var/www/restrobomb/website/out;
+    index index.html;
+    location / {
+        try_files $uri $uri/ $uri.html /index.html;
+        add_header Cache-Control "public, max-age=0, must-revalidate";
+    }
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+}
+
 # app.restrobomb.com: redirect HTTP -> HTTPS
 server {
     listen 80;
@@ -331,18 +399,17 @@ server {
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
 }
 
-# *.restrobomb.com (except app): redirect HTTP -> HTTPS
-# Regex excludes "app" so app.restrobomb.com is only handled by the dashboard blocks above
+# *.restrobomb.com (except app and www): redirect HTTP -> HTTPS
 server {
     listen 80;
-    server_name ~^(?!app\.)[a-z0-9][a-z0-9-]*\.restrobomb\.com$;
+    server_name ~^(?!app\.|www\.)[a-z0-9][a-z0-9-]*\.restrobomb\.com$;
     return 301 https://$host$request_uri;
 }
 
-# *.restrobomb.com (except app): PWA (HTTPS)
+# *.restrobomb.com (except app and www): PWA (HTTPS)
 server {
     listen 443 ssl http2;
-    server_name ~^(?!app\.)[a-z0-9][a-z0-9-]*\.restrobomb\.com$;
+    server_name ~^(?!app\.|www\.)[a-z0-9][a-z0-9-]*\.restrobomb\.com$;
     ssl_certificate /etc/letsencrypt/live/restrobomb.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/restrobomb.com/privkey.pem;
 
@@ -356,6 +423,8 @@ server {
 }
 ```
 
+**Note:** If you used one Certbot run for all three (`-d app.restrobomb.com -d restrobomb.com -d www.restrobomb.com`), the cert path may be `/etc/letsencrypt/live/restrobomb.com/` for all. If app has its own cert, it will be `/etc/letsencrypt/live/app.restrobomb.com/`. Adjust the `ssl_certificate` paths to match what `sudo certbot certificates` shows.
+
 Test and reload:
 
 ```bash
@@ -364,6 +433,7 @@ sudo systemctl reload nginx
 ```
 
 **Done when:**  
+- `https://restrobomb.com` and `https://www.restrobomb.com` = marketing website  
 - `https://app.restrobomb.com` = dashboard  
 - `https://anything.restrobomb.com` (e.g. `https://joes-pizza.restrobomb.com`) = customer PWA (landing or scan page)
 
@@ -388,8 +458,9 @@ Then reload the site in your browser (hard refresh or clear cache). The dashboar
 
 ## Step 12: Quick checklist
 
+- [ ] Marketing website: https://restrobomb.com and https://www.restrobomb.com
 - [ ] Dashboard: https://app.restrobomb.com
-- [ ] PWA (any subdomain): https://something.restrobomb.com
+- [ ] PWA (any subdomain except app/www): https://joes-pizza.restrobomb.com (or your restaurant slug)
 - [ ] API: https://app.restrobomb.com/api/v1/health returns `{"status":"ok","db":"..."}`
 - [ ] Superadmin: log in at https://app.restrobomb.com/superadmin/login with the username/password from `server/.env`
 
@@ -404,9 +475,10 @@ git pull
 cd server && npm ci --omit=dev && pm2 restart restrobomb-api
 cd ../client && npm ci && npm run build
 cd ../customer-pwa && npm ci && npm run build
+cd ../website && npm ci && npm run build
 ```
 
-No Nginx restart needed for frontend-only updates.
+No Nginx restart needed for frontend-only updates. The marketing site is static (`website/out/`), so after `npm run build` the new files are served on the next request.
 
 ---
 

@@ -5,6 +5,7 @@ import SuperadminLogin from './pages/superadmin/SuperadminLogin.jsx';
 import OnboardingWizard from './pages/owner/OnboardingWizard.jsx';
 import Dashboard from './pages/owner/Dashboard.jsx';
 import MenuManager from './pages/owner/MenuManager.jsx';
+import UpsellConfig from './pages/owner/UpsellConfig.jsx';
 import OwnerLayout from './layouts/OwnerLayout.jsx';
 import SuperadminLayout from './layouts/SuperadminLayout.jsx';
 import SuperadminDashboard from './pages/superadmin/SuperadminDashboard.jsx';
@@ -24,6 +25,7 @@ import TablesPage from './pages/owner/TablesPage.jsx';
 import TakeOrderPage from './pages/owner/TakeOrderPage.jsx';
 import StaffPage from './pages/owner/StaffPage.jsx';
 import OffersPage from './pages/owner/OffersPage.jsx';
+import MarketingPage from './pages/owner/MarketingPage.jsx';
 import SwitchGuidePage from './pages/help/SwitchGuidePage.jsx';
 
 function App() {
@@ -40,6 +42,7 @@ function App() {
           <Route path="dashboard" element={<Dashboard />} />
           <Route path="analytics" element={<AnalyticsPage />} />
           <Route path="menu" element={<MenuManager />} />
+          <Route path="menu/upsell" element={<UpsellConfig />} />
           <Route path="offers" element={<OffersPage />} />
           <Route path="orders" element={<OrdersPage />} />
           <Route path="tables" element={<TablesPage />} />
@@ -48,6 +51,7 @@ function App() {
           <Route path="riders" element={<RidersPage />} />
           <Route path="reviews" element={<ReviewsPage />} />
           <Route path="complaints" element={<ComplaintsPage />} />
+          <Route path="marketing" element={<MarketingPage />} />
           <Route path="onboarding" element={<OnboardingWizard />} />
           <Route path="staff" element={<StaffPage />} />
           <Route path="kitchen" element={<KitchenDisplay />} />

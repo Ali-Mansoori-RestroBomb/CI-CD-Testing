@@ -59,13 +59,20 @@ export function getMoodSuggestions(restaurantId, { mood, customMood } = {}) {
   return api.post(`/public/restaurants/${restaurantId}/mood-suggestions`, body).then((r) => r.data);
 }
 
-export function menuChat(restaurantId, message, { cartItemNames = [], moodContext = '' } = {}) {
+export function menuChat(restaurantId, message, { cartItemNames = [], cartCategories = [], moodContext = '', dietaryPreference = '' } = {}) {
   const body = {
     message: message?.trim() || '',
     cartItemNames: Array.isArray(cartItemNames) ? cartItemNames : [],
   };
+  if (Array.isArray(cartCategories) && cartCategories.length > 0) {
+    body.cartCategories = cartCategories.map((c) => String(c).trim()).filter(Boolean);
+  }
   if (moodContext && String(moodContext).trim()) {
     body.moodContext = String(moodContext).trim().slice(0, 200);
+  }
+  const diet = String(dietaryPreference || '').trim().toLowerCase();
+  if (['veg', 'non_veg', 'jain', 'vegan'].includes(diet)) {
+    body.dietaryPreference = diet;
   }
   return api.post(`/public/restaurants/${restaurantId}/menu-chat`, body).then((r) => r.data);
 }
@@ -73,6 +80,12 @@ export function menuChat(restaurantId, message, { cartItemNames = [], moodContex
 export function requestBill(restaurantId, tableToken) {
   return api
     .post(`/public/restaurants/${restaurantId}/bill-request`, { tableToken })
+    .then((r) => r.data);
+}
+
+export function getSessionStatus(restaurantId, tableToken) {
+  return api
+    .get(`/public/restaurants/${restaurantId}/session-status`, { params: { tableToken: tableToken || '' } })
     .then((r) => r.data);
 }
 
@@ -134,4 +147,8 @@ export function uploadPhoto(dataUrl) {
 
 export function registerPushSubscription(orderId, subscription) {
   return api.post(`/public/orders/${orderId}/push-subscription`, subscription).then((r) => r.data);
+}
+
+export function registerMarketingPushSubscription(restaurantId, subscription) {
+  return api.post(`/public/restaurants/${restaurantId}/marketing-push-subscription`, subscription).then((r) => r.data);
 }

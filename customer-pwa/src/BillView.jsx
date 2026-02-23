@@ -6,8 +6,18 @@ function formatTime(iso) {
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-export default function BillView({ session, onOrderMore, onRequestBill, requestBillLoading, requestBillSent }) {
+export default function BillView({
+  session,
+  onOrderMore,
+  onRequestBill,
+  requestBillLoading,
+  requestBillSent,
+  requestedAt,
+  billRequestedAt,
+}) {
   const { orders = [], restaurantName, tableNumber } = session;
+  const billRequested = requestBillSent || !!(billRequestedAt ?? requestedAt);
+  const displayRequestedAt = requestedAt ?? billRequestedAt;
   const { grandTotal, byOrder } = useMemo(() => {
     let total = 0;
     const list = orders.map((o) => {
@@ -40,6 +50,7 @@ export default function BillView({ session, onOrderMore, onRequestBill, requestB
           <p className="py-4 text-center text-gray-500">No orders in this session.</p>
         ) : (
           <div className="space-y-4">
+            <p className="text-sm text-gray-600">For splitting: each order below can be paid separately.</p>
             {byOrder.map((order) => (
               <div key={order._id || order.orderNumber} className="border-b border-gray-100 pb-4 last:border-0 last:pb-0">
                 <div className="mb-2 flex justify-between text-sm">
@@ -55,7 +66,7 @@ export default function BillView({ session, onOrderMore, onRequestBill, requestB
                   ))}
                 </ul>
                 <div className="mt-2 flex justify-end text-sm font-medium text-gray-900">
-                  Order total: ₹{(order.orderTotal ?? 0).toFixed(2)}
+                  Subtotal for this order: ₹{(order.orderTotal ?? 0).toFixed(2)}
                 </div>
               </div>
             ))}
@@ -73,6 +84,16 @@ export default function BillView({ session, onOrderMore, onRequestBill, requestB
         )}
       </div>
 
+      {billRequested && (
+        <div className="rounded-xl border border-amber-200/80 bg-amber-50/80 px-4 py-3 text-sm text-amber-900">
+          <p className="font-medium">Request sent. Staff will bring the bill shortly.</p>
+          {displayRequestedAt && (
+            <p className="mt-1 text-xs text-amber-700">
+              Requested at {formatTime(displayRequestedAt)}
+            </p>
+          )}
+        </div>
+      )}
       <div className="flex flex-col gap-3 pt-1">
         <button
           type="button"
@@ -84,10 +105,10 @@ export default function BillView({ session, onOrderMore, onRequestBill, requestB
         <button
           type="button"
           onClick={onRequestBill}
-          disabled={requestBillLoading || requestBillSent}
+          disabled={requestBillLoading || billRequested}
           className="w-full rounded-xl border-2 border-amber-400 bg-amber-50 py-3.5 font-semibold text-amber-800 disabled:opacity-60 transition active:scale-[0.98] hover:bg-amber-100"
         >
-          {requestBillSent ? 'Sent' : requestBillLoading ? 'Sending…' : 'Request bill'}
+          {billRequested ? 'Sent' : requestBillLoading ? 'Sending…' : 'Request bill'}
         </button>
       </div>
     </div>

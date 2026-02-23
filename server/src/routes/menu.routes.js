@@ -6,6 +6,7 @@ import * as menuController from '../controllers/menu.controller.js';
 const router = express.Router();
 
 router.get('/:restaurantId/menu/categories', requireOwnerOrManager, requireActivePlan, menuController.listCategories);
+router.get('/:restaurantId/menu/upsell-intelligence', requireOwnerOrManager, requireActivePlan, menuController.getUpsellIntelligence);
 router.get('/:restaurantId/menu/items', requireOwnerOrManager, requireActivePlan, menuController.listItems);
 router.get('/:restaurantId/menu/order-items', requireOrdersTableMap, requireActivePlan, menuController.listItems);
 router.get('/:restaurantId/menu/order-categories', requireOrdersTableMap, requireActivePlan, menuController.listCategories);

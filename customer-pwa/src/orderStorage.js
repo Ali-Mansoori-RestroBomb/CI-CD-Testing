@@ -1,7 +1,47 @@
 const KEY_PREFIX = 'tableos_order_';
 const SESSION_PREFIX = 'tableos_session_';
 const TABLE_SESSION_ID_PREFIX = 'tableos_table_session_id_';
+const WHO_DINING_DONE_PREFIX = 'tableos_who_dining_done_';
 const CUSTOMER_PREFIX = 'tableos_customer_';
+
+function whoDiningDoneKey(restaurantId, tableToken) {
+  return `${WHO_DINING_DONE_PREFIX}${restaurantId}_${tableToken}`;
+}
+
+/** Mark that who's-dining flow was completed for this table/session (so we go straight to menu on return). */
+export function saveWhoDiningDone(restaurantId, tableToken) {
+  try {
+    if (!restaurantId || !tableToken) return;
+    localStorage.setItem(whoDiningDoneKey(restaurantId, tableToken), '1');
+  } catch (e) {
+    console.warn('saveWhoDiningDone failed', e);
+  }
+}
+
+/** Whether who's-dining was already completed for this table/session. */
+export function loadWhoDiningDone(restaurantId, tableToken) {
+  try {
+    if (!restaurantId || !tableToken) return false;
+    return localStorage.getItem(whoDiningDoneKey(restaurantId, tableToken)) === '1';
+  } catch (e) {
+    return false;
+  }
+}
+
+function clearWhoDiningDone(restaurantId, tableToken) {
+  try {
+    if (restaurantId && tableToken) {
+      localStorage.removeItem(whoDiningDoneKey(restaurantId, tableToken));
+    } else {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(WHO_DINING_DONE_PREFIX)) localStorage.removeItem(k);
+      }
+    }
+  } catch (e) {
+    console.warn('clearWhoDiningDone failed', e);
+  }
+}
 
 export function orderStorageKey(restaurantId, tableToken) {
   return `${KEY_PREFIX}${restaurantId}_${tableToken}`;
@@ -156,11 +196,13 @@ export function clearSession(restaurantId, tableToken) {
     if (restaurantId && tableToken) {
       localStorage.removeItem(sessionStorageKey(restaurantId, tableToken));
       clearTableSessionId(restaurantId, tableToken);
+      clearWhoDiningDone(restaurantId, tableToken);
     } else {
       for (let i = localStorage.length - 1; i >= 0; i--) {
         const k = localStorage.key(i);
         if (k && k.startsWith(SESSION_PREFIX)) localStorage.removeItem(k);
         if (k && k.startsWith(TABLE_SESSION_ID_PREFIX)) localStorage.removeItem(k);
+        if (k && k.startsWith(WHO_DINING_DONE_PREFIX)) localStorage.removeItem(k);
       }
     }
   } catch (e) {

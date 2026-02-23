@@ -1,6 +1,6 @@
 import express from 'express';
 import { requireOwner, requireRestaurant } from '../middleware/auth.middleware.js';
-import { requireActivePlan } from '../middleware/planFeatures.js';
+import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import * as restaurantController from '../controllers/restaurant.controller.js';
 
 const router = express.Router();
@@ -8,5 +8,6 @@ const router = express.Router();
 router.get('/me', requireRestaurant, restaurantController.getMe);
 router.patch('/me', requireOwner, requireActivePlan, restaurantController.patchMe);
 router.post('/me/settings/test-print', requireOwner, requireActivePlan, restaurantController.testPrint);
+router.post('/me/send-marketing-push', requireOwner, requireActivePlan, requirePlanFeature('push'), restaurantController.sendMarketingPush);
 
 export default router;

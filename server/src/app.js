@@ -32,7 +32,7 @@ const app = express();
 // Required when running behind Nginx/reverse proxy so rate-limit and req.ip use X-Forwarded-For correctly
 app.set('trust proxy', 1);
 
-const ALLOWED_PORTS = [5173, 5174, 5175, 5176, 5177, 5178, 5179, 5180, 5181];
+const ALLOWED_PORTS = [3000, 5173, 5174, 5175, 5176, 5177, 5178, 5179, 5180, 5181];
 const allowedOrigins = [
   process.env.CLIENT_URL,
   process.env.PWA_URL,

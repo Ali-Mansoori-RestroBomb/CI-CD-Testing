@@ -1,0 +1,138 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-primary-50: #fff7ed;
+  --color-primary-100: #ffedd5;
+  --color-primary-200: #fed7aa;
+  --color-primary-300: #fdba74;
+  --color-primary-400: #fb923c;
+  --color-primary-500: #f97316;
+  --color-primary-600: #ea580c;
+  --color-primary-700: #c2410c;
+  --color-primary-800: #9a3412;
+  --color-primary-900: #7c2d12;
+
+  --color-dark: #0a0a0a;
+  --color-dark-alt: #1a1a1a;
+  --color-dark-card: #111111;
+  --color-dark-border: #222222;
+
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: #0a0a0a;
+  color: #ededed;
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+}
+
+/* Hero animated gradient */
+@keyframes gradient-shift {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+
+.hero-gradient {
+  background: radial-gradient(ellipse 80% 60% at 50% 40%, rgba(234, 88, 12, 0.15) 0%, transparent 70%),
+              linear-gradient(180deg, #0a0a0a 0%, #111 100%);
+  background-size: 200% 200%;
+  animation: gradient-shift 8s ease infinite;
+}
+
+/* Floating particles */
+@keyframes float {
+  0%, 100% { transform: translateY(0) translateX(0); }
+  25% { transform: translateY(-20px) translateX(10px); }
+  50% { transform: translateY(-10px) translateX(-5px); }
+  75% { transform: translateY(-25px) translateX(8px); }
+}
+
+@keyframes float-slow {
+  0%, 100% { transform: translateY(0) translateX(0) scale(1); }
+  50% { transform: translateY(-30px) translateX(-15px) scale(1.1); }
+}
+
+.particle {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0.15;
+}
+
+.particle-1 { width: 6px; height: 6px; background: #ea580c; top: 20%; left: 15%; animation: float 6s ease-in-out infinite; }
+.particle-2 { width: 4px; height: 4px; background: #fb923c; top: 60%; left: 80%; animation: float-slow 8s ease-in-out infinite 1s; }
+.particle-3 { width: 8px; height: 8px; background: #ea580c; top: 30%; left: 70%; animation: float 7s ease-in-out infinite 2s; }
+.particle-4 { width: 3px; height: 3px; background: #fff; top: 70%; left: 25%; animation: float-slow 9s ease-in-out infinite 0.5s; }
+.particle-5 { width: 5px; height: 5px; background: #fb923c; top: 45%; left: 50%; animation: float 5s ease-in-out infinite 3s; }
+.particle-6 { width: 4px; height: 4px; background: #fff; top: 15%; left: 90%; animation: float-slow 7s ease-in-out infinite 1.5s; }
+.particle-7 { width: 6px; height: 6px; background: #ea580c; top: 85%; left: 60%; animation: float 8s ease-in-out infinite 2.5s; }
+.particle-8 { width: 3px; height: 3px; background: #fb923c; top: 50%; left: 10%; animation: float-slow 6s ease-in-out infinite 4s; }
+
+/* Scroll down chevron */
+@keyframes bounce-down {
+  0%, 100% { transform: translateY(0); opacity: 0.6; }
+  50% { transform: translateY(8px); opacity: 1; }
+}
+
+.scroll-chevron {
+  animation: bounce-down 2s ease-in-out infinite;
+}
+
+/* Phone mockup */
+.phone-frame {
+  border-radius: 2.5rem;
+  border: 8px solid #1f1f1f;
+  background: #1f1f1f;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255,255,255,0.05);
+  overflow: hidden;
+  position: relative;
+}
+
+.phone-notch {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 120px;
+  height: 24px;
+  background: #1f1f1f;
+  border-radius: 0 0 16px 16px;
+  z-index: 10;
+}
+
+.phone-screen {
+  border-radius: 2rem;
+  overflow: hidden;
+  background: white;
+  aspect-ratio: 9 / 19.5;
+}
+
+/* Counter tick */
+@keyframes check-pop {
+  0% { transform: scale(0); opacity: 0; }
+  50% { transform: scale(1.2); }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+.check-pop {
+  animation: check-pop 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+}
+
+/* Gradient text */
+.gradient-text {
+  background: linear-gradient(135deg, #ea580c 0%, #fb923c 50%, #ea580c 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* Glass card */
+.glass-card {
+  background: rgba(255, 255, 255, 0.03);
+  backdrop-filter: blur(10px);
+}

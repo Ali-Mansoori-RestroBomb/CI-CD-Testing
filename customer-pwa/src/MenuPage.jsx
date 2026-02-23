@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   resolveTable,
@@ -10,6 +10,7 @@ import {
   getCustomerSuggestions,
   menuChat,
   requestBill,
+  getSessionStatus,
   startGroup,
   getGroupCart,
   joinGroup,
@@ -27,6 +28,8 @@ import {
   clearSession,
   saveTableSessionId,
   loadTableSessionId,
+  saveWhoDiningDone,
+  loadWhoDiningDone,
   saveCustomerForRestaurant,
   loadCustomerForRestaurant,
 } from './orderStorage.js';
@@ -37,8 +40,9 @@ import {
   WhoDiningModal,
   GoodbyeView,
   OrderConfirmation,
-  MoodView,
-  SuggestionsView,
+  CinematicWhoDiningView,
+  CinematicMoodView,
+  CinematicSuggestionsView,
   BillView,
   MenuHeader,
   BannerCarousel,
@@ -54,6 +58,7 @@ import {
   CartFooter,
   RecommendedStrip,
 } from './components/menu/index.js';
+import { getCartCategories } from './hooks/useWaiterNudge.js';
 
 export default function MenuPage({ deliveryOnly = false } = {}) {
   const { restaurantId, tableToken } = useParams();
@@ -117,9 +122,18 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [requestBillLoading, setRequestBillLoading] = useState(false);
   const [requestBillSent, setRequestBillSent] = useState(false);
+  const [billRequestedAtFromServer, setBillRequestedAtFromServer] = useState(null);
+  const [requestedAtFromResponse, setRequestedAtFromResponse] = useState(null);
   const [selectedVariantByItem, setSelectedVariantByItem] = useState({});
   const pollRef = useRef(null);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (view !== 'bill' || !tableInfo?.restaurantId || !effectiveTableToken) return;
+    getSessionStatus(tableInfo.restaurantId, effectiveTableToken)
+      .then((data) => setBillRequestedAtFromServer(data?.billRequestedAt ?? null))
+      .catch(() => {});
+  }, [view, tableInfo?.restaurantId, effectiveTableToken]);
 
   const tablePriceZone =
     tableInfo?.isAc === true ? 'ac' : tableInfo?.isAc === false ? 'non_ac' : null;
@@ -207,8 +221,16 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
           });
           setMenu(menuData);
           setDishSummary({ dishSummaries: [], restaurantRating: { avgStars: 0, reviewCount: 0 } });
-          setView('menu');
-          setShowWhoDiningModal(true);
+          const storedCustomer = loadCustomerForRestaurant(restaurantId);
+          if (storedCustomer?.phone) {
+            setCustomerName(storedCustomer.name || '');
+            setCustomerPhone(storedCustomer.phone || '');
+          }
+          if (loadWhoDiningDone(restaurantId, 'delivery')) {
+            setView('menu');
+          } else {
+            setView('whoDining');
+          }
         })
         .catch((err) => {
           setError(err.response?.status === 404 ? 'Restaurant not found' : 'Failed to load');
@@ -255,8 +277,16 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
         const [menuData, summaryData] = result;
         setMenu(menuData);
         setDishSummary(summaryData);
-        setView('menu');
-        setShowWhoDiningModal(true);
+        const storedCustomer = loadCustomerForRestaurant(restaurantId);
+        if (storedCustomer?.phone) {
+          setCustomerName(storedCustomer.name || '');
+          setCustomerPhone(storedCustomer.phone || '');
+        }
+        if (loadWhoDiningDone(rid, tableToken)) {
+          setView('menu');
+        } else {
+          setView('whoDining');
+        }
       })
       .catch((err) => {
         if (err.response?.status === 403 && err.response?.data?.error === 'TABLE_NOT_OCCUPIED') {
@@ -338,6 +368,8 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
           );
     if (vegFilter === 'veg') filtered = filtered.filter((item) => item.isVeg !== false);
     else if (vegFilter === 'non_veg') filtered = filtered.filter((item) => item.isVeg === false);
+    else if (vegFilter === 'jain') filtered = filtered.filter((item) => item.isJain === true);
+    else if (vegFilter === 'vegan') filtered = filtered.filter((item) => item.isVegan === true);
     const byCat = filtered.reduce((acc, item) => {
       (acc[item.category] = acc[item.category] || []).push(item);
       return acc;
@@ -506,7 +538,12 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
         if (data.isReturning && data.customer?.name) setWelcomeBackName(data.customer.name);
         else setWelcomeBackName('');
         setShowWhoDiningModal(false);
-        if (menu?.moodEnabled) setView('mood');
+        saveWhoDiningDone(tableInfo.restaurantId, effectiveTableToken);
+        if (menu?.moodEnabled) {
+          setView('mood');
+        } else {
+          setView('menu');
+        }
       })
       .catch((err) => setError(err.response?.data?.error || 'Something went wrong'))
       .finally(() => setWhoDiningLoading(false));
@@ -516,7 +553,12 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
     setCustomer(null);
     setWelcomeBackName('');
     setShowWhoDiningModal(false);
-    if (menu?.moodEnabled) setView('mood');
+    saveWhoDiningDone(tableInfo.restaurantId, effectiveTableToken);
+    if (menu?.moodEnabled) {
+      setView('mood');
+    } else {
+      setView('menu');
+    }
   };
 
   const handleFeedbackComplete = () => {
@@ -544,7 +586,10 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
     if (deliveryOnly || !tableInfo?.restaurantId || !effectiveTableToken || requestBillLoading || requestBillSent) return;
     setRequestBillLoading(true);
     requestBill(tableInfo.restaurantId, effectiveTableToken)
-      .then(() => setRequestBillSent(true))
+      .then((data) => {
+        setRequestBillSent(true);
+        if (data?.requestedAt) setRequestedAtFromResponse(data.requestedAt);
+      })
       .catch(() => setError('Could not send request. Try again.'))
       .finally(() => setRequestBillLoading(false));
   };
@@ -625,7 +670,11 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
     setMenuChatInput('');
     setMenuChatMessages((prev) => [...prev, { role: 'user', content: msg }]);
     setMenuChatLoading(true);
-    menuChat(tableInfo.restaurantId, msg, { cartItemNames: cart.map((c) => c.name).filter(Boolean) })
+    menuChat(tableInfo.restaurantId, msg, {
+      cartItemNames: cart.map((c) => c.name).filter(Boolean),
+      cartCategories: getCartCategories(cart, menu),
+      dietaryPreference: vegFilter === 'all' ? '' : vegFilter,
+    })
       .then((data) => {
         setMenuChatMessages((prev) => [
           ...prev,
@@ -635,16 +684,6 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
             suggestedItemIds: data.suggestedItemIds || [],
           },
         ]);
-        const ids = data.suggestedItemIds || [];
-        if (ids.length > 0 && menu?.items?.length) {
-          const itemMap = Object.fromEntries(menu.items.map((i) => [i._id?.toString(), i]));
-          const first = ids.map((id) => itemMap[id]).find(Boolean);
-          if (first) {
-            setActiveCategory(first.category);
-            setSelectedItemDetail(first);
-            setDetailSheetQty(1);
-          }
-        }
       })
       .catch(() => {
         setMenuChatMessages((prev) => [
@@ -652,10 +691,29 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
           {
             role: 'assistant',
             content: "Sorry, I couldn't get a response. Try again or browse the menu.",
+            suggestedItemIds: [],
           },
         ]);
       })
       .finally(() => setMenuChatLoading(false));
+  };
+
+  const suggestedItems = useMemo(() => {
+    const lastAssistant = [...menuChatMessages].reverse().find((m) => m.role === 'assistant' && (m.suggestedItemIds?.length > 0));
+    const ids = lastAssistant?.suggestedItemIds || [];
+    if (ids.length === 0 || !menu?.items?.length) return [];
+    const itemMap = Object.fromEntries(menu.items.map((i) => [i._id?.toString(), i]));
+    return ids.map((id) => itemMap[id]).filter(Boolean);
+  }, [menuChatMessages, menu?.items]);
+
+  const handleSuggestedItemClick = (item) => {
+    setActiveCategory(item.category);
+    setSelectedItemDetail(item);
+    setDetailSheetQty(1);
+  };
+
+  const handleMenuChatQuickAdd = (item) => {
+    addToCart(item, 1);
   };
 
   const currentOrderStatusLabel =
@@ -788,6 +846,8 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
         onRequestBill={handleRequestBill}
         requestBillLoading={requestBillLoading}
         requestBillSent={requestBillSent}
+        billRequestedAt={billRequestedAtFromServer}
+        requestedAt={requestedAtFromResponse ?? billRequestedAtFromServer}
       />
     );
   }
@@ -826,7 +886,9 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
     setMenuChatLoading(true);
     menuChat(tableInfo.restaurantId, firstMessage, {
       cartItemNames: cart.map((c) => c.name).filter(Boolean),
+      cartCategories: getCartCategories(cart, menu),
       moodContext: moodText || '',
+      dietaryPreference: vegFilter === 'all' ? '' : vegFilter,
     })
       .then((data) => {
         setMenuChatMessages((prev) => [
@@ -838,24 +900,30 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
             suggestedItemIds: data.suggestedItemIds || [],
           },
         ]);
-        const ids = data.suggestedItemIds || [];
-        if (ids.length > 0 && menu?.items?.length) {
-          const itemMap = Object.fromEntries(menu.items.map((i) => [i._id?.toString(), i]));
-          const first = ids.map((id) => itemMap[id]).find(Boolean);
-          if (first) {
-            setActiveCategory(first.category);
-            setSelectedItemDetail(first);
-            setDetailSheetQty(1);
-          }
-        }
       })
       .catch(() => setError('Could not get more suggestions'))
       .finally(() => setMenuChatLoading(false));
   };
 
+  if (view === 'whoDining') {
+    return (
+      <CinematicWhoDiningView
+        restaurantName={restaurantName}
+        customerName={customerName}
+        customerPhone={customerPhone}
+        setCustomerName={setCustomerName}
+        setCustomerPhone={setCustomerPhone}
+        onContinue={handleWhoDiningContinue}
+        onSkip={handleWhoDiningSkip}
+        loading={whoDiningLoading}
+        error={error}
+      />
+    );
+  }
+
   if (view === 'mood') {
     return (
-      <MoodView
+      <CinematicMoodView
         restaurantName={restaurantName}
         onSelectMood={(value) => {
           setMoodSelected(value);
@@ -888,7 +956,7 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
 
   if (view === 'suggestions') {
     return (
-      <SuggestionsView
+      <CinematicSuggestionsView
         restaurantName={restaurantName}
         suggestions={moodSuggestions}
         onAddToCart={addToCart}
@@ -907,19 +975,6 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
 
   return (
     <div className="min-h-screen bg-gray-50 pb-28">
-      {showWhoDiningModal && (
-        <WhoDiningModal
-          restaurantName={restaurantName}
-          customerName={customerName}
-          customerPhone={customerPhone}
-          setCustomerName={setCustomerName}
-          setCustomerPhone={setCustomerPhone}
-          onContinue={handleWhoDiningContinue}
-          onSkip={handleWhoDiningSkip}
-          loading={whoDiningLoading}
-          error={error}
-        />
-      )}
       <ReviewModal dish={reviewModalDish} onClose={() => setReviewModalDish(null)} />
 
       <ItemDetailSheet
@@ -1216,6 +1271,9 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
             onInputChange={setMenuChatInput}
             onSend={handleMenuChatSend}
             loading={menuChatLoading}
+            suggestedItems={suggestedItems}
+            onSuggestedItemClick={handleSuggestedItemClick}
+            onQuickAdd={handleMenuChatQuickAdd}
           />
         </>
       )}

@@ -28,7 +28,23 @@ export default function BillRequestAlert({ restaurantId, roles = ['owner', 'mana
 
   useEffect(() => {
     if (!socket || !restaurantId) return;
+    const playBillRequestSound = () => {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.frequency.value = 880;
+        osc.type = 'sine';
+        gain.gain.setValueAtTime(0.15, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.15);
+        osc.start(ctx.currentTime);
+        osc.stop(ctx.currentTime + 0.15);
+      } catch (_) {}
+    };
     const onRequested = (payload) => {
+      playBillRequestSound();
       setRequests((prev) => {
         const key = payload.sessionId?.toString?.() ?? payload.sessionId;
         if (prev.some((r) => (r.sessionId?.toString?.() ?? r.sessionId) === key)) return prev;

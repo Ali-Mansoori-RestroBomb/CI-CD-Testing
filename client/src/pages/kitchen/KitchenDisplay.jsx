@@ -259,19 +259,30 @@ export default function KitchenDisplay() {
                 </div>
 
                 <ul className="mb-4 space-y-2 text-sm text-gray-800">
-                  {order.items?.map((item, i) => (
-                    <li key={i} className="flex items-start gap-2">
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-200 text-base font-bold text-gray-900" aria-label={`Quantity ${item.quantity}`}>
-                        {item.quantity}
-                      </span>
-                      <span className="flex-1 font-medium">
-                        {item.name}
-                        {item.instructions && (
-                          <span className="block text-xs font-normal text-gray-500">{item.instructions}</span>
-                        )}
-                      </span>
-                    </li>
-                  ))}
+                  {order.items?.map((item, i) => {
+                    const isServiceItem = item.instructions === 'Please serve' || (item.name && (item.name.includes('Please serve') || item.name.includes('Water')));
+                    return (
+                      <li
+                        key={i}
+                        className={`flex items-start gap-2 ${isServiceItem ? 'rounded-lg bg-sky-50 border border-sky-200 p-2' : ''}`}
+                      >
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-200 text-base font-bold text-gray-900" aria-label={`Quantity ${item.quantity}`}>
+                          {item.quantity}
+                        </span>
+                        <span className="flex-1 font-medium">
+                          {item.name}
+                          {isServiceItem && (
+                            <span className="ml-2 inline-flex items-center rounded bg-sky-100 px-1.5 py-0.5 text-xs font-medium text-sky-800">
+                              Water asked – please serve
+                            </span>
+                          )}
+                          {item.instructions && !isServiceItem && (
+                            <span className="block text-xs font-normal text-gray-500">{item.instructions}</span>
+                          )}
+                        </span>
+                      </li>
+                    );
+                  })}
                 </ul>
 
                 <div className="flex flex-wrap items-center gap-2">

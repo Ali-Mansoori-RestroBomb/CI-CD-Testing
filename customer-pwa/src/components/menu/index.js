@@ -1,5 +1,9 @@
 export { default as WhoDiningView } from './WhoDiningView.jsx';
 export { default as WhoDiningModal } from './WhoDiningModal.jsx';
+export { default as CinematicWhoDiningView } from './CinematicWhoDiningView.jsx';
+export { default as CinematicMoodView } from './CinematicMoodView.jsx';
+export { default as CinematicSuggestionsView } from './CinematicSuggestionsView.jsx';
+export { default as WaiterWidget } from './WaiterWidget.jsx';
 export { default as GoodbyeView } from './GoodbyeView.jsx';
 export { default as OrderConfirmation } from './OrderConfirmation.jsx';
 export { default as MoodView } from './MoodView.jsx';

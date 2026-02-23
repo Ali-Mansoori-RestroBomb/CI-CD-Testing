@@ -15,12 +15,16 @@ import {
   IconLogout,
   IconChart,
   IconTeam,
+  IconUpsell,
+  IconNotifications,
 } from '../icons/index.jsx';
 
 const ICON_MAP = {
   '/dashboard': IconDashboard,
   '/analytics': IconChart,
   '/menu': IconMenu,
+  '/menu/upsell': IconUpsell,
+  '/marketing': IconNotifications,
   '/orders': IconOrders,
   '/tables': IconTable,
   '/table-map': IconTable,

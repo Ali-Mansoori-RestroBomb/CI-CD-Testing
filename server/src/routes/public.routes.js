@@ -16,6 +16,7 @@ router.get('/restaurants/:restaurantId/customers/suggestions', publicController.
 router.post('/restaurants/:restaurantId/mood-suggestions', publicController.getMoodSuggestions);
 router.post('/restaurants/:restaurantId/menu-chat', publicController.menuChat);
 router.post('/restaurants/:restaurantId/bill-request', publicController.requestBill);
+router.get('/restaurants/:restaurantId/session-status', publicController.getSessionStatus);
 router.post('/restaurants/:restaurantId/group/start', publicController.startGroup);
 router.get('/restaurants/:restaurantId/group/:groupId/cart', publicController.getGroupCart);
 router.post('/restaurants/:restaurantId/group/:groupId/join', publicController.joinGroup);
@@ -23,6 +24,7 @@ router.post('/restaurants/:restaurantId/group/:groupId/leave', publicController.
 router.post('/restaurants/:restaurantId/group/:groupId/cart', publicController.updateGroupCart);
 router.get('/orders/status', publicController.getOrderStatus);
 router.post('/orders/:orderId/push-subscription', publicController.savePushSubscription);
+router.post('/restaurants/:restaurantId/marketing-push-subscription', publicController.saveMarketingPushSubscription);
 router.post('/reviews', publicController.submitReview);
 router.post('/complaints', publicController.submitComplaint);
 router.post('/leads', publicController.submitLead);
