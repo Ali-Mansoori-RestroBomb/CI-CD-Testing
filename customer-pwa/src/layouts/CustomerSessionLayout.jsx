@@ -30,6 +30,7 @@ import {
   loadTableSessionId,
   saveWhoDiningDone,
   loadWhoDiningDone,
+  isFreshSessionEntry,
   saveCustomerForRestaurant,
   loadCustomerForRestaurant,
 } from '../orderStorage.js';
@@ -285,7 +286,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             setCustomerName(storedCustomer.name || '');
             setCustomerPhone(storedCustomer.phone || '');
           }
-          if (loadWhoDiningDone(restaurantId, 'delivery')) {
+          if (isFreshSessionEntry()) {
+            setView('whoDining');
+          } else if (loadWhoDiningDone(restaurantId, 'delivery')) {
             setView('menu');
             navigate(`/r/${restaurantId}/delivery/menu`);
           } else {
@@ -360,7 +363,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           setCustomerName(storedCustomer.name || '');
           setCustomerPhone(storedCustomer.phone || '');
         }
-        if (loadWhoDiningDone(rid, tableToken)) {
+        if (isFreshSessionEntry()) {
+          setView('whoDining');
+        } else if (loadWhoDiningDone(rid, tableToken)) {
           setView('menu');
           navigate(`/r/${rid}/t/${tableToken}/menu`);
         } else {

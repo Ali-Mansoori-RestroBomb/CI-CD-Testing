@@ -5,7 +5,9 @@ const WHO_DINING_DONE_PREFIX = 'tableos_who_dining_done_';
 const CUSTOMER_PREFIX = 'tableos_customer_';
 
 function whoDiningDoneKey(restaurantId, tableToken) {
-  return `${WHO_DINING_DONE_PREFIX}${restaurantId}_${tableToken}`;
+  const r = restaurantId != null ? String(restaurantId) : '';
+  const t = tableToken != null ? String(tableToken) : '';
+  return `${WHO_DINING_DONE_PREFIX}${r}_${t}`;
 }
 
 /** Mark that who's-dining flow was completed for this table/session (so we go straight to menu on return). */
@@ -25,6 +27,18 @@ export function loadWhoDiningDone(restaurantId, tableToken) {
     return localStorage.getItem(whoDiningDoneKey(restaurantId, tableToken)) === '1';
   } catch (e) {
     return false;
+  }
+}
+
+/** Treat as fresh entry (e.g. QR scan or new tab) so we show who-dining again. */
+export function isFreshSessionEntry() {
+  try {
+    const ref = typeof document !== 'undefined' ? document.referrer : '';
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    if (!ref) return true;
+    return !ref.startsWith(origin);
+  } catch (e) {
+    return true;
   }
 }
 
