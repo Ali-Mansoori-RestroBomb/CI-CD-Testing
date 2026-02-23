@@ -220,8 +220,8 @@ export default function Hero() {
                 <div className="phone-notch" />
                 <div className="phone-screen relative">
                   <Image
-                    src="/screenshots/menu.svg"
-                    alt="RestroBomb menu"
+                    src="/screenshots/waiter.png"
+                    alt="RestroBomb AI Waiter"
                     fill
                     className="object-cover object-top"
                     sizes="300px"
