@@ -66,7 +66,7 @@ export default function BannerCarousel({ banners }) {
           </div>
         ))}
       </div>
-        {banners.length > 1 && (
+      {banners.length > 1 && (
         <div className="flex justify-center gap-1.5 pt-1" aria-hidden="true">
           {banners.map((_, i) => (
             <button
@@ -86,12 +86,17 @@ export default function BannerCarousel({ banners }) {
 }
 
 function SlideContent({ banner }) {
+  const [imgFailed, setImgFailed] = useState(false);
+  if (imgFailed) {
+    return <div className="mx-4 h-32 rounded-xl bg-gray-100 sm:h-40" aria-hidden />;
+  }
   return (
     <div className="relative mx-4 overflow-hidden rounded-xl bg-gray-100">
       <img
         src={banner.imageUrl}
         alt={banner.title || 'Offer'}
         className="h-32 w-full object-cover sm:h-40"
+        onError={() => setImgFailed(true)}
       />
       {banner.title ? (
         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/60 to-transparent px-3 py-2">

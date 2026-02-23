@@ -6,6 +6,7 @@ export default function CartPage() {
   const ctx = useCustomerSession();
   const {
     cart,
+    tableInfo,
     sessionBasePath,
     customerName,
     setCustomerName,
@@ -62,7 +63,7 @@ export default function CartPage() {
       <div className="mx-auto max-w-md space-y-4">
         <h1 className="text-xl font-semibold text-gray-900">Cart</h1>
 
-        {error && (
+        {error && !(tableInfo && error === 'Failed to load') && (
           <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
             {error}
           </div>

@@ -1073,7 +1073,7 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
       )}
 
       <main className="mx-auto max-w-2xl p-4 pb-6">
-        {error && (
+        {error && !(tableInfo && error === 'Failed to load') && (
           <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
             {error}
           </div>
