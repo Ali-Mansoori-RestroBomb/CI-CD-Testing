@@ -151,6 +151,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const readyNotifiedRef = useRef(false);
   const [sessionPaymentStatus, setSessionPaymentStatus] = useState('unpaid');
   const [payingOnline, setPayingOnline] = useState(false);
+  const [offerCode, setOfferCode] = useState('');
+  const [offerId, setOfferId] = useState(null);
   const { openCheckout: openPaymentCheckout, loading: paymentGatewayLoading } = usePaymentGateway();
 
   // Reset scroll to top when switching tabs (Menu / Orders / Cart / More) so the new tab always starts at top
@@ -253,9 +255,13 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           ? 'Ready'
           : currentOrderStatus === 'served' || currentOrderStatus === 'delivered'
             ? 'Served'
-            : currentOrderStatus
-              ? String(currentOrderStatus)
-              : null;
+            : currentOrderStatus === 'pending_approval'
+              ? 'Awaiting Captain Approval'
+              : currentOrderStatus === 'rejected'
+                ? 'Order Declined'
+                : currentOrderStatus
+                  ? String(currentOrderStatus)
+                  : null;
 
   const quickAddItems =
     customerSuggestions.length > 0
@@ -536,9 +542,17 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       return;
     }
     setCurrentOrderFromStorage(stored);
+    setCurrentOrderStatus(stored.status ?? null);
     const poll = () => {
       getOrderStatus(stored.orderNumber, stored.restaurantId)
-        .then((data) => setCurrentOrderStatus(data.status))
+        .then((data) => {
+          setCurrentOrderStatus(data.status);
+          if (data.status != null || data.captainNote !== undefined) {
+            const updated = { ...stored, status: data.status ?? stored.status, captainNote: data.captainNote ?? stored.captainNote };
+            saveCurrentOrder(tableInfo.restaurantId, effectiveTableToken, updated, tableInfo);
+            setCurrentOrderFromStorage(updated);
+          }
+        })
         .catch(() => setCurrentOrderStatus(null));
     };
     poll();
@@ -589,6 +603,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       paymentMethod,
     };
     if (customer?._id) payload.customerId = customer._id;
+    if (offerId) payload.offerId = offerId;
+    else if (offerCode?.trim()) payload.offerCode = offerCode.trim();
     if (orderType === 'dine_in') {
       payload.tableToken = effectiveTableToken === 'delivery' ? undefined : tableToken;
     } else {
@@ -612,6 +628,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       setSessionOrders(session.orders || []);
       setCart([]);
       setInstructions({});
+      setOfferCode('');
+      setOfferId(null);
       if (isGroupOrder && groupId) {
         updateGroupCart(tableInfo.restaurantId, groupId, []).catch(() => {});
         setGroupId(null);
@@ -829,6 +847,21 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     setReviewSubmitted(false);
     setComplaintView(false);
     setComplaintSubmitted(false);
+    setView('menu');
+    navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu');
+  };
+
+  /** Clear current order from storage and UI so user can place a new order (e.g. after rejection). */
+  const handleClearCurrentOrderAndOrderAgain = () => {
+    if (tableInfo?.restaurantId && effectiveTableToken) {
+      clearCurrentOrder(tableInfo.restaurantId, effectiveTableToken);
+    }
+    setCurrentOrderFromStorage(null);
+    setCurrentOrderStatus(null);
+    setOrderResult(null);
+    setOrderStatus(null);
+    setView('menu');
+    navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu');
   };
 
   const handleViewBill = () => navigate(sessionBasePath ? `${sessionBasePath}/orders` : 'orders');
@@ -1364,7 +1397,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     menuSearchQuery,
     setMenuSearchQuery,
     currentOrderFromStorage,
+    currentOrderStatus,
     currentOrderStatusLabel,
+    handleClearCurrentOrderAndOrderAgain,
     requestBillLoading,
     requestBillSent,
     billRequestedAt: billRequestedAtFromServer,
@@ -1413,6 +1448,11 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     handleRequestBill,
     handlePayBillOnline,
     paymentConfig: menu?.paymentConfig,
+    activeOffers: menu?.activeOffers ?? [],
+    offerCode,
+    setOfferCode,
+    offerId,
+    setOfferId,
     sessionPaymentStatus,
     payingOnline,
     handleViewOrderStatus,
@@ -1688,7 +1728,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         }}
         onClose={() => setSelectedItemDetail(null)}
       />
-      <div className="min-h-screen bg-gray-50 pb-20">
+      <div
+        className={`min-h-screen bg-gray-50 ${cart.length > 0 && !location.pathname.endsWith('/cart') ? 'pb-36' : 'pb-20'}`}
+      >
         {menu?.rush && (
           <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-center text-sm text-amber-900">
             High demand — kitchen is working through orders; your order may take a bit longer.
@@ -1714,7 +1756,13 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             <button
               type="button"
               onClick={() => setMenuChatOpen((o) => !o)}
-              className="fixed bottom-20 right-4 z-30 flex h-14 w-12 items-center justify-center safe-area-inset-bottom [filter:drop-shadow(0_2px_8px_rgba(0,0,0,0.12))] hover:[filter:drop-shadow(0_4px_12px_rgba(0,0,0,0.18))]"
+              className="fixed right-4 z-30 flex h-14 w-12 items-center justify-center [filter:drop-shadow(0_2px_8px_rgba(0,0,0,0.12))] hover:[filter:drop-shadow(0_4px_12px_rgba(0,0,0,0.18))]"
+              style={{
+                bottom:
+                  cart.length > 0 && !location.pathname.endsWith('/cart')
+                    ? 'calc(8rem + env(safe-area-inset-bottom, 0px))'
+                    : 'calc(5rem + env(safe-area-inset-bottom, 0px))',
+              }}
               aria-label="Ask the menu"
               title="Ask the menu"
             >
@@ -1738,6 +1786,27 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             placing={placing}
           />
         </>
+      )}
+      {/* Cart strip fixed above bottom nav when cart has items; Order → cart page */}
+      {cart.length > 0 && !location.pathname.endsWith('/cart') && (
+        <div
+          className="fixed left-0 right-0 z-30 flex items-center justify-between gap-3 border-t border-gray-200 bg-white px-4 py-3 shadow-[0_-4px_12px_rgba(0,0,0,0.08)]"
+          style={{ bottom: 'calc(3.5rem + env(safe-area-inset-bottom, 0px))' }}
+        >
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold text-gray-900">
+              {cart.length} {cart.length === 1 ? 'item' : 'items'}
+            </p>
+            <p className="text-xs text-gray-500">₹{subtotal.toLocaleString('en-IN')}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate(sessionBasePath ? `${sessionBasePath}/cart` : 'cart')}
+            className="shrink-0 rounded-xl bg-primary-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-primary-700 transition-colors"
+          >
+            Order
+          </button>
+        </div>
       )}
       <BottomNav cartCount={cart.length} sessionBasePath={sessionBasePath} />
     </CustomerSessionContext.Provider>

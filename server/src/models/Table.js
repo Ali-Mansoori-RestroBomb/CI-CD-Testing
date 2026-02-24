@@ -14,6 +14,8 @@ const TableSchema = new Schema(
     isAc: { type: Boolean, default: false },
     capacity: { type: Number, default: 4 },
     orderingEnabled: { type: Boolean, default: true },
+    tableType: { type: String, enum: ['dine_in', 'room'], default: 'dine_in' },
+    floorOrWing: { type: String },
   },
   { timestamps: true }
 );

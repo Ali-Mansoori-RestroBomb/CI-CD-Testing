@@ -56,8 +56,20 @@ const RestaurantSchema = new Schema(
       turnoverBufferMinutes: { type: Number, default: 5 },
       previousSystem: { type: String, default: null },
       requireTableOccupancy: { type: Boolean, default: false },
+      roomServiceEnabled: { type: Boolean, default: false },
       upsell: {
         priorityItemIds: { type: [Schema.Types.ObjectId], default: undefined },
+      },
+      serviceSlots: {
+        type: [
+          {
+            id: { type: String, required: true },
+            name: { type: String, required: true },
+            startTime: { type: String, required: true },
+            endTime: { type: String, required: true },
+          },
+        ],
+        default: undefined,
       },
     },
     complaintScore: { type: Number, default: 0 },

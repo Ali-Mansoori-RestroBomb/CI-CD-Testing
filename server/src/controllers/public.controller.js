@@ -1,9 +1,10 @@
 import crypto from 'crypto';
-import Anthropic from '@anthropic-ai/sdk';
+import client, { AI_MODELS } from '../services/claudeClient.js';
 import Table from '../models/Table.js';
 import TableSession from '../models/TableSession.js';
 import Restaurant from '../models/Restaurant.js';
 import MenuItem from '../models/MenuItem.js';
+import Offer from '../models/Offer.js';
 import Order from '../models/Order.js';
 import Review from '../models/Review.js';
 import Complaint from '../models/Complaint.js';
@@ -24,20 +25,23 @@ import {
   groupExists,
   getGroupRestaurantId,
 } from '../services/groupCart.service.js';
+import { filterMenuForAI, getMenuHash } from '../utils/menuForAI.js';
 import {
   PRD_MOODS,
   MOOD_LABELS,
+  buildMenuPromptLines,
   generateSuggestionsForMood,
 } from '../services/moodPresets.service.js';
-import { checkAndIncrement as claudeBudgetCheck } from '../services/claudeBudget.js';
+import { getAICache, setAICache } from '../services/aiCache.service.js';
+import { checkAndIncrementBudget } from '../services/claudeBudget.js';
+import { heuristicChatResponse, heuristicMoodSuggestions } from '../services/heuristicRecommend.service.js';
 
 const moodRateLimit = new Map();
 const MOOD_RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const MOOD_RATE_LIMIT_MAX = 10;
 
-const moodCache = new Map();
-const MOOD_CACHE_TTL_MS = 2 * 60 * 1000;
-const MOOD_CUSTOM_CACHE_TTL_MS = Number(process.env.MOOD_CUSTOM_CACHE_TTL_MS) || 30 * 60 * 1000;
+const AI_MOOD_CACHE_TTL_SECONDS = Number(process.env.AI_MOOD_CACHE_TTL_SECONDS) || 86400;
+const AI_MOOD_CUSTOM_CACHE_TTL_SECONDS = Number(process.env.AI_MOOD_CUSTOM_CACHE_TTL_SECONDS) || 7200;
 
 export async function resolveTable(req, res, next) {
   try {
@@ -68,6 +72,7 @@ export async function resolveTable(req, res, next) {
       restaurantId: table.restaurantId._id,
       restaurantName: restaurant.name,
       isAc: table.isAc === true,
+      ...(table.tableType === 'room' && { roomService: { captainApprovalRequired: true } }),
     });
   } catch (err) {
     next(err);
@@ -128,11 +133,46 @@ export async function startTableSession(req, res, next) {
   }
 }
 
+import {
+  parseTimeToMinutes,
+  getCurrentMinutesInTz,
+  getCurrentSlotIds,
+  isItemAvailableInSlot,
+} from '../utils/serviceSlots.js';
+
+/** Find next slot (by start time) that includes this item. Returns { slotName, nextAvailableAt } or null. */
+function getNextAvailableSlot(item, slots, currentMinutes, timezone) {
+  const ids = item.availableInSlots;
+  if (!ids || ids.length === 0) return null;
+  if (!Array.isArray(slots) || slots.length === 0) return null;
+  const tz = timezone || 'Asia/Kolkata';
+  const parsed = slots
+    .filter((s) => ids.includes(s.id))
+    .map((s) => ({ ...s, startMin: parseTimeToMinutes(s.startTime) }))
+    .filter((s) => s.startMin != null)
+    .sort((a, b) => a.startMin - b.startMin);
+  for (const s of parsed) {
+    if (s.startMin > currentMinutes) {
+      const hours = Math.floor(s.startMin / 60);
+      const mins = s.startMin % 60;
+      const atStr = `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
+      return { slotName: s.name, nextAvailableAt: atStr };
+    }
+  }
+  const first = parsed[0];
+  if (first) {
+    const h = Math.floor(first.startMin / 60);
+    const m = first.startMin % 60;
+    return { slotName: first.name, nextAvailableAt: `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}` };
+  }
+  return null;
+}
+
 export async function getPublicMenu(req, res, next) {
   try {
     const { restaurantId } = req.params;
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('name isSuspended plan.tier settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue banners paymentConfig')
+      .select('name isSuspended plan.tier settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.timezone settings.serviceSlots banners paymentConfig')
       .lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
@@ -141,13 +181,25 @@ export async function getPublicMenu(req, res, next) {
       return res.status(403).json({ error: 'Restaurant unavailable' });
     }
     const planFeatures = getPlanFeatures(restaurant);
-    const items = await MenuItem.find({
-      restaurantId,
-      isAvailable: true,
-    })
+    const items = await MenuItem.find({ restaurantId })
       .sort({ category: 1, sortOrder: 1 })
-      .select('name description price priceVariants category isVeg isJain isVegan spiceLevel prepTime imageUrl')
+      .select('name description price priceVariants category isVeg isJain isVegan spiceLevel prepTime imageUrl isAvailable unavailableReason isTodaysSpecial isChefSpecial availableInSlots')
       .lean();
+
+    const currentSlotIds = getCurrentSlotIds(restaurant);
+    const slots = restaurant?.settings?.serviceSlots || [];
+    const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
+    const currentMinutes = getCurrentMinutesInTz(tz);
+
+    const itemsWithSlotInfo = items.map((item) => {
+      const availableNow = currentSlotIds.length === 0 || currentSlotIds.some((sid) => isItemAvailableInSlot(item, sid));
+      const nextSlot = availableNow ? null : getNextAvailableSlot(item, slots, currentMinutes, tz);
+      return {
+        ...item,
+        availableNow,
+        ...(nextSlot && { nextAvailableSlot: nextSlot.slotName, nextAvailableAt: nextSlot.nextAvailableAt }),
+      };
+    });
     const now = new Date();
     const activeBanners = (restaurant.banners || [])
       .filter(
@@ -157,6 +209,23 @@ export async function getPublicMenu(req, res, next) {
       )
       .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
       .map((b) => ({ title: b.title || '', imageUrl: b.imageUrl, link: b.link || '' }));
+
+    const activeOffers = await Offer.find({
+      restaurantId,
+      isActive: true,
+      startAt: { $lte: now },
+      endAt: { $gte: now },
+    })
+      .select('_id label type value minOrderAmount code')
+      .lean();
+    const activeOffersSafe = activeOffers.map((o) => ({
+      id: o._id.toString(),
+      label: o.label,
+      type: o.type,
+      value: o.value,
+      minOrderAmount: o.minOrderAmount ?? undefined,
+      code: o.code ?? undefined,
+    }));
 
     const [activeOrderCount, waitingCount] = await Promise.all([
       Order.countDocuments({ restaurantId, status: { $in: ['received', 'preparing', 'ready'] } }),
@@ -173,12 +242,14 @@ export async function getPublicMenu(req, res, next) {
 
     res.json({
       restaurantName: restaurant.name,
-      items,
+      items: itemsWithSlotInfo,
       banners: activeBanners,
+      activeOffers: activeOffersSafe,
       moodEnabled: planFeatures.mood === true,
       deliveryEnabled: (restaurant.settings?.deliveryEnabled ?? false) && planFeatures.delivery === true,
       deliveryCharge: restaurant.settings?.deliveryCharge ?? 0,
       minOrderValue: restaurant.settings?.minOrderValue ?? 0,
+      gstRatePercent: restaurant.settings?.gstRatePercent ?? null,
       rush,
       paymentConfig,
     });
@@ -235,9 +306,9 @@ export async function getMoodSuggestions(req, res, next) {
       ? customMood.toLowerCase().trim().replace(/\s+/g, ' ').slice(0, CUSTOM_MOOD_MAX_LEN)
       : '';
     const key = `${restaurantId}:${useCustomMood ? `custom:${customMoodNormalized}` : mood}`;
-    const cached = moodCache.get(key);
+    const cached = await getAICache('mood:' + key);
     if (cached && cached.expires > now) {
-      return res.json({ suggestions: cached.suggestions });
+      return res.json({ suggestions: cached.suggestions, fromCache: true });
     }
 
     let timestamps = moodRateLimit.get(restaurantId) || [];
@@ -257,18 +328,17 @@ export async function getMoodSuggestions(req, res, next) {
     }
 
     const moodLabel = useCustomMood ? customMood : (MOOD_LABELS[mood] || mood.replace(/_/g, ' '));
-    if (!claudeBudgetCheck()) {
-      const fallback = items.slice(0, 4).map((i) => ({
-        menuItemId: i._id,
-        name: i.name,
-        price: i.price,
-        imageUrl: i.imageUrl,
-        reason: 'Featured for your mood',
-      }));
-      moodCache.set(key, { suggestions: fallback, expires: now + (useCustomMood ? MOOD_CUSTOM_CACHE_TTL_MS : MOOD_CACHE_TTL_MS) });
+    const moodTtlSeconds = useCustomMood ? AI_MOOD_CUSTOM_CACHE_TTL_SECONDS : AI_MOOD_CACHE_TTL_SECONDS;
+    const moodTtlMs = moodTtlSeconds * 1000;
+    const budget = await checkAndIncrementBudget(restaurantId, restaurant.plan?.tier || 'growth');
+    if (!budget.allowed) {
+      const dietaryPreference = (req.body?.dietaryPreference || '').trim().toLowerCase();
+      const dietForHeuristic = ['veg', 'jain', 'vegan'].includes(dietaryPreference) ? dietaryPreference : '';
+      const fallback = await heuristicMoodSuggestions(restaurantId, dietForHeuristic);
+      await setAICache('mood:' + key, { suggestions: fallback, expires: now + moodTtlMs }, moodTtlSeconds);
       return res.json({ suggestions: fallback });
     }
-    const suggestions = await generateSuggestionsForMood(restaurantId, moodLabel);
+    const suggestions = await generateSuggestionsForMood(restaurantId, moodLabel, restaurant.plan?.tier || 'growth');
 
     if (!useCustomMood && suggestions.length > 0) {
       const generatedAt = new Date();
@@ -283,8 +353,7 @@ export async function getMoodSuggestions(req, res, next) {
       );
     }
 
-    const moodCacheTtl = useCustomMood ? MOOD_CUSTOM_CACHE_TTL_MS : MOOD_CACHE_TTL_MS;
-    moodCache.set(key, { suggestions, expires: now + moodCacheTtl });
+    await setAICache('mood:' + key, { suggestions, expires: now + moodTtlMs }, moodTtlSeconds);
     res.json({ suggestions });
   } catch (err) {
     next(err);
@@ -295,27 +364,7 @@ const menuChatRateLimit = new Map();
 const MENU_CHAT_RATE_WINDOW_MS = 60 * 1000;
 const MENU_CHAT_RATE_MAX = 10;
 
-const MENU_CHAT_CACHE_TTL_MS = Number(process.env.MENU_CHAT_CACHE_TTL_MS) || 30 * 60 * 1000;
-const MENU_CHAT_CACHE_MAX_PER_RESTAURANT = 100;
-const menuChatCache = new Map();
-const menuChatCacheKeysByRestaurant = new Map();
-
-async function getMenuVersion(restaurantId) {
-  const [count, last] = await Promise.all([
-    MenuItem.countDocuments({ restaurantId, isAvailable: true }),
-    MenuItem.findOne({ restaurantId, isAvailable: true }).select('updatedAt').sort({ updatedAt: -1 }).lean(),
-  ]);
-  return `${restaurantId}:${count}:${last?.updatedAt?.getTime() ?? 0}`;
-}
-
-function evictMenuChatCacheForRestaurant(restaurantId) {
-  const keys = menuChatCacheKeysByRestaurant.get(restaurantId);
-  if (!keys || keys.length <= MENU_CHAT_CACHE_MAX_PER_RESTAURANT) return;
-  while (keys.length > MENU_CHAT_CACHE_MAX_PER_RESTAURANT) {
-    const oldKey = keys.shift();
-    menuChatCache.delete(oldKey);
-  }
-}
+const AI_CHAT_CACHE_TTL_SECONDS = Number(process.env.AI_CHAT_CACHE_TTL_SECONDS) || 14400;
 
 export async function menuChat(req, res, next) {
   try {
@@ -333,7 +382,7 @@ export async function menuChat(req, res, next) {
       return res.status(400).json({ error: 'message required' });
     }
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('name isSuspended settings.upsell')
+      .select('name isSuspended settings.upsell plan.tier')
       .lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
     if (restaurant.isSuspended) return res.status(403).json({ error: 'Restaurant unavailable' });
@@ -346,48 +395,36 @@ export async function menuChat(req, res, next) {
       return res.status(429).json({ error: 'Too many requests' });
     }
 
-    const normalizedMessage = message.toLowerCase().trim().replace(/\s+/g, ' ').slice(0, 500);
-    const menuVersion = await getMenuVersion(restaurantId);
-    const cartKey = [...cartNames].sort().join(',');
-    const cartCategoryKey = [...cartCategories].sort().join(',');
-    const dietaryPreference = (req.body?.dietaryPreference || '').trim().toLowerCase();
-    const validDiet = ['veg', 'non_veg', 'jain', 'vegan'].includes(dietaryPreference) ? dietaryPreference : '';
-    const cacheKey = [restaurantId, menuVersion, normalizedMessage, cartKey, cartCategoryKey, validDiet, moodContext].join('|');
-    const cached = menuChatCache.get(cacheKey);
-    if (cached && cached.expiresAt > now) {
-      return res.json({
-        reply: cached.reply,
-        suggestedItemIds: cached.suggestedItemIds || [],
-        intent: cached.intent,
-      });
-    }
-
     timestamps.push(now);
     menuChatRateLimit.set(rateLimitKey, timestamps);
 
     const items = await MenuItem.find({ restaurantId, isAvailable: true })
-      .select('_id name description category ingredients allergens tasteProfile spiceLevel isVeg isJain isVegan avgRating reviewCount')
+      .select('_id name description category ingredients allergens tasteProfile spiceLevel isVeg isJain isVegan avgRating reviewCount price')
       .sort({ category: 1, sortOrder: 1 })
       .lean();
     if (items.length === 0) {
       return res.json({ reply: 'This menu has no items right now.', suggestedItemIds: [] });
     }
 
-    const menuSummary = items
-      .map((i) => {
-        const parts = [`id=${i._id}`, `name=${i.name}`, `category=${i.category}`, `description=${i.description || ''}`];
-        if (i.ingredients) parts.push(`ingredients=${i.ingredients}`);
-        if (i.allergens?.length) parts.push(`allergens=${i.allergens.join(', ')}`);
-        if (i.tasteProfile) parts.push(`tasteProfile=${i.tasteProfile}`);
-        if (i.spiceLevel) parts.push(`spiceLevel=${i.spiceLevel}`);
-        if (i.isVeg !== undefined) parts.push(`veg=${i.isVeg}`);
-        if (i.isJain === true) parts.push('jain=true');
-        if (i.isVegan === true) parts.push('vegan=true');
-        if (i.avgRating != null) parts.push(`avgRating=${i.avgRating}`);
-        if (i.reviewCount != null) parts.push(`reviewCount=${i.reviewCount}`);
-        return parts.join(' ');
-      })
-      .join('\n');
+    const normalizedMessage = message.toLowerCase().trim().replace(/\s+/g, ' ').slice(0, 500);
+    const menuHash = getMenuHash(items);
+    const cartKey = [...cartNames].sort().join(',');
+    const cartCategoryKey = [...cartCategories].sort().join(',');
+    const dietaryPreference = (req.body?.dietaryPreference || '').trim().toLowerCase();
+    const validDiet = ['veg', 'non_veg', 'jain', 'vegan'].includes(dietaryPreference) ? dietaryPreference : '';
+    const cacheKey = [restaurantId, menuHash, normalizedMessage, cartKey, cartCategoryKey, validDiet, moodContext].join('|');
+    const cached = await getAICache('chat:' + cacheKey);
+    if (cached && (cached.expiresAt == null || cached.expiresAt > now)) {
+      return res.json({
+        reply: cached.reply,
+        suggestedItemIds: cached.suggestedItemIds || [],
+        intent: cached.intent,
+        fromCache: true,
+      });
+    }
+
+    const filteredItems = filterMenuForAI(items, message, validDiet, cartCategories);
+    const menuSummary = buildMenuPromptLines(filteredItems);
 
     let cartContext = '';
     if (cartNames.length > 0) {
@@ -417,30 +454,32 @@ export async function menuChat(req, res, next) {
     if (Array.isArray(priorityIds) && priorityIds.length > 0) {
       const validUpsellIds = priorityIds
         .map((id) => (id && id.toString && id.toString()) || String(id))
-        .filter((id) => items.some((i) => i._id.toString() === id));
+        .filter((id) => filteredItems.some((i) => i._id.toString() === id));
       if (validUpsellIds.length > 0) {
         upsellLine = ` When relevant, prefer suggesting these menu item IDs (restaurant's featured upsell items): ${validUpsellIds.join(', ')}.`;
       }
     }
 
     const apiKey = process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY;
-    if (!apiKey || !claudeBudgetCheck()) {
+    const budget = await checkAndIncrementBudget(restaurantId, restaurant.plan?.tier || 'growth');
+    if (!apiKey || !budget.allowed) {
+      const heuristic = await heuristicChatResponse(restaurantId, message, validDiet);
       return res.json({
-        reply: 'Suggestions are temporarily unavailable. Try browsing the menu by category.',
-        suggestedItemIds: [],
+        reply: heuristic.reply,
+        suggestedItemIds: heuristic.suggestedItemIds || [],
+        fromCache: true,
       });
     }
 
-    const anthropic = new Anthropic({ apiKey });
     const placeOrderInstruction = ` If the customer wants to place their order (e.g. "place order", "order the food", "we're ready to order", "please place the order", "send the order"), reply in a friendly way confirming you will place it, and at the end of your reply add exactly one line: INTENT: place_order. Do NOT add INTENT for "bill please" or "check please" (that is a separate bill request). If the customer is only asking for recommendations or adding items, do not include INTENT: place_order.`;
     const systemPrompt = `You are a helpful assistant for the restaurant "${restaurant.name}". You can ONLY suggest dishes from the menu below. Be brief and friendly. Respond in the same language the customer wrote in (e.g. Hindi, Tamil, Telugu, or English). Do not suggest dishes the customer has already added (same name or same category as in their cart). Suggest complementary items: e.g. beverages or sides with mains, mains after starters, desserts or drinks after they have ordered.${dietaryLine} If the customer asks for recommendations, suggest 1-3 dishes and at the end of your reply include a line: SUGGESTED_IDS: id1,id2,id3 (the exact _id values from the menu, comma-separated). If you cannot suggest specific dishes, omit SUGGESTED_IDS. Use the menu's ingredients, allergens, and tasteProfile to answer questions accurately.${placeOrderInstruction}${cartContext}${moodContextLine}${upsellLine}
 
-Menu (one per line, id is the menu item _id):
+Menu format: id|name|category|diet(V=veg,N=non-veg,J=jain,Vn=vegan)|spice|description
 ${menuSummary}`;
 
-    const chatMessage = await anthropic.messages.create({
+    const chatMessage = await client.messages.create({
       max_tokens: 512,
-      model: process.env.CLAUDE_MODEL || 'claude-sonnet-4-5-20250929',
+      model: AI_MODELS.fast,
       system: systemPrompt,
       messages: [{ role: 'user', content: message }],
     });
@@ -451,7 +490,7 @@ ${menuSummary}`;
     if (idsMatch) {
       const idsStr = idsMatch[1].trim();
       reply = reply.replace(/\n?SUGGESTED_IDS:[^\n]+/, '').trim();
-      const validIds = new Set(items.map((i) => i._id.toString()));
+      const validIds = new Set(filteredItems.map((i) => i._id.toString()));
       idsStr.split(',').forEach((id) => {
         const cleaned = id.trim();
         if (validIds.has(cleaned)) suggestedItemIds.push(cleaned);
@@ -465,17 +504,11 @@ ${menuSummary}`;
       intent = 'place_order';
     }
 
-    menuChatCache.set(cacheKey, {
-      reply,
-      suggestedItemIds,
-      intent,
-      expiresAt: now + MENU_CHAT_CACHE_TTL_MS,
-    });
-    if (!menuChatCacheKeysByRestaurant.has(restaurantId)) {
-      menuChatCacheKeysByRestaurant.set(restaurantId, []);
-    }
-    menuChatCacheKeysByRestaurant.get(restaurantId).push(cacheKey);
-    evictMenuChatCacheForRestaurant(restaurantId);
+    await setAICache(
+      'chat:' + cacheKey,
+      { reply, suggestedItemIds, intent, expiresAt: now + AI_CHAT_CACHE_TTL_SECONDS * 1000 },
+      AI_CHAT_CACHE_TTL_SECONDS
+    );
 
     res.json({ reply, suggestedItemIds, intent });
   } catch (err) {
@@ -927,7 +960,7 @@ export async function getOrderStatus(req, res, next) {
     }
     const order = await Order.findOne(
       { orderNumber, restaurantId },
-      'status orderNumber restaurantId orderType estimatedTime items'
+      'status orderNumber restaurantId orderType estimatedTime items captainNote'
     ).lean();
     if (!order) return res.status(404).json({ error: 'Order not found' });
     const itemNames = (order.items || []).map((i) => i.name).filter(Boolean);
@@ -938,6 +971,7 @@ export async function getOrderStatus(req, res, next) {
       orderType: order.orderType,
       ...(order.estimatedTime != null && { estimatedTime: order.estimatedTime }),
       ...(itemNames.length > 0 && { itemNames }),
+      ...(order.captainNote != null && order.captainNote !== '' && { captainNote: order.captainNote }),
     });
   } catch (err) {
     next(err);

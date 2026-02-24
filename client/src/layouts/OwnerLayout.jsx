@@ -14,6 +14,7 @@ const ALL_LINKS = [
   { to: '/analytics', label: 'Analytics', feature: 'analytics', roles: ['owner'] },
   { to: '/menu', label: 'Menu', roles: ['owner', 'manager'] },
   { to: '/menu/upsell', label: 'Waiter upsell', roles: ['owner', 'manager'] },
+  { to: '/menu/service-slots', label: 'Service slots', roles: ['owner', 'manager'] },
   { to: '/offers', label: 'Offers', roles: ['owner', 'manager'] },
   { to: '/orders', label: 'Orders', roles: ['owner', 'manager', 'supervisor'] },
   { to: '/take-order', label: 'Take order', roles: ['owner', 'manager', 'supervisor'] },
@@ -26,6 +27,9 @@ const ALL_LINKS = [
   { to: '/payments', label: 'Payments', feature: 'onlinePayments', roles: ['owner', 'manager'] },
   { to: '/onboarding', label: 'Setup', roles: ['owner', 'manager'] },
   { to: '/kitchen', label: 'Kitchen', roles: ['owner', 'manager', 'supervisor', 'kitchen'] },
+  { to: '/captain', label: 'Room service', feature: 'roomService', roles: ['owner', 'manager', 'captain'] },
+  { to: '/rooms', label: 'Rooms', feature: 'roomService', roles: ['owner', 'manager'] },
+  { to: '/room-orders', label: 'Room orders', feature: 'roomService', roles: ['owner', 'manager'] },
   { to: '/staff', label: 'Team', roles: ['owner', 'manager'] },
 ];
 
@@ -40,6 +44,9 @@ export default function OwnerLayout() {
   const role = user?.role || 'owner';
   if (role === 'kitchen' && location.pathname !== '/kitchen') {
     return <Navigate to="/kitchen" replace />;
+  }
+  if (role === 'captain' && location.pathname !== '/captain') {
+    return <Navigate to="/captain" replace />;
   }
   if (role === 'cashier' && location.pathname !== '/tables' && location.pathname !== '/table-map') {
     return <Navigate to="/tables" replace />;

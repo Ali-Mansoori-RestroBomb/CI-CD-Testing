@@ -10,6 +10,9 @@ import OwnerLayout from './layouts/OwnerLayout.jsx';
 import SuperadminLayout from './layouts/SuperadminLayout.jsx';
 import SuperadminDashboard from './pages/superadmin/SuperadminDashboard.jsx';
 import KitchenDisplay from './pages/kitchen/KitchenDisplay.jsx';
+import CaptainQueue from './pages/captain/CaptainQueue.jsx';
+import RoomsPage from './pages/owner/RoomsPage.jsx';
+import RoomOrdersPage from './pages/owner/RoomOrdersPage.jsx';
 import ReviewsPage from './pages/owner/ReviewsPage.jsx';
 import ComplaintsPage from './pages/owner/ComplaintsPage.jsx';
 import RidersPage from './pages/owner/RidersPage.jsx';
@@ -25,6 +28,7 @@ import TablesPage from './pages/owner/TablesPage.jsx';
 import TakeOrderPage from './pages/owner/TakeOrderPage.jsx';
 import StaffPage from './pages/owner/StaffPage.jsx';
 import OffersPage from './pages/owner/OffersPage.jsx';
+import ServiceSlotsPage from './pages/owner/ServiceSlotsPage.jsx';
 import MarketingPage from './pages/owner/MarketingPage.jsx';
 import PaymentSettingsPage from './pages/owner/PaymentSettingsPage.jsx';
 import SwitchGuidePage from './pages/help/SwitchGuidePage.jsx';
@@ -44,9 +48,12 @@ function App() {
           <Route path="analytics" element={<AnalyticsPage />} />
           <Route path="menu" element={<MenuManager />} />
           <Route path="menu/upsell" element={<UpsellConfig />} />
+          <Route path="menu/service-slots" element={<ServiceSlotsPage />} />
           <Route path="offers" element={<OffersPage />} />
           <Route path="orders" element={<OrdersPage />} />
+          <Route path="room-orders" element={<RoomOrdersPage />} />
           <Route path="tables" element={<TablesPage />} />
+          <Route path="rooms" element={<RoomsPage />} />
           <Route path="table-map" element={<TableMapPage />} />
           <Route path="take-order" element={<TakeOrderPage />} />
           <Route path="riders" element={<RidersPage />} />
@@ -57,6 +64,7 @@ function App() {
           <Route path="onboarding" element={<OnboardingWizard />} />
           <Route path="staff" element={<StaffPage />} />
           <Route path="kitchen" element={<KitchenDisplay />} />
+          <Route path="captain" element={<CaptainQueue />} />
           <Route path="help/:slug" element={<SwitchGuidePage />} />
         </Route>
         <Route path="/superadmin" element={<SuperadminLayout />}>

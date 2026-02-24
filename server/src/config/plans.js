@@ -17,6 +17,7 @@ export const PLAN_FEATURES = {
     invoice: false,
     csvImport: false,
     onlinePayments: false,
+    roomService: false,
   },
   growth: {
     tableLimit: null,
@@ -30,6 +31,7 @@ export const PLAN_FEATURES = {
     invoice: true,
     csvImport: true,
     onlinePayments: true,
+    roomService: true,
   },
   pro: {
     tableLimit: null,
@@ -43,6 +45,7 @@ export const PLAN_FEATURES = {
     invoice: true,
     csvImport: true,
     onlinePayments: true,
+    roomService: true,
   },
   enterprise: {
     tableLimit: null,
@@ -56,6 +59,7 @@ export const PLAN_FEATURES = {
     invoice: true,
     csvImport: true,
     onlinePayments: true,
+    roomService: true,
   },
 };
 
@@ -67,11 +71,11 @@ export const PLAN_PRICES_INR = {
   enterprise: { monthly: null, yearly: null },
 };
 
-/** Starter: kitchen + manager + cashier. Growth+: kitchen, manager, supervisor, cashier. */
+/** Starter: kitchen + manager + cashier. Growth+: kitchen, manager, supervisor, cashier, captain. */
 export function getAllowedStaffRoles(restaurant) {
   const tier = (restaurant?.plan?.tier || 'starter').toLowerCase();
   if (tier === 'starter') return ['kitchen', 'manager', 'cashier'];
-  return ['kitchen', 'manager', 'supervisor', 'cashier'];
+  return ['kitchen', 'manager', 'supervisor', 'cashier', 'captain'];
 }
 
 export function getPlanFeatures(restaurant) {

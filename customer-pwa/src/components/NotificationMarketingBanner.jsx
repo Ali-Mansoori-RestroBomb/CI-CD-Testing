@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { isIOS, isStandalone } from '../utils/device.js';
 import { getPushSubscription, tryRegisterMarketingPush } from '../utils/push.js';
 import { registerMarketingPushSubscription } from '../api.js';
 
@@ -15,6 +16,7 @@ export default function NotificationMarketingBanner({ restaurantId, restaurantNa
   useEffect(() => {
     if (!restaurantId) return;
     if (typeof Notification === 'undefined') return;
+    if (isIOS() && !isStandalone()) return;
     const permission = Notification.permission;
     if (permission === 'granted') {
       tryRegisterMarketingPush(restaurantId);

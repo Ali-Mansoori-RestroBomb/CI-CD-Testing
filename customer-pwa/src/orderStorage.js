@@ -120,6 +120,8 @@ export function saveCurrentOrder(restaurantId, tableToken, order, tableInfo) {
       items: order.items ?? [],
       estimatedTime: order.estimatedTime,
       createdAt: order.createdAt ?? new Date().toISOString(),
+      status: order.status,
+      captainNote: order.captainNote,
     };
     localStorage.setItem(orderStorageKey(restaurantId, tableToken), JSON.stringify(payload));
   } catch (e) {

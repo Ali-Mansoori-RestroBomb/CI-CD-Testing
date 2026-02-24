@@ -22,15 +22,28 @@ const STATUS_OPTIONS = [
   { value: 'cancelled', label: 'Cancelled' },
 ];
 
+export const ROOM_ORDERS_STATUS_OPTIONS = [
+  { value: '', label: 'All statuses' },
+  { value: 'pending_approval', label: 'Pending approval' },
+  { value: 'rejected', label: 'Rejected' },
+  ...STATUS_OPTIONS.slice(1),
+];
+
 function orderStatusVariant(status) {
   if (['served', 'delivered'].includes(status)) return 'success';
-  if (status === 'cancelled') return 'danger';
+  if (['cancelled', 'rejected'].includes(status)) return 'danger';
+  if (status === 'pending_approval') return 'warning';
   if (['received', 'preparing'].includes(status)) return 'warning';
   if (['ready', 'out_for_delivery'].includes(status)) return 'info';
   return 'neutral';
 }
 
-export default function OrdersPage() {
+export default function OrdersPage({
+  tableType,
+  statusOptions = STATUS_OPTIONS,
+  title = 'Orders',
+  description = 'View and manage orders. Assign riders to delivery orders.',
+}) {
   const user = useAuthStore((s) => s.user);
   const restaurantId = user?.restaurantId;
   const socket = useSocket();
@@ -42,13 +55,13 @@ export default function OrdersPage() {
 
   const fetchOrders = useCallback(() => {
     if (!restaurantId) return;
-    const params = statusFilter ? { status: statusFilter } : {};
+    const params = { ...(statusFilter ? { status: statusFilter } : {}), ...(tableType ? { tableType } : {}) };
     axios
       .get(`/restaurants/${restaurantId}/orders`, { params })
       .then(({ data }) => setOrders(data))
       .catch(() => setError('Failed to load orders'))
       .finally(() => setLoading(false));
-  }, [restaurantId, statusFilter]);
+  }, [restaurantId, statusFilter, tableType]);
 
   const fetchRiders = useCallback(() => {
     if (!restaurantId) return;
@@ -94,8 +107,8 @@ export default function OrdersPage() {
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader
-        title="Orders"
-        description="View and manage orders. Assign riders to delivery orders."
+        title={title}
+        description={description}
       />
 
       {error && (
@@ -114,7 +127,7 @@ export default function OrdersPage() {
           onChange={(e) => setStatusFilter(e.target.value)}
           className="rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-900 shadow-card focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20"
         >
-          {STATUS_OPTIONS.map((opt) => (
+          {statusOptions.map((opt) => (
             <option key={opt.value || 'all'} value={opt.value}>{opt.label}</option>
           ))}
         </select>
@@ -153,8 +166,13 @@ export default function OrdersPage() {
                   )}
                 </p>
               )}
-              {order.orderType === 'dine_in' && (
-                <p className="mb-2 text-sm text-gray-600">Table {order.tableNumber}</p>
+              {(order.orderType === 'dine_in' || order.tableType === 'room') && (
+                <p className="mb-2 text-sm text-gray-600">
+                  {order.tableType === 'room' ? 'Room' : 'Table'} {order.tableNumber}
+                  {order.status === 'rejected' && order.captainNote && (
+                    <span className="block mt-1 text-amber-700">Reason: {order.captainNote}</span>
+                  )}
+                </p>
               )}
               <ul className="mb-4 space-y-1 text-sm text-gray-700">
                 {order.items?.map((item, i) => (

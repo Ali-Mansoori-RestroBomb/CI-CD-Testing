@@ -99,6 +99,12 @@ router.post(
   requireActivePlan,
   tableController.closeSession
 );
+router.post(
+  '/:restaurantId/tables/:tableId/bill-done',
+  requireBilling,
+  requireActivePlan,
+  tableController.markBillDone
+);
 router.get(
   '/:restaurantId/bill-requests',
   requireBilling,

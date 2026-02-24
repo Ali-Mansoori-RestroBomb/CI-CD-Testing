@@ -1,6 +1,7 @@
-import Anthropic from '@anthropic-ai/sdk';
 import MenuItem from '../models/MenuItem.js';
-import { checkAndIncrement } from './claudeBudget.js';
+import { filterMenuForAI } from '../utils/menuForAI.js';
+import client, { AI_MODELS } from './claudeClient.js';
+import { checkAndIncrementBudget } from './claudeBudget.js';
 
 export const PRD_MOODS = ['celebratory', 'light_easy', 'adventurous', 'comfort_food', 'healthy', 'quick_bite'];
 export const MOOD_LABELS = {
@@ -12,15 +13,29 @@ export const MOOD_LABELS = {
   quick_bite: 'Quick Bite',
 };
 
+/** Compact menu line for AI prompt: id|name|category|diet|spice|description. Diet: V=veg, N=non-veg, J=jain, Vn=vegan. */
+export function buildMenuPromptLines(items) {
+  return items
+    .filter((i) => i.isAvailable !== false)
+    .map((i) => {
+      const diet = i.isJain ? 'J' : i.isVegan ? 'Vn' : i.isVeg ? 'V' : 'N';
+      const spice = i.spiceLevel && i.spiceLevel !== 'none' ? `|${i.spiceLevel}` : '';
+      const desc = i.description ? `|${i.description.slice(0, 60)}` : '';
+      return `${i._id}|${i.name}|${i.category || ''}|${diet}${spice}${desc}`;
+    })
+    .join('\n');
+}
+
 /**
  * Generate mood suggestions from Claude for a given restaurant and mood label.
  * @param {string} restaurantId
  * @param {string} moodLabel - e.g. "Light & Easy" or custom text
+ * @param {string} [planTier] - e.g. 'growth', 'pro', 'enterprise' for budget
  * @returns {Promise<Array<{ menuItemId, name, price, imageUrl, reason }>>}
  */
-export async function generateSuggestionsForMood(restaurantId, moodLabel) {
+export async function generateSuggestionsForMood(restaurantId, moodLabel, planTier = 'growth') {
   const items = await MenuItem.find({ restaurantId, isAvailable: true })
-    .select('_id name description price priceVariants category imageUrl')
+    .select('_id name description price priceVariants category imageUrl isVeg isJain isVegan spiceLevel avgRating')
     .sort({ category: 1, sortOrder: 1 })
     .lean();
   if (items.length === 0) return [];
@@ -33,27 +48,26 @@ export async function generateSuggestionsForMood(restaurantId, moodLabel) {
     imageUrl: i.imageUrl,
     reason: 'Featured for your mood',
   }));
-  if (!apiKey || !checkAndIncrement()) return fallback;
+  const budget = await checkAndIncrementBudget(restaurantId, planTier);
+  if (!apiKey || !budget.allowed) return fallback;
 
-  const menuText = items
-    .map((i) => `id=${i._id} name=${i.name} category=${i.category} description=${i.description || ''}`)
-    .join('\n');
-  const anthropic = new Anthropic({ apiKey });
+  const filtered = filterMenuForAI(items, moodLabel, '', []);
+  const menuText = buildMenuPromptLines(filtered);
   const prompt = `You are a restaurant recommender. The customer's mood is: ${moodLabel}.
 
-Menu (one per line, id is the menu item id):
+Menu format: id|name|category|diet(V=veg,N=non-veg,J=jain,Vn=vegan)|spice|description
 ${menuText}
 
 Respond with ONLY a JSON array of 3 to 4 objects. Each object must have: "menuItemId" (string, the id from the menu), "reason" (one short sentence). Choose items that best match the mood. Use the exact menuItemId values from the menu. Example: [{"menuItemId":"abc123","reason":"Perfect for a light bite."}]`;
 
   try {
-    const message = await anthropic.messages.create({
+    const message = await client.messages.create({
       max_tokens: 512,
-      model: process.env.CLAUDE_MODEL || 'claude-sonnet-4-5-20250929',
+      model: AI_MODELS.fast,
       messages: [{ role: 'user', content: prompt }],
     });
     const text = message.content?.[0]?.type === 'text' ? message.content[0].text : '';
-    const itemById = Object.fromEntries(items.map((i) => [i._id.toString(), i]));
+    const itemById = Object.fromEntries(filtered.map((i) => [i._id.toString(), i]));
     const jsonMatch = text.match(/\[[\s\S]*\]/);
     const arr = jsonMatch ? JSON.parse(jsonMatch[0]) : [];
     const suggestions = (Array.isArray(arr) ? arr : [])

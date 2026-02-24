@@ -42,6 +42,10 @@ export default function MenuManager() {
     ingredients: '',
     allergens: '',
     tasteProfile: '',
+    unavailableReason: '',
+    isTodaysSpecial: false,
+    isChefSpecial: false,
+    availableInSlots: [],
   });
   const [uploadingImage, setUploadingImage] = useState(false);
   const [categories, setCategories] = useState([]);
@@ -138,6 +142,10 @@ export default function MenuManager() {
       ingredients: '',
       allergens: '',
       tasteProfile: '',
+      unavailableReason: '',
+      isTodaysSpecial: false,
+      isChefSpecial: false,
+      availableInSlots: [],
     });
     setEditingId(null);
     setShowForm(false);
@@ -251,6 +259,10 @@ export default function MenuManager() {
       ingredients: form.ingredients?.trim() || undefined,
       allergens: form.allergens ? form.allergens.split(',').map((a) => a.trim()).filter(Boolean) : undefined,
       tasteProfile: form.tasteProfile?.trim() || undefined,
+      unavailableReason: form.unavailableReason?.trim()?.slice(0, 100) || undefined,
+      isTodaysSpecial: !!form.isTodaysSpecial,
+      isChefSpecial: !!form.isChefSpecial,
+      availableInSlots: Array.isArray(form.availableInSlots) && form.availableInSlots.length > 0 ? form.availableInSlots : undefined,
     };
     if (editingId) {
       axios
@@ -301,6 +313,10 @@ export default function MenuManager() {
       ingredients: item.ingredients || '',
       allergens: Array.isArray(item.allergens) ? item.allergens.join(', ') : (item.allergens || ''),
       tasteProfile: item.tasteProfile || '',
+      unavailableReason: item.unavailableReason || '',
+      isTodaysSpecial: item.isTodaysSpecial === true,
+      isChefSpecial: item.isChefSpecial === true,
+      availableInSlots: Array.isArray(item.availableInSlots) ? [...item.availableInSlots] : [],
     });
     setEditingId(item._id);
     setShowForm(true);
@@ -498,6 +514,61 @@ export default function MenuManager() {
               onChange={(e) => setForm((p) => ({ ...p, tasteProfile: e.target.value }))}
               placeholder="e.g. Creamy, mild, smoky"
             />
+            {editingId && (
+              <Input
+                label="Unavailable reason (optional)"
+                value={form.unavailableReason}
+                onChange={(e) => setForm((p) => ({ ...p, unavailableReason: e.target.value }))}
+                placeholder="e.g. Sold out, Not today"
+                maxLength={100}
+              />
+            )}
+            <div className="flex flex-wrap gap-4">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={!!form.isTodaysSpecial}
+                  onChange={(e) => setForm((p) => ({ ...p, isTodaysSpecial: e.target.checked }))}
+                  className="rounded border-gray-300"
+                />
+                <span className="text-sm font-medium text-gray-700">Today&apos;s special</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={!!form.isChefSpecial}
+                  onChange={(e) => setForm((p) => ({ ...p, isChefSpecial: e.target.checked }))}
+                  className="rounded border-gray-300"
+                />
+                <span className="text-sm font-medium text-gray-700">Chef&apos;s special</span>
+              </label>
+            </div>
+            {Array.isArray(restaurant?.settings?.serviceSlots) && restaurant.settings.serviceSlots.length > 0 && (
+              <div>
+                <p className="mb-2 text-sm font-medium text-gray-700">Available in (service slots)</p>
+                <p className="mb-2 text-xs text-gray-500">Leave all unchecked for &quot;All slots&quot;</p>
+                <div className="flex flex-wrap gap-3">
+                  {restaurant.settings.serviceSlots.map((slot) => (
+                    <label key={slot.id} className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={(form.availableInSlots || []).includes(slot.id)}
+                        onChange={(e) => {
+                          const current = form.availableInSlots || [];
+                          if (e.target.checked) {
+                            setForm((p) => ({ ...p, availableInSlots: [...current, slot.id] }));
+                          } else {
+                            setForm((p) => ({ ...p, availableInSlots: current.filter((id) => id !== slot.id) }));
+                          }
+                        }}
+                        className="rounded border-gray-300"
+                      />
+                      <span className="text-sm text-gray-700">{slot.name} ({slot.startTime}–{slot.endTime})</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
             <div>
               <label className="mb-2 block text-sm font-medium text-gray-700">Pricing</label>
               <div className="flex gap-4 mb-2">
@@ -729,13 +800,20 @@ export default function MenuManager() {
                           : `₹${item.price}`}
                       </td>
                       <td className="px-4 py-3">
-                        {item.isVeg !== false ? <Badge variant="success">Veg</Badge> : <Badge variant="neutral">Non-veg</Badge>}
+                        <div className="flex flex-wrap gap-1">
+                          {item.isVeg !== false ? <Badge variant="success">Veg</Badge> : <Badge variant="neutral">Non-veg</Badge>}
+                          {item.isTodaysSpecial && <Badge variant="warning">Today&apos;s special</Badge>}
+                          {item.isChefSpecial && <Badge variant="info">Chef&apos;s special</Badge>}
+                        </div>
                       </td>
                       <td className="px-4 py-3">
                         {item.spiceLevel && item.spiceLevel !== 'none' ? <Badge variant="neutral">{item.spiceLevel}</Badge> : '—'}
                       </td>
                       <td className="px-4 py-3">
                         <Badge variant={item.isAvailable ? 'success' : 'danger'}>{item.isAvailable ? 'Available' : 'Unavailable'}</Badge>
+                        {!item.isAvailable && item.unavailableReason && (
+                          <span className="ml-1 text-xs text-gray-500">({item.unavailableReason})</span>
+                        )}
                         <Button variant="ghost" size="sm" className="ml-1" onClick={() => handleToggleAvailable(item)}>
                           {item.isAvailable ? 'Off' : 'On'}
                         </Button>

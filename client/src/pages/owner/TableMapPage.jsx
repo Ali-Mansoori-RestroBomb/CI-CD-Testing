@@ -21,11 +21,13 @@ const BADGE_VARIANT = {
   preparing: 'warning',
   ready: 'info',
   pending_bill: 'neutral',
+  pending_captain: 'warning',
 };
 
 function getStatusLabel(status) {
   if (status === 'free') return 'Free';
   if (status === 'pending_bill') return 'Pending bill';
+  if (status === 'pending_captain') return 'Pending captain';
   return status.replace(/_/g, ' ');
 }
 
@@ -37,9 +39,13 @@ function billWaitingMinutes(billRequestedAt) {
   return min >= 0 ? min : null;
 }
 
-function TableTile({ table, onTakeOrder, mergedGroupLabel, showOccupiedToggle, onToggleOccupied, occupancyToggling }) {
+function TableTile({ table, onTakeOrder, onBillDone, billDoneLoading, mergedGroupLabel, showOccupiedToggle, onToggleOccupied, occupancyToggling }) {
   const variant = BADGE_VARIANT[table.status] || 'neutral';
   const billRequested = !!table.billRequested;
+  const canMarkBillDone =
+    table.hasOpenSession &&
+    table.sessionPaymentStatus !== 'paid' &&
+    (billRequested || table.status === 'pending_bill');
   const orderingEnabled = table.orderingEnabled !== false;
   const borderColor = billRequested
     ? 'border-amber-400 border-l-amber-500'
@@ -49,6 +55,7 @@ function TableTile({ table, onTakeOrder, mergedGroupLabel, showOccupiedToggle, o
         preparing: 'border-l-amber-500',
         ready: 'border-l-blue-500',
         pending_bill: 'border-l-gray-500',
+        pending_captain: 'border-l-purple-500',
       }[table.status] || 'border-l-gray-400';
   const bgClass = billRequested ? 'bg-amber-50 ring-1 ring-amber-200' : 'bg-white';
   return (
@@ -57,9 +64,10 @@ function TableTile({ table, onTakeOrder, mergedGroupLabel, showOccupiedToggle, o
     >
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="text-lg font-semibold text-gray-900">
-          Table {table.tableNumber}
+          {table.tableType === 'room' ? 'Room' : 'Table'} {table.tableNumber}
           {table.label ? ` — ${table.label}` : ''}
-          <span className="font-normal text-gray-500"> ({table.capacity ?? 4} seats)</span>
+          {table.tableType === 'room' && table.floorOrWing ? ` · ${table.floorOrWing}` : ''}
+          <span className="font-normal text-gray-500"> ({table.capacity ?? 4} {table.tableType === 'room' ? 'guests' : 'seats'})</span>
           {mergedGroupLabel && (
             <span className="ml-1 text-xs text-gray-500">· {mergedGroupLabel}</span>
           )}
@@ -125,16 +133,30 @@ function TableTile({ table, onTakeOrder, mergedGroupLabel, showOccupiedToggle, o
       {table.status === 'pending_bill' && !billRequested && (
         <p className="mt-1 text-xs text-gray-500">Session open — close after billing</p>
       )}
-      {onTakeOrder && (
-        <Button
-          size="sm"
-          variant="secondary"
-          className="mt-3 w-full"
-          onClick={() => onTakeOrder(table.tableId)}
-        >
-          Take order
-        </Button>
-      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        {canMarkBillDone && onBillDone && (
+          <Button
+            size="sm"
+            variant="primary"
+            className="flex-1 min-w-0"
+            onClick={() => onBillDone(table.tableId)}
+            loading={billDoneLoading}
+            disabled={billDoneLoading}
+          >
+            Bill done
+          </Button>
+        )}
+        {onTakeOrder && (
+          <Button
+            size="sm"
+            variant="secondary"
+            className={canMarkBillDone && onBillDone ? 'flex-1 min-w-0' : 'w-full'}
+            onClick={() => onTakeOrder(table.tableId)}
+          >
+            Take order
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
@@ -171,6 +193,14 @@ export default function TableMapPage() {
   const [requireTableOccupancy, setRequireTableOccupancy] = useState(false);
   const [requireTableOccupancySaving, setRequireTableOccupancySaving] = useState(false);
   const [occupancyTogglingId, setOccupancyTogglingId] = useState(null);
+  const [billDoneTableId, setBillDoneTableId] = useState(null);
+  const [tableMapTab, setTableMapTab] = useState('dine_in');
+
+  const displayedTables = useMemo(() => {
+    if (tableMapTab === 'rooms') return tables.filter((t) => t.tableType === 'room');
+    return tables.filter((t) => t.tableType !== 'room' || !t.tableType);
+  }, [tables, tableMapTab]);
+  const showRoomTab = restaurant && hasPlanFeature(restaurant, 'roomService');
 
   const fetchTables = useCallback(() => {
     if (!restaurantId) return;
@@ -264,6 +294,18 @@ export default function TableMapPage() {
       .then(() => fetchTables())
       .catch(() => setError('Failed to update table'))
       .finally(() => setOccupancyTogglingId(null));
+  };
+
+  const handleBillDone = (tableId) => {
+    if (!restaurantId) return;
+    const id = tableId?.toString?.() ?? tableId;
+    setBillDoneTableId(id);
+    setError('');
+    axios
+      .post(`/restaurants/${restaurantId}/tables/${id}/bill-done`)
+      .then(() => fetchTables())
+      .catch((err) => setError(err.response?.data?.error || 'Failed to mark bill done'))
+      .finally(() => setBillDoneTableId(null));
   };
 
   const handleDownloadWaitlistQr = () => {
@@ -785,52 +827,73 @@ export default function TableMapPage() {
         </div>
       )}
 
+      {showRoomTab && !loading && tables.length > 0 && (
+        <div className="mb-4 flex gap-2">
+          <button
+            type="button"
+            onClick={() => setTableMapTab('dine_in')}
+            className={`rounded-lg px-4 py-2 text-sm font-medium ${tableMapTab === 'dine_in' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
+          >
+            Dine-in
+          </button>
+          <button
+            type="button"
+            onClick={() => setTableMapTab('rooms')}
+            className={`rounded-lg px-4 py-2 text-sm font-medium ${tableMapTab === 'rooms' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
+          >
+            Rooms
+          </button>
+        </div>
+      )}
+
       {loading ? (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
           {Array.from({ length: 12 }, (_, i) => (
             <Skeleton key={i} className="h-[100px] w-full rounded-xl" />
           ))}
         </div>
-      ) : tables.length === 0 ? (
+      ) : displayedTables.length === 0 ? (
         <EmptyState
           icon={<IconTable />}
-          title="No tables yet"
-          description="Add tables in Setup to see them here."
+          title={tableMapTab === 'rooms' ? 'No rooms yet' : 'No tables yet'}
+          description={tableMapTab === 'rooms' ? 'Add rooms in Rooms to enable room service.' : 'Add tables in Setup to see them here.'}
         />
       ) : (
         <>
-          {tables.some((t) => t.billRequested) && (
+          {displayedTables.some((t) => t.billRequested) && (
             <div className="sticky top-0 z-10 -mx-4 mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 shadow-sm sm:mx-0">
               <span className="text-sm font-semibold text-amber-900">
-                Bill requested: {tables.filter((t) => t.billRequested).map((t) => `Table ${t.tableNumber}`).join(', ')}
+                Bill requested: {displayedTables.filter((t) => t.billRequested).map((t) => `${t.tableType === 'room' ? 'Room' : 'Table'} ${t.tableNumber}`).join(', ')}
               </span>
-              {tables
+              {displayedTables
                 .filter((t) => t.billRequested && t.billRequestedAt)
                 .map((t) => {
                   const waitMin = billWaitingMinutes(t.billRequestedAt);
                   if (waitMin == null || waitMin < BILL_WAITING_THRESHOLD_MIN) return null;
                   return (
                     <span key={t.tableId} className="text-xs text-amber-800">
-                      Table {t.tableNumber} waiting {waitMin} min
+                      {t.tableType === 'room' ? 'Room' : 'Table'} {t.tableNumber} waiting {waitMin} min
                     </span>
                   );
                 })
                 .filter(Boolean)}
             </div>
           )}
-          {tables.some((t) => t.billRequested) && (
+          {displayedTables.some((t) => t.billRequested) && (
             <div className="mb-6">
               <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-amber-700">
                 Asked for bill
               </h2>
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
-                {tables
+                {displayedTables
                   .filter((t) => t.billRequested)
                   .map((t) => (
                     <TableTile
                       key={t.tableId}
                       table={t}
                       onTakeOrder={!isCashier ? (id) => navigate(`/take-order?tableId=${id}`) : undefined}
+                      onBillDone={!isCashier ? handleBillDone : undefined}
+                      billDoneLoading={billDoneTableId === (t.tableId?.toString?.() ?? t.tableId)}
                       mergedGroupLabel={tableToMergedLabel.get(t.tableId?.toString?.() ?? t.tableId)}
                       showOccupiedToggle={requireTableOccupancy && !isCashier}
                       onToggleOccupied={handleToggleTableOccupied}
@@ -841,19 +904,21 @@ export default function TableMapPage() {
             </div>
           )}
           <div>
-            {tables.some((t) => t.billRequested) && (
+            {displayedTables.some((t) => t.billRequested) && (
               <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-500">
-                All tables
+                {tableMapTab === 'rooms' ? 'All rooms' : 'All tables'}
               </h2>
             )}
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
-              {[...tables]
+              {[...displayedTables]
                 .sort((a, b) => (b.billRequested ? 1 : 0) - (a.billRequested ? 1 : 0))
                 .map((t) => (
                   <TableTile
                     key={t.tableId}
                     table={t}
                     onTakeOrder={!isCashier ? (id) => navigate(`/take-order?tableId=${id}`) : undefined}
+                    onBillDone={!isCashier ? handleBillDone : undefined}
+                    billDoneLoading={billDoneTableId === (t.tableId?.toString?.() ?? t.tableId)}
                     mergedGroupLabel={tableToMergedLabel.get(t.tableId?.toString?.() ?? t.tableId)}
                     showOccupiedToggle={requireTableOccupancy && !isCashier}
                     onToggleOccupied={handleToggleTableOccupied}

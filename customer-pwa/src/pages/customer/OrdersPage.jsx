@@ -1,15 +1,38 @@
+import { useMemo } from 'react';
 import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
 import { loadSession } from '../../orderStorage.js';
 import BillView from '../../BillView.jsx';
 
+/** Compute GST breakdown from session orders and restaurant GST % (for bill summary). */
+function computeGstBreakdown(orders, gstRatePercent) {
+  if (!orders?.length) return null;
+  const taxableValue = orders.reduce((sum, o) => sum + (Number(o.subtotal) ?? Number(o.total) ?? 0), 0);
+  if (taxableValue <= 0) return null;
+  const rate = Number(gstRatePercent);
+  if (!Number.isFinite(rate) || rate <= 0) return null;
+  const halfRate = rate / 2;
+  const cgstAmount = (taxableValue * halfRate) / 100;
+  const sgstAmount = (taxableValue * halfRate) / 100;
+  return {
+    taxableValue,
+    cgstPercent: halfRate,
+    sgstPercent: halfRate,
+    cgstAmount,
+    sgstAmount,
+    totalTax: cgstAmount + sgstAmount,
+    grandTotal: taxableValue + cgstAmount + sgstAmount,
+  };
+}
+
 export default function OrdersPage() {
   const ctx = useCustomerSession();
   const {
-    deliveryOnly,
     tableInfo,
     effectiveTableToken,
     currentOrderFromStorage,
+    currentOrderStatus,
     currentOrderStatusLabel,
+    handleClearCurrentOrderAndOrderAgain,
     sessionOrders,
     requestBillLoading,
     requestBillSent,
@@ -18,6 +41,7 @@ export default function OrdersPage() {
     paymentConfig,
     sessionPaymentStatus,
     payingOnline,
+    menu,
     handlePayBillOnline,
     handleViewOrderStatus,
     handleRequestBill,
@@ -29,6 +53,11 @@ export default function OrdersPage() {
       ? loadSession(tableInfo.restaurantId, effectiveTableToken)
       : { orders: [], restaurantName: '', tableNumber: null };
 
+  const gstBreakdown = useMemo(
+    () => computeGstBreakdown(session.orders, menu?.gstRatePercent),
+    [session.orders, menu?.gstRatePercent]
+  );
+
   return (
     <div className="min-h-screen bg-gradient-to-b from-gray-50 to-white px-4 pb-6 pt-5">
       <div className="mx-auto max-w-md space-y-5">
@@ -37,7 +66,31 @@ export default function OrdersPage() {
           <p className="mt-0.5 text-sm text-gray-500">Your orders and bill</p>
         </header>
 
-        {currentOrderFromStorage && (
+        {(currentOrderStatus === 'pending_approval' || currentOrderFromStorage?.status === 'pending_approval') && (
+          <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-sm ring-1 ring-amber-100 animate-pulse">
+            <p className="text-sm font-medium text-amber-900">
+              Your order is awaiting captain approval. You&apos;ll be notified once confirmed.
+            </p>
+          </div>
+        )}
+
+        {(currentOrderStatus === 'rejected' || currentOrderFromStorage?.status === 'rejected') && (
+          <div className="rounded-2xl border border-red-200 bg-red-50 p-4 shadow-sm ring-1 ring-red-100">
+            <p className="text-sm font-semibold text-red-900">Order declined</p>
+            {(currentOrderFromStorage?.captainNote) && (
+              <p className="mt-1 text-sm text-red-800">{currentOrderFromStorage.captainNote}</p>
+            )}
+            <button
+              type="button"
+              onClick={handleClearCurrentOrderAndOrderAgain}
+              className="mt-3 w-full rounded-lg bg-red-600 py-2.5 text-sm font-medium text-white hover:bg-red-700"
+            >
+              Order again
+            </button>
+          </div>
+        )}
+
+        {currentOrderFromStorage && currentOrderStatus !== 'rejected' && currentOrderFromStorage?.status !== 'rejected' && (
           <div className="rounded-2xl border border-gray-200/80 bg-white p-4 shadow-sm ring-1 ring-gray-100">
             <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Current order</p>
             <button
@@ -70,6 +123,7 @@ export default function OrdersPage() {
             restaurantName: tableInfo?.restaurantName ?? session.restaurantName,
             tableNumber: tableInfo?.tableNumber ?? session.tableNumber,
           }}
+          gstBreakdown={gstBreakdown}
           onOrderMore={handleBillOrderMore}
           onRequestBill={handleRequestBill}
           requestBillLoading={requestBillLoading}

@@ -18,6 +18,11 @@ import {
   IconUpsell,
   IconNotifications,
   IconCreditCard,
+  IconClock,
+  IconTag,
+  IconRoomService,
+  IconRoom,
+  IconClipboardList,
 } from '../icons/index.jsx';
 
 const ICON_MAP = {
@@ -25,9 +30,12 @@ const ICON_MAP = {
   '/analytics': IconChart,
   '/menu': IconMenu,
   '/menu/upsell': IconUpsell,
+  '/menu/service-slots': IconClock,
+  '/offers': IconTag,
   '/marketing': IconNotifications,
   '/payments': IconCreditCard,
   '/orders': IconOrders,
+  '/take-order': IconOrders,
   '/tables': IconTable,
   '/table-map': IconTable,
   '/riders': IconRiders,
@@ -35,8 +43,10 @@ const ICON_MAP = {
   '/complaints': IconComplaints,
   '/onboarding': IconSetup,
   '/kitchen': IconKitchen,
+  '/captain': IconRoomService,
+  '/rooms': IconRoom,
+  '/room-orders': IconClipboardList,
   '/staff': IconTeam,
-  '/take-order': IconOrders,
 };
 
 export default function AppLayout({ sidebarLinks, brandName = 'TableOS', userEmail, planLabel }) {

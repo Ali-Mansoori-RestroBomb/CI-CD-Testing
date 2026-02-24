@@ -29,13 +29,32 @@ export default function MenuItemCard({
   }, [instructions]);
 
   const btnAnim = 'transition-transform duration-200 ease-out active:scale-95';
+  const isUnavailable = item.isAvailable === false;
+  const notAvailableInSlot = item.availableNow === false;
+  const canAdd = !isUnavailable && !notAvailableInSlot;
+  const formatSlotTime = (at) => {
+    if (!at || typeof at !== 'string') return '';
+    const [h, m] = at.split(':').map(Number);
+    if (h === 0 && m === 0) return '12 AM';
+    if (h === 12) return m ? `12:${String(m).padStart(2, '0')} PM` : '12 PM';
+    if (h > 12) return `${h - 12}${m ? `:${String(m).padStart(2, '0')}` : ''} PM`;
+    return `${h}${m ? `:${String(m).padStart(2, '0')}` : ''} AM`;
+  };
 
   return (
-    <div className="rounded-xl border border-gray-100 bg-white p-4 shadow-sm transition-shadow duration-200 hover:shadow-md sm:p-5">
+    <div className={`rounded-xl border border-gray-100 p-4 shadow-sm transition-shadow duration-200 sm:p-5 ${!canAdd ? 'bg-gray-50 opacity-90' : 'bg-white hover:shadow-md'}`}>
       <div className="flex gap-4">
         <div className="min-w-0 flex-1">
-          <span className="text-base font-semibold text-gray-900 sm:text-lg">{item.name}</span>
+          <span className={`text-base font-semibold sm:text-lg ${isUnavailable ? 'text-gray-600' : 'text-gray-900'}`}>{item.name}</span>
           <div className="mt-1 flex flex-wrap gap-1.5">
+            {isUnavailable && (
+              <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-800">Unavailable</span>
+            )}
+            {notAvailableInSlot && (
+              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800" title={item.nextAvailableSlot || item.nextAvailableAt}>
+                {item.nextAvailableAt ? `Available from ${formatSlotTime(item.nextAvailableAt)}` : item.nextAvailableSlot ? `Available in ${item.nextAvailableSlot}` : 'Available later'}
+              </span>
+            )}
             {item.isVeg !== false && (
               <span className="rounded bg-green-100 px-1.5 py-0.5 text-xs text-green-800">Veg</span>
             )}
@@ -44,12 +63,21 @@ export default function MenuItemCard({
                 {SPICE_LABELS[item.spiceLevel]}
               </span>
             )}
+            {item.isTodaysSpecial && (
+              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">Today&apos;s special</span>
+            )}
+            {item.isChefSpecial && (
+              <span className="rounded bg-primary-100 px-1.5 py-0.5 text-xs font-medium text-primary-800">Chef&apos;s special</span>
+            )}
             {isSuggested && (
               <span className="rounded bg-primary-100 px-1.5 py-0.5 text-xs text-primary-800">
                 Highly reordered
               </span>
             )}
           </div>
+          {isUnavailable && item.unavailableReason && (
+            <p className="mt-1 text-sm text-red-700">{item.unavailableReason}</p>
+          )}
           {item.description && (
             <p className="mt-1 line-clamp-2 text-sm text-gray-500">{item.description}</p>
           )}
@@ -125,16 +153,23 @@ export default function MenuItemCard({
             ) : (
               <div className="h-28 w-28 rounded-xl bg-gray-100 sm:h-32 sm:w-32" />
             )}
-            <button
-              type="button"
-              onClick={() => onAddToCart(item, 1)}
-              className={`absolute bottom-0 right-0 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-bl-xl rounded-tr-xl bg-primary-600 px-2.5 py-2 text-sm font-medium text-white shadow-md ${btnAnim} hover:bg-primary-700 active:scale-90`}
-              aria-label="Add"
-            >
-              ADD +
-            </button>
+            {canAdd && (
+              <button
+                type="button"
+                onClick={() => onAddToCart(item, 1)}
+                className={`absolute bottom-0 right-0 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-bl-xl rounded-tr-xl bg-primary-600 px-2.5 py-2 text-sm font-medium text-white shadow-md ${btnAnim} hover:bg-primary-700 active:scale-90`}
+                aria-label="Add"
+              >
+                ADD +
+              </button>
+            )}
+            {!canAdd && (
+              <div className="absolute bottom-0 right-0 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-bl-xl rounded-tr-xl bg-gray-300 px-2.5 py-2 text-sm font-medium text-gray-500 cursor-not-allowed" aria-hidden>
+                —
+              </div>
+            )}
           </div>
-          {cartQty > 0 && (
+          {cartQty > 0 && canAdd && (
             <div className="flex min-h-[44px] items-center gap-1">
               <button
                 type="button"

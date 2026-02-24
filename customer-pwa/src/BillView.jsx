@@ -8,6 +8,7 @@ function formatTime(iso) {
 
 export default function BillView({
   session,
+  gstBreakdown = null,
   onOrderMore,
   onRequestBill,
   requestBillLoading,
@@ -32,6 +33,7 @@ export default function BillView({
     });
     return { grandTotal: total, byOrder: list };
   }, [orders]);
+  const displayTotal = gstBreakdown?.grandTotal ?? grandTotal;
 
   // Show "Pay Online" if post-pay or both, and online is available
   const showPayOnline = !isPaid &&
@@ -87,14 +89,37 @@ export default function BillView({
               </div>
             ))}
             <div className="space-y-1.5 border-t border-gray-200 pt-4">
-              <div className="flex justify-between text-sm text-gray-600">
-                <span>Item total</span>
-                <span>₹{grandTotal.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between text-base font-semibold text-gray-900 pt-1">
-                <span>To pay</span>
-                <span>₹{grandTotal.toFixed(2)}</span>
-              </div>
+              {gstBreakdown ? (
+                <>
+                  <div className="flex justify-between text-sm text-gray-600">
+                    <span>Subtotal</span>
+                    <span>₹{(gstBreakdown.taxableValue ?? grandTotal).toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between text-sm text-gray-600">
+                    <span>CGST @ {(gstBreakdown.cgstPercent ?? 0).toFixed(1)}%</span>
+                    <span>₹{(gstBreakdown.cgstAmount ?? 0).toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between text-sm text-gray-600">
+                    <span>SGST @ {(gstBreakdown.sgstPercent ?? 0).toFixed(1)}%</span>
+                    <span>₹{(gstBreakdown.sgstAmount ?? 0).toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between text-base font-semibold text-gray-900 pt-1">
+                    <span>To pay</span>
+                    <span>₹{(gstBreakdown.grandTotal ?? grandTotal).toFixed(2)}</span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex justify-between text-sm text-gray-600">
+                    <span>Item total</span>
+                    <span>₹{grandTotal.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between text-base font-semibold text-gray-900 pt-1">
+                    <span>To pay</span>
+                    <span>₹{grandTotal.toFixed(2)}</span>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -129,14 +154,14 @@ export default function BillView({
         )}
 
         {/* Pay Online button for post-pay dine-in */}
-        {showPayOnline && grandTotal > 0 && (
+        {showPayOnline && displayTotal > 0 && (
           <button
             type="button"
-            onClick={() => onPayOnline?.(grandTotal)}
+            onClick={() => onPayOnline?.(displayTotal)}
             disabled={payingOnline}
             className="w-full rounded-xl bg-blue-600 py-3.5 font-semibold text-white shadow-sm transition active:scale-[0.98] hover:bg-blue-700 disabled:opacity-60"
           >
-            {payingOnline ? 'Processing…' : `Pay Online – ₹${grandTotal.toFixed(2)}`}
+            {payingOnline ? 'Processing…' : `Pay Online – ₹${displayTotal.toFixed(2)}`}
           </button>
         )}
 

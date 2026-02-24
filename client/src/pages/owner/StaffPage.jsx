@@ -14,6 +14,7 @@ export default function StaffPage() {
   const restaurant = useRestaurant();
   const restaurantId = user?.restaurantId;
   const canAddSupervisor = restaurant && hasPlanFeature(restaurant, 'delivery');
+  const canAddCaptain = restaurant && hasPlanFeature(restaurant, 'roomService');
   const [staff, setStaff] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -45,6 +46,7 @@ export default function StaffPage() {
         ...(canAddSupervisor ? [{ value: 'supervisor', label: 'Supervisor' }] : []),
         { value: 'kitchen', label: 'Kitchen' },
         { value: 'cashier', label: 'Cashier' },
+        ...(canAddCaptain ? [{ value: 'captain', label: 'Captain', title: 'Manages room service approval queue' }] : []),
       ];
 
   const handleAdd = (e) => {
@@ -81,7 +83,7 @@ export default function StaffPage() {
       .finally(() => setDeleteId(null));
   };
 
-  const roleLabel = (r) => (r === 'manager' ? 'Manager' : r === 'supervisor' ? 'Supervisor' : r === 'cashier' ? 'Cashier' : 'Kitchen');
+  const roleLabel = (r) => (r === 'manager' ? 'Manager' : r === 'supervisor' ? 'Supervisor' : r === 'cashier' ? 'Cashier' : r === 'captain' ? 'Captain' : 'Kitchen');
 
   return (
     <div className="mx-auto max-w-4xl">
@@ -131,13 +133,17 @@ export default function StaffPage() {
                 value={addRole}
                 onChange={(e) => setAddRole(e.target.value)}
                 className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
+                title={roleOptions.find((o) => o.value === addRole)?.title}
               >
                 {roleOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
+                  <option key={opt.value} value={opt.value} title={opt.title}>
                     {opt.label}
                   </option>
                 ))}
               </select>
+              {addRole === 'captain' && (
+                <p className="mt-1 text-xs text-gray-500">Manages room service approval queue.</p>
+              )}
             </div>
           </div>
           <Button type="submit" variant="primary" loading={addLoading} className="mt-3">

@@ -46,6 +46,8 @@ export function requireRestaurantRole(...roles) {
 export const requireOwnerOrManager = [authenticate, requireRestaurantRole('owner', 'manager')];
 export const requireOrdersTableMap = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor')];
 export const requireKitchen = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen')];
+/** Room service approval queue. Captain cannot touch dine-in kitchen orders. */
+export const requireCaptain = [authenticate, requireRestaurantRole('owner', 'manager', 'captain')];
 /** Billing-only: tables list, bill, invoice, close-session, bill-requests. Cashier can use these. */
 export const requireBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier')];
 /** Table map data (active-by-table). Cashier can see table status / asked for bill. */

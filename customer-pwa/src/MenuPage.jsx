@@ -813,6 +813,8 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
     return acc;
   }, {});
   const categoryKeys = Object.keys(itemsByCategory);
+  const todaysSpecials = itemsFilteredByVeg.filter((item) => item.isTodaysSpecial);
+  const chefSpecials = itemsFilteredByVeg.filter((item) => item.isChefSpecial);
   const recommendedFilteredBySearch =
     activeCategory === RECOMMENDED_CATEGORY && searchLower
       ? customerSuggestions.filter(
@@ -916,6 +918,25 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
 
   if (view === 'bill') {
     const session = loadSession(tableInfo.restaurantId, effectiveTableToken);
+    let billGstBreakdown = null;
+    const gstRate = menu?.gstRatePercent;
+    if (session.orders?.length && gstRate > 0) {
+      const taxableValue = session.orders.reduce((s, o) => s + (Number(o.subtotal) ?? Number(o.total) ?? 0), 0);
+      if (taxableValue > 0) {
+        const halfRate = gstRate / 2;
+        const cgstAmount = (taxableValue * halfRate) / 100;
+        const sgstAmount = (taxableValue * halfRate) / 100;
+        billGstBreakdown = {
+          taxableValue,
+          cgstPercent: halfRate,
+          sgstPercent: halfRate,
+          cgstAmount,
+          sgstAmount,
+          totalTax: cgstAmount + sgstAmount,
+          grandTotal: taxableValue + cgstAmount + sgstAmount,
+        };
+      }
+    }
     return (
       <BillView
         session={{
@@ -923,6 +944,7 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
           restaurantName: tableInfo.restaurantName,
           tableNumber: tableInfo.tableNumber,
         }}
+        gstBreakdown={billGstBreakdown}
         onOrderMore={handleBillOrderMore}
         onRequestBill={handleRequestBill}
         requestBillLoading={requestBillLoading}
@@ -1105,7 +1127,90 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
         deliveryOnly={deliveryOnly}
       />
 
-      {menu?.banners?.length > 0 && <BannerCarousel banners={menu.banners} />}
+      {menu?.banners?.length > 0 && (
+        <section className="mx-auto max-w-2xl px-4 pt-2 sm:px-6">
+          <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">Current offers</h2>
+          <BannerCarousel banners={menu.banners} />
+        </section>
+      )}
+
+      {todaysSpecials.length > 0 && (
+        <section className="mx-auto max-w-2xl px-4 py-4 sm:px-6">
+          <h2 className="mb-4 text-lg font-bold text-gray-900 sm:text-xl">Today&apos;s special</h2>
+          <div className="space-y-4">
+            {todaysSpecials.map((item) => {
+              const itemId = item._id?.toString?.() ?? item._id;
+              const qty =
+                cart.find(
+                  (c) =>
+                    (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
+                    c.price === getEffectivePrice(item)
+                )?.quantity || 0;
+              return (
+                <MenuItemCard
+                  key={item._id}
+                  item={item}
+                  effectivePrice={getEffectivePrice(item)}
+                  cartQty={qty}
+                  instructions={instructions[item._id] || ''}
+                  showVariantSelector={showVariantSelector}
+                  selectedVariant={selectedVariantByItem[itemId]}
+                  dishSummary={dishSummaryMap[itemId]}
+                  isSuggested={suggestionIds.has(itemId)}
+                  tablePriceZone={tablePriceZone}
+                  onAddToCart={addToCart}
+                  onSetInstruction={(id, value) => setCartInstruction(id, value)}
+                  onVariantSelect={handleVariantSelect}
+                  onSeeReviews={(item, summary) => setReviewModalDish({ item, summary })}
+                  onViewDetail={(item) => {
+                    setSelectedItemDetail(item);
+                    setDetailSheetQty(1);
+                  }}
+                />
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {chefSpecials.length > 0 && (
+        <section className="mx-auto max-w-2xl px-4 py-4 sm:px-6">
+          <h2 className="mb-4 text-lg font-bold text-gray-900 sm:text-xl">Chef&apos;s special</h2>
+          <div className="space-y-4">
+            {chefSpecials.map((item) => {
+              const itemId = item._id?.toString?.() ?? item._id;
+              const qty =
+                cart.find(
+                  (c) =>
+                    (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
+                    c.price === getEffectivePrice(item)
+                )?.quantity || 0;
+              return (
+                <MenuItemCard
+                  key={item._id}
+                  item={item}
+                  effectivePrice={getEffectivePrice(item)}
+                  cartQty={qty}
+                  instructions={instructions[item._id] || ''}
+                  showVariantSelector={showVariantSelector}
+                  selectedVariant={selectedVariantByItem[itemId]}
+                  dishSummary={dishSummaryMap[itemId]}
+                  isSuggested={suggestionIds.has(itemId)}
+                  tablePriceZone={tablePriceZone}
+                  onAddToCart={addToCart}
+                  onSetInstruction={(id, value) => setCartInstruction(id, value)}
+                  onVariantSelect={handleVariantSelect}
+                  onSeeReviews={(item, summary) => setReviewModalDish({ item, summary })}
+                  onViewDetail={(item) => {
+                    setSelectedItemDetail(item);
+                    setDetailSheetQty(1);
+                  }}
+                />
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <VegFilter value={vegFilter} onChange={setVegFilter} />
 

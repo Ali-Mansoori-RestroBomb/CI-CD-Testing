@@ -1,8 +1,8 @@
-import Anthropic from '@anthropic-ai/sdk';
 import Order from '../models/Order.js';
 import Review from '../models/Review.js';
 import Restaurant from '../models/Restaurant.js';
-import { checkAndIncrement } from './claudeBudget.js';
+import client, { AI_MODELS } from './claudeClient.js';
+import { checkAndIncrementBudget } from './claudeBudget.js';
 
 function buildDishMapFromOrders(orders) {
   const map = {};
@@ -20,7 +20,7 @@ function buildDishMapFromOrders(orders) {
 
 export async function generateDigestForRestaurant(restaurantId) {
   const restaurant = await Restaurant.findById(restaurantId)
-    .select('name settings.timezone')
+    .select('name settings.timezone plan.tier')
     .lean();
   if (!restaurant) return null;
 
@@ -78,11 +78,11 @@ Last 7 days:
   }
 
   const apiKey = process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY;
-  if (!apiKey || !checkAndIncrement()) {
+  const budget = await checkAndIncrementBudget(restaurantId, restaurant.plan?.tier || 'growth');
+  if (!apiKey || !budget.allowed) {
     return { rawText: fallbackText, briefing: null };
   }
 
-  const anthropic = new Anthropic({ apiKey });
   const prompt = `You are an analyst for a restaurant. Based on this weekly data, provide a structured Monday Briefing. Use exactly these section headers (one per line) and your content below each.
 
 OBSERVATION
@@ -100,9 +100,9 @@ EXPECTED LIFT
 ${summaryText}`;
 
   try {
-    const message = await anthropic.messages.create({
+    const message = await client.messages.create({
       max_tokens: 400,
-      model: process.env.CLAUDE_MODEL || 'claude-sonnet-4-5-20250929',
+      model: AI_MODELS.smart,
       messages: [{ role: 'user', content: prompt }],
     });
     const text = message.content?.[0]?.type === 'text' ? message.content[0].text.trim() : '';

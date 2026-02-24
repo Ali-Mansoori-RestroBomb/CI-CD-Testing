@@ -5,12 +5,14 @@ import WaitlistEntry from '../models/WaitlistEntry.js';
 import MergedTable from '../models/MergedTable.js';
 import MenuItem from '../models/MenuItem.js';
 import Restaurant from '../models/Restaurant.js';
+import Offer from '../models/Offer.js';
 import Rider from '../models/Rider.js';
 import Customer from '../models/Customer.js';
 import { calculateETA } from '../services/eta.service.js';
 import { printOrderReceipt } from '../services/printer.service.js';
 import { sendPushForOrder } from '../services/push.service.js';
 import { hasPlanFeature } from '../config/plans.js';
+import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -47,6 +49,8 @@ export async function createOrder(req, res, next) {
       delivery: deliveryPayload,
       moodSelected,
       paymentMethod: paymentMethodBody,
+      offerCode,
+      offerId,
     } = req.body;
 
     if (!restaurantId || !items || !Array.isArray(items) || items.length === 0) {
@@ -78,12 +82,16 @@ export async function createOrder(req, res, next) {
     }
 
     const menuItemIds = items.map((i) => i.menuItemId).filter(Boolean);
-    const menuItems = await MenuItem.find({
-      _id: { $in: menuItemIds },
-      restaurantId,
-      isAvailable: true,
-    }).lean();
+    const [restaurantForSlot, menuItems] = await Promise.all([
+      Restaurant.findById(restaurantId).select('settings.timezone settings.serviceSlots').lean(),
+      MenuItem.find({
+        _id: { $in: menuItemIds },
+        restaurantId,
+        isAvailable: true,
+      }).lean(),
+    ]);
     const menuMap = new Map(menuItems.map((m) => [m._id.toString(), m]));
+    const currentSlotIds = getCurrentSlotIds(restaurantForSlot || {});
 
     const orderItems = [];
     let subtotal = 0;
@@ -107,6 +115,11 @@ export async function createOrder(req, res, next) {
       }
       const menuItem = menuMap.get(line.menuItemId?.toString());
       if (!menuItem || !line.quantity || line.quantity < 1) continue;
+      if (currentSlotIds.length > 0 && !currentSlotIds.some((sid) => isItemAvailableInSlot(menuItem, sid))) {
+        return res.status(400).json({
+          error: 'One or more items are not available in the current service slot. Please check the menu.',
+        });
+      }
       const qty = Number(line.quantity);
       let price = menuItem.price;
       const sentPrice = line.price != null ? Number(line.price) : null;
@@ -134,7 +147,7 @@ export async function createOrder(req, res, next) {
       return res.status(400).json({ error: 'No valid items' });
     }
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings name paymentConfig').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('settings name paymentConfig plan').lean();
     const settings = restaurant?.settings || {};
     if (!isDelivery && table && settings.requireTableOccupancy === true && table.orderingEnabled !== true) {
       return res.status(403).json({
@@ -142,11 +155,70 @@ export async function createOrder(req, res, next) {
         message: 'This table is not currently in use. Please ask a staff member to activate ordering for you.',
       });
     }
+    if (!isDelivery && table?.tableType === 'room') {
+      if (!hasPlanFeature(restaurant, 'roomService')) {
+        return res.status(403).json({ error: 'Room service is available on Growth plan and above' });
+      }
+      if (!restaurant?.settings?.roomServiceEnabled) {
+        return res.status(403).json({ error: 'Room service is not enabled for this restaurant' });
+      }
+      const pendingForRoom = await Order.findOne({
+        restaurantId,
+        tableId: table._id,
+        status: 'pending_approval',
+      });
+      if (pendingForRoom) {
+        return res.status(409).json({
+          error: 'ORDER_PENDING_APPROVAL',
+          message: 'You already have an order awaiting approval. Please wait for the captain to confirm.',
+        });
+      }
+    }
+    let discountAmount = 0;
+    let appliedOffer = undefined;
+    if (offerId || (offerCode && String(offerCode).trim())) {
+      const now = new Date();
+      const offerQuery = { restaurantId, isActive: true, startAt: { $lte: now }, endAt: { $gte: now } };
+      if (offerId) offerQuery._id = offerId;
+      else offerQuery.code = String(offerCode).trim();
+      const offer = await Offer.findOne(offerQuery).lean();
+      if (!offer) {
+        return res.status(400).json({ error: 'Invalid or expired offer code' });
+      }
+      let applicableSubtotal = subtotal;
+      if (Array.isArray(offer.itemIds) && offer.itemIds.length > 0) {
+        const idSet = new Set(offer.itemIds.map((id) => id.toString()));
+        applicableSubtotal = orderItems
+          .filter((i) => i.menuItemId && idSet.has(i.menuItemId.toString()))
+          .reduce((sum, i) => sum + i.price * i.quantity, 0);
+      }
+      const minOrder = Number(offer.minOrderAmount) || 0;
+      if (applicableSubtotal < minOrder) {
+        return res.status(400).json({
+          error: minOrder ? `This offer requires a minimum order of ₹${minOrder}` : 'Offer not applicable to this order',
+        });
+      }
+      if (offer.type === 'percentage') {
+        discountAmount = Math.round((applicableSubtotal * Math.min(100, Math.max(0, offer.value))) / 100);
+      } else {
+        discountAmount = Math.min(offer.value, applicableSubtotal);
+      }
+      discountAmount = Math.min(discountAmount, subtotal);
+      appliedOffer = {
+        offerId: offer._id,
+        code: offer.code || undefined,
+        label: offer.label,
+        discountAmount,
+      };
+    }
+
+    const subtotalAfterDiscount = subtotal - discountAmount;
+
     let deliveryCharge = 0;
     if (isDelivery) {
       deliveryCharge = Number(settings.deliveryCharge) || 0;
       const minOrderValue = Number(settings.minOrderValue) || 0;
-      if (subtotal < minOrderValue) {
+      if (subtotalAfterDiscount < minOrderValue) {
         return res.status(400).json({
           error: `Minimum order value is ₹${minOrderValue}`,
         });
@@ -201,6 +273,8 @@ export async function createOrder(req, res, next) {
       (dineInMode === 'both' && paymentMethodBody && paymentMethodBody !== 'cash')
     );
 
+    const isRoomOrder = !isDelivery && table?.tableType === 'room';
+    const total = subtotalAfterDiscount + deliveryCharge;
     const orderData = {
       restaurantId,
       orderType: isDelivery ? 'delivery' : 'dine_in',
@@ -213,14 +287,16 @@ export async function createOrder(req, res, next) {
       items: orderItems,
       subtotal,
       deliveryCharge,
-      total: subtotal + deliveryCharge,
-      status: needsPrePay ? 'payment_pending' : 'received',
+      total,
+      ...(appliedOffer && { appliedOffer }),
+      status: isRoomOrder ? 'pending_approval' : (needsPrePay ? 'payment_pending' : 'received'),
+      tableType: isRoomOrder ? 'room' : 'dine_in',
       estimatedTime,
       moodSelected: moodSelected ? String(moodSelected).trim().slice(0, 100) : undefined,
       payment: {
         method: paymentMethod,
         status: paymentMethod === 'cash' ? 'pending' : 'pending',
-        amount: Math.round((subtotal + deliveryCharge) * 100), // paise
+        amount: Math.round(total * 100), // paise
         currency: settings.currency || 'INR',
       },
     };
@@ -244,13 +320,16 @@ export async function createOrder(req, res, next) {
       );
     }
 
-    // Only notify kitchen and print if NOT waiting for payment
-    if (!needsPrePay) {
-      const io = req.app.get('io');
+    // Room orders: notify captain queue only; no kitchen, no print until approved
+    const io = req.app.get('io');
+    if (order.status === 'pending_approval') {
+      if (io) {
+        io.to(`restaurant:${restaurantId}`).emit('room:order_pending', order.toObject());
+      }
+    } else if (!needsPrePay) {
       if (io) {
         io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
       }
-
       await printOrderReceipt(order, restaurant?.name || 'Restaurant');
     }
 
@@ -276,12 +355,16 @@ export async function createManualOrder(req, res, next) {
     }
 
     const menuItemIds = items.map((i) => i.menuItemId).filter(Boolean);
-    const menuItems = await MenuItem.find({
-      _id: { $in: menuItemIds },
-      restaurantId,
-      isAvailable: true,
-    }).lean();
+    const [restaurantForSlot, menuItems] = await Promise.all([
+      Restaurant.findById(restaurantId).select('settings.timezone settings.serviceSlots').lean(),
+      MenuItem.find({
+        _id: { $in: menuItemIds },
+        restaurantId,
+        isAvailable: true,
+      }).lean(),
+    ]);
     const menuMap = new Map(menuItems.map((m) => [m._id.toString(), m]));
+    const currentSlotIds = getCurrentSlotIds(restaurantForSlot || {});
 
     const orderItems = [];
     let subtotal = 0;
@@ -289,6 +372,11 @@ export async function createManualOrder(req, res, next) {
     for (const line of items) {
       const menuItem = menuMap.get(line.menuItemId?.toString());
       if (!menuItem || !line.quantity || line.quantity < 1) continue;
+      if (currentSlotIds.length > 0 && !currentSlotIds.some((sid) => isItemAvailableInSlot(menuItem, sid))) {
+        return res.status(400).json({
+          error: 'One or more items are not available in the current service slot. Please check the menu.',
+        });
+      }
       const qty = Number(line.quantity);
       let price = menuItem.price;
       const sentPrice = line.price != null ? Number(line.price) : null;
@@ -406,12 +494,18 @@ function sortOrdersByKitchenPriority(orders) {
 export async function listOrders(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { status, limit = 50, view } = req.query;
+    const { status, limit = 50, view, tableType } = req.query;
     const filter = { restaurantId };
     if (status) {
       const statuses = status.split(',').map((s) => s.trim()).filter(Boolean);
       if (statuses.length) filter.status = { $in: statuses };
     }
+    if (view === 'kitchen') {
+      filter.status = filter.status
+        ? { ...filter.status, $nin: ['pending_approval', 'rejected'] }
+        : { $nin: ['pending_approval', 'rejected'] };
+    }
+    if (tableType === 'room') filter.tableType = 'room';
     let orders = await Order.find(filter)
       .sort({ createdAt: -1 })
       .limit(Math.min(Number(limit) || 50, 100))
@@ -490,8 +584,8 @@ export async function getActiveOrdersByTable(req, res, next) {
     const restaurantId = assertRestaurantMatch(req);
     const [restaurant, tables, openSessions, waitlistEntries, learnedAvgDining] = await Promise.all([
       Restaurant.findById(restaurantId).select('settings').lean(),
-      Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }).select('_id tableNumber label capacity orderingEnabled').lean(),
-      TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt').lean(),
+      Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }).select('_id tableNumber label capacity orderingEnabled tableType floorOrWing').lean(),
+      TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt payment').lean(),
       WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
       getLearnedAvgDiningMinutes(restaurantId),
     ]);
@@ -523,15 +617,24 @@ export async function getActiveOrdersByTable(req, res, next) {
       tables.map(async (table) => {
         const openSession = sessionByTableId.get(table._id.toString());
         if (!openSession) {
+          const pendingRoomOrder = table.tableType === 'room'
+            ? await Order.findOne({
+                restaurantId,
+                tableId: table._id,
+                status: 'pending_approval',
+              }).select('_id orderNumber').lean()
+            : null;
           return {
             tableId: table._id,
             tableNumber: table.tableNumber,
             label: table.label,
             capacity: table.capacity ?? 4,
             orderingEnabled: table.orderingEnabled !== false,
-            status: 'free',
-            orderId: null,
-            orderNumber: null,
+            tableType: table.tableType || 'dine_in',
+            floorOrWing: table.floorOrWing,
+            status: pendingRoomOrder ? 'pending_captain' : 'free',
+            orderId: pendingRoomOrder?._id ?? null,
+            orderNumber: pendingRoomOrder?.orderNumber ?? null,
             hasOpenSession: false,
           };
         }
@@ -552,7 +655,8 @@ export async function getActiveOrdersByTable(req, res, next) {
           .sort({ createdAt: -1 })
           .select('_id orderNumber status customerId')
           .lean();
-        const status = activeOrder ? activeOrder.status : 'pending_bill';
+        let status = activeOrder ? activeOrder.status : 'pending_bill';
+        if (latestOrder?.status === 'pending_approval') status = 'pending_captain';
         const startedAt = openSession.startedAt;
         const expectedFreeAtMs = openSession.expectedFreeAt;
         const estimatedMinutesUntilFree = Math.max(0, Math.round((expectedFreeAtMs - nowMs) / 60000));
@@ -562,6 +666,8 @@ export async function getActiveOrdersByTable(req, res, next) {
           label: table.label,
           capacity: table.capacity ?? 4,
           orderingEnabled: table.orderingEnabled !== false,
+          tableType: table.tableType || 'dine_in',
+          floorOrWing: table.floorOrWing,
           status,
           orderId: latestOrder?._id,
           orderNumber: latestOrder?.orderNumber,
@@ -571,6 +677,7 @@ export async function getActiveOrdersByTable(req, res, next) {
           estimatedMinutesUntilFree,
           billRequested: !!openSession.billRequestedAt,
           ...(openSession.billRequestedAt && { billRequestedAt: openSession.billRequestedAt }),
+          sessionPaymentStatus: openSession.payment?.status === 'paid' ? 'paid' : 'unpaid',
           _customerId: latestOrder?.customerId,
         };
       })

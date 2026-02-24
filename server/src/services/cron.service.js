@@ -131,12 +131,20 @@ export function startMoodPresetsCron() {
         })
           .select('_id plan.tier')
           .lean();
+        const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
         for (const r of restaurants) {
           if (!hasPlanFeature(r, 'mood')) continue;
+          const recentOrder = await Order.findOne({
+            restaurantId: r._id,
+            createdAt: { $gte: sevenDaysAgo },
+          })
+            .select('_id')
+            .lean();
+          if (!recentOrder) continue;
           const presets = {};
           for (const mood of PRD_MOODS) {
             const label = MOOD_LABELS[mood] || mood.replace(/_/g, ' ');
-            const suggestions = await generateSuggestionsForMood(r._id, label);
+            const suggestions = await generateSuggestionsForMood(r._id, label, r.plan?.tier || 'growth');
             presets[mood] = suggestions;
           }
           await Restaurant.updateOne(

@@ -39,6 +39,21 @@ export default function OffersPage() {
   const [form, setForm] = useState(emptyBanner());
   const [uploadingImage, setUploadingImage] = useState(false);
   const [formError, setFormError] = useState('');
+  const [offers, setOffers] = useState([]);
+  const [offersLoading, setOffersLoading] = useState(false);
+  const [showOfferForm, setShowOfferForm] = useState(false);
+  const [editingOfferId, setEditingOfferId] = useState(null);
+  const [offerForm, setOfferForm] = useState({
+    label: '',
+    type: 'percentage',
+    value: 10,
+    minOrderAmount: '',
+    code: '',
+    startAt: '',
+    endAt: '',
+  });
+  const [offerSaving, setOfferSaving] = useState(false);
+  const [offerFormError, setOfferFormError] = useState('');
 
   const fetchBanners = () => {
     if (!restaurantId) return;
@@ -50,8 +65,22 @@ export default function OffersPage() {
       .finally(() => setLoading(false));
   };
 
+  const fetchOffers = () => {
+    if (!restaurantId) return;
+    setOffersLoading(true);
+    axios
+      .get(`/restaurants/${restaurantId}/offers`)
+      .then(({ data }) => setOffers(data.offers || []))
+      .catch(() => {})
+      .finally(() => setOffersLoading(false));
+  };
+
   useEffect(() => {
     fetchBanners();
+  }, [restaurantId]);
+
+  useEffect(() => {
+    fetchOffers();
   }, [restaurantId]);
 
   const openAdd = () => {
@@ -173,6 +202,82 @@ export default function OffersPage() {
       .finally(() => setSaving(false));
   };
 
+  const openAddOffer = () => {
+    setOfferForm({
+      label: '',
+      type: 'percentage',
+      value: 10,
+      minOrderAmount: '',
+      code: '',
+      startAt: '',
+      endAt: '',
+    });
+    setEditingOfferId(null);
+    setShowOfferForm(true);
+    setOfferFormError('');
+  };
+
+  const openEditOffer = (offer) => {
+    setOfferForm({
+      label: offer.label || '',
+      type: offer.type || 'percentage',
+      value: offer.value ?? 10,
+      minOrderAmount: offer.minOrderAmount != null ? offer.minOrderAmount : '',
+      code: offer.code || '',
+      startAt: offer.startAt ? new Date(offer.startAt).toISOString().slice(0, 16) : '',
+      endAt: offer.endAt ? new Date(offer.endAt).toISOString().slice(0, 16) : '',
+    });
+    setEditingOfferId(offer._id);
+    setShowOfferForm(true);
+    setOfferFormError('');
+  };
+
+  const handleOfferSubmit = (e) => {
+    e.preventDefault();
+    setOfferFormError('');
+    if (!offerForm.label?.trim() || offerForm.value == null) {
+      setOfferFormError('Label and value are required');
+      return;
+    }
+    if (!offerForm.startAt || !offerForm.endAt) {
+      setOfferFormError('Start and end date are required');
+      return;
+    }
+    setOfferSaving(true);
+    const payload = {
+      label: offerForm.label.trim(),
+      type: offerForm.type,
+      value: Number(offerForm.value),
+      minOrderAmount: offerForm.minOrderAmount !== '' ? Number(offerForm.minOrderAmount) : undefined,
+      code: offerForm.code?.trim() || undefined,
+      startAt: new Date(offerForm.startAt).toISOString(),
+      endAt: new Date(offerForm.endAt).toISOString(),
+    };
+    if (editingOfferId) {
+      axios
+        .patch(`/restaurants/${restaurantId}/offers/${editingOfferId}`, payload)
+        .then(() => { fetchOffers(); setShowOfferForm(false); })
+        .catch((err) => setOfferFormError(err.response?.data?.error || 'Update failed'))
+        .finally(() => setOfferSaving(false));
+    } else {
+      axios
+        .post(`/restaurants/${restaurantId}/offers`, payload)
+        .then(() => { fetchOffers(); setShowOfferForm(false); })
+        .catch((err) => setOfferFormError(err.response?.data?.error || 'Create failed'))
+        .finally(() => setOfferSaving(false));
+    }
+  };
+
+  const handleDeleteOffer = (offerId) => {
+    if (!window.confirm('Delete this discount offer?')) return;
+    setOfferSaving(true);
+    axios
+      .delete(`/restaurants/${restaurantId}/offers/${offerId}`)
+      .then(() => fetchOffers())
+      .catch((err) => setError(err.response?.data?.error || 'Delete failed'))
+      .finally(() => setOfferSaving(false));
+  };
+
   const moveBanner = (index, direction) => {
     if (index + direction < 0 || index + direction >= banners.length) return;
     const next = [...banners];
@@ -286,6 +391,116 @@ export default function OffersPage() {
               </div>
             </Card>
           ))}
+        </div>
+      )}
+
+      <div className="mt-10">
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-gray-900">Discount offers</h2>
+          <Button onClick={openAddOffer} disabled={offersLoading}>Add discount offer</Button>
+        </div>
+        {offersLoading ? (
+          <Skeleton className="h-24 rounded-xl" />
+        ) : offers.length === 0 ? (
+          <p className="text-sm text-gray-500">No discount offers. Add one to apply at checkout (e.g. 20% off above ₹500).</p>
+        ) : (
+          <div className="space-y-3">
+            {offers.map((o) => (
+              <Card key={o._id} className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="font-medium text-gray-900">{o.label}</p>
+                  <p className="text-xs text-gray-500">
+                    {o.type === 'percentage' ? `${o.value}% off` : `₹${o.value} off`}
+                    {o.minOrderAmount != null && o.minOrderAmount > 0 && ` · Min order ₹${o.minOrderAmount}`}
+                    {o.code && ` · Code: ${o.code}`}
+                    {' · '}
+                    {formatDate(o.startAt)} – {formatDate(o.endAt)}
+                    {!o.isActive && ' · Inactive'}
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  <Button variant="secondary" size="sm" onClick={() => openEditOffer(o)} disabled={offerSaving}>Edit</Button>
+                  <Button variant="danger" size="sm" onClick={() => handleDeleteOffer(o._id)} disabled={offerSaving}>Delete</Button>
+                </div>
+              </Card>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {showOfferForm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <Card className="w-full max-w-lg max-h-[90vh] overflow-y-auto">
+            <h2 className="text-lg font-semibold text-gray-900 mb-4">
+              {editingOfferId ? 'Edit discount offer' : 'Add discount offer'}
+            </h2>
+            <form onSubmit={handleOfferSubmit} className="space-y-4">
+              {offerFormError && <Alert variant="error">{offerFormError}</Alert>}
+              <Input
+                label="Label"
+                value={offerForm.label}
+                onChange={(e) => setOfferForm((p) => ({ ...p, label: e.target.value }))}
+                placeholder="e.g. 20% off above ₹500"
+                required
+              />
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-gray-700">Type</label>
+                  <select
+                    value={offerForm.type}
+                    onChange={(e) => setOfferForm((p) => ({ ...p, type: e.target.value }))}
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                  >
+                    <option value="percentage">Percentage</option>
+                    <option value="fixed">Fixed amount</option>
+                  </select>
+                </div>
+                <Input
+                  label={offerForm.type === 'percentage' ? 'Value (%)' : 'Value (₹)'}
+                  type="number"
+                  min={0}
+                  max={offerForm.type === 'percentage' ? 100 : undefined}
+                  value={offerForm.value}
+                  onChange={(e) => setOfferForm((p) => ({ ...p, value: e.target.value }))}
+                  required
+                />
+              </div>
+              <Input
+                label="Min order amount (₹, optional)"
+                type="number"
+                min={0}
+                value={offerForm.minOrderAmount}
+                onChange={(e) => setOfferForm((p) => ({ ...p, minOrderAmount: e.target.value }))}
+                placeholder="e.g. 500"
+              />
+              <Input
+                label="Code (optional)"
+                value={offerForm.code}
+                onChange={(e) => setOfferForm((p) => ({ ...p, code: e.target.value }))}
+                placeholder="e.g. SAVE20"
+              />
+              <div className="grid grid-cols-2 gap-4">
+                <Input
+                  label="Start"
+                  type="datetime-local"
+                  value={offerForm.startAt}
+                  onChange={(e) => setOfferForm((p) => ({ ...p, startAt: e.target.value }))}
+                  required
+                />
+                <Input
+                  label="End"
+                  type="datetime-local"
+                  value={offerForm.endAt}
+                  onChange={(e) => setOfferForm((p) => ({ ...p, endAt: e.target.value }))}
+                  required
+                />
+              </div>
+              <div className="flex gap-2 pt-2">
+                <Button type="submit" loading={offerSaving} disabled={offerSaving}>{editingOfferId ? 'Update' : 'Add'}</Button>
+                <Button type="button" variant="secondary" onClick={() => setShowOfferForm(false)} disabled={offerSaving}>Cancel</Button>
+              </div>
+            </form>
+          </Card>
         </div>
       )}
 

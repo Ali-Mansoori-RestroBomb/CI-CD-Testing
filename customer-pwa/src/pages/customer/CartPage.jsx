@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
 
@@ -30,7 +31,18 @@ export default function CartPage() {
     error,
     setError,
     addToCart,
+    activeOffers,
+    offerCode,
+    setOfferCode,
+    offerId,
+    setOfferId,
   } = ctx;
+  const [offerInput, setOfferInput] = useState('');
+  const appliedOffer = offerId
+    ? activeOffers?.find((o) => o.id === offerId)
+    : offerCode?.trim()
+      ? activeOffers?.find((o) => o.code && o.code.toLowerCase() === offerCode.trim().toLowerCase()) || { label: offerCode.trim() }
+      : null;
 
   const updateQty = (line, delta) => {
     const item = {
@@ -129,6 +141,64 @@ export default function CartPage() {
           </div>
         )}
 
+        {(activeOffers?.length > 0 || appliedOffer) && (
+          <div className="rounded-xl border border-gray-200 bg-white p-4">
+            <label className="mb-1 block text-sm font-medium text-gray-700">Offer code</label>
+            {appliedOffer ? (
+              <div className="flex items-center justify-between rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800">
+                <span>Applied: {appliedOffer.label}</span>
+                <button
+                  type="button"
+                  onClick={() => { setOfferCode(''); setOfferId(null); }}
+                  className="font-medium underline"
+                >
+                  Remove
+                </button>
+              </div>
+            ) : (
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  placeholder="Enter code"
+                  value={offerInput}
+                  onChange={(e) => setOfferInput(e.target.value)}
+                  className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const v = offerInput.trim();
+                    if (v) { setOfferCode(v); setOfferId(null); }
+                  }}
+                  className="rounded-lg bg-primary-600 px-3 py-2 text-sm font-medium text-white"
+                >
+                  Apply
+                </button>
+              </div>
+            )}
+            {activeOffers?.length > 0 && !appliedOffer && (
+              <div className="mt-2 space-y-1">
+                <p className="text-xs font-medium text-gray-600">Available offers</p>
+                {activeOffers.map((o) => (
+                  <div key={o.id} className="flex items-center justify-between rounded border border-gray-100 bg-gray-50 px-2 py-1.5 text-sm">
+                    <span className="text-gray-700">{o.label}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (o.code) { setOfferCode(o.code); setOfferId(null); setOfferInput(o.code); }
+                        else { setOfferId(o.id); setOfferCode(''); setOfferInput(''); }
+                      }}
+                      className="text-primary-600 font-medium"
+                    >
+                      Apply
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="rounded-xl border border-gray-200 bg-white p-4">
           <label className="mb-1 block text-sm font-medium text-gray-700">Your name</label>
           <input
@@ -152,6 +222,12 @@ export default function CartPage() {
           <span>{orderType === 'delivery' && deliveryCharge > 0 ? 'Subtotal' : 'Subtotal'}</span>
           <span>₹{subtotal.toFixed(2)}</span>
         </div>
+        {appliedOffer && (
+          <div className="flex justify-between text-sm text-green-600">
+            <span>Offer ({appliedOffer.label})</span>
+            <span>Discount applied at checkout</span>
+          </div>
+        )}
         {orderType === 'delivery' && deliveryCharge > 0 && (
           <div className="flex justify-between text-sm text-gray-600">
             <span>Delivery</span>
@@ -160,7 +236,7 @@ export default function CartPage() {
         )}
         <div className="flex justify-between text-lg font-semibold text-gray-900">
           <span>Total</span>
-          <span>₹{displayTotal.toFixed(2)}</span>
+          <span>₹{displayTotal.toFixed(2)}{appliedOffer ? ' (before offer)' : ''}</span>
         </div>
 
         {canPlaceOrder ? (

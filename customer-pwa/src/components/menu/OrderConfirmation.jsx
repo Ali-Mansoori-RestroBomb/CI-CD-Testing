@@ -136,25 +136,33 @@ export default function OrderConfirmation({
       .finally(() => setSubmittingComplaint(false));
   };
 
+  const effectiveStatus = orderStatus ?? orderResult?.status;
   const etaMin = orderResult.estimatedTime != null ? Number(orderResult.estimatedTime) : null;
   const statusLabel =
-    orderStatus === 'received'
+    effectiveStatus === 'received'
       ? 'Received'
-      : orderStatus === 'preparing'
+      : effectiveStatus === 'preparing'
         ? 'Preparing'
-        : orderStatus === 'ready'
+        : effectiveStatus === 'ready'
           ? 'Ready'
-          : orderStatus === 'served' || orderStatus === 'delivered'
+          : effectiveStatus === 'served' || effectiveStatus === 'delivered'
             ? 'Served'
-            : orderStatus
-              ? String(orderStatus)
-              : null;
+            : effectiveStatus === 'pending_approval'
+              ? 'Awaiting Captain Approval'
+              : effectiveStatus === 'rejected'
+                ? 'Order Declined'
+                : effectiveStatus
+                  ? String(effectiveStatus)
+                  : null;
+  const isPendingApproval = effectiveStatus === 'pending_approval';
 
   return (
     <div className="min-h-screen bg-gray-50 p-4">
       <div className="mx-auto max-w-md space-y-4">
         <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
-          <h2 className="mb-1 text-xl font-semibold text-gray-900">Order received</h2>
+          <h2 className="mb-1 text-xl font-semibold text-gray-900">
+            {isPendingApproval ? 'Order submitted' : 'Order received'}
+          </h2>
           <p className="mb-4 text-sm font-medium text-gray-500">#{orderResult.orderNumber}</p>
 
           <div className="mb-5 rounded-lg border border-gray-100 bg-gray-50 px-4 py-3">
@@ -163,7 +171,10 @@ export default function OrderConfirmation({
                 {statusLabel}
               </span>
             )}
-            {etaMin != null && !served && (
+            {isPendingApproval && (
+              <p className="mt-2 text-sm text-gray-700">Order submitted — awaiting captain approval. You&apos;ll be notified once confirmed.</p>
+            )}
+            {etaMin != null && !served && !isPendingApproval && (
               <p className="mt-2 text-lg font-semibold text-gray-900">Ready in ~{etaMin} min</p>
             )}
             {served && <p className="mt-2 text-sm text-gray-600">Thanks for dining with us.</p>}

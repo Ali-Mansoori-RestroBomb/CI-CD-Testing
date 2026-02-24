@@ -78,29 +78,29 @@ export default function WaiterWidget({ nudge, onDismiss, onSilence, onQuickActio
       >
         {/* Tail: left-pointing triangle */}
         <div
-          className="absolute left-0 top-5 h-0 w-0 border-b-[8px] border-r-[10px] border-t-[8px] border-b-transparent border-r-[#e2e8f0] border-t-transparent"
+          className="absolute left-0 top-5 h-0 w-0 border-b-[8px] border-r-[10px] border-t-[8px] border-b-transparent border-r-slate-200 border-t-transparent"
           style={{ left: '-8px', filter: 'drop-shadow(-2px 1px 2px rgba(0,0,0,0.06))' }}
           aria-hidden
         />
         <div
-          className="absolute left-0 top-5 h-0 w-0 border-b-[7px] border-r-[9px] border-t-[7px] border-b-transparent border-t-transparent"
-          style={{ left: '-7px', borderRightColor: 'rgba(241,245,249,0.98)' }}
+          className="absolute left-0 top-5 h-0 w-0 border-b-[7px] border-r-[9px] border-t-[7px] border-b-transparent border-t-transparent border-r-white/95"
+          style={{ left: '-7px' }}
           aria-hidden
         />
 
-        <div className="relative rounded-2xl rounded-tl-md bg-gradient-to-b from-slate-100/98 to-slate-50/98 px-4 pt-3 pb-4 shadow-[0_4px_14px_-2px_rgba(0,0,0,0.08),0_2px_6px_-2px_rgba(0,0,0,0.04)] backdrop-blur-sm">
+        <div className="relative rounded-2xl rounded-tl-md bg-white/95 px-4 pt-3 pb-4 shadow-[0_4px_14px_-2px_rgba(0,0,0,0.1),0_2px_6px_-2px_rgba(0,0,0,0.06)] backdrop-blur-sm border border-slate-200/80">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
-              <p className="mb-0.5 text-[11px] font-medium text-slate-400">
+              <p className="mb-0.5 text-[11px] font-medium text-slate-600">
                 {formatMessageTime()} · From the restaurant
               </p>
-              <p className="text-sm leading-snug text-slate-800">{nudge.message}</p>
+              <p className="text-sm font-semibold leading-snug text-slate-900">{nudge.message}</p>
             </div>
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); setExpanded(false); onDismiss(); }}
               onPointerDown={(e) => e.stopPropagation()}
-              className="flex-shrink-0 rounded-full p-1.5 text-slate-400 hover:bg-slate-200/80 hover:text-slate-600 transition-colors"
+              className="flex-shrink-0 rounded-full p-1.5 text-slate-500 hover:bg-slate-200/80 hover:text-slate-800 transition-colors"
               aria-label="Close"
             >
               <span className="text-sm leading-none">✕</span>
@@ -130,7 +130,7 @@ export default function WaiterWidget({ nudge, onDismiss, onSilence, onQuickActio
                 }
               }}
               onPointerDown={(e) => e.stopPropagation()}
-              className="flex-1 rounded-xl bg-slate-200/90 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-300/90 transition-colors"
+              className="flex-1 rounded-xl bg-slate-200 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-300 transition-colors"
             >
               {nudge.secondaryAction.label}
             </button>
@@ -141,7 +141,7 @@ export default function WaiterWidget({ nudge, onDismiss, onSilence, onQuickActio
               type="button"
               onClick={onSilence}
               onPointerDown={(e) => e.stopPropagation()}
-              className="text-xs text-slate-400 hover:text-slate-600 transition-colors"
+              className="text-xs font-medium text-slate-600 hover:text-slate-800 transition-colors underline underline-offset-2 decoration-slate-400"
             >
               Not now, thanks
             </button>

@@ -10,7 +10,7 @@ const StaffSchema = new Schema(
     name: { type: String },
     role: {
       type: String,
-      enum: ['manager', 'supervisor', 'kitchen', 'cashier'],
+      enum: ['manager', 'supervisor', 'kitchen', 'cashier', 'captain'],
       required: true,
     },
     createdBy: { type: Schema.Types.ObjectId, refPath: 'createdByModel' },

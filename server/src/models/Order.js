@@ -35,6 +35,8 @@ const OrderSchema = new Schema(
     status: {
       type: String,
       enum: [
+        'pending_approval',
+        'rejected',
         'payment_pending',
         'received',
         'preparing',
@@ -46,6 +48,10 @@ const OrderSchema = new Schema(
       ],
       default: 'received',
     },
+    tableType: { type: String, enum: ['dine_in', 'room'], default: 'dine_in' },
+    captainNote: { type: String },
+    captainActedBy: { type: Schema.Types.ObjectId, ref: 'Staff' },
+    captainActedAt: { type: Date },
     payment: {
       method: {
         type: String,
@@ -71,6 +77,12 @@ const OrderSchema = new Schema(
     preparingAt: { type: Date },
     readyAt: { type: Date },
     moodSelected: { type: String },
+    appliedOffer: {
+      offerId: { type: Schema.Types.ObjectId, ref: 'Offer' },
+      code: { type: String },
+      label: { type: String },
+      discountAmount: { type: Number, default: 0 },
+    },
     isReviewed: { type: Boolean, default: false },
     reviewPromptSentAt: { type: Date },
     printedAt: { type: Date },
@@ -90,6 +102,7 @@ OrderSchema.pre('save', async function (next) {
 
 OrderSchema.index({ restaurantId: 1, orderNumber: 1 }, { unique: true });
 OrderSchema.index({ restaurantId: 1, status: 1 });
+OrderSchema.index({ restaurantId: 1, status: 1, tableType: 1 });
 OrderSchema.index({ sessionId: 1 });
 OrderSchema.index({ customerId: 1 });
 OrderSchema.index({ 'payment.gatewayOrderId': 1 }, { sparse: true });

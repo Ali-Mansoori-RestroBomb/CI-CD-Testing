@@ -80,6 +80,14 @@ export default function MenuTab() {
     [itemsFilteredByVeg]
   );
   const categoryKeys = Object.keys(itemsByCategory);
+  const todaysSpecials = useMemo(
+    () => itemsFilteredByVeg.filter((item) => item.isTodaysSpecial),
+    [itemsFilteredByVeg]
+  );
+  const chefSpecials = useMemo(
+    () => itemsFilteredByVeg.filter((item) => item.isChefSpecial),
+    [itemsFilteredByVeg]
+  );
   const recommendedFilteredBySearch =
     activeCategory === RECOMMENDED_CATEGORY && searchLower
       ? customerSuggestions.filter(
@@ -163,7 +171,90 @@ export default function MenuTab() {
       </div>
       <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
 
-      {menu?.banners?.length > 0 && <BannerCarousel banners={menu.banners} />}
+      {menu?.banners?.length > 0 && (
+        <section className="mx-auto max-w-2xl px-4 pt-2 sm:px-6">
+          <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">Current offers</h2>
+          <BannerCarousel banners={menu.banners} />
+        </section>
+      )}
+
+      {todaysSpecials.length > 0 && (
+        <section className="mx-auto max-w-2xl px-4 py-4 sm:px-6">
+          <h2 className="mb-4 text-lg font-bold text-gray-900 sm:text-xl">Today&apos;s special</h2>
+          <div className="space-y-5">
+            {todaysSpecials.map((item) => {
+              const itemId = item._id?.toString?.() ?? item._id;
+              const qty =
+                cart.find(
+                  (c) =>
+                    (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
+                    c.price === getEffectivePrice(item)
+                )?.quantity || 0;
+              return (
+                <MenuItemCard
+                  key={item._id}
+                  item={item}
+                  effectivePrice={getEffectivePrice(item)}
+                  cartQty={qty}
+                  instructions={instructions[item._id] || ''}
+                  showVariantSelector={showVariantSelector}
+                  selectedVariant={selectedVariantByItem[itemId]}
+                  dishSummary={dishSummaryMap[itemId]}
+                  isSuggested={suggestionIds.has(itemId)}
+                  tablePriceZone={tablePriceZone}
+                  onAddToCart={addToCart}
+                  onSetInstruction={(id, value) => setCartInstruction(id, value)}
+                  onVariantSelect={handleVariantSelectLocal}
+                  onSeeReviews={(_, summary) => setReviewModalDish({ item, summary })}
+                  onViewDetail={(item) => {
+                    setSelectedItemDetail(item);
+                    setDetailSheetQty(1);
+                  }}
+                />
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {chefSpecials.length > 0 && (
+        <section className="mx-auto max-w-2xl px-4 py-4 sm:px-6">
+          <h2 className="mb-4 text-lg font-bold text-gray-900 sm:text-xl">Chef&apos;s special</h2>
+          <div className="space-y-5">
+            {chefSpecials.map((item) => {
+              const itemId = item._id?.toString?.() ?? item._id;
+              const qty =
+                cart.find(
+                  (c) =>
+                    (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
+                    c.price === getEffectivePrice(item)
+                )?.quantity || 0;
+              return (
+                <MenuItemCard
+                  key={item._id}
+                  item={item}
+                  effectivePrice={getEffectivePrice(item)}
+                  cartQty={qty}
+                  instructions={instructions[item._id] || ''}
+                  showVariantSelector={showVariantSelector}
+                  selectedVariant={selectedVariantByItem[itemId]}
+                  dishSummary={dishSummaryMap[itemId]}
+                  isSuggested={suggestionIds.has(itemId)}
+                  tablePriceZone={tablePriceZone}
+                  onAddToCart={addToCart}
+                  onSetInstruction={(id, value) => setCartInstruction(id, value)}
+                  onVariantSelect={handleVariantSelectLocal}
+                  onSeeReviews={(_, summary) => setReviewModalDish({ item, summary })}
+                  onViewDetail={(item) => {
+                    setSelectedItemDetail(item);
+                    setDetailSheetQty(1);
+                  }}
+                />
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {isGroupOrder && (
         <GroupOrderBanner

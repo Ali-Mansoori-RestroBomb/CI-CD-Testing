@@ -619,6 +619,45 @@ export async function closeSession(req, res, next) {
   }
 }
 
+/** Mark bill done (manual payment received) and close session. Used from table map. */
+export async function markBillDone(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { tableId } = req.params;
+    const table = await Table.findOne({ _id: tableId, restaurantId }).lean();
+    if (!table) {
+      return res.status(404).json({ error: 'Table not found' });
+    }
+    const now = new Date();
+    const closedBy = req.user?.id?.toString() || req.user?._id?.toString() || 'owner';
+    const session = await TableSession.findOneAndUpdate(
+      { restaurantId, tableId: table._id, endedAt: null },
+      {
+        $set: {
+          'payment.status': 'paid',
+          'payment.method': 'manual',
+          'payment.paidAt': now,
+          endedAt: now,
+          closedBy,
+        },
+      },
+      { new: true }
+    );
+    if (!session) {
+      return res.status(404).json({ error: 'No open session for this table' });
+    }
+    const restaurant = await Restaurant.findById(restaurantId).select('name').lean();
+    const restaurantName = restaurant?.name ?? '';
+    const io = req.app.get('io');
+    if (io) {
+      io.of('/customer').to(`table:${restaurantId}:${table._id}`).emit('session:closed', { restaurantName });
+    }
+    res.json({ success: true, session, message: 'Bill marked paid; table is free.' });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function getBillRequests(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);

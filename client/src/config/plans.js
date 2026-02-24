@@ -15,6 +15,7 @@ export const PLAN_FEATURES = {
     invoice: false,
     csvImport: false,
     onlinePayments: false,
+    roomService: false,
   },
   growth: {
     tableLimit: null,
@@ -28,6 +29,7 @@ export const PLAN_FEATURES = {
     invoice: true,
     csvImport: true,
     onlinePayments: true,
+    roomService: true,
   },
   pro: {
     tableLimit: null,
@@ -41,6 +43,7 @@ export const PLAN_FEATURES = {
     invoice: true,
     csvImport: true,
     onlinePayments: true,
+    roomService: true,
   },
   enterprise: {
     tableLimit: null,
@@ -54,6 +57,7 @@ export const PLAN_FEATURES = {
     invoice: true,
     csvImport: true,
     onlinePayments: true,
+    roomService: true,
   },
 };
 
