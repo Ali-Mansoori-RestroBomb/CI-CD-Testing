@@ -1,14 +1,14 @@
 import { useState } from 'react';
-import { MOOD_OPTIONS } from '../../constants/menu.js';
 
-const MOOD_META = {
-  celebratory:   { emoji: '🎉', desc: 'Going all out tonight' },
-  light_easy:    { emoji: '🥗', desc: 'Fresh and light bites' },
-  adventurous:   { emoji: '🌶️', desc: 'Surprise my taste buds' },
-  comfort_food:  { emoji: '🍲', desc: 'Hearty and warming' },
-  healthy:       { emoji: '💪', desc: 'Clean and nutritious' },
-  quick_bite:    { emoji: '⚡', desc: 'Fast and filling' },
-};
+/** Static Hinglish/regional suggestion chips – tap to fill the input (like other AI ordering UIs) */
+const SUGGESTION_CHIPS = [
+  'Chai ke saath kuch light',
+  'Thoda spicy batao',
+  'Kuch healthy',
+  'Quick bite chahiye',
+  'Comfort food',
+  'Celebration ke liye kuch special',
+];
 
 export default function CinematicMoodView({
   restaurantName,
@@ -17,18 +17,10 @@ export default function CinematicMoodView({
   onSkip,
   suggestionsLoading,
 }) {
-  const [selected, setSelected] = useState(null);
-  const [showCustom, setShowCustom] = useState(false);
-  const [customText, setCustomText] = useState('');
+  const [inputText, setInputText] = useState('');
 
-  const handleSelect = (value) => {
-    if (suggestionsLoading) return;
-    setSelected(value);
-    setTimeout(() => onSelectMood(value), 280);
-  };
-
-  const handleCustomSubmit = () => {
-    const trimmed = customText.trim();
+  const handleOrder = () => {
+    const trimmed = inputText.trim();
     if (!trimmed || suggestionsLoading) return;
     onCustomMood(trimmed);
   };
@@ -43,98 +35,75 @@ export default function CinematicMoodView({
       </div>
 
       {/* Header */}
-      <div className="px-6 pb-5 pt-8">
-        <h1 className="text-4xl font-bold leading-tight text-gray-900">What&apos;s your vibe?</h1>
-        {restaurantName && <p className="mt-1 text-base text-gray-500">{restaurantName}</p>}
-      </div>
-
-      {/* Content */}
-      <div className="flex-1 overflow-y-auto px-4 pb-4">
-        {!showCustom ? (
-          <div className="grid grid-cols-2 gap-3">
-            {MOOD_OPTIONS.map((opt, i) => {
-              const meta = MOOD_META[opt.value] ?? { emoji: '✨', desc: '' };
-              const isSelected = selected === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => handleSelect(opt.value)}
-                  disabled={suggestionsLoading}
-                  className={`mood-card-stagger relative flex flex-col items-center rounded-2xl border-2 p-5 text-center transition-all duration-200 active:scale-95 disabled:opacity-50 ${
-                    isSelected
-                      ? 'border-primary-600 bg-primary-600 text-white scale-105'
-                      : 'border-gray-100 bg-gray-50 text-gray-900'
-                  }`}
-                  style={{ animationDelay: `${i * 60}ms` }}
-                >
-                  <span className="mb-2 text-3xl leading-none">{meta.emoji}</span>
-                  <span className="font-semibold leading-tight">{opt.label}</span>
-                  <span className={`mt-1 text-xs leading-snug ${isSelected ? 'text-orange-100' : 'text-gray-500'}`}>
-                    {meta.desc}
-                  </span>
-                  {isSelected && (
-                    <span className="check-pop absolute right-3 top-3 text-lg font-bold">✓</span>
-                  )}
-                </button>
-              );
-            })}
-
-            {/* 7th card: Something else */}
-            <button
-              type="button"
-              onClick={() => setShowCustom(true)}
-              disabled={suggestionsLoading}
-              className="mood-card-stagger flex flex-col items-center rounded-2xl border-2 border-dashed border-gray-300 bg-white p-5 text-center text-gray-600 transition-all duration-200 active:scale-95 disabled:opacity-50"
-              style={{ animationDelay: `${MOOD_OPTIONS.length * 60}ms` }}
-            >
-              <span className="mb-2 text-3xl leading-none">✍️</span>
-              <span className="font-semibold leading-tight">Something else?</span>
-              <span className="mt-1 text-xs text-gray-400">Describe your mood</span>
-            </button>
-          </div>
-        ) : (
-          <div className="pt-2">
-            <p className="mb-3 text-gray-600 text-sm">Tell me more about your mood</p>
-            <textarea
-              autoFocus
-              placeholder="e.g. something light and spicy, not too heavy…"
-              value={customText}
-              onChange={(e) => setCustomText(e.target.value)}
-              className="w-full rounded-2xl border-2 border-gray-200 p-4 text-gray-900 outline-none transition-colors focus:border-primary-500 resize-none"
-              rows={3}
-              maxLength={150}
-            />
-            <div className="mt-3 flex gap-3">
-              <button
-                type="button"
-                onClick={() => setShowCustom(false)}
-                className="flex-1 rounded-2xl border-2 border-gray-200 py-3 text-sm font-medium text-gray-700"
-              >
-                ← Back
-              </button>
-              <button
-                type="button"
-                onClick={handleCustomSubmit}
-                disabled={!customText.trim() || suggestionsLoading}
-                className="flex-1 rounded-2xl bg-primary-600 py-3 text-sm font-bold text-white disabled:opacity-40"
-              >
-                {suggestionsLoading ? '…' : 'Get suggestions'}
-              </button>
-            </div>
-          </div>
+      <div className="px-6 pt-6 text-center">
+        <h1 className="text-3xl font-bold leading-tight text-gray-900 sm:text-4xl">
+          What you want to order?
+        </h1>
+        {restaurantName && (
+          <p className="mt-1 text-base text-gray-500">{restaurantName}</p>
         )}
       </div>
 
-      {/* Skip */}
-      <div className="flex justify-center pb-14 pt-3">
+      {/* Subtext: regional language support – centered */}
+      <p className="mt-4 text-center text-sm text-gray-500 px-4">
+        Support Hindi, English, Marathi & all regional languages
+      </p>
+
+      {/* Input + Order button */}
+      <div className="mt-6 px-4">
+        <div className="flex gap-2">
+          <input
+            type="text"
+            placeholder="Type in any language…"
+            value={inputText}
+            onChange={(e) => setInputText(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && handleOrder()}
+            maxLength={150}
+            disabled={suggestionsLoading}
+            className="flex-1 rounded-xl border-2 border-gray-200 px-4 py-3.5 text-gray-900 placeholder:text-gray-400 outline-none transition-colors focus:border-primary-500 disabled:opacity-60"
+            aria-label="What you want to order"
+          />
+          <button
+            type="button"
+            onClick={handleOrder}
+            disabled={!inputText.trim() || suggestionsLoading}
+            className="shrink-0 rounded-xl bg-primary-600 px-5 py-3.5 text-base font-semibold text-white disabled:opacity-50 hover:bg-primary-700 transition-colors"
+          >
+            {suggestionsLoading ? '…' : 'Order'}
+          </button>
+        </div>
+      </div>
+
+      {/* Static suggestion chips (tap to fill input) */}
+      <div className="mt-6 px-4">
+        <p className="mb-2 text-xs text-gray-400 text-center">Suggestions</p>
+        <div className="flex flex-wrap justify-center gap-2">
+          {SUGGESTION_CHIPS.map((label) => (
+            <button
+              key={label}
+              type="button"
+              onClick={() => setInputText(label)}
+              disabled={suggestionsLoading}
+              className="rounded-full border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700 hover:bg-gray-100 active:scale-95 transition-colors disabled:opacity-50"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Spacer so Skip stays at bottom */}
+      <div className="flex-1 min-h-[2rem]" />
+
+      {/* Skip for now – bottom of screen */}
+      <div className="shrink-0 flex justify-center pb-10 pt-4 safe-area-inset-bottom">
         <button
           type="button"
           onClick={onSkip}
           disabled={suggestionsLoading}
-          className="text-sm text-gray-400 underline underline-offset-2"
+          className="text-sm text-gray-500 underline underline-offset-2 hover:text-gray-700"
         >
-          Skip, show me everything
+          Skip for now
         </button>
       </div>
     </div>
