@@ -155,8 +155,12 @@ export default function MenuChatDrawer({
                     </div>
                   </div>
                   {showSuggestions && (
-                    <div className="mt-2 ml-10 flex flex-col gap-2 shrink-0">
-                      <div className="flex gap-2 overflow-x-auto overflow-y-hidden pb-1 min-h-0" style={{ maxHeight: '9rem' }}>
+                    <div className="mt-2 ml-10 flex w-full max-w-full min-w-0 flex-col gap-2">
+                      <p className="text-xs text-gray-500 ml-1">Should I add these to your order?</p>
+                      <div
+                        className="flex flex-nowrap gap-2 overflow-x-auto overflow-y-hidden pb-1 min-h-0"
+                        style={{ maxHeight: '9rem', WebkitOverflowScrolling: 'touch' }}
+                      >
                         {suggestedItems.map((item) => (
                           <div
                             key={item._id}
@@ -191,7 +195,6 @@ export default function MenuChatDrawer({
                           </div>
                         ))}
                       </div>
-                      <p className="text-xs text-gray-500 ml-1">Should I add these to your order?</p>
                     </div>
                   )}
                 </div>
