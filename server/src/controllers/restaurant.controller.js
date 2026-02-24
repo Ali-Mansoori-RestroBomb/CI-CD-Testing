@@ -2,6 +2,7 @@ import Restaurant from '../models/Restaurant.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { sendPushForMarketing, isPushConfigured } from '../services/push.service.js';
+import { encryptSecret } from '../services/payment.service.js';
 
 export async function getMe(req, res, next) {
   try {
@@ -72,6 +73,156 @@ export async function testPrint(req, res, next) {
     }
     console.log(`[test-print] Restaurant ${restaurantId} requested test print`);
     res.json({ success: true, message: 'Test print requested' });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * GET /restaurants/me/payment-config
+ * Returns payment config for the owner dashboard. Secrets replaced with boolean flags.
+ */
+export async function getPaymentConfigOwner(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+    const restaurant = await Restaurant.findById(restaurantId).select('paymentConfig').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+
+    const pc = restaurant.paymentConfig || {};
+    res.json({
+      onlinePaymentsEnabled: pc.onlinePaymentsEnabled || false,
+      dineInPaymentMode: pc.dineInPaymentMode || 'post_pay',
+      codEnabled: pc.codEnabled !== false,
+      activeGateway: pc.activeGateway || null,
+      razorpay: {
+        keyId: pc.razorpay?.keyId || '',
+        keySecretSet: !!pc.razorpay?.keySecretEncrypted,
+      },
+      cashfree: {
+        appId: pc.cashfree?.appId || '',
+        secretKeySet: !!pc.cashfree?.secretKeyEncrypted,
+      },
+      phonepe: {
+        merchantId: pc.phonepe?.merchantId || '',
+        saltKeySet: !!pc.phonepe?.saltKeyEncrypted,
+        saltIndex: pc.phonepe?.saltIndex || 1,
+      },
+      paytm: {
+        mid: pc.paytm?.mid || '',
+        merchantKeySet: !!pc.paytm?.merchantKeyEncrypted,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * PATCH /restaurants/me/payment-config
+ * Updates payment config. Encrypts secrets before storing.
+ */
+export async function updatePaymentConfig(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+
+    const body = req.body;
+    const updates = {};
+
+    if (body.onlinePaymentsEnabled !== undefined) {
+      updates['paymentConfig.onlinePaymentsEnabled'] = !!body.onlinePaymentsEnabled;
+    }
+    if (body.dineInPaymentMode !== undefined) {
+      const valid = ['post_pay', 'pre_pay', 'both'];
+      if (valid.includes(body.dineInPaymentMode)) {
+        updates['paymentConfig.dineInPaymentMode'] = body.dineInPaymentMode;
+      }
+    }
+    if (body.codEnabled !== undefined) {
+      updates['paymentConfig.codEnabled'] = !!body.codEnabled;
+    }
+    if (body.activeGateway !== undefined) {
+      const validGateways = ['razorpay', 'cashfree', 'phonepe', 'paytm', null];
+      if (validGateways.includes(body.activeGateway)) {
+        updates['paymentConfig.activeGateway'] = body.activeGateway;
+      }
+    }
+
+    // Razorpay credentials
+    if (body.razorpay) {
+      if (body.razorpay.keyId !== undefined) {
+        updates['paymentConfig.razorpay.keyId'] = body.razorpay.keyId || '';
+      }
+      if (body.razorpay.keySecret) {
+        updates['paymentConfig.razorpay.keySecretEncrypted'] = encryptSecret(body.razorpay.keySecret);
+      }
+    }
+
+    // Cashfree credentials
+    if (body.cashfree) {
+      if (body.cashfree.appId !== undefined) {
+        updates['paymentConfig.cashfree.appId'] = body.cashfree.appId || '';
+      }
+      if (body.cashfree.secretKey) {
+        updates['paymentConfig.cashfree.secretKeyEncrypted'] = encryptSecret(body.cashfree.secretKey);
+      }
+    }
+
+    // PhonePe credentials
+    if (body.phonepe) {
+      if (body.phonepe.merchantId !== undefined) {
+        updates['paymentConfig.phonepe.merchantId'] = body.phonepe.merchantId || '';
+      }
+      if (body.phonepe.saltKey) {
+        updates['paymentConfig.phonepe.saltKeyEncrypted'] = encryptSecret(body.phonepe.saltKey);
+      }
+      if (body.phonepe.saltIndex !== undefined) {
+        updates['paymentConfig.phonepe.saltIndex'] = Number(body.phonepe.saltIndex) || 1;
+      }
+    }
+
+    // Paytm credentials
+    if (body.paytm) {
+      if (body.paytm.mid !== undefined) {
+        updates['paymentConfig.paytm.mid'] = body.paytm.mid || '';
+      }
+      if (body.paytm.merchantKey) {
+        updates['paymentConfig.paytm.merchantKeyEncrypted'] = encryptSecret(body.paytm.merchantKey);
+      }
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({ error: 'No valid fields to update' });
+    }
+
+    await Restaurant.updateOne({ _id: restaurantId }, { $set: updates });
+    // Return updated config (call getPaymentConfigOwner logic)
+    const restaurant = await Restaurant.findById(restaurantId).select('paymentConfig').lean();
+    const pc = restaurant.paymentConfig || {};
+    res.json({
+      onlinePaymentsEnabled: pc.onlinePaymentsEnabled || false,
+      dineInPaymentMode: pc.dineInPaymentMode || 'post_pay',
+      codEnabled: pc.codEnabled !== false,
+      activeGateway: pc.activeGateway || null,
+      razorpay: {
+        keyId: pc.razorpay?.keyId || '',
+        keySecretSet: !!pc.razorpay?.keySecretEncrypted,
+      },
+      cashfree: {
+        appId: pc.cashfree?.appId || '',
+        secretKeySet: !!pc.cashfree?.secretKeyEncrypted,
+      },
+      phonepe: {
+        merchantId: pc.phonepe?.merchantId || '',
+        saltKeySet: !!pc.phonepe?.saltKeyEncrypted,
+        saltIndex: pc.phonepe?.saltIndex || 1,
+      },
+      paytm: {
+        mid: pc.paytm?.mid || '',
+        merchantKeySet: !!pc.paytm?.merchantKeyEncrypted,
+      },
+    });
   } catch (err) {
     next(err);
   }

@@ -15,6 +15,10 @@ export default function OrdersPage() {
     requestBillSent,
     billRequestedAt,
     requestedAt,
+    paymentConfig,
+    sessionPaymentStatus,
+    payingOnline,
+    handlePayBillOnline,
     handleViewOrderStatus,
     handleRequestBill,
     handleBillOrderMore,
@@ -72,6 +76,10 @@ export default function OrdersPage() {
           requestBillSent={requestBillSent}
           billRequestedAt={billRequestedAt}
           requestedAt={requestedAt}
+          paymentConfig={paymentConfig}
+          sessionPaymentStatus={sessionPaymentStatus}
+          payingOnline={payingOnline}
+          onPayOnline={handlePayBillOnline}
         />
       </div>
     </div>

@@ -18,7 +18,10 @@ import {
   updateGroupCart,
   placeOrder,
   getOrderStatus,
+  createPaymentOrder,
+  verifyPayment,
 } from '@/api.js';
+import { usePaymentGateway } from '../hooks/usePaymentGateway.js';
 import {
   saveCurrentOrder,
   loadCurrentOrder,
@@ -46,6 +49,7 @@ import CinematicWhoDiningView from '../components/menu/CinematicWhoDiningView.js
 import CinematicMoodView from '../components/menu/CinematicMoodView.jsx';
 import CinematicSuggestionsView from '../components/menu/CinematicSuggestionsView.jsx';
 import WaiterWidget from '../components/menu/WaiterWidget.jsx';
+import BombIcon from '../components/menu/BombIcon.jsx';
 import MenuChatDrawer from '../components/menu/MenuChatDrawer.jsx';
 import NotificationMarketingBanner from '../components/NotificationMarketingBanner.jsx';
 import ReviewModal from '../components/menu/ReviewModal.jsx';
@@ -128,6 +132,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [groupJoinCodeInput, setGroupJoinCodeInput] = useState('');
   const [groupJoinError, setGroupJoinError] = useState('');
   const [groupStarting, setGroupStarting] = useState(false);
+  const [groupJoinFromOccupiedLoading, setGroupJoinFromOccupiedLoading] = useState(false);
   const [groupMemberCount, setGroupMemberCount] = useState(1);
   const [tableOccupied, setTableOccupied] = useState(false);
   const [tableNotOccupied, setTableNotOccupied] = useState(false);
@@ -144,17 +149,23 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [currentOrderStatus, setCurrentOrderStatus] = useState(null);
   const [showReadyBanner, setShowReadyBanner] = useState(false);
   const readyNotifiedRef = useRef(false);
+  const [sessionPaymentStatus, setSessionPaymentStatus] = useState('unpaid');
+  const [payingOnline, setPayingOnline] = useState(false);
+  const { openCheckout: openPaymentCheckout, loading: paymentGatewayLoading } = usePaymentGateway();
 
   // Reset scroll to top when switching tabs (Menu / Orders / Cart / More) so the new tab always starts at top
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [location.pathname]);
 
-  // When on Orders/Bill view, fetch session status so "Waiting for bill" persists after refresh
+  // When on Orders/Bill view, fetch session status so "Waiting for bill" and payment status persist after refresh
   useEffect(() => {
     if (!location.pathname.endsWith('/orders') || !tableInfo?.restaurantId || !effectiveTableToken) return;
     getSessionStatus(tableInfo.restaurantId, effectiveTableToken)
-      .then((data) => setBillRequestedAtFromServer(data?.billRequestedAt ?? null))
+      .then((data) => {
+        setBillRequestedAtFromServer(data?.billRequestedAt ?? null);
+        if (data?.sessionPaymentStatus) setSessionPaymentStatus(data.sessionPaymentStatus);
+      })
       .catch(() => {});
   }, [location.pathname, tableInfo?.restaurantId, effectiveTableToken]);
 
@@ -500,7 +511,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         setSessionOrders([]);
         setGoodbyeRestaurantName(payload?.restaurantName ?? tableInfo?.restaurantName ?? '');
         setView('goodbye');
-      }
+      },
+      () => setSessionPaymentStatus('paid')
     );
     return cleanup;
   }, [
@@ -535,7 +547,19 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   }, [tableInfo?.restaurantId, effectiveTableToken, orderResult]);
 
   // --- Handlers ---
-  const handlePlaceOrder = (onSuccess) => {
+  const handlePlaceOrder = (onSuccessOrPaymentMethod, onSuccessCallback) => {
+    // Support two call signatures:
+    // 1. handlePlaceOrder('cash')  — from CartFooter with payment method
+    // 2. handlePlaceOrder(onSuccess) — legacy call from chat/waiter widget
+    let paymentMethod = 'cash';
+    let onSuccess = null;
+    if (typeof onSuccessOrPaymentMethod === 'function') {
+      onSuccess = onSuccessOrPaymentMethod;
+    } else if (typeof onSuccessOrPaymentMethod === 'string') {
+      paymentMethod = onSuccessOrPaymentMethod;
+      onSuccess = onSuccessCallback || null;
+    }
+
     if (!tableInfo || cart.length === 0) return;
     if (orderType === 'delivery') {
       if (!deliveryAddress.trim()) {
@@ -562,6 +586,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       customerName: customerName.trim() || undefined,
       customerPhone: customerPhone.trim() || undefined,
       moodSelected: moodSelected.trim() || undefined,
+      paymentMethod,
     };
     if (customer?._id) payload.customerId = customer._id;
     if (orderType === 'dine_in') {
@@ -573,35 +598,139 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         phone: deliveryPhone.trim() || customerPhone.trim() || undefined,
       };
     }
+
+    const finishOrder = (data) => {
+      const orderWithToken = { ...data, tableToken: data.tableToken ?? effectiveTableToken };
+      setOrderResult(orderWithToken);
+      saveCurrentOrder(tableInfo.restaurantId, effectiveTableToken, orderWithToken, tableInfo);
+      const session = addOrderToSession(
+        tableInfo.restaurantId,
+        effectiveTableToken,
+        orderWithToken,
+        tableInfo
+      );
+      setSessionOrders(session.orders || []);
+      setCart([]);
+      setInstructions({});
+      if (isGroupOrder && groupId) {
+        updateGroupCart(tableInfo.restaurantId, groupId, []).catch(() => {});
+        setGroupId(null);
+        setJoinCode('');
+        setJoinLink('');
+        setIsGroupOrder(false);
+        setIsGroupStarter(false);
+        setGroupMemberCount(1);
+      }
+      tryRegisterPushForOrder(data._id);
+      if (typeof onSuccess === 'function') onSuccess();
+    };
+
     placeOrder(payload)
-      .then((data) => {
+      .then(async (data) => {
         if (data.error) throw new Error(data.error);
-        const orderWithToken = { ...data, tableToken: data.tableToken ?? effectiveTableToken };
-        setOrderResult(orderWithToken);
-        saveCurrentOrder(tableInfo.restaurantId, effectiveTableToken, orderWithToken, tableInfo);
-        const session = addOrderToSession(
-          tableInfo.restaurantId,
-          effectiveTableToken,
-          orderWithToken,
-          tableInfo
-        );
-        setSessionOrders(session.orders || []);
-        setCart([]);
-        setInstructions({});
-        if (isGroupOrder && groupId) {
-          updateGroupCart(tableInfo.restaurantId, groupId, []).catch(() => {});
-          setGroupId(null);
-          setJoinCode('');
-          setJoinLink('');
-          setIsGroupOrder(false);
-          setIsGroupStarter(false);
-          setGroupMemberCount(1);
+
+        // If pre-pay required, open payment gateway before finishing
+        if (data.status === 'payment_pending' && paymentMethod !== 'cash') {
+          try {
+            const pc = menu?.paymentConfig;
+            const amountPaise = Math.round(data.total * 100);
+            const paymentOrder = await createPaymentOrder(tableInfo.restaurantId, {
+              orderId: data._id,
+              amount: amountPaise,
+            });
+
+            await new Promise((resolve, reject) => {
+              openPaymentCheckout({
+                gateway: pc?.gateway,
+                gatewayPublicKey: paymentOrder.gatewayPublicKey,
+                gatewayOrderId: paymentOrder.gatewayOrderId,
+                amount: paymentOrder.amount,
+                currency: paymentOrder.currency,
+                restaurantName: tableInfo.restaurantName || menu?.restaurantName,
+                customerName: customerName.trim(),
+                customerPhone: customerPhone.trim(),
+                paymentSessionId: paymentOrder.paymentSessionId,
+                redirectUrl: paymentOrder.redirectUrl,
+                txnToken: paymentOrder.txnToken,
+                onSuccess: async (response) => {
+                  try {
+                    await verifyPayment(tableInfo.restaurantId, {
+                      orderId: data._id,
+                      gatewayOrderId: response.gatewayOrderId,
+                      gatewayPaymentId: response.gatewayPaymentId,
+                      gatewaySignature: response.gatewaySignature,
+                    });
+                    resolve();
+                  } catch (err) {
+                    reject(new Error('Payment verification failed'));
+                  }
+                },
+                onFailure: (reason) => reject(new Error(reason || 'Payment cancelled')),
+              });
+            });
+          } catch (err) {
+            // Payment failed or cancelled — order stays in payment_pending
+            setError(err.message || 'Payment failed. You can retry from your orders.');
+            setPlacing(false);
+            return;
+          }
         }
-        tryRegisterPushForOrder(data._id);
-        if (typeof onSuccess === 'function') onSuccess();
+
+        finishOrder(data);
       })
       .catch((err) => setError(err.message || 'Order failed'))
       .finally(() => setPlacing(false));
+  };
+
+  // Handle post-pay online payment from BillView
+  const handlePayBillOnline = async (totalAmount) => {
+    if (!tableInfo?.restaurantId || payingOnline) return;
+    setPayingOnline(true);
+    setError('');
+    try {
+      const pc = menu?.paymentConfig;
+      const sessionId = loadTableSessionId(tableInfo.restaurantId, effectiveTableToken);
+      const amountPaise = Math.round(totalAmount * 100);
+      const paymentOrder = await createPaymentOrder(tableInfo.restaurantId, {
+        sessionId,
+        amount: amountPaise,
+      });
+
+      await new Promise((resolve, reject) => {
+        openPaymentCheckout({
+          gateway: pc?.gateway,
+          gatewayPublicKey: paymentOrder.gatewayPublicKey,
+          gatewayOrderId: paymentOrder.gatewayOrderId,
+          amount: paymentOrder.amount,
+          currency: paymentOrder.currency,
+          restaurantName: tableInfo.restaurantName || menu?.restaurantName,
+          customerName: customerName.trim(),
+          customerPhone: customerPhone.trim(),
+          paymentSessionId: paymentOrder.paymentSessionId,
+          redirectUrl: paymentOrder.redirectUrl,
+          txnToken: paymentOrder.txnToken,
+          onSuccess: async (response) => {
+            try {
+              await verifyPayment(tableInfo.restaurantId, {
+                sessionId,
+                gatewayOrderId: response.gatewayOrderId,
+                gatewayPaymentId: response.gatewayPaymentId,
+                gatewaySignature: response.gatewaySignature,
+              });
+              setSessionPaymentStatus('paid');
+              resolve();
+            } catch (err) {
+              reject(new Error('Payment verification failed'));
+            }
+          },
+          onFailure: (reason) => reject(new Error(reason || 'Payment cancelled')),
+        });
+      });
+    } catch (err) {
+      setError(err.message || 'Payment failed');
+    } finally {
+      setPayingOnline(false);
+    }
   };
 
   const handlePlaceWaterOrder = (cold, onSuccess) => {
@@ -755,6 +884,54 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         setGroupJoinCodeInput('');
       })
       .catch(() => setGroupJoinError('Invalid or expired code'));
+  };
+
+  const handleJoinByCodeFromOccupied = () => {
+    const code = (groupJoinCodeInput || '').trim().toUpperCase();
+    const rid = tableInfo?.restaurantId;
+    if (!code || !rid) return;
+    setGroupJoinError('');
+    setGroupJoinFromOccupiedLoading(true);
+    joinGroup(rid, code)
+      .then((data) => {
+        setCart(data.items || []);
+        setGroupMemberCount(data.memberCount ?? 1);
+        setGroupId(code);
+        setJoinCode(code);
+        setIsGroupOrder(true);
+        setIsGroupStarter(false);
+        setGroupJoinCodeInput('');
+        setGroupJoinError('');
+        setTableOccupied(false);
+        return Promise.all([
+          getPublicMenu(rid),
+          getDishSummary(rid).catch(() => ({ dishSummaries: [], restaurantRating: { avgStars: 0, reviewCount: 0 } })),
+        ]);
+      })
+      .then((result) => {
+        if (!result) return;
+        const [menuData, summaryData] = result;
+        setMenu(menuData);
+        setDishSummary(summaryData);
+        const storedCustomer = loadCustomerForRestaurant(rid);
+        if (storedCustomer?.phone) {
+          setCustomerName(storedCustomer.name || '');
+          setCustomerPhone(storedCustomer.phone || '');
+        }
+        if (isFreshSessionEntry()) {
+          setView('whoDining');
+        } else if (loadWhoDiningDone(rid, effectiveTableToken)) {
+          setView('menu');
+          navigate(`/r/${rid}/t/${effectiveTableToken}/menu`);
+        } else {
+          setView('whoDining');
+        }
+      })
+      .catch((err) => {
+        const msg = err.response?.data?.error || err.message || 'Invalid or expired code';
+        setGroupJoinError(msg);
+      })
+      .finally(() => setGroupJoinFromOccupiedLoading(false));
   };
 
   const handleLeaveGroup = () => {
@@ -1234,6 +1411,10 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     handleViewBill,
     handleBillOrderMore,
     handleRequestBill,
+    handlePayBillOnline,
+    paymentConfig: menu?.paymentConfig,
+    sessionPaymentStatus,
+    payingOnline,
     handleViewOrderStatus,
     handleStartGroup,
     handleJoinByCode,
@@ -1263,6 +1444,33 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         <p className="mt-3 text-gray-600">
           If you&apos;re joining a group order, use the link shared by your friend.
         </p>
+        {tableInfo?.restaurantId && (
+          <div className="mt-6 w-full max-w-xs">
+            <p className="mb-3 text-sm text-gray-600">Or enter the group code below to join.</p>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <input
+                type="text"
+                placeholder="Enter group code"
+                value={groupJoinCodeInput}
+                onChange={(e) => {
+                  setGroupJoinCodeInput(e.target.value.toUpperCase());
+                  setGroupJoinError('');
+                }}
+                className="max-w-[8rem] rounded-lg border border-gray-300 px-2 py-1.5 text-sm uppercase"
+                disabled={groupJoinFromOccupiedLoading}
+              />
+              <button
+                type="button"
+                onClick={handleJoinByCodeFromOccupied}
+                disabled={groupJoinFromOccupiedLoading || !(groupJoinCodeInput || '').trim()}
+                className="rounded-lg bg-primary-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+              >
+                {groupJoinFromOccupiedLoading ? 'Joining…' : 'Join'}
+              </button>
+            </div>
+            {groupJoinError && <p className="mt-2 text-sm text-red-600">{groupJoinError}</p>}
+          </div>
+        )}
       </div>
     );
   }
@@ -1506,24 +1714,11 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             <button
               type="button"
               onClick={() => setMenuChatOpen((o) => !o)}
-              className="fixed bottom-20 right-4 z-30 flex h-12 w-12 items-center justify-center rounded-full bg-primary-600 text-white shadow-lg safe-area-inset-bottom"
+              className="fixed bottom-20 right-4 z-30 flex h-14 w-12 items-center justify-center safe-area-inset-bottom [filter:drop-shadow(0_2px_8px_rgba(0,0,0,0.12))] hover:[filter:drop-shadow(0_4px_12px_rgba(0,0,0,0.18))]"
               aria-label="Ask the menu"
               title="Ask the menu"
             >
-              <svg
-                className="h-5 w-5"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
-                />
-              </svg>
+              <BombIcon className="h-14 w-12" animated />
             </button>
           )}
           <MenuChatDrawer

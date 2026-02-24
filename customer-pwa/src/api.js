@@ -152,3 +152,20 @@ export function registerPushSubscription(orderId, subscription) {
 export function registerMarketingPushSubscription(restaurantId, subscription) {
   return api.post(`/public/restaurants/${restaurantId}/marketing-push-subscription`, subscription).then((r) => r.data);
 }
+
+// --- Payment ---
+export function getPaymentConfig(restaurantId) {
+  return api.get(`/public/restaurants/${restaurantId}/payment-config`).then((r) => r.data);
+}
+
+export function createPaymentOrder(restaurantId, { orderId, sessionId, amount }) {
+  return api
+    .post(`/public/restaurants/${restaurantId}/payments/create-order`, { orderId, sessionId, amount })
+    .then((r) => r.data);
+}
+
+export function verifyPayment(restaurantId, payload) {
+  return api
+    .post(`/public/restaurants/${restaurantId}/payments/verify`, payload)
+    .then((r) => r.data);
+}

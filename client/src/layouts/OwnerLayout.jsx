@@ -23,6 +23,7 @@ const ALL_LINKS = [
   { to: '/reviews', label: 'Reviews', roles: ['owner', 'manager'] },
   { to: '/complaints', label: 'Complaints', roles: ['owner', 'manager'] },
   { to: '/marketing', label: 'Marketing', feature: 'push', roles: ['owner', 'manager'] },
+  { to: '/payments', label: 'Payments', feature: 'onlinePayments', roles: ['owner', 'manager'] },
   { to: '/onboarding', label: 'Setup', roles: ['owner', 'manager'] },
   { to: '/kitchen', label: 'Kitchen', roles: ['owner', 'manager', 'supervisor', 'kitchen'] },
   { to: '/staff', label: 'Team', roles: ['owner', 'manager'] },

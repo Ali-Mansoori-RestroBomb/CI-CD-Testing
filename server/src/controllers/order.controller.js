@@ -13,6 +13,7 @@ import { sendPushForOrder } from '../services/push.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 
 const VALID_STATUSES = [
+  'payment_pending',
   'received',
   'preparing',
   'ready',
@@ -45,6 +46,7 @@ export async function createOrder(req, res, next) {
       customerPhone,
       delivery: deliveryPayload,
       moodSelected,
+      paymentMethod: paymentMethodBody,
     } = req.body;
 
     if (!restaurantId || !items || !Array.isArray(items) || items.length === 0) {
@@ -132,7 +134,7 @@ export async function createOrder(req, res, next) {
       return res.status(400).json({ error: 'No valid items' });
     }
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings name').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('settings name paymentConfig').lean();
     const settings = restaurant?.settings || {};
     if (!isDelivery && table && settings.requireTableOccupancy === true && table.orderingEnabled !== true) {
       return res.status(403).json({
@@ -185,6 +187,20 @@ export async function createOrder(req, res, next) {
       sessionId = session._id;
     }
 
+    // Determine payment method and whether pre-pay is required
+    const validPaymentMethods = ['cash', 'razorpay', 'cashfree', 'phonepe', 'paytm', 'manual'];
+    const paymentMethod = validPaymentMethods.includes(paymentMethodBody) ? paymentMethodBody : 'cash';
+    const isOnlinePayment = paymentMethod !== 'cash' && paymentMethod !== 'manual';
+
+    // Check if this order needs pre-payment (deferred kitchen notification)
+    const paymentConfig = restaurant?.paymentConfig || {};
+    const dineInMode = paymentConfig.dineInPaymentMode || 'post_pay';
+    const needsPrePay = isOnlinePayment && (
+      isDelivery ||
+      dineInMode === 'pre_pay' ||
+      (dineInMode === 'both' && paymentMethodBody && paymentMethodBody !== 'cash')
+    );
+
     const orderData = {
       restaurantId,
       orderType: isDelivery ? 'delivery' : 'dine_in',
@@ -198,9 +214,15 @@ export async function createOrder(req, res, next) {
       subtotal,
       deliveryCharge,
       total: subtotal + deliveryCharge,
-      status: 'received',
+      status: needsPrePay ? 'payment_pending' : 'received',
       estimatedTime,
       moodSelected: moodSelected ? String(moodSelected).trim().slice(0, 100) : undefined,
+      payment: {
+        method: paymentMethod,
+        status: paymentMethod === 'cash' ? 'pending' : 'pending',
+        amount: Math.round((subtotal + deliveryCharge) * 100), // paise
+        currency: settings.currency || 'INR',
+      },
     };
     if (isDelivery && deliveryPayload) {
       orderData.delivery = {
@@ -222,12 +244,15 @@ export async function createOrder(req, res, next) {
       );
     }
 
-    const io = req.app.get('io');
-    if (io) {
-      io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
-    }
+    // Only notify kitchen and print if NOT waiting for payment
+    if (!needsPrePay) {
+      const io = req.app.get('io');
+      if (io) {
+        io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
+      }
 
-    await printOrderReceipt(order, restaurant?.name || 'Restaurant');
+      await printOrderReceipt(order, restaurant?.name || 'Restaurant');
+    }
 
     res.status(201).json(order);
   } catch (err) {

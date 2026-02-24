@@ -26,6 +26,7 @@ import TakeOrderPage from './pages/owner/TakeOrderPage.jsx';
 import StaffPage from './pages/owner/StaffPage.jsx';
 import OffersPage from './pages/owner/OffersPage.jsx';
 import MarketingPage from './pages/owner/MarketingPage.jsx';
+import PaymentSettingsPage from './pages/owner/PaymentSettingsPage.jsx';
 import SwitchGuidePage from './pages/help/SwitchGuidePage.jsx';
 
 function App() {
@@ -52,6 +53,7 @@ function App() {
           <Route path="reviews" element={<ReviewsPage />} />
           <Route path="complaints" element={<ComplaintsPage />} />
           <Route path="marketing" element={<MarketingPage />} />
+          <Route path="payments" element={<PaymentSettingsPage />} />
           <Route path="onboarding" element={<OnboardingWizard />} />
           <Route path="staff" element={<StaffPage />} />
           <Route path="kitchen" element={<KitchenDisplay />} />

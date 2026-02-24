@@ -77,6 +77,37 @@ const RestaurantSchema = new Schema(
       generatedAt: { type: Date },
       presets: { type: Schema.Types.Mixed, default: {} },
     },
+    paymentConfig: {
+      onlinePaymentsEnabled: { type: Boolean, default: false },
+      dineInPaymentMode: {
+        type: String,
+        enum: ['post_pay', 'pre_pay', 'both'],
+        default: 'post_pay',
+      },
+      codEnabled: { type: Boolean, default: true },
+      activeGateway: {
+        type: String,
+        enum: ['razorpay', 'cashfree', 'phonepe', 'paytm', null],
+        default: null,
+      },
+      razorpay: {
+        keyId: { type: String },
+        keySecretEncrypted: { type: String },
+      },
+      cashfree: {
+        appId: { type: String },
+        secretKeyEncrypted: { type: String },
+      },
+      phonepe: {
+        merchantId: { type: String },
+        saltKeyEncrypted: { type: String },
+        saltIndex: { type: Number, default: 1 },
+      },
+      paytm: {
+        mid: { type: String },
+        merchantKeyEncrypted: { type: String },
+      },
+    },
     lastInvoiceNumber: { type: Number, default: 0 },
     banners: {
       type: [

@@ -23,7 +23,7 @@ function rupeesInWords(num) {
   return words ? words + ' rupees only' : 'Zero rupees only';
 }
 
-export function generateInvoicePdf({ restaurant, table, orders, gstBreakdown, invoiceNumber }) {
+export function generateInvoicePdf({ restaurant, table, orders, gstBreakdown, invoiceNumber, paymentInfo }) {
   const doc = new PDFDocument({ size: 'A4', margin: 40 });
   const chunks = [];
   doc.on('data', (chunk) => chunks.push(chunk));
@@ -110,6 +110,25 @@ export function generateInvoicePdf({ restaurant, table, orders, gstBreakdown, in
   doc.fontSize(9).text(rupeesInWords(gstBreakdown?.grandTotal ?? taxableValue), { align: 'left' });
   doc.moveDown(0.5);
   doc.fontSize(8).text(`SAC: ${SAC_CODE} (Restaurant service)`, { align: 'right' });
+
+  // Payment information section
+  if (paymentInfo) {
+    doc.moveDown(0.5);
+    doc.fontSize(9).font('Helvetica-Bold').text('Payment Details', { underline: true });
+    doc.font('Helvetica').fontSize(9);
+    const methodLabel = {
+      cash: 'Cash', razorpay: 'Online (Razorpay)', cashfree: 'Online (Cashfree)',
+      phonepe: 'Online (PhonePe)', paytm: 'Online (Paytm)', manual: 'Manual',
+    };
+    doc.text(`Method: ${methodLabel[paymentInfo.method] || paymentInfo.method || 'Cash'}`);
+    doc.text(`Status: ${paymentInfo.status === 'paid' ? 'Paid' : 'Unpaid'}`);
+    if (paymentInfo.gatewayPaymentId) {
+      doc.text(`Transaction ID: ${paymentInfo.gatewayPaymentId}`);
+    }
+    if (paymentInfo.paidAt) {
+      doc.text(`Paid at: ${new Date(paymentInfo.paidAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`);
+    }
+  }
 
   doc.end();
   return bufferPromise;

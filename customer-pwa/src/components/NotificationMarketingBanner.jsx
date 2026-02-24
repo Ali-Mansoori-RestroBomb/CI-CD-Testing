@@ -22,7 +22,10 @@ export default function NotificationMarketingBanner({ restaurantId, restaurantNa
     }
     if (permission === 'default') {
       const asked = localStorage.getItem(getAskedKey(restaurantId));
-      if (!asked) setShowBanner(true);
+      if (!asked) {
+        const t = setTimeout(() => setShowBanner(true), 4000);
+        return () => clearTimeout(t);
+      }
     }
   }, [restaurantId]);
 
@@ -64,17 +67,17 @@ export default function NotificationMarketingBanner({ restaurantId, restaurantNa
 
   const name = restaurantName || 'this restaurant';
   return (
-    <div className="fixed bottom-4 left-4 right-4 z-40 mx-auto max-w-md rounded-xl border border-primary-200 bg-white p-4 shadow-lg safe-area-inset-bottom">
-      <p className="mb-1 text-sm font-medium text-gray-900">Get offers and updates</p>
+    <div className="fixed bottom-4 left-4 right-4 z-40 mx-auto max-w-md rounded-xl border border-gray-200 bg-white p-4 shadow-lg ring-1 ring-black/5 safe-area-inset-bottom">
+      <p className="mb-1 text-sm font-medium text-gray-900">Stay updated</p>
       <p className="mb-4 text-xs text-gray-600">
-        Allow notifications to receive deals and updates from {name}.
+        Get order updates and occasional offers from {name}. No spam.
       </p>
       <div className="flex gap-2">
         <button
           type="button"
           onClick={handleAllow}
           disabled={loading}
-          className="flex-1 rounded-lg bg-primary-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-60"
+          className="flex-1 rounded-lg bg-primary-600 px-3 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-60"
         >
           {loading ? 'Allow…' : 'Allow'}
         </button>
@@ -82,9 +85,9 @@ export default function NotificationMarketingBanner({ restaurantId, restaurantNa
           type="button"
           onClick={handleNotNow}
           disabled={loading}
-          className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-600"
+          className="rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-500 hover:bg-gray-50"
         >
-          Not now
+          Maybe later
         </button>
       </div>
     </div>

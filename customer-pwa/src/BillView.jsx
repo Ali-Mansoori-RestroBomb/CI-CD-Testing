@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
 function formatTime(iso) {
   if (!iso) return '—';
@@ -14,10 +14,15 @@ export default function BillView({
   requestBillSent,
   requestedAt,
   billRequestedAt,
+  paymentConfig,
+  onPayOnline,
+  payingOnline,
+  sessionPaymentStatus,
 }) {
   const { orders = [], restaurantName, tableNumber } = session;
   const billRequested = requestBillSent || !!(billRequestedAt ?? requestedAt);
   const displayRequestedAt = requestedAt ?? billRequestedAt;
+  const isPaid = sessionPaymentStatus === 'paid';
   const { grandTotal, byOrder } = useMemo(() => {
     let total = 0;
     const list = orders.map((o) => {
@@ -28,6 +33,12 @@ export default function BillView({
     return { grandTotal: total, byOrder: list };
   }, [orders]);
 
+  // Show "Pay Online" if post-pay or both, and online is available
+  const showPayOnline = !isPaid &&
+    paymentConfig?.onlinePaymentsEnabled &&
+    paymentConfig?.gateway &&
+    (paymentConfig?.dineInPaymentMode === 'post_pay' || paymentConfig?.dineInPaymentMode === 'both');
+
   return (
     <div className="space-y-4">
       <div className="rounded-2xl border border-gray-200/80 bg-white p-5 shadow-sm ring-1 ring-gray-100">
@@ -36,6 +47,11 @@ export default function BillView({
             <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
           </span>
           <h2 className="text-lg font-semibold text-gray-900">Bill summary</h2>
+          {isPaid && (
+            <span className="ml-auto inline-flex items-center rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-medium text-green-800">
+              Paid
+            </span>
+          )}
         </div>
         {restaurantName && (
           <p className="text-gray-700 font-medium">{restaurantName}</p>
@@ -84,7 +100,7 @@ export default function BillView({
         )}
       </div>
 
-      {billRequested && (
+      {billRequested && !isPaid && (
         <div className="rounded-xl border border-amber-200/80 bg-amber-50/80 px-4 py-3 text-sm text-amber-900">
           <p className="font-medium">Request sent. Staff will bring the bill shortly.</p>
           {displayRequestedAt && (
@@ -94,22 +110,46 @@ export default function BillView({
           )}
         </div>
       )}
+
+      {isPaid && (
+        <div className="rounded-xl border border-green-200/80 bg-green-50/80 px-4 py-3 text-sm text-green-900">
+          <p className="font-medium">Payment received. Thank you!</p>
+        </div>
+      )}
+
       <div className="flex flex-col gap-3 pt-1">
-        <button
-          type="button"
-          onClick={onOrderMore}
-          className="w-full rounded-xl bg-primary-600 py-3.5 font-semibold text-white shadow-sm transition active:scale-[0.98] hover:bg-primary-700"
-        >
-          Order more
-        </button>
-        <button
-          type="button"
-          onClick={onRequestBill}
-          disabled={requestBillLoading || billRequested}
-          className="w-full rounded-xl border-2 border-amber-400 bg-amber-50 py-3.5 font-semibold text-amber-800 disabled:opacity-60 transition active:scale-[0.98] hover:bg-amber-100"
-        >
-          {billRequested ? 'Sent' : requestBillLoading ? 'Sending…' : 'Request bill'}
-        </button>
+        {!isPaid && (
+          <button
+            type="button"
+            onClick={onOrderMore}
+            className="w-full rounded-xl bg-primary-600 py-3.5 font-semibold text-white shadow-sm transition active:scale-[0.98] hover:bg-primary-700"
+          >
+            Order more
+          </button>
+        )}
+
+        {/* Pay Online button for post-pay dine-in */}
+        {showPayOnline && grandTotal > 0 && (
+          <button
+            type="button"
+            onClick={() => onPayOnline?.(grandTotal)}
+            disabled={payingOnline}
+            className="w-full rounded-xl bg-blue-600 py-3.5 font-semibold text-white shadow-sm transition active:scale-[0.98] hover:bg-blue-700 disabled:opacity-60"
+          >
+            {payingOnline ? 'Processing…' : `Pay Online – ₹${grandTotal.toFixed(2)}`}
+          </button>
+        )}
+
+        {!isPaid && (
+          <button
+            type="button"
+            onClick={onRequestBill}
+            disabled={requestBillLoading || billRequested}
+            className="w-full rounded-xl border-2 border-amber-400 bg-amber-50 py-3.5 font-semibold text-amber-800 disabled:opacity-60 transition active:scale-[0.98] hover:bg-amber-100"
+          >
+            {billRequested ? 'Sent' : requestBillLoading ? 'Sending…' : 'Request bill'}
+          </button>
+        )}
       </div>
     </div>
   );

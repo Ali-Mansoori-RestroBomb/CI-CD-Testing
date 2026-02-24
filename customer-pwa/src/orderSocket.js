@@ -27,10 +27,12 @@ export function subscribeOrderStatus(orderId, onStatusUpdate) {
 }
 
 /**
- * Connect to /customer namespace and join table room; when restaurant closes session, call onSessionClosed(payload).
+ * Connect to /customer namespace and join table room.
+ * - onSessionClosed(payload): when restaurant closes session.
+ * - onPaymentCompleted(payload): when post-pay payment is completed (session paid).
  * Returns cleanup function.
  */
-export function subscribeTableSession(restaurantId, tableId, onSessionClosed) {
+export function subscribeTableSession(restaurantId, tableId, onSessionClosed, onPaymentCompleted) {
   if (!restaurantId || !tableId) return () => {};
   const socket = io(`${baseURL}/customer`, {
     path: '/socket.io',
@@ -44,6 +46,9 @@ export function subscribeTableSession(restaurantId, tableId, onSessionClosed) {
   });
   socket.on('session:closed', (payload) => {
     if (typeof onSessionClosed === 'function') onSessionClosed(payload);
+  });
+  socket.on('payment:completed', (payload) => {
+    if (typeof onPaymentCompleted === 'function') onPaymentCompleted(payload);
   });
   return () => {
     socket.disconnect();

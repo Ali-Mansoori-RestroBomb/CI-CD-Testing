@@ -14,6 +14,7 @@ export const PLAN_FEATURES = {
     push: false,
     invoice: false,
     csvImport: false,
+    onlinePayments: false,
   },
   growth: {
     tableLimit: null,
@@ -26,6 +27,7 @@ export const PLAN_FEATURES = {
     push: true,
     invoice: true,
     csvImport: true,
+    onlinePayments: true,
   },
   pro: {
     tableLimit: null,
@@ -38,6 +40,7 @@ export const PLAN_FEATURES = {
     push: true,
     invoice: true,
     csvImport: true,
+    onlinePayments: true,
   },
   enterprise: {
     tableLimit: null,
@@ -50,6 +53,7 @@ export const PLAN_FEATURES = {
     push: true,
     invoice: true,
     csvImport: true,
+    onlinePayments: true,
   },
 };
 

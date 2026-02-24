@@ -17,6 +17,7 @@ import {
   IconTeam,
   IconUpsell,
   IconNotifications,
+  IconCreditCard,
 } from '../icons/index.jsx';
 
 const ICON_MAP = {
@@ -25,6 +26,7 @@ const ICON_MAP = {
   '/menu': IconMenu,
   '/menu/upsell': IconUpsell,
   '/marketing': IconNotifications,
+  '/payments': IconCreditCard,
   '/orders': IconOrders,
   '/tables': IconTable,
   '/table-map': IconTable,

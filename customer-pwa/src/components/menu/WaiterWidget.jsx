@@ -1,98 +1,151 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import BombIcon from './BombIcon.jsx';
+import { useDraggable } from './useDraggable.js';
+
+/** Format time for message timestamp (e.g. 23:05) */
+function formatMessageTime() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
 
 /**
- * Floating AI waiter widget.
- * When a nudge is active it shows an expandable card; when collapsed it shows a 48 px avatar.
- * When there's no nudge, renders nothing.
+ * Bomb as chat icon; nudge as message bubble (avatar + bubble with left tail).
+ * Collapsed = bomb only (no circle). Expanded = bomb left, message bubble right with blast-pop on first load.
  */
 export default function WaiterWidget({ nudge, onDismiss, onSilence, onQuickAction }) {
   const [expanded, setExpanded] = useState(false);
+  const dragDidOccurRef = useRef(false);
+  const blastPlayedRef = useRef(false);
+  const { style, dragHandlers } = useDraggable(dragDidOccurRef);
 
-  // Auto-expand whenever a new nudge arrives
   useEffect(() => {
-    if (nudge) setExpanded(true);
+    if (nudge) {
+      setExpanded(true);
+      blastPlayedRef.current = false;
+    }
   }, [nudge]);
+
+  const shouldBlastPop = expanded && nudge && !blastPlayedRef.current;
 
   if (!nudge) return null;
 
+  const handleExpandClick = () => {
+    if (dragDidOccurRef.current) {
+      dragDidOccurRef.current = false;
+      return;
+    }
+    setExpanded(true);
+  };
+
   if (!expanded) {
     return (
-      <button
-        type="button"
-        onClick={() => setExpanded(true)}
-        className="fixed bottom-20 right-4 z-30 relative flex h-12 w-12 items-center justify-center rounded-full bg-primary-600 text-white shadow-lg safe-area-inset-bottom"
-        aria-label="Your waiter has a suggestion"
+      <div
+        style={style}
+        className="z-30 flex items-center justify-center safe-area-inset-bottom"
       >
-        <span className="text-xl leading-none" aria-hidden="true">🧑‍🍳</span>
-        <span
-          className="badge-pulse pointer-events-none absolute -right-0.5 -top-0.5 h-4 w-4 rounded-full bg-red-500 border-2 border-white"
-          aria-hidden="true"
-        />
-      </button>
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={handleExpandClick}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleExpandClick(); } }}
+          {...dragHandlers}
+          className="flex cursor-grab touch-none items-center justify-center overflow-visible active:cursor-grabbing [filter:drop-shadow(0_2px_8px_rgba(0,0,0,0.12))] hover:[filter:drop-shadow(0_4px_12px_rgba(0,0,0,0.18))]"
+          aria-label="A small suggestion from the restaurant"
+        >
+          <BombIcon className="h-14 w-12 flex-shrink-0 sm:h-[3.5rem] sm:w-12" animated />
+        </div>
+      </div>
     );
   }
 
   return (
-    <div className="fixed bottom-20 right-4 z-30 flex flex-col items-end safe-area-inset-bottom">
-      <div className="waiter-card-in w-72 rounded-2xl border border-gray-100 bg-white shadow-xl">
-        {/* Header */}
-        <div className="flex items-start gap-3 p-4">
-          <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-primary-100 text-xl leading-none">
-            🧑‍🍳
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="mb-0.5 text-xs font-semibold uppercase tracking-wide text-primary-600">
-              Your Waiter
-            </p>
-            <p className="text-sm leading-snug text-gray-800">{nudge.message}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => { setExpanded(false); onDismiss(); }}
-            className="flex-shrink-0 p-1 leading-none text-gray-400 hover:text-gray-600"
-            aria-label="Dismiss suggestion"
-          >
-            ✕
-          </button>
-        </div>
+    <div
+      style={style}
+      className="z-30 flex items-start gap-0 safe-area-inset-bottom"
+    >
+      {/* Bomb as avatar (chat icon) – drag handle; aspect 48:56 so sphere is not cropped */}
+      <div
+        className="flex flex-shrink-0 cursor-grab touch-none overflow-visible active:cursor-grabbing"
+        {...dragHandlers}
+      >
+        <BombIcon className="h-14 w-12 flex-shrink-0 sm:h-[3.5rem] sm:w-12" animated />
+      </div>
 
-        {/* Quick actions */}
-        <div className="flex gap-2 px-4 pb-3">
-          <button
-            type="button"
-            onClick={() => {
-              setExpanded(false);
-              onQuickAction(nudge.primaryAction);
-            }}
-            className="flex-1 rounded-xl bg-primary-600 py-2.5 text-sm font-semibold text-white"
-          >
-            {nudge.primaryAction.label}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setExpanded(false);
-              if ((nudge.secondaryAction?.type === 'chat' || nudge.secondaryAction?.type === 'water_order') && typeof onQuickAction === 'function') {
-                onQuickAction(nudge.secondaryAction);
-              } else {
-                onDismiss();
-              }
-            }}
-            className="flex-1 rounded-xl border border-gray-200 py-2.5 text-sm font-medium text-gray-600"
-          >
-            {nudge.secondaryAction.label}
-          </button>
-        </div>
+      {/* Message bubble with left tail (points at bomb) */}
+      <div
+        className={`relative min-w-0 max-w-[calc(100vw-7rem)] flex-1 ${shouldBlastPop ? 'nudge-blast-pop' : ''}`}
+        onAnimationEnd={() => { if (shouldBlastPop) blastPlayedRef.current = true; }}
+      >
+        {/* Tail: left-pointing triangle */}
+        <div
+          className="absolute left-0 top-5 h-0 w-0 border-b-[8px] border-r-[10px] border-t-[8px] border-b-transparent border-r-[#e2e8f0] border-t-transparent"
+          style={{ left: '-8px', filter: 'drop-shadow(-2px 1px 2px rgba(0,0,0,0.06))' }}
+          aria-hidden
+        />
+        <div
+          className="absolute left-0 top-5 h-0 w-0 border-b-[7px] border-r-[9px] border-t-[7px] border-b-transparent border-t-transparent"
+          style={{ left: '-7px', borderRightColor: 'rgba(241,245,249,0.98)' }}
+          aria-hidden
+        />
 
-        {/* Silence */}
-        <div className="pb-3 text-center">
-          <button
-            type="button"
-            onClick={onSilence}
-            className="text-xs text-gray-400 underline underline-offset-2"
-          >
-            Don&apos;t disturb me
-          </button>
+        <div className="relative rounded-2xl rounded-tl-md bg-gradient-to-b from-slate-100/98 to-slate-50/98 px-4 pt-3 pb-4 shadow-[0_4px_14px_-2px_rgba(0,0,0,0.08),0_2px_6px_-2px_rgba(0,0,0,0.04)] backdrop-blur-sm">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <p className="mb-0.5 text-[11px] font-medium text-slate-400">
+                {formatMessageTime()} · From the restaurant
+              </p>
+              <p className="text-sm leading-snug text-slate-800">{nudge.message}</p>
+            </div>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setExpanded(false); onDismiss(); }}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="flex-shrink-0 rounded-full p-1.5 text-slate-400 hover:bg-slate-200/80 hover:text-slate-600 transition-colors"
+              aria-label="Close"
+            >
+              <span className="text-sm leading-none">✕</span>
+            </button>
+          </div>
+
+          <div className="mt-3 flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setExpanded(false);
+                onQuickAction(nudge.primaryAction);
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="flex-1 rounded-xl bg-primary-600 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-primary-700 hover:shadow transition-shadow"
+            >
+              {nudge.primaryAction.label}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setExpanded(false);
+                if ((nudge.secondaryAction?.type === 'chat' || nudge.secondaryAction?.type === 'water_order') && typeof onQuickAction === 'function') {
+                  onQuickAction(nudge.secondaryAction);
+                } else {
+                  onDismiss();
+                }
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="flex-1 rounded-xl bg-slate-200/90 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-300/90 transition-colors"
+            >
+              {nudge.secondaryAction.label}
+            </button>
+          </div>
+
+          <div className="mt-3 text-center">
+            <button
+              type="button"
+              onClick={onSilence}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="text-xs text-slate-400 hover:text-slate-600 transition-colors"
+            >
+              Not now, thanks
+            </button>
+          </div>
         </div>
       </div>
     </div>

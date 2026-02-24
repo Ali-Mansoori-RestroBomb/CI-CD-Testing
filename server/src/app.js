@@ -25,6 +25,8 @@ import bannerRoutes from './routes/banner.routes.js';
 import mergedTableRoutes from './routes/mergedTable.routes.js';
 import superadminRoutes from './routes/superadmin.routes.js';
 import publicRoutes from './routes/public.routes.js';
+import paymentRoutes from './routes/payment.routes.js';
+import * as paymentWebhook from './controllers/payment.controller.js';
 import * as orderController from './controllers/order.controller.js';
 
 const app = express();
@@ -105,7 +107,9 @@ app.use('/api/v1/restaurants', bannerRoutes);
 app.use('/api/v1/restaurants', mergedTableRoutes);
 app.use('/api/v1/superadmin', superadminRoutes);
 app.post('/api/v1/orders', orderController.createOrder);
+app.use('/api/v1/public', paymentRoutes);
 app.use('/api/v1/public', publicRoutes);
+app.post('/api/v1/webhooks/:gateway/:restaurantId', paymentWebhook.gatewayWebhook);
 
 app.use((req, res) => {
   res.status(404).json({ error: 'Not found' });

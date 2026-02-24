@@ -13,6 +13,7 @@ import Customer, { normalizePhoneForLookup } from '../models/Customer.js';
 import { computeWaitEstimates, getLearnedAvgDiningMinutes } from './order.controller.js';
 import { saveSubscription as savePushSubscriptionToDb, saveMarketingSubscription, isPushConfigured } from '../services/push.service.js';
 import { getPlanFeatures, hasPlanFeature } from '../config/plans.js';
+import { getPublicPaymentConfig } from '../services/payment.service.js';
 import {
   createGroup,
   getCart,
@@ -131,7 +132,7 @@ export async function getPublicMenu(req, res, next) {
   try {
     const { restaurantId } = req.params;
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('name isSuspended plan.tier settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue banners')
+      .select('name isSuspended plan.tier settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue banners paymentConfig')
       .lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
@@ -165,6 +166,11 @@ export async function getPublicMenu(req, res, next) {
     ]);
     const rush = activeOrderCount >= 5 || waitingCount >= 3;
 
+    // Include payment config for customer PWA (only public keys, never secrets)
+    const paymentConfig = hasPlanFeature(restaurant, 'onlinePayments')
+      ? getPublicPaymentConfig(restaurant)
+      : { onlinePaymentsEnabled: false, dineInPaymentMode: 'post_pay', codEnabled: true, gateway: null, gatewayPublicKey: null };
+
     res.json({
       restaurantName: restaurant.name,
       items,
@@ -174,6 +180,7 @@ export async function getPublicMenu(req, res, next) {
       deliveryCharge: restaurant.settings?.deliveryCharge ?? 0,
       minOrderValue: restaurant.settings?.minOrderValue ?? 0,
       rush,
+      paymentConfig,
     });
   } catch (err) {
     next(err);
@@ -687,10 +694,14 @@ export async function getSessionStatus(req, res, next) {
       tableId: table._id,
       endedAt: null,
     })
-      .select('billRequestedAt')
+      .select('billRequestedAt payment.status')
       .lean();
     if (!session) return res.json({});
-    return res.json({ billRequestedAt: session.billRequestedAt ?? null });
+    const sessionPaymentStatus = session.payment?.status === 'paid' ? 'paid' : 'unpaid';
+    return res.json({
+      billRequestedAt: session.billRequestedAt ?? null,
+      sessionPaymentStatus,
+    });
   } catch (err) {
     next(err);
   }

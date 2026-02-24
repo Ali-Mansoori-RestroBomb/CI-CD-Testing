@@ -35,6 +35,7 @@ const OrderSchema = new Schema(
     status: {
       type: String,
       enum: [
+        'payment_pending',
         'received',
         'preparing',
         'ready',
@@ -44,6 +45,27 @@ const OrderSchema = new Schema(
         'cancelled',
       ],
       default: 'received',
+    },
+    payment: {
+      method: {
+        type: String,
+        enum: ['cash', 'razorpay', 'cashfree', 'phonepe', 'paytm', 'manual'],
+        default: 'cash',
+      },
+      status: {
+        type: String,
+        enum: ['pending', 'created', 'paid', 'failed', 'refunded'],
+        default: 'pending',
+      },
+      gatewayOrderId: { type: String },
+      gatewayPaymentId: { type: String },
+      gatewaySignature: { type: String },
+      amount: { type: Number },
+      currency: { type: String, default: 'INR' },
+      paidAt: { type: Date },
+      failedAt: { type: Date },
+      failureReason: { type: String },
+      attempts: { type: Number, default: 0 },
     },
     estimatedTime: { type: Number },
     preparingAt: { type: Date },
@@ -70,5 +92,6 @@ OrderSchema.index({ restaurantId: 1, orderNumber: 1 }, { unique: true });
 OrderSchema.index({ restaurantId: 1, status: 1 });
 OrderSchema.index({ sessionId: 1 });
 OrderSchema.index({ customerId: 1 });
+OrderSchema.index({ 'payment.gatewayOrderId': 1 }, { sparse: true });
 
 export default mongoose.model('Order', OrderSchema);

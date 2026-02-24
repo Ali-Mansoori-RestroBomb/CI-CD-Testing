@@ -159,3 +159,29 @@ export function startMoodPresetsCron() {
   );
   console.log('[cron] Daily mood presets cron started (4 AM Asia/Kolkata)');
 }
+
+/** Cancel payment_pending orders older than 30 minutes (payment timeout). */
+export function startPaymentTimeoutCron() {
+  cron.schedule('*/10 * * * *', async () => {
+    try {
+      const cutoff = new Date(Date.now() - 30 * 60 * 1000);
+      const result = await Order.updateMany(
+        { status: 'payment_pending', createdAt: { $lt: cutoff } },
+        {
+          $set: {
+            status: 'cancelled',
+            'payment.status': 'failed',
+            'payment.failedAt': new Date(),
+            'payment.failureReason': 'Payment timeout (30 min)',
+          },
+        }
+      );
+      if (result.modifiedCount > 0) {
+        console.log(`[cron] Cancelled ${result.modifiedCount} payment-timed-out order(s)`);
+      }
+    } catch (err) {
+      console.error('[cron] Payment timeout cron error:', err);
+    }
+  });
+  console.log('[cron] Payment timeout cron started (every 10 min)');
+}

@@ -2,9 +2,9 @@ export default function RecommendedStrip({ title, subtitle, items, onAddToCart }
   if (!items?.length) return null;
 
   return (
-    <section className="mb-5 px-4">
+    <section className="mb-4 px-4">
       <h2 className="mb-1 text-lg font-semibold text-gray-900">{title}</h2>
-      {subtitle && <p className="mb-3 text-sm text-gray-500">{subtitle}</p>}
+      {subtitle && <p className="mb-2 text-sm text-gray-500">{subtitle}</p>}
       <div className="flex gap-3 overflow-x-auto pb-2">
         {items.map((item) => (
           <div

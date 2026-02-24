@@ -49,7 +49,7 @@ async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null, sessio
   if (orderIds?.length) orderFilter._id = { $in: orderIds };
   const orders = await Order.find(orderFilter)
     .sort({ createdAt: 1 })
-    .select('orderNumber items subtotal total createdAt status')
+    .select('orderNumber items subtotal total createdAt status payment')
     .lean();
 
   const subtotalSum = orders.reduce((sum, o) => sum + (o.subtotal ?? 0), 0);
@@ -85,12 +85,23 @@ async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null, sessio
   ).select('lastInvoiceNumber').lean();
   const invoiceNumber = (updated?.lastInvoiceNumber ?? 0).toString().padStart(6, '0');
 
+  // Aggregate payment info from session or orders
+  let paymentInfo = null;
+  if (session.payment?.status === 'paid') {
+    paymentInfo = session.payment;
+  } else {
+    // Check if all orders are paid
+    const paidOrder = orders.find((o) => o.payment?.status === 'paid');
+    if (paidOrder) paymentInfo = paidOrder.payment;
+  }
+
   const buffer = await generateInvoicePdf({
     restaurant,
     table,
     orders,
     gstBreakdown,
     invoiceNumber,
+    paymentInfo,
   });
 
   return { buffer, invoiceNumber, table, restaurant };

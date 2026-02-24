@@ -56,6 +56,7 @@ import {
   ItemDetailSheet,
   ReviewModal,
   MenuChatDrawer,
+  BombIcon,
   CartFooter,
   RecommendedStrip,
 } from './components/menu/index.js';
@@ -116,6 +117,7 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
   const [groupJoinCodeInput, setGroupJoinCodeInput] = useState('');
   const [groupJoinError, setGroupJoinError] = useState('');
   const [groupStarting, setGroupStarting] = useState(false);
+  const [groupJoinFromOccupiedLoading, setGroupJoinFromOccupiedLoading] = useState(false);
   const [groupMemberCount, setGroupMemberCount] = useState(1);
   const [tableOccupied, setTableOccupied] = useState(false);
   const [tableNotOccupied, setTableNotOccupied] = useState(false);
@@ -633,6 +635,53 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
       .catch(() => setGroupJoinError('Invalid or expired code'));
   };
 
+  const handleJoinByCodeFromOccupied = () => {
+    const code = (groupJoinCodeInput || '').trim().toUpperCase();
+    const rid = tableInfo?.restaurantId;
+    if (!code || !rid) return;
+    setGroupJoinError('');
+    setGroupJoinFromOccupiedLoading(true);
+    joinGroup(rid, code)
+      .then((data) => {
+        setCart(data.items || []);
+        setGroupMemberCount(data.memberCount ?? 1);
+        setGroupId(code);
+        setJoinCode(code);
+        setIsGroupOrder(true);
+        setIsGroupStarter(false);
+        setGroupJoinCodeInput('');
+        setGroupJoinError('');
+        setTableOccupied(false);
+        return Promise.all([
+          getPublicMenu(rid),
+          getDishSummary(rid).catch(() => ({ dishSummaries: [], restaurantRating: { avgStars: 0, reviewCount: 0 } })),
+        ]);
+      })
+      .then((result) => {
+        if (!result) return;
+        const [menuData, summaryData] = result;
+        setMenu(menuData);
+        setDishSummary(summaryData);
+        const storedCustomer = loadCustomerForRestaurant(rid);
+        if (storedCustomer?.phone) {
+          setCustomerName(storedCustomer.name || '');
+          setCustomerPhone(storedCustomer.phone || '');
+        }
+        if (isFreshSessionEntry()) {
+          setView('whoDining');
+        } else if (loadWhoDiningDone(rid, effectiveTableToken)) {
+          setView('menu');
+        } else {
+          setView('whoDining');
+        }
+      })
+      .catch((err) => {
+        const msg = err.response?.data?.error || err.message || 'Invalid or expired code';
+        setGroupJoinError(msg);
+      })
+      .finally(() => setGroupJoinFromOccupiedLoading(false));
+  };
+
   const handleLeaveGroup = () => {
     if (isGroupStarter && groupMemberCount > 1) {
       setError('Others are still in the group. You can leave only when they leave first.');
@@ -803,6 +852,33 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
         <p className="mt-3 text-gray-600">
           If you&apos;re joining a group order, use the link shared by your friend.
         </p>
+        <p className="mt-2 text-sm text-gray-600">Or enter the group code below to join.</p>
+        {tableInfo?.restaurantId && (
+          <div className="mt-4 flex w-full max-w-xs flex-wrap items-center justify-center gap-2">
+            <input
+              type="text"
+              placeholder="Enter group code"
+              value={groupJoinCodeInput}
+              onChange={(e) => {
+                setGroupJoinCodeInput(e.target.value.toUpperCase());
+                setGroupJoinError('');
+              }}
+              className="max-w-[8rem] rounded-lg border border-gray-300 px-3 py-2 text-sm uppercase shadow-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
+              disabled={groupJoinFromOccupiedLoading}
+            />
+            <button
+              type="button"
+              onClick={handleJoinByCodeFromOccupied}
+              disabled={groupJoinFromOccupiedLoading || !(groupJoinCodeInput || '').trim()}
+              className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-50"
+            >
+              {groupJoinFromOccupiedLoading ? 'Joining…' : 'Join'}
+            </button>
+          </div>
+        )}
+        {groupJoinError && (
+          <p className="mt-2 text-sm text-red-600">{groupJoinError}</p>
+        )}
       </div>
     );
   }
@@ -1249,24 +1325,11 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
           <button
             type="button"
             onClick={() => setMenuChatOpen((o) => !o)}
-            className="fixed bottom-24 right-4 z-30 flex h-12 w-12 items-center justify-center rounded-full bg-primary-600 text-white shadow-lg safe-area-inset-bottom"
+            className="fixed bottom-24 right-4 z-30 flex h-14 w-12 items-center justify-center safe-area-inset-bottom [filter:drop-shadow(0_2px_8px_rgba(0,0,0,0.12))] hover:[filter:drop-shadow(0_4px_12px_rgba(0,0,0,0.18))]"
             aria-label="Ask the menu"
             title="Ask the menu"
           >
-            <svg
-              className="h-5 w-5"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
-              />
-            </svg>
+            <BombIcon className="h-14 w-12" animated />
           </button>
           <MenuChatDrawer
             open={menuChatOpen}

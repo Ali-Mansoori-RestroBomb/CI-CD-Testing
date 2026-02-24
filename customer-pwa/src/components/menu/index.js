@@ -4,6 +4,7 @@ export { default as CinematicWhoDiningView } from './CinematicWhoDiningView.jsx'
 export { default as CinematicMoodView } from './CinematicMoodView.jsx';
 export { default as CinematicSuggestionsView } from './CinematicSuggestionsView.jsx';
 export { default as WaiterWidget } from './WaiterWidget.jsx';
+export { default as BombIcon } from './BombIcon.jsx';
 export { default as GoodbyeView } from './GoodbyeView.jsx';
 export { default as OrderConfirmation } from './OrderConfirmation.jsx';
 export { default as MoodView } from './MoodView.jsx';
@@ -22,3 +23,4 @@ export { default as ReviewModal } from './ReviewModal.jsx';
 export { default as MenuChatDrawer } from './MenuChatDrawer.jsx';
 export { default as CartFooter } from './CartFooter.jsx';
 export { default as RecommendedStrip } from './RecommendedStrip.jsx';
+export { default as PaymentMethodSelector } from './PaymentMethodSelector.jsx';

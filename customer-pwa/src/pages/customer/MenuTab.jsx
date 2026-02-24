@@ -1,9 +1,9 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { RECOMMENDED_CATEGORY, ALL_CATEGORY } from '../../constants/menu.js';
 import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
 import MenuHeader from '../../components/menu/MenuHeader.jsx';
+import MenuHeaderCompact from '../../components/menu/MenuHeaderCompact.jsx';
 import BannerCarousel from '../../components/menu/BannerCarousel.jsx';
-import VegFilter from '../../components/menu/VegFilter.jsx';
 import GroupOrderBanner from '../../components/menu/GroupOrderBanner.jsx';
 import RecommendedStrip from '../../components/menu/RecommendedStrip.jsx';
 import MenuCategoryTabs from '../../components/menu/MenuCategoryTabs.jsx';
@@ -106,29 +106,62 @@ export default function MenuTab() {
     handleVariantSelect(itemId, variant);
   };
 
+  const sentinelRef = useRef(null);
+  const [isScrolled, setIsScrolled] = useState(false);
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setIsScrolled(!entry.isIntersecting),
+      { threshold: 0, rootMargin: '-1px 0px 0px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   return (
     <>
-      {/* Single sticky bar: header + veg filter + category pills stay together (no gap on scroll) */}
+      {/* Sticky bar: full header when at top, compact (search + veg + categories) when scrolled */}
       <div className="sticky top-0 z-10 bg-white shadow-sm">
-        <MenuHeader
-          restaurantName={restaurantName}
-          tableNumber={tableInfo?.tableNumber}
-          welcomeBackName={welcomeBackName}
-          restaurantRating={restaurantRating}
-          menuSearchQuery={menuSearchQuery}
-          onSearchChange={setMenuSearchQuery}
-          deliveryOnly={deliveryOnly}
-        />
-        <VegFilter value={vegFilter} onChange={setVegFilter} />
-        {(categoryKeys.length > 0 || customerSuggestions.length > 0) && (
-          <MenuCategoryTabs
+        {isScrolled ? (
+          <MenuHeaderCompact
+            restaurantName={restaurantName}
+            menuSearchQuery={menuSearchQuery}
+            onSearchChange={setMenuSearchQuery}
+            vegFilter={vegFilter}
+            onVegChange={setVegFilter}
             categoryKeys={categoryKeys}
             activeCategory={activeCategory}
             onCategoryChange={setActiveCategory}
             hasRecommendations={customerSuggestions.length > 0}
           />
+        ) : (
+          <>
+            <MenuHeader
+              restaurantName={restaurantName}
+              tableNumber={tableInfo?.tableNumber}
+              welcomeBackName={welcomeBackName}
+              restaurantRating={restaurantRating}
+              menuSearchQuery={menuSearchQuery}
+              onSearchChange={setMenuSearchQuery}
+              vegFilter={vegFilter}
+              onVegChange={setVegFilter}
+              deliveryOnly={deliveryOnly}
+            />
+            {(categoryKeys.length > 0 || customerSuggestions.length > 0) && (
+              <MenuCategoryTabs
+                categoryKeys={categoryKeys}
+                activeCategory={activeCategory}
+                onCategoryChange={setActiveCategory}
+                hasRecommendations={customerSuggestions.length > 0}
+                vegFilter={vegFilter}
+                onVegChange={setVegFilter}
+              />
+            )}
+          </>
         )}
       </div>
+      <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
 
       {menu?.banners?.length > 0 && <BannerCarousel banners={menu.banners} />}
 
@@ -149,7 +182,7 @@ export default function MenuTab() {
         onAddToCart={addToCart}
       />
 
-      <main className="mx-auto max-w-2xl p-4 pb-6">
+      <main className="mx-auto max-w-2xl px-4 pb-28 pt-2 sm:px-6">
         {error && !(tableInfo && error === 'Failed to load') && (
           <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
             {error}
@@ -157,9 +190,9 @@ export default function MenuTab() {
         )}
 
         {activeCategory === RECOMMENDED_CATEGORY && (
-          <section className="mb-8">
-            <h2 className="mb-4 text-lg font-semibold text-gray-900">Recommended for you</h2>
-            <div className="space-y-4">
+          <section className="mb-10 sm:mb-12">
+            <h2 className="mb-6 text-xl font-bold text-gray-900 sm:mb-8 sm:text-2xl">Recommended for you</h2>
+            <div className="space-y-5">
               {recommendedFilteredBySearch.length === 0 ? (
                 <p className="text-sm text-gray-500">No matching recommendations.</p>
               ) : (
@@ -201,9 +234,9 @@ export default function MenuTab() {
 
         {activeCategory === ALL_CATEGORY &&
           categoryKeys.map((cat) => (
-            <section key={cat} className="mb-8">
-              <h2 className="mb-4 text-lg font-semibold text-gray-900">{cat}</h2>
-              <div className="space-y-4">
+            <section key={cat} className="mb-10 sm:mb-12">
+              <h2 className="mb-6 text-xl font-bold text-gray-900 sm:mb-8 sm:text-2xl">{cat}</h2>
+              <div className="space-y-5">
                 {itemsByCategory[cat].map((item) => {
                   const itemId = item._id?.toString?.() ?? item._id;
                   const qty =
@@ -243,9 +276,9 @@ export default function MenuTab() {
           activeCategory !== RECOMMENDED_CATEGORY &&
           activeCategory !== ALL_CATEGORY &&
           itemsByCategory[activeCategory] && (
-            <section className="mb-8">
-              <h2 className="mb-4 text-lg font-semibold text-gray-900">{activeCategory}</h2>
-              <div className="space-y-4">
+            <section className="mb-10 sm:mb-12">
+              <h2 className="mb-6 text-xl font-bold text-gray-900 sm:mb-8 sm:text-2xl">{activeCategory}</h2>
+              <div className="space-y-5">
                 {itemsByCategory[activeCategory].map((item) => {
                   const itemId = item._id?.toString?.() ?? item._id;
                   const qty =

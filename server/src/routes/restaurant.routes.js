@@ -9,5 +9,7 @@ router.get('/me', requireRestaurant, restaurantController.getMe);
 router.patch('/me', requireOwner, requireActivePlan, restaurantController.patchMe);
 router.post('/me/settings/test-print', requireOwner, requireActivePlan, restaurantController.testPrint);
 router.post('/me/send-marketing-push', requireOwner, requireActivePlan, requirePlanFeature('push'), restaurantController.sendMarketingPush);
+router.get('/me/payment-config', requireOwner, restaurantController.getPaymentConfigOwner);
+router.patch('/me/payment-config', requireOwner, requireActivePlan, requirePlanFeature('onlinePayments'), restaurantController.updatePaymentConfig);
 
 export default router;
