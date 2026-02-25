@@ -9,16 +9,24 @@ const DAILY_BUDGET = {
 const DEFAULT_DAILY_LIMIT = 20;
 
 let redisClient = null;
+let redisFailedOnce = false;
 
 async function getRedis() {
-  if (!redisClient) {
-    redisClient = createClient({ url: process.env.REDIS_URL || 'redis://localhost:6379' });
-    redisClient.on('error', (err) => console.warn('[claudeBudget] Redis error, falling back to memory:', err.message));
-    await redisClient.connect().catch(() => {
-      redisClient = null;
-    });
+  if (redisFailedOnce) return null;
+  if (redisClient) return redisClient;
+  const client = createClient({ url: process.env.REDIS_URL || 'redis://localhost:6379' });
+  client.on('error', () => { /* log only on first connect failure below */ });
+  try {
+    await client.connect();
+    redisClient = client;
+    return redisClient;
+  } catch (err) {
+    if (!redisFailedOnce) {
+      redisFailedOnce = true;
+      console.warn('[claudeBudget] Redis unavailable, using in-memory budget:', err.message);
+    }
+    return null;
   }
-  return redisClient;
 }
 
 function getUTCDateKey() {

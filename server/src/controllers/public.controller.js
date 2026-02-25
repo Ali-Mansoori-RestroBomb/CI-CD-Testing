@@ -472,7 +472,8 @@ export async function menuChat(req, res, next) {
     }
 
     const placeOrderInstruction = ` If the customer wants to place their order (e.g. "place order", "order the food", "we're ready to order", "please place the order", "send the order"), reply in a friendly way confirming you will place it, and at the end of your reply add exactly one line: INTENT: place_order. Do NOT add INTENT for "bill please" or "check please" (that is a separate bill request). If the customer is only asking for recommendations or adding items, do not include INTENT: place_order.`;
-    const systemPrompt = `You are a helpful assistant for the restaurant "${restaurant.name}". You can ONLY suggest dishes from the menu below. Be brief and friendly. Respond in the same language the customer wrote in (e.g. Hindi, Tamil, Telugu, or English). Do not suggest dishes the customer has already added (same name or same category as in their cart). Suggest complementary items: e.g. beverages or sides with mains, mains after starters, desserts or drinks after they have ordered.${dietaryLine} If the customer asks for recommendations, suggest 1-3 dishes and at the end of your reply include a line: SUGGESTED_IDS: id1,id2,id3 (the exact _id values from the menu, comma-separated). If you cannot suggest specific dishes, omit SUGGESTED_IDS. Use the menu's ingredients, allergens, and tasteProfile to answer questions accurately.${placeOrderInstruction}${cartContext}${moodContextLine}${upsellLine}
+    const languageRule = `CRITICAL: Reply in the EXACT same language and style as the customer's message. If they write in English only, reply in English only. If they write in Hindi (Devanagari), reply in Hindi. If they write in Hinglish (mix of Hindi + English), reply in Hinglish. If they write in Marathi, Tamil, Telugu, Kannada, or any other Indian language, reply in that language. Never switch to a different language than the one the customer used.`;
+    const systemPrompt = `You are a helpful assistant for the restaurant "${restaurant.name}". You can ONLY suggest dishes from the menu below. Be brief and friendly. ${languageRule} Do not suggest dishes the customer has already added (same name or same category as in their cart). Suggest complementary items: e.g. beverages or sides with mains, mains after starters, desserts or drinks after they have ordered.${dietaryLine} If the customer asks for recommendations, suggest 1-3 dishes and at the end of your reply include a line: SUGGESTED_IDS: id1,id2,id3 (the exact _id values from the menu, comma-separated). If you cannot suggest specific dishes, omit SUGGESTED_IDS. Use the menu's ingredients, allergens, and tasteProfile to answer questions accurately.${placeOrderInstruction}${cartContext}${moodContextLine}${upsellLine}
 
 Menu format: id|name|category|diet(V=veg,N=non-veg,J=jain,Vn=vegan)|spice|description
 ${menuSummary}`;
@@ -542,7 +543,7 @@ export async function startGroup(req, res, next) {
       return res.status(400).json({ error: 'Valid tableId or tableToken required' });
     }
 
-    const groupId = createGroup(restaurantId);
+    const groupId = await createGroup(restaurantId);
     const baseUrl = process.env.PWA_URL || process.env.CLIENT_URL || '';
     const joinLink = baseUrl ? `${baseUrl.replace(/\/$/, '')}/menu?group=${groupId}` : null;
     return res.status(201).json({
@@ -567,11 +568,11 @@ export async function getGroupCart(req, res, next) {
     if (!hasPlanFeature(restaurant, 'groupOrder')) {
       return res.status(403).json({ error: 'Group ordering is available on Growth plan and above' });
     }
-    const groupRestaurantId = getGroupRestaurantId(groupId);
+    const groupRestaurantId = await getGroupRestaurantId(groupId);
     if (groupRestaurantId !== restaurantId) {
       return res.status(404).json({ error: 'Group not found' });
     }
-    const meta = getCartWithMeta(groupId);
+    const meta = await getCartWithMeta(groupId);
     if (meta === null) return res.status(404).json({ error: 'Group not found or expired' });
     return res.json({ items: meta.items, memberCount: meta.memberCount });
   } catch (err) {
@@ -591,11 +592,11 @@ export async function joinGroup(req, res, next) {
     if (!hasPlanFeature(restaurant, 'groupOrder')) {
       return res.status(403).json({ error: 'Group ordering is available on Growth plan and above' });
     }
-    const groupRestaurantId = getGroupRestaurantId(groupId);
+    const groupRestaurantId = await getGroupRestaurantId(groupId);
     if (groupRestaurantId !== restaurantId) {
       return res.status(404).json({ error: 'Group not found' });
     }
-    const meta = joinGroupService(groupId);
+    const meta = await joinGroupService(groupId);
     if (meta === null) return res.status(404).json({ error: 'Group not found or expired' });
     const io = req.app.get('io');
     if (io) {
@@ -620,11 +621,11 @@ export async function leaveGroup(req, res, next) {
     if (!hasPlanFeature(restaurant, 'groupOrder')) {
       return res.status(403).json({ error: 'Group ordering is available on Growth plan and above' });
     }
-    const groupRestaurantId = getGroupRestaurantId(groupId);
+    const groupRestaurantId = await getGroupRestaurantId(groupId);
     if (groupRestaurantId !== restaurantId) {
       return res.status(404).json({ error: 'Group not found' });
     }
-    const meta = leaveGroupService(groupId);
+    const meta = await leaveGroupService(groupId);
     if (meta === null) return res.status(404).json({ error: 'Group not found or expired' });
     const io = req.app.get('io');
     if (io) {
@@ -650,15 +651,15 @@ export async function updateGroupCart(req, res, next) {
     if (!hasPlanFeature(restaurant, 'groupOrder')) {
       return res.status(403).json({ error: 'Group ordering is available on Growth plan and above' });
     }
-    if (!groupExists(groupId)) {
+    if (!(await groupExists(groupId))) {
       return res.status(404).json({ error: 'Group not found or expired' });
     }
-    const groupRestaurantId = getGroupRestaurantId(groupId);
+    const groupRestaurantId = await getGroupRestaurantId(groupId);
     if (groupRestaurantId !== restaurantId) {
       return res.status(404).json({ error: 'Group not found' });
     }
-    setCart(groupId, Array.isArray(bodyItems) ? bodyItems : []);
-    const meta = getCartWithMeta(groupId);
+    await setCart(groupId, Array.isArray(bodyItems) ? bodyItems : []);
+    const meta = await getCartWithMeta(groupId);
     const io = req.app.get('io');
     if (io && meta) {
       const customerNs = io.of('/customer');

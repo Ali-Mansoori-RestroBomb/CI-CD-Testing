@@ -1,13 +1,37 @@
 /**
- * In-memory store for group order carts. Keyed by groupId.
- * Cart: { items, updatedAt, restaurantId, memberCount }
- * TTL 30 minutes.
+ * Group order cart store. Uses Redis when available (shared across workers); otherwise in-memory.
+ * Keyed by groupId. Cart: { items, updatedAt, restaurantId, memberCount }. TTL 30 minutes.
  */
 
-const store = new Map();
-const TTL_MS = 30 * 60 * 1000;
+import { createClient } from 'redis';
 
-function pruneExpired() {
+const TTL_MS = 30 * 60 * 1000;
+const TTL_SECONDS = 30 * 60;
+const KEY_PREFIX = 'group:cart:';
+
+const store = new Map();
+let redisClient = null;
+let redisFailedOnce = false;
+
+async function getRedis() {
+  if (redisFailedOnce) return null;
+  if (redisClient) return redisClient;
+  const client = createClient({ url: process.env.REDIS_URL || 'redis://localhost:6379' });
+  client.on('error', () => {});
+  try {
+    await client.connect();
+    redisClient = client;
+    return redisClient;
+  } catch (err) {
+    if (!redisFailedOnce) {
+      redisFailedOnce = true;
+      console.warn('[groupCart] Redis unavailable, using in-memory store:', err.message);
+    }
+    return null;
+  }
+}
+
+function pruneExpiredMemory() {
   const now = Date.now();
   for (const [id, data] of store.entries()) {
     if (data.updatedAt && now - data.updatedAt > TTL_MS) store.delete(id);
@@ -21,7 +45,7 @@ function makeId() {
   return id;
 }
 
-function getDataIfValid(groupId) {
+function getDataIfValidMemory(groupId) {
   if (!groupId) return null;
   const data = store.get(groupId);
   if (!data) return null;
@@ -32,28 +56,83 @@ function getDataIfValid(groupId) {
   return data;
 }
 
-export function createGroup(restaurantId) {
-  pruneExpired();
+async function getDataRedis(groupId) {
+  const r = await getRedis();
+  if (!r) return null;
+  try {
+    const raw = await r.get(KEY_PREFIX + groupId);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (data.updatedAt && Date.now() - data.updatedAt > TTL_MS) {
+      await r.del(KEY_PREFIX + groupId);
+      return null;
+    }
+    return data;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function setDataRedis(groupId, data) {
+  const r = await getRedis();
+  if (!r) return false;
+  try {
+    const payload = JSON.stringify({ ...data, updatedAt: Date.now() });
+    await r.setEx(KEY_PREFIX + groupId, TTL_SECONDS, payload);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function getData(groupId) {
+  const fromRedis = await getDataRedis(groupId);
+  if (fromRedis) return fromRedis;
+  return getDataIfValidMemory(groupId);
+}
+
+/** Create group; returns groupId. Uses Redis when available so all workers see it. */
+export async function createGroup(restaurantId) {
+  const rid = restaurantId ? String(restaurantId) : null;
+  const r = await getRedis();
+  if (r) {
+    for (let i = 0; i < 20; i++) {
+      const groupId = makeId();
+      const key = KEY_PREFIX + groupId;
+      const data = JSON.stringify({
+        items: [],
+        updatedAt: Date.now(),
+        restaurantId: rid,
+        memberCount: 1,
+      });
+      try {
+        const ok = await r.set(key, data, { NX: true, EX: TTL_SECONDS });
+        if (ok) return groupId;
+      } catch (_) {
+        break;
+      }
+    }
+  }
+  pruneExpiredMemory();
   let groupId = makeId();
   while (store.has(groupId)) groupId = makeId();
   const now = Date.now();
   store.set(groupId, {
     items: [],
     updatedAt: now,
-    restaurantId: restaurantId ? String(restaurantId) : null,
+    restaurantId: rid,
     memberCount: 1,
   });
   return groupId;
 }
 
-export function getCart(groupId) {
-  const data = getDataIfValid(groupId);
+export async function getCart(groupId) {
+  const data = await getData(groupId);
   return data ? data.items || [] : null;
 }
 
-/** Returns { items, memberCount } or null if missing/expired. */
-export function getCartWithMeta(groupId) {
-  const data = getDataIfValid(groupId);
+export async function getCartWithMeta(groupId) {
+  const data = await getData(groupId);
   if (!data) return null;
   return {
     items: data.items || [],
@@ -61,27 +140,44 @@ export function getCartWithMeta(groupId) {
   };
 }
 
-/** Increment member count; returns getCartWithMeta or null. */
-export function joinGroup(groupId) {
-  const data = getDataIfValid(groupId);
+export async function joinGroup(groupId) {
+  const data = await getData(groupId);
   if (!data) return null;
   data.memberCount = (data.memberCount || 1) + 1;
   data.updatedAt = Date.now();
-  return getCartWithMeta(groupId);
+  const r = await getRedis();
+  if (r) {
+    try {
+      await r.setEx(KEY_PREFIX + groupId, TTL_SECONDS, JSON.stringify(data));
+      return { items: data.items || [], memberCount: data.memberCount };
+    } catch (_) {
+      return null;
+    }
+  }
+  store.set(groupId, data);
+  return { items: data.items || [], memberCount: data.memberCount };
 }
 
-/** Decrement member count (min 0); returns getCartWithMeta or null. */
-export function leaveGroup(groupId) {
-  const data = getDataIfValid(groupId);
+export async function leaveGroup(groupId) {
+  const data = await getData(groupId);
   if (!data) return null;
   data.memberCount = Math.max(0, (data.memberCount || 1) - 1);
   data.updatedAt = Date.now();
-  return getCartWithMeta(groupId);
+  const r = await getRedis();
+  if (r) {
+    try {
+      await r.setEx(KEY_PREFIX + groupId, TTL_SECONDS, JSON.stringify(data));
+      return { items: data.items || [], memberCount: data.memberCount };
+    } catch (_) {
+      return null;
+    }
+  }
+  store.set(groupId, data);
+  return { items: data.items || [], memberCount: data.memberCount };
 }
 
-export function setCart(groupId, items) {
-  if (!groupId) return null;
-  const data = store.get(groupId);
+export async function setCart(groupId, items) {
+  const data = await getData(groupId);
   if (!data) return null;
   const normalized = Array.isArray(items)
     ? items.filter((i) => i && i.menuItemId != null && i.quantity > 0).map((i) => ({
@@ -94,22 +190,25 @@ export function setCart(groupId, items) {
     : [];
   data.items = normalized;
   data.updatedAt = Date.now();
-  return data.items;
-}
-
-export function groupExists(groupId) {
-  if (!groupId) return false;
-  const data = store.get(groupId);
-  if (!data) return false;
-  if (data.updatedAt && Date.now() - data.updatedAt > TTL_MS) {
-    store.delete(groupId);
-    return false;
+  const r = await getRedis();
+  if (r) {
+    try {
+      await r.setEx(KEY_PREFIX + groupId, TTL_SECONDS, JSON.stringify(data));
+      return normalized;
+    } catch (_) {
+      return null;
+    }
   }
-  return true;
+  store.set(groupId, data);
+  return normalized;
 }
 
-export function getGroupRestaurantId(groupId) {
-  const data = store.get(groupId);
-  if (!data || (data.updatedAt && Date.now() - data.updatedAt > TTL_MS)) return null;
-  return data.restaurantId ?? null;
+export async function groupExists(groupId) {
+  const data = await getData(groupId);
+  return data != null;
+}
+
+export async function getGroupRestaurantId(groupId) {
+  const data = await getData(groupId);
+  return data ? data.restaurantId ?? null : null;
 }
