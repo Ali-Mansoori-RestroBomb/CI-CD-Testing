@@ -21,12 +21,20 @@ export default function MorePage() {
     setGroupJoinError,
     handleStartGroup,
     handleJoinByCode,
+    handleLeaveGroup,
+    copyJoinLink,
+    isGroupOrder,
+    isGroupStarter,
+    joinCode,
+    groupMemberCount,
     setMenuChatOpen,
     customerName,
     setCustomerName,
     customerPhone,
     setCustomerPhone,
   } = ctx;
+
+  const canLeaveGroup = !isGroupStarter || groupMemberCount <= 1;
 
   return (
     <div className="min-h-screen bg-gray-50 p-4">
@@ -36,15 +44,50 @@ export default function MorePage() {
         {!deliveryOnly && (
           <section>
             <h2 className="mb-2 text-sm font-medium text-gray-700">Group order</h2>
-            <GroupOrderJoin
-              onStartGroup={handleStartGroup}
-              groupStarting={groupStarting}
-              groupJoinCodeInput={groupJoinCodeInput}
-              onJoinCodeChange={setGroupJoinCodeInput}
-              onJoinByCode={handleJoinByCode}
-              groupJoinError={groupJoinError}
-              onClearJoinError={() => setGroupJoinError('')}
-            />
+            {isGroupOrder ? (
+              <div className="rounded-xl border border-primary-200 bg-primary-50 p-4">
+                <div className="flex flex-col gap-3">
+                  <span className="font-medium text-primary-800">Group order</span>
+                  {isGroupStarter ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded bg-white px-3 py-2 font-mono text-sm font-medium text-primary-900">
+                        {joinCode}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={copyJoinLink}
+                        className="rounded-lg border border-primary-300 bg-white px-3 py-2 text-sm font-medium text-primary-700"
+                      >
+                        Copy link
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-sm text-primary-700">You&apos;re in a group order</span>
+                  )}
+                  {canLeaveGroup ? (
+                    <button
+                      type="button"
+                      onClick={handleLeaveGroup}
+                      className="self-start text-sm font-medium text-primary-600 underline"
+                    >
+                      Leave group
+                    </button>
+                  ) : (
+                    <span className="text-sm text-gray-500">You can leave only when others have left.</span>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <GroupOrderJoin
+                onStartGroup={handleStartGroup}
+                groupStarting={groupStarting}
+                groupJoinCodeInput={groupJoinCodeInput}
+                onJoinCodeChange={setGroupJoinCodeInput}
+                onJoinByCode={handleJoinByCode}
+                groupJoinError={groupJoinError}
+                onClearJoinError={() => setGroupJoinError('')}
+              />
+            )}
           </section>
         )}
 
