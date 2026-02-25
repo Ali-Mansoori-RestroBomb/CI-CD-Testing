@@ -39,7 +39,7 @@ import { heuristicChatResponse, heuristicMoodSuggestions } from '../services/heu
 
 const moodRateLimit = new Map();
 const MOOD_RATE_LIMIT_WINDOW_MS = 60 * 1000;
-const MOOD_RATE_LIMIT_MAX = 10;
+const MOOD_RATE_LIMIT_MAX = Math.max(10, parseInt(process.env.RATE_LIMIT_MOOD_MAX, 10) || 40);
 
 const AI_MOOD_CACHE_TTL_SECONDS = Number(process.env.AI_MOOD_CACHE_TTL_SECONDS) || 86400;
 const AI_MOOD_CUSTOM_CACHE_TTL_SECONDS = Number(process.env.AI_MOOD_CUSTOM_CACHE_TTL_SECONDS) || 7200;
@@ -429,7 +429,7 @@ export async function getMoodSuggestions(req, res, next) {
 
 const menuChatRateLimit = new Map();
 const MENU_CHAT_RATE_WINDOW_MS = 60 * 1000;
-const MENU_CHAT_RATE_MAX = 10;
+const MENU_CHAT_RATE_MAX = Math.max(10, parseInt(process.env.RATE_LIMIT_MENU_CHAT_MAX, 10) || 40);
 
 const AI_CHAT_CACHE_TTL_SECONDS = Number(process.env.AI_CHAT_CACHE_TTL_SECONDS) || 14400;
 

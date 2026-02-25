@@ -43,6 +43,13 @@ const RestaurantSchema = new Schema(
       trialEndsAt: { type: Date },
       trialTableLimit: { type: Number, default: 2 },
       currentPeriodEndsAt: { type: Date },
+      featureOverrides: { type: Schema.Types.Mixed },
+      tableLimitOverride: { type: Number, default: null },
+    },
+    segment: {
+      type: String,
+      enum: ['cafe', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'],
+      default: null,
     },
     settings: {
       deliveryEnabled: { type: Boolean, default: false },

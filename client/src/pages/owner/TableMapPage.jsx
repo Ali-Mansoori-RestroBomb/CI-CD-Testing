@@ -351,6 +351,10 @@ export default function TableMapPage() {
     [tables]
   );
   const tableIdToNumber = useMemo(() => new Map(tables.map((t) => [(t.tableId?.toString?.() ?? t.tableId).toString(), t.tableNumber])), [tables]);
+  const dineInTableIdSet = useMemo(
+    () => new Set(tables.filter((t) => t.tableType !== 'room').map((t) => (t.tableId?.toString?.() ?? t.tableId).toString())),
+    [tables]
+  );
   const freeMergedGroups = useMemo(
     () =>
       mergedGroups.filter((group) => {
@@ -358,6 +362,13 @@ export default function TableMapPage() {
         return ids.length >= 2 && ids.every((id) => !occupiedTableIds.has(id));
       }),
     [mergedGroups, occupiedTableIds]
+  );
+  const dineInFreeMergedGroups = useMemo(
+    () =>
+      freeMergedGroups.filter((g) =>
+        (g.tableIds || []).every((tid) => dineInTableIdSet.has((tid?._id ?? tid).toString()))
+      ),
+    [freeMergedGroups, dineInTableIdSet]
   );
 
   const rush = useMemo(() => {
@@ -414,7 +425,7 @@ export default function TableMapPage() {
         </Alert>
       )}
 
-      {!isCashier && (
+      {!isCashier && tableMapTab !== 'rooms' && (
         <div className="mb-6 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -442,7 +453,7 @@ export default function TableMapPage() {
         </div>
       )}
 
-      {showWaitlist && (waitingCount > 0 || addPartyOpen) && (
+      {showWaitlist && tableMapTab !== 'rooms' && (waitingCount > 0 || addPartyOpen) && (
         <div className="mb-6 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -581,11 +592,11 @@ export default function TableMapPage() {
             <h2 className="text-lg font-semibold text-gray-900 mb-2">Select table</h2>
             <p className="text-sm text-gray-500 mb-3">Choose the table or merged group where this party will be seated.</p>
             <div className="space-y-3 overflow-y-auto flex-1 min-h-0">
-              {freeMergedGroups.length > 0 && (
+              {dineInFreeMergedGroups.length > 0 && (
                 <div>
                   <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-1">Merged groups</p>
                   <ul className="space-y-1">
-                    {freeMergedGroups.map((group) => {
+                    {dineInFreeMergedGroups.map((group) => {
                       const ids = group.tableIds || [];
                       const numbers = ids.map((tid) => tableIdToNumber.get((tid?._id ?? tid).toString())).filter((n) => n != null);
                       const label = numbers.length >= 2
@@ -614,6 +625,7 @@ export default function TableMapPage() {
                 <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-1">Single tables</p>
                 <ul className="space-y-1">
                   {[...tables]
+                    .filter((t) => t.tableType !== 'room')
                     .sort((a, b) => (a.tableNumber ?? 0) - (b.tableNumber ?? 0))
                     .map((t) => {
                       const freeNow = t.status === 'free';
@@ -655,7 +667,7 @@ export default function TableMapPage() {
         </div>
       )}
 
-      {showWaitlist && !addPartyOpen && waitingCount === 0 && (
+      {showWaitlist && tableMapTab !== 'rooms' && !addPartyOpen && waitingCount === 0 && (
         <div className="mb-6 flex flex-wrap items-center gap-2">
           <Button variant="secondary" onClick={() => setAddPartyOpen(true)}>
             Add party to waitlist
@@ -669,7 +681,7 @@ export default function TableMapPage() {
         </div>
       )}
 
-      {showWaitlist && suggestions !== null && !(waitingCount > 0 || addPartyOpen) && (
+      {showWaitlist && tableMapTab !== 'rooms' && suggestions !== null && !(waitingCount > 0 || addPartyOpen) && (
         <div className="mb-6 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
           <p className="mb-2 text-sm font-medium text-gray-700">Who to seat first</p>
           {suggestions.length === 0 ? (
@@ -711,7 +723,7 @@ export default function TableMapPage() {
         </div>
       )}
 
-      {showWaitlist && (
+      {showWaitlist && tableMapTab !== 'rooms' && (
         <div className="mb-6 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
           <h2 className="text-base font-semibold text-gray-900 mb-1">Merged table groups</h2>
           <p className="text-sm text-gray-500 mb-3">

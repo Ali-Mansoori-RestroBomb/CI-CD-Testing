@@ -25,7 +25,7 @@ export default function CinematicWhoDiningView({
     setCustomerName(e.target.value);
     if (e.target.value.trim() && !showPhone) {
       setShowPhone(true);
-      setTimeout(() => phoneRef.current?.focus(), 320);
+      // Phone field slides in but focus stays on name; user can click phone when ready
     }
   };
 

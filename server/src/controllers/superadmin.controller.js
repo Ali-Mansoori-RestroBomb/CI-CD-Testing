@@ -5,6 +5,10 @@ import Order from '../models/Order.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { hashPassword, generateSecurePassword } from '../services/auth.service.js';
 import { isEmailConfigured, sendRestaurantOwnerCredentials } from '../services/email.service.js';
+import { PLAN_FEATURES } from '../config/plans.js';
+
+const ALLOWED_FEATURE_KEYS = Object.keys(PLAN_FEATURES.starter);
+const SEGMENT_ENUM = ['cafe', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'];
 
 export async function listComplaints(req, res, next) {
   try {
@@ -137,8 +141,11 @@ function computePeriodEndFromBillingInterval(billingInterval) {
 export async function updateRestaurant(req, res, next) {
   try {
     const { id } = req.params;
-    const { planTier, planBillingInterval, planActive, suspend, trialDays, currentPeriodEndsAt: bodyPeriodEnd } = req.body;
+    const { planTier, planBillingInterval, planActive, suspend, trialDays, currentPeriodEndsAt: bodyPeriodEnd, segment: bodySegment } = req.body;
     const update = {};
+    if (bodySegment !== undefined) {
+      update.segment = bodySegment && SEGMENT_ENUM.includes(bodySegment) ? bodySegment : null;
+    }
     if (planTier !== undefined && ['starter', 'growth', 'pro', 'enterprise'].includes(planTier)) {
       update['plan.tier'] = planTier;
     }
@@ -184,7 +191,7 @@ export async function updateRestaurant(req, res, next) {
       update.suspendedAt = null;
     }
     const restaurant = await Restaurant.findByIdAndUpdate(id, { $set: update }, { new: true })
-      .select('name owner.email owner.phone city plan.tier plan.billingInterval plan.isActive plan.activatedAt plan.currentPeriodEndsAt plan.trialEndsAt plan.trialTableLimit isSuspended warningCount lastWarningAt')
+      .select('name owner.email owner.phone city segment plan.tier plan.billingInterval plan.isActive plan.activatedAt plan.currentPeriodEndsAt plan.trialEndsAt plan.trialTableLimit isSuspended warningCount lastWarningAt')
       .lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
     res.json(restaurant);
@@ -223,7 +230,24 @@ export async function createRestaurant(req, res, next) {
       return res.status(400).json({ error: 'owner and restaurant objects required' });
     }
     const { name: ownerName, email, phone, password: providedPassword } = owner;
-    const { name: restaurantName, city, address, planTier: restPlanTier, billingInterval: restBillingInterval, trialDays: restTrialDays, slug: restSlug } = rest;
+    const {
+      name: restaurantName,
+      city,
+      address,
+      addressLine2,
+      state,
+      stateCode,
+      pincode,
+      gstin,
+      legalName,
+      planTier: restPlanTier,
+      billingInterval: restBillingInterval,
+      trialDays: restTrialDays,
+      slug: restSlug,
+      featureOverrides: restFeatureOverrides,
+      tableLimitOverride: restTableLimitOverride,
+      segment: restSegment,
+    } = rest;
     if (!ownerName || !email || !phone || !restaurantName) {
       return res.status(400).json({
         error: 'owner.name, owner.email, owner.phone, restaurant.name required',
@@ -249,12 +273,32 @@ export async function createRestaurant(req, res, next) {
       plan.trialEndsAt = new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000);
       plan.trialTableLimit = 2;
     }
+    if (restFeatureOverrides && typeof restFeatureOverrides === 'object') {
+      const sanitized = {};
+      for (const key of Object.keys(restFeatureOverrides)) {
+        if (ALLOWED_FEATURE_KEYS.includes(key) && typeof restFeatureOverrides[key] === 'boolean') {
+          sanitized[key] = restFeatureOverrides[key];
+        }
+      }
+      if (Object.keys(sanitized).length > 0) plan.featureOverrides = sanitized;
+    }
+    if (restTableLimitOverride != null && Number(restTableLimitOverride) > 0) {
+      plan.tableLimitOverride = Number(restTableLimitOverride);
+    }
+    const segment = restSegment && SEGMENT_ENUM.includes(restSegment) ? restSegment : null;
     const restaurant = await Restaurant.create({
       name: restaurantName,
       slug,
       owner: { name: ownerName, email, phone, passwordHash },
       city: city || undefined,
       address: address || undefined,
+      addressLine2: addressLine2 != null ? String(addressLine2).slice(0, 200) : undefined,
+      state: state != null ? String(state).slice(0, 100) : undefined,
+      stateCode: stateCode != null ? String(stateCode).slice(0, 20) : undefined,
+      pincode: pincode != null ? String(pincode).slice(0, 20) : undefined,
+      gstin: gstin != null ? String(gstin).slice(0, 20) : undefined,
+      legalName: legalName != null ? String(legalName).slice(0, 200) : undefined,
+      segment,
       plan,
     });
 

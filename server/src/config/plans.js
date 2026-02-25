@@ -80,7 +80,17 @@ export function getAllowedStaffRoles(restaurant) {
 
 export function getPlanFeatures(restaurant) {
   const tier = (restaurant?.plan?.tier || 'starter').toLowerCase();
-  return PLAN_FEATURES[tier] || PLAN_FEATURES.starter;
+  const base = { ...(PLAN_FEATURES[tier] || PLAN_FEATURES.starter) };
+  const overrides = restaurant?.plan?.featureOverrides;
+  if (overrides && typeof overrides === 'object') {
+    const baseKeys = Object.keys(PLAN_FEATURES.starter);
+    for (const key of Object.keys(overrides)) {
+      if (baseKeys.includes(key) && typeof overrides[key] === 'boolean') {
+        base[key] = overrides[key];
+      }
+    }
+  }
+  return base;
 }
 
 export function hasPlanFeature(restaurant, feature) {
@@ -96,8 +106,10 @@ export function isSubscriptionActive(restaurant) {
   return new Date(endsAt) > new Date();
 }
 
-/** During active trial, use trialTableLimit (default 2); otherwise plan's tableLimit. */
+/** During active trial, use trialTableLimit (default 2); otherwise plan's tableLimit. tableLimitOverride wins when set. */
 export function getTableLimit(restaurant) {
+  const override = restaurant?.plan?.tableLimitOverride;
+  if (override != null && Number(override) > 0) return Number(override);
   const trialEndsAt = restaurant?.plan?.trialEndsAt;
   if (trialEndsAt && new Date(trialEndsAt) > new Date()) {
     return restaurant.plan.trialTableLimit ?? 2;

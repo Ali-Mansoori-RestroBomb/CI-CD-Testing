@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
-import { useRestaurant } from '../../context/RestaurantContext.jsx';
+import { useRestaurant, useRefetchRestaurant } from '../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Button from '../../components/ui/Button.jsx';
@@ -14,8 +14,11 @@ import { IconTable } from '../../components/icons/index.jsx';
 export default function RoomsPage() {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
+  const refetchRestaurant = useRefetchRestaurant();
   const restaurantId = user?.restaurantId;
   const hasRoomService = restaurant && hasPlanFeature(restaurant, 'roomService');
+  const [roomServiceEnabled, setRoomServiceEnabled] = useState(!!restaurant?.settings?.roomServiceEnabled);
+  const [roomServiceSaving, setRoomServiceSaving] = useState(false);
   const [rooms, setRooms] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -26,6 +29,23 @@ export default function RoomsPage() {
   const [createFloorOrWing, setCreateFloorOrWing] = useState('');
   const [createSaving, setCreateSaving] = useState(false);
   const [printingId, setPrintingId] = useState(null);
+
+  useEffect(() => {
+    setRoomServiceEnabled(!!restaurant?.settings?.roomServiceEnabled);
+  }, [restaurant?.settings?.roomServiceEnabled]);
+
+  const handleRoomServiceToggle = (enabled) => {
+    setRoomServiceSaving(true);
+    setError('');
+    axios
+      .patch('/restaurants/me', { settings: { roomServiceEnabled: enabled } })
+      .then(({ data }) => {
+        setRoomServiceEnabled(!!data?.settings?.roomServiceEnabled);
+        refetchRestaurant();
+      })
+      .catch((err) => setError(err.response?.data?.error || 'Failed to update setting'))
+      .finally(() => setRoomServiceSaving(false));
+  };
 
   const fetchRooms = useCallback(() => {
     if (!restaurantId) return;
@@ -108,6 +128,30 @@ export default function RoomsPage() {
           </Button>
         }
       />
+
+      {/* Enable room service toggle */}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-gray-200 bg-white p-4 shadow-card">
+        <div>
+          <p className="font-medium text-gray-900">Room service</p>
+          <p className="text-sm text-gray-500">
+            {roomServiceEnabled
+              ? 'Guests can place orders from room QRs. Captain must approve before kitchen.'
+              : 'Turn on to accept orders from room QRs.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={roomServiceEnabled}
+          disabled={roomServiceSaving}
+          onClick={() => handleRoomServiceToggle(!roomServiceEnabled)}
+          className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 disabled:opacity-50 ${roomServiceEnabled ? 'bg-primary-600' : 'bg-gray-200'}`}
+        >
+          <span
+            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition ${roomServiceEnabled ? 'translate-x-5' : 'translate-x-1'}`}
+          />
+        </button>
+      </div>
 
       {error && (
         <Alert variant="error" onDismiss={() => setError('')} className="mb-4">

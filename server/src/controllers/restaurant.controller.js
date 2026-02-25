@@ -50,6 +50,9 @@ export async function patchMe(req, res, next) {
       if (updates.settings.deliveryEnabled === true && !hasPlanFeature(current, 'delivery')) {
         updates.settings.deliveryEnabled = false;
       }
+      if (updates.settings.roomServiceEnabled === true && !hasPlanFeature(current, 'roomService')) {
+        updates.settings.roomServiceEnabled = false;
+      }
     }
     const restaurant = await Restaurant.findByIdAndUpdate(
       restaurantId,

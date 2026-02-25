@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useLocation, Navigate } from 'react-router-dom';
 import axios from '../api/axiosInstance.js';
 import ProtectedOwner from '../components/ProtectedOwner.jsx';
@@ -37,9 +37,12 @@ export default function OwnerLayout() {
   const location = useLocation();
   const user = useAuthStore((s) => s.user);
   const [restaurant, setRestaurant] = useState(null);
-  useEffect(() => {
+  const refetchRestaurant = useCallback(() => {
     axios.get('/restaurants/me').then(({ data }) => setRestaurant(data)).catch(() => {});
   }, []);
+  useEffect(() => {
+    refetchRestaurant();
+  }, [refetchRestaurant]);
 
   const role = user?.role || 'owner';
   if (role === 'kitchen' && location.pathname !== '/kitchen') {
@@ -86,7 +89,7 @@ export default function OwnerLayout() {
           </div>
         </div>
       ) : (
-        <RestaurantProvider restaurant={restaurant}>
+        <RestaurantProvider restaurant={restaurant} refetchRestaurant={refetchRestaurant}>
           {restaurant && <PlanExpiryBanner restaurant={restaurant} />}
           <AppLayout
             sidebarLinks={links}

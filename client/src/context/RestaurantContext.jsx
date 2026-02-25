@@ -1,15 +1,21 @@
 import { createContext, useContext } from 'react';
 
-const RestaurantContext = createContext(null);
+const RestaurantContext = createContext({ restaurant: null, refetchRestaurant: () => {} });
 
-export function RestaurantProvider({ restaurant, children }) {
+export function RestaurantProvider({ restaurant, refetchRestaurant, children }) {
   return (
-    <RestaurantContext.Provider value={restaurant}>
+    <RestaurantContext.Provider value={{ restaurant, refetchRestaurant: refetchRestaurant || (() => {}) }}>
       {children}
     </RestaurantContext.Provider>
   );
 }
 
 export function useRestaurant() {
-  return useContext(RestaurantContext);
+  const ctx = useContext(RestaurantContext);
+  return ctx?.restaurant ?? null;
+}
+
+export function useRefetchRestaurant() {
+  const ctx = useContext(RestaurantContext);
+  return ctx?.refetchRestaurant ?? (() => {});
 }

@@ -693,10 +693,8 @@ export async function getActiveOrdersByTable(req, res, next) {
           .lean();
         let status = activeOrder ? activeOrder.status : 'pending_bill';
         if (latestOrder?.status === 'pending_approval') status = 'pending_captain';
-        const startedAt = openSession.startedAt;
-        const expectedFreeAtMs = openSession.expectedFreeAt;
-        const estimatedMinutesUntilFree = Math.max(0, Math.round((expectedFreeAtMs - nowMs) / 60000));
-        return {
+        const isRoom = table.tableType === 'room';
+        const base = {
           tableId: table._id,
           tableNumber: table.tableNumber,
           label: table.label,
@@ -708,14 +706,19 @@ export async function getActiveOrdersByTable(req, res, next) {
           orderId: latestOrder?._id,
           orderNumber: latestOrder?.orderNumber,
           hasOpenSession: true,
-          sessionStartedAt: startedAt,
-          expectedFreeAt: new Date(expectedFreeAtMs),
-          estimatedMinutesUntilFree,
           billRequested: !!openSession.billRequestedAt,
           ...(openSession.billRequestedAt && { billRequestedAt: openSession.billRequestedAt }),
           sessionPaymentStatus: openSession.payment?.status === 'paid' ? 'paid' : 'unpaid',
           _customerId: latestOrder?.customerId,
         };
+        if (!isRoom) {
+          const startedAt = openSession.startedAt;
+          const expectedFreeAtMs = openSession.expectedFreeAt;
+          base.sessionStartedAt = startedAt;
+          base.expectedFreeAt = new Date(expectedFreeAtMs);
+          base.estimatedMinutesUntilFree = Math.max(0, Math.round((expectedFreeAtMs - nowMs) / 60000));
+        }
+        return base;
       })
     );
 
@@ -768,9 +771,9 @@ export async function getSeatingSuggestions(req, res, next) {
     const restaurantId = assertRestaurantMatch(req);
     const now = Date.now();
     const nowMs = now;
-    const [restaurant, tables, openSessions, waitlistEntries, mergedGroups, learnedAvgDining] = await Promise.all([
+    const [restaurant, tablesRaw, openSessions, waitlistEntries, mergedGroups, learnedAvgDining] = await Promise.all([
       Restaurant.findById(restaurantId).select('plan settings').lean(),
-      Table.find({ restaurantId, isActive: true }).select('_id tableNumber label capacity').lean(),
+      Table.find({ restaurantId, isActive: true }).select('_id tableNumber label capacity tableType').lean(),
       TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt').lean(),
       WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
       MergedTable.find({ restaurantId }).lean(),
@@ -779,6 +782,8 @@ export async function getSeatingSuggestions(req, res, next) {
     if (!hasPlanFeature(restaurant, 'waitlist')) {
       return res.status(403).json({ error: 'Waitlist is available on Growth plan and above' });
     }
+
+    const tables = (tablesRaw || []).filter((t) => t.tableType !== 'room');
 
     const settings = restaurant?.settings || {};
     const avgDiningMin = learnedAvgDining != null ? learnedAvgDining : (Number(settings.avgDiningDurationMinutes) || DEFAULT_AVG_DINING_MINUTES);
@@ -818,8 +823,9 @@ export async function getSeatingSuggestions(req, res, next) {
       };
     });
 
+    const dineInIdSet = new Set(tables.map((t) => t._id.toString()));
     const mergedOptions = mergedGroups
-      .filter((g) => (g.tableIds || []).length >= 2)
+      .filter((g) => (g.tableIds || []).length >= 2 && (g.tableIds || []).every((id) => dineInIdSet.has(id.toString())))
       .map((g) => {
         const tableIds = (g.tableIds || []).map((id) => id.toString());
         const expectedFreeAtMs = tableIds.reduce((max, id) => Math.max(max, tableIdToExpectedFreeMs.get(id) ?? nowMs), 0);

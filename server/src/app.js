@@ -108,9 +108,10 @@ app.use(sanitizeBody);
 
 app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
 
+const globalMax = Math.max(100, parseInt(process.env.RATE_LIMIT_GLOBAL_MAX, 10) || 300);
 const limiter = rateLimit({
   windowMs: 60 * 1000,
-  max: 100,
+  max: globalMax,
   message: { error: 'Too many requests' },
   skip: (req) => req.path === '/api/v1/health',
 });
@@ -142,9 +143,10 @@ app.use('/api/v1/restaurants', mergedTableRoutes);
 app.use('/api/v1/restaurants', roomServiceRoutes);
 app.use('/api/v1/superadmin', superadminRoutes);
 app.post('/api/v1/orders', orderController.createOrder);
+const publicMax = Math.max(30, parseInt(process.env.RATE_LIMIT_PUBLIC_MAX, 10) || 200);
 const publicLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: 30,
+  max: publicMax,
   message: { error: 'Too many requests' },
   standardHeaders: true,
 });
