@@ -30,6 +30,7 @@ import publicRoutes from './routes/public.routes.js';
 import paymentRoutes from './routes/payment.routes.js';
 import * as paymentWebhook from './controllers/payment.controller.js';
 import * as orderController from './controllers/order.controller.js';
+import { sanitizeBody } from './middleware/sanitize.js';
 
 const app = express();
 
@@ -40,15 +41,16 @@ const ALLOWED_PORTS = [3000, 5173, 5174, 5175, 5176, 5177, 5178, 5179, 5180, 518
 const allowedOrigins = [
   process.env.CLIENT_URL,
   process.env.PWA_URL,
-  ...ALLOWED_PORTS.map((p) => `http://localhost:${p}`),
-  ...ALLOWED_PORTS.map((p) => `http://127.0.0.1:${p}`),
+  ...(process.env.NODE_ENV !== 'production'
+    ? [...ALLOWED_PORTS.map((p) => `http://localhost:${p}`), ...ALLOWED_PORTS.map((p) => `http://127.0.0.1:${p}`)]
+    : []),
 ].filter(Boolean);
 
 /** If set (e.g. restrobomb.com), allow any subdomain for PWA: restaurantname.restrobomb.com */
 const pwaDomain = process.env.PWA_DOMAIN ? process.env.PWA_DOMAIN.trim().toLowerCase() : null;
 
 function isAllowedOrigin(origin) {
-  if (!origin) return true;
+  if (!origin) return false;
   if (allowedOrigins.includes(origin)) return true;
   if (pwaDomain && origin) {
     try {
@@ -61,7 +63,25 @@ function isAllowedOrigin(origin) {
 
 app.use(
   helmet({
-    strictTransportSecurity: process.env.NODE_ENV === 'production',
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-inline'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", 'data:', 'https:'],
+        connectSrc: ["'self'"],
+        fontSrc: ["'self'"],
+        objectSrc: ["'none'"],
+      },
+    },
+    hsts: {
+      maxAge: process.env.NODE_ENV === 'production' ? 31536000 : 0,
+      includeSubDomains: process.env.NODE_ENV === 'production',
+      preload: process.env.NODE_ENV === 'production',
+    },
+    frameguard: { action: 'deny' },
+    noSniff: true,
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
   })
 );
 app.use(
@@ -73,7 +93,18 @@ app.use(
     optionsSuccessStatus: 200,
   })
 );
-app.use(express.json({ limit: '10mb' }));
+// Webhook route must receive raw body for signature verification; mount before express.json()
+app.post(
+  '/api/v1/webhooks/:gateway/:restaurantId',
+  express.raw({ type: '*/*' }),
+  paymentWebhook.gatewayWebhook
+);
+// JSON body: 1MB global; 10MB only for upload-photo (base64 images)
+app.use((req, res, next) => {
+  const limit = req.originalUrl?.includes('/upload-photo') ? '10mb' : '1mb';
+  return express.json({ limit })(req, res, next);
+});
+app.use(sanitizeBody);
 
 app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
 
@@ -111,9 +142,14 @@ app.use('/api/v1/restaurants', mergedTableRoutes);
 app.use('/api/v1/restaurants', roomServiceRoutes);
 app.use('/api/v1/superadmin', superadminRoutes);
 app.post('/api/v1/orders', orderController.createOrder);
-app.use('/api/v1/public', paymentRoutes);
-app.use('/api/v1/public', publicRoutes);
-app.post('/api/v1/webhooks/:gateway/:restaurantId', paymentWebhook.gatewayWebhook);
+const publicLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  message: { error: 'Too many requests' },
+  standardHeaders: true,
+});
+app.use('/api/v1/public', publicLimiter, paymentRoutes);
+app.use('/api/v1/public', publicLimiter, publicRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ error: 'Not found' });
@@ -121,7 +157,12 @@ app.use((req, res) => {
 
 app.use((err, req, res, next) => {
   console.error(err);
-  res.status(err.status || 500).json({ error: err.message || 'Internal server error' });
+  const status = err.status || 500;
+  const message =
+    process.env.NODE_ENV === 'production'
+      ? 'Something went wrong. Please try again.'
+      : (err.message || 'Internal server error');
+  res.status(status).json({ error: message });
 });
 
 export default app;

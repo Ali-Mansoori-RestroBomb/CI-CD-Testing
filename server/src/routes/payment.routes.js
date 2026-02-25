@@ -1,7 +1,9 @@
 import express from 'express';
+import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as paymentController from '../controllers/payment.controller.js';
 
 const router = express.Router();
+router.use(validateObjectId('restaurantId'));
 
 // Public endpoints (no auth — called by customer PWA)
 router.get(

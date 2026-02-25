@@ -25,6 +25,24 @@ const VALID_STATUSES = [
   'cancelled',
 ];
 
+const MAX_ITEMS = 30;
+const MAX_QTY = 20;
+const ORDER_RATE_WINDOW_MS = 60 * 1000;
+const ORDER_RATE_MAX = 3;
+/** In-memory rate limit: key (restaurantId or restaurantId:tableId) -> timestamps in current window */
+const orderRateLimit = new Map();
+
+function checkOrderRateLimit(key) {
+  const now = Date.now();
+  const cutoff = now - ORDER_RATE_WINDOW_MS;
+  let timestamps = orderRateLimit.get(key) || [];
+  timestamps = timestamps.filter((t) => t > cutoff);
+  if (timestamps.length >= ORDER_RATE_MAX) return false;
+  timestamps.push(now);
+  orderRateLimit.set(key, timestamps);
+  return true;
+}
+
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
   if (!restaurantId || req.user.restaurantId?.toString() !== restaurantId) {
@@ -56,6 +74,15 @@ export async function createOrder(req, res, next) {
     if (!restaurantId || !items || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ error: 'restaurantId and items (array) required' });
     }
+    if (items.length > MAX_ITEMS) {
+      return res.status(400).json({ error: `Maximum ${MAX_ITEMS} items per order` });
+    }
+    for (const line of items) {
+      const q = Number(line.quantity);
+      if (!Number.isInteger(q) || q < 1 || q > MAX_QTY) {
+        return res.status(400).json({ error: `Each item quantity must be between 1 and ${MAX_QTY}` });
+      }
+    }
 
     const isDelivery = orderType === 'delivery';
     let table = null;
@@ -68,6 +95,10 @@ export async function createOrder(req, res, next) {
       if (!table) {
         return res.status(400).json({ error: 'Valid tableId or tableToken required' });
       }
+      const rateKey = `${restaurantId}:${table._id.toString()}`;
+      if (!checkOrderRateLimit(rateKey)) {
+        return res.status(429).json({ error: 'Too many orders from this table. Please try again in a minute.' });
+      }
     } else {
       if (!deliveryPayload?.address?.trim()) {
         return res.status(400).json({ error: 'Delivery address required for delivery orders' });
@@ -78,6 +109,11 @@ export async function createOrder(req, res, next) {
       }
       if (!hasPlanFeature(restaurant, 'delivery')) {
         return res.status(403).json({ error: 'Delivery is available on Growth plan and above' });
+      }
+      if (!checkOrderRateLimit(restaurantId)) {
+        return res.status(429).json({
+          error: 'Too many delivery orders for this restaurant. Please try again in a minute.',
+        });
       }
     }
 

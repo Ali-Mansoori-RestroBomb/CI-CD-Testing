@@ -1,3 +1,4 @@
+import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import client, { AI_MODELS } from '../services/claudeClient.js';
 import Table from '../models/Table.js';
@@ -42,6 +43,22 @@ const MOOD_RATE_LIMIT_MAX = 10;
 
 const AI_MOOD_CACHE_TTL_SECONDS = Number(process.env.AI_MOOD_CACHE_TTL_SECONDS) || 86400;
 const AI_MOOD_CUSTOM_CACHE_TTL_SECONDS = Number(process.env.AI_MOOD_CUSTOM_CACHE_TTL_SECONDS) || 7200;
+
+const MAX_LENGTHS = {
+  customerName: 100,
+  customerPhone: 20,
+  instructions: 200,
+  offerCode: 50,
+  moodText: 150,
+  menuChatMessage: 500,
+  complaintDescription: 2000,
+  complaintPhotoUrl: 512,
+  complaintPhotosMax: 5,
+};
+function truncate(val, max) {
+  if (val == null) return '';
+  return String(val).trim().slice(0, max);
+}
 
 export async function resolveTable(req, res, next) {
   try {
@@ -110,23 +127,72 @@ export async function startTableSession(req, res, next) {
       endedAt: null,
     });
     if (!session) {
+      const ownerToken = crypto.randomBytes(32).toString('hex');
+      const ownerTokenHash = await bcrypt.hash(ownerToken, 8);
       session = await TableSession.create({
         restaurantId,
         tableId,
         startedAt: new Date(),
+        ownerTokenHash,
       });
       return res.status(201).json({
         sessionId: session._id,
         tableId,
         restaurantId,
         started: true,
+        ownerToken,
       });
+    }
+    let isOwner = false;
+    const providedToken = req.body?.ownerToken;
+    if (providedToken && session.ownerTokenHash) {
+      isOwner = await bcrypt.compare(providedToken, session.ownerTokenHash);
     }
     return res.status(200).json({
       sessionId: session._id,
       tableId,
       restaurantId,
       started: false,
+      isOwner,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Recover session by phone: if this phone has an order in the active table session, issue a new ownerToken. */
+export async function recoverSession(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const { phone, tableToken } = req.body || {};
+    if (!restaurantId || !tableToken || !phone?.trim()) {
+      return res.status(400).json({ error: 'restaurantId, tableToken and phone required' });
+    }
+    const table = await Table.findOne({ qrToken: tableToken, restaurantId, isActive: true }).lean();
+    if (!table) return res.status(404).json({ error: 'Table not found' });
+    const session = await TableSession.findOne({
+      restaurantId,
+      tableId: table._id,
+      endedAt: null,
+    });
+    if (!session) return res.status(404).json({ error: 'No active session' });
+    const orders = await Order.find({
+      restaurantId,
+      sessionId: session._id,
+      customerPhone: { $exists: true, $ne: '' },
+    })
+      .select('_id customerPhone')
+      .lean();
+    const normalizedInput = normalizePhoneForLookup(phone);
+    const match = orders.find((o) => normalizePhoneForLookup(o.customerPhone || '') === normalizedInput);
+    if (!match) return res.status(403).json({ error: 'No order found for this phone number' });
+    const newOwnerToken = crypto.randomBytes(32).toString('hex');
+    const newOwnerTokenHash = await bcrypt.hash(newOwnerToken, 8);
+    await TableSession.findByIdAndUpdate(session._id, { ownerTokenHash: newOwnerTokenHash });
+    return res.json({
+      sessionId: session._id,
+      ownerToken: newOwnerToken,
+      recovered: true,
     });
   } catch (err) {
     next(err);
@@ -311,13 +377,14 @@ export async function getMoodSuggestions(req, res, next) {
       return res.json({ suggestions: cached.suggestions, fromCache: true });
     }
 
-    let timestamps = moodRateLimit.get(restaurantId) || [];
+    const moodKey = `${restaurantId}:${req.ip}`;
+    let timestamps = moodRateLimit.get(moodKey) || [];
     timestamps = timestamps.filter((t) => t > now - MOOD_RATE_LIMIT_WINDOW_MS);
     if (timestamps.length >= MOOD_RATE_LIMIT_MAX) {
       return res.status(429).json({ error: 'Too many requests' });
     }
     timestamps.push(now);
-    moodRateLimit.set(restaurantId, timestamps);
+    moodRateLimit.set(moodKey, timestamps);
 
     const items = await MenuItem.find({ restaurantId, isAvailable: true })
       .select('_id name description price priceVariants category imageUrl')
@@ -388,7 +455,7 @@ export async function menuChat(req, res, next) {
     if (restaurant.isSuspended) return res.status(403).json({ error: 'Restaurant unavailable' });
 
     const now = Date.now();
-    const rateLimitKey = `menuChat:${restaurantId}`;
+    const rateLimitKey = `menuChat:${restaurantId}:${req.ip}`;
     let timestamps = menuChatRateLimit.get(rateLimitKey) || [];
     timestamps = timestamps.filter((t) => t > now - MENU_CHAT_RATE_WINDOW_MS);
     if (timestamps.length >= MENU_CHAT_RATE_MAX) {
@@ -1279,12 +1346,25 @@ export async function submitComplaint(req, res, next) {
     }
     const order = await Order.findOne({ _id: orderId, restaurantId }).lean();
     if (!order) return res.status(404).json({ error: 'Order not found' });
+    const descriptionTrimmed = description ? truncate(description, MAX_LENGTHS.complaintDescription) : undefined;
+    const photoList = Array.isArray(photos) ? photos.filter((p) => typeof p === 'string') : [];
+    const validPhotos = photoList
+      .slice(0, MAX_LENGTHS.complaintPhotosMax)
+      .map((p) => p.trim().slice(0, MAX_LENGTHS.complaintPhotoUrl))
+      .filter((url) => {
+        try {
+          const u = new URL(url);
+          return u.protocol === 'https:';
+        } catch (_) {
+          return false;
+        }
+      });
     const complaint = await Complaint.create({
       orderId,
       restaurantId,
       category: String(category).trim(),
-      description: description ? String(description).trim() : undefined,
-      photos: Array.isArray(photos) ? photos.filter((p) => typeof p === 'string') : [],
+      description: descriptionTrimmed || undefined,
+      photos: validPhotos,
       status: 'open',
       autoFlagged: AUTO_FLAG_CATEGORIES.includes(String(category).toLowerCase()),
     });

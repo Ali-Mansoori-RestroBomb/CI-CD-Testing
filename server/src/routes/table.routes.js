@@ -1,9 +1,11 @@
 import express from 'express';
 import { requireOwnerOrManager, requireOrdersTableMap, requireBilling } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
+import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as tableController from '../controllers/table.controller.js';
 
 const router = express.Router();
+router.use(validateObjectId('restaurantId', 'tableId', 'sessionId'));
 
 router.get(
   '/:restaurantId/tables/for-order',

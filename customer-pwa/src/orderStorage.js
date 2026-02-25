@@ -1,6 +1,7 @@
 const KEY_PREFIX = 'tableos_order_';
 const SESSION_PREFIX = 'tableos_session_';
 const TABLE_SESSION_ID_PREFIX = 'tableos_table_session_id_';
+const OWNER_TOKEN_PREFIX = 'tableos_owner_token_';
 const WHO_DINING_DONE_PREFIX = 'tableos_who_dining_done_';
 const CUSTOMER_PREFIX = 'tableos_customer_';
 
@@ -104,6 +105,44 @@ export function clearTableSessionId(restaurantId, tableToken) {
     }
   } catch (e) {
     console.warn('clearTableSessionId failed', e);
+  }
+}
+
+function ownerTokenKey(restaurantId, tableToken) {
+  return `${OWNER_TOKEN_PREFIX}${restaurantId}_${tableToken}`;
+}
+
+/** Store owner token returned when this device started the session (proves ownership on resume). */
+export function saveOwnerToken(restaurantId, tableToken, token) {
+  try {
+    if (!restaurantId || !tableToken || !token) return;
+    localStorage.setItem(ownerTokenKey(restaurantId, tableToken), String(token));
+  } catch (e) {
+    console.warn('saveOwnerToken failed', e);
+  }
+}
+
+export function getOwnerToken(restaurantId, tableToken) {
+  try {
+    if (!restaurantId || !tableToken) return null;
+    return localStorage.getItem(ownerTokenKey(restaurantId, tableToken)) || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+export function clearOwnerToken(restaurantId, tableToken) {
+  try {
+    if (restaurantId && tableToken) {
+      localStorage.removeItem(ownerTokenKey(restaurantId, tableToken));
+    } else {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(OWNER_TOKEN_PREFIX)) localStorage.removeItem(k);
+      }
+    }
+  } catch (e) {
+    console.warn('clearOwnerToken failed', e);
   }
 }
 
@@ -212,12 +251,14 @@ export function clearSession(restaurantId, tableToken) {
     if (restaurantId && tableToken) {
       localStorage.removeItem(sessionStorageKey(restaurantId, tableToken));
       clearTableSessionId(restaurantId, tableToken);
+      clearOwnerToken(restaurantId, tableToken);
       clearWhoDiningDone(restaurantId, tableToken);
     } else {
       for (let i = localStorage.length - 1; i >= 0; i--) {
         const k = localStorage.key(i);
         if (k && k.startsWith(SESSION_PREFIX)) localStorage.removeItem(k);
         if (k && k.startsWith(TABLE_SESSION_ID_PREFIX)) localStorage.removeItem(k);
+        if (k && k.startsWith(OWNER_TOKEN_PREFIX)) localStorage.removeItem(k);
         if (k && k.startsWith(WHO_DINING_DONE_PREFIX)) localStorage.removeItem(k);
       }
     }

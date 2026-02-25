@@ -15,6 +15,7 @@ export { default as MenuHeader } from './MenuHeader.jsx';
 export { default as VegFilter } from './VegFilter.jsx';
 export { default as GroupOrderBanner } from './GroupOrderBanner.jsx';
 export { default as GroupOrderJoin } from './GroupOrderJoin.jsx';
+export { default as GroupCodeInstructionCollapsible } from './GroupCodeInstructionCollapsible.jsx';
 export { default as DeliverySection } from './DeliverySection.jsx';
 export { default as MenuCategoryTabs } from './MenuCategoryTabs.jsx';
 export { default as MenuItemCard } from './MenuItemCard.jsx';

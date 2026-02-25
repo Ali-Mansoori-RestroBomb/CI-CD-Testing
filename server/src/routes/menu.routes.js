@@ -1,9 +1,11 @@
 import express from 'express';
 import { requireOwnerOrManager, requireOrdersTableMap } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
+import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as menuController from '../controllers/menu.controller.js';
 
 const router = express.Router();
+router.use(validateObjectId('restaurantId', 'itemId'));
 
 router.get('/:restaurantId/menu/categories', requireOwnerOrManager, requireActivePlan, menuController.listCategories);
 router.get('/:restaurantId/menu/upsell-intelligence', requireOwnerOrManager, requireActivePlan, menuController.getUpsellIntelligence);

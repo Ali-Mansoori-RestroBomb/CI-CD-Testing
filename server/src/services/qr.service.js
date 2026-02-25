@@ -3,9 +3,9 @@ import QRCode from 'qrcode';
 import PDFDocument from 'pdfkit';
 import Table from '../models/Table.js';
 
-export function generateTableToken(restaurantId, tableId) {
-  const payload = `${restaurantId}:${tableId}:${Date.now()}`;
-  return crypto.createHash('sha256').update(payload).digest('hex').slice(0, 32);
+/** Generate a cryptographically random table QR token (no arguments). */
+export function generateTableToken() {
+  return crypto.randomBytes(24).toString('base64url');
 }
 
 /**

@@ -13,6 +13,8 @@ const RestaurantSchema = new Schema(
       passwordHash: { type: String, required: true },
       otpCode: { type: String },
       otpExpiresAt: { type: Date },
+      otpAttempts: { type: Number, default: 0 },
+      otpLockedUntil: { type: Date },
     },
     logo: { type: String },
     city: { type: String },
@@ -105,6 +107,7 @@ const RestaurantSchema = new Schema(
       razorpay: {
         keyId: { type: String },
         keySecretEncrypted: { type: String },
+        webhookSecret: { type: String },
       },
       cashfree: {
         appId: { type: String },

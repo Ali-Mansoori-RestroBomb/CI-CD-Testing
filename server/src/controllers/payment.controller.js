@@ -2,6 +2,7 @@
  * Payment controller — handles payment order creation, verification, and webhooks.
  * All public endpoints (no auth) — customers call these from the PWA.
  */
+import crypto from 'crypto';
 import Order from '../models/Order.js';
 import TableSession from '../models/TableSession.js';
 import Restaurant from '../models/Restaurant.js';
@@ -12,6 +13,19 @@ import {
 } from '../services/payment.service.js';
 import { printOrderReceipt } from '../services/printer.service.js';
 import { hasPlanFeature } from '../config/plans.js';
+
+/** In-memory set of processed webhook payment IDs for idempotency (use Redis in production). */
+const processedWebhookPaymentIds = new Set();
+const MAX_PROCESSED_IDS = 10000;
+function wasProcessed(id) {
+  if (processedWebhookPaymentIds.has(id)) return true;
+  if (processedWebhookPaymentIds.size >= MAX_PROCESSED_IDS) {
+    const first = processedWebhookPaymentIds.values().next().value;
+    processedWebhookPaymentIds.delete(first);
+  }
+  processedWebhookPaymentIds.add(id);
+  return false;
+}
 
 /**
  * GET /api/v1/public/restaurants/:restaurantId/payment-config
@@ -308,12 +322,40 @@ export async function verifyPayment(req, res, next) {
 
 /**
  * POST /api/v1/webhooks/:gateway/:restaurantId
- * Webhook handler for payment gateways. Fallback verification if client verify fails.
+ * Webhook handler for payment gateways. Body is raw Buffer (middleware: express.raw).
  */
 export async function gatewayWebhook(req, res, next) {
   try {
     const { restaurantId, gateway } = req.params;
-    const payload = req.body;
+    const rawBody = req.body;
+    if (!Buffer.isBuffer(rawBody)) {
+      return res.status(400).json({ error: 'Invalid webhook body' });
+    }
+
+    // Razorpay: verify signature and parse body
+    if (gateway === 'razorpay') {
+      const signature = req.headers['x-razorpay-signature'];
+      const restaurant = await Restaurant.findById(restaurantId)
+        .select('paymentConfig.razorpay.webhookSecret')
+        .lean();
+      const webhookSecret = restaurant?.paymentConfig?.razorpay?.webhookSecret;
+      if (!signature || !webhookSecret) {
+        return res.status(400).json({ error: 'Missing signature or webhook secret' });
+      }
+      const expected = crypto.createHmac('sha256', webhookSecret).update(rawBody).digest('hex');
+      const sigBuf = Buffer.from(signature, 'utf8');
+      const expectedBuf = Buffer.from(expected, 'utf8');
+      if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+        return res.status(400).json({ error: 'Invalid webhook signature' });
+      }
+    }
+
+    let payload;
+    try {
+      payload = JSON.parse(rawBody.toString('utf8'));
+    } catch (_) {
+      return res.status(400).json({ error: 'Invalid JSON' });
+    }
 
     // Razorpay webhook
     if (gateway === 'razorpay' && payload?.event === 'payment.captured') {
@@ -322,6 +364,10 @@ export async function gatewayWebhook(req, res, next) {
 
       const gatewayOrderId = entity.order_id;
       const gatewayPaymentId = entity.id;
+
+      if (wasProcessed(gatewayPaymentId)) {
+        return res.json({ status: 'ok' });
+      }
 
       // Find order by gateway order ID
       const order = await Order.findOne({

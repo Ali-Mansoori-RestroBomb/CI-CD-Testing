@@ -3,6 +3,7 @@ import { useParams, useNavigate, useSearchParams, useLocation, Outlet } from 're
 import {
   resolveTable,
   startTableSession,
+  recoverSession,
   getPublicMenu,
   getDishSummary,
   getMoodSuggestions,
@@ -31,6 +32,8 @@ import {
   clearSession,
   saveTableSessionId,
   loadTableSessionId,
+  saveOwnerToken,
+  getOwnerToken,
   saveWhoDiningDone,
   loadWhoDiningDone,
   isFreshSessionEntry,
@@ -59,6 +62,7 @@ import BottomNav from '../components/BottomNav.jsx';
 import { debug } from '../debug.js';
 import { useWaiterNudge, getCartCategories } from '../hooks/useWaiterNudge.js';
 import { notifyOrderReady } from '../utils/readyNotify.js';
+import GroupCodeInstructionCollapsible from '../components/menu/GroupCodeInstructionCollapsible.jsx';
 
 export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp = false }) {
   const { restaurantId, tableToken } = useParams();
@@ -135,6 +139,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [groupJoinFromOccupiedLoading, setGroupJoinFromOccupiedLoading] = useState(false);
   const [groupMemberCount, setGroupMemberCount] = useState(1);
   const [tableOccupied, setTableOccupied] = useState(false);
+  const [recoverPhone, setRecoverPhone] = useState('');
+  const [recoverLoading, setRecoverLoading] = useState(false);
+  const [recoverError, setRecoverError] = useState('');
   const [tableNotOccupied, setTableNotOccupied] = useState(false);
   const [sessionStartedByMe, setSessionStartedByMe] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -330,31 +337,46 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       .then((data) => {
         debug('SessionLayout', 'resolveTable ok', { tableId: data?.tableId, restaurantName: data?.restaurantName });
         setTableInfo(data);
-        return startTableSession(tableToken).then((sessionRes) => ({ ...data, sessionRes }));
+        const rid = data?.restaurantId?._id ?? data?.restaurantId;
+        const storedOwnerToken = rid && tableToken ? getOwnerToken(rid, tableToken) : null;
+        return startTableSession(tableToken, storedOwnerToken).then((sessionRes) => ({ ...data, sessionRes, rid }));
       })
-      .then(({ restaurantId: rid, sessionRes }) => {
-        debug('SessionLayout', 'startTableSession ok', { started: sessionRes?.started, sessionId: sessionRes?.sessionId });
+      .then(({ sessionRes, rid }) => {
+        debug('SessionLayout', 'startTableSession ok', { started: sessionRes?.started, sessionId: sessionRes?.sessionId, isOwner: sessionRes?.isOwner });
         const groupParam = searchParams.get('group')?.trim();
         if (sessionRes.started === true) {
           saveTableSessionId(rid, tableToken, sessionRes.sessionId);
+          if (sessionRes.ownerToken) saveOwnerToken(rid, tableToken, sessionRes.ownerToken);
         }
+        const localSessionMatch = loadTableSessionId(rid, tableToken) === String(sessionRes?.sessionId);
         const isResume =
           sessionRes.started === false &&
           !groupParam &&
           sessionRes?.sessionId != null &&
-          loadTableSessionId(rid, tableToken) === String(sessionRes.sessionId);
+          (localSessionMatch || sessionRes?.isOwner === true);
         if (sessionRes.started === false && !groupParam && !isResume) {
           if (sessionSuccessRef.current) {
             debug('SessionLayout', 'ignoring started:false (another request already started)');
             return null;
           }
-          debug('SessionLayout', 'table occupied (session already existed)');
-          setTableOccupied(true);
-          setLoading(false);
-          return null;
+          const storedSession = loadSession(rid, tableToken);
+          const storedCustomer = loadCustomerForRestaurant(rid);
+          const hasLocalData = (storedSession?.orders?.length > 0) || !!storedCustomer?.phone;
+          if (hasLocalData) {
+            debug('SessionLayout', 'resuming via local data (same customer, different browser context)');
+            saveTableSessionId(rid, tableToken, sessionRes.sessionId);
+          } else {
+            debug('SessionLayout', 'table occupied (session already existed)');
+            setTableOccupied(true);
+            setLoading(false);
+            return null;
+          }
+        }
+        if (!sessionRes.started) {
+          saveTableSessionId(rid, tableToken, sessionRes.sessionId);
         }
         if (isResume) {
-          debug('SessionLayout', 'resuming same session (refresh)');
+          debug('SessionLayout', 'resuming same session (refresh or ownerToken)');
         }
         sessionSuccessRef.current = true;
         setTableOccupied(false);
@@ -366,25 +388,26 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             dishSummaries: [],
             restaurantRating: { avgStars: 0, reviewCount: 0 },
           })),
-        ]);
+        ]).then((result) => ({ result, rid }));
       })
-      .then((result) => {
-        if (!result) return;
+      .then((payload) => {
+        if (!payload) return;
+        const { result, rid: ridFinal } = payload;
         const [menuData, summaryData] = result;
         debug('SessionLayout', 'menu + summary loaded', { items: menuData?.items?.length });
         setTableOccupied(false);
         setMenu(menuData);
         setDishSummary(summaryData);
-        const storedCustomer = loadCustomerForRestaurant(restaurantId);
+        const storedCustomer = loadCustomerForRestaurant(ridFinal);
         if (storedCustomer?.phone) {
           setCustomerName(storedCustomer.name || '');
           setCustomerPhone(storedCustomer.phone || '');
         }
         if (isFreshSessionEntry()) {
           setView('whoDining');
-        } else if (loadWhoDiningDone(rid, tableToken)) {
+        } else if (loadWhoDiningDone(ridFinal, tableToken)) {
           setView('menu');
-          navigate(`/r/${rid}/t/${tableToken}/menu`);
+          navigate(`/r/${ridFinal}/t/${tableToken}/menu`);
         } else {
           setView('whoDining');
         }
@@ -967,6 +990,25 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       .finally(() => setGroupJoinFromOccupiedLoading(false));
   };
 
+  const handleRecoverByPhone = () => {
+    const rid = tableInfo?.restaurantId;
+    const token = effectiveTableToken;
+    const phone = (recoverPhone || '').trim();
+    if (!rid || !token || !phone) return;
+    setRecoverError('');
+    setRecoverLoading(true);
+    recoverSession(rid, { phone, tableToken: token })
+      .then((data) => {
+        if (data?.ownerToken) saveOwnerToken(rid, token, data.ownerToken);
+        if (data?.sessionId) saveTableSessionId(rid, token, data.sessionId);
+        window.location.reload();
+      })
+      .catch((err) => {
+        setRecoverError(err.response?.data?.error || err.message || 'No order found for this phone number');
+      })
+      .finally(() => setRecoverLoading(false));
+  };
+
   const handleLeaveGroup = () => {
     if (isGroupStarter && groupMemberCount > 1) {
       setError('Others are still in the group. You can leave only when they leave first.');
@@ -1480,35 +1522,61 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   if (tableOccupied) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-gray-50 p-6 text-center">
-        <h1 className="text-xl font-semibold text-gray-900">This table is occupied.</h1>
+        <h1 className="text-xl font-semibold text-gray-900">An order is in progress at this table</h1>
         <p className="mt-3 text-gray-600">
-          If you&apos;re joining a group order, use the link shared by your friend.
+          Is this your order? Enter your phone number to continue your session.
         </p>
-        {tableInfo?.restaurantId && (
-          <div className="mt-6 w-full max-w-xs">
-            <p className="mb-3 text-sm text-gray-600">Or enter the group code below to join.</p>
-            <div className="flex flex-wrap items-center justify-center gap-2">
+        {tableInfo?.restaurantId && effectiveTableToken && (
+          <div className="mt-6 w-full max-w-xs space-y-4">
+            <div className="flex flex-col gap-2">
               <input
-                type="text"
-                placeholder="Enter group code"
-                value={groupJoinCodeInput}
+                type="tel"
+                placeholder="Phone number"
+                value={recoverPhone}
                 onChange={(e) => {
-                  setGroupJoinCodeInput(e.target.value.toUpperCase());
-                  setGroupJoinError('');
+                  setRecoverPhone(e.target.value);
+                  setRecoverError('');
                 }}
-                className="max-w-[8rem] rounded-lg border border-gray-300 px-2 py-1.5 text-sm uppercase"
-                disabled={groupJoinFromOccupiedLoading}
+                className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                disabled={recoverLoading}
               />
               <button
                 type="button"
-                onClick={handleJoinByCodeFromOccupied}
-                disabled={groupJoinFromOccupiedLoading || !(groupJoinCodeInput || '').trim()}
-                className="rounded-lg bg-primary-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+                onClick={handleRecoverByPhone}
+                disabled={recoverLoading || !(recoverPhone || '').trim()}
+                className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
               >
-                {groupJoinFromOccupiedLoading ? 'Joining…' : 'Join'}
+                {recoverLoading ? 'Checking…' : 'Continue'}
               </button>
+              {recoverError && <p className="text-sm text-red-600">{recoverError}</p>}
             </div>
-            {groupJoinError && <p className="mt-2 text-sm text-red-600">{groupJoinError}</p>}
+            <p className="text-xs text-gray-500">— or —</p>
+            <div>
+              <p className="mb-2 text-sm text-gray-600">Joining someone else&apos;s order?</p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <input
+                  type="text"
+                  placeholder="Enter group code"
+                  value={groupJoinCodeInput}
+                  onChange={(e) => {
+                    setGroupJoinCodeInput(e.target.value.toUpperCase());
+                    setGroupJoinError('');
+                  }}
+                  className="max-w-[8rem] rounded-lg border border-gray-300 px-2 py-1.5 text-sm uppercase"
+                  disabled={groupJoinFromOccupiedLoading}
+                />
+                <button
+                  type="button"
+                  onClick={handleJoinByCodeFromOccupied}
+                  disabled={groupJoinFromOccupiedLoading || !(groupJoinCodeInput || '').trim()}
+                  className="rounded-lg bg-primary-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+                >
+                  {groupJoinFromOccupiedLoading ? 'Joining…' : 'Join'}
+                </button>
+              </div>
+              {groupJoinError && <p className="mt-2 text-sm text-red-600">{groupJoinError}</p>}
+            </div>
+            <GroupCodeInstructionCollapsible />
           </div>
         )}
       </div>

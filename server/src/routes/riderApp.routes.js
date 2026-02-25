@@ -1,9 +1,11 @@
 import express from 'express';
 import { requireRiderAuth } from '../middleware/auth.middleware.js';
+import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as riderAuthController from '../controllers/riderAuth.controller.js';
 import * as riderDeliveryController from '../controllers/riderDelivery.controller.js';
 
 const router = express.Router();
+router.use(validateObjectId('orderId'));
 
 router.post('/login', riderAuthController.riderLogin);
 router.get('/orders', requireRiderAuth, riderDeliveryController.listMyDeliveries);

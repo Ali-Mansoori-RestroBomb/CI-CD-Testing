@@ -1,9 +1,17 @@
+import crypto from 'crypto';
 import Restaurant from '../models/Restaurant.js';
 import Admin from '../models/Admin.js';
 import Staff from '../models/Staff.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { hashPassword, comparePassword, signToken, generateOtp } from '../services/auth.service.js';
 import { isEmailConfigured, sendPasswordResetOtp } from '../services/email.service.js';
+
+function hashOtp(otp) {
+  return crypto.createHash('sha256').update(otp + (process.env.JWT_SECRET || '')).digest('hex');
+}
+
+/** Dummy bcrypt hash for constant-time comparison when user not found (mitigates timing attacks). */
+const DUMMY_HASH = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
 
 export async function register(req, res, next) {
   try {
@@ -59,9 +67,9 @@ export async function login(req, res, next) {
     const roleHint = requestedRole && RESTAURANT_ROLES.includes(requestedRole) ? requestedRole : 'owner';
 
     const restaurant = await Restaurant.findOne({ 'owner.email': email });
-    if (restaurant) {
-      const match = await comparePassword(password, restaurant.owner.passwordHash);
-      if (!match) return res.status(401).json({ error: 'Invalid email or password' });
+    const ownerHash = restaurant?.owner?.passwordHash || DUMMY_HASH;
+    const ownerMatch = await comparePassword(password, ownerHash);
+    if (restaurant && ownerMatch) {
       if (roleHint !== 'owner') return res.status(401).json({ error: 'Wrong role for this account' });
       const token = signToken({
         id: restaurant._id.toString(),
@@ -81,9 +89,9 @@ export async function login(req, res, next) {
     }
 
     const staff = await Staff.findOne({ email: email.trim().toLowerCase() });
-    if (!staff) return res.status(401).json({ error: 'Invalid email or password' });
-    const match = await comparePassword(password, staff.passwordHash);
-    if (!match) return res.status(401).json({ error: 'Invalid email or password' });
+    const staffHash = staff?.passwordHash || DUMMY_HASH;
+    const staffMatch = await comparePassword(password, staffHash);
+    if (!staff || !staffMatch) return res.status(401).json({ error: 'Invalid email or password' });
     if (roleHint !== staff.role) return res.status(401).json({ error: 'Wrong role for this account' });
     const token = signToken({
       id: staff._id.toString(),
@@ -155,9 +163,16 @@ export async function requestPasswordReset(req, res, next) {
     }
     const otp = generateOtp(6);
     const expiresAt = new Date(Date.now() + OTP_EXPIRY_MS);
+    const otpHashed = hashOtp(otp);
     await Restaurant.findOneAndUpdate(
       { 'owner.email': email },
-      { $set: { 'owner.otpCode': otp, 'owner.otpExpiresAt': expiresAt } }
+      {
+        $set: {
+          'owner.otpCode': otpHashed,
+          'owner.otpExpiresAt': expiresAt,
+        },
+        $unset: { 'owner.otpAttempts': 1, 'owner.otpLockedUntil': 1 },
+      }
     );
     await sendPasswordResetOtp({ to: email, otp });
     return res.status(200).json({ message: FORGOT_PASSWORD_MESSAGE });
@@ -177,22 +192,46 @@ export async function resetPasswordWithOtp(req, res, next) {
     if (String(newPassword).length < 8) {
       return res.status(400).json({ error: 'Password must be at least 8 characters' });
     }
-    const restaurant = await Restaurant.findOne({ 'owner.email': email }).lean();
+    const restaurant = await Restaurant.findOne({ 'owner.email': email });
     if (!restaurant) {
       return res.status(400).json({ error: 'Invalid or expired reset code.' });
     }
+    const now = new Date();
+    const lockedUntil = restaurant.owner?.otpLockedUntil;
+    if (lockedUntil && now < new Date(lockedUntil)) {
+      return res.status(429).json({
+        error: 'Too many attempts. Try again in 15 minutes.',
+      });
+    }
     const storedOtp = restaurant.owner?.otpCode;
     const expiresAt = restaurant.owner?.otpExpiresAt;
-    const now = new Date();
-    if (!storedOtp || !expiresAt || now > new Date(expiresAt) || otp !== storedOtp) {
-      return res.status(400).json({ error: 'Invalid or expired reset code.' });
+    const inputHash = hashOtp(otp);
+    if (!storedOtp || !expiresAt || now > new Date(expiresAt) || inputHash !== storedOtp) {
+      const attempts = (restaurant.owner?.otpAttempts || 0) + 1;
+      const updates =
+        attempts >= 5
+          ? {
+              $set: {
+                'owner.otpAttempts': 0,
+                'owner.otpLockedUntil': new Date(Date.now() + 15 * 60 * 1000),
+              },
+              $unset: { 'owner.otpCode': 1, 'owner.otpExpiresAt': 1 },
+            }
+          : { $set: { 'owner.otpAttempts': attempts } };
+      await Restaurant.findOneAndUpdate({ 'owner.email': email }, updates);
+      return res.status(401).json({ error: 'Invalid or expired reset code.' });
     }
     const passwordHash = await hashPassword(newPassword);
     await Restaurant.findOneAndUpdate(
       { 'owner.email': email },
       {
         $set: { 'owner.passwordHash': passwordHash },
-        $unset: { 'owner.otpCode': 1, 'owner.otpExpiresAt': 1 },
+        $unset: {
+          'owner.otpCode': 1,
+          'owner.otpExpiresAt': 1,
+          'owner.otpAttempts': 1,
+          'owner.otpLockedUntil': 1,
+        },
       }
     );
     return res.status(200).json({ message: 'Password reset successfully. You can now log in.' });

@@ -1,9 +1,11 @@
 import express from 'express';
 import { requireOwnerOrManager } from '../middleware/auth.middleware.js';
 import { requireActivePlan } from '../middleware/planFeatures.js';
+import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as offerController from '../controllers/offer.controller.js';
 
 const router = express.Router();
+router.use(validateObjectId('restaurantId', 'offerId'));
 
 router.get('/:restaurantId/offers', requireOwnerOrManager, requireActivePlan, offerController.listOffers);
 router.post('/:restaurantId/offers', requireOwnerOrManager, requireActivePlan, offerController.createOffer);

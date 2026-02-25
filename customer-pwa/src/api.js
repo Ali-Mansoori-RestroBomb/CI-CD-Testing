@@ -12,8 +12,16 @@ export function resolveTable(token) {
   return api.get('/public/tables/resolve', { params: { token } }).then((r) => r.data);
 }
 
-export function startTableSession(token) {
-  return api.post('/public/tables/start-session', { token }).then((r) => r.data);
+export function startTableSession(token, ownerToken = null) {
+  const body = { token };
+  if (ownerToken) body.ownerToken = ownerToken;
+  return api.post('/public/tables/start-session', body).then((r) => r.data);
+}
+
+export function recoverSession(restaurantId, { phone, tableToken }) {
+  return api
+    .post(`/public/restaurants/${restaurantId}/session-recover`, { phone: phone?.trim(), tableToken: tableToken?.trim() })
+    .then((r) => r.data);
 }
 
 export function getPublicMenu(restaurantId) {

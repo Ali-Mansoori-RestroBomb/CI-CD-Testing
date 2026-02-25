@@ -50,6 +50,7 @@ import {
   VegFilter,
   GroupOrderBanner,
   GroupOrderJoin,
+  GroupCodeInstructionCollapsible,
   DeliverySection,
   MenuCategoryTabs,
   MenuItemCard,
@@ -881,6 +882,9 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
         {groupJoinError && (
           <p className="mt-2 text-sm text-red-600">{groupJoinError}</p>
         )}
+        <div className="mt-4 flex justify-center">
+          <GroupCodeInstructionCollapsible />
+        </div>
       </div>
     );
   }

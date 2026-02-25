@@ -165,7 +165,7 @@ export async function create(req, res, next) {
       isAc: isAc === true,
       ...(cap !== undefined && { capacity: cap }),
     });
-    const token = generateTableToken(restaurantId, table._id.toString());
+    const token = generateTableToken();
     const qrUrl = getQrUrlForToken(restaurantId, token, restaurant?.slug);
     table.qrToken = token;
     table.qrUrl = qrUrl;
@@ -232,7 +232,7 @@ export async function bulkCreate(req, res, next) {
         isAc: isAc === true,
         capacity: cap,
       });
-      const token = generateTableToken(restaurantId, table._id.toString());
+      const token = generateTableToken();
       const qrUrl = getQrUrlForToken(restaurantId, token, slug);
       table.qrToken = token;
       table.qrUrl = qrUrl;
@@ -333,7 +333,7 @@ export async function importTableCsv(req, res, next) {
         isAc,
         capacity,
       });
-      const token = generateTableToken(restaurantId, table._id.toString());
+      const token = generateTableToken();
       const qrUrl = getQrUrlForToken(restaurantId, token, slug);
       table.qrToken = token;
       table.qrUrl = qrUrl;
@@ -402,7 +402,7 @@ export async function getSingleTableQrPdf(req, res, next) {
     }
     const restaurant = await getRestaurantWithSlug(restaurantId, 'name slug');
     if (!table.qrToken) {
-      table.qrToken = generateTableToken(restaurantId, table._id.toString());
+      table.qrToken = generateTableToken();
       table.qrUrl = getQrUrlForToken(restaurantId, table.qrToken, restaurant?.slug);
       await table.save();
     }

@@ -64,7 +64,7 @@ export async function createRoom(req, res, next) {
       tableType: 'room',
       floorOrWing: floorOrWing ? String(floorOrWing).trim().slice(0, 100) : undefined,
     });
-    const token = generateTableToken(restaurantId, table._id.toString());
+    const token = generateTableToken();
     const qrUrl = getQrUrlForToken(restaurantId, token, restaurantWithSlug?.slug);
     table.qrToken = token;
     table.qrUrl = qrUrl;

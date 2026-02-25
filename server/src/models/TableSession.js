@@ -10,6 +10,8 @@ const TableSessionSchema = new Schema(
     endedAt: { type: Date },
     closedBy: { type: String },
     billRequestedAt: { type: Date },
+    /** bcrypt hash of ownerToken issued at creation; used to prove session ownership on resume */
+    ownerTokenHash: { type: String },
     payment: {
       status: { type: String, enum: ['unpaid', 'paid', 'partial'], default: 'unpaid' },
       gatewayOrderId: { type: String },
