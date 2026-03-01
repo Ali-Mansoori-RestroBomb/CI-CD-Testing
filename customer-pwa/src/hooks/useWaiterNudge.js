@@ -116,13 +116,15 @@ function getNudgeForStage(stage, cart, menu) {
   }
 }
 
+const SEARCH_ABANDONMENT_DELAY_MS = 15000;
+
 /**
  * Drives the proactive waiter nudge logic (meal-journey aware).
  * Returns { nudge, nudgeCount, dismiss, silence }.
  *
- * @param {{ cart: Array, menu: object|null, orderResult: object|null, menuChatOpen: boolean }} opts
+ * @param {{ cart: Array, menu: object|null, orderResult: object|null, menuChatOpen: boolean, searchResultShownAt: number|null }} opts
  */
-export function useWaiterNudge({ cart, menu, orderResult, menuChatOpen }) {
+export function useWaiterNudge({ cart, menu, orderResult, menuChatOpen, searchResultShownAt }) {
   const [nudge, setNudge] = useState(null);
   const [silenced, setSilenced] = useState(false);
 
@@ -135,13 +137,15 @@ export function useWaiterNudge({ cart, menu, orderResult, menuChatOpen }) {
   const orderResultRef = useRef(orderResult);
   const prevCartLenRef = useRef(0);
   const lastOrderIdRef = useRef(null);
-  const fired = useRef({ firstVisit: false, idle: false, firstAdd: false, preCheckout: false, postOrder: false });
+  const searchResultShownAtRef = useRef(searchResultShownAt);
+  const fired = useRef({ firstVisit: false, idle: false, firstAdd: false, preCheckout: false, postOrder: false, searchAbandonment: false });
 
   useEffect(() => { menuRef.current = menu; }, [menu]);
   useEffect(() => { orderResultRef.current = orderResult; }, [orderResult]);
   useEffect(() => { silencedRef.current = silenced; }, [silenced]);
   useEffect(() => { menuChatOpenRef.current = menuChatOpen; }, [menuChatOpen]);
   useEffect(() => { cartRef.current = cart; }, [cart]);
+  useEffect(() => { searchResultShownAtRef.current = searchResultShownAt; }, [searchResultShownAt]);
 
   const canFire = () =>
     !silencedRef.current &&
@@ -234,24 +238,42 @@ export function useWaiterNudge({ cart, menu, orderResult, menuChatOpen }) {
     return () => clearTimeout(t);
   }, [cart.length]);
 
-  // ── Trigger 4: Post-order — 3 min after order placed ──
+  // ── Trigger 4: Post-order — 45 s after order placed (bypasses MAX_NUDGES so it always shows once) ──
   useEffect(() => {
     const id = orderResult?._id;
     if (!id || fired.current.postOrder || lastOrderIdRef.current === id) return;
     lastOrderIdRef.current = id;
     const t = setTimeout(() => {
-      if (!fired.current.postOrder) {
+      if (!fired.current.postOrder && !silencedRef.current) {
         fired.current.postOrder = true;
+        nudgeCountRef.current += 1;
         const { message, prompt } = getNudgeForStage('has_order_placed', cartRef.current, menuRef.current);
-        fireNudge(
+        setNudge({
           message,
-          { label: 'Show me!', type: 'chat', prompt },
-          { label: "I'm good", type: 'dismiss' }
-        );
+          primaryAction: { label: 'Show me!', type: 'chat', prompt },
+          secondaryAction: { label: "I'm good", type: 'dismiss' },
+        });
       }
-    }, 3 * 60 * 1000);
+    }, 45 * 1000);
     return () => clearTimeout(t);
   }, [orderResult?._id]);
+
+  // ── Trigger 5: Search abandonment — 15 s after search results shown, no add ──
+  useEffect(() => {
+    const at = searchResultShownAt;
+    if (at == null || fired.current.searchAbandonment) return;
+    const t = setTimeout(() => {
+      if (fired.current.searchAbandonment) return;
+      if (!canFire()) return;
+      fired.current.searchAbandonment = true;
+      fireNudge(
+        "Didn't find what you wanted? Tell me what you're in the mood for!",
+        { label: 'Tell me', type: 'chat', prompt: '' },
+        { label: 'No thanks', type: 'dismiss' }
+      );
+    }, SEARCH_ABANDONMENT_DELAY_MS);
+    return () => clearTimeout(t);
+  }, [searchResultShownAt]);
 
   return { nudge, nudgeCount: nudgeCountRef.current, dismiss, silence };
 }

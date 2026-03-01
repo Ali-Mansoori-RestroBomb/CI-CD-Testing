@@ -1,13 +1,52 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RECOMMENDED_CATEGORY, ALL_CATEGORY } from '../../constants/menu.js';
 import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
+
+const CATEGORY_PRIORITY = {
+  starter: 1, starters: 1, appetizer: 1, appetizers: 1, snacks: 1,
+  soup: 2, soups: 2, salad: 2, salads: 2,
+  'main course': 3, main: 3, mains: 3, curry: 3, curries: 3,
+  biryani: 4, rice: 4, pulao: 4,
+  bread: 5, breads: 5, roti: 5, naan: 5,
+  side: 6, sides: 6, accompaniments: 6, raita: 6,
+  chinese: 7, 'indo-chinese': 7, pizza: 7, pasta: 7,
+  dessert: 8, desserts: 8, sweet: 8, sweets: 8, mithai: 8,
+  beverage: 9, beverages: 9, drink: 9, drinks: 9, juice: 9, shakes: 9, mocktail: 9, mocktails: 9,
+  'ice cream': 10, kulfi: 10,
+};
+
+function getCategoryPriority(cat) {
+  const lower = (cat || '').trim().toLowerCase();
+  if (CATEGORY_PRIORITY[lower] !== undefined) return CATEGORY_PRIORITY[lower];
+  for (const [key, priority] of Object.entries(CATEGORY_PRIORITY)) {
+    if (lower.includes(key)) return priority;
+  }
+  return 50;
+}
+
+function applyPrimacyRecency(items, bestsellerIds) {
+  if (!bestsellerIds?.size || items.length < 3) return items;
+  const result = [...items];
+  const bsItems = result.filter((i) => bestsellerIds.has(String(i._id)));
+  if (bsItems.length === 0) return result;
+  const first = bsItems[0];
+  result.splice(result.indexOf(first), 1);
+  result.unshift(first);
+  if (bsItems.length > 1) {
+    const last = bsItems[1];
+    result.splice(result.indexOf(last), 1);
+    result.push(last);
+  }
+  return result;
+}
 import MenuHeader from '../../components/menu/MenuHeader.jsx';
 import MenuHeaderCompact from '../../components/menu/MenuHeaderCompact.jsx';
+import SmartBar from '../../components/menu/SmartBar.jsx';
 import BannerCarousel from '../../components/menu/BannerCarousel.jsx';
 import GroupOrderBanner from '../../components/menu/GroupOrderBanner.jsx';
-import RecommendedStrip from '../../components/menu/RecommendedStrip.jsx';
-import MenuCategoryTabs from '../../components/menu/MenuCategoryTabs.jsx';
 import MenuItemCard from '../../components/menu/MenuItemCard.jsx';
+import CategoryIconGrid from '../../components/menu/CategoryIconGrid.jsx';
+import CuratedSection from '../../components/menu/CuratedSection.jsx';
 
 export default function MenuTab() {
   const ctx = useCustomerSession();
@@ -47,6 +86,19 @@ export default function MenuTab() {
     copyJoinLink,
     handleLeaveGroup,
     groupMemberCount,
+    bestsellers,
+    aiEnabled,
+    menuChatMessages,
+    menuChatLoading,
+    sendMessage,
+    smartBarNudge,
+    setSmartBarNudge,
+    smartBarExpanded,
+    setSmartBarExpanded,
+    menuChatInput,
+    setMenuChatInput,
+    suggestedItems,
+    upsellItems = [],
   } = ctx;
 
   const allItems = menu?.items || [];
@@ -79,7 +131,10 @@ export default function MenuTab() {
       }, {}),
     [itemsFilteredByVeg]
   );
-  const categoryKeys = Object.keys(itemsByCategory);
+  const categoryKeys = useMemo(
+    () => Object.keys(itemsByCategory).sort((a, b) => getCategoryPriority(a) - getCategoryPriority(b)),
+    [itemsByCategory]
+  );
   const todaysSpecials = useMemo(
     () => itemsFilteredByVeg.filter((item) => item.isTodaysSpecial),
     [itemsFilteredByVeg]
@@ -88,6 +143,91 @@ export default function MenuTab() {
     () => itemsFilteredByVeg.filter((item) => item.isChefSpecial),
     [itemsFilteredByVeg]
   );
+
+  const bestsellerMap = useMemo(() => {
+    const map = new Map();
+    (bestsellers || []).forEach((b) => {
+      const id = (b.menuItemId ?? b._id)?.toString?.();
+      if (id) map.set(id, b);
+    });
+    return map;
+  }, [bestsellers]);
+
+  const curatedItems = useMemo(() => {
+    const seen = new Set();
+    const out = [];
+    (customerSuggestions || []).forEach((s) => {
+      const id = (s._id ?? s.menuItemId)?.toString?.();
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        out.push({ ...s, _id: s._id ?? s.menuItemId, orderCount: bestsellerMap.get(id)?.orderCount, avgRating: s.avgRating ?? bestsellerMap.get(id)?.avgRating });
+      }
+    });
+    (bestsellers || []).forEach((b) => {
+      const id = (b.menuItemId ?? b._id)?.toString?.();
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        out.push({ ...b, _id: b.menuItemId ?? b._id, menuItemId: b.menuItemId ?? b._id });
+      }
+    });
+    chefSpecials.forEach((item) => {
+      const id = item._id?.toString?.() ?? item._id;
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        const b = bestsellerMap.get(id);
+        out.push({ ...item, orderCount: b?.orderCount, avgRating: item.avgRating ?? b?.avgRating });
+      }
+    });
+    todaysSpecials.forEach((item) => {
+      const id = item._id?.toString?.() ?? item._id;
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        const b = bestsellerMap.get(id);
+        out.push({ ...item, orderCount: b?.orderCount, avgRating: item.avgRating ?? b?.avgRating });
+      }
+    });
+    return out;
+  }, [customerSuggestions, bestsellers, chefSpecials, todaysSpecials, bestsellerMap]);
+
+  const itemsByCategorySorted = useMemo(() => {
+    const sorted = {};
+    const bestsellerIds = new Set([...bestsellerMap.keys()]);
+    Object.keys(itemsByCategory).forEach((cat) => {
+      const items = itemsByCategory[cat];
+      const withMeta = items.map((item) => ({
+        item,
+        id: item._id?.toString?.() ?? item._id,
+        bestseller: bestsellerMap.get(item._id?.toString?.() ?? item._id),
+        price: getEffectivePrice(item),
+      }));
+      withMeta.sort((a, b) => {
+        const aUnavail = a.item.isAvailable === false ? 1 : 0;
+        const bUnavail = b.item.isAvailable === false ? 1 : 0;
+        if (aUnavail !== bUnavail) return aUnavail - bUnavail;
+        const aBest = a.bestseller ? 1 : 0;
+        const bBest = b.bestseller ? 1 : 0;
+        if (bBest !== aBest) return bBest - aBest;
+        return (b.price ?? 0) - (a.price ?? 0);
+      });
+      let list = withMeta.map((x) => x.item);
+      sorted[cat] = applyPrimacyRecency(list, bestsellerIds);
+    });
+    return sorted;
+  }, [itemsByCategory, bestsellerMap, getEffectivePrice]);
+
+  const mustTryItems = useMemo(() => {
+    const seen = new Set();
+    const out = [];
+    [...todaysSpecials, ...chefSpecials].forEach((item) => {
+      const id = item._id?.toString?.() ?? item._id;
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        out.push(item);
+      }
+    });
+    return out;
+  }, [todaysSpecials, chefSpecials]);
+
   const recommendedFilteredBySearch =
     activeCategory === RECOMMENDED_CATEGORY && searchLower
       ? customerSuggestions.filter(
@@ -116,6 +256,7 @@ export default function MenuTab() {
 
   const sentinelRef = useRef(null);
   const [isScrolled, setIsScrolled] = useState(false);
+  const [expandedCategories, setExpandedCategories] = useState({});
   useEffect(() => {
     const el = sentinelRef.current;
     if (!el) return;
@@ -127,22 +268,84 @@ export default function MenuTab() {
     return () => observer.disconnect();
   }, []);
 
+  useEffect(() => {
+    const nodes = document.querySelectorAll('[data-section-category]');
+    if (nodes.length === 0) return;
+    const stickyEl = document.querySelector('[data-sticky-header]');
+    const stickyH = stickyEl?.offsetHeight || 120;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.intersectionRatio >= 0.2) {
+            const cat = entry.target.getAttribute('data-section-category');
+            if (cat) setActiveCategory(cat);
+          }
+        });
+      },
+      { threshold: [0, 0.2, 0.5], rootMargin: `-${stickyH}px 0px -60% 0px` }
+    );
+    nodes.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, [categoryKeys.length, activeCategory === ALL_CATEGORY, isScrolled]);
+
+  const handleCategoryChange = useCallback(
+    (cat) => {
+      setActiveCategory(cat);
+      if (cat && cat !== ALL_CATEGORY && cat !== RECOMMENDED_CATEGORY) {
+        const id = `section-${cat.replace(/\s+/g, '-')}`;
+        requestAnimationFrame(() => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          const stickyHeight = document.querySelector('[data-sticky-header]')?.offsetHeight || 120;
+          const top = el.getBoundingClientRect().top + window.scrollY - stickyHeight - 8;
+          window.scrollTo({ top, behavior: 'smooth' });
+        });
+      }
+    },
+    [setActiveCategory]
+  );
+
   return (
     <>
-      {/* Sticky bar: full header when at top, compact (search + veg + categories) when scrolled */}
-      <div className="sticky top-0 z-10 bg-white shadow-sm">
+      {/* Sticky bar: header + Smart Bar + category tabs */}
+      <div className="sticky top-0 z-10 bg-white shadow-sm" data-sticky-header>
         {isScrolled ? (
-          <MenuHeaderCompact
-            restaurantName={restaurantName}
-            menuSearchQuery={menuSearchQuery}
-            onSearchChange={setMenuSearchQuery}
-            vegFilter={vegFilter}
-            onVegChange={setVegFilter}
-            categoryKeys={categoryKeys}
-            activeCategory={activeCategory}
-            onCategoryChange={setActiveCategory}
-            hasRecommendations={customerSuggestions.length > 0}
-          />
+          <>
+            <MenuHeaderCompact
+              restaurantName={restaurantName}
+              vegFilter={vegFilter}
+              onVegChange={setVegFilter}
+              categoryKeys={categoryKeys}
+              activeCategory={activeCategory}
+              onCategoryChange={handleCategoryChange}
+              hasRecommendations={customerSuggestions.length > 0}
+            />
+            <div className="px-3 pb-2">
+              <SmartBar
+                restaurantId={tableInfo?.restaurantId}
+                menuItems={menu?.items}
+                aiEnabled={aiEnabled}
+                bestsellers={bestsellers}
+                cart={cart}
+                menu={menu}
+                vegFilter={vegFilter}
+                chatMessages={menuChatMessages}
+                chatLoading={menuChatLoading}
+                onSendMessage={sendMessage}
+                onSearchChange={setMenuSearchQuery}
+                onAddToCart={addToCart}
+                nudgeHighlight={smartBarNudge}
+                compact
+                chatInputValue={menuChatInput}
+                onChatInputChange={setMenuChatInput}
+                suggestedItems={suggestedItems}
+                upsellItems={upsellItems}
+                onExpandChange={setSmartBarExpanded}
+                expanded={smartBarExpanded}
+                getEffectivePrice={getEffectivePrice}
+              />
+            </div>
+          </>
         ) : (
           <>
             <MenuHeader
@@ -150,113 +353,103 @@ export default function MenuTab() {
               tableNumber={tableInfo?.tableNumber}
               welcomeBackName={welcomeBackName}
               restaurantRating={restaurantRating}
-              menuSearchQuery={menuSearchQuery}
-              onSearchChange={setMenuSearchQuery}
               vegFilter={vegFilter}
               onVegChange={setVegFilter}
               deliveryOnly={deliveryOnly}
             />
-            {(categoryKeys.length > 0 || customerSuggestions.length > 0) && (
-              <MenuCategoryTabs
-                categoryKeys={categoryKeys}
-                activeCategory={activeCategory}
-                onCategoryChange={setActiveCategory}
-                hasRecommendations={customerSuggestions.length > 0}
+            <div className="px-4 pb-3">
+              <SmartBar
+                restaurantId={tableInfo?.restaurantId}
+                menuItems={menu?.items}
+                aiEnabled={aiEnabled}
+                bestsellers={bestsellers}
+                cart={cart}
+                menu={menu}
                 vegFilter={vegFilter}
-                onVegChange={setVegFilter}
+                chatMessages={menuChatMessages}
+                chatLoading={menuChatLoading}
+                onSendMessage={sendMessage}
+                onSearchChange={setMenuSearchQuery}
+                onAddToCart={addToCart}
+                nudgeHighlight={smartBarNudge}
+                chatInputValue={menuChatInput}
+                onChatInputChange={setMenuChatInput}
+                suggestedItems={suggestedItems}
+                upsellItems={upsellItems}
+                onExpandChange={setSmartBarExpanded}
+                expanded={smartBarExpanded}
+                getEffectivePrice={getEffectivePrice}
               />
-            )}
+            </div>
           </>
         )}
       </div>
-      <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
+      <div className={smartBarExpanded ? 'pointer-events-none opacity-50 transition-opacity' : 'transition-opacity'}>
+        <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
 
-      {menu?.banners?.length > 0 && (
+        <CategoryIconGrid
+          categoryKeys={categoryKeys}
+          activeCategory={activeCategory}
+          onCategoryChange={handleCategoryChange}
+        />
+
+        <CuratedSection
+          items={curatedItems}
+          getEffectivePrice={getEffectivePrice}
+          onAddToCart={addToCart}
+        />
+
+        {menu?.banners?.length > 0 && (
         <section className="mx-auto max-w-2xl px-4 pt-2 sm:px-6">
           <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">Current offers</h2>
           <BannerCarousel banners={menu.banners} />
         </section>
       )}
 
-      {todaysSpecials.length > 0 && (
-        <section className="mx-auto max-w-2xl px-4 py-4 sm:px-6">
-          <h2 className="mb-4 text-lg font-bold text-gray-900 sm:text-xl">Today&apos;s special</h2>
-          <div className="space-y-5">
-            {todaysSpecials.map((item) => {
-              const itemId = item._id?.toString?.() ?? item._id;
-              const qty =
-                cart.find(
-                  (c) =>
-                    (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
-                    c.price === getEffectivePrice(item)
-                )?.quantity || 0;
-              return (
-                <MenuItemCard
-                  key={item._id}
-                  item={item}
-                  effectivePrice={getEffectivePrice(item)}
-                  cartQty={qty}
-                  instructions={instructions[item._id] || ''}
-                  showVariantSelector={showVariantSelector}
-                  selectedVariant={selectedVariantByItem[itemId]}
-                  dishSummary={dishSummaryMap[itemId]}
-                  isSuggested={suggestionIds.has(itemId)}
-                  tablePriceZone={tablePriceZone}
-                  onAddToCart={addToCart}
-                  onSetInstruction={(id, value) => setCartInstruction(id, value)}
-                  onVariantSelect={handleVariantSelectLocal}
-                  onSeeReviews={(_, summary) => setReviewModalDish({ item, summary })}
-                  onViewDetail={(item) => {
-                    setSelectedItemDetail(item);
-                    setDetailSheetQty(1);
-                  }}
-                />
-              );
-            })}
-          </div>
-        </section>
-      )}
+        {mustTryItems.length > 0 && (
+          <section className="mx-auto max-w-2xl px-4 py-4 sm:px-6" id="section-must-try">
+            <h2 className="mb-1 text-lg font-bold text-gray-900 sm:text-xl">Must Try</h2>
+            <p className="mb-4 text-sm text-gray-500">Staff picks and today&apos;s specials</p>
+            <div className="space-y-5">
+              {mustTryItems.map((item) => {
+                const itemId = item._id?.toString?.() ?? item._id;
+                const qty =
+                  cart.find(
+                    (c) =>
+                      (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
+                      c.price === getEffectivePrice(item)
+                  )?.quantity || 0;
+                const b = bestsellerMap.get(itemId);
+                return (
+                  <MenuItemCard
+                    key={item._id}
+                    item={item}
+                    effectivePrice={getEffectivePrice(item)}
+                    cartQty={qty}
+                    instructions={instructions[item._id] || ''}
+                    showVariantSelector={showVariantSelector}
+                    selectedVariant={selectedVariantByItem[itemId]}
+                    dishSummary={dishSummaryMap[itemId]}
+                    isSuggested={suggestionIds.has(itemId)}
+                    isBestseller={!!b}
+                    orderCount={b?.orderCount}
+                    tablePriceZone={tablePriceZone}
+                    onAddToCart={addToCart}
+                    onSetInstruction={(id, value) => setCartInstruction(id, value)}
+                    onVariantSelect={handleVariantSelectLocal}
+                    onSeeReviews={(_, summary) => setReviewModalDish({ item, summary })}
+                    onViewDetail={(item) => {
+                      setSelectedItemDetail(item);
+                      setDetailSheetQty(1);
+                    }}
+                  />
+                );
+              })}
+            </div>
+          </section>
+        )}
 
-      {chefSpecials.length > 0 && (
-        <section className="mx-auto max-w-2xl px-4 py-4 sm:px-6">
-          <h2 className="mb-4 text-lg font-bold text-gray-900 sm:text-xl">Chef&apos;s special</h2>
-          <div className="space-y-5">
-            {chefSpecials.map((item) => {
-              const itemId = item._id?.toString?.() ?? item._id;
-              const qty =
-                cart.find(
-                  (c) =>
-                    (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
-                    c.price === getEffectivePrice(item)
-                )?.quantity || 0;
-              return (
-                <MenuItemCard
-                  key={item._id}
-                  item={item}
-                  effectivePrice={getEffectivePrice(item)}
-                  cartQty={qty}
-                  instructions={instructions[item._id] || ''}
-                  showVariantSelector={showVariantSelector}
-                  selectedVariant={selectedVariantByItem[itemId]}
-                  dishSummary={dishSummaryMap[itemId]}
-                  isSuggested={suggestionIds.has(itemId)}
-                  tablePriceZone={tablePriceZone}
-                  onAddToCart={addToCart}
-                  onSetInstruction={(id, value) => setCartInstruction(id, value)}
-                  onVariantSelect={handleVariantSelectLocal}
-                  onSeeReviews={(_, summary) => setReviewModalDish({ item, summary })}
-                  onViewDetail={(item) => {
-                    setSelectedItemDetail(item);
-                    setDetailSheetQty(1);
-                  }}
-                />
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {isGroupOrder && (
+        {isGroupOrder && (
         <GroupOrderBanner
           isGroupStarter={isGroupStarter}
           joinCode={joinCode}
@@ -266,17 +459,25 @@ export default function MenuTab() {
         />
       )}
 
-      <RecommendedStrip
-        title="Recommended for you"
-        subtitle="Based on your orders"
-        items={customerSuggestions}
-        onAddToCart={addToCart}
-      />
-
-      <main className="mx-auto max-w-2xl px-4 pb-28 pt-2 sm:px-6">
+      <main className="mx-auto max-w-2xl px-4 pb-28 pt-2 sm:px-6 overscroll-contain page-enter">
         {error && !(tableInfo && error === 'Failed to load') && (
           <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
             {error}
+          </div>
+        )}
+
+        {menuSearchQuery?.trim() && categoryKeys.length === 0 && (
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-gray-100 bg-white p-8 text-center shadow-sm">
+            <span className="mb-4 text-5xl" aria-hidden>🔍</span>
+            <h2 className="text-lg font-semibold text-gray-900">Nothing found for &quot;{menuSearchQuery.trim()}&quot;</h2>
+            <p className="mt-1 text-sm text-gray-500">Try a different search or ask AI for suggestions.</p>
+            <button
+              type="button"
+              onClick={() => setSmartBarExpanded(true)}
+              className="mt-6 rounded-xl bg-primary-600 px-6 py-3 text-sm font-semibold text-white"
+            >
+              Ask AI
+            </button>
           </div>
         )}
 
@@ -285,7 +486,10 @@ export default function MenuTab() {
             <h2 className="mb-6 text-xl font-bold text-gray-900 sm:mb-8 sm:text-2xl">Recommended for you</h2>
             <div className="space-y-5">
               {recommendedFilteredBySearch.length === 0 ? (
-                <p className="text-sm text-gray-500">No matching recommendations.</p>
+                <div className="flex flex-col items-center py-8 text-center">
+                  <span className="text-4xl" aria-hidden>📋</span>
+                  <p className="mt-2 text-sm text-gray-500">No matching recommendations.</p>
+                </div>
               ) : (
                 recommendedFilteredBySearch.map((item) => {
                   const itemId = item._id?.toString?.() ?? item._id;
@@ -295,6 +499,7 @@ export default function MenuTab() {
                         (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
                         c.price === item.price
                     )?.quantity || 0;
+                  const b = bestsellerMap.get(itemId);
                   return (
                     <MenuItemCard
                       key={item._id}
@@ -306,6 +511,8 @@ export default function MenuTab() {
                       selectedVariant={null}
                       dishSummary={dishSummaryMap[itemId]}
                       isSuggested={suggestionIds.has(itemId)}
+                      isBestseller={!!b}
+                      orderCount={b?.orderCount}
                       tablePriceZone={tablePriceZone}
                       onAddToCart={addToCart}
                       onSetInstruction={(id, value) => setCartInstruction(id, value)}
@@ -324,87 +531,132 @@ export default function MenuTab() {
         )}
 
         {activeCategory === ALL_CATEGORY &&
-          categoryKeys.map((cat) => (
-            <section key={cat} className="mb-10 sm:mb-12">
-              <h2 className="mb-6 text-xl font-bold text-gray-900 sm:mb-8 sm:text-2xl">{cat}</h2>
-              <div className="space-y-5">
-                {itemsByCategory[cat].map((item) => {
-                  const itemId = item._id?.toString?.() ?? item._id;
-                  const qty =
-                    cart.find(
-                      (c) =>
-                        (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
-                        c.price === getEffectivePrice(item)
-                    )?.quantity || 0;
-                  return (
-                    <MenuItemCard
-                      key={item._id}
-                      item={item}
-                      effectivePrice={getEffectivePrice(item)}
-                      cartQty={qty}
-                      instructions={instructions[item._id] || ''}
-                      showVariantSelector={showVariantSelector}
-                      selectedVariant={selectedVariantByItem[itemId]}
-                      dishSummary={dishSummaryMap[itemId]}
-                      isSuggested={suggestionIds.has(itemId)}
-                      tablePriceZone={tablePriceZone}
-                      onAddToCart={addToCart}
-                      onSetInstruction={(id, value) => setCartInstruction(id, value)}
-                      onVariantSelect={handleVariantSelectLocal}
-                      onSeeReviews={(_, summary) => setReviewModalDish({ item, summary })}
-                      onViewDetail={(item) => {
-                        setSelectedItemDetail(item);
-                        setDetailSheetQty(1);
-                      }}
-                    />
-                  );
-                })}
-              </div>
-            </section>
-          ))}
+          categoryKeys.map((cat) => {
+            const items = itemsByCategorySorted[cat] || [];
+            const VISIBLE_LIMIT = 7;
+            const isExpCat = expandedCategories[cat];
+            const visibleItems = isExpCat ? items : items.slice(0, VISIBLE_LIMIT);
+            const hasMore = items.length > VISIBLE_LIMIT && !isExpCat;
+            return (
+              <section
+                key={cat}
+                id={`section-${cat.replace(/\s+/g, '-')}`}
+                data-section-category={cat}
+                className="mb-10 sm:mb-12"
+              >
+                <h2 className="mb-6 border-l-4 border-primary-500 pl-3 text-xl font-bold text-gray-900 sm:mb-8 sm:text-2xl">{cat}<span className="ml-2 text-sm font-normal text-gray-500">({items.length})</span></h2>
+                <div className="space-y-5">
+                  {visibleItems.map((item) => {
+                    const itemId = item._id?.toString?.() ?? item._id;
+                    const qty =
+                      cart.find(
+                        (c) =>
+                          (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
+                          c.price === getEffectivePrice(item)
+                      )?.quantity || 0;
+                    const b = bestsellerMap.get(itemId);
+                    return (
+                      <MenuItemCard
+                        key={item._id}
+                        item={item}
+                        effectivePrice={getEffectivePrice(item)}
+                        cartQty={qty}
+                        instructions={instructions[item._id] || ''}
+                        showVariantSelector={showVariantSelector}
+                        selectedVariant={selectedVariantByItem[itemId]}
+                        dishSummary={dishSummaryMap[itemId]}
+                        isSuggested={suggestionIds.has(itemId)}
+                        isBestseller={!!b}
+                        orderCount={b?.orderCount}
+                        tablePriceZone={tablePriceZone}
+                        onAddToCart={addToCart}
+                        onSetInstruction={(id, value) => setCartInstruction(id, value)}
+                        onVariantSelect={handleVariantSelectLocal}
+                        onSeeReviews={(_, summary) => setReviewModalDish({ item, summary })}
+                        onViewDetail={(item) => {
+                          setSelectedItemDetail(item);
+                          setDetailSheetQty(1);
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+                {hasMore && (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedCategories((prev) => ({ ...prev, [cat]: true }))}
+                    className="mt-3 w-full rounded-lg border border-gray-200 bg-gray-50 py-2.5 text-sm font-medium text-primary-600 hover:bg-gray-100 active:scale-[0.98] transition-all"
+                  >
+                    Show all {items.length} items in {cat}
+                  </button>
+                )}
+              </section>
+            );
+          })}
 
         {activeCategory &&
           activeCategory !== RECOMMENDED_CATEGORY &&
           activeCategory !== ALL_CATEGORY &&
-          itemsByCategory[activeCategory] && (
-            <section className="mb-10 sm:mb-12">
-              <h2 className="mb-6 text-xl font-bold text-gray-900 sm:mb-8 sm:text-2xl">{activeCategory}</h2>
-              <div className="space-y-5">
-                {itemsByCategory[activeCategory].map((item) => {
-                  const itemId = item._id?.toString?.() ?? item._id;
-                  const qty =
-                    cart.find(
-                      (c) =>
-                        (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
-                        c.price === getEffectivePrice(item)
-                    )?.quantity || 0;
-                  return (
-                    <MenuItemCard
-                      key={item._id}
-                      item={item}
-                      effectivePrice={getEffectivePrice(item)}
-                      cartQty={qty}
-                      instructions={instructions[item._id] || ''}
-                      showVariantSelector={showVariantSelector}
-                      selectedVariant={selectedVariantByItem[itemId]}
-                      dishSummary={dishSummaryMap[itemId]}
-                      isSuggested={suggestionIds.has(itemId)}
-                      tablePriceZone={tablePriceZone}
-                      onAddToCart={addToCart}
-                      onSetInstruction={(id, value) => setCartInstruction(id, value)}
-                      onVariantSelect={handleVariantSelectLocal}
-                      onSeeReviews={(_, summary) => setReviewModalDish({ item, summary })}
-                      onViewDetail={(item) => {
-                        setSelectedItemDetail(item);
-                        setDetailSheetQty(1);
-                      }}
-                    />
-                  );
-                })}
-              </div>
-            </section>
-          )}
+          itemsByCategorySorted[activeCategory] && (() => {
+            const cat = activeCategory;
+            const items = itemsByCategorySorted[cat] || [];
+            const VISIBLE_LIMIT = 7;
+            const isExpCat = expandedCategories[cat];
+            const visibleItems = isExpCat ? items : items.slice(0, VISIBLE_LIMIT);
+            const hasMore = items.length > VISIBLE_LIMIT && !isExpCat;
+            return (
+              <section className="mb-10 sm:mb-12">
+                <h2 className="mb-6 border-l-4 border-primary-500 pl-3 text-xl font-bold text-gray-900 sm:mb-8 sm:text-2xl">{cat}<span className="ml-2 text-sm font-normal text-gray-500">({items.length})</span></h2>
+                <div className="space-y-5">
+                  {visibleItems.map((item) => {
+                    const itemId = item._id?.toString?.() ?? item._id;
+                    const qty =
+                      cart.find(
+                        (c) =>
+                          (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
+                          c.price === getEffectivePrice(item)
+                      )?.quantity || 0;
+                    const b = bestsellerMap.get(itemId);
+                    return (
+                      <MenuItemCard
+                        key={item._id}
+                        item={item}
+                        effectivePrice={getEffectivePrice(item)}
+                        cartQty={qty}
+                        instructions={instructions[item._id] || ''}
+                        showVariantSelector={showVariantSelector}
+                        selectedVariant={selectedVariantByItem[itemId]}
+                        dishSummary={dishSummaryMap[itemId]}
+                        isSuggested={suggestionIds.has(itemId)}
+                        isBestseller={!!b}
+                        orderCount={b?.orderCount}
+                        tablePriceZone={tablePriceZone}
+                        onAddToCart={addToCart}
+                        onSetInstruction={(id, value) => setCartInstruction(id, value)}
+                        onVariantSelect={handleVariantSelectLocal}
+                        onSeeReviews={(_, summary) => setReviewModalDish({ item, summary })}
+                        onViewDetail={(item) => {
+                          setSelectedItemDetail(item);
+                          setDetailSheetQty(1);
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+                {hasMore && (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedCategories((prev) => ({ ...prev, [cat]: true }))}
+                    className="mt-3 w-full rounded-lg border border-gray-200 bg-gray-50 py-2.5 text-sm font-medium text-primary-600 hover:bg-gray-100 active:scale-[0.98] transition-all"
+                  >
+                    Show all {items.length} items in {cat}
+                  </button>
+                )}
+              </section>
+            );
+          })()}
       </main>
+      </div>
     </>
   );
 }

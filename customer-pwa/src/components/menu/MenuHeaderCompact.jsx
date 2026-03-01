@@ -1,12 +1,10 @@
 import { ALL_CATEGORY, RECOMMENDED_CATEGORY } from '../../constants/menu.js';
 
 /**
- * Compact sticky bar when scrolled: search, then Veg/All switch + chips (All, Jain, categories, Recommended).
+ * Compact sticky bar when scrolled: Veg/All switch + chips (All, Jain, categories, Recommended). Search is in Smart Bar.
  */
 export default function MenuHeaderCompact({
   restaurantName,
-  menuSearchQuery,
-  onSearchChange,
   vegFilter,
   onVegChange,
   categoryKeys,
@@ -23,14 +21,6 @@ export default function MenuHeaderCompact({
   return (
     <div className="border-b border-gray-100 bg-white px-3 py-2 shadow-sm safe-area-inset-top">
       <div className="flex items-center gap-2">
-        <input
-          type="search"
-          placeholder="Search menu"
-          value={menuSearchQuery}
-          onChange={(e) => onSearchChange(e.target.value)}
-          className="min-w-0 flex-1 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-900 placeholder-gray-500 focus:border-primary-400 focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary-500/20"
-          aria-label="Search menu"
-        />
         {restaurantName && (
           <span className="hidden shrink-0 truncate text-sm font-medium text-gray-700 sm:block sm:max-w-[8rem]">
             {restaurantName}

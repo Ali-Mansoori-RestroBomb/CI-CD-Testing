@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Order from '../models/Order.js';
 import Table from '../models/Table.js';
 import TableSession from '../models/TableSession.js';
@@ -11,7 +12,9 @@ import Customer from '../models/Customer.js';
 import { calculateETA } from '../services/eta.service.js';
 import { printOrderReceipt } from '../services/printer.service.js';
 import { sendPushForOrder } from '../services/push.service.js';
+import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
 import { hasPlanFeature } from '../config/plans.js';
+import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
 
 const VALID_STATUSES = [
@@ -618,12 +621,13 @@ export function computeWaitEstimates(openSessions, waitlistEntries, avgDiningMin
 export async function getActiveOrdersByTable(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const [restaurant, tables, openSessions, waitlistEntries, learnedAvgDining] = await Promise.all([
+    const [restaurant, tables, openSessions, waitlistEntries, learnedAvgDining, smartAvgDining] = await Promise.all([
       Restaurant.findById(restaurantId).select('settings').lean(),
       Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }).select('_id tableNumber label capacity orderingEnabled tableType floorOrWing').lean(),
       TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt payment').lean(),
       WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
       getLearnedAvgDiningMinutes(restaurantId),
+      getSmartAvgDining(restaurantId),
     ]);
     const settings = restaurant?.settings || {};
     const avgDiningMin =
@@ -740,11 +744,13 @@ export async function getActiveOrdersByTable(req, res, next) {
       };
     });
 
-    const waitlistWithEstimates = computeWaitEstimates(
-      openSessionsWithExpectedFreeAt,
+    const waitlistWithEstimates = computeWaitEstimatesSmart(
+      openSessions,
       waitlistEntries,
+      tables,
       avgDiningMin,
-      turnoverBufferMin
+      turnoverBufferMin,
+      smartAvgDining
     );
 
     res.json({
@@ -765,155 +771,16 @@ export async function getActiveOrdersByTable(req, res, next) {
   }
 }
 
-/** Rule-based seating suggestions: match waitlist order to tables/merged groups by capacity, ordered by "empty first" (expected free time). */
+/** Smart seating suggestions: seatNow, seatSoon, needsMerge, overdue, lingerAlerts (from waitlistEngine). */
 export async function getSeatingSuggestions(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const now = Date.now();
-    const nowMs = now;
-    const [restaurant, tablesRaw, openSessions, waitlistEntries, mergedGroups, learnedAvgDining] = await Promise.all([
-      Restaurant.findById(restaurantId).select('plan settings').lean(),
-      Table.find({ restaurantId, isActive: true }).select('_id tableNumber label capacity tableType').lean(),
-      TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt').lean(),
-      WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
-      MergedTable.find({ restaurantId }).lean(),
-      getLearnedAvgDiningMinutes(restaurantId),
-    ]);
+    const restaurant = await Restaurant.findById(restaurantId).select('plan').lean();
     if (!hasPlanFeature(restaurant, 'waitlist')) {
       return res.status(403).json({ error: 'Waitlist is available on Growth plan and above' });
     }
-
-    const tables = (tablesRaw || []).filter((t) => t.tableType !== 'room');
-
-    const settings = restaurant?.settings || {};
-    const avgDiningMin = learnedAvgDining != null ? learnedAvgDining : (Number(settings.avgDiningDurationMinutes) || DEFAULT_AVG_DINING_MINUTES);
-    const avgMs = avgDiningMin * 60 * 1000;
-    const billToFreeMs = BILL_TO_FREE_MINUTES * 60 * 1000;
-
-    const tableIdToExpectedFreeMs = new Map();
-    tables.forEach((t) => {
-      const id = t._id.toString();
-      tableIdToExpectedFreeMs.set(id, nowMs);
-    });
-    openSessions.forEach((s) => {
-      const startedAtMs = s.startedAt?.getTime ? s.startedAt.getTime() : new Date(s.startedAt).getTime();
-      let expectedFreeAtMs = startedAtMs + avgMs;
-      if (s.billRequestedAt) {
-        const billMs = s.billRequestedAt.getTime ? s.billRequestedAt.getTime() : new Date(s.billRequestedAt).getTime();
-        expectedFreeAtMs = Math.min(expectedFreeAtMs, billMs + billToFreeMs);
-      }
-      tableIdToExpectedFreeMs.set(s.tableId.toString(), expectedFreeAtMs);
-    });
-
-    const tableMap = new Map(tables.map((t) => [t._id.toString(), t]));
-
-    const tableOptions = tables.map((t) => {
-      const id = t._id.toString();
-      const expectedFreeAtMs = tableIdToExpectedFreeMs.get(id) ?? nowMs;
-      const expectedFreeInMinutes = Math.max(0, Math.round((expectedFreeAtMs - nowMs) / 60000));
-      return {
-        type: 'table',
-        id: t._id,
-        idStr: id,
-        tableNumber: t.tableNumber,
-        label: `Table ${t.tableNumber}${t.label ? ` — ${t.label}` : ''}`,
-        capacity: t.capacity ?? 4,
-        expectedFreeAtMs,
-        expectedFreeInMinutes,
-      };
-    });
-
-    const dineInIdSet = new Set(tables.map((t) => t._id.toString()));
-    const mergedOptions = mergedGroups
-      .filter((g) => (g.tableIds || []).length >= 2 && (g.tableIds || []).every((id) => dineInIdSet.has(id.toString())))
-      .map((g) => {
-        const tableIds = (g.tableIds || []).map((id) => id.toString());
-        const expectedFreeAtMs = tableIds.reduce((max, id) => Math.max(max, tableIdToExpectedFreeMs.get(id) ?? nowMs), 0);
-        const expectedFreeInMinutes = Math.max(0, Math.round((expectedFreeAtMs - nowMs) / 60000));
-        return {
-          type: 'merged',
-          id: g._id,
-          idStr: g._id.toString(),
-          tableIds,
-          label: g.label || `Merged (${tableIds.length} tables)`,
-          combinedCapacity: g.combinedCapacity ?? 0,
-          expectedFreeAtMs,
-          expectedFreeInMinutes,
-        };
-      });
-
-    const usedTableIds = new Set();
-    const usedMergedIds = new Set();
-    const MAX_ALTERNATIVES = 3;
-
-    const suggestions = waitlistEntries.map((entry) => {
-      const partySize = Math.max(1, Number(entry.partySize) || 1);
-      const guestName = entry.guestName || '';
-
-      const tableCandidates = tableOptions
-        .filter((o) => o.capacity >= partySize && !usedTableIds.has(o.idStr))
-        .sort((a, b) => a.expectedFreeAtMs - b.expectedFreeAtMs);
-      const mergedCandidates = mergedOptions
-        .filter((o) => o.combinedCapacity >= partySize && !usedMergedIds.has(o.idStr) && o.tableIds.every((id) => !usedTableIds.has(id)))
-        .sort((a, b) => a.expectedFreeAtMs - b.expectedFreeAtMs);
-
-      const allOptions = [
-        ...tableCandidates.map((o) => ({ ...o, kind: 'table' })),
-        ...mergedCandidates.map((o) => ({ ...o, kind: 'merged' })),
-      ].sort((a, b) => a.expectedFreeAtMs - b.expectedFreeAtMs);
-
-      const primary = allOptions[0] || null;
-      const alternatives = allOptions.slice(1, 1 + MAX_ALTERNATIVES).map((o) => ({
-        tableId: o.kind === 'table' ? o.id : undefined,
-        tableLabel: o.kind === 'table' ? o.label : undefined,
-        mergedGroupId: o.kind === 'merged' ? o.id : undefined,
-        mergedGroupLabel: o.kind === 'merged' ? o.label : undefined,
-        expectedFreeInMinutes: o.expectedFreeInMinutes,
-      }));
-
-      let suggestedTableId = null;
-      let suggestedTableLabel = null;
-      let suggestedMergedGroupId = null;
-      let suggestedMergedGroupLabel = null;
-      let expectedFreeInMinutes = 0;
-      let reason = null;
-
-      if (primary) {
-        expectedFreeInMinutes = primary.expectedFreeInMinutes;
-        if (primary.kind === 'table') {
-          suggestedTableId = primary.id;
-          suggestedTableLabel = primary.label;
-          usedTableIds.add(primary.idStr);
-        } else {
-          suggestedMergedGroupId = primary.id;
-          suggestedMergedGroupLabel = primary.label;
-          usedMergedIds.add(primary.idStr);
-          primary.tableIds.forEach((id) => usedTableIds.add(id));
-        }
-      } else {
-        reason = `No table with capacity ${partySize}`;
-      }
-
-      return {
-        waitlistEntryId: entry._id,
-        guestName,
-        partySize,
-        position: 0,
-        suggestedTableId,
-        suggestedTableLabel,
-        suggestedMergedGroupId,
-        suggestedMergedGroupLabel,
-        expectedFreeInMinutes,
-        alternatives,
-        reason,
-      };
-    });
-
-    suggestions.forEach((s, index) => {
-      s.position = index + 1;
-    });
-
-    res.json({ suggestions });
+    const result = await getSmartSeatingSuggestions(restaurantId);
+    res.json(result);
   } catch (err) {
     next(err);
   }
@@ -962,6 +829,13 @@ export async function updateOrderStatus(req, res, next) {
       io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
       if (order.status === 'ready') {
         io.to(`restaurant:${restaurantId}`).emit('order:ready', payload);
+        if (order.sessionId) {
+          io.of('/customer').to(`session:${order.sessionId}`).emit('order:ready_at_table', {
+            orderNumber: order.orderNumber,
+            tableNumber: order.tableNumber,
+            status: 'ready',
+          });
+        }
       }
     }
 
@@ -969,13 +843,64 @@ export async function updateOrderStatus(req, res, next) {
       const etaMin = order.estimatedTime != null ? Number(order.estimatedTime) : 15;
       sendPushForOrder(order._id, 'Order preparing', `Your order is being prepared. Ready in ~${etaMin} min.`)
         .catch((err) => console.error('[push]', err.message));
+      const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
+      if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
+        sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'preparing', etaMin)
+          .catch((err) => console.error('[whatsapp] order alert failed:', err.message));
+      }
     }
     if (order.status === 'ready') {
       sendPushForOrder(order._id, 'Order ready', 'Your order is ready and being prepared to serve.')
         .catch((err) => console.error('[push]', err.message));
+      const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
+      if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
+        sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'ready')
+          .catch((err) => console.error('[whatsapp] order alert failed:', err.message));
+      }
     }
     if (order.status === 'served') {
-      sendPushForOrder(order._id, 'Enjoy your meal!', 'Tap to see what to try next.', {
+      let serveBody = 'Tap to see what to try next.';
+      try {
+        const restaurant = await Restaurant.findById(restaurantId).select('settings.upsell.priorityItemIds').lean();
+        const priorityIds = restaurant?.settings?.upsell?.priorityItemIds;
+        let upsellItem = null;
+        if (Array.isArray(priorityIds) && priorityIds.length > 0) {
+          const items = await MenuItem.find({ _id: { $in: priorityIds }, restaurantId, isAvailable: { $ne: false } })
+            .select('name category')
+            .lean();
+          const dessertOrDrink = items.find((i) => {
+            const c = (i.category || '').toLowerCase();
+            return c.includes('dessert') || c.includes('sweet') || c.includes('beverage') || c.includes('drink');
+          });
+          upsellItem = dessertOrDrink || items[0];
+        }
+        if (!upsellItem) {
+          const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+          const top = await Order.aggregate([
+            {
+              $match: {
+                restaurantId: new mongoose.Types.ObjectId(restaurantId),
+                status: { $in: ['served', 'delivered'] },
+                createdAt: { $gte: sevenDaysAgo },
+              },
+            },
+            { $unwind: '$items' },
+            { $group: { _id: '$items.menuItemId', c: { $sum: '$items.quantity' } } },
+            { $sort: { c: -1 } },
+            { $limit: 1 },
+          ]);
+          if (top.length > 0 && top[0]._id) {
+            const one = await MenuItem.findById(top[0]._id).select('name').lean();
+            if (one) upsellItem = one;
+          }
+        }
+        if (upsellItem?.name) {
+          serveBody = `How about a ${upsellItem.name} to finish? 🍮`;
+        }
+      } catch (_) {
+        /* keep default body */
+      }
+      sendPushForOrder(order._id, 'Enjoy your meal!', serveBody, {
         tag: 'serve-' + order._id,
         action: 'open_waiter_after_serve',
         orderNumber: order.orderNumber,

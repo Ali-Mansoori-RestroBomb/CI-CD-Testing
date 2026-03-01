@@ -12,7 +12,9 @@ import Complaint from '../models/Complaint.js';
 import Lead from '../models/Lead.js';
 import WaitlistEntry from '../models/WaitlistEntry.js';
 import Customer, { normalizePhoneForLookup } from '../models/Customer.js';
-import { computeWaitEstimates, getLearnedAvgDiningMinutes } from './order.controller.js';
+import { getLearnedAvgDiningMinutes } from './order.controller.js';
+import { computeWaitEstimatesSmart, getSmartAvgDining } from '../services/waitlistEngine.js';
+import { emitWaitlistUpdate, emitWaitlistEntryStatus } from '../sockets/order.socket.js';
 import { saveSubscription as savePushSubscriptionToDb, saveMarketingSubscription, isPushConfigured } from '../services/push.service.js';
 import { getPlanFeatures, hasPlanFeature } from '../config/plans.js';
 import { getPublicPaymentConfig } from '../services/payment.service.js';
@@ -35,6 +37,7 @@ import {
 } from '../services/moodPresets.service.js';
 import { getAICache, setAICache } from '../services/aiCache.service.js';
 import { checkAndIncrementBudget } from '../services/claudeBudget.js';
+import mongoose from 'mongoose';
 import { heuristicChatResponse, heuristicMoodSuggestions } from '../services/heuristicRecommend.service.js';
 
 const moodRateLimit = new Map();
@@ -58,6 +61,260 @@ const MAX_LENGTHS = {
 function truncate(val, max) {
   if (val == null) return '';
   return String(val).trim().slice(0, max);
+}
+
+const BESTSELLERS_CACHE_TTL_MS = 5 * 60 * 1000;
+const bestsellersCache = new Map();
+
+export async function getBestsellers(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const now = Date.now();
+    const cached = bestsellersCache.get(restaurantId);
+    if (cached && cached.expiresAt > now) {
+      return res.json(cached.data);
+    }
+    const sevenDaysAgo = new Date(now - 7 * 24 * 60 * 60 * 1000);
+    const pipeline = [
+      {
+        $match: {
+          restaurantId: new mongoose.Types.ObjectId(restaurantId),
+          status: { $in: ['served', 'delivered'] },
+          createdAt: { $gte: sevenDaysAgo },
+        },
+      },
+      { $unwind: '$items' },
+      {
+        $group: {
+          _id: '$items.menuItemId',
+          orderCount: { $sum: '$items.quantity' },
+        },
+      },
+      { $sort: { orderCount: -1 } },
+      { $limit: 10 },
+      {
+        $lookup: {
+          from: 'menuitems',
+          localField: '_id',
+          foreignField: '_id',
+          as: 'item',
+        },
+      },
+      { $unwind: '$item' },
+      { $match: { 'item.isAvailable': { $ne: false } } },
+      {
+        $project: {
+          menuItemId: '$_id',
+          name: '$item.name',
+          price: '$item.price',
+          imageUrl: '$item.imageUrl',
+          category: '$item.category',
+          isVeg: '$item.isVeg',
+          avgRating: '$item.avgRating',
+          orderCount: 1,
+          _id: 0,
+        },
+      },
+    ];
+    const raw = await Order.aggregate(pipeline);
+    const bestsellers = raw.map((r) => ({
+      menuItemId: r.menuItemId?.toString?.() ?? r.menuItemId,
+      name: r.name,
+      price: r.price,
+      imageUrl: r.imageUrl,
+      category: r.category,
+      isVeg: r.isVeg,
+      avgRating: r.avgRating ?? 0,
+      orderCount: r.orderCount ?? 0,
+    }));
+    const data = { bestsellers };
+    bestsellersCache.set(restaurantId, { data, expiresAt: now + BESTSELLERS_CACHE_TTL_MS });
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}
+
+const MENU_SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+const menuSearchCache = new Map();
+
+function getBestsellerOrderCounts(restaurantId) {
+  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  return Order.aggregate([
+    {
+      $match: {
+        restaurantId: new mongoose.Types.ObjectId(restaurantId),
+        status: { $in: ['served', 'delivered'] },
+        createdAt: { $gte: sevenDaysAgo },
+      },
+    },
+    { $unwind: '$items' },
+    { $group: { _id: '$items.menuItemId', orderCount: { $sum: '$items.quantity' } } },
+    { $sort: { orderCount: -1 } },
+    { $limit: 10 },
+  ]).then((rows) => {
+    const byId = new Map();
+    rows.forEach((r) => byId.set((r._id || r).toString(), r.orderCount || 0));
+    return byId;
+  });
+}
+
+function categoryMatches(cat, keywords) {
+  if (!cat || typeof cat !== 'string') return false;
+  const c = cat.toLowerCase();
+  return keywords.some((k) => c.includes(k));
+}
+
+export async function smartMenuSearch(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const q = (req.query?.q || '').trim().toLowerCase();
+    const cartParam = req.query?.cart;
+    const cartIds = typeof cartParam === 'string' && cartParam
+      ? cartParam.split(',').map((id) => id.trim()).filter(Boolean)
+      : [];
+    const veg = (req.query?.veg || '').trim().toLowerCase();
+    const validVeg = ['veg', 'non_veg', 'jain', 'vegan'].includes(veg) ? veg : null;
+
+    const cacheKey = `${restaurantId}:${q}:${cartIds.join(',')}:${validVeg || 'all'}`;
+    const now = Date.now();
+    const cached = menuSearchCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return res.json(cached.data);
+    }
+
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('settings.upsell.priorityItemIds settings.timezone')
+      .lean();
+    if (!restaurant) {
+      return res.status(404).json({ error: 'Restaurant not found' });
+    }
+
+    const priorityIds = (restaurant.settings?.upsell?.priorityItemIds || [])
+      .map((id) => (id && id.toString ? id.toString() : String(id)))
+      .filter(Boolean);
+    const tz = restaurant.settings?.timezone || 'Asia/Kolkata';
+    const currentMinutes = getCurrentMinutesInTz(tz);
+    const isMorning = currentMinutes >= 5 * 60 && currentMinutes < 11 * 60;
+    const isEvening = currentMinutes >= 17 * 60 || currentMinutes < 22 * 60;
+
+    const [items, orderCountByItem] = await Promise.all([
+      MenuItem.find({ restaurantId, isAvailable: { $ne: false } })
+        .select('name description category price imageUrl isVeg isJain isVegan isTodaysSpecial avgRating')
+        .lean(),
+      getBestsellerOrderCounts(restaurantId),
+    ]);
+
+    let filtered = items.map((item) => ({
+      ...item,
+      _id: item._id?.toString?.() ?? item._id,
+    }));
+    if (validVeg === 'veg') {
+      filtered = filtered.filter((i) => i.isVeg !== false);
+    } else if (validVeg === 'non_veg') {
+      filtered = filtered.filter((i) => i.isVeg === false);
+    } else if (validVeg === 'jain') {
+      filtered = filtered.filter((i) => i.isJain === true);
+    } else if (validVeg === 'vegan') {
+      filtered = filtered.filter((i) => i.isVegan === true);
+    }
+
+    const itemById = new Map(filtered.map((i) => [i._id, i]));
+    const cartCategories = new Set();
+    cartIds.forEach((id) => {
+      const item = itemById.get(id);
+      if (item?.category) cartCategories.add(item.category.toLowerCase());
+    });
+
+    const scored = filtered.map((item) => {
+      let score = 0;
+      const name = (item.name || '').toLowerCase();
+      const desc = (item.description || '').toLowerCase();
+      const cat = (item.category || '').toLowerCase();
+
+      if (q) {
+        if (name.startsWith(q)) score += 10;
+        else if (name.includes(q)) score += 5;
+        if (desc.includes(q)) score += 2;
+      }
+
+      if (orderCountByItem.has(item._id)) score += 3;
+      if ((item.avgRating || 0) > 4.0) score += 2;
+      if (priorityIds.includes(item._id)) score += 4;
+      if (item.isTodaysSpecial) score += 3;
+
+      if (isMorning && categoryMatches(item.category, ['breakfast', 'tea', 'coffee', 'beverage'])) score += 2;
+      if (isEvening && categoryMatches(item.category, ['dessert', 'sweet', 'beverage', 'drink'])) score += 2;
+
+      if (cartCategories.size > 0 && item.category && !cartCategories.has(cat)) score += 3;
+
+      return { item, score };
+    });
+
+    scored.sort((a, b) => b.score - a.score);
+    const suggestedItemIds = scored.filter((s) => s.score > 0).slice(0, 10).map((s) => s.item._id);
+
+    const suggestedSet = new Set(suggestedItemIds);
+    const cartCategoryList = [...cartCategories];
+    const hasStarters = cartCategoryList.some((c) =>
+      ['starter', 'starters', 'appetizer', 'snack'].some((k) => c.includes(k))
+    );
+    const hasMains = cartCategoryList.some((c) =>
+      ['main', 'mains', 'curry', 'biryani', 'rice', 'bread'].some((k) => c.includes(k))
+    );
+
+    let upsellCandidates = [];
+    if (cartIds.length === 0) {
+      upsellCandidates = filtered
+        .filter((i) => orderCountByItem.has(i._id) || i.isTodaysSpecial)
+        .sort((a, b) => (orderCountByItem.get(b._id) || 0) - (orderCountByItem.get(a._id) || 0))
+        .slice(0, 8);
+    } else if (hasStarters) {
+      upsellCandidates = filtered.filter((i) => {
+        const c = (i.category || '').toLowerCase();
+        return c.includes('main') || c.includes('mains') || c.includes('curry') || c.includes('biryani') || c.includes('beverage') || c.includes('drink');
+      });
+    } else if (hasMains) {
+      upsellCandidates = filtered.filter((i) => {
+        const c = (i.category || '').toLowerCase();
+        return c.includes('side') || c.includes('bread') || c.includes('naan') || c.includes('beverage') || c.includes('drink');
+      });
+    } else {
+      upsellCandidates = filtered.filter((i) => orderCountByItem.has(i._id) || i.isTodaysSpecial);
+    }
+    priorityIds.forEach((id) => {
+      const item = itemById.get(id);
+      if (item && !upsellCandidates.some((c) => c._id === id)) upsellCandidates.unshift(item);
+    });
+    const upsellItemIds = upsellCandidates
+      .filter((i) => !suggestedSet.has(i._id))
+      .slice(0, 5)
+      .map((i) => i._id);
+
+    const firstCartCategory = cartCategoryList[0] || 'order';
+    let reply;
+    if (suggestedItemIds.length === 0) {
+      reply = q ? `Hmm, I couldn't find anything for '${q}'. Try something else?` : "Type something to search the menu, or ask me what's good!";
+    } else if (suggestedItemIds.length <= 3) {
+      reply = q ? `I found a few options for '${q}' 👇` : "Here's what I'd suggest 👇";
+    } else {
+      reply = q ? `Here's what I'd suggest for '${q}' 🔍` : "Here's what I'd suggest 🔍";
+    }
+    if (cartIds.length > 0 && upsellItemIds.length > 0) {
+      reply += `\n\nThese pair well with your ${firstCartCategory} →`;
+    }
+
+    const data = {
+      reply,
+      suggestedItemIds,
+      upsellItemIds,
+      tags: [],
+    };
+    menuSearchCache.set(cacheKey, { data, expiresAt: now + MENU_SEARCH_CACHE_TTL_MS });
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
 }
 
 export async function resolveTable(req, res, next) {
@@ -185,7 +442,12 @@ export async function recoverSession(req, res, next) {
       .lean();
     const normalizedInput = normalizePhoneForLookup(phone);
     const match = orders.find((o) => normalizePhoneForLookup(o.customerPhone || '') === normalizedInput);
-    if (!match) return res.status(403).json({ error: 'No order found for this phone number' });
+    if (!match) {
+      return res.json({
+        sessionId: session._id,
+        joined: true,
+      });
+    }
     const newOwnerToken = crypto.randomBytes(32).toString('hex');
     const newOwnerTokenHash = await bcrypt.hash(newOwnerToken, 8);
     await TableSession.findByIdAndUpdate(session._id, { ownerTokenHash: newOwnerTokenHash });
@@ -312,6 +574,7 @@ export async function getPublicMenu(req, res, next) {
       banners: activeBanners,
       activeOffers: activeOffersSafe,
       moodEnabled: planFeatures.mood === true,
+      aiEnabled: planFeatures.mood === true,
       deliveryEnabled: (restaurant.settings?.deliveryEnabled ?? false) && planFeatures.delivery === true,
       deliveryCharge: restaurant.settings?.deliveryCharge ?? 0,
       minOrderValue: restaurant.settings?.minOrderValue ?? 0,
@@ -829,10 +1092,12 @@ export async function getWaitlistView(req, res, next) {
       return res.status(404).json({ error: 'Waitlist not available' });
     }
 
-    const [waitlistEntries, openSessions, learnedAvgDining] = await Promise.all([
+    const [waitlistEntries, openSessions, tables, learnedAvgDining, smartAvgDining] = await Promise.all([
       WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
       TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt').lean(),
+      Table.find({ restaurantId, isActive: true }).select('_id tableNumber label capacity tableType floorOrWing').lean(),
       getLearnedAvgDiningMinutes(restaurantId),
+      getSmartAvgDining(restaurantId),
     ]);
 
     const settings = restaurant?.settings || {};
@@ -841,24 +1106,14 @@ export async function getWaitlistView(req, res, next) {
         ? learnedAvgDining
         : Number(settings.avgDiningDurationMinutes) || DEFAULT_AVG_DINING_MINUTES;
     const turnoverBufferMin = Number(settings.turnoverBufferMinutes) || DEFAULT_TURNOVER_BUFFER_MINUTES;
-    const avgMs = avgDiningMin * 60 * 1000;
-    const billToFreeMs = BILL_TO_FREE_MINUTES * 60 * 1000;
 
-    const openSessionsWithExpectedFreeAt = openSessions.map((s) => {
-      const startedAtMs = s.startedAt?.getTime ? s.startedAt.getTime() : new Date(s.startedAt).getTime();
-      let expectedFreeAtMs = startedAtMs + avgMs;
-      if (s.billRequestedAt) {
-        const billRequestedMs = s.billRequestedAt.getTime ? s.billRequestedAt.getTime() : new Date(s.billRequestedAt).getTime();
-        expectedFreeAtMs = Math.min(expectedFreeAtMs, billRequestedMs + billToFreeMs);
-      }
-      return { ...s, expectedFreeAt: expectedFreeAtMs };
-    });
-
-    const withEstimates = computeWaitEstimates(
-      openSessionsWithExpectedFreeAt,
+    const withEstimates = computeWaitEstimatesSmart(
+      openSessions,
       waitlistEntries,
+      tables || [],
       avgDiningMin,
-      turnoverBufferMin
+      turnoverBufferMin,
+      smartAvgDining
     );
 
     const entries = withEstimates.map((e) => ({
@@ -894,20 +1149,23 @@ export async function joinWaitlist(req, res, next) {
       return res.status(404).json({ error: 'Waitlist not available' });
     }
 
-    const { guestName, partySize } = req.body || {};
+    const { guestName, partySize, phone } = req.body || {};
     const viewToken = crypto.randomBytes(16).toString('hex');
     const entry = await WaitlistEntry.create({
       restaurantId,
       guestName: guestName ? String(guestName).trim().slice(0, 200) : undefined,
       partySize: partySize != null ? Math.max(1, Math.min(99, Number(partySize) || 1)) : undefined,
+      phone: phone ? String(phone).trim().slice(0, 30) : undefined,
       status: 'waiting',
       viewToken,
     });
 
-    const [waitlistEntries, openSessions, learnedAvgDining] = await Promise.all([
+    const [waitlistEntries, openSessions, tables, learnedAvgDining, smartAvgDining] = await Promise.all([
       WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
       TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt').lean(),
+      Table.find({ restaurantId, isActive: true }).select('_id tableNumber label capacity tableType floorOrWing').lean(),
       getLearnedAvgDiningMinutes(restaurantId),
+      getSmartAvgDining(restaurantId),
     ]);
     const settings = restaurant?.settings || {};
     const avgDiningMin =
@@ -915,29 +1173,26 @@ export async function joinWaitlist(req, res, next) {
         ? learnedAvgDining
         : Number(settings.avgDiningDurationMinutes) || DEFAULT_AVG_DINING_MINUTES;
     const turnoverBufferMin = Number(settings.turnoverBufferMinutes) || DEFAULT_TURNOVER_BUFFER_MINUTES;
-    const avgMs = avgDiningMin * 60 * 1000;
-    const openSessionsWithExpectedFreeAt = openSessions.map((s) => {
-      const startedAtMs = s.startedAt?.getTime ? s.startedAt.getTime() : new Date(s.startedAt).getTime();
-      let expectedFreeAtMs = startedAtMs + avgMs;
-      if (s.billRequestedAt) {
-        const billRequestedMs = s.billRequestedAt.getTime ? s.billRequestedAt.getTime() : new Date(s.billRequestedAt).getTime();
-        expectedFreeAtMs = Math.min(expectedFreeAtMs, billRequestedMs + BILL_TO_FREE_MINUTES * 60 * 1000);
-      }
-      return { ...s, expectedFreeAt: expectedFreeAtMs };
-    });
-    const withEstimates = computeWaitEstimates(
-      openSessionsWithExpectedFreeAt,
+
+    const withEstimates = computeWaitEstimatesSmart(
+      openSessions,
       waitlistEntries,
+      tables || [],
       avgDiningMin,
-      turnoverBufferMin
+      turnoverBufferMin,
+      smartAvgDining
     );
     const myEstimate = withEstimates.find((e) => e._id.toString() === entry._id.toString());
+    const quotedWaitMinutes = myEstimate ? myEstimate.estimatedWaitMinutes ?? 0 : 0;
+    if (quotedWaitMinutes > 0) {
+      await WaitlistEntry.updateOne({ _id: entry._id }, { $set: { quotedWaitMinutes } });
+    }
 
     res.status(201).json({
       entryId: entry._id,
       viewToken: entry.viewToken,
       position: myEstimate ? myEstimate.position : withEstimates.length,
-      estimatedWaitMinutes: myEstimate ? myEstimate.estimatedWaitMinutes ?? 0 : 0,
+      estimatedWaitMinutes: quotedWaitMinutes,
     });
   } catch (err) {
     next(err);
@@ -975,35 +1230,30 @@ export async function getMyWaitlistEntry(req, res, next) {
     }
 
     if (entry.status === 'waiting') {
-      const [waitlistEntries, openSessions, learnedAvgDining] = await Promise.all([
+      const [waitlistEntries, openSessions, tables, learnedAvgDining, smartAvgDining] = await Promise.all([
         WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
         TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt').lean(),
+        Table.find({ restaurantId, isActive: true }).select('_id tableNumber label capacity tableType floorOrWing').lean(),
         getLearnedAvgDiningMinutes(restaurantId),
+        getSmartAvgDining(restaurantId),
       ]);
-      const restaurant = await Restaurant.findById(restaurantId)
+      const restaurantDoc = await Restaurant.findById(restaurantId)
         .select('settings.avgDiningDurationMinutes settings.turnoverBufferMinutes')
         .lean();
-      const settings = restaurant?.settings || {};
+      const settings = restaurantDoc?.settings || {};
       const avgDiningMin =
         learnedAvgDining != null
           ? learnedAvgDining
           : Number(settings.avgDiningDurationMinutes) || DEFAULT_AVG_DINING_MINUTES;
       const turnoverBufferMin = Number(settings.turnoverBufferMinutes) || DEFAULT_TURNOVER_BUFFER_MINUTES;
-      const avgMs = avgDiningMin * 60 * 1000;
-      const openSessionsWithExpectedFreeAt = openSessions.map((s) => {
-        const startedAtMs = s.startedAt?.getTime ? s.startedAt.getTime() : new Date(s.startedAt).getTime();
-        let expectedFreeAtMs = startedAtMs + avgMs;
-        if (s.billRequestedAt) {
-          const billRequestedMs = s.billRequestedAt.getTime ? s.billRequestedAt.getTime() : new Date(s.billRequestedAt).getTime();
-          expectedFreeAtMs = Math.min(expectedFreeAtMs, billRequestedMs + BILL_TO_FREE_MINUTES * 60 * 1000);
-        }
-        return { ...s, expectedFreeAt: expectedFreeAtMs };
-      });
-      const withEstimates = computeWaitEstimates(
-        openSessionsWithExpectedFreeAt,
+
+      const withEstimates = computeWaitEstimatesSmart(
+        openSessions,
         waitlistEntries,
+        tables || [],
         avgDiningMin,
-        turnoverBufferMin
+        turnoverBufferMin,
+        smartAvgDining
       );
       const myEstimate = withEstimates.find((e) => e._id.toString() === entryId);
       return res.json({
@@ -1015,6 +1265,42 @@ export async function getMyWaitlistEntry(req, res, next) {
     }
 
     return res.json({ status: entry.status });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Public: customer self-cancel waitlist entry. Requires viewToken in query. */
+export async function cancelWaitlistEntry(req, res, next) {
+  try {
+    const { restaurantId, entryId } = req.params;
+    const viewToken = (req.query.viewToken || '').trim();
+    if (!viewToken) {
+      return res.status(404).json({ error: 'Not found' });
+    }
+    const entry = await WaitlistEntry.findOne({ _id: entryId, restaurantId }).lean();
+    if (!entry || entry.viewToken !== viewToken) {
+      return res.status(404).json({ error: 'Not found' });
+    }
+    if (entry.status !== 'waiting') {
+      return res.status(400).json({ error: 'Entry is not waiting' });
+    }
+    await WaitlistEntry.updateOne(
+      { _id: entryId, restaurantId },
+      {
+        $set: {
+          status: 'cancelled',
+          cancelledAt: new Date(),
+          cancelReason: 'customer_request',
+        },
+      }
+    );
+    const io = req.app.get('io');
+    if (io) {
+      emitWaitlistUpdate(io, restaurantId, { entryId, status: 'cancelled' });
+      emitWaitlistEntryStatus(io, entryId, { status: 'cancelled' });
+    }
+    return res.status(204).send();
   } catch (err) {
     next(err);
   }

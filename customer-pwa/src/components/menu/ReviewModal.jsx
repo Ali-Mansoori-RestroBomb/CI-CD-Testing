@@ -33,14 +33,14 @@ export default function ReviewModal({ dish, onClose }) {
             <ul className="space-y-3">
               {snippets.map((s, i) => (
                 <li key={i} className="border-b border-gray-100 pb-3 last:border-0">
-                  <div className="flex items-center gap-2 text-amber-500">
-                    {'★'.repeat(s.stars || 0)}
-                    {'☆'.repeat(5 - (s.stars || 0))}
+                  <div className="flex items-center gap-2">
+                    <span className="text-[20px] leading-none text-amber-500">{'★'.repeat(s.stars || 0)}</span>
+                    <span className="text-[20px] leading-none text-gray-200">{'★'.repeat(5 - (s.stars || 0))}</span>
                     {s.verifiedOrder && (
                       <span className="text-xs text-green-600">Verified Order</span>
                     )}
                   </div>
-                  {s.comment && <p className="mt-1 text-sm text-gray-700">{s.comment}</p>}
+                  {s.comment && <p className="mt-1.5 rounded-2xl bg-gray-50 px-3 py-2 text-sm text-gray-700">{s.comment}</p>}
                   {s.ownerReply && (
                     <p className="mt-1 text-sm italic text-gray-600">— Owner: {s.ownerReply}</p>
                   )}

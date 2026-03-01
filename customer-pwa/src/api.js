@@ -28,13 +28,21 @@ export function getPublicMenu(restaurantId) {
   return api.get(`/public/restaurants/${restaurantId}/menu`).then((r) => r.data);
 }
 
+export function getBestsellers(restaurantId) {
+  return api.get(`/public/restaurants/${restaurantId}/bestsellers`).then((r) => r.data);
+}
+
 export function getWaitlistView(restaurantId) {
   return api.get(`/public/restaurants/${restaurantId}/waitlist-view`).then((r) => r.data);
 }
 
-export function joinWaitlist(restaurantId, { guestName, partySize } = {}) {
+export function joinWaitlist(restaurantId, { guestName, partySize, phone } = {}) {
   return api
-    .post(`/public/restaurants/${restaurantId}/waitlist/join`, { guestName: guestName?.trim(), partySize })
+    .post(`/public/restaurants/${restaurantId}/waitlist/join`, {
+      guestName: guestName?.trim(),
+      partySize,
+      phone: phone?.trim() || undefined,
+    })
     .then((r) => r.data);
 }
 
@@ -44,6 +52,12 @@ export function getMyWaitlistEntry(restaurantId, entryId, viewToken) {
       params: { viewToken: viewToken || '' },
     })
     .then((r) => r.data);
+}
+
+export function cancelWaitlistEntry(restaurantId, entryId, viewToken) {
+  return api.delete(`/public/restaurants/${restaurantId}/waitlist/entry/${entryId}`, {
+    params: { viewToken: viewToken || '' },
+  });
 }
 
 export function getDishSummary(restaurantId) {
@@ -83,6 +97,18 @@ export function menuChat(restaurantId, message, { cartItemNames = [], cartCatego
     body.dietaryPreference = diet;
   }
   return api.post(`/public/restaurants/${restaurantId}/menu-chat`, body).then((r) => r.data);
+}
+
+export function smartMenuSearch(restaurantId, { q, cart, veg }) {
+  return api
+    .get(`/public/restaurants/${restaurantId}/menu-search`, {
+      params: {
+        q: q != null ? String(q).trim() : '',
+        cart: Array.isArray(cart) ? cart.join(',') : cart,
+        veg: veg || undefined,
+      },
+    })
+    .then((r) => r.data);
 }
 
 export function requestBill(restaurantId, tableToken) {

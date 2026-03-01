@@ -14,6 +14,16 @@ const WaitlistEntrySchema = new Schema(
       default: 'waiting',
     },
     viewToken: { type: String },
+    priority: { type: Number, default: 0, min: 0, max: 3 },
+    priorityNote: { type: String, maxlength: 200 },
+    phone: { type: String },
+    quotedWaitMinutes: { type: Number },
+    seatedAt: { type: Date },
+    cancelledAt: { type: Date },
+    cancelReason: {
+      type: String,
+      enum: ['customer_left', 'no_show', 'customer_request', 'staff'],
+    },
   },
   { timestamps: true }
 );

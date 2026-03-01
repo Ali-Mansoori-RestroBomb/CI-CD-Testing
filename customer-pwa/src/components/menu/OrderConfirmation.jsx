@@ -1,6 +1,9 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { submitReview, submitComplaint, uploadPhoto } from '@/api.js';
 import { COMPLAINT_CATEGORIES } from '@/constants/menu.js';
+
+const STEPS = ['received', 'preparing', 'ready', 'served'];
+const STEP_ORDER = { received: 0, preparing: 1, ready: 2, served: 3, delivered: 3 };
 
 export default function OrderConfirmation({
   orderResult,
@@ -43,6 +46,27 @@ export default function OrderConfirmation({
   const [submittingReview, setSubmittingReview] = useState(false);
   const [submittingComplaint, setSubmittingComplaint] = useState(false);
   const [feedbackError, setFeedbackError] = useState('');
+  const [checkVisible, setCheckVisible] = useState(false);
+  const [statusPulse, setStatusPulse] = useState(false);
+  const effectiveStatus = orderStatus ?? orderResult?.status;
+  const prevStatusRef = useRef(effectiveStatus);
+
+  useEffect(() => {
+    const t = setTimeout(() => setCheckVisible(true), 500);
+    return () => clearTimeout(t);
+  }, []);
+
+  useEffect(() => {
+    if (effectiveStatus && effectiveStatus !== prevStatusRef.current) {
+      prevStatusRef.current = effectiveStatus;
+      setStatusPulse(true);
+      if (effectiveStatus === 'ready' && typeof navigator !== 'undefined' && navigator.vibrate) {
+        navigator.vibrate([200, 100, 200]);
+      }
+      const t = setTimeout(() => setStatusPulse(false), 800);
+      return () => clearTimeout(t);
+    }
+  }, [effectiveStatus]);
 
   const setStars = (index, stars) => {
     setDishRatings((prev) => {
@@ -136,8 +160,21 @@ export default function OrderConfirmation({
       .finally(() => setSubmittingComplaint(false));
   };
 
-  const effectiveStatus = orderStatus ?? orderResult?.status;
   const etaMin = orderResult.estimatedTime != null ? Number(orderResult.estimatedTime) : null;
+  const [etaProgress, setEtaProgress] = useState(0);
+  useEffect(() => {
+    if (etaMin == null || etaMin <= 0 || served) return;
+    const createdAt = orderResult.createdAt ? new Date(orderResult.createdAt).getTime() : Date.now();
+    const etaMs = etaMin * 60 * 1000;
+    const tick = () => {
+      const elapsed = Date.now() - createdAt;
+      const pct = Math.min(100, (elapsed / etaMs) * 100);
+      setEtaProgress(pct);
+    };
+    tick();
+    const id = setInterval(tick, 2000);
+    return () => clearInterval(id);
+  }, [etaMin, served, orderResult.createdAt]);
   const statusLabel =
     effectiveStatus === 'received'
       ? 'Received'
@@ -156,52 +193,126 @@ export default function OrderConfirmation({
                   : null;
   const isPendingApproval = effectiveStatus === 'pending_approval';
 
+  const currentStepIndex = Math.max(0, STEP_ORDER[effectiveStatus] ?? 0);
+  const etaMinNum = etaMin != null ? Number(etaMin) : null;
+
   return (
     <div className="min-h-screen bg-gray-50 p-4">
       <div className="mx-auto max-w-md space-y-4">
         <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
-          <h2 className="mb-1 text-xl font-semibold text-gray-900">
-            {isPendingApproval ? 'Order submitted' : 'Order received'}
-          </h2>
-          <p className="mb-4 text-sm font-medium text-gray-500">#{orderResult.orderNumber}</p>
+          {checkVisible && !isPendingApproval && (
+            <div className="mb-4 flex flex-col items-center">
+              <div
+                className={`flex h-16 w-16 items-center justify-center rounded-full bg-green-500 text-white ${checkVisible ? 'success-pulse' : ''}`}
+                aria-hidden
+              >
+                <svg className="h-8 w-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                </svg>
+              </div>
+              <h2 className="mt-3 text-xl font-semibold text-gray-900">Order confirmed!</h2>
+              <p className="text-sm font-medium text-gray-500">#{orderResult.orderNumber}</p>
+            </div>
+          )}
+          {isPendingApproval && (
+            <>
+              <h2 className="mb-1 text-xl font-semibold text-gray-900">Order submitted</h2>
+              <p className="mb-4 text-sm font-medium text-gray-500">#{orderResult.orderNumber}</p>
+            </>
+          )}
 
-          <div className="mb-5 rounded-lg border border-gray-100 bg-gray-50 px-4 py-3">
-            {statusLabel && (
-              <span className="inline-block rounded-full bg-primary-100 px-2.5 py-0.5 text-xs font-medium capitalize text-primary-800">
-                {statusLabel}
-              </span>
-            )}
-            {isPendingApproval && (
-              <p className="mt-2 text-sm text-gray-700">Order submitted — awaiting captain approval. You&apos;ll be notified once confirmed.</p>
-            )}
-            {etaMin != null && !served && !isPendingApproval && (
-              <p className="mt-2 text-lg font-semibold text-gray-900">Ready in ~{etaMin} min</p>
-            )}
-            {served && <p className="mt-2 text-sm text-gray-600">Thanks for dining with us.</p>}
-          </div>
+          {/* 4-step timeline */}
+          {!isPendingApproval && (
+            <div className="mb-5">
+              <div className="flex items-center justify-between gap-1">
+                {STEPS.map((step, i) => {
+                  const isDone = currentStepIndex > i || (currentStepIndex === i && (effectiveStatus === 'served' || effectiveStatus === 'delivered'));
+                  const isActive = currentStepIndex === i && !isDone;
+                  const label = step.charAt(0).toUpperCase() + step.slice(1);
+                  return (
+                    <div key={step} className="flex flex-1 flex-col items-center">
+                      <div className="flex w-full items-center">
+                        {i > 0 && (
+                          <div
+                            className={`h-0.5 flex-1 ${currentStepIndex > i ? 'bg-primary-500' : 'bg-gray-200'}`}
+                            aria-hidden
+                          />
+                        )}
+                        <div
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                            isDone
+                              ? 'bg-green-500 text-white'
+                              : isActive
+                                ? `bg-primary-500 text-white ${statusPulse ? 'animate-pulse' : ''}`
+                                : 'border-2 border-gray-300 bg-white text-gray-400'
+                          }`}
+                        >
+                          {isDone ? '✓' : i + 1}
+                        </div>
+                        {i < STEPS.length - 1 && (
+                          <div
+                            className={`h-0.5 flex-1 ${currentStepIndex > i ? 'bg-primary-500' : 'bg-gray-200'}`}
+                            aria-hidden
+                          />
+                        )}
+                      </div>
+                      <span className={`mt-1 text-[10px] font-medium ${isActive ? 'text-primary-600' : isDone ? 'text-green-600' : 'text-gray-400'}`}>
+                        {label}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* ETA with progress bar */}
+          {etaMinNum != null && !served && !isPendingApproval && (
+            <div className="mb-5 rounded-xl border border-gray-100 bg-gray-50 px-4 py-3">
+              <p className="text-center text-lg font-semibold text-gray-900">Ready in ~{etaMinNum} min</p>
+              <div className="mt-2 h-2 overflow-hidden rounded-full bg-gray-200">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-primary-500 to-amber-400 transition-all duration-500 ease-out"
+                  style={{ width: `${etaProgress}%` }}
+                  aria-hidden
+                />
+              </div>
+            </div>
+          )}
+          {isPendingApproval && (
+            <p className="mb-5 text-sm text-gray-700">Order submitted — awaiting captain approval. You&apos;ll be notified once confirmed.</p>
+          )}
+          {served && <p className="mb-5 text-sm text-gray-600">Thanks for dining with us.</p>}
 
           {quickAddItems.length > 0 && typeof onQuickAdd === 'function' && (
             <div className="mb-5">
-              <h3 className="mb-3 text-sm font-semibold text-gray-900">Quick add</h3>
-              <p className="mb-3 text-xs text-gray-500">Add something else? (Roti, Chaas, …)</p>
+              <h3 className="mb-3 text-sm font-semibold text-gray-900">While you wait…</h3>
               <div className="flex gap-3 overflow-x-auto pb-2">
                 {quickAddItems.map((item) => (
                   <div
                     key={item._id}
-                    className="flex shrink-0 flex-col rounded-xl border border-gray-200 bg-white p-3 shadow-sm"
+                    className="flex w-[140px] shrink-0 flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm"
                   >
-                    {item.imageUrl && (
-                      <img src={item.imageUrl} alt="" className="mb-2 h-14 w-14 rounded-lg object-cover" />
-                    )}
-                    <span className="text-sm font-medium text-gray-900">{item.name}</span>
-                    <span className="text-xs text-gray-600">₹{item.price}</span>
-                    <button
-                      type="button"
-                      onClick={() => onQuickAdd(item)}
-                      className="mt-2 rounded-lg bg-primary-600 px-3 py-1.5 text-xs font-medium text-white"
-                    >
-                      Add
-                    </button>
+                    <div className="aspect-[3/2] w-full bg-gray-100">
+                      {item.imageUrl ? (
+                        <img src={item.imageUrl} alt="" className="h-full w-full object-cover" />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-orange-50 to-amber-50 text-2xl">🍽️</div>
+                      )}
+                    </div>
+                    <div className="p-2">
+                      <span className="line-clamp-2 text-sm font-medium text-gray-900">{item.name}</span>
+                      <div className="mt-1 flex items-center justify-between gap-1">
+                        <span className="text-xs font-semibold text-gray-700">₹{item.price}</span>
+                        <button
+                          type="button"
+                          onClick={() => onQuickAdd(item)}
+                          className="rounded-lg bg-primary-600 px-2 py-1 text-xs font-medium text-white active:scale-95"
+                        >
+                          ADD
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -212,7 +323,7 @@ export default function OrderConfirmation({
             <button
               type="button"
               onClick={onOrderAgain}
-              className="w-full rounded-lg bg-primary-600 py-3 font-medium text-white"
+              className="w-full rounded-xl bg-primary-600 py-3 font-semibold text-white"
             >
               Order more
             </button>
@@ -220,7 +331,7 @@ export default function OrderConfirmation({
               <button
                 type="button"
                 onClick={onViewBill}
-                className="w-full rounded-lg border border-gray-300 py-3 font-medium text-gray-700"
+                className="w-full rounded-xl border border-gray-300 py-3 font-medium text-gray-700"
               >
                 View bill ({sessionOrderCount} order{sessionOrderCount !== 1 ? 's' : ''})
               </button>
@@ -234,29 +345,35 @@ export default function OrderConfirmation({
             {feedbackError && <p className="mb-3 text-sm text-red-600">{feedbackError}</p>}
             <div className="space-y-4">
               {(orderResult.items || []).map((item, index) => (
-                <div key={item.menuItemId || index} className="border-b border-gray-100 pb-3">
-                  <p className="mb-1 font-medium text-gray-900">{item.name}</p>
-                  <div className="flex gap-1">
+                <div key={item.menuItemId || index} className="border-b border-gray-100 pb-4 last:border-0">
+                  <p className="mb-2 font-medium text-gray-900">{item.name}</p>
+                  <div className="mb-1 flex items-center gap-1">
                     {[1, 2, 3, 4, 5].map((s) => (
                       <button
                         key={s}
                         type="button"
                         onClick={() => setStars(index, s)}
-                        className={`rounded p-1 text-lg ${
-                          dishRatings[index]?.stars === s ? 'text-amber-500' : 'text-gray-300 hover:text-amber-400'
+                        className={`rounded p-0.5 text-[28px] leading-none transition-transform duration-150 active:scale-125 focus:outline-none focus:ring-2 focus:ring-amber-400 focus:ring-offset-1 ${
+                          (dishRatings[index]?.stars ?? 0) >= s
+                            ? 'text-amber-500 drop-shadow-sm'
+                            : 'text-gray-300 hover:text-amber-300'
                         }`}
+                        style={{ WebkitTapHighlightColor: 'transparent' }}
                         aria-label={`${s} stars`}
                       >
                         ★
                       </button>
                     ))}
                   </div>
+                  <p className="mb-2 text-xs text-gray-500">
+                    {dishRatings[index]?.stars ? ['😞', '🙁', '😐', '🙂', '🤩'][dishRatings[index].stars - 1] : '1★ 😞 … 5★ 🤩'}
+                  </p>
                   <input
                     type="text"
-                    placeholder="Comment (optional)"
+                    placeholder="Tell us more..."
                     value={dishRatings[index]?.comment ?? ''}
                     onChange={(e) => setComment(index, e.target.value)}
-                    className="mt-1 w-full rounded border border-gray-300 px-2 py-1 text-sm"
+                    className="w-full rounded-full border border-gray-200 bg-gray-50 px-4 py-2.5 text-sm placeholder:text-gray-400 focus:border-primary-400 focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary-400"
                   />
                 </div>
               ))}
@@ -297,9 +414,9 @@ export default function OrderConfirmation({
                 type="button"
                 onClick={handleSubmitReview}
                 disabled={submittingReview}
-                className="w-full rounded-lg bg-primary-600 py-2 font-medium text-white disabled:opacity-50"
+                className="w-full rounded-full bg-primary-600 py-3 font-semibold text-white shadow-sm transition active:scale-[0.98] disabled:opacity-50 hover:bg-primary-700"
               >
-                {submittingReview ? 'Submitting…' : 'Submit review'}
+                {submittingReview ? 'Submitting…' : 'Share feedback'}
               </button>
               <button
                 type="button"
@@ -389,8 +506,8 @@ export default function OrderConfirmation({
         )}
 
         {(reviewSubmitted || complaintSubmitted) && (
-          <div className="rounded-xl border border-green-200 bg-green-50 p-4 text-green-800">
-            <p>Thanks for your feedback.</p>
+          <div className="rounded-xl border border-green-200 bg-green-50 p-5 text-green-800 success-pulse">
+            <p className="font-medium">Thanks for your feedback.</p>
             {reviewSubmitted && !complaintSubmitted && (
               <button
                 type="button"

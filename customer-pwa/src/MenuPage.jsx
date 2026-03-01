@@ -1,3 +1,7 @@
+/**
+ * @deprecated Legacy menu page. No route references this file; SessionRoutes uses MenuTab only.
+ * Kept for reference; remove in a follow-up PR after Smart Bar validation.
+ */
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {

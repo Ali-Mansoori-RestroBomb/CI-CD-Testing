@@ -219,6 +219,160 @@ body {
   animation: cursorBlink 1s step-end infinite;
 }
 
+/* ── Smart Bar ── */
+@keyframes smart-bar-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(234, 88, 12, 0);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(234, 88, 12, 0.25);
+  }
+}
+
+.smart-bar-glow {
+  animation: smart-bar-glow 2s ease-in-out 3;
+}
+
+@keyframes ai-orbit-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ai-orbit-spin {
+  animation: ai-orbit-spin 0.8s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes smart-bar-expand {
+  from {
+    max-height: 0;
+    opacity: 0;
+  }
+  to {
+    max-height: 50vh;
+    opacity: 1;
+  }
+}
+
+.smart-bar-expand {
+  animation: smart-bar-expand 0.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  overflow: hidden;
+}
+
+.placeholder-fade-enter {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.placeholder-fade-active {
+  opacity: 1;
+  transform: translateY(0);
+  transition: all 0.4s ease-out;
+}
+
+.placeholder-fade-exit {
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: all 0.3s ease-in;
+}
+
+/* ── PWA UI Overhaul: page, cart, skeleton, sheet, progress ── */
+
+@keyframes pageSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.page-enter {
+  animation: pageSlideIn 0.3s ease-out both;
+}
+
+@keyframes addToCartPop {
+  0% {
+    transform: scale(1);
+  }
+  30% {
+    transform: scale(0.92);
+  }
+  60% {
+    transform: scale(1.05);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.cart-add-pop {
+  animation: addToCartPop 0.35s ease-out;
+}
+
+@keyframes successPulse {
+  0% {
+    transform: scale(0.8);
+    opacity: 0;
+  }
+  50% {
+    transform: scale(1.05);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.success-pulse {
+  animation: successPulse 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton {
+  background: linear-gradient(90deg, #f3f4f6 25%, #e5e7eb 50%, #f3f4f6 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+  border-radius: 8px;
+}
+
+@keyframes sheetSlideUp {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+.sheet-enter {
+  animation: sheetSlideUp 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes progressFill {
+  from {
+    width: 0;
+  }
+}
+
+.progress-fill {
+  animation: progressFill 0.8s ease-out both;
+}
+
 /* ── Reduced motion ── */
 @media (prefers-reduced-motion: reduce) {
   .cinematic-enter,
@@ -230,7 +384,27 @@ body {
   .badge-pulse,
   .bomb-spark-glow,
   .chat-typing-dot,
-  .chat-cursor {
+  .chat-cursor,
+  .page-enter,
+  .cart-add-pop,
+  .success-pulse,
+  .skeleton,
+  .sheet-enter,
+  .progress-fill {
     animation: none;
+  }
+  .skeleton {
+    background: #f3f4f6;
+  }
+
+  .smart-bar-glow {
+    animation: none;
+    box-shadow: 0 0 0 2px rgba(234, 88, 12, 0.3);
+  }
+
+  .smart-bar-expand {
+    animation: none;
+    max-height: 50vh;
+    opacity: 1;
   }
 }

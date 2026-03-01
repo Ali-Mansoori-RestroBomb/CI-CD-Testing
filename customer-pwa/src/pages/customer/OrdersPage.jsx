@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
 import { loadSession } from '../../orderStorage.js';
 import BillView from '../../BillView.jsx';
@@ -25,8 +26,10 @@ function computeGstBreakdown(orders, gstRatePercent) {
 }
 
 export default function OrdersPage() {
+  const navigate = useNavigate();
   const ctx = useCustomerSession();
   const {
+    sessionBasePath,
     tableInfo,
     effectiveTableToken,
     currentOrderFromStorage,
@@ -112,9 +115,18 @@ export default function OrdersPage() {
         )}
 
         {!currentOrderFromStorage && sessionOrders.length === 0 && (
-          <p className="rounded-2xl bg-white/80 px-4 py-3 text-sm text-gray-500 shadow-sm ring-1 ring-gray-100">
-            No active order. Place an order from the Menu tab.
-          </p>
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-gray-100 bg-white p-8 text-center shadow-sm">
+            <span className="mb-4 text-5xl" aria-hidden>📋</span>
+            <h2 className="text-lg font-semibold text-gray-900">No orders yet</h2>
+            <p className="mt-1 text-sm text-gray-500">Your order history will appear here.</p>
+            <button
+              type="button"
+              onClick={() => navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu')}
+              className="mt-6 rounded-xl bg-primary-600 px-6 py-3 text-sm font-semibold text-white"
+            >
+              Go to menu
+            </button>
+          </div>
         )}
 
         <BillView

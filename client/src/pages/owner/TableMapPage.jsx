@@ -332,7 +332,7 @@ export default function TableMapPage() {
     setSuggestions(null);
     axios
       .get(`/restaurants/${restaurantId}/seating-suggestions`)
-      .then((res) => setSuggestions(res.data.suggestions || []))
+      .then((res) => setSuggestions(res.data))
       .catch(() => setError('Failed to load seating suggestions'))
       .finally(() => setSuggestionsLoading(false));
   };
@@ -484,44 +484,112 @@ export default function TableMapPage() {
               </Button>
             </div>
           </div>
-          {suggestions && suggestions.length > 0 && (
-            <div className="mb-4 rounded-lg border border-primary-100 bg-primary-50/50 p-3">
-              <p className="mb-2 text-sm font-medium text-gray-700">Who to seat first</p>
-              <ul className="space-y-1.5 text-sm">
-                {suggestions.map((s) => {
-                  const primaryLabel = s.suggestedTableLabel || s.suggestedMergedGroupLabel;
-                  const primaryWithTime =
-                    primaryLabel && s.expectedFreeInMinutes != null && s.expectedFreeInMinutes > 0
-                      ? `${primaryLabel} (free in ${s.expectedFreeInMinutes} min)`
-                      : primaryLabel;
-                  const altParts = (s.alternatives || [])
-                    .slice(0, 3)
-                    .map((a) => {
-                      const lbl = a.tableLabel || a.mergedGroupLabel;
-                      return a.expectedFreeInMinutes > 0 ? `${lbl} (in ${a.expectedFreeInMinutes} min)` : lbl;
-                    });
-                  const altText = altParts.length > 0 ? ` or ${altParts.join(', ')}` : '';
-                  return (
-                    <li key={s.waitlistEntryId} className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium text-gray-900">
-                        #{s.position} {s.guestName || '—'} (party of {s.partySize})
-                      </span>
-                      <span className="text-gray-500">→</span>
-                      {primaryWithTime ? (
-                        <span className="text-primary-700">
-                          {primaryWithTime}
-                          {altText && <span className="text-gray-600">{altText}</span>}
+          {suggestions && (suggestions.seatNow?.length > 0 || suggestions.seatSoon?.length > 0 || suggestions.needsMerge?.length > 0 || suggestions.overdue?.length > 0 || suggestions.lingerAlerts?.length > 0) && (
+            <div className="mb-4 space-y-4">
+              {suggestions.occupancyPercent != null && (
+                <p className="text-sm text-gray-600">
+                  Occupancy: <strong>{suggestions.occupancyPercent}%</strong>
+                  {suggestions.isPeak && <span className="ml-2 text-amber-600">Peak</span>}
+                </p>
+              )}
+              {suggestions.seatNow?.length > 0 && (
+                <div className="rounded-lg border border-green-200 bg-green-50/50 p-3">
+                  <p className="mb-2 text-sm font-medium text-green-800">Seat now</p>
+                  <ul className="space-y-1.5 text-sm">
+                    {suggestions.seatNow.map(({ entry, table, reason }) => (
+                      <li key={entry._id} className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-gray-900">
+                          {entry.guestName || '—'} ({entry.partySize}) · {entry.waitMinutes != null ? `${Math.round(entry.waitMinutes)} min wait` : ''}
                         </span>
-                      ) : (
-                        <span className="text-amber-700">{s.reason || 'No table'}</span>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
+                        <span className="text-gray-500">→</span>
+                        <span className="text-green-700">{table ? `Table ${table.tableNumber}` : ''}</span>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          loading={updateEntryId === entry._id}
+                          onClick={() => {
+                            if (table?._id) {
+                              handleWaitlistUpdate(entry._id, 'seated', table._id);
+                            }
+                          }}
+                        >
+                          Seat
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {suggestions.seatSoon?.length > 0 && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3">
+                  <p className="mb-2 text-sm font-medium text-amber-800">Seat soon</p>
+                  <ul className="space-y-1.5 text-sm">
+                    {suggestions.seatSoon.map(({ entry, table, reason }) => (
+                      <li key={entry._id} className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-gray-900">
+                          {entry.guestName || '—'} ({entry.partySize}) · free in ~{table?.freeInMinutes ?? '?'} min
+                        </span>
+                        {table?._id && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            loading={updateEntryId === entry._id}
+                            onClick={() => handleWaitlistUpdate(entry._id, 'seated', table._id)}
+                          >
+                            Seat
+                          </Button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {suggestions.needsMerge?.length > 0 && (
+                <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3">
+                  <p className="mb-2 text-sm font-medium text-blue-800">Needs merge</p>
+                  <ul className="space-y-1.5 text-sm">
+                    {suggestions.needsMerge.map(({ entry, suggestedTables, reason }) => (
+                      <li key={entry._id} className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-gray-900">{entry.guestName || '—'} (party of {entry.partySize})</span>
+                        <span className="text-gray-600">{reason}</span>
+                        {suggestedTables?.[0]?._id && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            loading={updateEntryId === entry._id}
+                            onClick={() => handleWaitlistUpdate(entry._id, 'seated', suggestedTables[0]._id)}
+                          >
+                            Seat at first table
+                          </Button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {suggestions.overdue?.length > 0 && (
+                <div className="rounded-lg border border-orange-300 bg-orange-50/50 p-3">
+                  <p className="mb-2 text-sm font-medium text-orange-800">Overdue</p>
+                  <ul className="space-y-1 text-sm text-orange-800">
+                    {suggestions.overdue.map(({ entry, reason }) => (
+                      <li key={entry._id}>{reason}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {suggestions.lingerAlerts?.length > 0 && (
+                <div className="rounded-lg border border-gray-300 bg-gray-50 p-3">
+                  <p className="mb-2 text-sm font-medium text-gray-700">Linger alerts</p>
+                  <ul className="space-y-1 text-sm text-gray-600">
+                    {suggestions.lingerAlerts.map((a) => (
+                      <li key={a.table?._id || a.sessionId}>{a.reason}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
-          {suggestions && suggestions.length === 0 && (
+          {suggestions && !(suggestions.seatNow?.length > 0 || suggestions.seatSoon?.length > 0 || suggestions.needsMerge?.length > 0 || suggestions.overdue?.length > 0) && (suggestions.waitlist?.length === 0 || !suggestions.waitlist) && (
             <p className="mb-4 text-sm text-gray-500">No waitlist entries or no suggestions.</p>
           )}
           {addPartyOpen && (
@@ -683,42 +751,26 @@ export default function TableMapPage() {
 
       {showWaitlist && tableMapTab !== 'rooms' && suggestions !== null && !(waitingCount > 0 || addPartyOpen) && (
         <div className="mb-6 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-          <p className="mb-2 text-sm font-medium text-gray-700">Who to seat first</p>
-          {suggestions.length === 0 ? (
-            <p className="text-sm text-gray-500">No waitlist entries or no matching tables.</p>
+          <p className="mb-2 text-sm font-medium text-gray-700">Smart waitlist</p>
+          {(suggestions.occupancyPercent != null || suggestions.waitlist?.length > 0) ? (
+            <div className="space-y-3 text-sm">
+              {suggestions.occupancyPercent != null && (
+                <p className="text-gray-600">Occupancy: <strong>{suggestions.occupancyPercent}%</strong>{suggestions.isPeak && ' (peak)'}</p>
+              )}
+              {(suggestions.seatNow?.length > 0 || suggestions.seatSoon?.length > 0 || suggestions.needsMerge?.length > 0 || suggestions.overdue?.length > 0 || suggestions.lingerAlerts?.length > 0) ? (
+                <>
+                  {suggestions.seatNow?.length > 0 && <p className="text-green-700 font-medium">Seat now: {suggestions.seatNow.length} party(ies)</p>}
+                  {suggestions.seatSoon?.length > 0 && <p className="text-amber-700 font-medium">Seat soon: {suggestions.seatSoon.length} party(ies)</p>}
+                  {suggestions.needsMerge?.length > 0 && <p className="text-blue-700 font-medium">Needs merge: {suggestions.needsMerge.length}</p>}
+                  {suggestions.overdue?.length > 0 && <p className="text-orange-700 font-medium">Overdue: {suggestions.overdue.length}</p>}
+                  {suggestions.lingerAlerts?.length > 0 && <p className="text-gray-700 font-medium">Linger alerts: {suggestions.lingerAlerts.length}</p>}
+                </>
+              ) : (
+                <p className="text-gray-500">No actionable suggestions. Use &quot;Suggest seating&quot; after adding parties.</p>
+              )}
+            </div>
           ) : (
-            <ul className="space-y-1.5 text-sm">
-              {suggestions.map((s) => {
-                const primaryLabel = s.suggestedTableLabel || s.suggestedMergedGroupLabel;
-                const primaryWithTime =
-                  primaryLabel && s.expectedFreeInMinutes != null && s.expectedFreeInMinutes > 0
-                    ? `${primaryLabel} (free in ${s.expectedFreeInMinutes} min)`
-                    : primaryLabel;
-                const altParts = (s.alternatives || [])
-                  .slice(0, 3)
-                  .map((a) => {
-                    const lbl = a.tableLabel || a.mergedGroupLabel;
-                    return a.expectedFreeInMinutes > 0 ? `${lbl} (in ${a.expectedFreeInMinutes} min)` : lbl;
-                  });
-                const altText = altParts.length > 0 ? ` or ${altParts.join(', ')}` : '';
-                return (
-                  <li key={s.waitlistEntryId} className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-gray-900">
-                      #{s.position} {s.guestName || '—'} (party of {s.partySize})
-                    </span>
-                    <span className="text-gray-500">→</span>
-                    {primaryWithTime ? (
-                      <span className="text-primary-700">
-                        {primaryWithTime}
-                        {altText && <span className="text-gray-600">{altText}</span>}
-                      </span>
-                    ) : (
-                      <span className="text-amber-700">{s.reason || 'No table'}</span>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+            <p className="text-sm text-gray-500">No waitlist entries or no matching tables.</p>
           )}
         </div>
       )}

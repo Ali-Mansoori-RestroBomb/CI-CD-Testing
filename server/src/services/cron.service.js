@@ -9,6 +9,7 @@ import {
   generateSuggestionsForMood,
 } from './moodPresets.service.js';
 import { hasPlanFeature } from '../config/plans.js';
+import { sendWhatsApp } from './whatsapp.service.js';
 
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
 const THIRTY_MIN_MS = 30 * 60 * 1000;
@@ -40,33 +41,8 @@ function buildReviewLink(orderNumber, restaurantId) {
 }
 
 async function sendWhatsAppReviewNudge(toPhone, reviewLink) {
-  const sid = process.env.TWILIO_ACCOUNT_SID;
-  const token = process.env.TWILIO_AUTH_TOKEN;
-  const from = process.env.TWILIO_WHATSAPP_FROM;
-  if (!sid || !token || !from) return false;
-  const to = toPhone.startsWith('+') ? toPhone : `+91${toPhone.replace(/\D/g, '')}`;
   const body = `Thanks for dining with us! Share your experience: ${reviewLink}`;
-  try {
-    const res = await fetch(
-      `https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          Authorization: 'Basic ' + Buffer.from(`${sid}:${token}`).toString('base64'),
-        },
-        body: new URLSearchParams({
-          To: `whatsapp:${to}`,
-          From: from,
-          Body: body,
-        }).toString(),
-      }
-    );
-    return res.ok;
-  } catch (err) {
-    console.error('[cron] WhatsApp send error:', err.message);
-    return false;
-  }
+  return sendWhatsApp(toPhone, body);
 }
 
 export function startWhatsAppReviewNudgeCron() {

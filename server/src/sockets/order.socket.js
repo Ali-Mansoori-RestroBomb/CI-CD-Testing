@@ -1,4 +1,5 @@
 import { verifyToken } from '../services/auth.service.js';
+import WaitlistEntry from '../models/WaitlistEntry.js';
 
 export function attachOrderSocket(io) {
   // Authenticated restaurant/owner/kitchen connections
@@ -45,5 +46,37 @@ export function attachOrderSocket(io) {
         socket.join(`group:${groupId}`);
       }
     });
+    socket.on('join', (room) => {
+      if (room && typeof room === 'string' && room.startsWith('session:')) {
+        socket.join(room);
+      }
+    });
+    socket.on('join_waitlist', (payload) => {
+      const restaurantId = payload?.restaurantId?.toString?.() ?? payload?.restaurantId;
+      if (restaurantId && typeof restaurantId === 'string') {
+        socket.join(`waitlist:${restaurantId}`);
+      }
+    });
+    socket.on('join_waitlist_entry', async (payload) => {
+      const entryId = payload?.entryId?.toString?.() ?? payload?.entryId;
+      const viewToken = payload?.viewToken;
+      if (!entryId || !viewToken) return;
+      const entry = await WaitlistEntry.findOne({ _id: entryId }).select('viewToken').lean();
+      if (entry && entry.viewToken === viewToken) {
+        socket.join(`waitlist-entry:${entryId}`);
+      }
+    });
   });
+}
+
+/** Emit waitlist update to restaurant room and optionally to a specific entry room. */
+export function emitWaitlistUpdate(io, restaurantId, payload) {
+  if (!io) return;
+  io.to(`waitlist:${restaurantId}`).emit('waitlist:updated', payload);
+}
+
+/** Emit status for a single waitlist entry (for customer watching that entry). */
+export function emitWaitlistEntryStatus(io, entryId, payload) {
+  if (!io) return;
+  io.of('/customer').to(`waitlist-entry:${entryId}`).emit('waitlist:status', payload);
 }

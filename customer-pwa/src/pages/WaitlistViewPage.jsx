@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
-import { getWaitlistView, joinWaitlist, getMyWaitlistEntry } from '@/api.js';
+import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom';
+import { getWaitlistView, joinWaitlist, getMyWaitlistEntry, cancelWaitlistEntry } from '@/api.js';
+import { subscribeWaitlistEntry } from '@/orderSocket.js';
 
 const WAITLIST_STORAGE_KEY = (rid) => `waitlist:${rid}`;
 const WAITLIST_NOTIFIED_3RD_KEY = (entryId) => `waitlist-notified-3rd-${entryId}`;
@@ -39,8 +40,10 @@ export default function WaitlistViewPage() {
 
   const [joinGuestName, setJoinGuestName] = useState('');
   const [joinPartySize, setJoinPartySize] = useState('');
+  const [joinPhone, setJoinPhone] = useState('');
   const [joinLoading, setJoinLoading] = useState(false);
   const [joinError, setJoinError] = useState('');
+  const [leaveLoading, setLeaveLoading] = useState(false);
 
   const [myEntry, setMyEntry] = useState(null);
   const [myStatus, setMyStatus] = useState(null);
@@ -135,6 +138,15 @@ export default function WaitlistViewPage() {
     return () => clearInterval(id);
   }, [myEntry?.entryId, pollMyEntry]);
 
+  // Real-time waitlist status (seated/cancelled); refetch on event, polling remains for position/ETA
+  useEffect(() => {
+    if (!myEntry?.entryId || !myEntry?.viewToken) return;
+    const cleanup = subscribeWaitlistEntry(myEntry.entryId, myEntry.viewToken, () => {
+      pollMyEntry();
+    });
+    return cleanup;
+  }, [myEntry?.entryId, myEntry?.viewToken, pollMyEntry]);
+
   const handleJoin = (e) => {
     e.preventDefault();
     if (!restaurantId) return;
@@ -143,6 +155,7 @@ export default function WaitlistViewPage() {
     joinWaitlist(restaurantId, {
       guestName: joinGuestName.trim() || undefined,
       partySize: joinPartySize.trim() ? Math.max(1, Math.min(99, parseInt(joinPartySize, 10) || 1)) : undefined,
+      phone: joinPhone.trim() || undefined,
     })
       .then((res) => {
         setMyEntry({ entryId: res.entryId, viewToken: res.viewToken });
@@ -159,6 +172,7 @@ export default function WaitlistViewPage() {
         } catch (_) {}
         setJoinGuestName('');
         setJoinPartySize('');
+        setJoinPhone('');
       })
       .catch((err) => {
         setJoinError(err.response?.data?.error || err.message || 'Failed to join waitlist');
@@ -178,6 +192,15 @@ export default function WaitlistViewPage() {
     try {
       sessionStorage.removeItem(WAITLIST_STORAGE_KEY(restaurantId));
     } catch (_) {}
+  };
+
+  const handleLeaveWaitlist = () => {
+    if (!restaurantId || !myEntry?.entryId || !myEntry?.viewToken) return;
+    setLeaveLoading(true);
+    cancelWaitlistEntry(restaurantId, myEntry.entryId, myEntry.viewToken)
+      .then(() => handleClearMyEntry())
+      .catch(() => setJoinError('Failed to leave waitlist'))
+      .finally(() => setLeaveLoading(false));
   };
 
   const handleFind = () => {
@@ -251,6 +274,19 @@ export default function WaitlistViewPage() {
                     value={joinPartySize}
                     onChange={(e) => setJoinPartySize(e.target.value)}
                     placeholder="2"
+                    className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="waitlist-phone" className="block text-sm font-medium text-gray-700">
+                    Phone (optional, for table-ready notification)
+                  </label>
+                  <input
+                    id="waitlist-phone"
+                    type="tel"
+                    value={joinPhone}
+                    onChange={(e) => setJoinPhone(e.target.value)}
+                    placeholder="+91 or 10 digits"
                     className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
                   />
                 </div>
@@ -364,13 +400,29 @@ export default function WaitlistViewPage() {
                 <p className="mt-3 text-xs text-gray-400">
                   We&apos;ll notify you when your table is ready. Stay on this page.
                 </p>
-                <button
-                  type="button"
-                  onClick={handleClearMyEntry}
-                  className="mt-3 text-sm text-gray-500 hover:underline"
+                <Link
+                  to={`/r/${restaurantId}/menu-preview`}
+                  className="mt-3 block text-sm font-medium text-primary-600 hover:underline"
                 >
-                  I didn&apos;t join / Clear
-                </button>
+                  Browse menu while you wait
+                </Link>
+                <div className="mt-3 flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    disabled={leaveLoading}
+                    onClick={handleLeaveWaitlist}
+                    className="text-sm font-medium text-amber-600 hover:underline disabled:opacity-50"
+                  >
+                    {leaveLoading ? 'Leaving…' : 'Leave waitlist'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleClearMyEntry}
+                    className="text-sm text-gray-500 hover:underline"
+                  >
+                    I didn&apos;t join / Clear
+                  </button>
+                </div>
               </>
             )}
           </div>

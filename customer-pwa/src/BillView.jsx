@@ -1,5 +1,12 @@
 import { useMemo, useState } from 'react';
 
+const ChevronDown = () => (
+  <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+);
+const ChevronUp = () => (
+  <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 15l7-7 7 7" /></svg>
+);
+
 function formatTime(iso) {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -34,6 +41,7 @@ export default function BillView({
     return { grandTotal: total, byOrder: list };
   }, [orders]);
   const displayTotal = gstBreakdown?.grandTotal ?? grandTotal;
+  const [gstExpanded, setGstExpanded] = useState(false);
 
   // Show "Pay Online" if post-pay or both, and online is available
   const showPayOnline = !isPaid &&
@@ -49,11 +57,9 @@ export default function BillView({
             <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
           </span>
           <h2 className="text-lg font-semibold text-gray-900">Bill summary</h2>
-          {isPaid && (
-            <span className="ml-auto inline-flex items-center rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-medium text-green-800">
-              Paid
-            </span>
-          )}
+          <span className={`ml-auto inline-flex items-center rounded-full px-3 py-1 text-sm font-semibold ${isPaid ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800'}`}>
+            {isPaid ? 'Paid' : 'Pending'}
+          </span>
         </div>
         {restaurantName && (
           <p className="text-gray-700 font-medium">{restaurantName}</p>
@@ -67,10 +73,10 @@ export default function BillView({
         {byOrder.length === 0 ? (
           <p className="py-4 text-center text-gray-500">No orders in this session.</p>
         ) : (
-          <div className="space-y-4">
-            <p className="text-sm text-gray-600">For splitting: each order below can be paid separately.</p>
-            {byOrder.map((order) => (
-              <div key={order._id || order.orderNumber} className="border-b border-gray-100 pb-4 last:border-0 last:pb-0">
+          <div className="space-y-0">
+            <p className="mb-4 text-sm text-gray-600">For splitting: each order below can be paid separately.</p>
+            {byOrder.map((order, orderIndex) => (
+              <div key={order._id || order.orderNumber} className={`border-b border-gray-100 py-4 last:border-0 ${orderIndex % 2 === 1 ? 'bg-gray-50 -mx-5 px-5' : ''}`}>
                 <div className="mb-2 flex justify-between text-sm">
                   <span className="font-medium text-gray-900">Order #{order.orderNumber}</span>
                   <span className="text-gray-500">{formatTime(order.createdAt)}</span>
@@ -95,14 +101,26 @@ export default function BillView({
                     <span>Subtotal</span>
                     <span>₹{(gstBreakdown.taxableValue ?? grandTotal).toFixed(2)}</span>
                   </div>
-                  <div className="flex justify-between text-sm text-gray-600">
-                    <span>CGST @ {(gstBreakdown.cgstPercent ?? 0).toFixed(1)}%</span>
-                    <span>₹{(gstBreakdown.cgstAmount ?? 0).toFixed(2)}</span>
-                  </div>
-                  <div className="flex justify-between text-sm text-gray-600">
-                    <span>SGST @ {(gstBreakdown.sgstPercent ?? 0).toFixed(1)}%</span>
-                    <span>₹{(gstBreakdown.sgstAmount ?? 0).toFixed(2)}</span>
-                  </div>
+                  {gstExpanded ? (
+                    <>
+                      <div className="flex justify-between text-sm text-gray-600">
+                        <span>CGST @ {(gstBreakdown.cgstPercent ?? 0).toFixed(1)}%</span>
+                        <span>₹{(gstBreakdown.cgstAmount ?? 0).toFixed(2)}</span>
+                      </div>
+                      <div className="flex justify-between text-sm text-gray-600">
+                        <span>SGST @ {(gstBreakdown.sgstPercent ?? 0).toFixed(1)}%</span>
+                        <span>₹{(gstBreakdown.sgstAmount ?? 0).toFixed(2)}</span>
+                      </div>
+                    </>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => setGstExpanded((e) => !e)}
+                    className="flex w-full items-center justify-center gap-1 py-1.5 text-xs font-medium text-primary-600 hover:text-primary-700"
+                  >
+                    {gstExpanded ? <ChevronUp /> : <ChevronDown />}
+                    {gstExpanded ? 'Hide tax details' : 'View tax details'}
+                  </button>
                   <div className="flex justify-between text-base font-semibold text-gray-900 pt-1">
                     <span>To pay</span>
                     <span>₹{(gstBreakdown.grandTotal ?? grandTotal).toFixed(2)}</span>

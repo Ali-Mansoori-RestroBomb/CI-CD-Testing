@@ -75,3 +75,50 @@ export function subscribeGroupCart(groupId, onCartUpdated) {
     socket.disconnect();
   };
 }
+
+/**
+ * Connect to /customer namespace, join session room, and listen for order:ready_at_table.
+ * When any order at the table is ready, callback is called with { orderNumber, tableNumber, status }.
+ * Returns cleanup function.
+ */
+export function subscribeTableOrderReady(sessionId, callback) {
+  if (!sessionId) return () => {};
+  const socket = io(`${baseURL}/customer`, {
+    path: '/socket.io',
+    transports: ['websocket', 'polling'],
+  });
+  socket.on('connect', () => {
+    socket.emit('join', `session:${String(sessionId)}`);
+  });
+  socket.on('order:ready_at_table', (payload) => {
+    if (payload && typeof callback === 'function') callback(payload);
+  });
+  return () => {
+    socket.off('order:ready_at_table');
+    socket.disconnect();
+  };
+}
+
+/**
+ * Connect to /customer namespace and join waitlist-entry room for real-time status.
+ * When server emits waitlist:status (e.g. seated/cancelled), onStatus(payload) is called.
+ * Use with polling fallback for position/ETA updates.
+ * Returns cleanup function.
+ */
+export function subscribeWaitlistEntry(entryId, viewToken, onStatus) {
+  if (!entryId || !viewToken) return () => {};
+  const socket = io(`${baseURL}/customer`, {
+    path: '/socket.io',
+    transports: ['websocket', 'polling'],
+  });
+  socket.on('connect', () => {
+    socket.emit('join_waitlist_entry', { entryId: String(entryId), viewToken: String(viewToken) });
+  });
+  socket.on('waitlist:status', (payload) => {
+    if (payload && typeof onStatus === 'function') onStatus(payload);
+  });
+  return () => {
+    socket.off('waitlist:status');
+    socket.disconnect();
+  };
+}

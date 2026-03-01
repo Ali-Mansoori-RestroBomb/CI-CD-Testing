@@ -1,11 +1,9 @@
-/** Slim header for Menu tab only: restaurant name + table on one line, reviews + veg switch, search. */
+/** Slim header for Menu tab only: restaurant name + table on one line, reviews + veg switch. Search is in Smart Bar. */
 export default function MenuHeader({
   restaurantName,
   tableNumber,
   welcomeBackName,
   restaurantRating,
-  menuSearchQuery,
-  onSearchChange,
   vegFilter,
   onVegChange,
   deliveryOnly = false,
@@ -59,16 +57,6 @@ export default function MenuHeader({
             </button>
           </div>
         )}
-      </div>
-      <div className="mt-3">
-        <input
-          type="search"
-          placeholder="Search menu"
-          value={menuSearchQuery}
-          onChange={(e) => onSearchChange(e.target.value)}
-          className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-2.5 text-sm text-gray-900 placeholder-gray-500 transition-shadow duration-200 focus:border-primary-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20"
-          aria-label="Search menu"
-        />
       </div>
     </header>
   );

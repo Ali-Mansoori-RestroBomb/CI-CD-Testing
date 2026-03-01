@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
 import InstallPrompt from './InstallPrompt.jsx';
 import LandingPage from './pages/LandingPage.jsx';
 import WaitlistViewPage from './pages/WaitlistViewPage.jsx';
+import MenuPreviewPage from './pages/MenuPreviewPage.jsx';
 import { RouteErrorBoundary } from './RouteErrorBoundary.jsx';
 import { debug } from './debug.js';
 
@@ -46,6 +47,7 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/w/:restaurantId" element={<WaitlistViewPage />} />
+      <Route path="/r/:restaurantId/menu-preview" element={<MenuPreviewPage />} />
       <Route
         path="/r/:restaurantId/t/:tableToken/*"
         element={

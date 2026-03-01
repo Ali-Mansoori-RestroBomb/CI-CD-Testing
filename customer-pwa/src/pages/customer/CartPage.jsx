@@ -2,6 +2,14 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
 
+function PencilIcon({ className = 'h-4 w-4' }) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+    </svg>
+  );
+}
+
 export default function CartPage() {
   const navigate = useNavigate();
   const ctx = useCustomerSession();
@@ -36,8 +44,11 @@ export default function CartPage() {
     setOfferCode,
     offerId,
     setOfferId,
+    instructions,
+    setCartInstruction,
   } = ctx;
   const [offerInput, setOfferInput] = useState('');
+  const [customerSectionOpen, setCustomerSectionOpen] = useState(!customerName && !customerPhone);
   const appliedOffer = offerId
     ? activeOffers?.find((o) => o.id === offerId)
     : offerCode?.trim()
@@ -49,18 +60,23 @@ export default function CartPage() {
       _id: line.menuItemId,
       name: line.name,
       price: line.price,
+      imageUrl: line.imageUrl,
     };
     addToCart(item, delta, line.price);
   };
 
+  const displayTotal = orderType === 'delivery' ? total : subtotal;
+
   if (cart.length === 0) {
     return (
-      <div className="flex min-h-[60vh] flex-col items-center justify-center p-6 text-center">
-        <p className="text-gray-600">Your cart is empty.</p>
+      <div className="flex min-h-[60vh] flex-col items-center justify-center px-6 py-12 text-center">
+        <span className="mb-4 text-5xl" aria-hidden>🍽️</span>
+        <h2 className="text-lg font-semibold text-gray-900">Nothing here yet</h2>
+        <p className="mt-1 text-sm text-gray-500">Browse the menu and add something delicious!</p>
         <button
           type="button"
           onClick={() => navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu')}
-          className="mt-4 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white"
+          className="mt-6 rounded-xl bg-primary-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-primary-700"
         >
           Browse menu
         </button>
@@ -68,59 +84,79 @@ export default function CartPage() {
     );
   }
 
-  const displayTotal = orderType === 'delivery' ? total : subtotal;
-
   return (
-    <div className="min-h-screen bg-gray-50 p-4 pb-6">
-      <div className="mx-auto max-w-md space-y-4">
-        <h1 className="text-xl font-semibold text-gray-900">Cart</h1>
+    <div className="min-h-screen bg-gray-50 pb-32 pt-4">
+      <div className="mx-auto max-w-md space-y-4 px-4">
+        <h1 className="text-xl font-semibold text-gray-900">Your order</h1>
 
         {error && !(tableInfo && error === 'Failed to load') && (
-          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
             {error}
           </div>
         )}
 
         <ul className="space-y-3">
-          {cart.map((line, i) => (
-            <li
-              key={i}
-              className="flex items-center justify-between rounded-lg border border-gray-200 bg-white px-4 py-3"
-            >
-              <div>
-                <p className="font-medium text-gray-900">{line.name}</p>
-                <p className="text-sm text-gray-500">
-                  ₹{line.price} × {line.quantity} = ₹{(line.price * line.quantity).toFixed(2)}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => updateQty(line, -1)}
-                  className="rounded border border-gray-300 px-2 py-1 text-sm"
-                  aria-label="Decrease quantity"
-                >
-                  −
-                </button>
-                <span className="min-w-[1.5rem] text-center text-sm">{line.quantity}</span>
-                <button
-                  type="button"
-                  onClick={() => updateQty(line, 1)}
-                  className="rounded border border-gray-300 px-2 py-1 text-sm"
-                  aria-label="Increase quantity"
-                >
-                  +
-                </button>
-              </div>
-            </li>
-          ))}
+          {cart.map((line, i) => {
+            const lineTotal = line.price * line.quantity;
+            const lineInstructions = instructions[line.menuItemId?.toString?.() ?? line.menuItemId] ?? line.instructions ?? '';
+            return (
+              <li
+                key={i}
+                className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm"
+              >
+                <div className="flex gap-3">
+                  <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-gray-100">
+                    {line.imageUrl ? (
+                      <img src={line.imageUrl} alt="" className="h-full w-full object-cover" />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-orange-50 to-amber-50 text-amber-400">
+                        <span className="text-xl">🍽️</span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium text-gray-900">{line.name}</p>
+                    <p className="text-sm text-gray-500">
+                      ₹{line.price} × {line.quantity}
+                    </p>
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1 rounded-full border border-gray-200 bg-gray-50 px-2 py-1">
+                        <button
+                          type="button"
+                          onClick={() => updateQty(line, -1)}
+                          className="flex h-8 w-8 items-center justify-center rounded-full text-gray-600 hover:bg-gray-200 active:scale-95"
+                          aria-label="Decrease quantity"
+                        >
+                          −
+                        </button>
+                        <span className="min-w-[1.25rem] text-center text-sm font-semibold">{line.quantity}</span>
+                        <button
+                          type="button"
+                          onClick={() => updateQty(line, 1)}
+                          className="flex h-8 w-8 items-center justify-center rounded-full bg-primary-100 text-primary-700 hover:bg-primary-200 active:scale-95"
+                          aria-label="Increase quantity"
+                        >
+                          +
+                        </button>
+                      </div>
+                      <span className="text-sm font-semibold text-gray-900">= ₹{lineTotal.toFixed(0)}</span>
+                    </div>
+                    {lineInstructions && (
+                      <p className="mt-2 flex items-center gap-1.5 text-xs text-gray-600">
+                        <PencilIcon className="h-3.5 w-3.5 shrink-0" />
+                        &quot;{lineInstructions}&quot;
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </li>
+            );
+          })}
         </ul>
 
         {orderType === 'delivery' && (
           <div className="rounded-xl border border-gray-200 bg-white p-4">
-            <label className="mb-1 block text-sm font-medium text-gray-700">
-              Delivery address *
-            </label>
+            <label className="mb-1 block text-sm font-medium text-gray-700">Delivery address *</label>
             <input
               type="text"
               placeholder="Address"
@@ -142,15 +178,17 @@ export default function CartPage() {
         )}
 
         {(activeOffers?.length > 0 || appliedOffer) && (
-          <div className="rounded-xl border border-gray-200 bg-white p-4">
-            <label className="mb-1 block text-sm font-medium text-gray-700">Offer code</label>
+          <div
+            className={`rounded-xl border bg-white p-4 ${appliedOffer ? 'border-dashed border-green-400 bg-green-50/50' : 'border-gray-200'}`}
+          >
+            <p className="mb-2 text-sm font-medium text-gray-700">Offers</p>
             {appliedOffer ? (
-              <div className="flex items-center justify-between rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800">
-                <span>Applied: {appliedOffer.label}</span>
+              <div className="flex items-center justify-between rounded-lg border border-green-200 bg-white px-3 py-2 text-sm text-green-800">
+                <span className="font-medium">🟢 {appliedOffer.label} applied</span>
                 <button
                   type="button"
                   onClick={() => { setOfferCode(''); setOfferId(null); }}
-                  className="font-medium underline"
+                  className="font-medium text-primary-600 hover:underline"
                 >
                   Remove
                 </button>
@@ -188,7 +226,7 @@ export default function CartPage() {
                         if (o.code) { setOfferCode(o.code); setOfferId(null); setOfferInput(o.code); }
                         else { setOfferId(o.id); setOfferCode(''); setOfferInput(''); }
                       }}
-                      className="text-primary-600 font-medium"
+                      className="font-medium text-primary-600"
                     >
                       Apply
                     </button>
@@ -200,62 +238,88 @@ export default function CartPage() {
         )}
 
         <div className="rounded-xl border border-gray-200 bg-white p-4">
-          <label className="mb-1 block text-sm font-medium text-gray-700">Your name</label>
-          <input
-            type="text"
-            placeholder="Name"
-            value={customerName}
-            onChange={(e) => setCustomerName(e.target.value)}
-            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-          />
-          <label className="mb-1 mt-2 block text-sm font-medium text-gray-700">Phone</label>
-          <input
-            type="tel"
-            placeholder="Phone"
-            value={customerPhone}
-            onChange={(e) => setCustomerPhone(e.target.value)}
-            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-          />
+          <h2 className="mb-3 text-sm font-semibold text-gray-800">Bill details</h2>
+          <div className="space-y-2 text-sm">
+            <div className="flex justify-between text-gray-600">
+              <span>Item total</span>
+              <span>₹{subtotal.toFixed(0)}</span>
+            </div>
+            {appliedOffer && (
+              <div className="flex justify-between text-green-600">
+                <span>Offer discount</span>
+                <span>Applied at checkout</span>
+              </div>
+            )}
+            {orderType === 'delivery' && deliveryCharge > 0 && (
+              <div className="flex justify-between text-gray-600">
+                <span>Delivery</span>
+                <span>₹{deliveryCharge.toFixed(0)}</span>
+              </div>
+            )}
+            <div className="border-t border-gray-200 pt-3">
+              <div className="flex justify-between text-lg font-bold text-gray-900">
+                <span>To pay</span>
+                <span>₹{displayTotal.toFixed(0)}{appliedOffer ? ' (before offer)' : ''}</span>
+              </div>
+            </div>
+          </div>
         </div>
 
-        <div className="flex justify-between text-sm text-gray-600">
-          <span>{orderType === 'delivery' && deliveryCharge > 0 ? 'Subtotal' : 'Subtotal'}</span>
-          <span>₹{subtotal.toFixed(2)}</span>
-        </div>
-        {appliedOffer && (
-          <div className="flex justify-between text-sm text-green-600">
-            <span>Offer ({appliedOffer.label})</span>
-            <span>Discount applied at checkout</span>
+        {(customerName !== undefined || customerPhone !== undefined) && (
+          <div className="rounded-xl border border-gray-200 bg-white overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setCustomerSectionOpen((o) => !o)}
+              className="flex w-full items-center justify-between px-4 py-3 text-left text-sm font-medium text-gray-700 hover:bg-gray-50"
+            >
+              <span>Your details</span>
+              <span className="text-gray-400">{customerSectionOpen ? '▼' : '▶'}</span>
+            </button>
+            {customerSectionOpen && (
+              <div className="border-t border-gray-100 px-4 pb-4 pt-2">
+                <label className="mb-1 block text-xs font-medium text-gray-600">Name</label>
+                <input
+                  type="text"
+                  placeholder="Name"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                />
+                <label className="mb-1 mt-2 block text-xs font-medium text-gray-600">Phone</label>
+                <input
+                  type="tel"
+                  placeholder="Phone"
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                />
+              </div>
+            )}
           </div>
         )}
-        {orderType === 'delivery' && deliveryCharge > 0 && (
-          <div className="flex justify-between text-sm text-gray-600">
-            <span>Delivery</span>
-            <span>₹{deliveryCharge.toFixed(2)}</span>
-          </div>
-        )}
-        <div className="flex justify-between text-lg font-semibold text-gray-900">
-          <span>Total</span>
-          <span>₹{displayTotal.toFixed(2)}{appliedOffer ? ' (before offer)' : ''}</span>
-        </div>
+      </div>
 
-        {canPlaceOrder ? (
-          <button
-            type="button"
-            onClick={() => {
-              setError('');
-              handlePlaceOrder();
-            }}
-            disabled={!canPlaceDelivery || placing}
-            className="w-full rounded-lg bg-primary-600 py-3 font-medium text-white disabled:opacity-50"
-          >
-            {placing ? 'Placing…' : `Place order – ₹${displayTotal.toFixed(2)}`}
-          </button>
-        ) : (
-          <p className="text-center text-sm text-gray-500">
-            Only the person who started the group can place the order.
-          </p>
-        )}
+      {/* Sticky bottom CTA */}
+      <div className="fixed bottom-0 left-0 right-0 z-10 border-t border-gray-200 bg-white/95 p-4 backdrop-blur-md safe-area-inset-bottom">
+        <div className="mx-auto max-w-md">
+          {canPlaceOrder ? (
+            <button
+              type="button"
+              onClick={() => {
+                setError('');
+                handlePlaceOrder();
+              }}
+              disabled={!canPlaceDelivery || placing}
+              className="w-full rounded-xl bg-gradient-to-r from-primary-600 to-primary-500 py-3.5 font-semibold text-white shadow-lg disabled:opacity-50"
+            >
+              {placing ? 'Placing…' : `Place order · ₹${displayTotal.toFixed(0)}`}
+            </button>
+          ) : (
+            <p className="text-center text-sm text-gray-500">
+              Only the person who started the group can place the order.
+            </p>
+          )}
+        </div>
       </div>
     </div>
   );

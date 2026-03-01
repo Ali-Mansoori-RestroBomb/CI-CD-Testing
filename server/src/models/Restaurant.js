@@ -80,6 +80,7 @@ const RestaurantSchema = new Schema(
         ],
         default: undefined,
       },
+      whatsappOrderAlerts: { type: Boolean, default: false },
     },
     complaintScore: { type: Number, default: 0 },
     warningCount: { type: Number, default: 0 },

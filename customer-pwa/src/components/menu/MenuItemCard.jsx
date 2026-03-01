@@ -1,9 +1,36 @@
 import { useState, useEffect } from 'react';
 import { SPICE_LABELS } from '../../constants/menu.js';
 
+const MAX_VISIBLE_BADGES = 3;
+
+function ForkKnifeIcon({ className = 'h-10 w-10 text-amber-400' }) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M8 2v6m0 0v12m0-12h4m-4 0V2" />
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M8 2c0 1.5 1 3 2 4s2 2 2 4" />
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M16 2v20m0-20l2 4-2 4 2 4" />
+    </svg>
+  );
+}
+
+function FlameIcon({ className = 'h-3.5 w-3.5' }) {
+  return (
+    <svg className={className} fill="currentColor" viewBox="0 0 24 24" aria-hidden>
+      <path d="M12 23c4.97 0 9-3.58 9-8s-4.03-8-9-8c-1.52 0-2.94.38-4.19 1.04C6.5 7.5 5 9.5 5 12c0 3.58 4.03 8 7 8 1.52 0 2.94-.38 4.19-1.04C17.5 16.5 19 14.5 19 12c0-4.42-4.03-8-7-8-1.52 0-2.94.38-4.19 1.04C6.5 7.5 5 9.5 5 12c0 3.58 4.03 8 7 8z" />
+    </svg>
+  );
+}
+
+function PencilIcon({ className = 'h-4 w-4' }) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+    </svg>
+  );
+}
+
 /**
- * Single menu item card for category lists. Supports price variants, review summary, and detail sheet.
- * Instructions are collapsed by default; "Add note" expands inline input.
+ * Single menu item card. Image left, content right. ADD/stepper below content. Badges consolidated; bestseller gradient.
  */
 export default function MenuItemCard({
   item,
@@ -14,6 +41,8 @@ export default function MenuItemCard({
   selectedVariant,
   dishSummary,
   isSuggested,
+  isBestseller,
+  orderCount,
   tablePriceZone,
   onAddToCart,
   onSetInstruction,
@@ -23,6 +52,8 @@ export default function MenuItemCard({
 }) {
   const itemId = item._id?.toString?.() ?? item._id;
   const [showInstructions, setShowInstructions] = useState(!!(instructions && instructions.trim()));
+  const [badgesExpanded, setBadgesExpanded] = useState(false);
+  const [addPop, setAddPop] = useState(false);
   const hasVariants = (item.priceVariants?.length ?? 0) > 0;
   useEffect(() => {
     if (instructions && instructions.trim()) setShowInstructions(true);
@@ -41,47 +72,95 @@ export default function MenuItemCard({
     return `${h}${m ? `:${String(m).padStart(2, '0')}` : ''} AM`;
   };
 
+  const badgeItems = [];
+  if (isUnavailable) badgeItems.push({ key: 'unav', label: 'Unavailable', className: 'bg-red-100 text-red-800' });
+  if (notAvailableInSlot)
+    badgeItems.push({
+      key: 'slot',
+      label: item.nextAvailableAt ? `From ${formatSlotTime(item.nextAvailableAt)}` : item.nextAvailableSlot ? `In ${item.nextAvailableSlot}` : 'Available later',
+      className: 'bg-amber-100 text-amber-800',
+    });
+  if (item.isVeg !== false) badgeItems.push({ key: 'veg', label: 'Veg', className: 'bg-green-100 text-green-800' });
+  if (item.isVeg === false) badgeItems.push({ key: 'nonveg', label: 'Non-veg', className: 'bg-red-100 text-red-800' });
+  if (isBestseller) badgeItems.push({ key: 'bestseller', label: 'Bestseller', gradient: true, orderCount });
+  if (item.spiceLevel && item.spiceLevel !== 'none' && SPICE_LABELS[item.spiceLevel])
+    badgeItems.push({ key: 'spice', label: SPICE_LABELS[item.spiceLevel], className: 'bg-amber-100 text-amber-800' });
+  if (item.isTodaysSpecial) badgeItems.push({ key: 'today', label: "Today's special", className: 'bg-amber-100 text-amber-800' });
+  if (item.isChefSpecial) badgeItems.push({ key: 'chef', label: "Chef's special", className: 'bg-primary-100 text-primary-800' });
+  if (!isBestseller && orderCount != null && orderCount > 20) badgeItems.push({ key: 'fast', label: 'Selling fast', className: 'bg-orange-100 text-orange-800' });
+  if (isSuggested) badgeItems.push({ key: 'suggested', label: 'Highly reordered', className: 'bg-primary-100 text-primary-800' });
+
+  const visibleBadges = badgesExpanded ? badgeItems : badgeItems.slice(0, MAX_VISIBLE_BADGES);
+  const overflowCount = badgeItems.length - MAX_VISIBLE_BADGES;
+
+  const handleAddClick = () => {
+    if (!canAdd) return;
+    setAddPop(true);
+    setTimeout(() => setAddPop(false), 400);
+    if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(10);
+    onAddToCart(item, 1);
+  };
+
+  const lineTotal = cartQty > 0 ? effectivePrice * cartQty : 0;
+
   return (
-    <div className={`rounded-xl border border-gray-100 p-4 shadow-sm transition-shadow duration-200 sm:p-5 ${!canAdd ? 'bg-gray-50 opacity-90' : 'bg-white hover:shadow-md'}`}>
+    <div
+      className={`rounded-xl border border-gray-100 p-4 shadow-sm transition-shadow duration-200 sm:p-5 ${!canAdd ? 'bg-gray-50 opacity-90' : 'bg-white hover:shadow-md'} ${addPop ? 'cart-add-pop' : ''}`}
+    >
       <div className="flex gap-4">
+        {/* Image left — fixed 128px */}
+        <div className="relative h-32 w-32 shrink-0 overflow-hidden rounded-xl sm:h-32 sm:w-32">
+          {item.imageUrl ? (
+            <img src={item.imageUrl} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-orange-50 to-amber-50">
+              <ForkKnifeIcon />
+            </div>
+          )}
+        </div>
+
+        {/* Content right */}
         <div className="min-w-0 flex-1">
           <span className={`text-base font-semibold sm:text-lg ${isUnavailable ? 'text-gray-600' : 'text-gray-900'}`}>{item.name}</span>
-          <div className="mt-1 flex flex-wrap gap-1.5">
-            {isUnavailable && (
-              <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-800">Unavailable</span>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            {visibleBadges.map((b) =>
+              b.gradient ? (
+                <span
+                  key={b.key}
+                  className="inline-flex items-center gap-0.5 rounded bg-gradient-to-r from-orange-500 to-amber-500 px-1.5 py-0.5 text-xs font-medium text-white"
+                >
+                  <FlameIcon />
+                  Bestseller{b.orderCount > 0 ? ` · ${b.orderCount}+` : ''}
+                </span>
+              ) : (
+                <span key={b.key} className={`rounded px-1.5 py-0.5 text-xs font-medium ${b.className}`}>
+                  {b.label}
+                </span>
+              )
             )}
-            {notAvailableInSlot && (
-              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800" title={item.nextAvailableSlot || item.nextAvailableAt}>
-                {item.nextAvailableAt ? `Available from ${formatSlotTime(item.nextAvailableAt)}` : item.nextAvailableSlot ? `Available in ${item.nextAvailableSlot}` : 'Available later'}
-              </span>
+            {!badgesExpanded && overflowCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setBadgesExpanded(true)}
+                className="rounded bg-gray-100 px-1.5 py-0.5 text-xs font-medium text-gray-600 hover:bg-gray-200"
+              >
+                +{overflowCount}
+              </button>
             )}
-            {item.isVeg !== false && (
-              <span className="rounded bg-green-100 px-1.5 py-0.5 text-xs text-green-800">Veg</span>
-            )}
-            {item.spiceLevel && item.spiceLevel !== 'none' && SPICE_LABELS[item.spiceLevel] && (
-              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800">
-                {SPICE_LABELS[item.spiceLevel]}
-              </span>
-            )}
-            {item.isTodaysSpecial && (
-              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">Today&apos;s special</span>
-            )}
-            {item.isChefSpecial && (
-              <span className="rounded bg-primary-100 px-1.5 py-0.5 text-xs font-medium text-primary-800">Chef&apos;s special</span>
-            )}
-            {isSuggested && (
-              <span className="rounded bg-primary-100 px-1.5 py-0.5 text-xs text-primary-800">
-                Highly reordered
+            {dishSummary?.reviewCount > 0 && (
+              <span className="text-xs text-amber-600">
+                ⭐ {dishSummary.avgStars} ({dishSummary.reviewCount})
               </span>
             )}
           </div>
-          {isUnavailable && item.unavailableReason && (
-            <p className="mt-1 text-sm text-red-700">{item.unavailableReason}</p>
-          )}
-          {item.description && (
-            <p className="mt-1 line-clamp-2 text-sm text-gray-500">{item.description}</p>
-          )}
-          {item.priceVariants?.length > 0 && showVariantSelector ? (
+          {item.description && <p className="mt-1 line-clamp-2 text-sm text-gray-500">{item.description}</p>}
+          <p className="mt-1 font-semibold text-gray-900">
+            ₹{effectivePrice}
+            {item.priceVariants?.length > 0 && tablePriceZone === 'ac' && <span className="text-xs text-gray-500"> (AC)</span>}
+            {item.priceVariants?.length > 0 && tablePriceZone === 'non_ac' && <span className="text-xs text-gray-500"> (Non-AC)</span>}
+          </p>
+
+          {item.priceVariants?.length > 0 && showVariantSelector && (
             <div className="mt-2">
               <p className="text-xs font-medium text-gray-600">Choose option:</p>
               <div className="mt-1 flex flex-wrap gap-2">
@@ -93,9 +172,7 @@ export default function MenuItemCard({
                       type="button"
                       onClick={() => onVariantSelect(itemId, { key: v.key, label: v.label, price: v.price })}
                       className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition-all duration-200 active:scale-95 ${
-                        isSelected
-                          ? 'border-primary-600 bg-primary-50 text-primary-700 ring-1 ring-primary-200'
-                          : 'border-gray-300 bg-white text-gray-700 hover:border-gray-400'
+                        isSelected ? 'border-primary-600 bg-primary-50 text-primary-700 ring-1 ring-primary-200' : 'border-gray-300 bg-white text-gray-700 hover:border-gray-400'
                       }`}
                     >
                       {v.label} — ₹{v.price}
@@ -104,95 +181,69 @@ export default function MenuItemCard({
                 })}
               </div>
             </div>
-          ) : (
-            <p className="mt-1 font-semibold text-gray-900">
-              ₹{effectivePrice}
-              {item.priceVariants?.length > 0 && tablePriceZone === 'ac' && (
-                <span className="text-xs text-gray-500"> (AC)</span>
-              )}
-              {item.priceVariants?.length > 0 && tablePriceZone === 'non_ac' && (
-                <span className="text-xs text-gray-500"> (Non-AC)</span>
-              )}
-            </p>
           )}
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-            {dishSummary?.reviewCount > 0 && (
-              <>
-                <span className="text-xs text-amber-600">
-                  ⭐ {dishSummary.avgStars} · {dishSummary.reviewCount}
-                </span>
+
+          {/* ADD button or stepper — full width below content */}
+          <div className="mt-3">
+            {cartQty > 0 && canAdd ? (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-gray-200 bg-gray-50 px-2 py-1.5">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onAddToCart(item, -1)}
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-gray-300 text-base font-medium text-gray-700 ${btnAnim} hover:bg-gray-100`}
+                    aria-label="Decrease"
+                  >
+                    −
+                  </button>
+                  <span className="min-w-[1.25rem] text-center text-sm font-semibold">{cartQty}</span>
+                  <button
+                    type="button"
+                    onClick={() => onAddToCart(item, 1)}
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary-600 text-base font-medium text-white ${btnAnim} hover:bg-primary-700 active:scale-95`}
+                    aria-label="Increase"
+                  >
+                    +
+                  </button>
+                </div>
+                <span className="text-sm font-semibold text-gray-900">₹{lineTotal}</span>
+              </div>
+            ) : (
+              canAdd && (
                 <button
                   type="button"
-                  onClick={() => onSeeReviews(item, dishSummary)}
-                  className="text-xs font-medium text-primary-600 underline-offset-2 hover:underline"
+                  onClick={handleAddClick}
+                  className={`flex w-full items-center justify-center gap-2 rounded-xl border border-primary-600 bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm ${btnAnim} hover:bg-primary-700 active:scale-95`}
+                  aria-label="Add to cart"
                 >
-                  See reviews
+                  ADD ₹{effectivePrice}
                 </button>
-              </>
+              )
             )}
-            <button
-              type="button"
-              onClick={() => onViewDetail(item)}
-              className="text-xs font-medium text-primary-600 underline-offset-2 hover:underline"
-            >
+          </div>
+
+          <div className="mt-2 flex items-center gap-2">
+            {dishSummary?.reviewCount > 0 && (
+              <button type="button" onClick={() => onSeeReviews(item, dishSummary)} className="text-xs font-medium text-primary-600 hover:underline">
+                See reviews
+              </button>
+            )}
+            <button type="button" onClick={() => onViewDetail(item)} className="text-xs font-medium text-primary-600 hover:underline">
               View
             </button>
+            <button
+              type="button"
+              onClick={() => setShowInstructions(true)}
+              className="ml-auto flex h-8 w-8 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 hover:text-primary-600"
+              aria-label="Add note"
+            >
+              <PencilIcon />
+            </button>
           </div>
-          {hasVariants && (
-            <p className="mt-0.5 text-xs text-gray-400">Customisable</p>
-          )}
-        </div>
-        <div className="flex shrink-0 flex-col items-end gap-2">
-          <div className="relative">
-            {item.imageUrl ? (
-              <img
-                src={item.imageUrl}
-                alt=""
-                className="h-28 w-28 rounded-xl object-cover shadow-inner sm:h-32 sm:w-32"
-              />
-            ) : (
-              <div className="h-28 w-28 rounded-xl bg-gray-100 sm:h-32 sm:w-32" />
-            )}
-            {canAdd && (
-              <button
-                type="button"
-                onClick={() => onAddToCart(item, 1)}
-                className={`absolute bottom-0 right-0 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-bl-xl rounded-tr-xl bg-primary-600 px-2.5 py-2 text-sm font-medium text-white shadow-md ${btnAnim} hover:bg-primary-700 active:scale-90`}
-                aria-label="Add"
-              >
-                ADD +
-              </button>
-            )}
-            {!canAdd && (
-              <div className="absolute bottom-0 right-0 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-bl-xl rounded-tr-xl bg-gray-300 px-2.5 py-2 text-sm font-medium text-gray-500 cursor-not-allowed" aria-hidden>
-                —
-              </div>
-            )}
-          </div>
-          {cartQty > 0 && canAdd && (
-            <div className="flex min-h-[44px] items-center gap-1">
-              <button
-                type="button"
-                onClick={() => onAddToCart(item, -1)}
-                className={`flex h-10 w-10 items-center justify-center rounded-full border border-gray-300 text-sm font-medium text-gray-700 ${btnAnim} hover:bg-gray-50`}
-                aria-label="Decrease"
-              >
-                −
-              </button>
-              <span className="w-6 text-center text-sm font-medium">{cartQty}</span>
-              <button
-                type="button"
-                onClick={() => onAddToCart(item, 1)}
-                className={`flex h-10 w-10 items-center justify-center rounded-full bg-primary-600 text-sm font-medium text-white ${btnAnim} hover:bg-primary-700 active:scale-90`}
-                aria-label="Increase"
-              >
-                +
-              </button>
-            </div>
-          )}
         </div>
       </div>
-      {showInstructions ? (
+
+      {showInstructions && (
         <div className="mt-3">
           <input
             type="text"
@@ -201,17 +252,9 @@ export default function MenuItemCard({
             onChange={(e) => onSetInstruction(item._id, e.target.value)}
             onBlur={() => !(instructions && instructions.trim()) && setShowInstructions(false)}
             autoFocus
-            className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm transition-colors duration-200 focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500/20"
+            className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500/20"
           />
         </div>
-      ) : (
-        <button
-          type="button"
-          onClick={() => setShowInstructions(true)}
-          className="mt-2 text-xs font-medium text-primary-600 underline-offset-2 hover:underline"
-        >
-          Add note
-        </button>
       )}
     </div>
   );
