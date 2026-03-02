@@ -162,13 +162,15 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
     return item.priceVariants[0].price;
   };
 
-  const addToCart = (item, qty = 1, explicitPrice) => {
+  const addToCart = (item, qty = 1, explicitPrice, variantKey, variantLabel) => {
     const price = explicitPrice != null ? explicitPrice : getEffectivePrice(item);
     const id = item._id?.toString?.() ?? item._id;
+    const resolvedVariantKey = variantKey ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null) ?? selectedVariantByItem[id]?.key ?? null;
+    const resolvedVariantLabel = variantLabel ?? selectedVariantByItem[id]?.label ?? (tablePriceZone === 'ac' ? 'AC' : tablePriceZone === 'non_ac' ? 'Non-AC' : null);
     const buildNextCart = (prev) => {
       const next = [...prev];
       const idx = next.findIndex(
-        (c) => (c.menuItemId?.toString?.() ?? c.menuItemId) === id && c.price === price
+        (c) => (c.menuItemId?.toString?.() ?? c.menuItemId) === id && (c.variantKey ?? null) === (resolvedVariantKey ?? null)
       );
       if (idx >= 0) {
         next[idx].quantity += qty;
@@ -179,6 +181,9 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
           name: item.name,
           price,
           quantity: qty,
+          variantKey: resolvedVariantKey ?? undefined,
+          variantLabel: resolvedVariantLabel ?? undefined,
+          imageUrl: item.imageUrl,
         });
       }
       return next;
@@ -495,6 +500,8 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
         menuItemId: c.menuItemId,
         quantity: c.quantity,
         price: c.price,
+        variantKey: c.variantKey ?? undefined,
+        variantLabel: c.variantLabel ?? undefined,
         instructions:
           instructions[c.menuItemId?.toString?.() ?? c.menuItemId] ?? c.instructions ?? undefined,
       })),
@@ -1110,8 +1117,8 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
         onQuantityChange={setDetailSheetQty}
         onInstructionChange={(id, value) => setCartInstruction(id, value)}
         onVariantSelect={handleVariantSelect}
-        onAddToCart={(item, qty) => {
-          addToCart(item, qty);
+        onAddToCart={(item, qty, explicitPrice, variantKey, variantLabel) => {
+          addToCart(item, qty, explicitPrice, variantKey, variantLabel);
           setSelectedItemDetail(null);
         }}
         onClose={() => setSelectedItemDetail(null)}
@@ -1148,11 +1155,12 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
           <div className="space-y-4">
             {todaysSpecials.map((item) => {
               const itemId = item._id?.toString?.() ?? item._id;
+              const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null);
               const qty =
                 cart.find(
                   (c) =>
                     (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
-                    c.price === getEffectivePrice(item)
+                    (c.variantKey ?? null) === (variantKeyForItem ?? null)
                 )?.quantity || 0;
               return (
                 <MenuItemCard
@@ -1187,11 +1195,12 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
           <div className="space-y-4">
             {chefSpecials.map((item) => {
               const itemId = item._id?.toString?.() ?? item._id;
+              const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null);
               const qty =
                 cart.find(
                   (c) =>
                     (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
-                    c.price === getEffectivePrice(item)
+                    (c.variantKey ?? null) === (variantKeyForItem ?? null)
                 )?.quantity || 0;
               return (
                 <MenuItemCard
@@ -1282,11 +1291,12 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
               ) : (
                 recommendedFilteredBySearch.map((item) => {
                   const itemId = item._id?.toString?.() ?? item._id;
+                  const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null);
                   const qty =
                     cart.find(
                       (c) =>
                         (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
-                        c.price === item.price
+                        (c.variantKey ?? null) === (variantKeyForItem ?? null)
                     )?.quantity || 0;
                   return (
                     <MenuItemCard
@@ -1323,11 +1333,12 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
               <div className="space-y-4">
                 {itemsByCategory[cat].map((item) => {
                   const itemId = item._id?.toString?.() ?? item._id;
+                  const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null);
                   const qty =
                     cart.find(
                       (c) =>
                         (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
-                        c.price === getEffectivePrice(item)
+                        (c.variantKey ?? null) === (variantKeyForItem ?? null)
                     )?.quantity || 0;
                   return (
                     <MenuItemCard
@@ -1365,11 +1376,12 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
               <div className="space-y-4">
                 {itemsByCategory[activeCategory].map((item) => {
                   const itemId = item._id?.toString?.() ?? item._id;
+                  const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null);
                   const qty =
                     cart.find(
                       (c) =>
                         (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
-                        c.price === getEffectivePrice(item)
+                        (c.variantKey ?? null) === (variantKeyForItem ?? null)
                     )?.quantity || 0;
                   return (
                     <MenuItemCard

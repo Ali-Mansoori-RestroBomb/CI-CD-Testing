@@ -15,6 +15,11 @@ const MenuItemSchema = new Schema(
     description: { type: String },
     price: { type: Number, required: true },
     priceVariants: { type: [PriceVariantSchema], default: undefined },
+    variantType: {
+      type: String,
+      enum: ['portion', 'zone', 'serving', 'piece', 'custom'],
+      default: undefined,
+    },
     imageUrl: { type: String },
     isVeg: { type: Boolean, default: true },
     isJain: { type: Boolean, default: false },

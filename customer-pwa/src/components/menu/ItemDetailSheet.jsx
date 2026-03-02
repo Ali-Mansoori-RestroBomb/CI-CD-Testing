@@ -130,7 +130,7 @@ export default function ItemDetailSheet({
         <div className="border-t border-gray-200 p-4">
           <button
             type="button"
-            onClick={() => onAddToCart(item, quantity)}
+            onClick={() => onAddToCart(item, quantity, effectivePrice, selectedVariant?.key, selectedVariant?.label)}
             className="w-full rounded-lg bg-primary-600 py-3 font-medium text-white"
           >
             Add item – ₹{totalPrice}

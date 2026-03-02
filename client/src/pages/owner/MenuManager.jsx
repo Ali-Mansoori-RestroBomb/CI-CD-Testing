@@ -16,6 +16,18 @@ import { IconMenu, IconDocument } from '../../components/icons/index.jsx';
 
 const SPICE_OPTIONS = ['none', 'mild', 'medium', 'hot'];
 
+const VARIANT_TEMPLATES = [
+  { id: 'half_full', label: 'Half / Full', variantType: 'portion', variants: [{ key: 'half', label: 'Half' }, { key: 'full', label: 'Full' }] },
+  { id: 'quarter_half_full', label: 'Quarter / Half / Full', variantType: 'portion', variants: [{ key: 'quarter', label: 'Quarter' }, { key: 'half', label: 'Half' }, { key: 'full', label: 'Full' }] },
+  { id: 'small_medium_large', label: 'Small / Medium / Large', variantType: 'portion', variants: [{ key: 'small', label: 'Small' }, { key: 'medium', label: 'Medium' }, { key: 'large', label: 'Large' }] },
+  { id: 'single_double', label: 'Single / Double', variantType: 'portion', variants: [{ key: 'single', label: 'Single' }, { key: 'double', label: 'Double' }] },
+  { id: 'by_piece', label: 'By Piece (1pc, 2pc, 4pc, 6pc)', variantType: 'piece', variants: [{ key: '1pc', label: '1pc' }, { key: '2pc', label: '2pc' }, { key: '4pc', label: '4pc' }, { key: '6pc', label: '6pc' }] },
+  { id: 'handi_plate', label: 'Handi / Plate', variantType: 'serving', variants: [{ key: 'handi', label: 'Handi' }, { key: 'plate', label: 'Plate' }] },
+  { id: 'plate_bowl_thali', label: 'Plate / Bowl / Thali', variantType: 'serving', variants: [{ key: 'plate', label: 'Plate' }, { key: 'bowl', label: 'Bowl' }, { key: 'thali', label: 'Thali' }] },
+  { id: 'ac_non_ac', label: 'AC / Non-AC (zone pricing)', variantType: 'zone', variants: [{ key: 'ac', label: 'AC' }, { key: 'non_ac', label: 'Non-AC' }] },
+  { id: 'custom', label: 'Custom', variantType: 'custom', variants: [] },
+];
+
 export default function MenuManager() {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
@@ -39,6 +51,7 @@ export default function MenuManager() {
     prepTime: 10,
     sortOrder: 0,
     priceVariants: [],
+    variantType: '',
     ingredients: '',
     allergens: '',
     tasteProfile: '',
@@ -60,6 +73,10 @@ export default function MenuManager() {
   const [importFile, setImportFile] = useState(null);
   const [importDropActive, setImportDropActive] = useState(false);
   const [zomatoSyncMessage, setZomatoSyncMessage] = useState(null);
+  const [showBulkApply, setShowBulkApply] = useState(false);
+  const [bulkTemplateId, setBulkTemplateId] = useState('');
+  const [bulkCategory, setBulkCategory] = useState('');
+  const [bulkApplying, setBulkApplying] = useState(false);
   const csvFileInputRef = useRef(null);
 
   const isAcceptableCsvFile = (file) =>
@@ -139,6 +156,7 @@ export default function MenuManager() {
       prepTime: 10,
       sortOrder: 0,
       priceVariants: [],
+      variantType: '',
       ingredients: '',
       allergens: '',
       tasteProfile: '',
@@ -152,6 +170,17 @@ export default function MenuManager() {
   };
 
   const usePriceVariants = form.priceVariants.length > 0;
+  const applyVariantTemplate = (templateId) => {
+    const t = VARIANT_TEMPLATES.find((x) => x.id === templateId);
+    if (!t) return;
+    setForm((p) => ({
+      ...p,
+      variantType: t.variantType,
+      priceVariants: t.variants.length
+        ? t.variants.map((v) => ({ key: v.key, label: v.label, price: '' }))
+        : p.priceVariants.length ? p.priceVariants : [{ key: 'default', label: 'Default', price: '' }],
+    }));
+  };
   const addPriceVariant = () => {
     const keys = ['default', 'ac', 'non_ac'];
     let nextKey = keys.find((k) => !form.priceVariants.some((v) => v.key === k)) || `variant_${form.priceVariants.length}`;
@@ -256,6 +285,7 @@ export default function MenuManager() {
       sortOrder: Number(form.sortOrder) || 0,
       imageUrl: form.imageUrl || undefined,
       priceVariants: priceVariants && priceVariants.length > 0 ? priceVariants : undefined,
+      variantType: form.variantType && ['portion', 'zone', 'serving', 'piece', 'custom'].includes(form.variantType) ? form.variantType : undefined,
       ingredients: form.ingredients?.trim() || undefined,
       allergens: form.allergens ? form.allergens.split(',').map((a) => a.trim()).filter(Boolean) : undefined,
       tasteProfile: form.tasteProfile?.trim() || undefined,
@@ -310,6 +340,7 @@ export default function MenuManager() {
       priceVariants: Array.isArray(item.priceVariants) && item.priceVariants.length > 0
         ? item.priceVariants.map((v) => ({ key: v.key, label: v.label, price: v.price }))
         : [],
+      variantType: item.variantType || '',
       ingredients: item.ingredients || '',
       allergens: Array.isArray(item.allergens) ? item.allergens.join(', ') : (item.allergens || ''),
       tasteProfile: item.tasteProfile || '',
@@ -320,6 +351,36 @@ export default function MenuManager() {
     });
     setEditingId(item._id);
     setShowForm(true);
+  };
+
+  const handleBulkApplyVariants = async () => {
+    const t = VARIANT_TEMPLATES.find((x) => x.id === bulkTemplateId);
+    if (!t || t.variants.length === 0 || !bulkCategory || !restaurantId) return;
+    setBulkApplying(true);
+    setError('');
+    const toUpdate = items.filter((i) => i.category === bulkCategory);
+    try {
+      for (const item of toUpdate) {
+        const priceVariants = t.variants.map((v, idx) => ({
+          key: v.key,
+          label: v.label,
+          price: idx === 0 ? (item.price ?? 0) : 0,
+        }));
+        await axios.patch(`/restaurants/${restaurantId}/menu/items/${item._id}`, {
+          variantType: t.variantType,
+          priceVariants,
+          price: priceVariants[0].price,
+        });
+      }
+      setShowBulkApply(false);
+      setBulkTemplateId('');
+      setBulkCategory('');
+      fetchItems();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Bulk apply failed');
+    } finally {
+      setBulkApplying(false);
+    }
   };
 
   return (
@@ -338,6 +399,7 @@ export default function MenuManager() {
                   Import CSV
                 </Button>
               )}
+              <Button variant="secondary" size="sm" onClick={() => setShowBulkApply(true)}>Apply variants to category</Button>
               <Button onClick={() => setShowForm(true)}>Add item</Button>
             </div>
           ) : null
@@ -469,6 +531,47 @@ export default function MenuManager() {
         </Card>
       )}
 
+      {showBulkApply && (
+        <Card className="mb-6">
+          <h3 className="mb-2 text-lg font-semibold text-gray-900">Apply variant template to category</h3>
+          <p className="mb-4 text-sm text-gray-500">Set variant structure (keys/labels) for all items in a category. You can then edit each item to set prices.</p>
+          <div className="mb-4 flex flex-wrap gap-4">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-gray-600">Template</label>
+              <select
+                value={bulkTemplateId}
+                onChange={(e) => setBulkTemplateId(e.target.value)}
+                className="rounded border border-gray-300 px-3 py-2 text-sm"
+              >
+                <option value="">Select template…</option>
+                {VARIANT_TEMPLATES.filter((t) => t.id !== 'custom' && t.variants.length > 0).map((t) => (
+                  <option key={t.id} value={t.id}>{t.label}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-gray-600">Category</label>
+              <select
+                value={bulkCategory}
+                onChange={(e) => setBulkCategory(e.target.value)}
+                className="rounded border border-gray-300 px-3 py-2 text-sm"
+              >
+                <option value="">Select category…</option>
+                {categories.map((cat) => (
+                  <option key={cat} value={cat}>{cat}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <Button onClick={handleBulkApplyVariants} disabled={!bulkTemplateId || !bulkCategory || bulkApplying} loading={bulkApplying}>
+              Apply to {items.filter((i) => i.category === bulkCategory).length} items
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => { setShowBulkApply(false); setBulkTemplateId(''); setBulkCategory(''); }}>Cancel</Button>
+          </div>
+        </Card>
+      )}
+
       {loading ? (
         <div className="space-y-4 mb-6">
           <Skeleton className="h-32 w-full rounded-xl" />
@@ -587,12 +690,27 @@ export default function MenuManager() {
                     type="radio"
                     name="priceMode"
                     checked={usePriceVariants}
-                    onChange={() => { if (!form.priceVariants.length) addPriceVariant(); }}
+                    onChange={() => { if (!form.priceVariants.length) { addPriceVariant(); setForm((p) => ({ ...p, variantType: p.variantType || 'custom' })); } }}
                     className="rounded border-gray-300"
                   />
-                  Multiple (e.g. AC / Non-AC)
+                  Price variants
                 </label>
               </div>
+              {usePriceVariants && (
+                <div className="mb-2">
+                  <label className="mb-1 block text-xs font-medium text-gray-600">Variant template</label>
+                  <select
+                    value={VARIANT_TEMPLATES.find((t) => t.variants.length > 0 && t.variantType === form.variantType && t.variants.length === form.priceVariants.length && t.variants.every((tv, i) => form.priceVariants[i]?.key === tv.key))?.id || 'custom'}
+                    onChange={(e) => applyVariantTemplate(e.target.value)}
+                    className="w-full max-w-xs rounded border border-gray-300 px-3 py-2 text-sm"
+                  >
+                    <option value="">Select variant type…</option>
+                    {VARIANT_TEMPLATES.map((t) => (
+                      <option key={t.id} value={t.id}>{t.label}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               {!usePriceVariants ? (
                 <Input
                   type="number"

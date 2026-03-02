@@ -301,7 +301,7 @@ export default function OrderConfirmation({
                       )}
                     </div>
                     <div className="p-2">
-                      <span className="line-clamp-2 text-sm font-medium text-gray-900">{item.name}</span>
+                      <span className="line-clamp-2 text-sm font-medium text-gray-900">{item.name}{item.variantLabel ? ` (${item.variantLabel})` : ''}</span>
                       <div className="mt-1 flex items-center justify-between gap-1">
                         <span className="text-xs font-semibold text-gray-700">₹{item.price}</span>
                         <button
@@ -346,7 +346,7 @@ export default function OrderConfirmation({
             <div className="space-y-4">
               {(orderResult.items || []).map((item, index) => (
                 <div key={item.menuItemId || index} className="border-b border-gray-100 pb-4 last:border-0">
-                  <p className="mb-2 font-medium text-gray-900">{item.name}</p>
+                  <p className="mb-2 font-medium text-gray-900">{item.name}{item.variantLabel ? ` (${item.variantLabel})` : ''}</p>
                   <div className="mb-1 flex items-center gap-1">
                     {[1, 2, 3, 4, 5].map((s) => (
                       <button

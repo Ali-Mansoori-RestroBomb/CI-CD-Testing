@@ -12,10 +12,11 @@ import Input from '../../components/ui/Input.jsx';
 import { IconOrders } from '../../components/icons/index.jsx';
 
 function CartLine({ line, onQtyChange, onRemove }) {
+  const lineKey = `${line.menuItemId}-${line.variantKey ?? line.price}`;
   return (
     <div className="flex items-center justify-between gap-2 border-b border-gray-100 py-2 last:border-0">
       <div className="min-w-0 flex-1">
-        <p className="font-medium text-gray-900">{line.name}</p>
+        <p className="font-medium text-gray-900">{line.name}{line.variantLabel ? ` (${line.variantLabel})` : ''}</p>
         {line.instructions && (
           <p className="text-xs text-gray-500">{line.instructions}</p>
         )}
@@ -26,7 +27,7 @@ function CartLine({ line, onQtyChange, onRemove }) {
           min={1}
           max={99}
           value={line.quantity}
-          onChange={(e) => onQtyChange(line.menuItemId, Math.max(1, parseInt(e.target.value, 10) || 1))}
+          onChange={(e) => onQtyChange(line.menuItemId, Math.max(1, parseInt(e.target.value, 10) || 1), line.variantKey)}
           className="w-14 rounded border border-gray-300 px-2 py-1 text-center text-sm"
         />
         <span className="w-16 text-right text-sm font-medium text-gray-700">
@@ -34,7 +35,7 @@ function CartLine({ line, onQtyChange, onRemove }) {
         </span>
         <button
           type="button"
-          onClick={() => onRemove(line.menuItemId)}
+          onClick={() => onRemove(line.menuItemId, line.variantKey)}
           className="text-gray-400 hover:text-red-600"
           aria-label="Remove"
         >
@@ -103,29 +104,55 @@ export default function TakeOrderPage() {
     fetchMenu();
   }, [fetchMenu]);
 
-  const addToCart = (item, quantity = 1, price = null, instructions = '') => {
+  const addToCart = (item, quantity = 1, price = null, instructions = '', variantKey = null, variantLabel = null) => {
     const p = price != null ? price : item.price;
+    const vKey = variantKey ?? null;
     setCart((prev) => {
-      const existing = prev.find((c) => c.menuItemId === item._id && c.price === p);
+      const existing = prev.find(
+        (c) => (c.menuItemId?.toString?.() ?? c.menuItemId) === (item._id?.toString?.() ?? item._id) && (c.variantKey ?? null) === vKey
+      );
       if (existing) {
         return prev.map((c) =>
-          c.menuItemId === item._id && c.price === p
+          (c.menuItemId?.toString?.() ?? c.menuItemId) === (item._id?.toString?.() ?? item._id) && (c.variantKey ?? null) === vKey
             ? { ...c, quantity: c.quantity + quantity, instructions: instructions || c.instructions }
             : c
         );
       }
-      return [...prev, { menuItemId: item._id, name: item.name, price: p, quantity, instructions }];
+      return [
+        ...prev,
+        {
+          menuItemId: item._id,
+          name: item.name,
+          price: p,
+          quantity,
+          instructions,
+          variantKey: vKey ?? undefined,
+          variantLabel: variantLabel ?? undefined,
+        },
+      ];
     });
   };
 
-  const updateCartQty = (menuItemId, quantity) => {
+  const updateCartQty = (menuItemId, quantity, variantKey = null) => {
     setCart((prev) =>
-      prev.map((c) => (c.menuItemId === menuItemId ? { ...c, quantity } : c)).filter((c) => c.quantity > 0)
+      prev
+        .map((c) =>
+          (c.menuItemId?.toString?.() ?? c.menuItemId) === (menuItemId?.toString?.() ?? menuItemId) && (c.variantKey ?? null) === (variantKey ?? null)
+            ? { ...c, quantity }
+            : c
+        )
+        .filter((c) => c.quantity > 0)
     );
   };
 
-  const removeFromCart = (menuItemId) => {
-    setCart((prev) => prev.filter((c) => c.menuItemId !== menuItemId));
+  const removeFromCart = (menuItemId, variantKey = null) => {
+    setCart((prev) =>
+      prev.filter(
+        (c) =>
+          (c.menuItemId?.toString?.() ?? c.menuItemId) !== (menuItemId?.toString?.() ?? menuItemId) ||
+          (c.variantKey ?? null) !== (variantKey ?? null)
+      )
+    );
   };
 
   const subtotal = cart.reduce((sum, c) => sum + c.price * c.quantity, 0);
@@ -149,6 +176,8 @@ export default function TakeOrderPage() {
           menuItemId: c.menuItemId,
           quantity: c.quantity,
           price: c.price,
+          variantKey: c.variantKey ?? undefined,
+          variantLabel: c.variantLabel ?? undefined,
           instructions: c.instructions || undefined,
         })),
       })
@@ -288,17 +317,41 @@ export default function TakeOrderPage() {
                       <h3 className="mb-2 text-sm font-medium text-gray-500">{group.name}</h3>
                     )}
                     <div className="flex flex-wrap gap-2">
-                      {group.items.map((item) => (
-                        <button
-                          key={item._id}
-                          type="button"
-                          onClick={() => addToCart(item)}
-                          className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-left text-sm shadow-sm transition hover:border-primary-300 hover:bg-primary-50"
-                        >
-                          <span className="font-medium text-gray-900">{item.name}</span>
-                          <span className="ml-2 text-gray-600">₹{item.price}</span>
-                        </button>
-                      ))}
+                      {group.items.map((item) => {
+                        const hasVariants = item.priceVariants?.length > 0;
+                        return (
+                          <div key={item._id} className="flex flex-col gap-1">
+                            {hasVariants ? (
+                              <>
+                                <span className="text-sm font-medium text-gray-900">{item.name}</span>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {item.priceVariants.map((v) => (
+                                    <button
+                                      key={v.key}
+                                      type="button"
+                                      onClick={() => {
+                                        addToCart(item, 1, v.price, '', v.key, v.label);
+                                      }}
+                                      className="rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-left text-xs shadow-sm transition hover:border-primary-300 hover:bg-primary-50"
+                                    >
+                                      {v.label} — ₹{v.price}
+                                    </button>
+                                  ))}
+                                </div>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => addToCart(item)}
+                                className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-left text-sm shadow-sm transition hover:border-primary-300 hover:bg-primary-50"
+                              >
+                                <span className="font-medium text-gray-900">{item.name}</span>
+                                <span className="ml-2 text-gray-600">₹{item.price}</span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 ))}
@@ -315,7 +368,7 @@ export default function TakeOrderPage() {
                 <div className="max-h-64 overflow-y-auto">
                   {cart.map((line) => (
                     <CartLine
-                      key={`${line.menuItemId}-${line.price}`}
+                      key={`${line.menuItemId}-${line.variantKey ?? line.price}`}
                       line={line}
                       onQtyChange={updateCartQty}
                       onRemove={removeFromCart}

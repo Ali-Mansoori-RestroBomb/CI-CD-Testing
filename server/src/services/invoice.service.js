@@ -75,7 +75,8 @@ export function generateInvoicePdf({ restaurant, table, orders, gstBreakdown, in
       const rate = item.price || 0;
       const amount = qty * rate;
       taxableValue += amount;
-      doc.text(String((item.name || 'Item').slice(0, 30)), col1, y);
+      const itemDisplayName = item.variantLabel ? `${item.name || 'Item'} (${item.variantLabel})` : (item.name || 'Item');
+      doc.text(String(itemDisplayName.slice(0, 40)), col1, y);
       doc.text(String(qty), col2, y);
       doc.text('₹' + rate.toFixed(2), col3, y);
       doc.text('₹' + amount.toFixed(2), col4, y);

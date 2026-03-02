@@ -413,11 +413,12 @@ export default function MenuTab() {
             <div className="space-y-5">
               {mustTryItems.map((item) => {
                 const itemId = item._id?.toString?.() ?? item._id;
+                const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null);
                 const qty =
                   cart.find(
                     (c) =>
                       (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
-                      c.price === getEffectivePrice(item)
+                      (c.variantKey ?? null) === (variantKeyForItem ?? null)
                   )?.quantity || 0;
                 const b = bestsellerMap.get(itemId);
                 return (
@@ -493,11 +494,12 @@ export default function MenuTab() {
               ) : (
                 recommendedFilteredBySearch.map((item) => {
                   const itemId = item._id?.toString?.() ?? item._id;
+                  const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null);
                   const qty =
                     cart.find(
                       (c) =>
                         (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
-                        c.price === item.price
+                        (c.variantKey ?? null) === (variantKeyForItem ?? null)
                     )?.quantity || 0;
                   const b = bestsellerMap.get(itemId);
                   return (
@@ -548,11 +550,12 @@ export default function MenuTab() {
                 <div className="space-y-5">
                   {visibleItems.map((item) => {
                     const itemId = item._id?.toString?.() ?? item._id;
+                    const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null);
                     const qty =
                       cart.find(
                         (c) =>
                           (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
-                          c.price === getEffectivePrice(item)
+                          (c.variantKey ?? null) === (variantKeyForItem ?? null)
                       )?.quantity || 0;
                     const b = bestsellerMap.get(itemId);
                     return (
@@ -610,11 +613,12 @@ export default function MenuTab() {
                 <div className="space-y-5">
                   {visibleItems.map((item) => {
                     const itemId = item._id?.toString?.() ?? item._id;
+                    const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null);
                     const qty =
                       cart.find(
                         (c) =>
                           (c.menuItemId?.toString?.() ?? c.menuItemId) === itemId &&
-                          c.price === getEffectivePrice(item)
+                          (c.variantKey ?? null) === (variantKeyForItem ?? null)
                       )?.quantity || 0;
                     const b = bestsellerMap.get(itemId);
                     return (

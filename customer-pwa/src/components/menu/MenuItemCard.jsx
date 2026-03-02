@@ -98,9 +98,11 @@ export default function MenuItemCard({
     setAddPop(true);
     setTimeout(() => setAddPop(false), 400);
     if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(10);
-    onAddToCart(item, 1);
+    const v = selectedVariant ?? (item.priceVariants?.[0] ? { key: item.priceVariants[0].key, label: item.priceVariants[0].label, price: item.priceVariants[0].price } : (tablePriceZone === 'ac' ? { key: 'ac', label: 'AC' } : tablePriceZone === 'non_ac' ? { key: 'non_ac', label: 'Non-AC' } : null));
+    onAddToCart(item, 1, undefined, v?.key, v?.label);
   };
 
+  const effectiveVariant = selectedVariant ?? (item.priceVariants?.[0] ? { key: item.priceVariants[0].key, label: item.priceVariants[0].label, price: item.priceVariants[0].price } : (tablePriceZone === 'ac' ? { key: 'ac', label: 'AC' } : tablePriceZone === 'non_ac' ? { key: 'non_ac', label: 'Non-AC' } : null));
   const lineTotal = cartQty > 0 ? effectivePrice * cartQty : 0;
 
   return (
@@ -190,7 +192,7 @@ export default function MenuItemCard({
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => onAddToCart(item, -1)}
+                    onClick={() => onAddToCart(item, -1, undefined, effectiveVariant?.key, effectiveVariant?.label)}
                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-gray-300 text-base font-medium text-gray-700 ${btnAnim} hover:bg-gray-100`}
                     aria-label="Decrease"
                   >
@@ -199,7 +201,7 @@ export default function MenuItemCard({
                   <span className="min-w-[1.25rem] text-center text-sm font-semibold">{cartQty}</span>
                   <button
                     type="button"
-                    onClick={() => onAddToCart(item, 1)}
+                    onClick={() => onAddToCart(item, 1, undefined, effectiveVariant?.key, effectiveVariant?.label)}
                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary-600 text-base font-medium text-white ${btnAnim} hover:bg-primary-700 active:scale-95`}
                     aria-label="Increase"
                   >

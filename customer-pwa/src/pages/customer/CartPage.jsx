@@ -62,7 +62,7 @@ export default function CartPage() {
       price: line.price,
       imageUrl: line.imageUrl,
     };
-    addToCart(item, delta, line.price);
+    addToCart(item, delta, line.price, line.variantKey, line.variantLabel);
   };
 
   const displayTotal = orderType === 'delivery' ? total : subtotal;
@@ -85,7 +85,7 @@ export default function CartPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 pb-32 pt-4">
+    <div className="min-h-screen bg-gray-50 pb-40 pt-4">
       <div className="mx-auto max-w-md space-y-4 px-4">
         <h1 className="text-xl font-semibold text-gray-900">Your order</h1>
 
@@ -115,7 +115,7 @@ export default function CartPage() {
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="font-medium text-gray-900">{line.name}</p>
+                    <p className="font-medium text-gray-900">{line.name}{line.variantLabel ? ` (${line.variantLabel})` : ''}</p>
                     <p className="text-sm text-gray-500">
                       ₹{line.price} × {line.quantity}
                     </p>
@@ -299,8 +299,11 @@ export default function CartPage() {
         )}
       </div>
 
-      {/* Sticky bottom CTA */}
-      <div className="fixed bottom-0 left-0 right-0 z-10 border-t border-gray-200 bg-white/95 p-4 backdrop-blur-md safe-area-inset-bottom">
+      {/* Sticky bottom CTA — above BottomNav so it stays clickable */}
+      <div
+        className="fixed left-0 right-0 z-10 border-t border-gray-200 bg-white/95 p-4 backdrop-blur-md"
+        style={{ bottom: 'calc(3.5rem + env(safe-area-inset-bottom, 0px))' }}
+      >
         <div className="mx-auto max-w-md">
           {canPlaceOrder ? (
             <button

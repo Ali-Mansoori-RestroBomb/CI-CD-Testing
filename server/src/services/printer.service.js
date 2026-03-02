@@ -1,5 +1,7 @@
 /**
  * Thermal receipt print. Phase 2: stub only (no hardware).
+ * When implementing receipt content: use item display name as
+ * item.variantLabel ? `${item.name} (${item.variantLabel})` : item.name for each line.
  */
 export async function printOrderReceipt(order, restaurantName) {
   console.log(`[Printer stub] Would print order ${order.orderNumber} for ${restaurantName}`);

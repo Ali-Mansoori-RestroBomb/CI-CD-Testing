@@ -177,6 +177,8 @@ export async function createOrder(req, res, next) {
         price,
         quantity: qty,
         instructions: line.instructions ? String(line.instructions).slice(0, 200) : undefined,
+        variantKey: line.variantKey != null ? String(line.variantKey).slice(0, 50) : undefined,
+        variantLabel: line.variantLabel != null ? String(line.variantLabel).slice(0, 100) : undefined,
       });
       subtotal += price * qty;
       prepTimes.push({ prepTime: menuItem.prepTime ?? 10 });
@@ -434,6 +436,8 @@ export async function createManualOrder(req, res, next) {
         price,
         quantity: qty,
         instructions: line.instructions ? String(line.instructions).slice(0, 200) : undefined,
+        variantKey: line.variantKey != null ? String(line.variantKey).slice(0, 50) : undefined,
+        variantLabel: line.variantLabel != null ? String(line.variantLabel).slice(0, 100) : undefined,
       });
       subtotal += price * qty;
       prepTimes.push({ prepTime: menuItem.prepTime ?? 10 });

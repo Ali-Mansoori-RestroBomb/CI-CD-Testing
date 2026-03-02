@@ -8,6 +8,8 @@ const OrderItemSchema = new Schema({
   price: { type: Number },
   quantity: { type: Number, required: true },
   instructions: { type: String },
+  variantKey: { type: String },
+  variantLabel: { type: String },
 });
 
 const OrderSchema = new Schema(

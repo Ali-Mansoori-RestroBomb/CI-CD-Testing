@@ -84,7 +84,7 @@ export default function BillView({
                 <ul className="space-y-1.5 text-sm text-gray-700">
                   {(order.items || []).map((item, i) => (
                     <li key={i} className="flex justify-between gap-2">
-                      <span className="min-w-0 truncate">{item.name} × {item.quantity}</span>
+                      <span className="min-w-0 truncate">{item.name}{item.variantLabel ? ` (${item.variantLabel})` : ''} × {item.quantity}</span>
                       <span className="shrink-0">₹{(item.price * item.quantity).toFixed(2)}</span>
                     </li>
                   ))}

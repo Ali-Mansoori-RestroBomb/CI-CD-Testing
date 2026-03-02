@@ -206,13 +206,15 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     return item.priceVariants[0].price;
   };
 
-  const addToCart = (item, qty = 1, explicitPrice) => {
+  const addToCart = (item, qty = 1, explicitPrice, variantKey, variantLabel) => {
     const price = explicitPrice != null ? explicitPrice : getEffectivePrice(item);
     const id = item._id?.toString?.() ?? item._id;
+    const resolvedVariantKey = variantKey ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null) ?? selectedVariantByItem[id]?.key ?? null;
+    const resolvedVariantLabel = variantLabel ?? (tablePriceZone === 'ac' ? 'AC' : tablePriceZone === 'non_ac' ? 'Non-AC' : null) ?? selectedVariantByItem[id]?.label ?? null;
     const buildNextCart = (prev) => {
       const next = [...prev];
       const idx = next.findIndex(
-        (c) => (c.menuItemId?.toString?.() ?? c.menuItemId) === id && c.price === price
+        (c) => (c.menuItemId?.toString?.() ?? c.menuItemId) === id && (c.variantKey ?? null) === (resolvedVariantKey ?? null)
       );
       if (idx >= 0) {
         next[idx].quantity += qty;
@@ -224,6 +226,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           price,
           quantity: qty,
           imageUrl: item.imageUrl,
+          variantKey: resolvedVariantKey ?? undefined,
+          variantLabel: resolvedVariantLabel ?? undefined,
         });
       }
       return next;
@@ -652,6 +656,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         price: c.price,
         instructions:
           instructions[c.menuItemId?.toString?.() ?? c.menuItemId] ?? c.instructions ?? undefined,
+        variantKey: c.variantKey ?? undefined,
+        variantLabel: c.variantLabel ?? undefined,
       })),
       customerName: customerName.trim() || undefined,
       customerPhone: customerPhone.trim() || undefined,
@@ -1814,8 +1820,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         onQuantityChange={setDetailSheetQty}
         onInstructionChange={(id, value) => setCartInstruction(id, value)}
         onVariantSelect={handleVariantSelect}
-        onAddToCart={(item, qty) => {
-          addToCart(item, qty);
+        onAddToCart={(item, qty, explicitPrice, variantKey, variantLabel) => {
+          addToCart(item, qty, explicitPrice, variantKey, variantLabel);
           setSelectedItemDetail(null);
         }}
         onClose={() => setSelectedItemDetail(null)}

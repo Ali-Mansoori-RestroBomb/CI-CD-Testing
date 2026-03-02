@@ -270,7 +270,7 @@ export default function KitchenDisplay() {
                           {item.quantity}
                         </span>
                         <span className="flex-1 font-medium">
-                          {item.name}
+                          {item.name}{item.variantLabel ? ` (${item.variantLabel})` : ''}
                           {isServiceItem && (
                             <span className="ml-2 inline-flex items-center rounded bg-sky-100 px-1.5 py-0.5 text-xs font-medium text-sky-800">
                               Water asked – please serve
