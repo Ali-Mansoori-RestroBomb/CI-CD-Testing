@@ -29,6 +29,7 @@ import {
   getGroupRestaurantId,
 } from '../services/groupCart.service.js';
 import { filterMenuForAI, getMenuHash } from '../utils/menuForAI.js';
+import { getBestsellerOrderCounts } from '../utils/bestsellerCounts.js';
 import {
   PRD_MOODS,
   MOOD_LABELS,
@@ -38,7 +39,7 @@ import {
 import { getAICache, setAICache } from '../services/aiCache.service.js';
 import { checkAndIncrementBudget } from '../services/claudeBudget.js';
 import mongoose from 'mongoose';
-import { heuristicChatResponse, heuristicMoodSuggestions } from '../services/heuristicRecommend.service.js';
+import { heuristicChatResponse, heuristicMoodSuggestions, intelligentChatFallback } from '../services/heuristicRecommend.service.js';
 
 const moodRateLimit = new Map();
 const MOOD_RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -137,27 +138,6 @@ export async function getBestsellers(req, res, next) {
 
 const MENU_SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
 const menuSearchCache = new Map();
-
-function getBestsellerOrderCounts(restaurantId) {
-  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-  return Order.aggregate([
-    {
-      $match: {
-        restaurantId: new mongoose.Types.ObjectId(restaurantId),
-        status: { $in: ['served', 'delivered'] },
-        createdAt: { $gte: sevenDaysAgo },
-      },
-    },
-    { $unwind: '$items' },
-    { $group: { _id: '$items.menuItemId', orderCount: { $sum: '$items.quantity' } } },
-    { $sort: { orderCount: -1 } },
-    { $limit: 10 },
-  ]).then((rows) => {
-    const byId = new Map();
-    rows.forEach((r) => byId.set((r._id || r).toString(), r.orderCount || 0));
-    return byId;
-  });
-}
 
 function categoryMatches(cat, keywords) {
   if (!cat || typeof cat !== 'string') return false;
@@ -729,7 +709,7 @@ export async function menuChat(req, res, next) {
     menuChatRateLimit.set(rateLimitKey, timestamps);
 
     const items = await MenuItem.find({ restaurantId, isAvailable: true })
-      .select('_id name description category ingredients allergens tasteProfile spiceLevel isVeg isJain isVegan avgRating reviewCount price')
+      .select('_id name description category ingredients allergens tasteProfile spiceLevel isVeg isJain isVegan avgRating reviewCount price isTodaysSpecial')
       .sort({ category: 1, sortOrder: 1 })
       .lean();
     if (items.length === 0) {
@@ -793,14 +773,37 @@ export async function menuChat(req, res, next) {
     const apiKey = process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY;
     const budget = await checkAndIncrementBudget(restaurantId, restaurant.plan?.tier || 'growth');
     if (!apiKey || !budget.allowed) {
-      const heuristic = await heuristicChatResponse(restaurantId, message, validDiet);
+      const fallback = await intelligentChatFallback({
+        restaurantId,
+        message,
+        items,
+        dietaryPref: validDiet,
+        cartNames,
+        cartCategories,
+        moodContext,
+        restaurant,
+      });
+      await setAICache(
+        'chat:' + cacheKey,
+        {
+          reply: fallback.reply,
+          suggestedItemIds: fallback.suggestedItemIds || [],
+          intent: fallback.intent,
+          expiresAt: now + AI_CHAT_CACHE_TTL_SECONDS * 1000,
+        },
+        AI_CHAT_CACHE_TTL_SECONDS
+      );
       return res.json({
-        reply: heuristic.reply,
-        suggestedItemIds: heuristic.suggestedItemIds || [],
+        reply: fallback.reply,
+        suggestedItemIds: fallback.suggestedItemIds || [],
+        intent: fallback.intent,
         fromCache: true,
       });
     }
 
+    let reply;
+    let suggestedItemIds = [];
+    let intent;
     const placeOrderInstruction = ` If the customer wants to place their order (e.g. "place order", "order the food", "we're ready to order", "please place the order", "send the order"), reply in a friendly way confirming you will place it, and at the end of your reply add exactly one line: INTENT: place_order. Do NOT add INTENT for "bill please" or "check please" (that is a separate bill request). If the customer is only asking for recommendations or adding items, do not include INTENT: place_order.`;
     const languageRule = `CRITICAL: Reply in the EXACT same language and style as the customer's message. If they write in English only, reply in English only. If they write in Hindi (Devanagari), reply in Hindi. If they write in Hinglish (mix of Hindi + English), reply in Hinglish. If they write in Marathi, Tamil, Telugu, Kannada, or any other Indian language, reply in that language. Never switch to a different language than the one the customer used.`;
     const systemPrompt = `You are a helpful assistant for the restaurant "${restaurant.name}". You can ONLY suggest dishes from the menu below. Be brief and friendly. ${languageRule} Do not suggest dishes the customer has already added (same name or same category as in their cart). Suggest complementary items: e.g. beverages or sides with mains, mains after starters, desserts or drinks after they have ordered.${dietaryLine} If the customer asks for recommendations, suggest 1-3 dishes and at the end of your reply include a line: SUGGESTED_IDS: id1,id2,id3 (the exact _id values from the menu, comma-separated). If you cannot suggest specific dishes, omit SUGGESTED_IDS. Use the menu's ingredients, allergens, and tasteProfile to answer questions accurately.${placeOrderInstruction}${cartContext}${moodContextLine}${upsellLine}
@@ -808,31 +811,45 @@ export async function menuChat(req, res, next) {
 Menu format: id|name|category|diet(V=veg,N=non-veg,J=jain,Vn=vegan)|spice|description
 ${menuSummary}`;
 
-    const chatMessage = await client.messages.create({
-      max_tokens: 512,
-      model: AI_MODELS.fast,
-      system: systemPrompt,
-      messages: [{ role: 'user', content: message }],
-    });
-    const text = chatMessage.content?.[0]?.type === 'text' ? chatMessage.content[0].text : '';
-    let reply = text.trim();
-    const suggestedItemIds = [];
-    const idsMatch = reply.match(/SUGGESTED_IDS:\s*([^\n]+)/);
-    if (idsMatch) {
-      const idsStr = idsMatch[1].trim();
-      reply = reply.replace(/\n?SUGGESTED_IDS:[^\n]+/, '').trim();
-      const validIds = new Set(filteredItems.map((i) => i._id.toString()));
-      idsStr.split(',').forEach((id) => {
-        const cleaned = id.trim();
-        if (validIds.has(cleaned)) suggestedItemIds.push(cleaned);
+    try {
+      const chatMessage = await client.messages.create({
+        max_tokens: 512,
+        model: AI_MODELS.fast,
+        system: systemPrompt,
+        messages: [{ role: 'user', content: message }],
       });
-    }
-
-    let intent;
-    const placeOrderMatch = reply.match(/\n?INTENT:\s*place_order\s*$/im);
-    if (placeOrderMatch) {
-      reply = reply.replace(/\n?INTENT:\s*place_order\s*$/im, '').trim();
-      intent = 'place_order';
+      const text = chatMessage.content?.[0]?.type === 'text' ? chatMessage.content[0].text : '';
+      reply = text.trim();
+      const idsMatch = reply.match(/SUGGESTED_IDS:\s*([^\n]+)/);
+      if (idsMatch) {
+        const idsStr = idsMatch[1].trim();
+        reply = reply.replace(/\n?SUGGESTED_IDS:[^\n]+/, '').trim();
+        const validIds = new Set(filteredItems.map((i) => i._id.toString()));
+        idsStr.split(',').forEach((id) => {
+          const cleaned = id.trim();
+          if (validIds.has(cleaned)) suggestedItemIds.push(cleaned);
+        });
+      }
+      const placeOrderMatch = reply.match(/\n?INTENT:\s*place_order\s*$/im);
+      if (placeOrderMatch) {
+        reply = reply.replace(/\n?INTENT:\s*place_order\s*$/im, '').trim();
+        intent = 'place_order';
+      }
+    } catch (aiErr) {
+      console.warn('[menuChat] Claude API error, using fallback:', aiErr.message);
+      const fallback = await intelligentChatFallback({
+        restaurantId,
+        message,
+        items,
+        dietaryPref: validDiet,
+        cartNames,
+        cartCategories,
+        moodContext,
+        restaurant,
+      });
+      reply = fallback.reply;
+      suggestedItemIds = fallback.suggestedItemIds || [];
+      intent = fallback.intent;
     }
 
     await setAICache(
