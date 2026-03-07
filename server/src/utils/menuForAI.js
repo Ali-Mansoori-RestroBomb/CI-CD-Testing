@@ -52,14 +52,13 @@ export function filterMenuForAI(items, query = '', dietaryPref = '', cartCategor
 }
 
 /**
- * Stable hash of menu content for cache keys (id+price of available items).
+ * Stable hash of menu content for cache keys (id+price+availability so sold-out changes invalidate cache).
  * @param {Array} items - Menu items with _id, price, isAvailable
  * @returns {string} First 8 chars of MD5 hex
  */
 export function getMenuHash(items) {
   const content = items
-    .filter((i) => i.isAvailable !== false)
-    .map((i) => `${i._id}${i.price}`)
+    .map((i) => `${i._id}${i.price}${i.isAvailable ? 1 : 0}`)
     .sort()
     .join(',');
   return createHash('md5').update(content).digest('hex').slice(0, 8);

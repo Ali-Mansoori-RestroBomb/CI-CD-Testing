@@ -115,8 +115,11 @@ Last 7 days:
   }
 
   const apiKey = process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY;
+  if (!apiKey) {
+    return { rawText: fallbackText, briefing: null };
+  }
   const budget = await checkAndIncrementBudget(restaurantId, restaurant.plan?.tier || 'growth');
-  if (!apiKey || !budget.allowed) {
+  if (!budget.allowed) {
     return { rawText: fallbackText, briefing: null };
   }
 

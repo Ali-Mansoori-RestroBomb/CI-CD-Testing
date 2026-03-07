@@ -723,6 +723,7 @@ const MENU_CHAT_RATE_WINDOW_MS = 60 * 1000;
 const MENU_CHAT_RATE_MAX = Math.max(10, parseInt(process.env.RATE_LIMIT_MENU_CHAT_MAX, 10) || 40);
 
 const AI_CHAT_CACHE_TTL_SECONDS = Number(process.env.AI_CHAT_CACHE_TTL_SECONDS) || 14400;
+const AI_CHAT_FALLBACK_CACHE_TTL_SECONDS = Number(process.env.AI_CHAT_FALLBACK_CACHE_TTL_SECONDS) || 600;
 
 export async function menuChat(req, res, next) {
   try {
@@ -772,7 +773,7 @@ export async function menuChat(req, res, next) {
     const validDiet = ['veg', 'non_veg', 'jain', 'vegan'].includes(dietaryPreference) ? dietaryPreference : '';
     const cacheKey = [restaurantId, menuHash, normalizedMessage, cartKey, cartCategoryKey, validDiet, moodContext].join('|');
     const cached = await getAICache('chat:' + cacheKey);
-    if (cached && (cached.expiresAt == null || cached.expiresAt > now)) {
+    if (cached && !cached.fromFallback && (cached.expiresAt == null || cached.expiresAt > now)) {
       return res.json({
         reply: cached.reply,
         suggestedItemIds: cached.suggestedItemIds || [],
@@ -819,8 +820,7 @@ export async function menuChat(req, res, next) {
     }
 
     const apiKey = process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY;
-    const budget = await checkAndIncrementBudget(restaurantId, restaurant.plan?.tier || 'growth');
-    if (!apiKey || !budget.allowed) {
+    if (!apiKey) {
       const fallback = await intelligentChatFallback({
         restaurantId,
         message,
@@ -837,15 +837,46 @@ export async function menuChat(req, res, next) {
           reply: fallback.reply,
           suggestedItemIds: fallback.suggestedItemIds || [],
           intent: fallback.intent,
-          expiresAt: now + AI_CHAT_CACHE_TTL_SECONDS * 1000,
+          fromFallback: true,
+          expiresAt: now + AI_CHAT_FALLBACK_CACHE_TTL_SECONDS * 1000,
         },
-        AI_CHAT_CACHE_TTL_SECONDS
+        AI_CHAT_FALLBACK_CACHE_TTL_SECONDS
       );
       return res.json({
         reply: fallback.reply,
         suggestedItemIds: fallback.suggestedItemIds || [],
         intent: fallback.intent,
-        fromCache: true,
+        fromCache: false,
+      });
+    }
+    const budget = await checkAndIncrementBudget(restaurantId, restaurant.plan?.tier || 'growth');
+    if (!budget.allowed) {
+      const fallback = await intelligentChatFallback({
+        restaurantId,
+        message,
+        items,
+        dietaryPref: validDiet,
+        cartNames,
+        cartCategories,
+        moodContext,
+        restaurant,
+      });
+      await setAICache(
+        'chat:' + cacheKey,
+        {
+          reply: fallback.reply,
+          suggestedItemIds: fallback.suggestedItemIds || [],
+          intent: fallback.intent,
+          fromFallback: true,
+          expiresAt: now + AI_CHAT_FALLBACK_CACHE_TTL_SECONDS * 1000,
+        },
+        AI_CHAT_FALLBACK_CACHE_TTL_SECONDS
+      );
+      return res.json({
+        reply: fallback.reply,
+        suggestedItemIds: fallback.suggestedItemIds || [],
+        intent: fallback.intent,
+        fromCache: false,
       });
     }
 
@@ -895,14 +926,34 @@ ${menuSummary}`;
         moodContext,
         restaurant,
       });
-      reply = fallback.reply;
-      suggestedItemIds = fallback.suggestedItemIds || [];
-      intent = fallback.intent;
+      await setAICache(
+        'chat:' + cacheKey,
+        {
+          reply: fallback.reply,
+          suggestedItemIds: fallback.suggestedItemIds || [],
+          intent: fallback.intent,
+          fromFallback: true,
+          expiresAt: now + AI_CHAT_FALLBACK_CACHE_TTL_SECONDS * 1000,
+        },
+        AI_CHAT_FALLBACK_CACHE_TTL_SECONDS
+      );
+      return res.json({
+        reply: fallback.reply,
+        suggestedItemIds: fallback.suggestedItemIds || [],
+        intent: fallback.intent,
+        fromCache: false,
+      });
     }
 
     await setAICache(
       'chat:' + cacheKey,
-      { reply, suggestedItemIds, intent, expiresAt: now + AI_CHAT_CACHE_TTL_SECONDS * 1000 },
+      {
+        reply,
+        suggestedItemIds,
+        intent,
+        fromFallback: false,
+        expiresAt: now + AI_CHAT_CACHE_TTL_SECONDS * 1000,
+      },
       AI_CHAT_CACHE_TTL_SECONDS
     );
 

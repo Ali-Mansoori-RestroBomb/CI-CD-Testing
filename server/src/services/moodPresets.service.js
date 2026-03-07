@@ -48,8 +48,9 @@ export async function generateSuggestionsForMood(restaurantId, moodLabel, planTi
     imageUrl: i.imageUrl,
     reason: 'Featured for your mood',
   }));
+  if (!apiKey) return fallback;
   const budget = await checkAndIncrementBudget(restaurantId, planTier);
-  if (!apiKey || !budget.allowed) return fallback;
+  if (!budget.allowed) return fallback;
 
   const filtered = filterMenuForAI(items, moodLabel, '', []);
   const menuText = buildMenuPromptLines(filtered);
