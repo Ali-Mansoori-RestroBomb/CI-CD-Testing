@@ -23,6 +23,9 @@ import {
   getOrderStatus,
   createPaymentOrder,
   verifyPayment,
+  getUpsellPairings,
+  trackUpsell,
+  getCustomerHistory,
 } from '@/api.js';
 import { usePaymentGateway } from '../hooks/usePaymentGateway.js';
 import {
@@ -55,6 +58,8 @@ import { debug } from '../debug.js';
 import { useWaiterNudge, getCartCategories } from '../hooks/useWaiterNudge.js';
 import { notifyOrderReady } from '../utils/readyNotify.js';
 import GroupCodeInstructionCollapsible from '../components/menu/GroupCodeInstructionCollapsible.jsx';
+import UpsellCard from '../components/menu/UpsellCard.jsx';
+import { getLabels } from '../utils/labels.js';
 
 export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp = false }) {
   const { restaurantId, tableToken } = useParams();
@@ -84,9 +89,12 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [instructions, setInstructions] = useState({});
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
+  const [usualHistory, setUsualHistory] = useState(null);
+  const [usualLoading, setUsualLoading] = useState(false);
   const [placing, setPlacing] = useState(false);
   const [orderResult, setOrderResult] = useState(null);
   const [orderStatus, setOrderStatus] = useState(null);
+  const [waveProgress, setWaveProgress] = useState(null);
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
   const [complaintView, setComplaintView] = useState(false);
   const [complaintSubmitted, setComplaintSubmitted] = useState(false);
@@ -102,6 +110,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryLandmark, setDeliveryLandmark] = useState('');
   const [deliveryPhone, setDeliveryPhone] = useState('');
+  const [isTakeaway, setIsTakeaway] = useState(false);
   const [moodSelected, setMoodSelected] = useState('');
   const [activeCategory, setActiveCategory] = useState('');
   const [vegFilter, setVegFilter] = useState('all');
@@ -145,6 +154,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [selectedVariantByItem, setSelectedVariantByItem] = useState({});
   const pollRef = useRef(null);
   const sessionSuccessRef = useRef(false); // so we don't set tableOccupied when a parallel request already started
+  const upsellShownCountRef = useRef(0);
+  const [upsellSuggestion, setUpsellSuggestion] = useState(null);
   const [currentOrderFromStorage, setCurrentOrderFromStorage] = useState(null);
   const [currentOrderStatus, setCurrentOrderStatus] = useState(null);
   const [showReadyBanner, setShowReadyBanner] = useState(false);
@@ -206,15 +217,22 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     return item.priceVariants[0].price;
   };
 
-  const addToCart = (item, qty = 1, explicitPrice, variantKey, variantLabel) => {
-    const price = explicitPrice != null ? explicitPrice : getEffectivePrice(item);
+  const addToCart = (item, qty = 1, explicitPrice, variantKey, variantLabel, source, selectedModifiers) => {
+    let price = explicitPrice != null ? explicitPrice : getEffectivePrice(item);
+    const mods = Array.isArray(selectedModifiers) ? selectedModifiers : [];
+    const modifierTotal = mods.reduce((s, m) => s + (Number(m.priceAdjust) || 0), 0);
+    price += modifierTotal;
     const id = item._id?.toString?.() ?? item._id;
     const resolvedVariantKey = variantKey ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null) ?? selectedVariantByItem[id]?.key ?? null;
     const resolvedVariantLabel = variantLabel ?? (tablePriceZone === 'ac' ? 'AC' : tablePriceZone === 'non_ac' ? 'Non-AC' : null) ?? selectedVariantByItem[id]?.label ?? null;
+    const modsKey = mods.length ? JSON.stringify(mods.map((m) => ({ g: m.modifierGroupId, o: m.optionId }).sort((a, b) => (a.g || '').localeCompare(b.g || '')))) : '';
     const buildNextCart = (prev) => {
       const next = [...prev];
       const idx = next.findIndex(
-        (c) => (c.menuItemId?.toString?.() ?? c.menuItemId) === id && (c.variantKey ?? null) === (resolvedVariantKey ?? null)
+        (c) =>
+          (c.menuItemId?.toString?.() ?? c.menuItemId) === id &&
+          (c.variantKey ?? null) === (resolvedVariantKey ?? null) &&
+          (c._modsKey ?? '') === modsKey
       );
       if (idx >= 0) {
         next[idx].quantity += qty;
@@ -228,6 +246,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           imageUrl: item.imageUrl,
           variantKey: resolvedVariantKey ?? undefined,
           variantLabel: resolvedVariantLabel ?? undefined,
+          selectedModifiers: mods.length ? mods : undefined,
+          _modsKey: modsKey || undefined,
+          source: source ?? undefined,
         });
       }
       return next;
@@ -242,8 +263,45 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         .catch(() => {});
       return;
     }
-    setCart((prev) => buildNextCart(prev));
+    setCart((prev) => {
+      const next = buildNextCart(prev);
+      const hadItem = prev.some(
+        (c) =>
+          (c.menuItemId?.toString?.() ?? c.menuItemId) === id &&
+          (c.variantKey ?? null) === (resolvedVariantKey ?? null) &&
+          (c._modsKey ?? '') === modsKey
+      );
+      if (
+        !hadItem &&
+        qty > 0 &&
+        tableInfo?.restaurantId &&
+        upsellShownCountRef.current < 2
+      ) {
+        Promise.resolve().then(() =>
+          getUpsellPairings(tableInfo.restaurantId, id)
+            .then((suggestions) => {
+              if (Array.isArray(suggestions) && suggestions.length > 0 && upsellShownCountRef.current < 2) {
+                upsellShownCountRef.current += 1;
+                setUpsellSuggestion({ triggerItemName: item.name, triggerItemId: id, suggestions });
+              }
+            })
+            .catch(() => {})
+        );
+      }
+      return next;
+    });
   };
+
+  useEffect(() => {
+    if (upsellSuggestion && tableInfo?.restaurantId && upsellSuggestion.triggerItemId) {
+      trackUpsell(tableInfo.restaurantId, {
+        type: 'shown',
+        triggerItemId: upsellSuggestion.triggerItemId,
+        suggestedItemId: upsellSuggestion.suggestions?.[0]?._id ?? upsellSuggestion.suggestions?.[0]?.menuItemId,
+        source: 'pairing',
+      });
+    }
+  }, [upsellSuggestion?.triggerItemId, tableInfo?.restaurantId]);
 
   const setCartInstruction = (menuItemId, text) => {
     setInstructions((p) => ({ ...p, [menuItemId]: text }));
@@ -453,6 +511,22 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   }, [tableInfo?.restaurantId]);
 
   useEffect(() => {
+    const rid = tableInfo?.restaurantId || restaurantId;
+    if (!rid || !customerPhone?.trim()) {
+      setUsualHistory(null);
+      return;
+    }
+    setUsualLoading(true);
+    getCustomerHistory(rid, customerPhone)
+      .then((data) => {
+        if (data?.items?.length > 0) setUsualHistory(data);
+        else setUsualHistory(null);
+      })
+      .catch(() => setUsualHistory(null))
+      .finally(() => setUsualLoading(false));
+  }, [tableInfo?.restaurantId, restaurantId, customerPhone]);
+
+  useEffect(() => {
     const g = searchParams.get('group')?.trim();
     if (!g || !tableInfo?.restaurantId || !menu) return;
     if (groupId === g) return;
@@ -494,8 +568,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
 
   useEffect(() => {
     if (!orderResult?._id) return;
-    const cleanup = subscribeOrderStatus(orderResult._id, (status) => {
+    const cleanup = subscribeOrderStatus(orderResult._id, (status, wp) => {
       setOrderStatus(status);
+      if (wp) setWaveProgress(wp);
       if (status === 'cancelled') {
         clearCurrentOrder(orderResult.restaurantId, orderResult.tableToken);
         setOrderResult(null);
@@ -567,6 +642,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   useEffect(() => {
     if (!tableInfo?.restaurantId || (!deliveryOnly && !tableInfo?.tableId) || !effectiveTableToken)
       return;
+    if (tableInfo?.isCounter) return; // No session to close for counter
     const cleanup = subscribeTableSession(
       tableInfo.restaurantId,
       tableInfo.tableId,
@@ -585,6 +661,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     tableInfo?.restaurantId,
     tableInfo?.tableId,
     tableInfo?.restaurantName,
+    tableInfo?.isCounter,
     effectiveTableToken,
     deliveryOnly,
   ]);
@@ -647,9 +724,10 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     }
     setError('');
     setPlacing(true);
+    const effectiveOrderType = tableInfo.isCounter ? 'counter' : orderType;
     const payload = {
       restaurantId: tableInfo.restaurantId,
-      orderType,
+      orderType: effectiveOrderType,
       items: cart.map((c) => ({
         menuItemId: c.menuItemId,
         quantity: c.quantity,
@@ -658,6 +736,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           instructions[c.menuItemId?.toString?.() ?? c.menuItemId] ?? c.instructions ?? undefined,
         variantKey: c.variantKey ?? undefined,
         variantLabel: c.variantLabel ?? undefined,
+        selectedModifiers: c.selectedModifiers ?? undefined,
+        source: c.source || 'manual',
       })),
       customerName: customerName.trim() || undefined,
       customerPhone: customerPhone.trim() || undefined,
@@ -667,7 +747,10 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     if (customer?._id) payload.customerId = customer._id;
     if (offerId) payload.offerId = offerId;
     else if (offerCode?.trim()) payload.offerCode = offerCode.trim();
-    if (orderType === 'dine_in') {
+    if (effectiveOrderType === 'counter') {
+      payload.tableToken = tableToken;
+      payload.isTakeaway = isTakeaway;
+    } else if (orderType === 'dine_in') {
       payload.tableToken = effectiveTableToken === 'delivery' ? undefined : tableToken;
     } else {
       payload.delivery = {
@@ -858,6 +941,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     }
     setOrderResult(null);
     setOrderStatus(null);
+    setWaveProgress(null);
     setAiUpsellIds([]);
     setReviewSubmitted(false);
     setComplaintView(false);
@@ -867,6 +951,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const handleOrderAgain = () => {
     setOrderResult(null);
     setOrderStatus(null);
+    setWaveProgress(null);
     setAiUpsellIds([]);
     setReviewSubmitted(false);
     setComplaintView(false);
@@ -884,6 +969,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     setCurrentOrderStatus(null);
     setOrderResult(null);
     setOrderStatus(null);
+    setWaveProgress(null);
     setAiUpsellIds([]);
     setView('menu');
     navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu');
@@ -891,6 +977,25 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
 
   const handleViewBill = () => navigate(sessionBasePath ? `${sessionBasePath}/orders` : 'orders');
   const handleBillOrderMore = () => navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu');
+
+  const handleOrderUsual = useCallback(
+    (items, _total) => {
+      if (!items?.length) return;
+      items.forEach((i) =>
+        addToCart(
+          { _id: i.menuItemId, name: i.name, price: i.price },
+          i.qty || 1,
+          i.price,
+          i.variantKey,
+          i.variantLabel,
+          'reorder'
+        )
+      );
+      navigate(sessionBasePath ? `${sessionBasePath}/cart` : 'cart');
+    },
+    [addToCart, navigate, sessionBasePath]
+  );
+
   const handleRequestBill = () => {
     if (
       deliveryOnly ||
@@ -1516,6 +1621,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     setVegFilter,
     customerSuggestions,
     customer,
+    usualHistory,
+    usualLoading,
+    handleOrderUsual,
     getEffectivePrice,
     addToCart,
     handlePlaceOrder,
@@ -1542,6 +1650,11 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     handleOrderAgain,
     handleAskMoreFromSuggestions,
     sessionBasePath,
+    isCounter: tableInfo?.isCounter === true,
+    labels: getLabels(menu?.segment),
+    takeawayEnabled: menu?.takeawayEnabled === true,
+    isTakeaway,
+    setIsTakeaway,
   };
 
   // --- Render ---
@@ -1722,6 +1835,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       <OrderConfirmation
         orderResult={orderResult}
         orderStatus={orderStatus}
+        waveProgress={waveProgress || orderResult?.waveProgress}
         served={served}
         reviewSubmitted={reviewSubmitted}
         setReviewSubmitted={setReviewSubmitted}
@@ -1738,6 +1852,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         sessionOrderCount={sessionOrders.length}
         quickAddItems={quickAddItems}
         onQuickAdd={(item) => addToCart(item, 1)}
+        isCounter={tableInfo?.isCounter === true}
+        labels={getLabels(menu?.segment)}
       />
       </>
     );
@@ -1820,8 +1936,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         onQuantityChange={setDetailSheetQty}
         onInstructionChange={(id, value) => setCartInstruction(id, value)}
         onVariantSelect={handleVariantSelect}
-        onAddToCart={(item, qty, explicitPrice, variantKey, variantLabel) => {
-          addToCart(item, qty, explicitPrice, variantKey, variantLabel);
+        onAddToCart={(item, qty, explicitPrice, variantKey, variantLabel, selectedModifiers) => {
+          addToCart(item, qty, explicitPrice, variantKey, variantLabel, undefined, selectedModifiers);
           setSelectedItemDetail(null);
         }}
         onClose={() => setSelectedItemDetail(null)}
@@ -1869,6 +1985,34 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             Order
           </button>
         </div>
+      )}
+      {upsellSuggestion && (
+        <UpsellCard
+          triggerItemName={upsellSuggestion.triggerItemName}
+          suggestions={upsellSuggestion.suggestions}
+          onAdd={(item) => {
+            if (tableInfo?.restaurantId) {
+              trackUpsell(tableInfo.restaurantId, {
+                type: 'accepted',
+                triggerItemId: upsellSuggestion.triggerItemId,
+                suggestedItemId: item._id ?? item.menuItemId,
+                source: 'pairing',
+              });
+            }
+            addToCart(item, 1, item.price, undefined, undefined, 'upsell');
+            setUpsellSuggestion(null);
+          }}
+          onDismiss={() => {
+            if (tableInfo?.restaurantId && upsellSuggestion.triggerItemId) {
+              trackUpsell(tableInfo.restaurantId, {
+                type: 'dismissed',
+                triggerItemId: upsellSuggestion.triggerItemId,
+                source: 'pairing',
+              });
+            }
+            setUpsellSuggestion(null);
+          }}
+        />
       )}
       <BottomNav cartCount={cart.length} sessionBasePath={sessionBasePath} />
     </CustomerSessionContext.Provider>

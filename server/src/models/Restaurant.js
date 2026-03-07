@@ -28,7 +28,7 @@ const RestaurantSchema = new Schema(
     plan: {
       tier: {
         type: String,
-        enum: ['starter', 'growth', 'pro', 'enterprise'],
+        enum: ['starter', 'growth', 'pro', 'enterprise', 'custom'],
         default: 'starter',
       },
       billingInterval: {
@@ -45,6 +45,8 @@ const RestaurantSchema = new Schema(
       currentPeriodEndsAt: { type: Date },
       featureOverrides: { type: Schema.Types.Mixed },
       tableLimitOverride: { type: Number, default: null },
+      customMonthlyPrice: { type: Number },
+      customLabel: { type: String },
     },
     segment: {
       type: String,
@@ -66,8 +68,18 @@ const RestaurantSchema = new Schema(
       previousSystem: { type: String, default: null },
       requireTableOccupancy: { type: Boolean, default: false },
       roomServiceEnabled: { type: Boolean, default: false },
+      takeawayEnabled: { type: Boolean, default: false },
+      avgPrepMinutes: { type: Number, default: 8 },
       upsell: {
         priorityItemIds: { type: [Schema.Types.ObjectId], default: undefined },
+        enabled: { type: Boolean, default: false },
+        maxSuggestionsPerOrder: { type: Number, default: 2 },
+        aggressiveness: { type: String, enum: ['subtle', 'moderate', 'active'], default: 'moderate' },
+        excludedItemIds: { type: [Schema.Types.ObjectId], default: undefined },
+        customPairings: {
+          type: [{ triggerItemId: Schema.Types.ObjectId, suggestItemId: Schema.Types.ObjectId }],
+          default: undefined,
+        },
       },
       serviceSlots: {
         type: [
@@ -81,6 +93,19 @@ const RestaurantSchema = new Schema(
         default: undefined,
       },
       whatsappOrderAlerts: { type: Boolean, default: false },
+      kitchen: {
+        railModeEnabled: { type: Boolean, default: false },
+        cafeMode: { type: Boolean, default: false },
+        autoFireBufferMinutes: { type: Number, default: 3 },
+        stations: {
+          type: [{
+            name: { type: String, required: true },
+            courseOrders: { type: [Number], default: [] },
+            chefCount: { type: Number, default: 2, min: 1 },
+          }],
+          default: undefined,
+        },
+      },
     },
     complaintScore: { type: Number, default: 0 },
     warningCount: { type: Number, default: 0 },

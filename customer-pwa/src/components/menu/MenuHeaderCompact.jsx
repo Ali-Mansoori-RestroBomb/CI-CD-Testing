@@ -1,4 +1,4 @@
-import { ALL_CATEGORY, RECOMMENDED_CATEGORY } from '../../constants/menu.js';
+import { ALL_CATEGORY, RECOMMENDED_CATEGORY, getCafeCategoryDisplayLabel } from '../../constants/menu.js';
 
 /**
  * Compact sticky bar when scrolled: Veg/All switch + chips (All, Jain, categories, Recommended). Search is in Smart Bar.
@@ -11,7 +11,9 @@ export default function MenuHeaderCompact({
   activeCategory,
   onCategoryChange,
   hasRecommendations,
+  segment,
 }) {
+  const categoryLabel = (cat) => (segment === 'cafe' ? getCafeCategoryDisplayLabel(cat) : cat);
   const isVegOnly = vegFilter === 'veg' || vegFilter === 'jain' || vegFilter === 'vegan';
   const allSelected = activeCategory === ALL_CATEGORY && vegFilter === 'all';
   const jainSelected = vegFilter === 'jain';
@@ -78,7 +80,7 @@ export default function MenuHeaderCompact({
                 activeCategory === cat ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700'
               }`}
             >
-              {cat}
+              {categoryLabel(cat)}
             </button>
           ))}
           {hasRecommendations && (

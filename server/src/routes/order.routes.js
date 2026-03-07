@@ -8,6 +8,12 @@ const router = express.Router();
 router.use(validateObjectId('restaurantId', 'orderId'));
 
 router.get(
+  '/:restaurantId/orders/pipeline-counts',
+  requireKitchen,
+  requireActivePlan,
+  orderController.pipelineCounts
+);
+router.get(
   '/:restaurantId/orders',
   requireKitchen,
   requireActivePlan,
@@ -39,10 +45,35 @@ router.patch(
   orderController.updateOrderStatus
 );
 router.patch(
+  '/:restaurantId/orders/:orderId/wave-done',
+  requireKitchen,
+  requireActivePlan,
+  orderController.markWaveDone
+);
+router.post(
+  '/:restaurantId/orders/wave-done-batch',
+  requireKitchen,
+  requireActivePlan,
+  orderController.markWaveDoneBatch
+);
+router.post(
+  '/:restaurantId/orders/mark-cafe-items-done',
+  requireKitchen,
+  requireActivePlan,
+  orderController.markCafeItemsDone
+);
+router.patch(
   '/:restaurantId/orders/:orderId/assign-rider',
   requireOrdersTableMap,
   requireActivePlan,
   orderController.assignRider
+);
+router.post(
+  '/:restaurantId/sessions/:sessionId/split-bill',
+  requireOrdersTableMap,
+  requireActivePlan,
+  requirePlanFeature('splitBill'),
+  orderController.splitBill
 );
 
 export default router;

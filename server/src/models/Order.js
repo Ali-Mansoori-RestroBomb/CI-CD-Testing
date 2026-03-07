@@ -2,6 +2,16 @@ import mongoose from 'mongoose';
 
 const { Schema } = mongoose;
 
+const SelectedModifierSchema = new Schema(
+  {
+    modifierGroupId: { type: String },
+    optionId: { type: String },
+    label: { type: String },
+    priceAdjust: { type: Number, default: 0 },
+  },
+  { _id: false }
+);
+
 const OrderItemSchema = new Schema({
   menuItemId: { type: Schema.Types.ObjectId, ref: 'MenuItem' },
   name: { type: String },
@@ -10,13 +20,18 @@ const OrderItemSchema = new Schema({
   instructions: { type: String },
   variantKey: { type: String },
   variantLabel: { type: String },
+  selectedModifiers: { type: [SelectedModifierSchema], default: undefined },
+  courseOrder: { type: Number },
+  source: { type: String, enum: ['manual', 'upsell', 'checkout_upsell', 'reorder', 'mood', 'waiter'], default: 'manual' },
+  /** Cafe KDS: prepared quantity so far (when === quantity, line is done). */
+  preparedQty: { type: Number, default: 0 },
 });
 
 const OrderSchema = new Schema(
   {
     restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
     orderNumber: { type: String },
-    orderType: { type: String, enum: ['dine_in', 'delivery'], required: true },
+    orderType: { type: String, enum: ['dine_in', 'delivery', 'counter'], required: true },
     tableId: { type: Schema.Types.ObjectId, ref: 'Table' },
     tableNumber: { type: Number },
     sessionId: { type: Schema.Types.ObjectId, ref: 'TableSession' },
@@ -50,7 +65,7 @@ const OrderSchema = new Schema(
       ],
       default: 'received',
     },
-    tableType: { type: String, enum: ['dine_in', 'room'], default: 'dine_in' },
+    tableType: { type: String, enum: ['dine_in', 'room', 'counter'], default: 'dine_in' },
     captainNote: { type: String },
     captainActedBy: { type: Schema.Types.ObjectId, ref: 'Staff' },
     captainActedAt: { type: Date },
@@ -75,6 +90,7 @@ const OrderSchema = new Schema(
       failureReason: { type: String },
       attempts: { type: Number, default: 0 },
     },
+    isTakeaway: { type: Boolean, default: false },
     estimatedTime: { type: Number },
     preparingAt: { type: Date },
     readyAt: { type: Date },
@@ -85,6 +101,18 @@ const OrderSchema = new Schema(
       label: { type: String },
       discountAmount: { type: Number, default: 0 },
     },
+    waveProgress: {
+      type: [{
+        courseOrder: { type: Number, required: true },
+        stationName: { type: String },
+        status: { type: String, enum: ['queued', 'active', 'done_cooking', 'served'], default: 'queued' },
+        firedAt: { type: Date },
+        completedAt: { type: Date },
+        servedAt: { type: Date },
+      }],
+      default: undefined,
+    },
+    delayNotifiedAt: { type: Date },
     isReviewed: { type: Boolean, default: false },
     reviewPromptSentAt: { type: Date },
     printedAt: { type: Date },

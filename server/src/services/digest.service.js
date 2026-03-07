@@ -1,6 +1,8 @@
 import Order from '../models/Order.js';
 import Review from '../models/Review.js';
 import Restaurant from '../models/Restaurant.js';
+import Recipe from '../models/Recipe.js';
+import Ingredient from '../models/Ingredient.js';
 import client, { AI_MODELS } from './claudeClient.js';
 import { checkAndIncrementBudget } from './claudeBudget.js';
 
@@ -61,6 +63,41 @@ export async function generateDigestForRestaurant(restaurantId) {
     .slice(0, 5)
     .map((d) => `${d.menuItemName}: ${(d.comment || '').slice(0, 80)}`);
 
+  let costSummary = '';
+  try {
+    const recipes = await Recipe.find({ restaurantId }).lean();
+    const costMap = {};
+    for (const r of recipes) costMap[r.menuItemId.toString()] = r.calculatedCost || 0;
+
+    const dishCosts = topDishes.map((d) => {
+      const menuItemId = Object.entries(dishMap).find(([, v]) => v.name === d.name)?.[0];
+      const cost = menuItemId ? (costMap[menuItemId] || 0) : 0;
+      const margin = d.revenue > 0 && cost > 0 ? Math.round(((d.revenue - cost * d.quantity) / d.revenue) * 100) : null;
+      return { name: d.name, cost, margin };
+    }).filter((d) => d.cost > 0);
+
+    const lowStockItems = await Ingredient.find({ restaurantId, isActive: true })
+      .where('currentStock').lte(0).select('name unit').lean()
+      .then((items) => items.map((i) => i.name));
+    const nearLowStock = await Ingredient.find({ restaurantId, isActive: true, minimumStock: { $gt: 0 } })
+      .lean().then((items) => items.filter((i) => i.currentStock <= i.minimumStock && i.currentStock > 0).map((i) => i.name));
+
+    if (dishCosts.length > 0 || lowStockItems.length > 0 || nearLowStock.length > 0) {
+      costSummary = '\n- Cost intelligence:';
+      if (dishCosts.length > 0) {
+        costSummary += `\n  Top dish margins: ${dishCosts.map((d) => `${d.name} (cost ₹${d.cost.toFixed(0)}, margin ${d.margin != null ? d.margin + '%' : 'N/A'})`).join(', ')}`;
+      }
+      if (lowStockItems.length > 0) {
+        costSummary += `\n  Out of stock ingredients: ${lowStockItems.join(', ')}`;
+      }
+      if (nearLowStock.length > 0) {
+        costSummary += `\n  Low stock warning: ${nearLowStock.join(', ')}`;
+      }
+    }
+  } catch (err) {
+    console.error('[digest] Cost intelligence error:', err.message);
+  }
+
   const summaryText = `
 Restaurant: ${restaurant.name}
 Last 7 days:
@@ -68,7 +105,7 @@ Last 7 days:
 - Revenue: ₹${totalRevenue.toFixed(0)}
 - Top dishes by revenue: ${topDishes.map((d) => `${d.name} (${d.quantity} sold)`).join(', ') || 'none'}
 - Low performers (under 3 orders): ${lowPerformers.join(', ') || 'none'}
-- Review highlights: ${reviewHighlights.join(' | ') || 'none'}
+- Review highlights: ${reviewHighlights.join(' | ') || 'none'}${costSummary}
 `.trim();
 
   const DIGEST_MIN_ORDERS = Number(process.env.DIGEST_MIN_ORDERS) || 5;
@@ -83,19 +120,19 @@ Last 7 days:
     return { rawText: fallbackText, briefing: null };
   }
 
-  const prompt = `You are an analyst for a restaurant. Based on this weekly data, provide a structured Monday Briefing. Use exactly these section headers (one per line) and your content below each.
+  const prompt = `You are an analyst for a restaurant. Based on this weekly data, provide a structured Monday Briefing. Use exactly these section headers (one per line) and your content below each. If cost/ingredient data is available, incorporate cost intelligence into your analysis (e.g. margin opportunities, stock warnings, cost optimization suggestions).
 
 OBSERVATION
 (One specific observation, e.g. "Paneer Tikka sales dropped 15% last week despite higher footfall on Friday.")
 
 AI ANALYSIS
-(Brief explanation, e.g. "It's currently buried on page 3 of your digital menu. Customers aren't seeing it.")
+(Brief explanation incorporating cost data if available, e.g. "Paneer Tikka has a 72% margin but low visibility. Meanwhile, Butter Chicken (45% margin) is your top seller.")
 
 RECOMMENDED ACTION
 (One clear action, e.g. "Move Paneer Tikka to the Chef's Special category for the next 3 days.")
 
 EXPECTED LIFT
-(Expected impact if possible, e.g. "+₹5,000 Revenue" or "Higher visibility and trial.")
+(Expected impact if possible, e.g. "+₹5,000 Revenue" or "Improved margin by 5% on top items.")
 
 ${summaryText}`;
 

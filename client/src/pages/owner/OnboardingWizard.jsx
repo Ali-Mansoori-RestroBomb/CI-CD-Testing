@@ -9,7 +9,8 @@ import Button from '../../components/ui/Button.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import { getTableLimit } from '../../config/plans.js';
 
-const STEPS = ['Restaurant details', 'Tables', 'Printer', 'Download QR'];
+const STEPS_DEFAULT = ['Restaurant details', 'Tables', 'Printer', 'Download QR'];
+const STEPS_CAFE = ['Your cafe', 'Ordering spots', 'Printer', 'Download QR', 'Try it yourself'];
 
 export default function OnboardingWizard() {
   const navigate = useNavigate();
@@ -21,6 +22,7 @@ export default function OnboardingWizard() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [segment, setSegment] = useState('');
   const [form, setForm] = useState({
     name: '',
     slug: '',
@@ -50,6 +52,7 @@ export default function OnboardingWizard() {
       .get('/restaurants/me')
       .then(({ data }) => {
         setRestaurant(data);
+        setSegment(data.segment || '');
         setForm({
           name: data.name || '',
           slug: data.slug || '',
@@ -87,7 +90,13 @@ export default function OnboardingWizard() {
     setSaving(true);
     const { gstRatePercent, ...rest } = form;
     const payload = { ...rest };
+    if (segment && ['cafe', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'].includes(segment)) {
+      payload.segment = segment;
+    }
     payload.settings = { previousSystem: previousSystem || null };
+    if (segment === 'cafe') {
+      payload.settings.takeawayEnabled = true;
+    }
     if (gstRatePercent !== '' && gstRatePercent != null) {
       const num = Number(gstRatePercent);
       if (Number.isFinite(num)) payload.settings.gstRatePercent = num;
@@ -99,6 +108,18 @@ export default function OnboardingWizard() {
         setStep(1);
       })
       .catch((err) => setError(err.response?.data?.error || 'Save failed'))
+      .finally(() => setSaving(false));
+  };
+
+  const handleAddCounterTable = () => {
+    setError('');
+    setSaving(true);
+    axios
+      .post(`/restaurants/${restaurantId}/tables/bulk`, { tableType: 'counter', count: 1 })
+      .then(({ data }) => {
+        setTables((prev) => [...prev, ...data].sort((a, b) => (a.tableNumber ?? 0) - (b.tableNumber ?? 0)));
+      })
+      .catch((err) => setError(err.response?.data?.error || 'Failed to add counter'))
       .finally(() => setSaving(false));
   };
 
@@ -228,9 +249,12 @@ export default function OnboardingWizard() {
     );
   }
 
+  const isCafe = segment === 'cafe';
+  const STEPS = isCafe ? STEPS_CAFE : STEPS_DEFAULT;
+
   return (
     <div className="mx-auto max-w-xl">
-      <h1 className="mb-1 text-2xl font-bold text-gray-900">Setup</h1>
+      <h1 className="mb-1 text-2xl font-bold text-gray-900">{isCafe ? 'Set up your cafe' : 'Setup'}</h1>
       <p className="mb-8 text-sm text-gray-500">
         Step {step + 1} of {STEPS.length}: {STEPS[step]}
       </p>
@@ -269,8 +293,33 @@ export default function OnboardingWizard() {
       {step === 0 && (
         <Card>
           <form onSubmit={handleSaveDetails} className="space-y-4">
+            <div>
+              <label className="mb-2 block text-sm font-medium text-gray-700">What best describes your place?</label>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {[
+                  { value: 'cafe', label: 'Cafe', desc: 'Counter service, simple menu', emoji: '☕' },
+                  { value: 'restro', label: 'Restaurant', desc: 'Full table service, multi-course', emoji: '🍽️' },
+                  { value: 'restro_hotel', label: 'Restaurant + Hotel', desc: 'Hotel dining + rooms', emoji: '🏨' },
+                  { value: 'bar_restro', label: 'Bar + Restaurant', desc: 'Bar and food', emoji: '🍺' },
+                  { value: 'other', label: 'Other', desc: 'Custom setup', emoji: '📦' },
+                ].map(({ value, label, desc, emoji }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setSegment(value)}
+                    className={`rounded-xl border-2 p-3 text-left transition ${
+                      segment === value ? 'border-primary-500 bg-primary-50' : 'border-gray-200 hover:border-gray-300'
+                    }`}
+                  >
+                    <span className="text-xl">{emoji}</span>
+                    <p className="mt-1 font-medium text-gray-900">{label}</p>
+                    <p className="text-xs text-gray-500">{desc}</p>
+                  </button>
+                ))}
+              </div>
+            </div>
             <Input
-              label="Restaurant name"
+              label={isCafe ? 'Cafe name' : 'Restaurant name'}
               value={form.name}
               onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
             />
@@ -371,16 +420,32 @@ export default function OnboardingWizard() {
 
       {step === 1 && (
         <Card>
+          {segment === 'cafe' && (
+            <div className="mb-6 space-y-3">
+              <p className="text-sm font-medium text-gray-700">Ordering points</p>
+              <div className="flex flex-wrap gap-3">
+                {!tables.some((t) => t.tableType === 'counter') && (
+                  <Button type="button" onClick={handleAddCounterTable} disabled={saving} loading={saving}>
+                    Add Counter QR
+                  </Button>
+                )}
+                <p className="text-xs text-gray-500">
+                  {tables.some((t) => t.tableType === 'counter') ? 'Counter QR added. One QR for the whole counter.' : 'One QR for the entire counter — customers order and get a token number.'}
+                </p>
+              </div>
+              <p className="text-sm text-gray-500">Or add numbered spots (for cafes with reserved spots):</p>
+            </div>
+          )}
           <form onSubmit={handleAddTables} className="space-y-4">
             <Input
               type="number"
               min={1}
               max={100}
-              label="How many tables do you have?"
+              label={segment === 'cafe' ? 'How many spots?' : 'How many tables do you have?'}
               value={tableInput.count}
               onChange={(e) => setTableInput((p) => ({ ...p, count: e.target.value }))}
             />
-            <p className="text-sm text-gray-500">We&apos;ll create that many tables; you can edit labels and capacity below.</p>
+            <p className="text-sm text-gray-500">We&apos;ll create that many {segment === 'cafe' ? 'spots' : 'tables'}; you can edit labels and capacity below.</p>
             <div>
               <label className="mb-1 block text-sm font-medium text-gray-700">New tables are</label>
               <div className="flex gap-4">
@@ -421,7 +486,7 @@ export default function OnboardingWizard() {
               return (
                 <>
                   <Button type="submit" disabled={saving || atLimit} loading={saving}>
-                    Add tables
+                    {segment === 'cafe' ? 'Add spots' : 'Add tables'}
                   </Button>
                   {atLimit && (
                     <p className="mt-2 text-sm text-amber-700">
@@ -458,14 +523,18 @@ export default function OnboardingWizard() {
           </div>
           {tables.length > 0 && (
             <div className="mt-6">
-              <p className="mb-3 text-sm font-medium text-gray-700">Your tables — set AC and seating capacity per table</p>
+              <p className="mb-3 text-sm font-medium text-gray-700">{segment === 'cafe' ? 'Your ordering points' : 'Your tables — set AC and seating capacity per table'}</p>
               <ul className="space-y-2">
                 {tables.map((t) => (
                   <li
                     key={t._id}
                     className="flex flex-wrap items-center gap-3 rounded-lg border border-gray-200 bg-surface-50 px-3 py-2"
                   >
-                    <span className="font-medium text-gray-900">Table {t.tableNumber}</span>
+                    <span className="font-medium text-gray-900">{t.tableType === 'counter' ? (t.label || 'Counter') : `Table ${t.tableNumber}`}</span>
+                    {t.tableType === 'counter' ? (
+                      <span className="text-xs text-gray-500">Counter pickup — one QR</span>
+                    ) : (
+                      <>
                     <div className="flex items-center gap-2">
                       <label className="text-sm text-gray-600">Seats:</label>
                       <select
@@ -513,6 +582,8 @@ export default function OnboardingWizard() {
                         AC
                       </label>
                     </div>
+                  </>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -573,16 +644,68 @@ export default function OnboardingWizard() {
       {step === 3 && (
         <Card>
           <p className="mb-4 text-gray-600">
-            Download a PDF with QR codes for all your tables. Print and place one
-            per table.
+            Download a PDF with QR codes for all your {isCafe ? 'spots' : 'tables'}. Print and place one
+            per {isCafe ? 'spot' : 'table'}.
           </p>
           <div className="flex flex-wrap gap-3">
             <Button type="button" onClick={handleDownloadPdf}>
               Download QR PDF
             </Button>
-            <Button type="button" variant="secondary" onClick={handleFinish}>
-              Finish and go to Dashboard
-            </Button>
+            {isCafe ? (
+              <Button type="button" variant="secondary" onClick={() => setStep(4)}>
+                Next: Try it yourself
+              </Button>
+            ) : (
+              <Button type="button" variant="secondary" onClick={handleFinish}>
+                Finish and go to Dashboard
+              </Button>
+            )}
+          </div>
+        </Card>
+      )}
+
+      {step === 4 && isCafe && (
+        <Card>
+          <div className="space-y-5 text-center">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-primary-100">
+              <span className="text-3xl">📱</span>
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-gray-900">See what your customers see</h2>
+              <p className="mt-1 text-sm text-gray-600">
+                Open your phone camera and scan one of the QR codes you just downloaded.
+                You'll see your cafe menu exactly as a walk-in customer would.
+              </p>
+            </div>
+            <div className="rounded-lg border border-primary-200 bg-primary-50 px-4 py-3 text-left">
+              <p className="text-sm font-medium text-primary-800">Quick checklist:</p>
+              <ul className="mt-2 space-y-1.5 text-sm text-primary-700">
+                <li className="flex items-start gap-2">
+                  <span className="mt-0.5 text-primary-500">1.</span>
+                  Print or display a QR on your phone screen
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="mt-0.5 text-primary-500">2.</span>
+                  Scan it with another phone — you'll see the ordering menu
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="mt-0.5 text-primary-500">3.</span>
+                  Place a test order — watch it appear on your Pickup Board
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="mt-0.5 text-primary-500">4.</span>
+                  Mark it "Done" from the board — the customer sees "Ready for pickup"
+                </li>
+              </ul>
+            </div>
+            <div className="flex flex-wrap justify-center gap-3">
+              <Button type="button" onClick={handleDownloadPdf}>
+                Download QR again
+              </Button>
+              <Button type="button" variant="secondary" onClick={handleFinish}>
+                Go to Dashboard
+              </Button>
+            </div>
           </div>
         </Card>
       )}

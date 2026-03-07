@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
+import { getUpsellCheckoutSuggestions, trackUpsell } from '../../api.js';
 
 function PencilIcon({ className = 'h-4 w-4' }) {
   return (
@@ -46,9 +47,50 @@ export default function CartPage() {
     setOfferId,
     instructions,
     setCartInstruction,
+    isCounter,
+    takeawayEnabled,
+    isTakeaway,
+    setIsTakeaway,
   } = ctx;
   const [offerInput, setOfferInput] = useState('');
   const [customerSectionOpen, setCustomerSectionOpen] = useState(!customerName && !customerPhone);
+  const [checkoutSuggestions, setCheckoutSuggestions] = useState([]);
+  const checkoutShownTrackedRef = useRef(false);
+  const restaurantId = tableInfo?.restaurantId;
+  const cartItemIdsKey = useMemo(
+    () => cart.map((c) => c.menuItemId?.toString?.() ?? c.menuItemId).filter(Boolean).join(','),
+    [cart]
+  );
+  useEffect(() => {
+    if (!restaurantId || cart.length === 0) {
+      setCheckoutSuggestions([]);
+      return;
+    }
+    const ids = cartItemIdsKey ? cartItemIdsKey.split(',').filter(Boolean) : [];
+    if (ids.length === 0) {
+      setCheckoutSuggestions([]);
+      return;
+    }
+    getUpsellCheckoutSuggestions(restaurantId, ids)
+      .then((list) => setCheckoutSuggestions(Array.isArray(list) ? list : []))
+      .catch(() => setCheckoutSuggestions([]));
+  }, [restaurantId, cartItemIdsKey, cart.length]);
+
+  useEffect(() => {
+    if (!restaurantId || checkoutSuggestions.length === 0 || cart.length === 0 || checkoutShownTrackedRef.current) return;
+    checkoutShownTrackedRef.current = true;
+    const triggerId = cart[0].menuItemId?.toString?.() ?? cart[0].menuItemId;
+    const suggestId = checkoutSuggestions[0]._id ?? checkoutSuggestions[0].menuItemId;
+    trackUpsell(restaurantId, {
+      type: 'shown',
+      triggerItemId: triggerId,
+      suggestedItemId: suggestId?.toString?.() ?? suggestId,
+      source: 'checkout_upsell',
+    });
+  }, [restaurantId, checkoutSuggestions.length, cart.length]);
+  useEffect(() => {
+    if (checkoutSuggestions.length === 0) checkoutShownTrackedRef.current = false;
+  }, [checkoutSuggestions.length]);
   const appliedOffer = offerId
     ? activeOffers?.find((o) => o.id === offerId)
     : offerCode?.trim()
@@ -85,9 +127,31 @@ export default function CartPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 pb-40 pt-4">
+    <div className="min-h-screen bg-gray-50 pb-40 pt-4" style={{ paddingBottom: 'calc(8rem + env(safe-area-inset-bottom, 0px))' }}>
       <div className="mx-auto max-w-md space-y-4 px-4">
         <h1 className="text-xl font-semibold text-gray-900">Your order</h1>
+
+        {isCounter && takeawayEnabled && (
+          <div className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white p-3">
+            <span className="text-sm font-medium text-gray-700">Order type:</span>
+            <div className="flex flex-1 rounded-lg bg-gray-100 p-0.5">
+              <button
+                type="button"
+                onClick={() => setIsTakeaway(false)}
+                className={`flex-1 rounded-md py-2 text-sm font-medium ${!isTakeaway ? 'bg-white text-gray-900 shadow' : 'text-gray-600'}`}
+              >
+                Dine here
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsTakeaway(true)}
+                className={`flex-1 rounded-md py-2 text-sm font-medium ${isTakeaway ? 'bg-white text-gray-900 shadow' : 'text-gray-600'}`}
+              >
+                Take away
+              </button>
+            </div>
+          </div>
+        )}
 
         {error && !(tableInfo && error === 'Failed to load') && (
           <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
@@ -297,12 +361,56 @@ export default function CartPage() {
             )}
           </div>
         )}
+
+        {checkoutSuggestions.length > 0 && (
+          <div className="rounded-xl border border-gray-200 bg-white p-4">
+            <h2 className="mb-3 text-sm font-semibold text-gray-800">You might also like</h2>
+            <div className="flex gap-3 overflow-x-auto pb-1">
+              {checkoutSuggestions.map((item) => (
+                <div
+                  key={item.menuItemId?.toString?.() ?? item.menuItemId}
+                  className="flex w-[120px] shrink-0 flex-col overflow-hidden rounded-lg border border-gray-100 bg-gray-50"
+                >
+                  <div className="aspect-square w-full bg-gray-100">
+                    {item.imageUrl ? (
+                      <img src={item.imageUrl} alt="" className="h-full w-full object-cover" />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-xl">🍽️</div>
+                    )}
+                  </div>
+                  <div className="p-2">
+                    <p className="line-clamp-2 text-xs font-medium text-gray-900">{item.name}</p>
+                    <p className="text-xs font-semibold text-gray-700">₹{item.price}</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (restaurantId) {
+                          const triggerId = cart[0]?.menuItemId?.toString?.() ?? cart[0]?.menuItemId;
+                          trackUpsell(restaurantId, {
+                            type: 'accepted',
+                            triggerItemId: triggerId,
+                            suggestedItemId: item._id ?? item.menuItemId,
+                            source: 'checkout_upsell',
+                          });
+                        }
+                        addToCart(item, 1, item.price, undefined, undefined, 'checkout_upsell');
+                      }}
+                      className="mt-1.5 w-full rounded bg-primary-600 px-2 py-1 text-xs font-medium text-white active:scale-95"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Sticky bottom CTA — above BottomNav so it stays clickable */}
+      {/* Sticky bottom CTA — above BottomNav (z-20) so it stays clickable */}
       <div
-        className="fixed left-0 right-0 z-10 border-t border-gray-200 bg-white/95 p-4 backdrop-blur-md"
-        style={{ bottom: 'calc(3.5rem + env(safe-area-inset-bottom, 0px))' }}
+        className="fixed left-0 right-0 z-30 border-t border-gray-200 bg-white/95 p-4 backdrop-blur-md"
+        style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', bottom: 'calc(3.5rem + env(safe-area-inset-bottom, 0px))' }}
       >
         <div className="mx-auto max-w-md">
           {canPlaceOrder ? (

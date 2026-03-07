@@ -27,7 +27,10 @@ import mergedTableRoutes from './routes/mergedTable.routes.js';
 import roomServiceRoutes from './routes/roomService.routes.js';
 import superadminRoutes from './routes/superadmin.routes.js';
 import publicRoutes from './routes/public.routes.js';
+import upsellRoutes from './routes/upsell.routes.js';
 import paymentRoutes from './routes/payment.routes.js';
+import shiftRoutes from './routes/shift.routes.js';
+import inventoryRoutes from './routes/inventory.routes.js';
 import * as paymentWebhook from './controllers/payment.controller.js';
 import * as orderController from './controllers/order.controller.js';
 import { sanitizeBody } from './middleware/sanitize.js';
@@ -141,6 +144,8 @@ app.use('/api/v1/restaurants', bannerRoutes);
 app.use('/api/v1/restaurants', offerRoutes);
 app.use('/api/v1/restaurants', mergedTableRoutes);
 app.use('/api/v1/restaurants', roomServiceRoutes);
+app.use('/api/v1/restaurants', shiftRoutes);
+app.use('/api/v1/restaurants', inventoryRoutes);
 app.use('/api/v1/superadmin', superadminRoutes);
 app.post('/api/v1/orders', orderController.createOrder);
 const publicMax = Math.max(30, parseInt(process.env.RATE_LIMIT_PUBLIC_MAX, 10) || 200);
@@ -151,6 +156,7 @@ const publicLimiter = rateLimit({
   standardHeaders: true,
 });
 app.use('/api/v1/public', publicLimiter, paymentRoutes);
+app.use('/api/v1/public', publicLimiter, upsellRoutes);
 app.use('/api/v1/public', publicLimiter, publicRoutes);
 
 app.use((req, res) => {

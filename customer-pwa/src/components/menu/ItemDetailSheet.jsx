@@ -1,3 +1,4 @@
+import { useState, useMemo } from 'react';
 import { SPICE_LABELS } from '../../constants/menu.js';
 
 export default function ItemDetailSheet({
@@ -14,9 +15,23 @@ export default function ItemDetailSheet({
   onAddToCart,
   onClose,
 }) {
+  const [selectedModsByGroup, setSelectedModsByGroup] = useState({});
   if (!item) return null;
   const itemId = item._id?.toString?.() ?? item._id;
-  const totalPrice = effectivePrice * quantity;
+  const modifierGroups = item.modifierGroups || [];
+  const selectedModifiers = useMemo(() => {
+    const out = [];
+    modifierGroups.forEach((grp) => {
+      const chosen = selectedModsByGroup[grp.id];
+      if (chosen && grp.options) {
+        const opt = grp.options.find((o) => o.id === chosen);
+        if (opt) out.push({ modifierGroupId: grp.id, optionId: opt.id, label: opt.label, priceAdjust: Number(opt.priceAdjust) || 0 });
+      }
+    });
+    return out;
+  }, [modifierGroups, selectedModsByGroup]);
+  const modifierTotal = selectedModifiers.reduce((s, m) => s + m.priceAdjust, 0);
+  const totalPrice = (effectivePrice + modifierTotal) * quantity;
 
   return (
     <div
@@ -94,6 +109,41 @@ export default function ItemDetailSheet({
           ) : (
             <p className="mb-3 font-medium text-gray-900">₹{effectivePrice}</p>
           )}
+          {modifierGroups.length > 0 && (
+            <div className="mb-3 space-y-2">
+              {modifierGroups.map((grp) => (
+                <div key={grp.id}>
+                  <p className="text-xs font-medium text-gray-600">
+                    {grp.name}
+                    {grp.required ? ' *' : ''}
+                  </p>
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    {(grp.options || []).map((opt) => {
+                      const isSelected = selectedModsByGroup[grp.id] === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            setSelectedModsByGroup((p) => ({
+                              ...p,
+                              [grp.id]: grp.max <= 1 ? (isSelected ? undefined : opt.id) : opt.id,
+                            }))
+                          }
+                          className={`rounded-lg border px-3 py-1.5 text-sm ${
+                            isSelected ? 'border-primary-600 bg-primary-50 text-primary-700' : 'border-gray-300 bg-white text-gray-700'
+                          }`}
+                        >
+                          {opt.label}
+                          {Number(opt.priceAdjust) > 0 ? ` +₹${opt.priceAdjust}` : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
           <label className="mb-1 block text-xs font-medium text-gray-600">
             Special instructions (optional)
           </label>
@@ -130,7 +180,16 @@ export default function ItemDetailSheet({
         <div className="border-t border-gray-200 p-4">
           <button
             type="button"
-            onClick={() => onAddToCart(item, quantity, effectivePrice, selectedVariant?.key, selectedVariant?.label)}
+            onClick={() =>
+              onAddToCart(
+                item,
+                quantity,
+                effectivePrice + modifierTotal,
+                selectedVariant?.key,
+                selectedVariant?.label,
+                selectedModifiers.length ? selectedModifiers : undefined
+              )
+            }
             className="w-full rounded-lg bg-primary-600 py-3 font-medium text-white"
           >
             Add item – ₹{totalPrice}

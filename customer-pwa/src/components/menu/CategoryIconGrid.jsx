@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { getCafeCategoryDisplayLabel } from '../../constants/menu.js';
 
 const CATEGORY_EMOJI_MAP = {
   starters: '🥘',
@@ -30,7 +31,8 @@ function getEmojiForCategory(categoryName) {
   return '🍽';
 }
 
-export default function CategoryIconGrid({ categoryKeys, activeCategory, onCategoryChange }) {
+export default function CategoryIconGrid({ categoryKeys, activeCategory, onCategoryChange, segment }) {
+  const displayLabel = (cat) => (segment === 'cafe' ? getCafeCategoryDisplayLabel(cat) : cat);
   const handleClick = useCallback(
     (cat) => {
       onCategoryChange?.(cat);
@@ -68,7 +70,7 @@ export default function CategoryIconGrid({ categoryKeys, activeCategory, onCateg
               <span className="text-xl leading-none" aria-hidden>
                 {emoji}
               </span>
-              <span className="max-w-[4.5rem] truncate text-xs font-medium">{cat}</span>
+              <span className="max-w-[4.5rem] truncate text-xs font-medium">{displayLabel(cat)}</span>
             </button>
           );
         })}

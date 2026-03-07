@@ -203,3 +203,36 @@ export function verifyPayment(restaurantId, payload) {
     .post(`/public/restaurants/${restaurantId}/payments/verify`, payload)
     .then((r) => r.data);
 }
+
+export function getCustomerHistory(restaurantId, phone) {
+  return api
+    .get(`/public/restaurants/${restaurantId}/customer-history`, { params: { phone: phone?.trim() } })
+    .then((r) => r.data);
+}
+
+export function getUpsellPairings(restaurantId, itemId) {
+  return api
+    .get(`/public/restaurants/${restaurantId}/upsell/pairings`, { params: { itemId } })
+    .then((r) => r.data);
+}
+
+/** Fire-and-forget upsell tracking for analytics. */
+export function trackUpsell(restaurantId, { type, triggerItemId, suggestedItemId, source = 'pairing' }) {
+  api
+    .post(`/public/restaurants/${restaurantId}/upsell/track`, {
+      type,
+      triggerItemId: triggerItemId || undefined,
+      suggestedItemId: suggestedItemId || undefined,
+      source: ['pairing', 'checkout_upsell', 'size_nudge', 'waiter'].includes(source) ? source : 'pairing',
+    })
+    .catch(() => {});
+}
+
+export function getUpsellCheckoutSuggestions(restaurantId, cartItemIds) {
+  const ids = Array.isArray(cartItemIds) ? cartItemIds : [];
+  const cartItemIdsParam = ids.map((id) => (id?.toString?.() ?? id)).filter(Boolean).join(',');
+  if (!cartItemIdsParam) return Promise.resolve([]);
+  return api
+    .get(`/public/restaurants/${restaurantId}/upsell/checkout`, { params: { cartItemIds: cartItemIdsParam } })
+    .then((r) => r.data);
+}

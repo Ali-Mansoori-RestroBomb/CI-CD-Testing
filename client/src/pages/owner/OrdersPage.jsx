@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
+import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { useSocket } from '../../hooks/useSocket.js';
+import { getLabels } from '../../utils/labels.js';
 import Card from '../../components/ui/Card.jsx';
 import Button from '../../components/ui/Button.jsx';
 import Alert from '../../components/ui/Alert.jsx';
@@ -11,22 +13,27 @@ import EmptyState from '../../components/ui/EmptyState.jsx';
 import { SkeletonCard } from '../../components/ui/Skeleton.jsx';
 import { IconOrders } from '../../components/icons/index.jsx';
 
-const STATUS_OPTIONS = [
-  { value: '', label: 'All statuses' },
-  { value: 'received', label: 'Received' },
-  { value: 'preparing', label: 'Preparing' },
-  { value: 'ready', label: 'Ready' },
-  { value: 'out_for_delivery', label: 'Out for delivery' },
-  { value: 'served', label: 'Served' },
-  { value: 'delivered', label: 'Delivered' },
-  { value: 'cancelled', label: 'Cancelled' },
-];
+function getStatusOptions(labels) {
+  return [
+    { value: '', label: 'All statuses' },
+    { value: 'received', label: labels.received },
+    { value: 'preparing', label: labels.preparing },
+    { value: 'ready', label: 'Ready' },
+    { value: 'out_for_delivery', label: 'Out for delivery' },
+    { value: 'served', label: labels.served },
+    { value: 'delivered', label: 'Delivered' },
+    { value: 'cancelled', label: 'Cancelled' },
+  ];
+}
 
+const DEFAULT_STATUS_OPTIONS = getStatusOptions({
+  received: 'Received', preparing: 'Preparing', served: 'Served',
+});
 export const ROOM_ORDERS_STATUS_OPTIONS = [
   { value: '', label: 'All statuses' },
   { value: 'pending_approval', label: 'Pending approval' },
   { value: 'rejected', label: 'Rejected' },
-  ...STATUS_OPTIONS.slice(1),
+  ...DEFAULT_STATUS_OPTIONS.slice(1),
 ];
 
 function orderStatusVariant(status) {
@@ -40,12 +47,15 @@ function orderStatusVariant(status) {
 
 export default function OrdersPage({
   tableType,
-  statusOptions = STATUS_OPTIONS,
+  statusOptions,
   title = 'Orders',
   description = 'View and manage orders. Assign riders to delivery orders.',
 }) {
   const user = useAuthStore((s) => s.user);
+  const restaurant = useRestaurant();
   const restaurantId = user?.restaurantId;
+  const labels = getLabels(restaurant?.segment);
+  const resolvedStatusOptions = statusOptions || getStatusOptions(labels);
   const socket = useSocket();
   const [orders, setOrders] = useState([]);
   const [riders, setRiders] = useState([]);
@@ -127,7 +137,7 @@ export default function OrdersPage({
           onChange={(e) => setStatusFilter(e.target.value)}
           className="rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-900 shadow-card focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20"
         >
-          {statusOptions.map((opt) => (
+          {resolvedStatusOptions.map((opt) => (
             <option key={opt.value || 'all'} value={opt.value}>{opt.label}</option>
           ))}
         </select>
@@ -166,9 +176,9 @@ export default function OrdersPage({
                   )}
                 </p>
               )}
-              {(order.orderType === 'dine_in' || order.tableType === 'room') && (
+              {(order.orderType === 'dine_in' || order.orderType === 'counter' || order.tableType === 'room') && (
                 <p className="mb-2 text-sm text-gray-600">
-                  {order.tableType === 'room' ? 'Room' : 'Table'} {order.tableNumber}
+                  {order.orderType === 'counter' ? 'Counter' : order.tableType === 'room' ? `Room ${order.tableNumber}` : `${labels.table} ${order.tableNumber}`}
                   {order.status === 'rejected' && order.captainNote && (
                     <span className="block mt-1 text-amber-700">Reason: {order.captainNote}</span>
                   )}
@@ -198,9 +208,9 @@ export default function OrdersPage({
                       ))}
                     </select>
                   )}
-                {order.status === 'ready' && order.orderType === 'dine_in' && (
+                {order.status === 'ready' && (order.orderType === 'dine_in' || order.orderType === 'counter') && (
                   <Button variant="secondary" size="sm" onClick={() => updateStatus(order._id, 'served')}>
-                    Mark served
+                    Mark {labels.served.toLowerCase()}
                   </Button>
                 )}
                 {order.status === 'ready' && order.orderType === 'delivery' && order.delivery?.riderId && (

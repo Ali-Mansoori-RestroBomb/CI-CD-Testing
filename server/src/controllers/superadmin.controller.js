@@ -5,9 +5,10 @@ import Order from '../models/Order.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { hashPassword, generateSecurePassword } from '../services/auth.service.js';
 import { isEmailConfigured, sendRestaurantOwnerCredentials } from '../services/email.service.js';
-import { PLAN_FEATURES } from '../config/plans.js';
+import { PLAN_FEATURES, applySegmentTemplate } from '../config/plans.js';
 
 const ALLOWED_FEATURE_KEYS = Object.keys(PLAN_FEATURES.starter);
+const VALID_TIERS = ['starter', 'growth', 'pro', 'enterprise', 'custom'];
 const SEGMENT_ENUM = ['cafe', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'];
 
 export async function listComplaints(req, res, next) {
@@ -93,7 +94,7 @@ export async function updateLead(req, res, next) {
 export async function listRestaurants(req, res, next) {
   try {
     const restaurants = await Restaurant.find()
-      .select('name owner.email owner.phone city plan.tier plan.billingInterval plan.isActive plan.activatedAt plan.currentPeriodEndsAt plan.trialEndsAt plan.trialTableLimit isSuspended warningCount lastWarningAt createdAt')
+      .select('name owner.email owner.phone city segment plan.tier plan.billingInterval plan.isActive plan.activatedAt plan.currentPeriodEndsAt plan.trialEndsAt plan.trialTableLimit plan.featureOverrides plan.customLabel plan.customMonthlyPrice isSuspended warningCount lastWarningAt createdAt')
       .sort({ createdAt: -1 })
       .lean();
     const ids = restaurants.map((r) => r._id);
@@ -146,8 +147,32 @@ export async function updateRestaurant(req, res, next) {
     if (bodySegment !== undefined) {
       update.segment = bodySegment && SEGMENT_ENUM.includes(bodySegment) ? bodySegment : null;
     }
-    if (planTier !== undefined && ['starter', 'growth', 'pro', 'enterprise'].includes(planTier)) {
+    if (planTier !== undefined && VALID_TIERS.includes(planTier)) {
       update['plan.tier'] = planTier;
+    }
+    const planTemplateKey = req.body.planTemplateKey;
+    if (planTemplateKey && typeof planTemplateKey === 'string') {
+      const template = applySegmentTemplate(planTemplateKey.trim());
+      if (template) {
+        update['plan.tier'] = template.tier;
+        update['plan.featureOverrides'] = template.featureOverrides || {};
+      }
+    }
+    if (req.body.featureOverrides !== undefined && typeof req.body.featureOverrides === 'object') {
+      const sanitized = {};
+      for (const key of Object.keys(req.body.featureOverrides)) {
+        if (!ALLOWED_FEATURE_KEYS.includes(key)) continue;
+        const v = req.body.featureOverrides[key];
+        if (key === 'tableLimit' && (typeof v === 'number' || v === null)) sanitized[key] = v;
+        else if (typeof v === 'boolean') sanitized[key] = v;
+      }
+      update['plan.featureOverrides'] = sanitized;
+    }
+    if (req.body.customMonthlyPrice !== undefined) {
+      update['plan.customMonthlyPrice'] = req.body.customMonthlyPrice == null || req.body.customMonthlyPrice === '' ? null : Number(req.body.customMonthlyPrice);
+    }
+    if (req.body.customLabel !== undefined) {
+      update['plan.customLabel'] = req.body.customLabel == null || String(req.body.customLabel).trim() === '' ? null : String(req.body.customLabel).trim().slice(0, 120);
     }
     if (planBillingInterval !== undefined && ['monthly', 'yearly'].includes(planBillingInterval)) {
       update['plan.billingInterval'] = planBillingInterval;
@@ -191,7 +216,7 @@ export async function updateRestaurant(req, res, next) {
       update.suspendedAt = null;
     }
     const restaurant = await Restaurant.findByIdAndUpdate(id, { $set: update }, { new: true })
-      .select('name owner.email owner.phone city segment plan.tier plan.billingInterval plan.isActive plan.activatedAt plan.currentPeriodEndsAt plan.trialEndsAt plan.trialTableLimit isSuspended warningCount lastWarningAt')
+      .select('name owner.email owner.phone city segment plan.tier plan.billingInterval plan.isActive plan.activatedAt plan.currentPeriodEndsAt plan.trialEndsAt plan.trialTableLimit plan.featureOverrides plan.customLabel plan.customMonthlyPrice isSuspended warningCount lastWarningAt')
       .lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
     res.json(restaurant);
@@ -241,12 +266,15 @@ export async function createRestaurant(req, res, next) {
       gstin,
       legalName,
       planTier: restPlanTier,
+      planTemplateKey: restPlanTemplateKey,
       billingInterval: restBillingInterval,
       trialDays: restTrialDays,
       slug: restSlug,
       featureOverrides: restFeatureOverrides,
       tableLimitOverride: restTableLimitOverride,
       segment: restSegment,
+      customMonthlyPrice: restCustomMonthlyPrice,
+      customLabel: restCustomLabel,
     } = rest;
     if (!ownerName || !email || !phone || !restaurantName) {
       return res.status(400).json({
@@ -265,7 +293,15 @@ export async function createRestaurant(req, res, next) {
 
     const baseSlug = (restSlug && String(restSlug).trim()) ? slugify(restSlug) : slugify(restaurantName);
     const slug = await ensureUniqueSlug(baseSlug || 'restaurant');
-    const planTier = ['starter', 'growth', 'pro', 'enterprise'].includes(restPlanTier) ? restPlanTier : 'starter';
+    let planTier = VALID_TIERS.includes(restPlanTier) ? restPlanTier : 'starter';
+    let planFeatureOverrides = {};
+    if (restPlanTemplateKey && typeof restPlanTemplateKey === 'string') {
+      const template = applySegmentTemplate(restPlanTemplateKey.trim());
+      if (template) {
+        planTier = template.tier;
+        planFeatureOverrides = template.featureOverrides || {};
+      }
+    }
     const billingInterval = ['monthly', 'yearly'].includes(restBillingInterval) ? restBillingInterval : 'monthly';
     const plan = { tier: planTier, billingInterval, isActive: false };
     const trialDays = Number(restTrialDays);
@@ -274,16 +310,25 @@ export async function createRestaurant(req, res, next) {
       plan.trialTableLimit = 2;
     }
     if (restFeatureOverrides && typeof restFeatureOverrides === 'object') {
-      const sanitized = {};
+      const sanitized = { ...planFeatureOverrides };
       for (const key of Object.keys(restFeatureOverrides)) {
-        if (ALLOWED_FEATURE_KEYS.includes(key) && typeof restFeatureOverrides[key] === 'boolean') {
-          sanitized[key] = restFeatureOverrides[key];
-        }
+        if (!ALLOWED_FEATURE_KEYS.includes(key)) continue;
+        const v = restFeatureOverrides[key];
+        if (key === 'tableLimit' && (typeof v === 'number' || v === null)) sanitized[key] = v;
+        else if (typeof v === 'boolean') sanitized[key] = v;
       }
       if (Object.keys(sanitized).length > 0) plan.featureOverrides = sanitized;
+    } else if (Object.keys(planFeatureOverrides).length > 0) {
+      plan.featureOverrides = planFeatureOverrides;
     }
     if (restTableLimitOverride != null && Number(restTableLimitOverride) > 0) {
       plan.tableLimitOverride = Number(restTableLimitOverride);
+    }
+    if (restCustomMonthlyPrice != null && restCustomMonthlyPrice !== '') {
+      plan.customMonthlyPrice = Number(restCustomMonthlyPrice);
+    }
+    if (restCustomLabel != null && String(restCustomLabel).trim() !== '') {
+      plan.customLabel = String(restCustomLabel).trim().slice(0, 120);
     }
     const segment = restSegment && SEGMENT_ENUM.includes(restSegment) ? restSegment : null;
     const restaurant = await Restaurant.create({

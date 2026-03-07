@@ -1,6 +1,10 @@
 import Order from '../models/Order.js';
 import MenuItem from '../models/MenuItem.js';
 import Customer from '../models/Customer.js';
+import UpsellEvent from '../models/UpsellEvent.js';
+import Recipe from '../models/Recipe.js';
+import Ingredient from '../models/Ingredient.js';
+import PurchaseOrder from '../models/PurchaseOrder.js';
 
 function assertOwnerAccess(req) {
   const restaurantId = req.params.restaurantId;
@@ -263,6 +267,394 @@ export async function getCustomerSegments(req, res, next) {
       repeatRate: Math.round(repeatRate * 100) / 100,
       topCustomers,
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Size/variant breakdown per item (for cafe segment).
+ * Returns items with variant distribution: e.g. Cappuccino: Small 23% / Medium 45% / Large 32%
+ */
+export async function getSizeBreakdown(req, res, next) {
+  try {
+    const restaurantId = assertOwnerAccess(req);
+    const { from, to } = req.query;
+    const filter = {
+      restaurantId,
+      status: { $in: ['served', 'delivered'] },
+    };
+    if (from || to) {
+      filter.createdAt = {};
+      if (from) filter.createdAt.$gte = new Date(from);
+      if (to) filter.createdAt.$lte = new Date(to);
+    }
+    const orders = await Order.find(filter).select('items').lean();
+    const byItem = new Map();
+    for (const order of orders) {
+      for (const item of order.items || []) {
+        if (!item.variantLabel) continue;
+        const id = item.menuItemId?.toString?.() ?? item.name ?? 'unknown';
+        const name = item.name || 'Unknown';
+        if (!byItem.has(id)) {
+          byItem.set(id, { menuItemId: item.menuItemId, name, byVariant: new Map() });
+        }
+        const entry = byItem.get(id);
+        const label = String(item.variantLabel).trim() || 'Default';
+        const qty = Number(item.quantity) || 0;
+        entry.byVariant.set(label, (entry.byVariant.get(label) || 0) + qty);
+      }
+    }
+    const items = [];
+    for (const entry of byItem.values()) {
+      const total = [...entry.byVariant.values()].reduce((s, n) => s + n, 0);
+      if (total === 0) continue;
+      const variants = [...entry.byVariant.entries()]
+        .map(([label, count]) => ({ label, count, pct: Math.round((count / total) * 100) }))
+        .sort((a, b) => b.count - a.count);
+      items.push({ name: entry.name, menuItemId: entry.menuItemId, total, variants });
+    }
+    items.sort((a, b) => b.total - a.total);
+    res.json(items);
+  } catch (err) {
+    next(err);
+  }
+}
+
+const UPSELL_SOURCES = ['upsell', 'checkout_upsell'];
+
+/**
+ * Upsell analytics: events (shown/accepted/dismissed), acceptance rate, revenue from upsell items, top pairings, AOV lift.
+ */
+export async function getUpsellStats(req, res, next) {
+  try {
+    const restaurantId = assertOwnerAccess(req);
+    const { from, to } = req.query;
+    const dateFilter = {};
+    if (from) dateFilter.$gte = new Date(from);
+    if (to) dateFilter.$lte = new Date(to);
+    const hasDateRange = Object.keys(dateFilter).length > 0;
+
+    const eventFilter = { restaurantId };
+    if (hasDateRange) eventFilter.createdAt = dateFilter;
+
+    const [events, orders] = await Promise.all([
+      UpsellEvent.find(eventFilter).select('type triggerItemId suggestedItemId createdAt').lean(),
+      Order.find({
+        restaurantId,
+        status: { $in: ['served', 'delivered'] },
+        ...(hasDateRange && { createdAt: dateFilter }),
+      })
+        .select('items total')
+        .lean(),
+    ]);
+
+    const shown = events.filter((e) => e.type === 'shown').length;
+    const accepted = events.filter((e) => e.type === 'accepted').length;
+    const dismissed = events.filter((e) => e.type === 'dismissed').length;
+    const acceptanceRate = shown > 0 ? Math.round((accepted / shown) * 10000) / 100 : 0;
+
+    let upsellRevenue = 0;
+    const ordersWithUpsell = new Set();
+    const pairingCounts = new Map();
+    for (const order of orders) {
+      let orderHasUpsell = false;
+      for (const item of order.items || []) {
+        if (UPSELL_SOURCES.includes(item.source)) {
+          upsellRevenue += (Number(item.price) || 0) * (Number(item.quantity) || 0);
+          orderHasUpsell = true;
+          const key = `${item.menuItemId?.toString?.() ?? ''}_${item.name ?? ''}`;
+          pairingCounts.set(key, (pairingCounts.get(key) || 0) + (Number(item.quantity) || 0));
+        }
+      }
+      if (orderHasUpsell) ordersWithUpsell.add(order._id.toString());
+    }
+
+    const acceptedEvents = events.filter((e) => e.type === 'accepted');
+    const pairMap = new Map();
+    for (const e of acceptedEvents) {
+      const trigger = e.triggerItemId?.toString?.() ?? '';
+      const suggest = e.suggestedItemId?.toString?.() ?? '';
+      if (!trigger || !suggest) continue;
+      const key = `${trigger}|${suggest}`;
+      pairMap.set(key, (pairMap.get(key) || 0) + 1);
+    }
+    const topPairingEntries = [...pairMap.entries()]
+      .map(([key, count]) => {
+        const [triggerItemId, suggestedItemId] = key.split('|');
+        return { triggerItemId, suggestedItemId, count };
+      })
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 10);
+    const itemIds = new Set();
+    topPairingEntries.forEach((p) => {
+      if (p.triggerItemId) itemIds.add(p.triggerItemId);
+      if (p.suggestedItemId) itemIds.add(p.suggestedItemId);
+    });
+    const nameMap = {};
+    if (itemIds.size > 0) {
+      const items = await MenuItem.find({ _id: { $in: [...itemIds] }, restaurantId })
+        .select('_id name')
+        .lean();
+      items.forEach((m) => {
+        nameMap[m._id.toString()] = m.name || '—';
+      });
+    }
+    const topPairings = topPairingEntries.map((p) => ({
+      triggerItemId: p.triggerItemId,
+      suggestedItemId: p.suggestedItemId,
+      triggerItemName: nameMap[p.triggerItemId] || p.triggerItemId,
+      suggestedItemName: nameMap[p.suggestedItemId] || p.suggestedItemId,
+      count: p.count,
+    }));
+
+    const ordersWithUpsellIds = [...ordersWithUpsell];
+    const withUpsellOrders = orders.filter((o) => ordersWithUpsellIds.includes(o._id.toString()));
+    const withoutUpsellOrders = orders.filter((o) => !ordersWithUpsellIds.includes(o._id.toString()));
+    const aovWithUpsell = withUpsellOrders.length > 0
+      ? withUpsellOrders.reduce((s, o) => s + (Number(o.total) || 0), 0) / withUpsellOrders.length
+      : 0;
+    const aovWithoutUpsell = withoutUpsellOrders.length > 0
+      ? withoutUpsellOrders.reduce((s, o) => s + (Number(o.total) || 0), 0) / withoutUpsellOrders.length
+      : 0;
+    const aovLift = aovWithoutUpsell > 0
+      ? Math.round(((aovWithUpsell - aovWithoutUpsell) / aovWithoutUpsell) * 10000) / 100
+      : 0;
+
+    res.json({
+      shown,
+      accepted,
+      dismissed,
+      acceptanceRate,
+      upsellRevenue,
+      aovWithUpsell: Math.round(aovWithUpsell * 100) / 100,
+      aovWithoutUpsell: Math.round(aovWithoutUpsell * 100) / 100,
+      aovLift,
+      topPairings,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ---------- Per-dish Profitability ----------
+
+export async function getDishProfitability(req, res, next) {
+  try {
+    const restaurantId = assertOwnerAccess(req);
+    const { from, to } = req.query;
+    const filter = {
+      restaurantId,
+      status: { $in: ['served', 'delivered'] },
+    };
+    if (from || to) {
+      filter.createdAt = {};
+      if (from) filter.createdAt.$gte = new Date(from);
+      if (to) filter.createdAt.$lte = new Date(to);
+    }
+
+    const [orders, recipes, menuItems] = await Promise.all([
+      Order.find(filter).select('items').lean(),
+      Recipe.find({ restaurantId }).lean(),
+      MenuItem.find({ restaurantId }).select('_id name category price').lean(),
+    ]);
+
+    const costMap = {};
+    for (const r of recipes) {
+      costMap[r.menuItemId.toString()] = r.calculatedCost || 0;
+    }
+
+    const nameMap = {};
+    const categoryMap = {};
+    const priceMap = {};
+    for (const m of menuItems) {
+      const id = m._id.toString();
+      nameMap[id] = m.name;
+      categoryMap[id] = m.category;
+      priceMap[id] = m.price;
+    }
+
+    const dishStats = {};
+    for (const order of orders) {
+      for (const item of order.items || []) {
+        const id = item.menuItemId?.toString() || item.name;
+        if (!dishStats[id]) {
+          dishStats[id] = {
+            menuItemId: item.menuItemId,
+            name: nameMap[id] || item.name || 'Unknown',
+            category: categoryMap[id] || '',
+            totalQty: 0,
+            totalRevenue: 0,
+            costPerUnit: costMap[id] || 0,
+            totalCost: 0,
+          };
+        }
+        const qty = Number(item.quantity) || 0;
+        const price = Number(item.price) || 0;
+        dishStats[id].totalQty += qty;
+        dishStats[id].totalRevenue += price * qty;
+        dishStats[id].totalCost += (costMap[id] || 0) * qty;
+      }
+    }
+
+    const dishes = Object.values(dishStats).map((d) => ({
+      ...d,
+      profit: Math.round((d.totalRevenue - d.totalCost) * 100) / 100,
+      marginPct: d.totalRevenue > 0 ? Math.round(((d.totalRevenue - d.totalCost) / d.totalRevenue) * 100) : 0,
+    })).sort((a, b) => b.profit - a.profit);
+
+    res.json(dishes);
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ---------- Menu Engineering Matrix (Star / Plow Horse / Puzzle / Dog) ----------
+
+export async function getMenuMatrix(req, res, next) {
+  try {
+    const restaurantId = assertOwnerAccess(req);
+    const { from, to } = req.query;
+    const filter = {
+      restaurantId,
+      status: { $in: ['served', 'delivered'] },
+    };
+    if (from || to) {
+      filter.createdAt = {};
+      if (from) filter.createdAt.$gte = new Date(from);
+      if (to) filter.createdAt.$lte = new Date(to);
+    }
+
+    const [orders, recipes, menuItems] = await Promise.all([
+      Order.find(filter).select('items').lean(),
+      Recipe.find({ restaurantId }).lean(),
+      MenuItem.find({ restaurantId }).select('_id name category price').lean(),
+    ]);
+
+    const costMap = {};
+    for (const r of recipes) {
+      costMap[r.menuItemId.toString()] = r.calculatedCost || 0;
+    }
+
+    const nameMap = {};
+    const priceMapById = {};
+    for (const m of menuItems) {
+      const id = m._id.toString();
+      nameMap[id] = m.name;
+      priceMapById[id] = m.price;
+    }
+
+    const dishMap = {};
+    for (const order of orders) {
+      for (const item of order.items || []) {
+        const id = item.menuItemId?.toString() || item.name;
+        if (!dishMap[id]) {
+          dishMap[id] = { menuItemId: item.menuItemId, name: nameMap[id] || item.name || 'Unknown', popularity: 0, contribution: 0 };
+        }
+        const qty = Number(item.quantity) || 0;
+        const price = Number(item.price) || 0;
+        const cost = costMap[id] || 0;
+        dishMap[id].popularity += qty;
+        dishMap[id].contribution += (price - cost) * qty;
+      }
+    }
+
+    const dishes = Object.values(dishMap).filter((d) => d.popularity > 0);
+    if (dishes.length === 0) return res.json({ matrix: [], avgPopularity: 0, avgContribution: 0 });
+
+    const avgPopularity = dishes.reduce((s, d) => s + d.popularity, 0) / dishes.length;
+    const avgContribution = dishes.reduce((s, d) => s + d.contribution, 0) / dishes.length;
+
+    const matrix = dishes.map((d) => {
+      const highPop = d.popularity >= avgPopularity;
+      const highProfit = d.contribution >= avgContribution;
+      let quadrant;
+      if (highPop && highProfit) quadrant = 'Star';
+      else if (highPop && !highProfit) quadrant = 'Plow Horse';
+      else if (!highPop && highProfit) quadrant = 'Puzzle';
+      else quadrant = 'Dog';
+
+      return {
+        ...d,
+        contribution: Math.round(d.contribution * 100) / 100,
+        quadrant,
+      };
+    }).sort((a, b) => b.contribution - a.contribution);
+
+    res.json({ matrix, avgPopularity: Math.round(avgPopularity), avgContribution: Math.round(avgContribution * 100) / 100 });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ---------- Smart Purchase Suggestions ----------
+
+export async function getPurchaseSuggestions(req, res, next) {
+  try {
+    const restaurantId = assertOwnerAccess(req);
+
+    const ingredients = await Ingredient.find({ restaurantId, isActive: true }).lean();
+    const recipes = await Recipe.find({ restaurantId }).lean();
+
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+
+    const orders = await Order.find({
+      restaurantId,
+      status: { $in: ['served', 'delivered'] },
+      createdAt: { $gte: thirtyDaysAgo },
+    }).select('items').lean();
+
+    const menuItemQtyMap = {};
+    for (const order of orders) {
+      for (const item of order.items || []) {
+        const id = item.menuItemId?.toString();
+        if (id) menuItemQtyMap[id] = (menuItemQtyMap[id] || 0) + (Number(item.quantity) || 0);
+      }
+    }
+
+    const ingredientUsage = {};
+    for (const recipe of recipes) {
+      const menuId = recipe.menuItemId.toString();
+      const orderQty = menuItemQtyMap[menuId] || 0;
+      if (orderQty === 0) continue;
+
+      for (const ri of recipe.ingredients) {
+        const ingId = ri.ingredientId.toString();
+        const usage = (ri.quantity * orderQty) / (recipe.yield || 1);
+        ingredientUsage[ingId] = (ingredientUsage[ingId] || 0) + usage;
+      }
+    }
+
+    const suggestions = ingredients
+      .filter((ing) => {
+        const usage = ingredientUsage[ing._id.toString()] || 0;
+        const dailyRate = usage / 30;
+        const daysOfStock = dailyRate > 0 ? ing.currentStock / dailyRate : Infinity;
+        return daysOfStock <= 7 || (ing.minimumStock > 0 && ing.currentStock <= ing.minimumStock);
+      })
+      .map((ing) => {
+        const usage = ingredientUsage[ing._id.toString()] || 0;
+        const dailyRate = usage / 30;
+        const daysOfStock = dailyRate > 0 ? Math.round(ing.currentStock / dailyRate) : null;
+        const suggestedQty = dailyRate > 0 ? Math.ceil(dailyRate * 7) - Math.max(0, ing.currentStock) : ing.minimumStock - ing.currentStock;
+
+        return {
+          ingredientId: ing._id,
+          name: ing.name,
+          unit: ing.unit,
+          currentStock: ing.currentStock,
+          minimumStock: ing.minimumStock,
+          costPerUnit: ing.costPerUnit,
+          dailyUsageRate: Math.round(dailyRate * 100) / 100,
+          daysOfStockLeft: daysOfStock,
+          suggestedOrderQty: Math.max(0, Math.ceil(suggestedQty)),
+          estimatedCost: Math.round(Math.max(0, suggestedQty) * ing.costPerUnit * 100) / 100,
+        };
+      })
+      .sort((a, b) => (a.daysOfStockLeft ?? Infinity) - (b.daysOfStockLeft ?? Infinity));
+
+    res.json(suggestions);
   } catch (err) {
     next(err);
   }

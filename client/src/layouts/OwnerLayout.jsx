@@ -8,30 +8,70 @@ import PlanExpiryBanner from '../components/PlanExpiryBanner.jsx';
 import { RestaurantProvider } from '../context/RestaurantContext.jsx';
 import { useAuthStore } from '../store/authStore.js';
 import { hasPlanFeature } from '../config/plans.js';
+import { getLabels } from '../utils/labels.js';
 
-const ALL_LINKS = [
-  { to: '/dashboard', label: 'Dashboard', roles: ['owner', 'manager'] },
-  { to: '/analytics', label: 'Analytics', feature: 'analytics', roles: ['owner'] },
-  { to: '/menu', label: 'Menu', roles: ['owner', 'manager'] },
-  { to: '/menu/upsell', label: 'Waiter upsell', roles: ['owner', 'manager'] },
-  { to: '/menu/service-slots', label: 'Service slots', roles: ['owner', 'manager'] },
-  { to: '/offers', label: 'Offers', roles: ['owner', 'manager'] },
-  { to: '/orders', label: 'Orders', roles: ['owner', 'manager', 'supervisor'] },
-  { to: '/take-order', label: 'Take order', roles: ['owner', 'manager', 'supervisor'] },
-  { to: '/tables', label: 'Tables', roles: ['owner', 'manager', 'cashier'] },
-  { to: '/table-map', label: 'Table map', roles: ['owner', 'manager', 'supervisor', 'cashier'] },
-  { to: '/riders', label: 'Riders', feature: 'delivery', roles: ['owner', 'manager'] },
-  { to: '/reviews', label: 'Reviews', roles: ['owner', 'manager'] },
-  { to: '/complaints', label: 'Complaints', roles: ['owner', 'manager'] },
-  { to: '/marketing', label: 'Marketing', feature: 'push', roles: ['owner', 'manager'] },
-  { to: '/payments', label: 'Payments', feature: 'onlinePayments', roles: ['owner', 'manager'] },
-  { to: '/onboarding', label: 'Setup', roles: ['owner', 'manager'] },
-  { to: '/kitchen', label: 'Kitchen', roles: ['owner', 'manager', 'supervisor', 'kitchen'] },
-  { to: '/captain', label: 'Room service', feature: 'roomService', roles: ['owner', 'manager', 'captain'] },
-  { to: '/rooms', label: 'Rooms', feature: 'roomService', roles: ['owner', 'manager'] },
-  { to: '/room-orders', label: 'Room orders', feature: 'roomService', roles: ['owner', 'manager'] },
-  { to: '/staff', label: 'Team', roles: ['owner', 'manager'] },
+const NAV_GROUPS = [
+  { section: 'Live', links: [
+    { to: '/dashboard', label: 'Dashboard', roles: ['owner', 'manager'] },
+    { to: '/kitchen', label: 'Kitchen', cafeLabel: 'Pickup Board', roles: ['owner', 'manager', 'supervisor', 'kitchen'] },
+    { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', roles: ['owner', 'manager', 'supervisor', 'cashier'] },
+    { to: '/take-order', label: 'Take order', cafeLabel: 'New order', roles: ['owner', 'manager', 'supervisor'] },
+    { to: '/orders', label: 'Orders', roles: ['owner', 'manager', 'supervisor'] },
+  ]},
+  { section: 'Menu & Spots', cafeSection: 'Menu & Spots', links: [
+    { to: '/menu', label: 'Menu', roles: ['owner', 'manager'] },
+    { to: '/menu/upsell', label: 'Waiter upsell', cafeLabel: 'Counter upsell', roles: ['owner', 'manager'] },
+    { to: '/upsell-settings', label: 'Upsell settings', roles: ['owner', 'manager'] },
+    { to: '/menu/service-slots', label: 'Service slots', cafeLabel: 'Shift hours', roles: ['owner', 'manager'] },
+    { to: '/offers', label: 'Offers', roles: ['owner', 'manager'] },
+    { to: '/tables', label: 'Tables', cafeLabel: 'Spots', roles: ['owner', 'manager', 'cashier'] },
+  ]},
+  { section: 'Business', links: [
+    { to: '/analytics', label: 'Analytics', feature: 'analytics', roles: ['owner'] },
+    { to: '/inventory', label: 'Inventory', feature: 'inventory', roles: ['owner', 'manager'] },
+    { to: '/shift-reports', label: 'Shift Reports', feature: 'shiftReports', roles: ['owner', 'manager'] },
+    { to: '/payments', label: 'Payments', feature: 'onlinePayments', roles: ['owner', 'manager'] },
+  ]},
+  { section: 'Team', links: [
+    { to: '/staff', label: 'Team', roles: ['owner', 'manager'] },
+    { to: '/riders', label: 'Riders', feature: 'delivery', roles: ['owner', 'manager'] },
+  ]},
+  { section: 'Guests', links: [
+    { to: '/reviews', label: 'Reviews', roles: ['owner', 'manager'] },
+    { to: '/complaints', label: 'Complaints', roles: ['owner', 'manager'] },
+    { to: '/marketing', label: 'Marketing', feature: 'push', roles: ['owner', 'manager'] },
+  ]},
+  { section: 'Settings', links: [
+    { to: '/settings', label: 'General', roles: ['owner', 'manager'] },
+    { to: '/onboarding', label: 'Setup', roles: ['owner', 'manager'] },
+    { to: '/kitchen/settings', label: 'Kitchen settings', cafeLabel: 'Board settings', roles: ['owner', 'manager'] },
+    { to: '/captain', label: 'Room service', feature: 'roomService', roles: ['owner', 'manager', 'captain'], hideForCafe: true },
+    { to: '/rooms', label: 'Rooms', feature: 'roomService', roles: ['owner', 'manager'], hideForCafe: true },
+    { to: '/room-orders', label: 'Room orders', feature: 'roomService', roles: ['owner', 'manager'], hideForCafe: true },
+  ]},
 ];
+
+function buildSidebarGroups(restaurant, role) {
+  const isCafe = restaurant?.segment === 'cafe';
+
+  return NAV_GROUPS.map((group) => {
+    const filteredLinks = group.links
+      .filter((l) => l.roles.includes(role))
+      .filter((l) => !l.feature || !restaurant || hasPlanFeature(restaurant, l.feature))
+      .filter((l) => !(isCafe && l.hideForCafe))
+      .map((l) => ({
+        ...l,
+        label: isCafe && l.cafeLabel ? l.cafeLabel : l.label,
+      }));
+
+    if (filteredLinks.length === 0) return null;
+
+    return {
+      section: isCafe && group.cafeSection ? group.cafeSection : group.section,
+      links: filteredLinks,
+    };
+  }).filter(Boolean);
+}
 
 export default function OwnerLayout() {
   const location = useLocation();
@@ -55,14 +95,12 @@ export default function OwnerLayout() {
     return <Navigate to="/tables" replace />;
   }
 
-  let links = ALL_LINKS.filter((l) => l.roles.includes(role));
-  links = restaurant
-    ? links.filter((l) => !l.feature || hasPlanFeature(restaurant, l.feature))
-    : links;
+  const sidebarGroups = buildSidebarGroups(restaurant, role);
   const planLabel = role === 'owner' && restaurant?.plan?.tier
     ? `${restaurant.plan.tier}${restaurant.plan.billingInterval === 'yearly' ? ' (yearly)' : ''}`
     : null;
   const userEmail = role === 'owner' ? restaurant?.owner?.email : user?.email;
+  const brandName = restaurant?.name || 'RestroBomb';
 
   const periodEnd = restaurant?.plan?.currentPeriodEndsAt;
   const isExpired = periodEnd && new Date(periodEnd) <= new Date();
@@ -92,8 +130,8 @@ export default function OwnerLayout() {
         <RestaurantProvider restaurant={restaurant} refetchRestaurant={refetchRestaurant}>
           {restaurant && <PlanExpiryBanner restaurant={restaurant} />}
           <AppLayout
-            sidebarLinks={links}
-            brandName="TableOS"
+            sidebarGroups={sidebarGroups}
+            brandName={brandName}
             userEmail={userEmail}
             planLabel={planLabel}
           />

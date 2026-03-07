@@ -11,6 +11,7 @@ import Review from '../models/Review.js';
 import Complaint from '../models/Complaint.js';
 import Lead from '../models/Lead.js';
 import WaitlistEntry from '../models/WaitlistEntry.js';
+import UpsellEvent from '../models/UpsellEvent.js';
 import Customer, { normalizePhoneForLookup } from '../models/Customer.js';
 import { getLearnedAvgDiningMinutes } from './order.controller.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining } from '../services/waitlistEngine.js';
@@ -40,6 +41,7 @@ import { getAICache, setAICache } from '../services/aiCache.service.js';
 import { checkAndIncrementBudget } from '../services/claudeBudget.js';
 import mongoose from 'mongoose';
 import { heuristicChatResponse, heuristicMoodSuggestions, intelligentChatFallback } from '../services/heuristicRecommend.service.js';
+import { getTopPairings, getCheckoutSuggestions } from '../services/cooccurrence.service.js';
 
 const moodRateLimit = new Map();
 const MOOD_RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -75,13 +77,13 @@ export async function getBestsellers(req, res, next) {
     if (cached && cached.expiresAt > now) {
       return res.json(cached.data);
     }
-    const sevenDaysAgo = new Date(now - 7 * 24 * 60 * 60 * 1000);
+    const thirtyDaysAgo = new Date(now - 30 * 24 * 60 * 60 * 1000);
     const pipeline = [
       {
         $match: {
           restaurantId: new mongoose.Types.ObjectId(restaurantId),
           status: { $in: ['served', 'delivered'] },
-          createdAt: { $gte: sevenDaysAgo },
+          createdAt: { $gte: thirtyDaysAgo },
         },
       },
       { $unwind: '$items' },
@@ -92,7 +94,7 @@ export async function getBestsellers(req, res, next) {
         },
       },
       { $sort: { orderCount: -1 } },
-      { $limit: 10 },
+      { $limit: 100 },
       {
         $lookup: {
           from: 'menuitems',
@@ -118,16 +120,37 @@ export async function getBestsellers(req, res, next) {
       },
     ];
     const raw = await Order.aggregate(pipeline);
-    const bestsellers = raw.map((r) => ({
-      menuItemId: r.menuItemId?.toString?.() ?? r.menuItemId,
-      name: r.name,
-      price: r.price,
-      imageUrl: r.imageUrl,
-      category: r.category,
-      isVeg: r.isVeg,
-      avgRating: r.avgRating ?? 0,
-      orderCount: r.orderCount ?? 0,
-    }));
+    const byId = new Map();
+    const byCategory = new Map();
+    raw.forEach((r) => {
+      const id = (r.menuItemId?.toString?.() ?? r.menuItemId) ?? '';
+      const cat = (r.category || '').trim() || '__uncategorized__';
+      const entry = {
+        menuItemId: id,
+        name: r.name,
+        price: r.price,
+        imageUrl: r.imageUrl,
+        category: r.category,
+        isVeg: r.isVeg,
+        avgRating: r.avgRating ?? 0,
+        orderCount: r.orderCount ?? 0,
+      };
+      byId.set(id, entry);
+      const existing = byCategory.get(cat);
+      if (!existing || (r.orderCount ?? 0) > (existing.orderCount ?? 0)) {
+        byCategory.set(cat, entry);
+      }
+    });
+    const topGlobal = raw.slice(0, 10).map((r) => byId.get((r.menuItemId?.toString?.() ?? r.menuItemId) ?? '')).filter(Boolean);
+    const perCategoryWinners = [...byCategory.values()];
+    const seenIds = new Set(topGlobal.map((b) => b.menuItemId));
+    perCategoryWinners.forEach((e) => {
+      if (e.menuItemId && !seenIds.has(e.menuItemId)) {
+        seenIds.add(e.menuItemId);
+        topGlobal.push(e);
+      }
+    });
+    const bestsellers = topGlobal;
     const data = { bestsellers };
     bestsellersCache.set(restaurantId, { data, expiresAt: now + BESTSELLERS_CACHE_TTL_MS });
     res.json(data);
@@ -314,7 +337,7 @@ export async function resolveTable(req, res, next) {
     if (restaurant.isSuspended) {
       return res.status(403).json({ error: 'Restaurant unavailable' });
     }
-    if (restaurant.settings?.requireTableOccupancy === true && table.orderingEnabled !== true) {
+    if (table.tableType !== 'counter' && restaurant.settings?.requireTableOccupancy === true && table.orderingEnabled !== true) {
       return res.status(403).json({
         error: 'TABLE_NOT_OCCUPIED',
         message: 'This table is not currently in use. Please ask a staff member to activate ordering for you.',
@@ -326,6 +349,7 @@ export async function resolveTable(req, res, next) {
       restaurantId: table.restaurantId._id,
       restaurantName: restaurant.name,
       isAc: table.isAc === true,
+      ...(table.tableType === 'counter' && { isCounter: true }),
       ...(table.tableType === 'room' && { roomService: { captainApprovalRequired: true } }),
     });
   } catch (err) {
@@ -349,6 +373,15 @@ export async function startTableSession(req, res, next) {
     const restaurant = table.restaurantId;
     if (restaurant.isSuspended) {
       return res.status(403).json({ error: 'Restaurant unavailable' });
+    }
+    if (table.tableType === 'counter') {
+      return res.status(200).json({
+        started: true,
+        sessionId: null,
+        tableId: table._id,
+        restaurantId: table.restaurantId._id,
+        isCounter: true,
+      });
     }
     if (restaurant.settings?.requireTableOccupancy === true && table.orderingEnabled !== true) {
       return res.status(403).json({
@@ -480,7 +513,7 @@ export async function getPublicMenu(req, res, next) {
   try {
     const { restaurantId } = req.params;
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('name isSuspended plan.tier settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.timezone settings.serviceSlots banners paymentConfig')
+      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes banners paymentConfig')
       .lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
@@ -491,7 +524,7 @@ export async function getPublicMenu(req, res, next) {
     const planFeatures = getPlanFeatures(restaurant);
     const items = await MenuItem.find({ restaurantId })
       .sort({ category: 1, sortOrder: 1 })
-      .select('name description price priceVariants category isVeg isJain isVegan spiceLevel prepTime imageUrl isAvailable unavailableReason isTodaysSpecial isChefSpecial availableInSlots')
+      .select('name description price priceVariants modifierGroups variantType category isVeg isJain isVegan spiceLevel prepTime imageUrl isAvailable unavailableReason isTodaysSpecial isChefSpecial isLimitedTime limitedUntil availableInSlots courseOrder stationName')
       .lean();
 
     const currentSlotIds = getCurrentSlotIds(restaurant);
@@ -499,16 +532,19 @@ export async function getPublicMenu(req, res, next) {
     const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
     const currentMinutes = getCurrentMinutesInTz(tz);
 
+    const now = new Date();
     const itemsWithSlotInfo = items.map((item) => {
-      const availableNow = currentSlotIds.length === 0 || currentSlotIds.some((sid) => isItemAvailableInSlot(item, sid));
+      const ltoExpired = item.isLimitedTime && item.limitedUntil && new Date(item.limitedUntil) < now;
+      const slotOk = currentSlotIds.length === 0 || currentSlotIds.some((sid) => isItemAvailableInSlot(item, sid));
+      const availableNow = !ltoExpired && slotOk && item.isAvailable !== false;
       const nextSlot = availableNow ? null : getNextAvailableSlot(item, slots, currentMinutes, tz);
       return {
         ...item,
+        ...(ltoExpired && { isAvailable: false, unavailableReason: item.unavailableReason || 'Limited time ended' }),
         availableNow,
         ...(nextSlot && { nextAvailableSlot: nextSlot.slotName, nextAvailableAt: nextSlot.nextAvailableAt }),
       };
     });
-    const now = new Date();
     const activeBanners = (restaurant.banners || [])
       .filter(
         (b) =>
@@ -542,6 +578,15 @@ export async function getPublicMenu(req, res, next) {
         : Promise.resolve(0),
     ]);
     const rush = activeOrderCount >= 5 || waitingCount >= 3;
+    const isCafeOrCounter = restaurant.segment === 'cafe' || restaurant.segment === 'counter';
+    const avgPrep = restaurant.settings?.avgPrepMinutes ?? 8;
+    const queueInfo = isCafeOrCounter
+      ? {
+          queueLength: activeOrderCount,
+          estimatedWaitMinutes: Math.min(30, Math.round((activeOrderCount * avgPrep) / 2)),
+          isBusy: rush,
+        }
+      : null;
 
     // Include payment config for customer PWA (only public keys, never secrets)
     const paymentConfig = hasPlanFeature(restaurant, 'onlinePayments')
@@ -559,7 +604,10 @@ export async function getPublicMenu(req, res, next) {
       deliveryCharge: restaurant.settings?.deliveryCharge ?? 0,
       minOrderValue: restaurant.settings?.minOrderValue ?? 0,
       gstRatePercent: restaurant.settings?.gstRatePercent ?? null,
+      takeawayEnabled: restaurant.settings?.takeawayEnabled ?? false,
+      segment: restaurant.segment ?? null,
       rush,
+      queueInfo: queueInfo ?? undefined,
       paymentConfig,
     });
   } catch (err) {
@@ -1694,6 +1742,107 @@ export async function submitLead(req, res, next) {
       status: 'new',
     });
     res.status(201).json(lead);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getCustomerHistory(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const phone = req.query.phone;
+    const raw = phone != null ? String(phone).trim() : '';
+    const normalized = raw ? normalizePhoneForLookup(raw) : '';
+    if (!normalized) {
+      return res.status(400).json({ error: 'Phone required' });
+    }
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const orders = await Order.find({
+      restaurantId,
+      $or: [{ customerPhone: normalized }, { customerPhone: raw }],
+      status: { $in: ['served', 'delivered'] },
+      createdAt: { $gte: thirtyDaysAgo },
+    })
+      .select('items createdAt')
+      .sort({ createdAt: -1 })
+      .limit(5)
+      .lean();
+    if (orders.length < 2) {
+      return res.json({ items: [], orderCount: orders.length, lastOrderDays: null });
+    }
+    const lastOrder = orders[0];
+    const lastOrderDate = lastOrder.createdAt ? new Date(lastOrder.createdAt) : null;
+    const lastOrderDays = lastOrderDate
+      ? Math.floor((Date.now() - lastOrderDate.getTime()) / (24 * 60 * 60 * 1000))
+      : null;
+    const items = (lastOrder.items || []).map((line) => ({
+      name: line.name,
+      price: line.price,
+      menuItemId: line.menuItemId,
+      qty: line.quantity || 1,
+      variantKey: line.variantKey,
+      variantLabel: line.variantLabel,
+    }));
+    const total = items.reduce((s, i) => s + (Number(i.price) || 0) * (i.qty || 1), 0);
+    res.json({
+      items,
+      orderCount: orders.length,
+      lastOrderDays,
+      total: Math.round(total),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getUpsellPairings(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const itemId = req.query.itemId;
+    if (!itemId) {
+      return res.status(400).json({ error: 'itemId required' });
+    }
+    const limit = Math.min(10, Math.max(1, parseInt(req.query.limit, 10) || 3));
+    const items = await getTopPairings(restaurantId, itemId, limit);
+    res.json(items);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getUpsellCheckout(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const cartItemIds = req.query.cartItemIds;
+    const ids = typeof cartItemIds === 'string' ? cartItemIds.split(',').map((s) => s.trim()).filter(Boolean) : [];
+    const limit = Math.min(12, Math.max(1, parseInt(req.query.limit, 10) || 6));
+    const items = await getCheckoutSuggestions(restaurantId, ids, limit);
+    res.json(items);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Fire-and-forget upsell tracking for analytics. */
+export async function trackUpsell(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const { type, triggerItemId, suggestedItemId, source } = req.body || {};
+    if (!type || !['shown', 'accepted', 'dismissed'].includes(type)) {
+      return res.status(400).json({ error: 'type must be one of: shown, accepted, dismissed' });
+    }
+    const restaurant = await Restaurant.exists({ _id: restaurantId });
+    if (!restaurant) {
+      return res.status(404).json({ error: 'Restaurant not found' });
+    }
+    await UpsellEvent.create({
+      restaurantId,
+      type,
+      triggerItemId: triggerItemId || undefined,
+      suggestedItemId: suggestedItemId || undefined,
+      source: ['pairing', 'checkout_upsell', 'size_nudge', 'waiter'].includes(source) ? source : 'pairing',
+    });
+    res.status(204).end();
   } catch (err) {
     next(err);
   }

@@ -12,6 +12,7 @@ import Input from '../../components/ui/Input.jsx';
 import EmptyState from '../../components/ui/EmptyState.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import { IconTable } from '../../components/icons/index.jsx';
+import { getLabels } from '../../utils/labels.js';
 
 const POLL_INTERVAL_MS = 20000;
 
@@ -39,7 +40,15 @@ function billWaitingMinutes(billRequestedAt) {
   return min >= 0 ? min : null;
 }
 
-function TableTile({ table, onTakeOrder, onBillDone, billDoneLoading, mergedGroupLabel, showOccupiedToggle, onToggleOccupied, occupancyToggling }) {
+function elapsedLabel(startedAt) {
+  if (!startedAt) return null;
+  const min = Math.floor((Date.now() - new Date(startedAt).getTime()) / 60000);
+  if (min < 1) return 'Just now';
+  if (min < 60) return `${min}m`;
+  return `${Math.floor(min / 60)}h ${min % 60}m`;
+}
+
+function TableTile({ table, labels, isCafe, onTakeOrder, onBillDone, billDoneLoading, mergedGroupLabel, showOccupiedToggle, onToggleOccupied, occupancyToggling }) {
   const variant = BADGE_VARIANT[table.status] || 'neutral';
   const billRequested = !!table.billRequested;
   const canMarkBillDone =
@@ -58,16 +67,21 @@ function TableTile({ table, onTakeOrder, onBillDone, billDoneLoading, mergedGrou
         pending_captain: 'border-l-purple-500',
       }[table.status] || 'border-l-gray-400';
   const bgClass = billRequested ? 'bg-amber-50 ring-1 ring-amber-200' : 'bg-white';
+  const typeLabel = table.tableType === 'counter' ? (table.label || 'Counter') : table.tableType === 'room' ? 'Room' : (labels?.table ?? 'Table');
   return (
     <div
       className={`min-h-[100px] rounded-xl border p-4 shadow-card transition-shadow duration-200 hover:shadow-card-hover border-l-4 ${borderColor} ${bgClass}`}
     >
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="text-lg font-semibold text-gray-900">
-          {table.tableType === 'room' ? 'Room' : 'Table'} {table.tableNumber}
-          {table.label ? ` — ${table.label}` : ''}
-          {table.tableType === 'room' && table.floorOrWing ? ` · ${table.floorOrWing}` : ''}
-          <span className="font-normal text-gray-500"> ({table.capacity ?? 4} {table.tableType === 'room' ? 'guests' : 'seats'})</span>
+          {table.tableType === 'counter' ? typeLabel : (
+            <>
+              {typeLabel} {table.tableNumber}
+              {table.label ? ` — ${table.label}` : ''}
+              {table.tableType === 'room' && table.floorOrWing ? ` · ${table.floorOrWing}` : ''}
+              <span className="font-normal text-gray-500"> ({table.capacity ?? 4} {table.tableType === 'room' ? 'guests' : 'seats'})</span>
+            </>
+          )}
           {mergedGroupLabel && (
             <span className="ml-1 text-xs text-gray-500">· {mergedGroupLabel}</span>
           )}
@@ -110,13 +124,30 @@ function TableTile({ table, onTakeOrder, onBillDone, billDoneLoading, mergedGrou
           )}
         </div>
       )}
-      {table.orderNumber && (
-        <p className="mt-2 text-sm text-gray-500">Order #{table.orderNumber}</p>
-      )}
-      {table.hasOpenSession && table.estimatedMinutesUntilFree != null && (
-        <p className="mt-1 text-xs text-gray-500">
-          {table.estimatedMinutesUntilFree <= 5 ? 'Free soon' : `Free in ${table.estimatedMinutesUntilFree} min`}
-        </p>
+      {isCafe && table.hasOpenSession ? (
+        <div className="mt-2 space-y-1">
+          {table.customerName && (
+            <p className="text-sm font-medium text-gray-800">{table.customerName}</p>
+          )}
+          <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+            {table.sessionStartedAt && <span>{elapsedLabel(table.sessionStartedAt)} seated</span>}
+            {table.runningTotal > 0 && <span className="font-semibold text-gray-700">₹{table.runningTotal}</span>}
+          </div>
+          {table.orderNumber && (
+            <p className="text-xs text-gray-400">#{table.orderNumber}</p>
+          )}
+        </div>
+      ) : (
+        <>
+          {table.orderNumber && (
+            <p className="mt-2 text-sm text-gray-500">Order #{table.orderNumber}</p>
+          )}
+          {table.hasOpenSession && table.estimatedMinutesUntilFree != null && (
+            <p className="mt-1 text-xs text-gray-500">
+              {table.estimatedMinutesUntilFree <= 5 ? 'Free soon' : `Free in ${table.estimatedMinutesUntilFree} min`}
+            </p>
+          )}
+        </>
       )}
       {billRequested && (
         <p className="mt-1 text-xs font-medium text-amber-800">
@@ -201,6 +232,10 @@ export default function TableMapPage() {
     return tables.filter((t) => t.tableType !== 'room' || !t.tableType);
   }, [tables, tableMapTab]);
   const showRoomTab = restaurant && hasPlanFeature(restaurant, 'roomService');
+  const isCafe = restaurant?.segment === 'cafe';
+  const labels = useMemo(() => getLabels(restaurant?.segment), [restaurant?.segment]);
+  const tableDisplayName = (t) =>
+    t.tableType === 'counter' ? (t.label || 'Counter') : t.tableType === 'room' ? `Room ${t.tableNumber}` : `${labels?.table ?? 'Table'} ${t.tableNumber}`;
 
   const fetchTables = useCallback(() => {
     if (!restaurantId) return;
@@ -415,8 +450,8 @@ export default function TableMapPage() {
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader
-        title="Table map"
-        description="Tables and their current order status. Refreshes every 20s."
+        title={labels.tableMap}
+        description={`${labels.tables} and their current order status. Refreshes every 20s.`}
       />
 
       {error && (
@@ -927,7 +962,7 @@ export default function TableMapPage() {
           {displayedTables.some((t) => t.billRequested) && (
             <div className="sticky top-0 z-10 -mx-4 mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 shadow-sm sm:mx-0">
               <span className="text-sm font-semibold text-amber-900">
-                Bill requested: {displayedTables.filter((t) => t.billRequested).map((t) => `${t.tableType === 'room' ? 'Room' : 'Table'} ${t.tableNumber}`).join(', ')}
+                Bill requested: {displayedTables.filter((t) => t.billRequested).map(tableDisplayName).join(', ')}
               </span>
               {displayedTables
                 .filter((t) => t.billRequested && t.billRequestedAt)
@@ -936,7 +971,7 @@ export default function TableMapPage() {
                   if (waitMin == null || waitMin < BILL_WAITING_THRESHOLD_MIN) return null;
                   return (
                     <span key={t.tableId} className="text-xs text-amber-800">
-                      {t.tableType === 'room' ? 'Room' : 'Table'} {t.tableNumber} waiting {waitMin} min
+                      {tableDisplayName(t)} waiting {waitMin} min
                     </span>
                   );
                 })
@@ -955,6 +990,8 @@ export default function TableMapPage() {
                     <TableTile
                       key={t.tableId}
                       table={t}
+                      labels={labels}
+                      isCafe={isCafe}
                       onTakeOrder={!isCashier ? (id) => navigate(`/take-order?tableId=${id}`) : undefined}
                       onBillDone={!isCashier ? handleBillDone : undefined}
                       billDoneLoading={billDoneTableId === (t.tableId?.toString?.() ?? t.tableId)}
@@ -970,7 +1007,7 @@ export default function TableMapPage() {
           <div>
             {displayedTables.some((t) => t.billRequested) && (
               <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-500">
-                {tableMapTab === 'rooms' ? 'All rooms' : 'All tables'}
+                {tableMapTab === 'rooms' ? 'All rooms' : `All ${(labels?.tables ?? 'tables').toLowerCase()}`}
               </h2>
             )}
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
@@ -980,6 +1017,7 @@ export default function TableMapPage() {
                   <TableTile
                     key={t.tableId}
                     table={t}
+                    labels={labels}
                     onTakeOrder={!isCashier ? (id) => navigate(`/take-order?tableId=${id}`) : undefined}
                     onBillDone={!isCashier ? handleBillDone : undefined}
                     billDoneLoading={billDoneTableId === (t.tableId?.toString?.() ?? t.tableId)}

@@ -16,6 +16,7 @@ import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
+import { deductRecipeStock } from '../services/inventory.service.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -46,6 +47,33 @@ function checkOrderRateLimit(key) {
   return true;
 }
 
+const COURSE_LABELS = { 1: 'Starters', 2: 'Main Course', 3: 'Rice/Bread', 4: 'Desserts', 5: 'Beverages' };
+
+function buildWaveProgress(orderItems, kitchenSettings) {
+  const courseSet = new Set();
+  for (const item of orderItems) {
+    if (item.courseOrder) courseSet.add(item.courseOrder);
+  }
+  if (courseSet.size === 0) return undefined;
+  const sorted = [...courseSet].sort((a, b) => a - b);
+  const stations = kitchenSettings?.stations || [];
+  const now = new Date();
+  return sorted.map((co, i) => {
+    const itemForCourse = orderItems.find((it) => it.courseOrder === co && it.stationName);
+    let station = itemForCourse?.stationName || null;
+    if (!station && stations.length > 0) {
+      const match = stations.find((s) => s.courseOrders?.includes(co));
+      if (match) station = match.name;
+    }
+    return {
+      courseOrder: co,
+      stationName: station || undefined,
+      status: i === 0 ? 'active' : 'queued',
+      firedAt: i === 0 ? now : undefined,
+    };
+  });
+}
+
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
   if (!restaurantId || req.user.restaurantId?.toString() !== restaurantId) {
@@ -56,13 +84,42 @@ function assertRestaurantMatch(req) {
   return restaurantId;
 }
 
+async function deductItemStock(orderItems, restaurantId, io) {
+  try {
+    const ids = orderItems.map((i) => i.menuItemId);
+    const tracked = await MenuItem.find({ _id: { $in: ids }, restaurantId, stockTrackingEnabled: true }).select('_id stockRemaining dailyStock');
+    if (!tracked.length) return;
+    const qtyMap = new Map();
+    for (const line of orderItems) {
+      const key = line.menuItemId.toString();
+      qtyMap.set(key, (qtyMap.get(key) || 0) + line.quantity);
+    }
+    for (const item of tracked) {
+      const deduct = qtyMap.get(item._id.toString()) || 0;
+      if (!deduct) continue;
+      const newRemaining = Math.max(0, item.stockRemaining - deduct);
+      const update = { stockRemaining: newRemaining };
+      if (newRemaining <= 0) {
+        update.isAvailable = false;
+        update.unavailableReason = 'sold_out';
+      }
+      await MenuItem.updateOne({ _id: item._id }, { $set: update });
+      if (io) {
+        io.to(`restaurant:${restaurantId}`).emit('menu:stock_update', { menuItemId: item._id.toString(), stockRemaining: newRemaining, isAvailable: newRemaining > 0 });
+      }
+    }
+  } catch (err) {
+    console.error('[stock] deductItemStock error:', err.message);
+  }
+}
+
 export async function createOrder(req, res, next) {
   try {
     const {
       restaurantId,
       tableId,
       tableToken,
-      orderType = 'dine_in',
+      orderType: orderTypeBody = 'dine_in',
       items,
       customerId: customerIdBody,
       customerName,
@@ -72,6 +129,7 @@ export async function createOrder(req, res, next) {
       paymentMethod: paymentMethodBody,
       offerCode,
       offerId,
+      isTakeaway: isTakeawayBody,
     } = req.body;
 
     if (!restaurantId || !items || !Array.isArray(items) || items.length === 0) {
@@ -87,7 +145,7 @@ export async function createOrder(req, res, next) {
       }
     }
 
-    const isDelivery = orderType === 'delivery';
+    const isDelivery = orderTypeBody === 'delivery';
     let table = null;
     if (!isDelivery) {
       if (tableId) {
@@ -98,11 +156,15 @@ export async function createOrder(req, res, next) {
       if (!table) {
         return res.status(400).json({ error: 'Valid tableId or tableToken required' });
       }
+    }
+    const isCounter = !isDelivery && table?.tableType === 'counter';
+    if (!isDelivery && table) {
       const rateKey = `${restaurantId}:${table._id.toString()}`;
       if (!checkOrderRateLimit(rateKey)) {
         return res.status(429).json({ error: 'Too many orders from this table. Please try again in a minute.' });
       }
-    } else {
+    }
+    if (isDelivery) {
       if (!deliveryPayload?.address?.trim()) {
         return res.status(400).json({ error: 'Delivery address required for delivery orders' });
       }
@@ -171,6 +233,28 @@ export async function createOrder(req, res, next) {
           price = sentPrice;
         }
       }
+      let selectedModifiers = [];
+      const rawModifiers = Array.isArray(line.selectedModifiers) ? line.selectedModifiers : [];
+      const groups = menuItem.modifierGroups || [];
+      for (const grp of groups) {
+        const chosen = rawModifiers.filter((m) => String(m.modifierGroupId || m.groupId) === String(grp.id));
+        for (const ch of chosen) {
+          const opt = (grp.options || []).find((o) => String(o.id) === String(ch.optionId || ch.optionId));
+          if (opt) {
+            selectedModifiers.push({
+              modifierGroupId: grp.id,
+              optionId: opt.id,
+              label: opt.label || ch.label,
+              priceAdjust: Number(opt.priceAdjust) || 0,
+            });
+          }
+        }
+      }
+      const modifierTotal = selectedModifiers.reduce((s, m) => s + (Number(m.priceAdjust) || 0), 0);
+      price += modifierTotal;
+      const itemSource = ['manual', 'upsell', 'checkout_upsell', 'reorder', 'mood', 'waiter'].includes(line.source)
+        ? line.source
+        : 'manual';
       orderItems.push({
         menuItemId: menuItem._id,
         name: menuItem.name,
@@ -179,6 +263,9 @@ export async function createOrder(req, res, next) {
         instructions: line.instructions ? String(line.instructions).slice(0, 200) : undefined,
         variantKey: line.variantKey != null ? String(line.variantKey).slice(0, 50) : undefined,
         variantLabel: line.variantLabel != null ? String(line.variantLabel).slice(0, 100) : undefined,
+        selectedModifiers: selectedModifiers.length ? selectedModifiers : undefined,
+        courseOrder: menuItem.courseOrder ?? 3,
+        source: itemSource,
       });
       subtotal += price * qty;
       prepTimes.push({ prepTime: menuItem.prepTime ?? 10 });
@@ -190,7 +277,7 @@ export async function createOrder(req, res, next) {
 
     const restaurant = await Restaurant.findById(restaurantId).select('settings name paymentConfig plan').lean();
     const settings = restaurant?.settings || {};
-    if (!isDelivery && table && settings.requireTableOccupancy === true && table.orderingEnabled !== true) {
+    if (!isDelivery && !isCounter && table && settings.requireTableOccupancy === true && table.orderingEnabled !== true) {
       return res.status(403).json({
         error: 'TABLE_NOT_OCCUPIED',
         message: 'This table is not currently in use. Please ask a staff member to activate ordering for you.',
@@ -284,8 +371,10 @@ export async function createOrder(req, res, next) {
     }
 
     let sessionId = null;
-    if (!isDelivery && table) {
-      let session = await TableSession.findOne({
+    if (!isDelivery && table && !isCounter) {
+    let session = null;
+    if (!isCounter) {
+      session = await TableSession.findOne({
         restaurantId,
         tableId: table._id,
         endedAt: null,
@@ -297,6 +386,7 @@ export async function createOrder(req, res, next) {
           startedAt: new Date(),
         });
       }
+    }
       sessionId = session._id;
     }
 
@@ -315,32 +405,47 @@ export async function createOrder(req, res, next) {
     );
 
     const isRoomOrder = !isDelivery && table?.tableType === 'room';
+    const railMode = settings.kitchen?.railModeEnabled === true;
+    const useRail = railMode && !isRoomOrder && !needsPrePay && !isCounter;
     const total = subtotalAfterDiscount + deliveryCharge;
+
+    let initialStatus;
+    if (isRoomOrder) initialStatus = 'pending_approval';
+    else if (needsPrePay) initialStatus = 'payment_pending';
+    else if (useRail) initialStatus = 'preparing';
+    else initialStatus = 'received';
+
     const orderData = {
       restaurantId,
-      orderType: isDelivery ? 'delivery' : 'dine_in',
+      orderType: isCounter ? 'counter' : isDelivery ? 'delivery' : 'dine_in',
       tableId: table?._id,
       tableNumber: table?.tableNumber,
       sessionId,
       customerId: customerId || undefined,
       customerName: customerNameFinal,
       customerPhone: customerPhoneFinal,
+      isTakeaway: isCounter ? Boolean(isTakeawayBody) : false,
       items: orderItems,
       subtotal,
       deliveryCharge,
       total,
       ...(appliedOffer && { appliedOffer }),
-      status: isRoomOrder ? 'pending_approval' : (needsPrePay ? 'payment_pending' : 'received'),
-      tableType: isRoomOrder ? 'room' : 'dine_in',
+      status: initialStatus,
+      tableType: isCounter ? 'counter' : isRoomOrder ? 'room' : 'dine_in',
       estimatedTime,
+      preparingAt: useRail ? new Date() : undefined,
       moodSelected: moodSelected ? String(moodSelected).trim().slice(0, 100) : undefined,
       payment: {
         method: paymentMethod,
         status: paymentMethod === 'cash' ? 'pending' : 'pending',
-        amount: Math.round(total * 100), // paise
+        amount: Math.round(total * 100),
         currency: settings.currency || 'INR',
       },
     };
+    if (useRail) {
+      const waves = buildWaveProgress(orderItems, settings.kitchen);
+      if (waves?.length) orderData.waveProgress = waves;
+    }
     if (isDelivery && deliveryPayload) {
       orderData.delivery = {
         address: String(deliveryPayload.address).trim().slice(0, 300),
@@ -350,6 +455,9 @@ export async function createOrder(req, res, next) {
     }
     const order = new Order(orderData);
     await order.save();
+
+    await deductItemStock(orderItems, restaurantId, req.app.get('io'));
+    await deductRecipeStock(orderItems, restaurantId);
 
     if (order.customerId) {
       await Customer.updateOne(
@@ -361,7 +469,6 @@ export async function createOrder(req, res, next) {
       );
     }
 
-    // Room orders: notify captain queue only; no kitchen, no print until approved
     const io = req.app.get('io');
     if (order.status === 'pending_approval') {
       if (io) {
@@ -384,15 +491,24 @@ export async function createOrder(req, res, next) {
 export async function createManualOrder(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { tableId, items } = req.body;
+    const { tableId, items, orderType: orderTypeBody, isTakeaway: isTakeawayBody, customerName, customerPhone } = req.body;
 
     if (!items || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ error: 'items (array) required' });
     }
 
-    const table = await Table.findOne({ _id: tableId, restaurantId, isActive: true });
-    if (!table) {
-      return res.status(400).json({ error: 'Valid tableId required' });
+    const isCounter = orderTypeBody === 'counter';
+    let table;
+    if (isCounter) {
+      table = await Table.findOne({ restaurantId, tableType: 'counter', isActive: true });
+      if (!table) {
+        table = await Table.create({ restaurantId, tableType: 'counter', tableNumber: 0, label: 'Counter Pickup', isActive: true, qrToken: `counter_${restaurantId}_${Date.now()}` });
+      }
+    } else {
+      table = await Table.findOne({ _id: tableId, restaurantId, isActive: true });
+      if (!table) {
+        return res.status(400).json({ error: 'Valid tableId required' });
+      }
     }
 
     const menuItemIds = items.map((i) => i.menuItemId).filter(Boolean);
@@ -430,6 +546,25 @@ export async function createManualOrder(req, res, next) {
           price = sentPrice;
         }
       }
+      let selectedModifiers = [];
+      const rawModifiers = Array.isArray(line.selectedModifiers) ? line.selectedModifiers : [];
+      const groups = menuItem.modifierGroups || [];
+      for (const grp of groups) {
+        const chosen = rawModifiers.filter((m) => String(m.modifierGroupId || m.groupId) === String(grp.id));
+        for (const ch of chosen) {
+          const opt = (grp.options || []).find((o) => String(o.id) === String(ch.optionId || ch.optionId));
+          if (opt) {
+            selectedModifiers.push({
+              modifierGroupId: grp.id,
+              optionId: opt.id,
+              label: opt.label || ch.label,
+              priceAdjust: Number(opt.priceAdjust) || 0,
+            });
+          }
+        }
+      }
+      const modifierTotal = selectedModifiers.reduce((s, m) => s + (Number(m.priceAdjust) || 0), 0);
+      price += modifierTotal;
       orderItems.push({
         menuItemId: menuItem._id,
         name: menuItem.name,
@@ -438,6 +573,9 @@ export async function createManualOrder(req, res, next) {
         instructions: line.instructions ? String(line.instructions).slice(0, 200) : undefined,
         variantKey: line.variantKey != null ? String(line.variantKey).slice(0, 50) : undefined,
         variantLabel: line.variantLabel != null ? String(line.variantLabel).slice(0, 100) : undefined,
+        selectedModifiers: selectedModifiers.length ? selectedModifiers : undefined,
+        courseOrder: menuItem.courseOrder ?? 3,
+        source: 'manual',
       });
       subtotal += price * qty;
       prepTimes.push({ prepTime: menuItem.prepTime ?? 10 });
@@ -448,35 +586,51 @@ export async function createManualOrder(req, res, next) {
     }
 
     const restaurant = await Restaurant.findById(restaurantId).select('settings name').lean();
-    let session = await TableSession.findOne({
-      restaurantId,
-      tableId: table._id,
-      endedAt: null,
-    });
-    if (!session) {
-      session = await TableSession.create({
+    let session = null;
+    if (!isCounter) {
+      session = await TableSession.findOne({
         restaurantId,
         tableId: table._id,
-        startedAt: new Date(),
+        endedAt: null,
       });
+      if (!session) {
+        session = await TableSession.create({
+          restaurantId,
+          tableId: table._id,
+          startedAt: new Date(),
+        });
+      }
     }
 
     const estimatedTime = await calculateETA(restaurantId, prepTimes);
+    const manualRail = restaurant?.settings?.kitchen?.railModeEnabled === true;
     const orderData = {
       restaurantId,
-      orderType: 'dine_in',
+      orderType: isCounter ? 'counter' : 'dine_in',
       tableId: table._id,
       tableNumber: table.tableNumber,
-      sessionId: session._id,
+      sessionId: session?._id || undefined,
+      tableType: isCounter ? 'counter' : table.tableType || 'dine_in',
+      isTakeaway: isCounter ? Boolean(isTakeawayBody) : false,
+      customerName: customerName ? String(customerName).trim().slice(0, 100) : undefined,
+      customerPhone: customerPhone ? String(customerPhone).trim().slice(0, 20) : undefined,
       items: orderItems,
       subtotal,
       deliveryCharge: 0,
       total: subtotal,
-      status: 'received',
+      status: manualRail ? 'preparing' : 'received',
+      preparingAt: manualRail ? new Date() : undefined,
       estimatedTime,
     };
+    if (manualRail) {
+      const waves = buildWaveProgress(orderItems, restaurant.settings.kitchen);
+      if (waves?.length) orderData.waveProgress = waves;
+    }
     const order = new Order(orderData);
     await order.save();
+
+    await deductItemStock(orderItems, restaurantId, req.app.get('io'));
+    await deductRecipeStock(orderItems, restaurantId);
 
     const io = req.app.get('io');
     if (io) {
@@ -486,6 +640,137 @@ export async function createManualOrder(req, res, next) {
     await printOrderReceipt(order, restaurant?.name || 'Restaurant');
 
     res.status(201).json(order);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Kitchen taps "Done" on a wave — marks it done_cooking. Auto-fire cron handles the rest. */
+export async function markWaveDone(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { orderId } = req.params;
+    const { courseOrder } = req.body;
+    if (courseOrder == null) {
+      return res.status(400).json({ error: 'courseOrder is required' });
+    }
+    const order = await Order.findOne({ _id: orderId, restaurantId });
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    if (!order.waveProgress?.length) {
+      return res.status(400).json({ error: 'Order has no wave progress (rail mode not active)' });
+    }
+    const wave = order.waveProgress.find((w) => w.courseOrder === Number(courseOrder) && w.status === 'active');
+    if (!wave) {
+      return res.status(400).json({ error: 'No active wave found for this courseOrder' });
+    }
+    wave.status = 'done_cooking';
+    wave.completedAt = new Date();
+    order.markModified('waveProgress');
+    await order.save();
+
+    const io = req.app.get('io');
+    if (io) {
+      const payload = order.toObject();
+      io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+      io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
+    }
+
+    const label = COURSE_LABELS[Number(courseOrder)] || 'food';
+    sendPushForOrder(order._id, `${label} ready!`, `Your ${label.toLowerCase()} is almost at your table!`)
+      .catch((err) => console.error('[push]', err.message));
+
+    res.json(order);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Mark wave done for multiple orders (batch). Used by KDS batch cards. */
+export async function markWaveDoneBatch(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { orderIds, courseOrder } = req.body;
+    if (!Array.isArray(orderIds) || !orderIds.length || courseOrder == null) {
+      return res.status(400).json({ error: 'orderIds (array) and courseOrder required' });
+    }
+    const orders = await Order.find({ _id: { $in: orderIds }, restaurantId });
+    const now = new Date();
+    const io = req.app.get('io');
+    const results = [];
+    for (const order of orders) {
+      if (!order.waveProgress?.length) continue;
+      const wave = order.waveProgress.find((w) => w.courseOrder === Number(courseOrder) && w.status === 'active');
+      if (!wave) continue;
+      wave.status = 'done_cooking';
+      wave.completedAt = now;
+      order.markModified('waveProgress');
+      await order.save();
+      results.push(order._id);
+      if (io) {
+        const payload = order.toObject();
+        io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+        io.of('/customer').to(`order:${order._id}`).emit('order:updated', payload);
+      }
+      const label = COURSE_LABELS[Number(courseOrder)] || 'food';
+      sendPushForOrder(order._id, `${label} ready!`, `Your ${label.toLowerCase()} is almost at your table!`)
+        .catch((err) => console.error('[push]', err.message));
+    }
+    res.json({ updated: results.length, orderIds: results });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Cafe KDS: mark specific line items as prepared. When all items in an order are prepared, set status to ready. */
+export async function markCafeItemsDone(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { entries } = req.body;
+    if (!Array.isArray(entries) || entries.length === 0) {
+      return res.status(400).json({ error: 'entries (array of { orderId, itemIndex, quantity }) required' });
+    }
+    const orderIds = [...new Set(entries.map((e) => e.orderId))];
+    const orders = await Order.find({ _id: { $in: orderIds }, restaurantId });
+    const orderMap = new Map(orders.map((o) => [o._id.toString(), o]));
+    const io = req.app.get('io');
+    const readyOrderIds = [];
+
+    for (const { orderId, itemIndex, quantity } of entries) {
+      const order = orderMap.get(orderId?.toString());
+      if (!order || itemIndex == null) continue;
+      const item = order.items?.[itemIndex];
+      if (!item) continue;
+      const qty = Math.min(Number(quantity) || 1, item.quantity - (item.preparedQty || 0));
+      if (qty <= 0) continue;
+      item.preparedQty = (item.preparedQty || 0) + qty;
+      order.markModified('items');
+    }
+
+    for (const order of orders) {
+      const allPrepared = (order.items || []).every(
+        (it) => (it.preparedQty || 0) >= (it.quantity || 1)
+      );
+      if (allPrepared && order.status !== 'ready' && order.status !== 'served' && order.status !== 'delivered') {
+        order.status = 'ready';
+        readyOrderIds.push(order._id);
+      }
+      await order.save();
+      if (io) {
+        const payload = order.toObject();
+        io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+        io.of('/customer').to(`order:${order._id}`).emit('order:updated', payload);
+      }
+    }
+
+    for (const orderId of readyOrderIds) {
+      const order = orderMap.get(orderId.toString());
+      if (order) {
+        sendPushForOrder(order._id, 'Order ready!', 'Your order is ready for pickup.')
+          .catch((err) => console.error('[push]', err.message));
+      }
+    }
+
+    res.json({ updated: orders.length, readyOrderIds });
   } catch (err) {
     next(err);
   }
@@ -513,12 +798,29 @@ function enrichOrderForKitchen(order) {
   const priorityLabel = isHigh ? 'High' : isMedium ? 'Medium' : 'Low';
   const itemCount = (order.items || []).length;
   const isSimpleOrder = itemCount <= SIMPLE_ORDER_MAX_ITEMS;
-  return {
+
+  const enriched = {
     ...order,
     guestWaitingMinutes: order.orderType === 'dine_in' ? guestWaitingMinutes : undefined,
     priorityLabel,
     isSimpleOrder,
   };
+
+  if (order.waveProgress?.length) {
+    const waves = order.waveProgress.map((w) => {
+      const waveItems = (order.items || []).filter((it) => (it.courseOrder || 3) === w.courseOrder);
+      return {
+        ...w,
+        courseLabel: COURSE_LABELS[w.courseOrder] || `Course ${w.courseOrder}`,
+        items: waveItems,
+        waitMinutes: w.firedAt ? Math.floor((now - new Date(w.firedAt).getTime()) / 60000) : guestWaitingMinutes,
+      };
+    });
+    enriched.waves = waves;
+    enriched.activeWave = waves.find((w) => w.status === 'active') || null;
+  }
+
+  return enriched;
 }
 
 function sortOrdersByKitchenPriority(orders) {
@@ -534,10 +836,120 @@ function sortOrdersByKitchenPriority(orders) {
   });
 }
 
+/** Rail-mode priority: wait time, course order, overdue bonus, table continuity. */
+function sortOrdersByRailPriority(orders) {
+  const now = Date.now();
+  const activeTableNumbers = new Set();
+  for (const o of orders) {
+    if (o.waveProgress?.some((w) => w.status === 'active')) {
+      activeTableNumbers.add(o.tableNumber);
+    }
+  }
+  return [...orders].sort((a, b) => {
+    const scoreA = computeRailScore(a, now, activeTableNumbers);
+    const scoreB = computeRailScore(b, now, activeTableNumbers);
+    return scoreB - scoreA;
+  });
+}
+
+function computeRailScore(order, now, activeTableNumbers) {
+  const created = new Date(order.createdAt).getTime();
+  const waitMinutes = Math.floor((now - created) / 60000);
+  const readyAt = getExpectedReadyAt(order);
+  const isOverdue = readyAt <= now && order.status !== 'ready' && order.status !== 'served' && order.status !== 'delivered';
+  const activeWave = order.waveProgress?.find((w) => w.status === 'active');
+  const courseOrder = activeWave?.courseOrder || 3;
+  const sameTableBonus = activeTableNumbers.has(order.tableNumber) ? 20 : 0;
+  return (waitMinutes * 10) - (courseOrder * 5) + (isOverdue ? 100 : 0) + sameTableBonus;
+}
+
+const CAFE_MAKE_NEXT_SINGLES_CAP = 8;
+
+/**
+ * Build cafe "Make Next" view: batch identical items across orders, then single-order cards, then queued.
+ * Only includes items where preparedQty < quantity. Used when segment === 'cafe' or settings.kitchen.cafeMode.
+ */
+function buildCafeMakeNext(orders) {
+  const preparingOrders = orders.filter(
+    (o) => (o.status === 'received' || o.status === 'preparing') && !o.waveProgress?.length
+  );
+  const readyOrders = orders.filter((o) => o.status === 'ready' || o.status === 'served' || o.status === 'delivered');
+  const doneToday = readyOrders.length;
+
+  const entriesByKey = new Map();
+  const orderIdToUnpreparedEntries = new Map();
+
+  for (const order of preparingOrders) {
+    const items = order.items || [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const qty = item.quantity || 1;
+      const prepared = item.preparedQty || 0;
+      if (prepared >= qty) continue;
+
+      const key = `${item.menuItemId}_${item.variantKey || ''}`;
+      const entry = {
+        orderId: order._id,
+        orderNumber: order.orderNumber,
+        itemIndex: i,
+        quantity: qty - prepared,
+        name: item.name,
+        variantLabel: item.variantLabel,
+        variantKey: item.variantKey,
+        menuItemId: item.menuItemId,
+      };
+      if (!entriesByKey.has(key)) {
+        entriesByKey.set(key, {
+          key,
+          name: item.name,
+          variantLabel: item.variantLabel,
+          variantKey: item.variantKey,
+          menuItemId: item.menuItemId,
+          entries: [],
+          orderIds: [],
+          totalQty: 0,
+        });
+      }
+      const group = entriesByKey.get(key);
+      group.entries.push(entry);
+      group.orderIds.push(order._id);
+      group.totalQty += entry.quantity;
+
+      if (!orderIdToUnpreparedEntries.has(order._id)) {
+        orderIdToUnpreparedEntries.set(order._id, { order, entries: [] });
+      }
+      orderIdToUnpreparedEntries.get(order._id).entries.push({ ...entry, key });
+    }
+  }
+
+  const orderIdsInBatches = new Set();
+  const batches = [];
+  for (const group of entriesByKey.values()) {
+    const uniqueOrders = new Set(group.entries.map((e) => e.orderId)).size;
+    if (group.totalQty >= 2 && uniqueOrders >= 2) {
+      batches.push(group);
+      group.entries.forEach((e) => orderIdsInBatches.add(e.orderId));
+    }
+  }
+
+  const singleOrderEntries = [...orderIdToUnpreparedEntries.entries()]
+    .map(([orderId, { order, entries }]) => {
+      const notInBatch = entries.filter((e) => !batches.some((b) => b.key === e.key));
+      return { orderId, order, items: notInBatch };
+    })
+    .filter((x) => x.items.length > 0)
+    .sort((a, b) => new Date(a.order.createdAt).getTime() - new Date(b.order.createdAt).getTime());
+
+  const singles = singleOrderEntries.slice(0, CAFE_MAKE_NEXT_SINGLES_CAP);
+  const queued = singleOrderEntries.slice(CAFE_MAKE_NEXT_SINGLES_CAP);
+
+  return { batches, singles, queued, doneToday };
+}
+
 export async function listOrders(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { status, limit = 50, view, tableType } = req.query;
+    const { status, limit = 50, view, tableType, station } = req.query;
     const filter = { restaurantId };
     if (status) {
       const statuses = status.split(',').map((s) => s.trim()).filter(Boolean);
@@ -553,11 +965,47 @@ export async function listOrders(req, res, next) {
       .sort({ createdAt: -1 })
       .limit(Math.min(Number(limit) || 50, 100))
       .lean();
+
+    if (station && view === 'kitchen') {
+      orders = orders.filter((o) => {
+        if (!o.waveProgress?.length) return true;
+        return o.waveProgress.some((w) => w.stationName === station && w.status !== 'served');
+      });
+    }
+
     if (view === 'kitchen' && orders.length > 0) {
-      orders = sortOrdersByKitchenPriority(orders);
+      const hasRail = orders.some((o) => o.waveProgress?.length);
+      orders = hasRail ? sortOrdersByRailPriority(orders) : sortOrdersByKitchenPriority(orders);
       orders = orders.map(enrichOrderForKitchen);
+
+      const restaurant = await Restaurant.findById(restaurantId)
+        .select('segment settings.kitchen.cafeMode')
+        .lean();
+      const isCafe =
+        restaurant?.segment === 'cafe' || restaurant?.settings?.kitchen?.cafeMode === true;
+      if (isCafe && !hasRail) {
+        const cafeMakeNext = buildCafeMakeNext(orders);
+        return res.json({ orders, ...cafeMakeNext });
+      }
     }
     res.json(orders);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function pipelineCounts(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const counts = await Order.aggregate([
+      { $match: { restaurantId: new mongoose.Types.ObjectId(restaurantId), status: { $in: ['received', 'preparing', 'ready'] }, createdAt: { $gte: today } } },
+      { $group: { _id: '$status', count: { $sum: 1 } } },
+    ]);
+    const result = { received: 0, preparing: 0, ready: 0 };
+    for (const c of counts) result[c._id] = c.count;
+    res.json(result);
   } catch (err) {
     next(err);
   }
@@ -697,8 +1145,15 @@ export async function getActiveOrdersByTable(req, res, next) {
           sessionId: openSession._id,
         })
           .sort({ createdAt: -1 })
-          .select('_id orderNumber status customerId')
+          .select('_id orderNumber status customerId customerName')
           .lean();
+        const sessionOrders = await Order.find({
+          restaurantId,
+          tableId: table._id,
+          sessionId: openSession._id,
+          status: { $nin: ['cancelled'] },
+        }).select('totalAmount').lean();
+        const runningTotal = sessionOrders.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
         let status = activeOrder ? activeOrder.status : 'pending_bill';
         if (latestOrder?.status === 'pending_approval') status = 'pending_captain';
         const isRoom = table.tableType === 'room';
@@ -718,6 +1173,8 @@ export async function getActiveOrdersByTable(req, res, next) {
           ...(openSession.billRequestedAt && { billRequestedAt: openSession.billRequestedAt }),
           sessionPaymentStatus: openSession.payment?.status === 'paid' ? 'paid' : 'unpaid',
           _customerId: latestOrder?.customerId,
+          customerName: latestOrder?.customerName || null,
+          runningTotal: Math.round(runningTotal * 100) / 100,
         };
         if (!isRoom) {
           const startedAt = openSession.startedAt;
@@ -958,6 +1415,74 @@ export async function assignRider(req, res, next) {
       .catch((err) => console.error('[push]', err.message));
 
     res.json(order);
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ---------- Split Bill ----------
+
+export async function splitBill(req, res, next) {
+  try {
+    const restaurantId = req.params.restaurantId;
+    const sessionId = req.params.sessionId;
+    const { type, numSplits, itemAssignments } = req.body;
+
+    const orders = await Order.find({
+      restaurantId,
+      sessionId,
+      status: { $nin: ['cancelled', 'rejected'] },
+    }).lean();
+
+    if (!orders.length) return res.status(404).json({ error: 'No orders found for this session' });
+
+    const allItems = [];
+    for (const order of orders) {
+      for (const item of order.items) {
+        allItems.push({
+          orderId: order._id,
+          orderNumber: order.orderNumber,
+          menuItemId: item.menuItemId,
+          name: item.name,
+          price: item.price,
+          quantity: item.quantity,
+          lineTotal: item.price * item.quantity,
+          variantLabel: item.variantLabel || null,
+        });
+      }
+    }
+
+    const grandTotal = allItems.reduce((sum, i) => sum + i.lineTotal, 0);
+
+    if (type === 'equal') {
+      const splits = Math.max(2, Number(numSplits) || 2);
+      const perPerson = Math.round((grandTotal / splits) * 100) / 100;
+      const splitResults = [];
+      for (let i = 0; i < splits; i++) {
+        splitResults.push({ label: `Person ${i + 1}`, amount: perPerson });
+      }
+      const remainder = Math.round((grandTotal - perPerson * splits) * 100) / 100;
+      if (remainder !== 0) splitResults[0].amount += remainder;
+
+      return res.json({ type: 'equal', grandTotal, splits: splitResults });
+    }
+
+    if (type === 'by_item') {
+      const assignments = itemAssignments || {};
+      const personTotals = {};
+      for (const item of allItems) {
+        const key = item.menuItemId?.toString() || item.name;
+        const person = assignments[key] || 'Unassigned';
+        personTotals[person] = (personTotals[person] || 0) + item.lineTotal;
+      }
+      const splits = Object.entries(personTotals).map(([label, amount]) => ({
+        label,
+        amount: Math.round(amount * 100) / 100,
+      }));
+      return res.json({ type: 'by_item', grandTotal, splits, items: allItems });
+    }
+
+    return res.json({ type: 'summary', grandTotal, items: allItems });
   } catch (err) {
     next(err);
   }

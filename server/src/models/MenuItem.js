@@ -7,6 +7,23 @@ const PriceVariantSchema = new Schema(
   { _id: false }
 );
 
+const ModifierOptionSchema = new Schema(
+  { id: { type: String, required: true }, label: { type: String, required: true }, priceAdjust: { type: Number, default: 0 } },
+  { _id: false }
+);
+
+const ModifierGroupSchema = new Schema(
+  {
+    id: { type: String, required: true },
+    name: { type: String, required: true },
+    required: { type: Boolean, default: false },
+    min: { type: Number, default: 0 },
+    max: { type: Number, default: 1 },
+    options: { type: [ModifierOptionSchema], default: [] },
+  },
+  { _id: false }
+);
+
 const MenuItemSchema = new Schema(
   {
     restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
@@ -15,6 +32,7 @@ const MenuItemSchema = new Schema(
     description: { type: String },
     price: { type: Number, required: true },
     priceVariants: { type: [PriceVariantSchema], default: undefined },
+    modifierGroups: { type: [ModifierGroupSchema], default: undefined },
     variantType: {
       type: String,
       enum: ['portion', 'zone', 'serving', 'piece', 'custom'],
@@ -34,6 +52,8 @@ const MenuItemSchema = new Schema(
     unavailableReason: { type: String, maxlength: 100 },
     isTodaysSpecial: { type: Boolean, default: false },
     isChefSpecial: { type: Boolean, default: false },
+    isLimitedTime: { type: Boolean, default: false },
+    limitedUntil: { type: Date, default: undefined },
     availableInSlots: { type: [String], default: undefined },
     sortOrder: { type: Number, default: 0 },
     avgRating: { type: Number, default: 0 },
@@ -41,6 +61,11 @@ const MenuItemSchema = new Schema(
     ingredients: { type: String },
     allergens: { type: [String], default: undefined },
     tasteProfile: { type: String },
+    courseOrder: { type: Number, default: 3, min: 1, max: 5 },
+    stationName: { type: String },
+    stockTrackingEnabled: { type: Boolean, default: false },
+    dailyStock: { type: Number, default: 0 },
+    stockRemaining: { type: Number, default: 0 },
   },
   { timestamps: true }
 );

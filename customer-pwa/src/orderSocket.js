@@ -19,7 +19,9 @@ export function subscribeOrderStatus(orderId, onStatusUpdate) {
     socket.emit('join_order', { orderId: String(orderId) });
   });
   socket.on('order:updated', (order) => {
-    if (order && order.status != null) onStatusUpdate(order.status);
+    if (order && order.status != null) {
+      onStatusUpdate(order.status, order.waveProgress || null);
+    }
   });
   return () => {
     socket.disconnect();

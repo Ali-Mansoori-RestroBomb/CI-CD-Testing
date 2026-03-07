@@ -40,7 +40,7 @@ import {
 } from './orderStorage.js';
 import { subscribeOrderStatus, subscribeTableSession, subscribeGroupCart } from './orderSocket.js';
 import { tryRegisterPushForOrder } from './utils/push.js';
-import { MOOD_OPTIONS, RECOMMENDED_CATEGORY, ALL_CATEGORY } from './constants/menu.js';
+import { MOOD_OPTIONS, RECOMMENDED_CATEGORY, ALL_CATEGORY, getCafeCategoryPriority } from './constants/menu.js';
 import {
   WhoDiningModal,
   GoodbyeView,
@@ -81,6 +81,7 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
   const [placing, setPlacing] = useState(false);
   const [orderResult, setOrderResult] = useState(null);
   const [orderStatus, setOrderStatus] = useState(null);
+  const [waveProgress, setWaveProgress] = useState(null);
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
   const [complaintView, setComplaintView] = useState(false);
   const [complaintSubmitted, setComplaintSubmitted] = useState(false);
@@ -406,8 +407,9 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
 
   useEffect(() => {
     if (!orderResult?._id) return;
-    const cleanup = subscribeOrderStatus(orderResult._id, (status) => {
+    const cleanup = subscribeOrderStatus(orderResult._id, (status, wp) => {
       setOrderStatus(status);
+      if (wp) setWaveProgress(wp);
       if (status === 'cancelled') {
         clearCurrentOrder(orderResult.restaurantId, orderResult.tableToken);
         setOrderResult(null);
@@ -824,7 +826,13 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
     (acc[item.category] = acc[item.category] || []).push(item);
     return acc;
   }, {});
-  const categoryKeys = Object.keys(itemsByCategory);
+  const categoryKeys = useMemo(() => {
+    const keys = Object.keys(itemsByCategory);
+    if (menu?.segment === 'cafe') {
+      return [...keys].sort((a, b) => getCafeCategoryPriority(a) - getCafeCategoryPriority(b));
+    }
+    return keys.sort((a, b) => a.localeCompare(b));
+  }, [itemsByCategory, menu?.segment]);
   const todaysSpecials = itemsFilteredByVeg.filter((item) => item.isTodaysSpecial);
   const chefSpecials = itemsFilteredByVeg.filter((item) => item.isChefSpecial);
   const recommendedFilteredBySearch =
@@ -976,6 +984,7 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
       <OrderConfirmation
         orderResult={orderResult}
         orderStatus={orderStatus}
+        waveProgress={waveProgress || orderResult?.waveProgress}
         served={served}
         reviewSubmitted={reviewSubmitted}
         setReviewSubmitted={setReviewSubmitted}
@@ -1024,15 +1033,32 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
   };
 
   if (view === 'whoDining') {
+    const sessionBasePath = deliveryOnly ? `/r/${restaurantId}/delivery` : `/r/${restaurantId}/t/${tableToken}`;
     return (
       <CinematicWhoDiningView
         restaurantName={restaurantName}
+        restaurantId={tableInfo?.restaurantId}
         customerName={customerName}
         customerPhone={customerPhone}
         setCustomerName={setCustomerName}
         setCustomerPhone={setCustomerPhone}
         onContinue={handleWhoDiningContinue}
         onSkip={handleWhoDiningSkip}
+        onOrderUsual={(items) => {
+          if (!items?.length) return;
+          items.forEach((i) =>
+            addToCart(
+              { _id: i.menuItemId, name: i.name, price: i.price },
+              i.qty || 1,
+              i.price,
+              i.variantKey,
+              i.variantLabel,
+              'reorder'
+            )
+          );
+          navigate(sessionBasePath ? `${sessionBasePath}/cart` : 'cart');
+        }}
+        sessionBasePath={sessionBasePath}
         loading={whoDiningLoading}
         error={error}
       />

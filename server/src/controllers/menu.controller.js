@@ -173,6 +173,11 @@ export async function createItem(req, res, next) {
       ingredients: ingredients ? String(ingredients).trim() : undefined,
       allergens: Array.isArray(allergens) ? allergens.filter((a) => String(a).trim()).map((a) => String(a).trim()) : undefined,
       tasteProfile: tasteProfile ? String(tasteProfile).trim() : undefined,
+      stockTrackingEnabled: req.body.stockTrackingEnabled === true,
+      dailyStock: Number(req.body.dailyStock) || 0,
+      stockRemaining: Number(req.body.dailyStock) || 0,
+      courseOrder: Number(req.body.courseOrder) || 3,
+      stationName: req.body.stationName ? String(req.body.stationName).trim() : undefined,
     });
     res.status(201).json(item);
   } catch (err) {
@@ -202,13 +207,21 @@ export async function updateItem(req, res, next) {
       'unavailableReason',
       'isTodaysSpecial',
       'isChefSpecial',
+      'isLimitedTime',
+      'limitedUntil',
       'availableInSlots',
       'sortOrder',
       'priceVariants',
+      'modifierGroups',
       'variantType',
       'ingredients',
       'allergens',
       'tasteProfile',
+      'stockTrackingEnabled',
+      'dailyStock',
+      'stockRemaining',
+      'courseOrder',
+      'stationName',
     ];
     const filtered = {};
     for (const k of allowed) {
@@ -230,6 +243,19 @@ export async function updateItem(req, res, next) {
       return res.status(404).json({ error: 'Menu item not found' });
     }
     res.json(item);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function resetAllStock(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const result = await MenuItem.updateMany(
+      { restaurantId, stockTrackingEnabled: true },
+      [{ $set: { stockRemaining: '$dailyStock', isAvailable: true, unavailableReason: null } }]
+    );
+    res.json({ modifiedCount: result.modifiedCount });
   } catch (err) {
     next(err);
   }

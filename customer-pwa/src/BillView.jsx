@@ -26,6 +26,7 @@ export default function BillView({
   onPayOnline,
   payingOnline,
   sessionPaymentStatus,
+  showRequestBill = true,
 }) {
   const { orders = [], restaurantName, tableNumber } = session;
   const billRequested = requestBillSent || !!(billRequestedAt ?? requestedAt);
@@ -183,7 +184,7 @@ export default function BillView({
           </button>
         )}
 
-        {!isPaid && (
+        {showRequestBill && !isPaid && (
           <button
             type="button"
             onClick={onRequestBill}

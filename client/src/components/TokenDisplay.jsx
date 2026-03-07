@@ -1,0 +1,148 @@
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { useAuthStore } from '../store/authStore.js';
+import { useSocket } from '../hooks/useSocket.js';
+import Button from './ui/Button.jsx';
+
+function playPickupChime() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const now = ctx.currentTime;
+
+    [523.25, 659.25, 783.99].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.frequency.value = freq;
+      osc.type = 'sine';
+      const start = now + i * 0.15;
+      gain.gain.setValueAtTime(0.2, start);
+      gain.gain.exponentialRampToValueAtTime(0.01, start + 0.3);
+      osc.start(start);
+      osc.stop(start + 0.3);
+    });
+  } catch (_) {}
+}
+
+const MAX_TOKENS = 20;
+
+export default function TokenDisplay({ fullScreen = false }) {
+  const user = useAuthStore((s) => s.user);
+  const restaurantId = user?.restaurantId;
+  const socket = useSocket();
+  const [readyTokens, setReadyTokens] = useState([]);
+  const [makingTokens, setMakingTokens] = useState([]);
+  const lastChimedRef = useRef(new Set());
+
+  const handleOrderReady = useCallback((order) => {
+    if (order?.orderType !== 'counter') return;
+    const token = order.orderNumber || order.tokenNumber;
+    if (!token) return;
+    if (!lastChimedRef.current.has(token)) {
+      lastChimedRef.current.add(token);
+      playPickupChime();
+    }
+    setReadyTokens((prev) => {
+      if (prev.some((t) => t.token === token)) return prev;
+      return [{ token, at: Date.now() }, ...prev].slice(0, MAX_TOKENS);
+    });
+    setMakingTokens((prev) => prev.filter((t) => t.token !== token));
+  }, []);
+
+  const handleOrderUpdated = useCallback((order) => {
+    if (order?.orderType !== 'counter') return;
+    const token = order.orderNumber || order.tokenNumber;
+    if (!token) return;
+    if (order.status === 'preparing') {
+      setMakingTokens((prev) => {
+        if (prev.some((t) => t.token === token)) return prev;
+        return [{ token, at: Date.now() }, ...prev].slice(0, MAX_TOKENS);
+      });
+    } else if (order.status === 'served' || order.status === 'delivered') {
+      setReadyTokens((prev) => prev.filter((t) => t.token !== token));
+      setMakingTokens((prev) => prev.filter((t) => t.token !== token));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!socket || !restaurantId) return;
+    socket.on('order:ready', handleOrderReady);
+    socket.on('order:updated', handleOrderUpdated);
+    return () => {
+      socket.off('order:ready', handleOrderReady);
+      socket.off('order:updated', handleOrderUpdated);
+    };
+  }, [socket, restaurantId, handleOrderReady, handleOrderUpdated]);
+
+  const dismiss = (token) => {
+    setReadyTokens((prev) => prev.filter((t) => t.token !== token));
+  };
+
+  if (readyTokens.length === 0 && makingTokens.length === 0 && !fullScreen) return null;
+
+  const containerClass = fullScreen
+    ? 'fixed inset-0 z-50 flex flex-col bg-gray-900 p-6'
+    : 'rounded-xl border border-gray-200 bg-white p-4 shadow-card';
+
+  return (
+    <div className={containerClass}>
+      {fullScreen && (
+        <div className="mb-4 flex items-center justify-between">
+          <h1 className="text-2xl font-bold text-white">Pickup Board</h1>
+        </div>
+      )}
+
+      {readyTokens.length > 0 && (
+        <div className={fullScreen ? 'mb-6' : 'mb-3'}>
+          <p className={`mb-2 text-xs font-semibold uppercase tracking-wider ${fullScreen ? 'text-green-400' : 'text-green-600'}`}>
+            Ready for pickup
+          </p>
+          <div className="flex flex-wrap gap-3">
+            {readyTokens.map((t) => (
+              <button
+                key={t.token}
+                onClick={() => dismiss(t.token)}
+                className={`flex flex-col items-center justify-center rounded-xl border-2 border-green-400 bg-green-50 transition hover:bg-green-100 ${
+                  fullScreen ? 'h-28 w-28' : 'h-20 w-20'
+                }`}
+              >
+                <span className={`font-bold text-green-700 ${fullScreen ? 'text-4xl' : 'text-2xl'}`}>
+                  #{t.token}
+                </span>
+                <span className="mt-0.5 text-[10px] text-green-600">READY</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {makingTokens.length > 0 && (
+        <div>
+          <p className={`mb-2 text-xs font-semibold uppercase tracking-wider ${fullScreen ? 'text-blue-400' : 'text-blue-600'}`}>
+            Making
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {makingTokens.map((t) => (
+              <div
+                key={t.token}
+                className={`flex items-center justify-center rounded-lg border border-blue-200 bg-blue-50 ${
+                  fullScreen ? 'h-16 w-16' : 'h-12 w-12'
+                }`}
+              >
+                <span className={`font-semibold text-blue-700 ${fullScreen ? 'text-xl' : 'text-sm'}`}>
+                  #{t.token}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {fullScreen && readyTokens.length === 0 && makingTokens.length === 0 && (
+        <div className="flex flex-1 items-center justify-center">
+          <p className="text-xl text-gray-500">No counter orders right now</p>
+        </div>
+      )}
+    </div>
+  );
+}

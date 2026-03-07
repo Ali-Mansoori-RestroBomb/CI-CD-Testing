@@ -190,6 +190,8 @@ export async function bulkCreate(req, res, next) {
         isAc: o.isAc === true,
         capacity: o.capacity != null ? Math.max(1, Math.min(99, Number(o.capacity) || 4)) : defaultCapacity,
       }));
+    } else if (body.tableType === 'counter' && (body.count === 1 || body.count == null)) {
+      items = [{ tableType: 'counter', label: body.label || 'Counter Pickup' }];
     } else if (typeof body.count === 'number' && body.count > 0) {
       const existing = await Table.find({ restaurantId }).select('tableNumber');
       const used = new Set(existing.map((t) => t.tableNumber));
@@ -221,7 +223,19 @@ export async function bulkCreate(req, res, next) {
       }
     }
     const created = [];
-    for (const { tableNumber, label, isAc, capacity: itemCapacity } of items) {
+    for (const item of items) {
+      const { tableNumber, label, isAc, capacity: itemCapacity, tableType: itemTableType } = item;
+      if (itemTableType === 'counter') {
+        const existingCounter = await Table.findOne({ restaurantId, tableType: 'counter' });
+        if (existingCounter) continue;
+        const table = await Table.create({
+          restaurantId,
+          tableType: 'counter',
+          label: label || 'Counter Pickup',
+        });
+        created.push(table);
+        continue;
+      }
       const exists = await Table.findOne({ restaurantId, tableNumber });
       if (exists) continue;
       const cap = itemCapacity != null ? Math.max(1, Math.min(99, Number(itemCapacity) || 4)) : 4;

@@ -4,10 +4,18 @@ import { COMPLAINT_CATEGORIES } from '@/constants/menu.js';
 
 const STEPS = ['received', 'preparing', 'ready', 'served'];
 const STEP_ORDER = { received: 0, preparing: 1, ready: 2, served: 3, delivered: 3 };
+const COURSE_LABELS = { 1: 'Starters', 2: 'Main Course', 3: 'Rice/Bread', 4: 'Desserts', 5: 'Beverages' };
+const WAVE_STATUS_MSG = {
+  queued: 'Up next',
+  active: 'Being prepared',
+  done_cooking: 'Almost at your table!',
+  served: 'Served',
+};
 
 export default function OrderConfirmation({
   orderResult,
   orderStatus,
+  waveProgress,
   served,
   reviewSubmitted,
   setReviewSubmitted,
@@ -24,6 +32,8 @@ export default function OrderConfirmation({
   sessionOrderCount,
   quickAddItems = [],
   onQuickAdd,
+  isCounter = false,
+  labels,
 }) {
   const [dishRatings, setDishRatings] = useState(() =>
     (orderResult.items || []).map((item) => ({
@@ -175,6 +185,7 @@ export default function OrderConfirmation({
     const id = setInterval(tick, 2000);
     return () => clearInterval(id);
   }, [etaMin, served, orderResult.createdAt]);
+  const servedLabel = labels?.served ?? 'Served';
   const statusLabel =
     effectiveStatus === 'received'
       ? 'Received'
@@ -183,7 +194,7 @@ export default function OrderConfirmation({
         : effectiveStatus === 'ready'
           ? 'Ready'
           : effectiveStatus === 'served' || effectiveStatus === 'delivered'
-            ? 'Served'
+            ? servedLabel
             : effectiveStatus === 'pending_approval'
               ? 'Awaiting Captain Approval'
               : effectiveStatus === 'rejected'
@@ -211,7 +222,14 @@ export default function OrderConfirmation({
                 </svg>
               </div>
               <h2 className="mt-3 text-xl font-semibold text-gray-900">Order confirmed!</h2>
-              <p className="text-sm font-medium text-gray-500">#{orderResult.orderNumber}</p>
+              {isCounter ? (
+                <>
+                  <p className="mt-2 text-center text-2xl font-bold tracking-wide text-primary-600">#{orderResult.orderNumber}</p>
+                  <p className="mt-1 text-sm text-gray-500">Pick up at counter when ready</p>
+                </>
+              ) : (
+                <p className="text-sm font-medium text-gray-500">#{orderResult.orderNumber}</p>
+              )}
             </div>
           )}
           {isPendingApproval && (
@@ -221,14 +239,59 @@ export default function OrderConfirmation({
             </>
           )}
 
-          {/* 4-step timeline */}
-          {!isPendingApproval && (
+          {/* Course wave timeline (Smart KOT Rail) */}
+          {!isPendingApproval && waveProgress?.length > 0 && (
+            <div className="mb-5">
+              <div className="space-y-2">
+                {waveProgress.map((wave, i) => {
+                  const label = COURSE_LABELS[wave.courseOrder] || `Course ${wave.courseOrder}`;
+                  const isServed = wave.status === 'served';
+                  const isDoneCooking = wave.status === 'done_cooking';
+                  const isActive = wave.status === 'active';
+                  const isQueued = wave.status === 'queued';
+                  return (
+                    <div key={wave.courseOrder} className="flex items-center gap-3">
+                      <div className="flex flex-col items-center">
+                        <div
+                          className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold transition-all duration-300 ${
+                            isServed
+                              ? 'bg-green-500 text-white'
+                              : isDoneCooking
+                                ? 'bg-blue-500 text-white'
+                                : isActive
+                                  ? 'bg-primary-500 text-white animate-pulse'
+                                  : 'border-2 border-gray-300 bg-white text-gray-400'
+                          }`}
+                        >
+                          {isServed ? '✓' : isDoneCooking ? '!' : i + 1}
+                        </div>
+                        {i < waveProgress.length - 1 && (
+                          <div className={`mt-1 h-4 w-0.5 ${isServed ? 'bg-green-400' : 'bg-gray-200'}`} />
+                        )}
+                      </div>
+                      <div className="flex-1">
+                        <p className={`text-sm font-semibold ${isActive || isDoneCooking ? 'text-gray-900' : isServed ? 'text-green-700' : 'text-gray-400'}`}>
+                          {label}
+                        </p>
+                        <p className={`text-xs ${isActive ? 'text-primary-600 font-medium' : isDoneCooking ? 'text-blue-600 font-medium' : isServed ? 'text-green-600' : 'text-gray-400'}`}>
+                          {WAVE_STATUS_MSG[wave.status] || wave.status}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Legacy 4-step timeline */}
+          {!isPendingApproval && (!waveProgress || waveProgress.length === 0) && (
             <div className="mb-5">
               <div className="flex items-center justify-between gap-1">
                 {STEPS.map((step, i) => {
                   const isDone = currentStepIndex > i || (currentStepIndex === i && (effectiveStatus === 'served' || effectiveStatus === 'delivered'));
                   const isActive = currentStepIndex === i && !isDone;
-                  const label = step.charAt(0).toUpperCase() + step.slice(1);
+                  const label = step === 'served' ? servedLabel : step.charAt(0).toUpperCase() + step.slice(1);
                   return (
                     <div key={step} className="flex flex-1 flex-col items-center">
                       <div className="flex w-full items-center">
@@ -327,7 +390,7 @@ export default function OrderConfirmation({
             >
               Order more
             </button>
-            {sessionOrderCount > 0 && (
+            {sessionOrderCount > 0 && !isCounter && (
               <button
                 type="button"
                 onClick={onViewBill}

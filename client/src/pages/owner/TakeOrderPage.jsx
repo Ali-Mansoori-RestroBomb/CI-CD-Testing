@@ -10,6 +10,8 @@ import EmptyState from '../../components/ui/EmptyState.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import Input from '../../components/ui/Input.jsx';
 import { IconOrders } from '../../components/icons/index.jsx';
+import { useRestaurant } from '../../context/RestaurantContext.jsx';
+import { getLabels } from '../../utils/labels.js';
 
 function CartLine({ line, onQtyChange, onRemove }) {
   const lineKey = `${line.menuItemId}-${line.variantKey ?? line.price}`;
@@ -52,10 +54,13 @@ export default function TakeOrderPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
+  const restaurant = useRestaurant();
   const restaurantId = user?.restaurantId;
+  const labels = getLabels(restaurant?.segment);
 
   const tableIdFromUrl = searchParams.get('tableId') || '';
 
+  const [mode, setMode] = useState(tableIdFromUrl ? 'table' : 'table');
   const [tables, setTables] = useState([]);
   const [items, setItems] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -63,8 +68,12 @@ export default function TakeOrderPage() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [lastOrderNumber, setLastOrderNumber] = useState('');
 
   const [selectedTableId, setSelectedTableId] = useState(tableIdFromUrl || '');
+  const [counterName, setCounterName] = useState('');
+  const [counterPhone, setCounterPhone] = useState('');
+  const [isTakeaway, setIsTakeaway] = useState(false);
   const [cart, setCart] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -159,8 +168,9 @@ export default function TakeOrderPage() {
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!restaurantId || !selectedTableId) {
-      setError('Please select a table');
+    const isCounter = mode === 'counter';
+    if (!restaurantId || (!isCounter && !selectedTableId)) {
+      setError(isCounter ? 'Something went wrong' : 'Please select a table');
       return;
     }
     if (cart.length === 0) {
@@ -169,25 +179,44 @@ export default function TakeOrderPage() {
     }
     setError('');
     setSubmitting(true);
+    const payload = {
+      items: cart.map((c) => ({
+        menuItemId: c.menuItemId,
+        quantity: c.quantity,
+        price: c.price,
+        variantKey: c.variantKey ?? undefined,
+        variantLabel: c.variantLabel ?? undefined,
+        instructions: c.instructions || undefined,
+      })),
+    };
+    if (isCounter) {
+      payload.orderType = 'counter';
+      payload.isTakeaway = isTakeaway;
+      if (counterName.trim()) payload.customerName = counterName.trim();
+      if (counterPhone.trim()) payload.customerPhone = counterPhone.trim();
+    } else {
+      payload.tableId = selectedTableId;
+    }
     axios
-      .post(`/restaurants/${restaurantId}/orders/manual`, {
-        tableId: selectedTableId,
-        items: cart.map((c) => ({
-          menuItemId: c.menuItemId,
-          quantity: c.quantity,
-          price: c.price,
-          variantKey: c.variantKey ?? undefined,
-          variantLabel: c.variantLabel ?? undefined,
-          instructions: c.instructions || undefined,
-        })),
-      })
-      .then(() => {
-        setSuccess('Order placed.');
+      .post(`/restaurants/${restaurantId}/orders/manual`, payload)
+      .then(({ data }) => {
+        const orderNum = data?.orderNumber || '';
+        if (isCounter && orderNum) {
+          setLastOrderNumber(orderNum);
+          setSuccess(`Order placed — Token #${orderNum}`);
+        } else {
+          setSuccess('Order placed.');
+        }
         setCart([]);
-        setTimeout(() => {
-          setSuccess('');
-          navigate('/table-map');
-        }, 1500);
+        setCounterName('');
+        setCounterPhone('');
+        setIsTakeaway(false);
+        if (!isCounter) {
+          setTimeout(() => {
+            setSuccess('');
+            navigate('/table-map');
+          }, 1500);
+        }
       })
       .catch((err) => setError(err.response?.data?.error || 'Failed to place order'))
       .finally(() => setSubmitting(false));
@@ -219,9 +248,26 @@ export default function TakeOrderPage() {
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader
-        title="Take order"
-        description="Select a table and add items. Session starts automatically if the table is free."
+        title={labels.takeOrder}
+        description={mode === 'counter' ? 'Counter walk-in order — no table needed.' : `Select a ${labels.table.toLowerCase()} and add items. Session starts automatically if the ${labels.table.toLowerCase()} is free.`}
       />
+
+      <div className="mb-4 flex gap-1 rounded-lg border border-gray-200 bg-gray-50 p-1">
+        <button
+          type="button"
+          onClick={() => { setMode('table'); setLastOrderNumber(''); setSuccess(''); }}
+          className={`flex-1 rounded-md px-4 py-2 text-sm font-medium transition ${mode === 'table' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+        >
+          {labels.tables}
+        </button>
+        <button
+          type="button"
+          onClick={() => { setMode('counter'); setLastOrderNumber(''); setSuccess(''); }}
+          className={`flex-1 rounded-md px-4 py-2 text-sm font-medium transition ${mode === 'counter' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+        >
+          Counter
+        </button>
+      </div>
 
       {error && (
         <Alert variant="error" className="mb-4" onDismiss={() => setError('')}>
@@ -234,24 +280,54 @@ export default function TakeOrderPage() {
         </Alert>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-6">
-        <Card>
-          <label className="mb-2 block text-sm font-medium text-gray-700">Table</label>
-          <select
-            value={selectedTableId}
-            onChange={(e) => setSelectedTableId(e.target.value)}
-            className="w-full max-w-xs rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20"
-            required
-          >
-            <option value="">Select table</option>
-            {tables.map((t) => (
-              <option key={t._id} value={t._id}>
-                Table {t.tableNumber}
-                {t.label ? ` — ${t.label}` : ''}
-              </option>
-            ))}
-          </select>
+      {mode === 'counter' && lastOrderNumber && !cart.length && (
+        <Card className="mb-4 text-center">
+          <p className="text-sm text-gray-500">Token number</p>
+          <p className="text-4xl font-bold text-primary-600">#{lastOrderNumber}</p>
+          <p className="mt-1 text-sm text-gray-500">{isTakeaway ? 'Takeaway' : 'Counter pickup'}</p>
+          <Button variant="secondary" className="mt-3" onClick={() => { setLastOrderNumber(''); setSuccess(''); }}>
+            New order
+          </Button>
         </Card>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-6">
+        {mode === 'table' ? (
+          <Card>
+            <label className="mb-2 block text-sm font-medium text-gray-700">{labels.table}</label>
+            <select
+              value={selectedTableId}
+              onChange={(e) => setSelectedTableId(e.target.value)}
+              className="w-full max-w-xs rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20"
+              required
+            >
+              <option value="">Select {labels.table.toLowerCase()}</option>
+              {tables.map((t) => (
+                <option key={t._id} value={t._id}>
+                  {labels.table} {t.tableNumber}
+                  {t.label ? ` — ${t.label}` : ''}
+                </option>
+              ))}
+            </select>
+          </Card>
+        ) : (
+          <Card>
+            <div className="flex flex-wrap gap-4">
+              <div className="min-w-0 flex-1">
+                <label className="mb-1 block text-sm font-medium text-gray-700">Customer name</label>
+                <Input value={counterName} onChange={(e) => setCounterName(e.target.value)} placeholder="Optional" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <label className="mb-1 block text-sm font-medium text-gray-700">Phone</label>
+                <Input value={counterPhone} onChange={(e) => setCounterPhone(e.target.value)} placeholder="Optional" />
+              </div>
+            </div>
+            <label className="mt-3 flex items-center gap-2 text-sm text-gray-700">
+              <input type="checkbox" checked={isTakeaway} onChange={(e) => setIsTakeaway(e.target.checked)} className="rounded border-gray-300 text-primary-600 focus:ring-primary-500" />
+              Takeaway
+            </label>
+          </Card>
+        )}
 
         <div className="grid gap-6 lg:grid-cols-2">
           <div>
@@ -386,9 +462,9 @@ export default function TakeOrderPage() {
                   variant="primary"
                   className="mt-4 w-full"
                   loading={submitting}
-                  disabled={cart.length === 0 || !selectedTableId}
+                  disabled={cart.length === 0 || (mode === 'table' && !selectedTableId)}
                 >
-                  Place order
+                  {mode === 'counter' ? 'Place counter order' : 'Place order'}
                 </Button>
               </>
             )}

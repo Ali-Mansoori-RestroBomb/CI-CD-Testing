@@ -1,23 +1,44 @@
 /**
  * Plan features and prices. Single source of truth for gating.
- * PRD v6.1: Starter (up to 15 tables, no mood/analytics/digest/delivery/waitlist/group/push/invoice/csv);
- * Growth+ = mood, analytics, digest, delivery, waitlist, groupOrder, push, invoice, csvImport, unlimited tables.
+ * PRD v6.1: Starter (up to 15 tables); Growth+ = mood, analytics, digest, delivery, waitlist, groupOrder, push, invoice, csvImport.
+ * Segment-based: Cafe / Restaurant bundles + custom tier with featureOverrides.
  */
+
+const ALL_FALSE = {
+  tableLimit: 15,
+  mood: false,
+  analytics: false,
+  digest: false,
+  delivery: false,
+  waitlist: false,
+  groupOrder: false,
+  push: false,
+  invoice: false,
+  csvImport: false,
+  onlinePayments: false,
+  roomService: false,
+  cafeMode: false,
+  upsell: false,
+  sizeNudge: false,
+  repeatCustomer: false,
+  waveKds: false,
+  customerCourseTracking: false,
+  kitchenNarrator: false,
+  adaptiveEta: false,
+  captainApp: false,
+  whatsappKitchenAlerts: false,
+  inventory: false,
+  shiftReports: false,
+  splitBill: false,
+  profitabilityAnalytics: false,
+  menuMatrix: false,
+  purchaseSuggestions: false,
+};
 
 export const PLAN_FEATURES = {
   starter: {
+    ...ALL_FALSE,
     tableLimit: 15,
-    mood: false,
-    analytics: false,
-    digest: false,
-    delivery: false,
-    waitlist: false,
-    groupOrder: false,
-    push: false,
-    invoice: false,
-    csvImport: false,
-    onlinePayments: false,
-    roomService: false,
   },
   growth: {
     tableLimit: null,
@@ -32,6 +53,22 @@ export const PLAN_FEATURES = {
     csvImport: true,
     onlinePayments: true,
     roomService: true,
+    cafeMode: true,
+    upsell: true,
+    sizeNudge: true,
+    repeatCustomer: true,
+    waveKds: true,
+    customerCourseTracking: true,
+    kitchenNarrator: false,
+    adaptiveEta: true,
+    captainApp: false,
+    whatsappKitchenAlerts: false,
+    inventory: true,
+    shiftReports: true,
+    splitBill: true,
+    profitabilityAnalytics: false,
+    menuMatrix: false,
+    purchaseSuggestions: false,
   },
   pro: {
     tableLimit: null,
@@ -46,6 +83,22 @@ export const PLAN_FEATURES = {
     csvImport: true,
     onlinePayments: true,
     roomService: true,
+    cafeMode: true,
+    upsell: true,
+    sizeNudge: true,
+    repeatCustomer: true,
+    waveKds: true,
+    customerCourseTracking: true,
+    kitchenNarrator: true,
+    adaptiveEta: true,
+    captainApp: true,
+    whatsappKitchenAlerts: true,
+    inventory: true,
+    shiftReports: true,
+    splitBill: true,
+    profitabilityAnalytics: true,
+    menuMatrix: true,
+    purchaseSuggestions: true,
   },
   enterprise: {
     tableLimit: null,
@@ -60,6 +113,26 @@ export const PLAN_FEATURES = {
     csvImport: true,
     onlinePayments: true,
     roomService: true,
+    cafeMode: true,
+    upsell: true,
+    sizeNudge: true,
+    repeatCustomer: true,
+    waveKds: true,
+    customerCourseTracking: true,
+    kitchenNarrator: true,
+    adaptiveEta: true,
+    captainApp: true,
+    whatsappKitchenAlerts: true,
+    inventory: true,
+    shiftReports: true,
+    splitBill: true,
+    profitabilityAnalytics: true,
+    menuMatrix: true,
+    purchaseSuggestions: true,
+  },
+  custom: {
+    ...ALL_FALSE,
+    tableLimit: 15,
   },
 };
 
@@ -70,6 +143,112 @@ export const PLAN_PRICES_INR = {
   pro: { monthly: 6999, yearly: 69990 },
   enterprise: { monthly: null, yearly: null },
 };
+
+/** Segment plan preset: feature overrides + tier. Used when superadmin selects a template. */
+const CAFE_STARTER_OVERRIDES = {
+  tableLimit: 10,
+  mood: false,
+  analytics: false,
+  digest: false,
+  delivery: false,
+  waitlist: false,
+  groupOrder: false,
+  push: true,
+  invoice: false,
+  csvImport: false,
+  onlinePayments: false,
+  roomService: false,
+  cafeMode: true,
+  upsell: false,
+  sizeNudge: true,
+  repeatCustomer: false,
+  waveKds: false,
+  customerCourseTracking: false,
+  kitchenNarrator: false,
+  adaptiveEta: false,
+  captainApp: false,
+  whatsappKitchenAlerts: false,
+  inventory: false,
+  shiftReports: true,
+  splitBill: false,
+  profitabilityAnalytics: false,
+  menuMatrix: false,
+  purchaseSuggestions: false,
+};
+
+const CAFE_GROWTH_OVERRIDES = {
+  tableLimit: null,
+  push: true,
+  cafeMode: true,
+  sizeNudge: true,
+  upsell: true,
+  repeatCustomer: true,
+  analytics: true,
+  onlinePayments: true,
+  csvImport: true,
+  delivery: false,
+  waveKds: false,
+  kitchenNarrator: false,
+  mood: false,
+  digest: false,
+  waitlist: false,
+  groupOrder: false,
+  invoice: false,
+  roomService: false,
+  customerCourseTracking: false,
+  adaptiveEta: false,
+  captainApp: false,
+  whatsappKitchenAlerts: false,
+  inventory: true,
+  shiftReports: true,
+  splitBill: true,
+  profitabilityAnalytics: false,
+  menuMatrix: false,
+  purchaseSuggestions: false,
+};
+
+/** Template key → { tier, featureOverrides, label, monthlyPrice, yearlyPrice }. */
+export const SEGMENT_PLAN_TEMPLATES = {
+  cafe_starter: {
+    tier: 'custom',
+    featureOverrides: CAFE_STARTER_OVERRIDES,
+    label: 'Cafe Starter',
+    monthlyPrice: 699,
+    yearlyPrice: 6990,
+  },
+  cafe_growth: {
+    tier: 'custom',
+    featureOverrides: CAFE_GROWTH_OVERRIDES,
+    label: 'Cafe Growth',
+    monthlyPrice: 1499,
+    yearlyPrice: 14990,
+  },
+  restaurant_starter: {
+    tier: 'starter',
+    featureOverrides: {},
+    label: 'Restaurant Starter',
+    monthlyPrice: 999,
+    yearlyPrice: 9990,
+  },
+  restaurant_growth: {
+    tier: 'growth',
+    featureOverrides: {},
+    label: 'Restaurant Growth',
+    monthlyPrice: 2499,
+    yearlyPrice: 24990,
+  },
+  restaurant_pro: {
+    tier: 'pro',
+    featureOverrides: {},
+    label: 'Restaurant Pro',
+    monthlyPrice: 4999,
+    yearlyPrice: 49990,
+  },
+};
+
+export function applySegmentTemplate(templateKey) {
+  return SEGMENT_PLAN_TEMPLATES[templateKey] || null;
+}
 
 /** Starter: kitchen + manager + cashier. Growth+: kitchen, manager, supervisor, cashier, captain. */
 export function getAllowedStaffRoles(restaurant) {
@@ -85,7 +264,10 @@ export function getPlanFeatures(restaurant) {
   if (overrides && typeof overrides === 'object') {
     const baseKeys = Object.keys(PLAN_FEATURES.starter);
     for (const key of Object.keys(overrides)) {
-      if (baseKeys.includes(key) && typeof overrides[key] === 'boolean') {
+      if (!baseKeys.includes(key)) continue;
+      if (key === 'tableLimit' && (typeof overrides[key] === 'number' || overrides[key] === null)) {
+        base[key] = overrides[key];
+      } else if (typeof overrides[key] === 'boolean') {
         base[key] = overrides[key];
       }
     }

@@ -18,6 +18,7 @@ router.delete('/restaurants/:restaurantId/waitlist/entry/:entryId', publicContro
 router.get('/restaurants/:restaurantId/reviews/dish-summary', publicController.getDishSummary);
 router.post('/restaurants/:restaurantId/customers/identify', publicController.identifyCustomer);
 router.get('/restaurants/:restaurantId/customers/suggestions', publicController.getCustomerSuggestions);
+router.get('/restaurants/:restaurantId/customer-history', publicController.getCustomerHistory);
 router.post('/restaurants/:restaurantId/mood-suggestions', publicController.getMoodSuggestions);
 router.post('/restaurants/:restaurantId/menu-chat', publicController.menuChat);
 router.post('/restaurants/:restaurantId/bill-request', publicController.requestBill);

@@ -2,6 +2,7 @@ import cron from 'node-cron';
 import Complaint from '../models/Complaint.js';
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
+import MenuItem from '../models/MenuItem.js';
 import { generateAndSaveDigest } from './digest.service.js';
 import {
   PRD_MOODS,
@@ -10,6 +11,8 @@ import {
 } from './moodPresets.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { sendWhatsApp } from './whatsapp.service.js';
+import { sendPushForOrder } from './push.service.js';
+import { buildCooccurrenceMap, shouldBuildForRestaurant } from './cooccurrence.service.js';
 
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
 const THIRTY_MIN_MS = 30 * 60 * 1000;
@@ -144,6 +147,113 @@ export function startMoodPresetsCron() {
   console.log('[cron] Daily mood presets cron started (4 AM Asia/Kolkata)');
 }
 
+const COURSE_LABELS = { 1: 'Starters', 2: 'Main Course', 3: 'Rice/Bread', 4: 'Desserts', 5: 'Beverages' };
+
+/**
+ * Wave auto-fire: every 30s, find done_cooking waves past their buffer and advance them.
+ * Uses setInterval since node-cron doesn't support sub-minute scheduling.
+ */
+export function startWaveFireInterval(io) {
+  const INTERVAL_MS = 30_000;
+  setInterval(async () => {
+    try {
+      const railRestaurants = await Restaurant.find({
+        'settings.kitchen.railModeEnabled': true,
+        isSuspended: { $ne: true },
+      }).select('_id settings.kitchen.autoFireBufferMinutes').lean();
+      if (!railRestaurants.length) return;
+
+      const restaurantIds = railRestaurants.map((r) => r._id);
+      const bufferByRestaurant = Object.fromEntries(
+        railRestaurants.map((r) => [r._id.toString(), (r.settings?.kitchen?.autoFireBufferMinutes ?? 3) * 60 * 1000])
+      );
+
+      const orders = await Order.find({
+        restaurantId: { $in: restaurantIds },
+        status: 'preparing',
+        'waveProgress.status': 'done_cooking',
+      });
+
+      const now = new Date();
+      for (const order of orders) {
+        const buffer = bufferByRestaurant[order.restaurantId.toString()] ?? 3 * 60 * 1000;
+        let changed = false;
+        for (const wave of order.waveProgress) {
+          if (wave.status !== 'done_cooking' || !wave.completedAt) continue;
+          if (now.getTime() - new Date(wave.completedAt).getTime() < buffer) continue;
+
+          wave.status = 'served';
+          wave.servedAt = now;
+          changed = true;
+
+          const nextWave = order.waveProgress.find((w) => w.status === 'queued');
+          if (nextWave) {
+            nextWave.status = 'active';
+            nextWave.firedAt = now;
+            const nextLabel = COURSE_LABELS[nextWave.courseOrder] || 'Next course';
+            const prevLabel = COURSE_LABELS[wave.courseOrder] || 'course';
+            sendPushForOrder(order._id, `Enjoy your ${prevLabel.toLowerCase()}!`, `${nextLabel} is now being prepared.`)
+              .catch((err) => console.error('[push]', err.message));
+          } else {
+            order.status = 'ready';
+            order.readyAt = now;
+            sendPushForOrder(order._id, 'Enjoy your meal!', 'All courses are ready.')
+              .catch((err) => console.error('[push]', err.message));
+          }
+        }
+        if (changed) {
+          order.markModified('waveProgress');
+          await order.save();
+          if (io) {
+            const payload = order.toObject();
+            io.to(`restaurant:${order.restaurantId}`).emit('order:updated', payload);
+            io.of('/customer').to(`order:${order._id}`).emit('order:updated', payload);
+            if (order.status === 'ready') {
+              io.to(`restaurant:${order.restaurantId}`).emit('order:ready', payload);
+              if (order.sessionId) {
+                io.of('/customer').to(`session:${order.sessionId}`).emit('order:ready_at_table', {
+                  orderNumber: order.orderNumber,
+                  tableNumber: order.tableNumber,
+                  status: 'ready',
+                });
+              }
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.error('[wave-fire] Auto-fire interval error:', err);
+    }
+  }, INTERVAL_MS);
+  console.log('[wave-fire] Wave auto-fire interval started (every 30s)');
+}
+
+/** Notify customer when their order is overdue (preparing + past ETA + 10 min). */
+export function startDelayNotificationCron() {
+  cron.schedule('*/5 * * * *', async () => {
+    try {
+      const now = Date.now();
+      const orders = await Order.find({
+        status: 'preparing',
+        delayNotifiedAt: null,
+        estimatedTime: { $exists: true },
+      }).select('_id createdAt estimatedTime').lean();
+
+      for (const order of orders) {
+        const created = new Date(order.createdAt).getTime();
+        const overdueThreshold = created + ((order.estimatedTime || 15) + 10) * 60 * 1000;
+        if (now < overdueThreshold) continue;
+        sendPushForOrder(order._id, 'Taking a little longer', 'Your order is taking a little longer — thank you for your patience.')
+          .catch((err) => console.error('[push]', err.message));
+        await Order.updateOne({ _id: order._id }, { $set: { delayNotifiedAt: new Date() } });
+      }
+    } catch (err) {
+      console.error('[cron] Delay notification error:', err);
+    }
+  });
+  console.log('[cron] Delay notification cron started (every 5 min)');
+}
+
 /** Cancel payment_pending orders older than 30 minutes (payment timeout). */
 export function startPaymentTimeoutCron() {
   cron.schedule('*/10 * * * *', async () => {
@@ -168,4 +278,57 @@ export function startPaymentTimeoutCron() {
     }
   });
   console.log('[cron] Payment timeout cron started (every 10 min)');
+}
+
+/**
+ * Daily 2 AM: build co-occurrence maps for restaurants with 50+ orders (for upsell pairings).
+ */
+export function startCooccurrenceCron() {
+  cron.schedule(
+    '0 2 * * *',
+    async () => {
+      try {
+        const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+        const counts = await Order.aggregate([
+          { $match: { restaurantId: { $exists: true }, status: { $in: ['served', 'delivered'] }, createdAt: { $gte: thirtyDaysAgo } } },
+          { $group: { _id: '$restaurantId', count: { $sum: 1 } } },
+          { $match: { count: { $gte: 50 } } },
+        ]);
+        for (const row of counts) {
+          if (!shouldBuildForRestaurant(row.count)) continue;
+          try {
+            await buildCooccurrenceMap(row._id);
+            console.log(`[cron] Co-occurrence built for restaurant ${row._id}`);
+          } catch (e) {
+            console.error(`[cron] Co-occurrence error for ${row._id}:`, e.message);
+          }
+        }
+      } catch (err) {
+        console.error('[cron] Co-occurrence cron error:', err);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Co-occurrence daily cron started (2 AM Asia/Kolkata)');
+}
+
+export function startStockResetCron() {
+  cron.schedule(
+    '0 0 * * *',
+    async () => {
+      try {
+        const result = await MenuItem.updateMany(
+          { stockTrackingEnabled: true, dailyStock: { $gt: 0 } },
+          [{ $set: { stockRemaining: '$dailyStock', isAvailable: true, unavailableReason: null } }]
+        );
+        if (result.modifiedCount > 0) {
+          console.log(`[cron] Reset daily stock for ${result.modifiedCount} menu item(s)`);
+        }
+      } catch (err) {
+        console.error('[cron] Stock reset cron error:', err);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Stock reset midnight cron started (midnight Asia/Kolkata)');
 }

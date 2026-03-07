@@ -9,7 +9,8 @@
     "start:cluster": "node cluster.js",
     "dev": "node --watch server.js",
     "dev:cluster": "node --watch cluster.js",
-    "seed": "node src/scripts/seedAdmin.js"
+    "seed": "node src/scripts/seedAdmin.js",
+    "seed:cafe-menu": "node src/scripts/seedCafeMenu.js"
   },
   "engines": {
     "node": ">=20"

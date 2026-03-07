@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore.js';
 import axios from '../../api/axiosInstance.js';
@@ -8,7 +8,9 @@ import Button from '../../components/ui/Button.jsx';
 import StatCard from '../../components/ui/StatCard.jsx';
 import { SkeletonCard } from '../../components/ui/Skeleton.jsx';
 import { IconShoppingBag, IconCurrency, IconChart } from '../../components/icons/index.jsx';
-import { hasPlanFeature } from '../../config/plans.js';
+import { hasPlanFeature, getSegmentPlanName } from '../../config/plans.js';
+import { getLabels } from '../../utils/labels.js';
+import TokenDisplay from '../../components/TokenDisplay.jsx';
 
 const MAX_READY_ALERTS = 10;
 
@@ -37,6 +39,19 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [readyAlerts, setReadyAlerts] = useState([]);
+  const [pipeline, setPipeline] = useState(null);
+  const [lowStockItems, setLowStockItems] = useState([]);
+
+  const fetchPipeline = useCallback(() => {
+    if (!restaurantId) return;
+    axios.get(`/restaurants/${restaurantId}/orders/pipeline-counts`).then(({ data }) => setPipeline(data)).catch(() => {});
+  }, [restaurantId]);
+
+  useEffect(() => {
+    fetchPipeline();
+    const interval = setInterval(fetchPipeline, 30000);
+    return () => clearInterval(interval);
+  }, [fetchPipeline]);
 
   useEffect(() => {
     if (!restaurantId) {
@@ -78,7 +93,26 @@ export default function Dashboard() {
     return () => socket.off('order:ready', onReady);
   }, [socket, restaurantId]);
 
+  useEffect(() => {
+    if (!restaurantId || !restaurant || !hasPlanFeature(restaurant, 'inventory')) return;
+    axios.get(`/restaurants/${restaurantId}/inventory/dashboard`).then(({ data }) => {
+      setLowStockItems(data.lowStockItems || []);
+    }).catch(() => {});
+  }, [restaurantId, restaurant]);
+
+  useEffect(() => {
+    if (!socket || !restaurantId) return;
+    const refresh = () => fetchPipeline();
+    socket.on('order:new', refresh);
+    socket.on('order:updated', refresh);
+    return () => {
+      socket.off('order:new', refresh);
+      socket.off('order:updated', refresh);
+    };
+  }, [socket, restaurantId, fetchPipeline]);
+
   const formatMoney = (n) => (n == null ? '—' : `₹${Number(n).toLocaleString('en-IN')}`);
+  const labels = getLabels(restaurant?.segment);
   const restaurantName = restaurant?.name || 'there';
   const canAnalytics = restaurant && hasPlanFeature(restaurant, 'analytics');
   const canDigest = restaurant && hasPlanFeature(restaurant, 'digest');
@@ -93,17 +127,64 @@ export default function Dashboard() {
         <p className="mt-1 text-sm text-gray-500">
           Here&apos;s what&apos;s happening today.
         </p>
+        {restaurant?.plan && (
+          <p className="mt-2 text-sm font-medium text-gray-600">
+            Plan: {getSegmentPlanName(restaurant)}
+          </p>
+        )}
       </div>
 
       {/* Alerts */}
-      {restaurant?.plan?.tier === 'starter' && (
+      {restaurant?.plan?.tier === 'starter' && restaurant?.segment !== 'cafe' && (
         <div className="mb-6 rounded-lg border border-primary-200 bg-primary-50 px-4 py-3 text-sm text-primary-800">
           Upgrade to Growth for Analytics, AI Mood, Delivery and weekly digest.
+        </div>
+      )}
+      {restaurant?.plan?.tier === 'starter' && restaurant?.segment === 'cafe' && (
+        <div className="mb-6 rounded-lg border border-primary-200 bg-primary-50 px-4 py-3 text-sm text-primary-800">
+          Upgrade to Cafe Growth for Analytics, Upsell, Online payments and more.
+        </div>
+      )}
+      {restaurant?.plan?.tier === 'custom' && !hasPlanFeature(restaurant, 'analytics') && (
+        <div className="mb-6 rounded-lg border border-primary-200 bg-primary-50 px-4 py-3 text-sm text-primary-800">
+          Contact us to add Analytics, Upsell or other features to your plan.
         </div>
       )}
       {restaurant?.warningCount > 0 && (
         <div className="mb-6 rounded-lg border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">
           You have {restaurant.warningCount} warning(s). Contact support if you have questions.
+        </div>
+      )}
+
+      {/* Live pipeline cards */}
+      {pipeline && (
+        <div className="mb-6 grid grid-cols-3 gap-3">
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-center">
+            <p className="text-3xl font-bold text-amber-700">{pipeline.received}</p>
+            <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-amber-600">{labels.received}</p>
+          </div>
+          <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-center">
+            <p className="text-3xl font-bold text-blue-700">{pipeline.preparing}</p>
+            <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-blue-600">{labels.preparing}</p>
+          </div>
+          <div className="rounded-xl border border-green-200 bg-green-50 p-4 text-center">
+            <p className="text-3xl font-bold text-green-700">{pipeline.ready}</p>
+            <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-green-600">Ready</p>
+          </div>
+        </div>
+      )}
+
+      {/* Low stock warning */}
+      {lowStockItems.length > 0 && (
+        <div className="mb-6 rounded-lg border border-warning-200 bg-warning-50 px-4 py-3">
+          <p className="text-sm font-semibold text-warning-800">Low stock ({lowStockItems.length} items)</p>
+          <p className="mt-1 text-xs text-warning-700">
+            {lowStockItems.slice(0, 5).map((i) => `${i.name} (${i.currentStock}${i.unit})`).join(', ')}
+            {lowStockItems.length > 5 ? ` +${lowStockItems.length - 5} more` : ''}
+          </p>
+          <Link to="/inventory" className="mt-2 inline-block text-xs font-medium text-warning-900 underline">
+            View inventory →
+          </Link>
         </div>
       )}
 
@@ -136,7 +217,7 @@ export default function Dashboard() {
               icon={<IconCurrency />}
             />
             <StatCard
-              label="AOV"
+              label={labels.aov}
               value={todayStats?.orderCount ? formatMoney((todayStats?.totalRevenue ?? 0) / todayStats.orderCount) : '—'}
               icon={<IconChart />}
             />
@@ -204,6 +285,13 @@ export default function Dashboard() {
         </Card>
       )}
 
+      {/* Token display for counter orders */}
+      {restaurant?.segment === 'cafe' && (
+        <div className="mb-8">
+          <TokenDisplay />
+        </div>
+      )}
+
       {/* Quick actions */}
       <Card title="Quick actions">
         <div className="flex flex-wrap gap-3">
@@ -216,10 +304,10 @@ export default function Dashboard() {
             </Link>
           )}
           <Link to="/table-map">
-            <Button variant="secondary" size="lg">Table map</Button>
+            <Button variant="secondary" size="lg">{labels.tableMap}</Button>
           </Link>
           <Link to="/kitchen">
-            <Button variant="secondary" size="lg">Kitchen</Button>
+            <Button variant="secondary" size="lg">{labels.kitchen}</Button>
           </Link>
         </div>
       </Card>

@@ -49,6 +49,7 @@ export default function OrdersPage() {
     handleViewOrderStatus,
     handleRequestBill,
     handleBillOrderMore,
+    isCounter,
   } = ctx;
 
   const session =
@@ -141,6 +142,7 @@ export default function OrdersPage() {
           requestBillLoading={requestBillLoading}
           requestBillSent={requestBillSent}
           billRequestedAt={billRequestedAt}
+          showRequestBill={!isCounter}
           requestedAt={requestedAt}
           paymentConfig={paymentConfig}
           sessionPaymentStatus={sessionPaymentStatus}

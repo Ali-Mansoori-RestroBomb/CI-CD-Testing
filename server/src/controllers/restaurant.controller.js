@@ -44,6 +44,11 @@ export async function patchMe(req, res, next) {
         updates.slug = await ensureUniqueSlug(baseSlug, restaurantId);
       }
     }
+    const validSegments = ['cafe', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'];
+    if (req.body.segment !== undefined) {
+      if (validSegments.includes(req.body.segment)) updates.segment = req.body.segment;
+      else if (req.body.segment === null) updates.segment = null;
+    }
     if (req.body.settings && typeof req.body.settings === 'object') {
       const current = await Restaurant.findById(restaurantId).select('settings plan.tier').lean();
       updates.settings = { ...(current?.settings || {}), ...req.body.settings };
@@ -53,6 +58,33 @@ export async function patchMe(req, res, next) {
       if (updates.settings.roomServiceEnabled === true && !hasPlanFeature(current, 'roomService')) {
         updates.settings.roomServiceEnabled = false;
       }
+      if (updates.settings.kitchen && typeof updates.settings.kitchen === 'object') {
+        const k = updates.settings.kitchen;
+        if (Array.isArray(k.stations)) {
+          const names = new Set();
+          k.stations = k.stations.filter((s) => {
+            if (!s.name || typeof s.name !== 'string') return false;
+            const n = s.name.trim();
+            if (names.has(n)) return false;
+            names.add(n);
+            s.name = n;
+            s.chefCount = Math.max(1, Math.min(20, Number(s.chefCount) || 2));
+            s.courseOrders = (Array.isArray(s.courseOrders) ? s.courseOrders : [])
+              .map(Number).filter((v) => v >= 1 && v <= 5);
+            return true;
+          });
+          if (k.stations.length === 0) k.stations = undefined;
+        }
+        k.autoFireBufferMinutes = Math.max(1, Math.min(15, Number(k.autoFireBufferMinutes) || 3));
+      }
+      if (updates.segment === 'cafe') {
+        updates.settings.kitchen = updates.settings.kitchen || {};
+        updates.settings.kitchen.cafeMode = true;
+      }
+    }
+    if (updates.segment === 'cafe' && !updates.settings) {
+      const cur = await Restaurant.findById(restaurantId).select('settings').lean();
+      updates.settings = { ...(cur?.settings || {}), kitchen: { ...(cur?.settings?.kitchen || {}), cafeMode: true } };
     }
     const restaurant = await Restaurant.findByIdAndUpdate(
       restaurantId,

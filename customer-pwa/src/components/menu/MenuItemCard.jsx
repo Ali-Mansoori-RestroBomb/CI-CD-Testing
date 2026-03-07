@@ -1,7 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { SPICE_LABELS } from '../../constants/menu.js';
 
 const MAX_VISIBLE_BADGES = 3;
+const SIZE_VARIANT_TYPES = ['serving', 'piece', 'portion'];
+const UPGRADE_NUDGE_MAX_PCT = 0.3;
+const UPGRADE_NUDGE_AUTO_DISMISS_MS = 8000;
 
 function ForkKnifeIcon({ className = 'h-10 w-10 text-amber-400' }) {
   return (
@@ -54,10 +57,21 @@ export default function MenuItemCard({
   const [showInstructions, setShowInstructions] = useState(!!(instructions && instructions.trim()));
   const [badgesExpanded, setBadgesExpanded] = useState(false);
   const [addPop, setAddPop] = useState(false);
+  const [showUpgradeNudge, setShowUpgradeNudge] = useState(false);
+  const upgradeNudgeTimerRef = useRef(null);
   const hasVariants = (item.priceVariants?.length ?? 0) > 0;
+  const showInlineSizes =
+    hasVariants &&
+    (!item.variantType || SIZE_VARIANT_TYPES.includes(item.variantType)) &&
+    !tablePriceZone; // zone (AC/non-AC) uses dropdown; size variants use inline
   useEffect(() => {
     if (instructions && instructions.trim()) setShowInstructions(true);
   }, [instructions]);
+  useEffect(() => {
+    return () => {
+      if (upgradeNudgeTimerRef.current) clearTimeout(upgradeNudgeTimerRef.current);
+    };
+  }, []);
 
   const btnAnim = 'transition-transform duration-200 ease-out active:scale-95';
   const isUnavailable = item.isAvailable === false;
@@ -87,23 +101,83 @@ export default function MenuItemCard({
     badgeItems.push({ key: 'spice', label: SPICE_LABELS[item.spiceLevel], className: 'bg-amber-100 text-amber-800' });
   if (item.isTodaysSpecial) badgeItems.push({ key: 'today', label: "Today's special", className: 'bg-amber-100 text-amber-800' });
   if (item.isChefSpecial) badgeItems.push({ key: 'chef', label: "Chef's special", className: 'bg-primary-100 text-primary-800' });
+  if (item.isLimitedTime && item.limitedUntil) {
+    const until = new Date(item.limitedUntil);
+    const label = isNaN(until.getTime()) ? 'Limited time' : `Until ${until.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`;
+    badgeItems.push({ key: 'lto', label, className: 'bg-violet-100 text-violet-800' });
+  }
   if (!isBestseller && orderCount != null && orderCount > 20) badgeItems.push({ key: 'fast', label: 'Selling fast', className: 'bg-orange-100 text-orange-800' });
   if (isSuggested) badgeItems.push({ key: 'suggested', label: 'Highly reordered', className: 'bg-primary-100 text-primary-800' });
 
   const visibleBadges = badgesExpanded ? badgeItems : badgeItems.slice(0, MAX_VISIBLE_BADGES);
   const overflowCount = badgeItems.length - MAX_VISIBLE_BADGES;
 
+  const effectiveVariantForAdd =
+    selectedVariant ??
+    (item.priceVariants?.[0]
+      ? { key: item.priceVariants[0].key, label: item.priceVariants[0].label, price: item.priceVariants[0].price }
+      : tablePriceZone === 'ac'
+        ? { key: 'ac', label: 'AC' }
+        : tablePriceZone === 'non_ac'
+          ? { key: 'non_ac', label: 'Non-AC' }
+          : null);
+  const effectiveVariant = showInlineSizes
+    ? selectedVariant ?? (item.priceVariants?.[0] ? { key: item.priceVariants[0].key, label: item.priceVariants[0].label, price: item.priceVariants[0].price } : null)
+    : effectiveVariantForAdd;
+  const effectivePriceFromVariant = effectiveVariant?.price ?? effectivePrice;
+  const lineTotal = cartQty > 0 ? (effectiveVariant?.price ?? effectivePrice) * cartQty : 0;
+
   const handleAddClick = () => {
     if (!canAdd) return;
     setAddPop(true);
     setTimeout(() => setAddPop(false), 400);
     if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(10);
-    const v = selectedVariant ?? (item.priceVariants?.[0] ? { key: item.priceVariants[0].key, label: item.priceVariants[0].label, price: item.priceVariants[0].price } : (tablePriceZone === 'ac' ? { key: 'ac', label: 'AC' } : tablePriceZone === 'non_ac' ? { key: 'non_ac', label: 'Non-AC' } : null));
-    onAddToCart(item, 1, undefined, v?.key, v?.label);
+    onAddToCart(item, 1, effectiveVariant?.price, effectiveVariant?.key, effectiveVariant?.label);
   };
 
-  const effectiveVariant = selectedVariant ?? (item.priceVariants?.[0] ? { key: item.priceVariants[0].key, label: item.priceVariants[0].label, price: item.priceVariants[0].price } : (tablePriceZone === 'ac' ? { key: 'ac', label: 'AC' } : tablePriceZone === 'non_ac' ? { key: 'non_ac', label: 'Non-AC' } : null));
-  const lineTotal = cartQty > 0 ? effectivePrice * cartQty : 0;
+  // Size upgrade nudge: when a non-largest size is selected and next size is within 30% of current price
+  const variants = item.priceVariants ?? [];
+  const currentIdx = effectiveVariant ? variants.findIndex((v) => v.key === effectiveVariant.key) : -1;
+  const nextVariant = currentIdx >= 0 && currentIdx < variants.length - 1 ? variants[currentIdx + 1] : null;
+  const currentPrice = effectiveVariant?.price ?? 0;
+  const upgradeDiff = nextVariant && currentPrice > 0 ? nextVariant.price - currentPrice : 0;
+  const showNudgeCondition =
+    showInlineSizes &&
+    nextVariant &&
+    currentPrice > 0 &&
+    upgradeDiff > 0 &&
+    upgradeDiff <= UPGRADE_NUDGE_MAX_PCT * currentPrice;
+
+  useEffect(() => {
+    if (!showNudgeCondition) {
+      setShowUpgradeNudge(false);
+      if (upgradeNudgeTimerRef.current) {
+        clearTimeout(upgradeNudgeTimerRef.current);
+        upgradeNudgeTimerRef.current = null;
+      }
+      return;
+    }
+    setShowUpgradeNudge(true);
+    if (upgradeNudgeTimerRef.current) clearTimeout(upgradeNudgeTimerRef.current);
+    upgradeNudgeTimerRef.current = setTimeout(() => {
+      setShowUpgradeNudge(false);
+      upgradeNudgeTimerRef.current = null;
+    }, UPGRADE_NUDGE_AUTO_DISMISS_MS);
+    return () => {
+      if (upgradeNudgeTimerRef.current) clearTimeout(upgradeNudgeTimerRef.current);
+    };
+  }, [showNudgeCondition, effectiveVariant?.key]);
+
+  const handleSwitchToNextSize = () => {
+    if (nextVariant && onVariantSelect) {
+      onVariantSelect(itemId, { key: nextVariant.key, label: nextVariant.label, price: nextVariant.price });
+      setShowUpgradeNudge(false);
+      if (upgradeNudgeTimerRef.current) {
+        clearTimeout(upgradeNudgeTimerRef.current);
+        upgradeNudgeTimerRef.current = null;
+      }
+    }
+  };
 
   return (
     <div
@@ -156,33 +230,71 @@ export default function MenuItemCard({
             )}
           </div>
           {item.description && <p className="mt-1 line-clamp-2 text-sm text-gray-500">{item.description}</p>}
-          <p className="mt-1 font-semibold text-gray-900">
-            ₹{effectivePrice}
-            {item.priceVariants?.length > 0 && tablePriceZone === 'ac' && <span className="text-xs text-gray-500"> (AC)</span>}
-            {item.priceVariants?.length > 0 && tablePriceZone === 'non_ac' && <span className="text-xs text-gray-500"> (Non-AC)</span>}
-          </p>
 
-          {item.priceVariants?.length > 0 && showVariantSelector && (
-            <div className="mt-2">
-              <p className="text-xs font-medium text-gray-600">Choose option:</p>
-              <div className="mt-1 flex flex-wrap gap-2">
+          {showInlineSizes ? (
+            <>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
                 {item.priceVariants.map((v) => {
-                  const isSelected = (selectedVariant?.key ?? item.priceVariants[0].key) === v.key;
+                  const isSelected = (effectiveVariant?.key ?? item.priceVariants[0].key) === v.key;
                   return (
                     <button
                       key={v.key}
                       type="button"
-                      onClick={() => onVariantSelect(itemId, { key: v.key, label: v.label, price: v.price })}
+                      onClick={() => onVariantSelect && onVariantSelect(itemId, { key: v.key, label: v.label, price: v.price })}
                       className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition-all duration-200 active:scale-95 ${
                         isSelected ? 'border-primary-600 bg-primary-50 text-primary-700 ring-1 ring-primary-200' : 'border-gray-300 bg-white text-gray-700 hover:border-gray-400'
                       }`}
                     >
-                      {v.label} — ₹{v.price}
+                      {v.label} ₹{v.price}
                     </button>
                   );
                 })}
               </div>
-            </div>
+              {showUpgradeNudge && nextVariant && (
+                <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm">
+                  <span className="text-amber-900">
+                    Upgrade to {nextVariant.label} for just ₹{upgradeDiff} more
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleSwitchToNextSize}
+                    className="font-semibold text-primary-600 hover:underline"
+                  >
+                    Switch →
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <p className="mt-1 font-semibold text-gray-900">
+                ₹{effectivePrice}
+                {item.priceVariants?.length > 0 && tablePriceZone === 'ac' && <span className="text-xs text-gray-500"> (AC)</span>}
+                {item.priceVariants?.length > 0 && tablePriceZone === 'non_ac' && <span className="text-xs text-gray-500"> (Non-AC)</span>}
+              </p>
+              {item.priceVariants?.length > 0 && showVariantSelector && (
+                <div className="mt-2">
+                  <p className="text-xs font-medium text-gray-600">Choose option:</p>
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    {item.priceVariants.map((v) => {
+                      const isSelected = (selectedVariant?.key ?? item.priceVariants[0].key) === v.key;
+                      return (
+                        <button
+                          key={v.key}
+                          type="button"
+                          onClick={() => onVariantSelect(itemId, { key: v.key, label: v.label, price: v.price })}
+                          className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition-all duration-200 active:scale-95 ${
+                            isSelected ? 'border-primary-600 bg-primary-50 text-primary-700 ring-1 ring-primary-200' : 'border-gray-300 bg-white text-gray-700 hover:border-gray-400'
+                          }`}
+                        >
+                          {v.label} — ₹{v.price}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </>
           )}
 
           {/* ADD button or stepper — full width below content */}
@@ -192,7 +304,7 @@ export default function MenuItemCard({
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => onAddToCart(item, -1, undefined, effectiveVariant?.key, effectiveVariant?.label)}
+                    onClick={() => onAddToCart(item, -1, effectiveVariant?.price, effectiveVariant?.key, effectiveVariant?.label)}
                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-gray-300 text-base font-medium text-gray-700 ${btnAnim} hover:bg-gray-100`}
                     aria-label="Decrease"
                   >
@@ -201,7 +313,7 @@ export default function MenuItemCard({
                   <span className="min-w-[1.25rem] text-center text-sm font-semibold">{cartQty}</span>
                   <button
                     type="button"
-                    onClick={() => onAddToCart(item, 1, undefined, effectiveVariant?.key, effectiveVariant?.label)}
+                    onClick={() => onAddToCart(item, 1, effectiveVariant?.price, effectiveVariant?.key, effectiveVariant?.label)}
                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary-600 text-base font-medium text-white ${btnAnim} hover:bg-primary-700 active:scale-95`}
                     aria-label="Increase"
                   >
@@ -218,7 +330,7 @@ export default function MenuItemCard({
                   className={`flex w-full items-center justify-center gap-2 rounded-xl border border-primary-600 bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm ${btnAnim} hover:bg-primary-700 active:scale-95`}
                   aria-label="Add to cart"
                 >
-                  ADD ₹{effectivePrice}
+                  {showInlineSizes ? `+ Add · ₹${effectivePriceFromVariant}` : `ADD ₹${effectivePrice}`}
                 </button>
               )
             )}

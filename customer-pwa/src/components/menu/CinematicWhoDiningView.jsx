@@ -1,25 +1,45 @@
 import { useState, useRef, useEffect } from 'react';
+import { getCustomerHistory } from '../../api.js';
 
 export default function CinematicWhoDiningView({
   restaurantName,
+  restaurantId,
   customerName,
   customerPhone,
   setCustomerName,
   setCustomerPhone,
   onContinue,
   onSkip,
+  onOrderUsual,
+  sessionBasePath,
   loading,
   error,
 }) {
   const isReturning = Boolean(customerName || customerPhone);
-  // For new customers: phone field slides in after name is typed
   const [showPhone, setShowPhone] = useState(isReturning);
+  const [usualHistory, setUsualHistory] = useState(null);
+  const [usualLoading, setUsualLoading] = useState(false);
   const nameRef = useRef(null);
   const phoneRef = useRef(null);
 
   useEffect(() => {
     nameRef.current?.focus();
   }, []);
+
+  useEffect(() => {
+    if (!restaurantId || !customerPhone?.trim()) {
+      setUsualHistory(null);
+      return;
+    }
+    setUsualLoading(true);
+    getCustomerHistory(restaurantId, customerPhone)
+      .then((data) => {
+        if (data?.items?.length > 0) setUsualHistory(data);
+        else setUsualHistory(null);
+      })
+      .catch(() => setUsualHistory(null))
+      .finally(() => setUsualLoading(false));
+  }, [restaurantId, customerPhone]);
 
   const handleNameChange = (e) => {
     setCustomerName(e.target.value);
@@ -86,14 +106,45 @@ export default function CinematicWhoDiningView({
             />
           </div>
 
-          <button
-            type="button"
-            onClick={onContinue}
-            disabled={loading || !customerPhone?.trim()}
-            className="w-full rounded-2xl bg-primary-600 py-4 text-lg font-bold text-white shadow-md transition-opacity disabled:opacity-40"
-          >
-            {loading ? '…' : "Let's go →"}
-          </button>
+          {usualLoading && (
+            <p className="text-center text-sm text-gray-500">Checking your usual…</p>
+          )}
+          {usualHistory && usualHistory.items?.length > 0 && !usualLoading && (
+            <div className="rounded-2xl border-2 border-primary-100 bg-primary-50/50 p-4">
+              <p className="mb-2 text-sm font-semibold text-gray-900">Your usual? 👋</p>
+              <p className="text-sm text-gray-600">
+                {usualHistory.items.map((i) => `${i.name}${i.variantLabel ? ` (${i.variantLabel})` : ''}${(i.qty || 1) > 1 ? ` × ${i.qty}` : ''}`).join(' + ')}
+              </p>
+              <p className="mt-1 text-sm font-semibold text-primary-700">₹{usualHistory.total ?? 0}</p>
+              <div className="mt-3 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => onOrderUsual?.(usualHistory.items, usualHistory.total)}
+                  className="flex-1 rounded-xl bg-primary-600 py-3 text-sm font-bold text-white"
+                >
+                  Order again
+                </button>
+                <button
+                  type="button"
+                  onClick={onContinue}
+                  className="flex-1 rounded-xl border-2 border-gray-300 py-3 text-sm font-semibold text-gray-700"
+                >
+                  Browse menu
+                </button>
+              </div>
+            </div>
+          )}
+
+          {(!usualHistory || !usualHistory.items?.length) && (
+            <button
+              type="button"
+              onClick={onContinue}
+              disabled={loading || !customerPhone?.trim()}
+              className="w-full rounded-2xl bg-primary-600 py-4 text-lg font-bold text-white shadow-md transition-opacity disabled:opacity-40"
+            >
+              {loading ? '…' : "Let's go →"}
+            </button>
+          )}
         </div>
 
         {!isReturning && (

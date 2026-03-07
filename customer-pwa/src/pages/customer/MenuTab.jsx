@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RECOMMENDED_CATEGORY, ALL_CATEGORY } from '../../constants/menu.js';
+import { RECOMMENDED_CATEGORY, ALL_CATEGORY, getCafeCategoryPriority } from '../../constants/menu.js';
 import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
 
 const CATEGORY_PRIORITY = {
@@ -99,6 +99,10 @@ export default function MenuTab() {
     setMenuChatInput,
     suggestedItems,
     upsellItems = [],
+    usualHistory,
+    usualLoading,
+    handleOrderUsual,
+    customerName,
   } = ctx;
 
   const allItems = menu?.items || [];
@@ -131,9 +135,16 @@ export default function MenuTab() {
       }, {}),
     [itemsFilteredByVeg]
   );
+  const segment = menu?.segment;
+  const isCafe = segment === 'cafe';
   const categoryKeys = useMemo(
-    () => Object.keys(itemsByCategory).sort((a, b) => getCategoryPriority(a) - getCategoryPriority(b)),
-    [itemsByCategory]
+    () =>
+      Object.keys(itemsByCategory).sort((a, b) =>
+        isCafe
+          ? getCafeCategoryPriority(a) - getCafeCategoryPriority(b)
+          : getCategoryPriority(a) - getCategoryPriority(b)
+      ),
+    [itemsByCategory, isCafe]
   );
   const todaysSpecials = useMemo(
     () => itemsFilteredByVeg.filter((item) => item.isTodaysSpecial),
@@ -143,6 +154,12 @@ export default function MenuTab() {
     () => itemsFilteredByVeg.filter((item) => item.isChefSpecial),
     [itemsFilteredByVeg]
   );
+  const ltoItems = useMemo(() => {
+    const now = new Date();
+    return itemsFilteredByVeg.filter(
+      (item) => item.isLimitedTime && item.limitedUntil && new Date(item.limitedUntil) > now && item.isAvailable !== false
+    );
+  }, [itemsFilteredByVeg]);
 
   const bestsellerMap = useMemo(() => {
     const map = new Map();
@@ -186,8 +203,16 @@ export default function MenuTab() {
         out.push({ ...item, orderCount: b?.orderCount, avgRating: item.avgRating ?? b?.avgRating });
       }
     });
+    ltoItems.forEach((item) => {
+      const id = item._id?.toString?.() ?? item._id;
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        const b = bestsellerMap.get(id);
+        out.push({ ...item, orderCount: b?.orderCount, avgRating: item.avgRating ?? b?.avgRating });
+      }
+    });
     return out;
-  }, [customerSuggestions, bestsellers, chefSpecials, todaysSpecials, bestsellerMap]);
+  }, [customerSuggestions, bestsellers, chefSpecials, todaysSpecials, ltoItems, bestsellerMap]);
 
   const itemsByCategorySorted = useMemo(() => {
     const sorted = {};
@@ -319,6 +344,7 @@ export default function MenuTab() {
               activeCategory={activeCategory}
               onCategoryChange={handleCategoryChange}
               hasRecommendations={customerSuggestions.length > 0}
+              segment={segment}
             />
             <div className="px-3 pb-2">
               <SmartBar
@@ -387,11 +413,55 @@ export default function MenuTab() {
       <div className={smartBarExpanded ? 'pointer-events-none opacity-50 transition-opacity' : 'transition-opacity'}>
         <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
 
+        {menu?.queueInfo && (menu.queueInfo.estimatedWaitMinutes > 0 || menu.queueInfo.isBusy) && (
+          <div className="mx-auto max-w-2xl px-4 py-2 sm:px-6">
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
+              {menu.queueInfo.estimatedWaitMinutes > 0 ? (
+                <span>Estimated wait ~{menu.queueInfo.estimatedWaitMinutes} min</span>
+              ) : menu.queueInfo.isBusy ? (
+                <span>Busy — orders may take longer than usual</span>
+              ) : null}
+              {menu.queueInfo.queueLength > 0 && (
+                <span className="ml-2 text-amber-700">
+                  ({menu.queueInfo.queueLength} order{menu.queueInfo.queueLength !== 1 ? 's' : ''} ahead)
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
         <CategoryIconGrid
           categoryKeys={categoryKeys}
           activeCategory={activeCategory}
           onCategoryChange={handleCategoryChange}
+          segment={segment}
         />
+
+        {usualLoading && (
+          <div className="mx-auto max-w-2xl px-4 py-2 sm:px-6">
+            <p className="text-center text-sm text-gray-500">Checking your usual…</p>
+          </div>
+        )}
+        {!usualLoading && usualHistory?.items?.length > 0 && (
+          <section className="mx-auto max-w-2xl px-4 py-3 sm:px-6" aria-label="Your usual">
+            <div className="rounded-xl border border-primary-200 bg-primary-50 p-4">
+              <p className="text-sm font-semibold text-gray-900">
+                Welcome back{customerName ? `, ${customerName.split(' ')[0]}` : ''}!
+              </p>
+              <p className="mt-1 text-sm text-gray-600">
+                Your usual: {usualHistory.items.map((i) => `${i.name}${i.variantLabel ? ` (${i.variantLabel})` : ''}${(i.qty || 1) > 1 ? ` × ${i.qty}` : ''}`).join(' + ')}
+              </p>
+              <p className="mt-1 text-sm font-semibold text-primary-700">₹{usualHistory.total ?? 0}</p>
+              <button
+                type="button"
+                onClick={() => handleOrderUsual?.(usualHistory.items, usualHistory.total)}
+                className="mt-3 w-full rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-primary-700 active:scale-[0.98]"
+              >
+                Reorder
+              </button>
+            </div>
+          </section>
+        )}
 
         <CuratedSection
           items={curatedItems}

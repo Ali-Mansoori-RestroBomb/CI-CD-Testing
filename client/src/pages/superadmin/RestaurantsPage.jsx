@@ -1,12 +1,27 @@
 import { useState, useEffect } from 'react';
 import axios from '../../api/axiosInstance.js';
 import Alert from '../../components/ui/Alert.jsx';
+import {
+  PLAN_FEATURES,
+  getPlanDisplayName,
+  SEGMENT_PLAN_TEMPLATES,
+  FEATURE_LABELS,
+  FEATURE_KEYS_ORDERING,
+  FEATURE_KEYS_CAFE,
+  FEATURE_KEYS_RESTAURANT,
+  FEATURE_KEYS_AI,
+  FEATURE_KEYS_ANALYTICS,
+  FEATURE_KEYS_POS_INVENTORY,
+} from '../../config/plans.js';
+import PlanPriceBreakdown from '../../components/superadmin/PlanPriceBreakdown.jsx';
 
+const ALL_FEATURE_KEYS = Object.keys(PLAN_FEATURES.starter).filter((k) => k !== 'tableLimit');
 const PLAN_OPTIONS = [
   { value: 'starter', label: 'Starter' },
   { value: 'growth', label: 'Growth' },
   { value: 'pro', label: 'Pro' },
   { value: 'enterprise', label: 'Enterprise' },
+  { value: 'custom', label: 'Custom' },
 ];
 const BILLING_OPTIONS = [
   { value: 'monthly', label: 'Monthly' },
@@ -17,6 +32,31 @@ const TRIAL_OPTIONS = [
   { value: 7, label: '7 days (2 tables max)' },
   { value: 14, label: '14 days (2 tables max)' },
 ];
+const SEGMENT_OPTIONS = [
+  { value: '', label: '— Not set —' },
+  { value: 'cafe', label: 'Cafe' },
+  { value: 'restro', label: 'Restaurant' },
+  { value: 'restro_hotel', label: 'Restro + Hotel' },
+  { value: 'bar_restro', label: 'Bar + Restro' },
+  { value: 'other', label: 'Other' },
+];
+const CAFE_TEMPLATE_KEYS = ['cafe_starter', 'cafe_growth'];
+const RESTAURANT_TEMPLATE_KEYS = ['restaurant_starter', 'restaurant_growth', 'restaurant_pro'];
+
+function getDefaultFeatureChecks(tier, overrides = {}) {
+  const base = PLAN_FEATURES[tier] || PLAN_FEATURES.starter;
+  const out = {};
+  ALL_FEATURE_KEYS.forEach((k) => {
+    out[k] = overrides[k] === true || (overrides[k] !== false && base[k] === true);
+  });
+  return out;
+}
+
+function getTemplatesForSegment(segment) {
+  if (segment === 'cafe') return [...CAFE_TEMPLATE_KEYS, 'custom'];
+  if (segment === 'restro' || segment === 'restro_hotel' || segment === 'bar_restro') return [...RESTAURANT_TEMPLATE_KEYS, 'custom'];
+  return [...CAFE_TEMPLATE_KEYS, ...RESTAURANT_TEMPLATE_KEYS, 'custom'];
+}
 
 export default function RestaurantsPage() {
   const [restaurants, setRestaurants] = useState([]);
@@ -45,26 +85,71 @@ export default function RestaurantsPage() {
   };
 
   const openPlanModal = (restaurant, activate) => {
+    const tier = restaurant.plan?.tier || 'starter';
+    const overrides = restaurant.plan?.featureOverrides || {};
     const trialEndsAt = restaurant.plan?.trialEndsAt;
     const now = new Date();
-    const trialDays = trialEndsAt && new Date(trialEndsAt) > now
-      ? null
-      : 0;
+    const trialDays = trialEndsAt && new Date(trialEndsAt) > now ? null : 0;
     setPlanModal({
       restaurant,
       activate,
-      planTier: restaurant.plan?.tier || 'starter',
+      segment: restaurant.segment || '',
+      planTier: tier,
+      planTemplateKey: '',
       planBillingInterval: restaurant.plan?.billingInterval || 'monthly',
       trialDays: trialDays ?? 0,
       currentPeriodEndsAt: formatDateForInput(restaurant.plan?.currentPeriodEndsAt),
+      featureChecks: getDefaultFeatureChecks(tier, overrides),
+      customLabel: restaurant.plan?.customLabel || '',
+      customMonthlyPrice: restaurant.plan?.customMonthlyPrice != null ? String(restaurant.plan.customMonthlyPrice) : '',
     });
+  };
+
+  const applyTemplateInModal = (templateKey) => {
+    if (!templateKey || !planModal) return;
+    if (templateKey === 'custom') {
+      setPlanModal((p) => ({ ...p, planTier: 'custom', planTemplateKey: 'custom', featureChecks: getDefaultFeatureChecks('custom') }));
+      return;
+    }
+    const template = SEGMENT_PLAN_TEMPLATES[templateKey];
+    if (template) {
+      const overrides = template.featureOverrides || {};
+      setPlanModal((p) => ({
+        ...p,
+        planTier: template.tier,
+        planTemplateKey: templateKey,
+        featureChecks: getDefaultFeatureChecks(template.tier, overrides),
+        customLabel: template.tier === 'custom' ? template.label : p.customLabel,
+        customMonthlyPrice: template.tier === 'custom' && template.monthlyPrice ? String(template.monthlyPrice) : p.customMonthlyPrice,
+      }));
+    }
+  };
+
+  const buildFeatureOverridesFromModal = () => {
+    if (!planModal) return undefined;
+    const tierFeatures = PLAN_FEATURES[planModal.planTier] || PLAN_FEATURES.starter;
+    const overrides = {};
+    ALL_FEATURE_KEYS.forEach((key) => {
+      const planDefault = tierFeatures[key] === true;
+      if (planModal.featureChecks[key] !== planDefault) overrides[key] = planModal.featureChecks[key];
+    });
+    return Object.keys(overrides).length > 0 ? overrides : undefined;
   };
 
   const handleSavePlan = () => {
     if (!planModal?.restaurant) return;
     const { restaurant, activate, planTier, planBillingInterval, trialDays, currentPeriodEndsAt } = planModal;
     setUpdatingId(restaurant._id);
-    const payload = { planTier, planBillingInterval, trialDays: trialDays ?? 0 };
+    const payload = {
+      planTier,
+      planBillingInterval,
+      trialDays: trialDays ?? 0,
+      segment: planModal.segment || undefined,
+      planTemplateKey: planModal.planTemplateKey && planModal.planTemplateKey !== 'custom' ? planModal.planTemplateKey : undefined,
+      featureOverrides: buildFeatureOverridesFromModal(),
+      customLabel: planTier === 'custom' && planModal.customLabel?.trim() ? planModal.customLabel.trim() : undefined,
+      customMonthlyPrice: planTier === 'custom' && planModal.customMonthlyPrice !== '' ? Number(planModal.customMonthlyPrice) : undefined,
+    };
     if (activate) payload.planActive = true;
     if (currentPeriodEndsAt && currentPeriodEndsAt.trim()) payload.currentPeriodEndsAt = currentPeriodEndsAt.trim();
     axios
@@ -155,20 +240,20 @@ export default function RestaurantsPage() {
                   <td className="whitespace-nowrap px-4 py-3 text-sm text-gray-600">
                     {r.plan?.tier
                       ? (() => {
-                          const tier = r.plan.tier;
+                          const label = r.plan.customLabel || getPlanDisplayName(r.plan.tier);
                           const interval = r.plan.billingInterval === 'yearly' ? 'yearly' : 'monthly';
                           const trialEndsAt = r.plan?.trialEndsAt;
                           const onTrial = trialEndsAt && new Date(trialEndsAt) > new Date();
                           if (onTrial) {
                             const d = new Date(trialEndsAt);
-                            return `${tier} (trial until ${d.toLocaleDateString()}, 2 tables max)`;
+                            return `${label} (trial until ${d.toLocaleDateString()})`;
                           }
                           const periodEnd = r.plan?.currentPeriodEndsAt;
                           if (periodEnd) {
                             const endDate = new Date(periodEnd);
-                            return `${tier} (${interval}, until ${endDate.toLocaleDateString()})`;
+                            return `${label} (${interval}, until ${endDate.toLocaleDateString()})`;
                           }
-                          return `${tier} (${interval})`;
+                          return `${label} (${interval})`;
                         })()
                       : '—'}
                   </td>
@@ -259,59 +344,160 @@ export default function RestaurantsPage() {
       )}
 
       {planModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-          <div className="w-full max-w-sm rounded-lg bg-white p-4 shadow-lg">
-            <h3 className="mb-3 font-semibold text-gray-900">
-              {planModal.activate ? 'Activate plan' : 'Edit plan'}
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-lg bg-white p-4 shadow-lg">
+            <h3 className="mb-4 font-semibold text-gray-900">
+              {planModal.activate ? 'Activate plan' : 'Edit plan'} — {planModal.restaurant?.name}
             </h3>
-            <div className="space-y-3">
+            <div className="space-y-4">
               <div>
-                <label className="mb-1 block text-sm text-gray-600">Plan</label>
+                <label className="mb-1 block text-sm text-gray-600">Segment</label>
                 <select
-                  value={planModal.planTier}
-                  onChange={(e) => setPlanModal((p) => ({ ...p, planTier: e.target.value }))}
+                  value={planModal.segment}
+                  onChange={(e) => setPlanModal((p) => ({ ...p, segment: e.target.value, planTemplateKey: '' }))}
                   className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
                 >
-                  {PLAN_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
+                  {SEGMENT_OPTIONS.map((o) => (
+                    <option key={o.value || 'none'} value={o.value}>{o.label}</option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-sm text-gray-600">Billing</label>
-                <select
-                  value={planModal.planBillingInterval}
-                  onChange={(e) => setPlanModal((p) => ({ ...p, planBillingInterval: e.target.value }))}
-                  className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
-                >
-                  {BILLING_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
+                <label className="mb-2 block text-sm text-gray-600">Template</label>
+                <div className="flex flex-wrap gap-2">
+                  {getTemplatesForSegment(planModal.segment).map((key) => {
+                    const t = key === 'custom' ? { label: 'Custom' } : SEGMENT_PLAN_TEMPLATES[key];
+                    if (!t) return null;
+                    const isSelected = planModal.planTemplateKey === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => applyTemplateInModal(key)}
+                        className={`rounded-lg border px-3 py-1.5 text-sm ${isSelected ? 'border-primary-600 bg-primary-50' : 'border-gray-300'}`}
+                      >
+                        {t.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-sm text-gray-600">Plan tier</label>
+                  <select
+                    value={planModal.planTier}
+                    onChange={(e) => setPlanModal((p) => ({
+                      ...p,
+                      planTier: e.target.value,
+                      planTemplateKey: '',
+                      featureChecks: getDefaultFeatureChecks(e.target.value),
+                    }))}
+                    className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
+                  >
+                    {PLAN_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-sm text-gray-600">Billing</label>
+                  <select
+                    value={planModal.planBillingInterval}
+                    onChange={(e) => setPlanModal((p) => ({ ...p, planBillingInterval: e.target.value }))}
+                    className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
+                  >
+                    {BILLING_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-sm text-gray-600">Trial</label>
+                  <select
+                    value={planModal.trialDays ?? 0}
+                    onChange={(e) => setPlanModal((p) => ({ ...p, trialDays: Number(e.target.value) }))}
+                    className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
+                  >
+                    {TRIAL_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-sm text-gray-600">Valid until</label>
+                  <input
+                    type="date"
+                    value={planModal.currentPeriodEndsAt ?? ''}
+                    onChange={(e) => setPlanModal((p) => ({ ...p, currentPeriodEndsAt: e.target.value }))}
+                    className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
+                  />
+                </div>
               </div>
               <div>
-                <label className="mb-1 block text-sm text-gray-600">Trial</label>
-                <select
-                  value={planModal.trialDays ?? 0}
-                  onChange={(e) => setPlanModal((p) => ({ ...p, trialDays: Number(e.target.value) }))}
-                  className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
-                >
-                  {TRIAL_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
+                <p className="mb-2 text-sm font-medium text-gray-700">Features</p>
+                {[
+                  ['Ordering & service', FEATURE_KEYS_ORDERING],
+                  ['Cafe', FEATURE_KEYS_CAFE],
+                  ['Restaurant', FEATURE_KEYS_RESTAURANT],
+                  ['AI', FEATURE_KEYS_AI],
+                  ['Analytics & tools', FEATURE_KEYS_ANALYTICS],
+                  ['POS & Inventory', FEATURE_KEYS_POS_INVENTORY],
+                ].map(([title, keys]) => (
+                  <div key={title} className="mb-2">
+                    <p className="text-xs text-gray-500">{title}</p>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1">
+                      {keys.filter((k) => ALL_FEATURE_KEYS.includes(k)).map((key) => (
+                        <label key={key} className="flex cursor-pointer items-center gap-1.5 text-sm">
+                          <input
+                            type="checkbox"
+                            checked={planModal.featureChecks[key] === true}
+                            onChange={() => setPlanModal((p) => ({
+                              ...p,
+                              featureChecks: { ...p.featureChecks, [key]: !p.featureChecks[key] },
+                            }))}
+                            className="rounded border-gray-300"
+                          />
+                          {FEATURE_LABELS[key] || key}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                ))}
               </div>
-              <div>
-                <label className="mb-1 block text-sm text-gray-600">
-                  Valid until (optional, leave empty to auto-set from billing)
-                </label>
-                <input
-                  type="date"
-                  value={planModal.currentPeriodEndsAt ?? ''}
-                  onChange={(e) => setPlanModal((p) => ({ ...p, currentPeriodEndsAt: e.target.value }))}
-                  className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
-                />
-              </div>
+              {planModal.planTier === 'custom' && (
+                <>
+                  <div>
+                    <label className="mb-1 block text-sm text-gray-600">Custom plan label</label>
+                    <input
+                      type="text"
+                      value={planModal.customLabel}
+                      onChange={(e) => setPlanModal((p) => ({ ...p, customLabel: e.target.value }))}
+                      className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
+                      placeholder="e.g. Special Cafe Deal"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-sm text-gray-600">Monthly price (₹)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={planModal.customMonthlyPrice}
+                      onChange={(e) => setPlanModal((p) => ({ ...p, customMonthlyPrice: e.target.value }))}
+                      className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
+                      placeholder="For billing records"
+                    />
+                  </div>
+                </>
+              )}
+
+              <PlanPriceBreakdown
+                featureChecks={planModal.featureChecks}
+                planTemplateKey={planModal.planTemplateKey}
+                planTier={planModal.planTier}
+              />
             </div>
             <div className="mt-4 flex justify-end gap-2">
               <button

@@ -43,51 +43,71 @@ const ICON_MAP = {
   '/complaints': IconComplaints,
   '/onboarding': IconSetup,
   '/kitchen': IconKitchen,
+  '/kitchen/settings': IconSetup,
   '/captain': IconRoomService,
   '/rooms': IconRoom,
   '/room-orders': IconClipboardList,
   '/staff': IconTeam,
+  '/inventory': IconClipboardList,
+  '/shift-reports': IconChart,
+  '/settings': IconSetup,
 };
 
-export default function AppLayout({ sidebarLinks, brandName = 'TableOS', userEmail, planLabel }) {
+function renderNavLink(link, onClose) {
+  const Icon = ICON_MAP[link.to];
+  return (
+    <NavLink
+      key={link.to}
+      to={link.to}
+      onClick={onClose}
+      className={({ isActive }) =>
+        `flex items-center gap-3 rounded-lg py-2 pr-3 text-sm font-medium transition duration-200 ${
+          isActive
+            ? 'border-l-4 border-primary-500 bg-primary-50 pl-2 text-primary-700'
+            : 'pl-3 text-gray-600 hover:bg-gray-100 hover:text-gray-900'
+        }`
+      }
+    >
+      {Icon && <Icon />}
+      <span>{link.label}</span>
+    </NavLink>
+  );
+}
+
+export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'RestroBomb', userEmail, planLabel }) {
   const logout = useAuthStore((s) => s.logout);
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const handleLogout = () => {
+    const isSuperadmin = (sidebarGroups || sidebarLinks || [])
+      .some?.((g) => (g.links || [g]).some?.((l) => l.to?.startsWith('/superadmin')));
     logout();
-    navigate(sidebarLinks.some((l) => l.to?.startsWith('/superadmin'))
-      ? '/superadmin/login'
-      : '/login', { replace: true });
+    navigate(isSuperadmin ? '/superadmin/login' : '/login', { replace: true });
   };
+
+  const onClose = () => setSidebarOpen(false);
 
   const SidebarContent = () => (
     <>
       <div className="flex h-16 items-center border-b border-gray-100 px-4">
-        <span className="text-lg font-bold text-gray-900">{brandName}</span>
+        <span className="text-lg font-bold text-gray-900 truncate">{brandName}</span>
       </div>
-      <nav className="flex-1 space-y-0.5 overflow-y-auto p-3">
-        {sidebarLinks.map((link) => {
-          if (!link.to) return null;
-          const Icon = ICON_MAP[link.to];
-          return (
-            <NavLink
-              key={link.to}
-              to={link.to}
-              onClick={() => setSidebarOpen(false)}
-              className={({ isActive }) =>
-                `flex items-center gap-3 rounded-lg py-2.5 pr-3 text-sm font-medium transition duration-200 ${
-                  isActive
-                    ? 'border-l-4 border-primary-500 bg-primary-50 pl-2 text-primary-700'
-                    : 'pl-3 text-gray-600 hover:bg-gray-100 hover:text-gray-900'
-                }`
-              }
-            >
-              {Icon && <Icon />}
-              <span>{link.label}</span>
-            </NavLink>
-          );
-        })}
+      <nav className="flex-1 overflow-y-auto px-3 py-2">
+        {sidebarGroups ? (
+          sidebarGroups.map((group, gi) => (
+            <div key={group.section} className={gi > 0 ? 'mt-4' : ''}>
+              <p className="mb-1 px-3 text-[10px] font-semibold uppercase tracking-wider text-gray-400">{group.section}</p>
+              <div className="space-y-0.5">
+                {group.links.map((link) => renderNavLink(link, onClose))}
+              </div>
+            </div>
+          ))
+        ) : sidebarLinks ? (
+          <div className="space-y-0.5">
+            {sidebarLinks.map((link) => link.to ? renderNavLink(link, onClose) : null)}
+          </div>
+        ) : null}
       </nav>
       <div className="border-t border-gray-100 p-3">
         {(userEmail || planLabel) && (
@@ -112,11 +132,9 @@ export default function AppLayout({ sidebarLinks, brandName = 'TableOS', userEma
 
   return (
     <div className="flex min-h-screen bg-surface-50">
-      {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-gray-200 bg-white shadow-card md:flex">
         <SidebarContent />
       </aside>
-      {/* Mobile overlay */}
       {sidebarOpen && (
         <div
           className="fixed inset-0 z-40 bg-black/50 md:hidden"
@@ -124,7 +142,6 @@ export default function AppLayout({ sidebarLinks, brandName = 'TableOS', userEma
           aria-hidden
         />
       )}
-      {/* Mobile drawer */}
       <aside
         className={`fixed inset-y-0 left-0 z-50 w-64 flex-col border-r border-gray-200 bg-white shadow-dropdown transition-transform duration-200 md:hidden ${
           sidebarOpen ? 'flex' : 'hidden -translate-x-full'
@@ -132,10 +149,8 @@ export default function AppLayout({ sidebarLinks, brandName = 'TableOS', userEma
       >
         <SidebarContent />
       </aside>
-      {/* Main */}
       <main className="flex-1 overflow-auto md:pl-64">
         <div className="p-6 md:p-8">
-          {/* Mobile menu button */}
           <button
             type="button"
             onClick={() => setSidebarOpen(true)}

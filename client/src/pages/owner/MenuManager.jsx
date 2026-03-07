@@ -13,6 +13,7 @@ import Badge from '../../components/ui/Badge.jsx';
 import EmptyState from '../../components/ui/EmptyState.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import { IconMenu, IconDocument } from '../../components/icons/index.jsx';
+import { getLabels } from '../../utils/labels.js';
 
 const SPICE_OPTIONS = ['none', 'mild', 'medium', 'hot'];
 
@@ -21,6 +22,7 @@ const VARIANT_TEMPLATES = [
   { id: 'quarter_half_full', label: 'Quarter / Half / Full', variantType: 'portion', variants: [{ key: 'quarter', label: 'Quarter' }, { key: 'half', label: 'Half' }, { key: 'full', label: 'Full' }] },
   { id: 'small_medium_large', label: 'Small / Medium / Large', variantType: 'portion', variants: [{ key: 'small', label: 'Small' }, { key: 'medium', label: 'Medium' }, { key: 'large', label: 'Large' }] },
   { id: 'single_double', label: 'Single / Double', variantType: 'portion', variants: [{ key: 'single', label: 'Single' }, { key: 'double', label: 'Double' }] },
+  { id: 'hot_iced', label: 'Hot / Iced', variantType: 'serving', variants: [{ key: 'hot', label: 'Hot' }, { key: 'iced', label: 'Iced' }] },
   { id: 'by_piece', label: 'By Piece (1pc, 2pc, 4pc, 6pc)', variantType: 'piece', variants: [{ key: '1pc', label: '1pc' }, { key: '2pc', label: '2pc' }, { key: '4pc', label: '4pc' }, { key: '6pc', label: '6pc' }] },
   { id: 'handi_plate', label: 'Handi / Plate', variantType: 'serving', variants: [{ key: 'handi', label: 'Handi' }, { key: 'plate', label: 'Plate' }] },
   { id: 'plate_bowl_thali', label: 'Plate / Bowl / Thali', variantType: 'serving', variants: [{ key: 'plate', label: 'Plate' }, { key: 'bowl', label: 'Bowl' }, { key: 'thali', label: 'Thali' }] },
@@ -28,10 +30,24 @@ const VARIANT_TEMPLATES = [
   { id: 'custom', label: 'Custom', variantType: 'custom', variants: [] },
 ];
 
+const CAFE_TEMPLATE_ORDER = ['small_medium_large', 'hot_iced', 'single_double', 'by_piece', 'half_full', 'quarter_half_full', 'handi_plate', 'plate_bowl_thali', 'ac_non_ac', 'custom'];
+
+function getOrderedTemplates(segment) {
+  if (segment !== 'cafe') return VARIANT_TEMPLATES;
+  return [...VARIANT_TEMPLATES].sort((a, b) => {
+    const ai = CAFE_TEMPLATE_ORDER.indexOf(a.id);
+    const bi = CAFE_TEMPLATE_ORDER.indexOf(b.id);
+    return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
+  });
+}
+
 export default function MenuManager() {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
   const restaurantId = user?.restaurantId;
+  const labels = getLabels(restaurant?.segment);
+  const isCafe = restaurant?.segment === 'cafe';
+  const orderedTemplates = getOrderedTemplates(restaurant?.segment);
   const canImportCsv = restaurant && hasPlanFeature(restaurant, 'csvImport');
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -50,6 +66,8 @@ export default function MenuManager() {
     spiceLevel: 'none',
     prepTime: 10,
     sortOrder: 0,
+    courseOrder: 3,
+    stationName: '',
     priceVariants: [],
     variantType: '',
     ingredients: '',
@@ -58,7 +76,12 @@ export default function MenuManager() {
     unavailableReason: '',
     isTodaysSpecial: false,
     isChefSpecial: false,
+    isLimitedTime: false,
+    limitedUntil: '',
+    modifierGroups: [],
     availableInSlots: [],
+    stockTrackingEnabled: false,
+    dailyStock: '',
   });
   const [uploadingImage, setUploadingImage] = useState(false);
   const [categories, setCategories] = useState([]);
@@ -78,6 +101,7 @@ export default function MenuManager() {
   const [bulkCategory, setBulkCategory] = useState('');
   const [bulkApplying, setBulkApplying] = useState(false);
   const csvFileInputRef = useRef(null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   const isAcceptableCsvFile = (file) =>
     file && file.type && (file.type === 'text/csv' || file.type === 'text/plain' || file.name?.toLowerCase().endsWith('.csv') || file.name?.toLowerCase().endsWith('.txt'));
@@ -155,6 +179,8 @@ export default function MenuManager() {
       spiceLevel: 'none',
       prepTime: 10,
       sortOrder: 0,
+      courseOrder: 3,
+      stationName: '',
       priceVariants: [],
       variantType: '',
       ingredients: '',
@@ -163,7 +189,12 @@ export default function MenuManager() {
       unavailableReason: '',
       isTodaysSpecial: false,
       isChefSpecial: false,
+      isLimitedTime: false,
+      limitedUntil: '',
+      modifierGroups: [],
       availableInSlots: [],
+      stockTrackingEnabled: false,
+      dailyStock: '',
     });
     setEditingId(null);
     setShowForm(false);
@@ -283,6 +314,8 @@ export default function MenuManager() {
       price,
       prepTime: Number(form.prepTime) || 10,
       sortOrder: Number(form.sortOrder) || 0,
+      courseOrder: Number(form.courseOrder) || 3,
+      stationName: form.stationName?.trim() || undefined,
       imageUrl: form.imageUrl || undefined,
       priceVariants: priceVariants && priceVariants.length > 0 ? priceVariants : undefined,
       variantType: form.variantType && ['portion', 'zone', 'serving', 'piece', 'custom'].includes(form.variantType) ? form.variantType : undefined,
@@ -292,7 +325,25 @@ export default function MenuManager() {
       unavailableReason: form.unavailableReason?.trim()?.slice(0, 100) || undefined,
       isTodaysSpecial: !!form.isTodaysSpecial,
       isChefSpecial: !!form.isChefSpecial,
+      isLimitedTime: !!form.isLimitedTime,
+      limitedUntil: form.isLimitedTime && form.limitedUntil ? new Date(form.limitedUntil).toISOString() : undefined,
+      modifierGroups: Array.isArray(form.modifierGroups) && form.modifierGroups.length > 0
+        ? form.modifierGroups.map((g) => ({
+            id: (g.id || '').trim() || `g_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+            name: (g.name || '').trim() || 'Option',
+            required: !!g.required,
+            min: Math.max(0, Number(g.min) || 0),
+            max: Math.max(1, Number(g.max) || 1),
+            options: (g.options || []).map((o, i) => ({
+              id: (o.id || '').trim() || `opt_${i}`,
+              label: (o.label || '').trim() || 'Option',
+              priceAdjust: Number(o.priceAdjust) || 0,
+            })),
+          }))
+        : undefined,
       availableInSlots: Array.isArray(form.availableInSlots) && form.availableInSlots.length > 0 ? form.availableInSlots : undefined,
+      stockTrackingEnabled: !!form.stockTrackingEnabled,
+      dailyStock: form.stockTrackingEnabled ? (Number(form.dailyStock) || 0) : 0,
     };
     if (editingId) {
       axios
@@ -337,6 +388,8 @@ export default function MenuManager() {
       spiceLevel: item.spiceLevel || 'none',
       prepTime: item.prepTime ?? 10,
       sortOrder: item.sortOrder ?? 0,
+      courseOrder: item.courseOrder ?? 3,
+      stationName: item.stationName || '',
       priceVariants: Array.isArray(item.priceVariants) && item.priceVariants.length > 0
         ? item.priceVariants.map((v) => ({ key: v.key, label: v.label, price: v.price }))
         : [],
@@ -347,7 +400,21 @@ export default function MenuManager() {
       unavailableReason: item.unavailableReason || '',
       isTodaysSpecial: item.isTodaysSpecial === true,
       isChefSpecial: item.isChefSpecial === true,
+      isLimitedTime: item.isLimitedTime === true,
+      limitedUntil: item.limitedUntil ? (typeof item.limitedUntil === 'string' ? item.limitedUntil.slice(0, 10) : new Date(item.limitedUntil).toISOString().slice(0, 10)) : '',
+      modifierGroups: Array.isArray(item.modifierGroups) && item.modifierGroups.length > 0
+        ? item.modifierGroups.map((g) => ({
+            id: g.id || '',
+            name: g.name || '',
+            required: !!g.required,
+            min: g.min ?? 0,
+            max: g.max ?? 1,
+            options: (g.options || []).map((o) => ({ id: o.id || '', label: o.label || '', priceAdjust: Number(o.priceAdjust) || 0 })),
+          }))
+        : [],
       availableInSlots: Array.isArray(item.availableInSlots) ? [...item.availableInSlots] : [],
+      stockTrackingEnabled: item.stockTrackingEnabled === true,
+      dailyStock: item.dailyStock || '',
     });
     setEditingId(item._id);
     setShowForm(true);
@@ -581,11 +648,12 @@ export default function MenuManager() {
       ) : showForm ? (
       <Card className="mb-6">
           <form onSubmit={handleSubmit} className="space-y-4">
+            {/* Primary fields — always visible */}
             <Input
               label="Category"
               value={form.category}
               onChange={(e) => setForm((p) => ({ ...p, category: e.target.value }))}
-              placeholder="e.g. Starters, Mains"
+              placeholder={isCafe ? 'e.g. Coffee, Snacks, Drinks' : 'e.g. Starters, Mains'}
               required
             />
             <Input
@@ -594,84 +662,6 @@ export default function MenuManager() {
               onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
               required
             />
-            <Input
-              label="Description"
-              value={form.description}
-              onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
-            />
-            <Input
-              label="Ingredients (optional)"
-              value={form.ingredients}
-              onChange={(e) => setForm((p) => ({ ...p, ingredients: e.target.value }))}
-              placeholder="e.g. Paneer, tomatoes, spices"
-            />
-            <Input
-              label="Allergens (optional, comma-separated)"
-              value={form.allergens}
-              onChange={(e) => setForm((p) => ({ ...p, allergens: e.target.value }))}
-              placeholder="e.g. Dairy, Nuts"
-            />
-            <Input
-              label="Taste profile (optional)"
-              value={form.tasteProfile}
-              onChange={(e) => setForm((p) => ({ ...p, tasteProfile: e.target.value }))}
-              placeholder="e.g. Creamy, mild, smoky"
-            />
-            {editingId && (
-              <Input
-                label="Unavailable reason (optional)"
-                value={form.unavailableReason}
-                onChange={(e) => setForm((p) => ({ ...p, unavailableReason: e.target.value }))}
-                placeholder="e.g. Sold out, Not today"
-                maxLength={100}
-              />
-            )}
-            <div className="flex flex-wrap gap-4">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={!!form.isTodaysSpecial}
-                  onChange={(e) => setForm((p) => ({ ...p, isTodaysSpecial: e.target.checked }))}
-                  className="rounded border-gray-300"
-                />
-                <span className="text-sm font-medium text-gray-700">Today&apos;s special</span>
-              </label>
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={!!form.isChefSpecial}
-                  onChange={(e) => setForm((p) => ({ ...p, isChefSpecial: e.target.checked }))}
-                  className="rounded border-gray-300"
-                />
-                <span className="text-sm font-medium text-gray-700">Chef&apos;s special</span>
-              </label>
-            </div>
-            {Array.isArray(restaurant?.settings?.serviceSlots) && restaurant.settings.serviceSlots.length > 0 && (
-              <div>
-                <p className="mb-2 text-sm font-medium text-gray-700">Available in (service slots)</p>
-                <p className="mb-2 text-xs text-gray-500">Leave all unchecked for &quot;All slots&quot;</p>
-                <div className="flex flex-wrap gap-3">
-                  {restaurant.settings.serviceSlots.map((slot) => (
-                    <label key={slot.id} className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={(form.availableInSlots || []).includes(slot.id)}
-                        onChange={(e) => {
-                          const current = form.availableInSlots || [];
-                          if (e.target.checked) {
-                            setForm((p) => ({ ...p, availableInSlots: [...current, slot.id] }));
-                          } else {
-                            setForm((p) => ({ ...p, availableInSlots: current.filter((id) => id !== slot.id) }));
-                          }
-                        }}
-                        className="rounded border-gray-300"
-                      />
-                      <span className="text-sm text-gray-700">{slot.name} ({slot.startTime}–{slot.endTime})</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            )}
             <div>
               <label className="mb-2 block text-sm font-medium text-gray-700">Pricing</label>
               <div className="flex gap-4 mb-2">
@@ -700,12 +690,12 @@ export default function MenuManager() {
                 <div className="mb-2">
                   <label className="mb-1 block text-xs font-medium text-gray-600">Variant template</label>
                   <select
-                    value={VARIANT_TEMPLATES.find((t) => t.variants.length > 0 && t.variantType === form.variantType && t.variants.length === form.priceVariants.length && t.variants.every((tv, i) => form.priceVariants[i]?.key === tv.key))?.id || 'custom'}
+                    value={orderedTemplates.find((t) => t.variants.length > 0 && t.variantType === form.variantType && t.variants.length === form.priceVariants.length && t.variants.every((tv, i) => form.priceVariants[i]?.key === tv.key))?.id || 'custom'}
                     onChange={(e) => applyVariantTemplate(e.target.value)}
                     className="w-full max-w-xs rounded border border-gray-300 px-3 py-2 text-sm"
                   >
                     <option value="">Select variant type…</option>
-                    {VARIANT_TEMPLATES.map((t) => (
+                    {orderedTemplates.map((t) => (
                       <option key={t.id} value={t.id}>{t.label}</option>
                     ))}
                   </select>
@@ -780,53 +770,389 @@ export default function MenuManager() {
                 {uploadingImage && <span className="text-sm text-gray-500">Uploading…</span>}
               </div>
             </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Veg</label>
-              <input
-                type="checkbox"
-                checked={form.isVeg}
-                onChange={(e) => setForm((p) => ({ ...p, isVeg: e.target.checked }))}
-                className="rounded border-gray-300"
-              />
+
+            <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={!!form.stockTrackingEnabled}
+                  onChange={(e) => setForm((p) => ({ ...p, stockTrackingEnabled: e.target.checked }))}
+                  className="rounded border-gray-300"
+                />
+                <span className="text-sm font-medium text-gray-700">Track daily stock</span>
+              </label>
+              {form.stockTrackingEnabled && (
+                <div className="mt-2">
+                  <label className="mb-1 block text-xs text-gray-600">Daily stock (portions)</label>
+                  <Input
+                    type="number"
+                    min={0}
+                    value={form.dailyStock}
+                    onChange={(e) => setForm((p) => ({ ...p, dailyStock: e.target.value }))}
+                    placeholder="e.g. 20"
+                    className="w-32"
+                  />
+                  <p className="mt-1 text-xs text-gray-500">Resets to this number every midnight. Item auto-disables when sold out.</p>
+                </div>
+              )}
             </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Jain</label>
-              <input
-                type="checkbox"
-                checked={form.isJain}
-                onChange={(e) => setForm((p) => ({ ...p, isJain: e.target.checked }))}
-                className="rounded border-gray-300"
-              />
-              <span className="ml-1 text-xs text-gray-500">No onion, no garlic</span>
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Vegan</label>
-              <input
-                type="checkbox"
-                checked={form.isVegan}
-                onChange={(e) => setForm((p) => ({ ...p, isVegan: e.target.checked }))}
-                className="rounded border-gray-300"
-              />
-              <span className="ml-1 text-xs text-gray-500">No dairy, no eggs</span>
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Spice</label>
-              <select
-                value={form.spiceLevel}
-                onChange={(e) => setForm((p) => ({ ...p, spiceLevel: e.target.value }))}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2"
+
+            {/* Advanced fields — collapsed by default */}
+            <div className="border-t border-gray-200 pt-3">
+              <button
+                type="button"
+                onClick={() => setShowAdvanced((v) => !v)}
+                className="flex items-center gap-1 text-sm font-medium text-gray-500 hover:text-gray-700"
               >
-                {SPICE_OPTIONS.map((o) => (
-                  <option key={o} value={o}>{o}</option>
-                ))}
-              </select>
+                <svg className={`h-4 w-4 transition-transform ${showAdvanced ? 'rotate-90' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                </svg>
+                {showAdvanced ? 'Hide advanced' : 'Show advanced'}
+              </button>
             </div>
-            <Input
-              type="number"
-              label="Prep time (min)"
-              value={form.prepTime}
-              onChange={(e) => setForm((p) => ({ ...p, prepTime: e.target.value }))}
-            />
+
+            {showAdvanced && (
+              <div className="space-y-4 rounded-lg border border-gray-100 bg-surface-50/50 p-4">
+                <Input
+                  label="Description"
+                  value={form.description}
+                  onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
+                />
+                <Input
+                  label="Ingredients (optional)"
+                  value={form.ingredients}
+                  onChange={(e) => setForm((p) => ({ ...p, ingredients: e.target.value }))}
+                  placeholder="e.g. Paneer, tomatoes, spices"
+                />
+                <Input
+                  label="Allergens (optional, comma-separated)"
+                  value={form.allergens}
+                  onChange={(e) => setForm((p) => ({ ...p, allergens: e.target.value }))}
+                  placeholder="e.g. Dairy, Nuts"
+                />
+                <Input
+                  label="Taste profile (optional)"
+                  value={form.tasteProfile}
+                  onChange={(e) => setForm((p) => ({ ...p, tasteProfile: e.target.value }))}
+                  placeholder="e.g. Creamy, mild, smoky"
+                />
+                {editingId && (
+                  <Input
+                    label="Unavailable reason (optional)"
+                    value={form.unavailableReason}
+                    onChange={(e) => setForm((p) => ({ ...p, unavailableReason: e.target.value }))}
+                    placeholder="e.g. Sold out, Not today"
+                    maxLength={100}
+                  />
+                )}
+                <div className="flex flex-wrap gap-4">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={!!form.isTodaysSpecial}
+                      onChange={(e) => setForm((p) => ({ ...p, isTodaysSpecial: e.target.checked }))}
+                      className="rounded border-gray-300"
+                    />
+                    <span className="text-sm font-medium text-gray-700">{labels.todaysSpecial}</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={!!form.isChefSpecial}
+                      onChange={(e) => setForm((p) => ({ ...p, isChefSpecial: e.target.checked }))}
+                      className="rounded border-gray-300"
+                    />
+                    <span className="text-sm font-medium text-gray-700">{labels.chefSpecial}</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={!!form.isLimitedTime}
+                      onChange={(e) => setForm((p) => ({ ...p, isLimitedTime: e.target.checked }))}
+                      className="rounded border-gray-300"
+                    />
+                    <span className="text-sm font-medium text-gray-700">Limited time</span>
+                  </label>
+                </div>
+                {form.isLimitedTime && (
+                  <div>
+                    <label className="mb-1 block text-sm font-medium text-gray-700">Available until</label>
+                    <input
+                      type="date"
+                      value={form.limitedUntil || ''}
+                      onChange={(e) => setForm((p) => ({ ...p, limitedUntil: e.target.value }))}
+                      className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                    />
+                    <p className="mt-1 text-xs text-gray-500">Item will be hidden from menu after this date.</p>
+                  </div>
+                )}
+                <div>
+                  <h4 className="mb-2 text-sm font-medium text-gray-700">Modifier groups (e.g. Milk, Syrup)</h4>
+                  <p className="mb-2 text-xs text-gray-500">Customers can add options like Oat milk +₹40 or Vanilla syrup +₹30 per item.</p>
+                  {(form.modifierGroups || []).map((grp, gi) => (
+                    <div key={gi} className="mb-4 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                      <div className="mb-2 flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          placeholder="Group name (e.g. Milk)"
+                          value={grp.name || ''}
+                          onChange={(e) =>
+                            setForm((p) => ({
+                              ...p,
+                              modifierGroups: (p.modifierGroups || []).map((g, i) =>
+                                i === gi ? { ...g, name: e.target.value, id: g.id || e.target.value.toLowerCase().replace(/\s+/g, '_').slice(0, 30) } : g
+                              ),
+                            }))
+                          }
+                          className="flex-1 min-w-[120px] rounded border border-gray-300 px-2 py-1.5 text-sm"
+                        />
+                        <label className="flex items-center gap-1 text-xs">
+                          <input
+                            type="checkbox"
+                            checked={!!grp.required}
+                            onChange={(e) =>
+                              setForm((p) => ({
+                                ...p,
+                                modifierGroups: (p.modifierGroups || []).map((g, i) => (i === gi ? { ...g, required: e.target.checked } : g)),
+                              }))
+                            }
+                            className="rounded border-gray-300"
+                          />
+                          Required
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={10}
+                          value={grp.min ?? 0}
+                          onChange={(e) =>
+                            setForm((p) => ({
+                              ...p,
+                              modifierGroups: (p.modifierGroups || []).map((g, i) => (i === gi ? { ...g, min: Number(e.target.value) || 0 } : g)),
+                            }))
+                          }
+                          className="w-12 rounded border border-gray-300 px-1 py-1 text-center text-xs"
+                        />
+                        <span className="text-xs text-gray-500">min</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={10}
+                          value={grp.max ?? 1}
+                          onChange={(e) =>
+                            setForm((p) => ({
+                              ...p,
+                              modifierGroups: (p.modifierGroups || []).map((g, i) => (i === gi ? { ...g, max: Number(e.target.value) || 1 } : g)),
+                            }))
+                          }
+                          className="w-12 rounded border border-gray-300 px-1 py-1 text-center text-xs"
+                        />
+                        <span className="text-xs text-gray-500">max</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setForm((p) => ({ ...p, modifierGroups: (p.modifierGroups || []).filter((_, i) => i !== gi) }))
+                          }
+                          className="text-xs text-red-600 hover:underline"
+                        >
+                          Remove group
+                        </button>
+                      </div>
+                      <div className="space-y-1.5 pl-2">
+                        {(grp.options || []).map((opt, oi) => (
+                          <div key={oi} className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              placeholder="Option label"
+                              value={opt.label || ''}
+                              onChange={(e) =>
+                                setForm((p) => ({
+                                  ...p,
+                                  modifierGroups: (p.modifierGroups || []).map((g, i) =>
+                                    i === gi
+                                      ? { ...g, options: (g.options || []).map((o, j) => (j === oi ? { ...o, label: e.target.value } : o)) }
+                                      : g
+                                  ),
+                                }))
+                              }
+                              className="flex-1 min-w-0 rounded border border-gray-300 px-2 py-1 text-sm"
+                            />
+                            <input
+                              type="number"
+                              placeholder="+₹"
+                              value={opt.priceAdjust || ''}
+                              onChange={(e) =>
+                                setForm((p) => ({
+                                  ...p,
+                                  modifierGroups: (p.modifierGroups || []).map((g, i) =>
+                                    i === gi
+                                      ? { ...g, options: (g.options || []).map((o, j) => (j === oi ? { ...o, priceAdjust: Number(e.target.value) || 0 } : o)) }
+                                      : g
+                                  ),
+                                }))
+                              }
+                              className="w-16 rounded border border-gray-300 px-2 py-1 text-right text-sm"
+                            />
+                            <span className="text-xs text-gray-500">₹</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setForm((p) => ({
+                                  ...p,
+                                  modifierGroups: (p.modifierGroups || []).map((g, i) =>
+                                    i === gi ? { ...g, options: (g.options || []).filter((_, j) => j !== oi) } : g
+                                  ),
+                                }))
+                              }
+                              className="text-xs text-red-600 hover:underline"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setForm((p) => ({
+                              ...p,
+                              modifierGroups: (p.modifierGroups || []).map((g, i) =>
+                                i === gi ? { ...g, options: [...(g.options || []), { id: `opt_${Date.now()}`, label: '', priceAdjust: 0 }] } : g
+                              ),
+                            }))
+                          }
+                          className="text-xs text-primary-600 hover:underline"
+                        >
+                          + Add option
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm((p) => ({
+                        ...p,
+                        modifierGroups: [...(p.modifierGroups || []), { id: '', name: '', required: false, min: 0, max: 1, options: [] }],
+                      }))
+                    }
+                    className="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
+                  >
+                    + Add modifier group
+                  </button>
+                </div>
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-gray-700">Veg</label>
+                  <input
+                    type="checkbox"
+                    checked={form.isVeg}
+                    onChange={(e) => setForm((p) => ({ ...p, isVeg: e.target.checked }))}
+                    className="rounded border-gray-300"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-gray-700">Jain</label>
+                  <input
+                    type="checkbox"
+                    checked={form.isJain}
+                    onChange={(e) => setForm((p) => ({ ...p, isJain: e.target.checked }))}
+                    className="rounded border-gray-300"
+                  />
+                  <span className="ml-1 text-xs text-gray-500">No onion, no garlic</span>
+                </div>
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-gray-700">Vegan</label>
+                  <input
+                    type="checkbox"
+                    checked={form.isVegan}
+                    onChange={(e) => setForm((p) => ({ ...p, isVegan: e.target.checked }))}
+                    className="rounded border-gray-300"
+                  />
+                  <span className="ml-1 text-xs text-gray-500">No dairy, no eggs</span>
+                </div>
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-gray-700">Spice</label>
+                  <select
+                    value={form.spiceLevel}
+                    onChange={(e) => setForm((p) => ({ ...p, spiceLevel: e.target.value }))}
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2"
+                  >
+                    {SPICE_OPTIONS.map((o) => (
+                      <option key={o} value={o}>{o}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <Input
+                    type="number"
+                    label={labels.prepTime + ' (min)'}
+                    value={form.prepTime}
+                    onChange={(e) => setForm((p) => ({ ...p, prepTime: e.target.value }))}
+                  />
+                  <div>
+                    <label className="mb-1 block text-sm font-medium text-gray-700">{labels.course}</label>
+                    <select
+                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+                      value={form.courseOrder}
+                      onChange={(e) => setForm((p) => ({ ...p, courseOrder: Number(e.target.value) }))}
+                    >
+                      <option value={1}>{labels.starters}</option>
+                      <option value={2}>{labels.mainCourse}</option>
+                      <option value={3}>{labels.riceBread}</option>
+                      <option value={4}>{labels.desserts}</option>
+                      <option value={5}>{labels.beverages}</option>
+                    </select>
+                  </div>
+                </div>
+                {restaurant?.settings?.kitchen?.stations?.length > 0 && (
+                  <div>
+                    <label className="mb-1 block text-sm font-medium text-gray-700">{labels.station} (optional)</label>
+                    <select
+                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+                      value={form.stationName}
+                      onChange={(e) => setForm((p) => ({ ...p, stationName: e.target.value }))}
+                    >
+                      <option value="">Auto (based on {labels.course.toLowerCase()})</option>
+                      {restaurant.settings.kitchen.stations.map((s) => (
+                        <option key={s.name} value={s.name}>{s.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <Input
+                  type="number"
+                  label="Sort order"
+                  value={form.sortOrder}
+                  onChange={(e) => setForm((p) => ({ ...p, sortOrder: e.target.value }))}
+                />
+                {Array.isArray(restaurant?.settings?.serviceSlots) && restaurant.settings.serviceSlots.length > 0 && (
+                  <div>
+                    <p className="mb-2 text-sm font-medium text-gray-700">Available in ({labels.serviceSlots?.toLowerCase?.() || 'service slots'})</p>
+                    <p className="mb-2 text-xs text-gray-500">Leave all unchecked for &quot;All slots&quot;</p>
+                    <div className="flex flex-wrap gap-3">
+                      {restaurant.settings.serviceSlots.map((slot) => (
+                        <label key={slot.id} className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={(form.availableInSlots || []).includes(slot.id)}
+                            onChange={(e) => {
+                              const current = form.availableInSlots || [];
+                              if (e.target.checked) {
+                                setForm((p) => ({ ...p, availableInSlots: [...current, slot.id] }));
+                              } else {
+                                setForm((p) => ({ ...p, availableInSlots: current.filter((id) => id !== slot.id) }));
+                              }
+                            }}
+                            className="rounded border-gray-300"
+                          />
+                          <span className="text-sm text-gray-700">{slot.name} ({slot.startTime}–{slot.endTime})</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="flex gap-2">
               <Button type="submit">{editingId ? 'Save' : 'Add'}</Button>
               <Button type="button" variant="secondary" onClick={resetForm}>Cancel</Button>
@@ -920,8 +1246,13 @@ export default function MenuManager() {
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap gap-1">
                           {item.isVeg !== false ? <Badge variant="success">Veg</Badge> : <Badge variant="neutral">Non-veg</Badge>}
-                          {item.isTodaysSpecial && <Badge variant="warning">Today&apos;s special</Badge>}
-                          {item.isChefSpecial && <Badge variant="info">Chef&apos;s special</Badge>}
+                          {item.isTodaysSpecial && <Badge variant="warning">{labels.todaysSpecial}</Badge>}
+                          {item.isChefSpecial && <Badge variant="info">{labels.chefSpecial}</Badge>}
+                          {item.isLimitedTime && (
+                            <Badge variant="secondary">
+                              LTO{item.limitedUntil ? ` until ${new Date(item.limitedUntil).toLocaleDateString()}` : ''}
+                            </Badge>
+                          )}
                         </div>
                       </td>
                       <td className="px-4 py-3">
@@ -931,6 +1262,11 @@ export default function MenuManager() {
                         <Badge variant={item.isAvailable ? 'success' : 'danger'}>{item.isAvailable ? 'Available' : 'Unavailable'}</Badge>
                         {!item.isAvailable && item.unavailableReason && (
                           <span className="ml-1 text-xs text-gray-500">({item.unavailableReason})</span>
+                        )}
+                        {item.stockTrackingEnabled && (
+                          <span className={`ml-1 text-xs font-medium ${item.stockRemaining <= 0 ? 'text-red-600' : item.stockRemaining < 5 ? 'text-amber-600' : 'text-gray-500'}`}>
+                            {item.stockRemaining <= 0 ? 'SOLD OUT' : `${item.stockRemaining}/${item.dailyStock} left`}
+                          </span>
                         )}
                         <Button variant="ghost" size="sm" className="ml-1" onClick={() => handleToggleAvailable(item)}>
                           {item.isAvailable ? 'Off' : 'On'}

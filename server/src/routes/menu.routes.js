@@ -18,5 +18,6 @@ router.post('/:restaurantId/menu/import-csv', requireOwnerOrManager, requireActi
 router.post('/:restaurantId/menu/sync-zomato', requireOwnerOrManager, requireActivePlan, menuController.syncZomato);
 router.patch('/:restaurantId/menu/items/:itemId', requireOwnerOrManager, requireActivePlan, menuController.updateItem);
 router.delete('/:restaurantId/menu/items/:itemId', requireOwnerOrManager, requireActivePlan, menuController.deleteItem);
+router.post('/:restaurantId/menu/reset-stock', requireOwnerOrManager, requireActivePlan, menuController.resetAllStock);
 
 export default router;
