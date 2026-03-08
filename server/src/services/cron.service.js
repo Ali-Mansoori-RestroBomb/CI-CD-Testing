@@ -11,7 +11,7 @@ import {
 } from './moodPresets.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { sendWhatsApp } from './whatsapp.service.js';
-import { sendPushForOrder } from './push.service.js';
+import { sendPushForOrder, getOrderPushContext } from './push.service.js';
 import { buildCooccurrenceMap, shouldBuildForRestaurant } from './cooccurrence.service.js';
 
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
@@ -192,12 +192,14 @@ export function startWaveFireInterval(io) {
             nextWave.firedAt = now;
             const nextLabel = COURSE_LABELS[nextWave.courseOrder] || 'Next course';
             const prevLabel = COURSE_LABELS[wave.courseOrder] || 'course';
-            sendPushForOrder(order._id, `Enjoy your ${prevLabel.toLowerCase()}!`, `${nextLabel} is now being prepared.`)
+            const pushCtx = await getOrderPushContext(order);
+            sendPushForOrder(order._id, `Enjoy your ${prevLabel.toLowerCase()}!`, `${nextLabel} is now being prepared.`, pushCtx)
               .catch((err) => console.error('[push]', err.message));
           } else {
             order.status = 'ready';
             order.readyAt = now;
-            sendPushForOrder(order._id, 'Enjoy your meal!', 'All courses are ready.')
+            const pushCtx = await getOrderPushContext(order);
+            sendPushForOrder(order._id, 'Enjoy your meal!', 'All courses are ready.', pushCtx)
               .catch((err) => console.error('[push]', err.message));
           }
         }
@@ -237,13 +239,14 @@ export function startDelayNotificationCron() {
         status: 'preparing',
         delayNotifiedAt: null,
         estimatedTime: { $exists: true },
-      }).select('_id createdAt estimatedTime').lean();
+      }).select('_id createdAt estimatedTime restaurantId orderType tableId').lean();
 
       for (const order of orders) {
         const created = new Date(order.createdAt).getTime();
         const overdueThreshold = created + ((order.estimatedTime || 15) + 10) * 60 * 1000;
         if (now < overdueThreshold) continue;
-        sendPushForOrder(order._id, 'Taking a little longer', 'Your order is taking a little longer — thank you for your patience.')
+        const pushCtx = await getOrderPushContext(order);
+        sendPushForOrder(order._id, 'Taking a little longer', 'Your order is taking a little longer — thank you for your patience.', pushCtx)
           .catch((err) => console.error('[push]', err.message));
         await Order.updateOne({ _id: order._id }, { $set: { delayNotifiedAt: new Date() } });
       }

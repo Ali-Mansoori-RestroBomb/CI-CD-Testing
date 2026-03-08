@@ -4,6 +4,7 @@ const TABLE_SESSION_ID_PREFIX = 'tableos_table_session_id_';
 const OWNER_TOKEN_PREFIX = 'tableos_owner_token_';
 const WHO_DINING_DONE_PREFIX = 'tableos_who_dining_done_';
 const CUSTOMER_PREFIX = 'tableos_customer_';
+const LAST_SESSION_KEY = 'tableos_last_session';
 
 function whoDiningDoneKey(restaurantId, tableToken) {
   const r = restaurantId != null ? String(restaurantId) : '';
@@ -28,6 +29,55 @@ export function loadWhoDiningDone(restaurantId, tableToken) {
     return localStorage.getItem(whoDiningDoneKey(restaurantId, tableToken)) === '1';
   } catch (e) {
     return false;
+  }
+}
+
+/**
+ * Save the last active session so PWA Home can offer "Continue at [Restaurant]".
+ * Call when table is resolved and session is started (or recovered).
+ */
+export function saveLastSession(restaurantId, tableToken, restaurantName, slug) {
+  try {
+    if (!restaurantId || !tableToken) return;
+    const payload = {
+      restaurantId: String(restaurantId),
+      tableToken: String(tableToken),
+      restaurantName: restaurantName != null ? String(restaurantName) : '',
+      slug: slug != null ? String(slug) : undefined,
+      updatedAt: Date.now(),
+    };
+    localStorage.setItem(LAST_SESSION_KEY, JSON.stringify(payload));
+  } catch (e) {
+    console.warn('saveLastSession failed', e);
+  }
+}
+
+/**
+ * Load last session for PWA Home "Continue" CTA.
+ * Returns null if none stored or (for dine-in) if that session was closed (no table session id).
+ * Delivery sessions are returned without requiring a table session id.
+ */
+export function loadLastSession() {
+  try {
+    const raw = localStorage.getItem(LAST_SESSION_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    const { restaurantId, tableToken } = data;
+    if (!restaurantId || !tableToken) return null;
+    const isDelivery = tableToken === 'delivery';
+    if (!isDelivery) {
+      const sessionId = loadTableSessionId(restaurantId, tableToken);
+      if (!sessionId) return null;
+    }
+    return {
+      restaurantId: data.restaurantId,
+      tableToken: data.tableToken,
+      restaurantName: data.restaurantName || '',
+      slug: data.slug,
+      updatedAt: data.updatedAt,
+    };
+  } catch (e) {
+    return null;
   }
 }
 

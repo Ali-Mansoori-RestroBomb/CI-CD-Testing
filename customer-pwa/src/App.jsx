@@ -2,10 +2,17 @@ import { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
 import InstallPrompt from './InstallPrompt.jsx';
 import LandingPage from './pages/LandingPage.jsx';
+import PWAHomePage from './pages/PWAHomePage.jsx';
 import WaitlistViewPage from './pages/WaitlistViewPage.jsx';
 import MenuPreviewPage from './pages/MenuPreviewPage.jsx';
 import { RouteErrorBoundary } from './RouteErrorBoundary.jsx';
 import { debug } from './debug.js';
+import { isStandalone } from './utils/device.js';
+import ScanPage from './pages/ScanPage.jsx';
+
+function HomeOrLanding() {
+  return isStandalone() ? <PWAHomePage /> : <LandingPage />;
+}
 
 const SessionRoutesDineIn = lazy(() =>
   import('./SessionRoutes.jsx')
@@ -48,6 +55,7 @@ function AppRoutes() {
     <Routes>
       <Route path="/w/:restaurantId" element={<WaitlistViewPage />} />
       <Route path="/r/:restaurantId/menu-preview" element={<MenuPreviewPage />} />
+      <Route path="/scan" element={<ScanPage />} />
       <Route
         path="/r/:restaurantId/t/:tableToken/*"
         element={
@@ -68,7 +76,8 @@ function AppRoutes() {
           </RouteErrorBoundary>
         }
       />
-      <Route path="*" element={<LandingPage />} />
+      <Route path="/" element={<HomeOrLanding />} />
+      <Route path="*" element={<HomeOrLanding />} />
     </Routes>
   );
 }

@@ -648,6 +648,32 @@ export async function getPublicMenu(req, res, next) {
   }
 }
 
+/** Public (no auth): Web App Manifest for a restaurant so "Add to Home Screen" uses restaurant name/slug. */
+export async function getRestaurantManifest(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const restaurant = await Restaurant.findById(restaurantId).select('name slug').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    const name = (restaurant.slug || restaurant.name || 'Restaurant').trim() || 'Restaurant';
+    const shortName = name.slice(0, 12);
+    const manifest = {
+      name,
+      short_name: shortName,
+      description: 'Scan to order at your table',
+      start_url: '/',
+      display: 'standalone',
+      background_color: '#ffffff',
+      theme_color: '#ea580c',
+      orientation: 'portrait',
+      icons: [{ src: '/favicon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
+    };
+    res.set('Content-Type', 'application/manifest+json');
+    res.json(manifest);
+  } catch (err) {
+    next(err);
+  }
+}
+
 const CUSTOM_MOOD_MAX_LEN = 150;
 
 function isSameCalendarDay(date, timezone = 'Asia/Kolkata') {

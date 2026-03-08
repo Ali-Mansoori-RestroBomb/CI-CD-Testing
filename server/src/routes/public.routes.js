@@ -9,6 +9,7 @@ router.use(validateObjectId('restaurantId', 'entryId', 'orderId', 'groupId'));
 router.get('/tables/resolve', publicController.resolveTable);
 router.post('/tables/start-session', publicController.startTableSession);
 router.get('/restaurants/:restaurantId/menu', publicController.getPublicMenu);
+router.get('/restaurants/:restaurantId/manifest', publicController.getRestaurantManifest);
 router.get('/restaurants/:restaurantId/bestsellers', publicController.getBestsellers);
 router.get('/restaurants/:restaurantId/menu-search', publicController.smartMenuSearch);
 router.get('/restaurants/:restaurantId/waitlist-view', publicController.getWaitlistView);

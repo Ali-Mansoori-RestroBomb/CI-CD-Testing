@@ -149,18 +149,21 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
   const showVariantSelector = tablePriceZone == null;
 
   const getEffectivePrice = (item) => {
-    if (!item.priceVariants?.length) return item.price;
+    if (!item) return 0;
+    const pv = Array.isArray(item.priceVariants) ? item.priceVariants : [];
+    if (!pv.length) return Number(item.price) || 0;
     if (tablePriceZone === 'ac') {
-      const acVariant = item.priceVariants.find((v) => v.key === 'ac');
-      return acVariant ? acVariant.price : item.price;
+      const acVariant = pv.find((v) => v?.key === 'ac');
+      return acVariant != null && acVariant.price != null ? Number(acVariant.price) : Number(item.price) || 0;
     }
     if (tablePriceZone === 'non_ac') {
-      const nonAc = item.priceVariants.find((v) => v.key === 'non_ac' || v.key === 'default');
-      return nonAc ? nonAc.price : item.price;
+      const nonAc = pv.find((v) => v?.key === 'non_ac' || v?.key === 'default');
+      return nonAc != null && nonAc.price != null ? Number(nonAc.price) : Number(item.price) || 0;
     }
     const sel = selectedVariantByItem[item._id?.toString?.() ?? item._id];
-    if (sel) return sel.price;
-    return item.priceVariants[0].price;
+    if (sel && sel.price != null) return Number(sel.price);
+    const first = pv[0];
+    return first != null && first.price != null ? Number(first.price) : Number(item.price) || 0;
   };
 
   const addToCart = (item, qty = 1, explicitPrice, variantKey, variantLabel) => {

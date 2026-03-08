@@ -22,37 +22,42 @@ export default function ItemDetailSheet({
   const sizeNudgeTrackedRef = useRef(false);
   if (!item) return null;
   const itemId = item._id?.toString?.() ?? item._id;
-  const modifierGroups = item.modifierGroups || [];
+  const modifierGroups = Array.isArray(item.modifierGroups) ? item.modifierGroups : [];
   const selectedModifiers = useMemo(() => {
     const out = [];
     modifierGroups.forEach((grp) => {
-      const chosen = selectedModsByGroup[grp.id];
-      if (chosen && grp.options) {
-        const opt = grp.options.find((o) => o.id === chosen);
+      const chosen = selectedModsByGroup[grp?.id];
+      const opts = grp?.options;
+      if (chosen && Array.isArray(opts)) {
+        const opt = opts.find((o) => o?.id === chosen);
         if (opt) out.push({ modifierGroupId: grp.id, optionId: opt.id, label: opt.label, priceAdjust: Number(opt.priceAdjust) || 0 });
       }
     });
     return out;
   }, [modifierGroups, selectedModsByGroup]);
+  const safeEffectivePrice = Number(effectivePrice) || 0;
   const modifierTotal = selectedModifiers.reduce((s, m) => s + m.priceAdjust, 0);
-  const totalPrice = (effectivePrice + modifierTotal) * quantity;
+  const totalPrice = (safeEffectivePrice + modifierTotal) * quantity;
 
   const aggressiveness = upsellConfig?.aggressiveness ?? 'moderate';
+  const variantsArray = Array.isArray(item.priceVariants) ? item.priceVariants : [];
   const showSizeNudge = (aggressiveness === 'moderate' || aggressiveness === 'active') &&
-    item.priceVariants?.length > 1 && showVariantSelector;
+    variantsArray.length > 1 && showVariantSelector;
 
   const sizeNudgeInfo = useMemo(() => {
-    if (!showSizeNudge) return null;
-    const variants = item.priceVariants;
-    const currentKey = selectedVariant?.key ?? variants[0].key;
-    const currentIdx = variants.findIndex((v) => v.key === currentKey);
-    if (currentIdx < 0 || currentIdx >= variants.length - 1) return null;
-    const next = variants[currentIdx + 1];
-    const current = variants[currentIdx];
+    if (!showSizeNudge || variantsArray.length < 2) return null;
+    const v0 = variantsArray[0];
+    if (!v0 || v0.key == null) return null;
+    const currentKey = selectedVariant?.key ?? v0.key;
+    const currentIdx = variantsArray.findIndex((v) => v?.key === currentKey);
+    if (currentIdx < 0 || currentIdx >= variantsArray.length - 1) return null;
+    const next = variantsArray[currentIdx + 1];
+    const current = variantsArray[currentIdx];
+    if (!next || !current || next.price == null || current.price == null) return null;
     const diff = next.price - current.price;
     if (diff <= 0) return null;
     return { diff, nextVariant: next };
-  }, [showSizeNudge, item.priceVariants, selectedVariant]);
+  }, [showSizeNudge, variantsArray, selectedVariant]);
 
   useEffect(() => {
     if (sizeNudgeInfo && restaurantId && !sizeNudgeTrackedRef.current) {
@@ -126,15 +131,15 @@ export default function ItemDetailSheet({
           {item.description && (
             <p className="mb-3 text-sm text-gray-600">{item.description}</p>
           )}
-          {item.priceVariants?.length > 0 && showVariantSelector ? (
+          {variantsArray.length > 0 && showVariantSelector ? (
             <div className="mb-3">
               <p className="text-xs font-medium text-gray-600">Choose option</p>
               <div className="mt-1 flex flex-wrap gap-2">
-                {item.priceVariants.map((v) => {
-                  const isSelected = (selectedVariant?.key ?? item.priceVariants[0].key) === v.key;
+                {variantsArray.map((v, idx) => {
+                  const isSelected = (selectedVariant?.key ?? variantsArray[0]?.key) === v?.key;
                   return (
                     <button
-                      key={v.key}
+                      key={v?.key ?? v?.label ?? idx}
                       type="button"
                       onClick={() => onVariantSelect(itemId, { key: v.key, label: v.label, price: v.price })}
                       className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${
@@ -164,14 +169,14 @@ export default function ItemDetailSheet({
           )}
           {modifierGroups.length > 0 && (
             <div className="mb-3 space-y-2">
-              {modifierGroups.map((grp) => (
-                <div key={grp.id}>
+              {modifierGroups.map((grp, gidx) => (
+                <div key={grp?.id ?? grp?.name ?? gidx}>
                   <p className="text-xs font-medium text-gray-600">
-                    {grp.name}
-                    {grp.required ? ' *' : ''}
+                    {grp?.name ?? 'Option'}
+                    {grp?.required ? ' *' : ''}
                   </p>
                   <div className="mt-1 flex flex-wrap gap-2">
-                    {(grp.options || []).map((opt) => {
+                    {(Array.isArray(grp?.options) ? grp.options : []).map((opt) => {
                       const isSelected = selectedModsByGroup[grp.id] === opt.id;
                       return (
                         <button
@@ -204,7 +209,7 @@ export default function ItemDetailSheet({
             type="text"
             placeholder="Add instructions"
             value={instructionValue}
-            onChange={(e) => onInstructionChange(item._id, e.target.value)}
+            onChange={(e) => onInstructionChange(itemId, e.target.value)}
             className="mb-4 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
           />
           <div className="flex items-center gap-3">

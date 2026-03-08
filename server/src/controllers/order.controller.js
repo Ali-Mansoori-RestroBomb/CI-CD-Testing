@@ -11,7 +11,7 @@ import Rider from '../models/Rider.js';
 import Customer from '../models/Customer.js';
 import { calculateETA } from '../services/eta.service.js';
 import { printOrderReceipt } from '../services/printer.service.js';
-import { sendPushForOrder } from '../services/push.service.js';
+import { sendPushForOrder, getOrderPushContext } from '../services/push.service.js';
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
@@ -701,7 +701,8 @@ export async function markWaveDone(req, res, next) {
     }
 
     const label = COURSE_LABELS[Number(courseOrder)] || 'food';
-    sendPushForOrder(order._id, `${label} ready!`, `Your ${label.toLowerCase()} is almost at your table!`)
+    const pushCtx = await getOrderPushContext(order);
+    sendPushForOrder(order._id, `${label} ready!`, `Your ${label.toLowerCase()} is almost at your table!`, pushCtx)
       .catch((err) => console.error('[push]', err.message));
 
     res.json(order);
@@ -737,7 +738,8 @@ export async function markWaveDoneBatch(req, res, next) {
         io.of('/customer').to(`order:${order._id}`).emit('order:updated', payload);
       }
       const label = COURSE_LABELS[Number(courseOrder)] || 'food';
-      sendPushForOrder(order._id, `${label} ready!`, `Your ${label.toLowerCase()} is almost at your table!`)
+      const pushCtx = await getOrderPushContext(order);
+      sendPushForOrder(order._id, `${label} ready!`, `Your ${label.toLowerCase()} is almost at your table!`, pushCtx)
         .catch((err) => console.error('[push]', err.message));
     }
     res.json({ updated: results.length, orderIds: results });
@@ -790,7 +792,8 @@ export async function markCafeItemsDone(req, res, next) {
     for (const orderId of readyOrderIds) {
       const order = orderMap.get(orderId.toString());
       if (order) {
-        sendPushForOrder(order._id, 'Order ready!', 'Your order is ready for pickup.')
+        const pushCtx = await getOrderPushContext(order);
+        sendPushForOrder(order._id, 'Order ready!', 'Your order is ready for pickup.', pushCtx)
           .catch((err) => console.error('[push]', err.message));
       }
     }
@@ -1327,7 +1330,8 @@ export async function updateOrderStatus(req, res, next) {
 
     if (order.status === 'preparing') {
       const etaMin = order.estimatedTime != null ? Number(order.estimatedTime) : 15;
-      sendPushForOrder(order._id, 'Order preparing', `Your order is being prepared. Ready in ~${etaMin} min.`)
+      const pushCtxPreparing = await getOrderPushContext(order);
+      sendPushForOrder(order._id, 'Order preparing', `Your order is being prepared. Ready in ~${etaMin} min.`, pushCtxPreparing)
         .catch((err) => console.error('[push]', err.message));
       const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
       if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
@@ -1336,7 +1340,8 @@ export async function updateOrderStatus(req, res, next) {
       }
     }
     if (order.status === 'ready') {
-      sendPushForOrder(order._id, 'Order ready', 'Your order is ready and being prepared to serve.')
+      const pushCtxReady = await getOrderPushContext(order);
+      sendPushForOrder(order._id, 'Order ready', 'Your order is ready and being prepared to serve.', pushCtxReady)
         .catch((err) => console.error('[push]', err.message));
       const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
       if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
@@ -1386,7 +1391,9 @@ export async function updateOrderStatus(req, res, next) {
       } catch (_) {
         /* keep default body */
       }
+      const pushCtxServe = await getOrderPushContext(order);
       sendPushForOrder(order._id, 'Enjoy your meal!', serveBody, {
+        ...pushCtxServe,
         tag: 'serve-' + order._id,
         action: 'open_waiter_after_serve',
         orderNumber: order.orderNumber,
@@ -1394,7 +1401,8 @@ export async function updateOrderStatus(req, res, next) {
       }).catch((err) => console.error('[push]', err.message));
     }
     if (order.status === 'out_for_delivery') {
-      sendPushForOrder(order._id, 'Out for delivery', 'Your order is on the way.')
+      const pushCtxOfd = await getOrderPushContext(order);
+      sendPushForOrder(order._id, 'Out for delivery', 'Your order is on the way.', pushCtxOfd)
         .catch((err) => console.error('[push]', err.message));
     }
 
@@ -1436,7 +1444,8 @@ export async function assignRider(req, res, next) {
       io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
     }
 
-    sendPushForOrder(order._id, 'Out for delivery', 'Your order is on the way.')
+    const pushCtxAssign = await getOrderPushContext(order);
+    sendPushForOrder(order._id, 'Out for delivery', 'Your order is on the way.', pushCtxAssign)
       .catch((err) => console.error('[push]', err.message));
 
     res.json(order);

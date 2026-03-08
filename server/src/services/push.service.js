@@ -1,6 +1,7 @@
 import webpush from 'web-push';
 import PushSubscriptionModel from '../models/PushSubscription.js';
 import MarketingPushSubscriptionModel from '../models/MarketingPushSubscription.js';
+import Table from '../models/Table.js';
 
 const VAPID_PUBLIC = process.env.VAPID_PUBLIC_KEY;
 const VAPID_PRIVATE = process.env.VAPID_PRIVATE_KEY;
@@ -21,14 +22,48 @@ export function isPushConfigured() {
   return !!(VAPID_PUBLIC && VAPID_PRIVATE);
 }
 
+/**
+ * Get restaurantId + tableToken for an order so notification click opens PWA session.
+ */
+export async function getOrderPushContext(order) {
+  const restaurantId = order.restaurantId?.toString?.() || order.restaurantId;
+  if (!restaurantId) return {};
+  if (order.orderType === 'delivery') return { restaurantId, tableToken: 'delivery' };
+  if (order.tableId) {
+    const table = await Table.findById(order.tableId).select('qrToken').lean();
+    if (table?.qrToken) return { restaurantId, tableToken: table.qrToken };
+  }
+  return { restaurantId };
+}
+
+/**
+ * Build PWA URL so notification click opens the session (orders page).
+ * tableToken is the table qrToken for dine-in, or 'delivery' for delivery.
+ */
+export function buildOrderNotificationUrl(restaurantId, tableToken) {
+  if (!PWA_BASE_URL || !restaurantId || !tableToken) return '';
+  const base = PWA_BASE_URL.replace(/\/$/, '');
+  if (tableToken === 'delivery') {
+    return `${base}/r/${restaurantId}/delivery/orders`;
+  }
+  return `${base}/r/${restaurantId}/t/${tableToken}/orders`;
+}
+
 export async function sendPushForOrder(orderId, title, body, data = {}) {
   if (!isPushConfigured()) return;
   if (isQuietHoursIST()) {
     console.log('[push] Quiet hours (23:00–07:00 IST), skipping order push', orderId);
     return;
   }
+  const out = { ...data };
+  if (!out.url && out.restaurantId && out.tableToken) {
+    out.url = buildOrderNotificationUrl(out.restaurantId, out.tableToken);
+  }
+  if (out.url) {
+    out.tag = out.tag ?? `order-${orderId}`;
+  }
   const subs = await PushSubscriptionModel.find({ orderId }).lean();
-  const payload = JSON.stringify({ title, body, ...data });
+  const payload = JSON.stringify({ title, body, ...out });
   for (const doc of subs) {
     if ((doc.sentCount ?? 0) >= 3) continue;
     try {
