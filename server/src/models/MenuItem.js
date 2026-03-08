@@ -66,6 +66,7 @@ const MenuItemSchema = new Schema(
     stockTrackingEnabled: { type: Boolean, default: false },
     dailyStock: { type: Number, default: 0 },
     stockRemaining: { type: Number, default: 0 },
+    isManualBestseller: { type: Boolean, default: false },
   },
   { timestamps: true }
 );

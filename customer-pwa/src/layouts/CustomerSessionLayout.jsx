@@ -43,12 +43,13 @@ import {
   loadCustomerForRestaurant,
 } from '../orderStorage.js';
 import { subscribeOrderStatus, subscribeTableSession, subscribeGroupCart, subscribeTableOrderReady } from '../orderSocket.js';
-import { tryRegisterPushForOrder } from '../utils/push.js';
+import { tryRegisterPushForOrder, isPermissionDenied, getIOSFirstStandaloneKey } from '../utils/push.js';
+import { isIOS, isStandalone } from '../utils/device.js';
 import WhoDiningModal from '../components/menu/WhoDiningModal.jsx';
 import GoodbyeView from '../components/menu/GoodbyeView.jsx';
 import OrderConfirmation from '../components/menu/OrderConfirmation.jsx';
 import WaterNudgeBanner from '../components/menu/WaterNudgeBanner.jsx';
-import NotificationMarketingBanner from '../components/NotificationMarketingBanner.jsx';
+import { NotificationPrePermissionModal, NotificationRecoveryBanner } from '../components/NotificationMarketingBanner.jsx';
 import ReviewModal from '../components/menu/ReviewModal.jsx';
 import ItemDetailSheet from '../components/menu/ItemDetailSheet.jsx';
 import MenuItemCardSkeleton from '../components/menu/MenuItemCardSkeleton.jsx';
@@ -106,6 +107,13 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [menuSearchQuery, setMenuSearchQuery] = useState('');
   const [goodbyeRestaurantName, setGoodbyeRestaurantName] = useState('');
   const [sessionOrders, setSessionOrders] = useState([]);
+  const [showPrePermissionModal, setShowPrePermissionModal] = useState(false);
+  const [pendingPushOrderId, setPendingPushOrderId] = useState(null);
+  const [pendingPushRestaurantId, setPendingPushRestaurantId] = useState(null);
+  const [showRecoveryBanner, setShowRecoveryBanner] = useState(false);
+  const [pushRegisteredOrderIds, setPushRegisteredOrderIds] = useState(() => new Set());
+  const [pushModalFromWelcomeStrip, setPushModalFromWelcomeStrip] = useState(false);
+  const [showIOSWelcomeStrip, setShowIOSWelcomeStrip] = useState(false);
   const [orderType, setOrderType] = useState(deliveryOnly ? 'delivery' : 'dine_in');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryLandmark, setDeliveryLandmark] = useState('');
@@ -165,6 +173,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const lastOrderedCartNamesRef = useRef(null);
   const lastOrderIdForUpsellRef = useRef(null);
   const [aiUpsellIds, setAiUpsellIds] = useState([]);
+  const [lastCheckoutSuggestions, setLastCheckoutSuggestions] = useState([]);
   const [sessionPaymentStatus, setSessionPaymentStatus] = useState('unpaid');
   const [payingOnline, setPayingOnline] = useState(false);
   const [offerCode, setOfferCode] = useState('');
@@ -271,16 +280,19 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           (c.variantKey ?? null) === (resolvedVariantKey ?? null) &&
           (c._modsKey ?? '') === modsKey
       );
+      const aggressiveness = menu?.upsell?.aggressiveness ?? 'moderate';
+      const maxUpsellShows = aggressiveness === 'subtle' ? 0 : aggressiveness === 'active' ? 2 : 1;
       if (
         !hadItem &&
         qty > 0 &&
         tableInfo?.restaurantId &&
-        upsellShownCountRef.current < 2
+        maxUpsellShows > 0 &&
+        upsellShownCountRef.current < maxUpsellShows
       ) {
         Promise.resolve().then(() =>
           getUpsellPairings(tableInfo.restaurantId, id)
             .then((suggestions) => {
-              if (Array.isArray(suggestions) && suggestions.length > 0 && upsellShownCountRef.current < 2) {
+              if (Array.isArray(suggestions) && suggestions.length > 0 && upsellShownCountRef.current < maxUpsellShows) {
                 upsellShownCountRef.current += 1;
                 setUpsellSuggestion({ triggerItemName: item.name, triggerItemId: id, suggestions });
               }
@@ -348,6 +360,12 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       return menu.items.filter((i) => idSet.has(String(i._id)));
     }
     if (customerSuggestions.length > 0) return customerSuggestions;
+    if (lastCheckoutSuggestions.length > 0) {
+      return lastCheckoutSuggestions.slice(0, 4).map((s) => {
+        const full = (menu?.items || []).find((i) => String(i._id) === String(s.menuItemId));
+        return full || { _id: s.menuItemId, name: s.name, price: s.price, imageUrl: s.imageUrl };
+      });
+    }
     const allItems = menu?.items || [];
     const byCat = allItems.reduce((acc, item) => {
       (acc[item.category] = acc[item.category] || []).push(item);
@@ -357,7 +375,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     const breads = (byCat['Breads'] || byCat['breads'] || []).slice(0, 3);
     const beverages = (byCat['Beverages'] || byCat['beverages'] || []).slice(0, 5);
     return [...desserts, ...breads, ...beverages].slice(0, 10);
-  }, [aiUpsellIds, menu?.items, customerSuggestions]);
+  }, [aiUpsellIds, menu?.items, customerSuggestions, lastCheckoutSuggestions]);
 
   // --- Data loading ---
   useEffect(() => {
@@ -640,6 +658,12 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   }, [tableReadyBanner]);
 
   useEffect(() => {
+    if (isIOS() && isStandalone() && typeof localStorage !== 'undefined' && !localStorage.getItem(getIOSFirstStandaloneKey())) {
+      setShowIOSWelcomeStrip(true);
+    }
+  }, []);
+
+  useEffect(() => {
     if (!tableInfo?.restaurantId || (!deliveryOnly && !tableInfo?.tableId) || !effectiveTableToken)
       return;
     if (tableInfo?.isCounter) return; // No session to close for counter
@@ -785,7 +809,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         setIsGroupStarter(false);
         setGroupMemberCount(1);
       }
-      tryRegisterPushForOrder(data._id);
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        tryRegisterPushForOrder(data._id);
+      }
       if (typeof onSuccess === 'function') onSuccess();
     };
 
@@ -900,6 +926,25 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const handlePlaceWaterOrder = (cold, onSuccess) => {
     if (!tableInfo || orderType !== 'dine_in') return;
     setError('');
+
+    const waterLabel = cold ? 'water' : 'water';
+    const allItems = menu?.items || [];
+    const waterItem = allItems.find((item) => {
+      if (!item.isAvailable) return false;
+      const n = (item.name || '').toLowerCase();
+      if (cold) return n.includes('water') && (n.includes('cold') || n.includes('mineral') || n.includes('bottle'));
+      return n.includes('water') && !n.includes('cold') && !n.includes('mineral') && !n.includes('soda');
+    }) || allItems.find((item) => item.isAvailable && (item.name || '').toLowerCase().includes(waterLabel));
+
+    if (waterItem) {
+      const price = waterItem.priceVariants?.length > 0 ? waterItem.priceVariants[0].price : waterItem.price;
+      const variantKey = waterItem.priceVariants?.length > 0 ? waterItem.priceVariants[0].key : undefined;
+      const variantLabel = waterItem.priceVariants?.length > 0 ? waterItem.priceVariants[0].label : undefined;
+      addToCart(waterItem, 1, price, variantKey, variantLabel, 'waiter');
+      if (typeof onSuccess === 'function') onSuccess();
+      return;
+    }
+
     setPlacing(true);
     const payload = {
       restaurantId: tableInfo.restaurantId,
@@ -928,7 +973,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           tableInfo
         );
         setSessionOrders(session.orders || []);
-        tryRegisterPushForOrder(data._id);
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          tryRegisterPushForOrder(data._id);
+        }
         if (typeof onSuccess === 'function') onSuccess();
       })
       .catch((err) => setError(err.message || 'Water order failed'))
@@ -1508,6 +1555,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     orderResult,
     menuChatOpen: smartBarExpanded,
     searchResultShownAt,
+    segment: menu?.segment ?? null,
   });
 
   const handleWaiterQuickAction = (action) => {
@@ -1633,6 +1681,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     handlePayBillOnline,
     paymentConfig: menu?.paymentConfig,
     activeOffers: menu?.activeOffers ?? [],
+    upsellConfig: menu?.upsell ?? null,
+    setLastCheckoutSuggestions,
     offerCode,
     setOfferCode,
     offerId,
@@ -1854,6 +1904,16 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         onQuickAdd={(item) => addToCart(item, 1)}
         isCounter={tableInfo?.isCounter === true}
         labels={getLabels(menu?.segment)}
+        restaurantId={tableInfo?.restaurantId}
+        restaurantName={restaurantName}
+        onAskPush={(orderId, rid) => {
+          setPendingPushOrderId(orderId);
+          setPendingPushRestaurantId(rid ?? tableInfo?.restaurantId);
+          setShowPrePermissionModal(true);
+        }}
+        pushRegisteredForOrderId={orderResult?._id && pushRegisteredOrderIds.has(orderResult._id) ? orderResult._id : undefined}
+        isPermissionDenied={isPermissionDenied()}
+        onShowRecovery={() => setShowRecoveryBanner(true)}
       />
       </>
     );
@@ -1941,6 +2001,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           setSelectedItemDetail(null);
         }}
         onClose={() => setSelectedItemDetail(null)}
+        restaurantId={tableInfo?.restaurantId}
+        upsellConfig={menu?.upsell ?? null}
       />
       <div
         className={`min-h-screen bg-gray-50 ${cart.length > 0 && !location.pathname.endsWith('/cart') ? 'pb-36' : 'pb-20'}`}
@@ -1960,10 +2022,75 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         <Outlet />
       </div>
       {tableInfo?.restaurantId && menu && (
-        <NotificationMarketingBanner
-          restaurantId={tableInfo.restaurantId}
-          restaurantName={restaurantName}
-        />
+        <>
+          <NotificationPrePermissionModal
+            visible={showPrePermissionModal}
+            onClose={() => {
+              if (pushModalFromWelcomeStrip && typeof localStorage !== 'undefined') {
+                localStorage.setItem(getIOSFirstStandaloneKey(), '1');
+                setPushModalFromWelcomeStrip(false);
+              }
+              setShowPrePermissionModal(false);
+              setPendingPushOrderId(null);
+              setPendingPushRestaurantId(null);
+            }}
+            restaurantId={pendingPushRestaurantId ?? tableInfo.restaurantId}
+            restaurantName={restaurantName}
+            orderId={pendingPushOrderId}
+            metadata={
+              customerPhone
+                ? {
+                    customerPhone,
+                    orderCount: sessionOrders.length,
+                    ...(orderResult?.createdAt && { lastOrderedAt: orderResult.createdAt }),
+                  }
+                : undefined
+            }
+            onSuccess={() => {
+              if (pushModalFromWelcomeStrip && typeof localStorage !== 'undefined') {
+                localStorage.setItem(getIOSFirstStandaloneKey(), '1');
+                setPushModalFromWelcomeStrip(false);
+              }
+              if (pendingPushOrderId) {
+                setPushRegisteredOrderIds((prev) => new Set(prev).add(pendingPushOrderId));
+              }
+            }}
+          />
+          <NotificationRecoveryBanner
+            visible={showRecoveryBanner}
+            onDismiss={() => setShowRecoveryBanner(false)}
+          />
+          {showIOSWelcomeStrip && tableInfo?.restaurantId && menu && typeof Notification !== 'undefined' && Notification.permission === 'default' && (
+            <div className="fixed bottom-4 left-4 right-4 z-40 mx-auto max-w-md rounded-xl border border-primary-200 bg-white p-4 shadow-lg safe-area-inset-bottom">
+              <p className="mb-3 text-sm font-medium text-gray-900">You&apos;re in! Tap below to get notified when your order is ready.</p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowIOSWelcomeStrip(false);
+                    setPendingPushOrderId(null);
+                    setPendingPushRestaurantId(tableInfo.restaurantId);
+                    setPushModalFromWelcomeStrip(true);
+                    setShowPrePermissionModal(true);
+                  }}
+                  className="flex-1 rounded-lg bg-primary-600 px-3 py-2 text-sm font-medium text-white"
+                >
+                  Notify me
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (typeof localStorage !== 'undefined') localStorage.setItem(getIOSFirstStandaloneKey(), '1');
+                    setShowIOSWelcomeStrip(false);
+                  }}
+                  className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-600"
+                >
+                  Maybe later
+                </button>
+              </div>
+            </div>
+          )}
+        </>
       )}
       {/* Cart strip fixed above bottom nav when cart has items; Order → cart page */}
       {cart.length > 0 && !location.pathname.endsWith('/cart') && (

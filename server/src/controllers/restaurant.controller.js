@@ -269,14 +269,17 @@ export async function sendMarketingPush(req, res, next) {
     if (!restaurantId) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
-    const { title, body } = req.body || {};
+    const { title, body, targetUrl, segment } = req.body || {};
     if (!title || !String(title).trim()) {
       return res.status(400).json({ error: 'title required' });
     }
     if (!isPushConfigured()) {
       return res.status(503).json({ error: 'Push notifications not configured' });
     }
-    await sendPushForMarketing(restaurantId, String(title).trim().slice(0, 100), (body && String(body).trim().slice(0, 200)) || '');
+    const opts = {};
+    if (targetUrl && String(targetUrl).trim()) opts.targetUrl = String(targetUrl).trim();
+    if (segment && ['all', 'active_7d', 'inactive_30d', 'veg_only', 'high_value'].includes(segment)) opts.segment = segment;
+    await sendPushForMarketing(restaurantId, String(title).trim().slice(0, 100), (body && String(body).trim().slice(0, 200)) || '', opts);
     res.json({ ok: true });
   } catch (err) {
     next(err);

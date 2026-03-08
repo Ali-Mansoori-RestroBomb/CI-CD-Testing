@@ -540,7 +540,9 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
           setIsGroupStarter(false);
           setGroupMemberCount(1);
         }
-        tryRegisterPushForOrder(data._id);
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          tryRegisterPushForOrder(data._id);
+        }
       })
       .catch((err) => setError(err.message || 'Order failed'))
       .finally(() => setPlacing(false));
@@ -1148,6 +1150,8 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
           setSelectedItemDetail(null);
         }}
         onClose={() => setSelectedItemDetail(null)}
+        restaurantId={tableInfo?.restaurantId || restaurantId}
+        upsellConfig={menu?.upsell ?? null}
       />
 
       <MenuHeader

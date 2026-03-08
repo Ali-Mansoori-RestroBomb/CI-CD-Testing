@@ -7,6 +7,7 @@ import Dashboard from './pages/owner/Dashboard.jsx';
 import MenuManager from './pages/owner/MenuManager.jsx';
 import UpsellConfig from './pages/owner/UpsellConfig.jsx';
 import UpsellSettingsPage from './pages/owner/UpsellSettingsPage.jsx';
+import MenuIntelligencePage from './pages/owner/MenuIntelligencePage.jsx';
 import OwnerLayout from './layouts/OwnerLayout.jsx';
 import SuperadminLayout from './layouts/SuperadminLayout.jsx';
 import SuperadminDashboard from './pages/superadmin/SuperadminDashboard.jsx';
@@ -53,6 +54,7 @@ function App() {
           <Route path="analytics" element={<AnalyticsPage />} />
           <Route path="menu" element={<MenuManager />} />
           <Route path="menu/upsell" element={<UpsellConfig />} />
+          <Route path="menu/intelligence" element={<MenuIntelligencePage />} />
           <Route path="upsell-settings" element={<UpsellSettingsPage />} />
           <Route path="menu/service-slots" element={<ServiceSlotsPage />} />
           <Route path="offers" element={<OffersPage />} />

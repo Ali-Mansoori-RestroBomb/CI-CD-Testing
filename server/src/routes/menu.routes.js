@@ -9,6 +9,7 @@ router.use(validateObjectId('restaurantId', 'itemId'));
 
 router.get('/:restaurantId/menu/categories', requireOwnerOrManager, requireActivePlan, menuController.listCategories);
 router.get('/:restaurantId/menu/upsell-intelligence', requireOwnerOrManager, requireActivePlan, menuController.getUpsellIntelligence);
+router.get('/:restaurantId/menu/intelligence', requireOwnerOrManager, requireActivePlan, menuController.getMenuIntelligence);
 router.get('/:restaurantId/menu/items', requireOwnerOrManager, requireActivePlan, menuController.listItems);
 router.get('/:restaurantId/menu/order-items', requireOrdersTableMap, requireActivePlan, menuController.listItems);
 router.get('/:restaurantId/menu/order-categories', requireOrdersTableMap, requireActivePlan, menuController.listCategories);

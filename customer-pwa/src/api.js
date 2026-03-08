@@ -183,8 +183,9 @@ export function registerPushSubscription(orderId, subscription) {
   return api.post(`/public/orders/${orderId}/push-subscription`, subscription).then((r) => r.data);
 }
 
-export function registerMarketingPushSubscription(restaurantId, subscription) {
-  return api.post(`/public/restaurants/${restaurantId}/marketing-push-subscription`, subscription).then((r) => r.data);
+export function registerMarketingPushSubscription(restaurantId, subscription, metadata = {}) {
+  const body = { ...subscription, ...metadata };
+  return api.post(`/public/restaurants/${restaurantId}/marketing-push-subscription`, body).then((r) => r.data);
 }
 
 // --- Payment ---
@@ -234,5 +235,14 @@ export function getUpsellCheckoutSuggestions(restaurantId, cartItemIds) {
   if (!cartItemIdsParam) return Promise.resolve([]);
   return api
     .get(`/public/restaurants/${restaurantId}/upsell/checkout`, { params: { cartItemIds: cartItemIdsParam } })
+    .then((r) => r.data);
+}
+
+export function getComboProgress(restaurantId, cartItemIds) {
+  const ids = Array.isArray(cartItemIds) ? cartItemIds : [];
+  const cartItemIdsParam = ids.map((id) => (id?.toString?.() ?? id)).filter(Boolean).join(',');
+  if (!cartItemIdsParam) return Promise.resolve({ combos: [] });
+  return api
+    .get(`/public/restaurants/${restaurantId}/combo-progress`, { params: { cartItemIds: cartItemIdsParam } })
     .then((r) => r.data);
 }

@@ -50,7 +50,7 @@ const RestaurantSchema = new Schema(
     },
     segment: {
       type: String,
-      enum: ['cafe', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'],
+      enum: ['cafe', 'qsr', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'],
       default: null,
     },
     settings: {

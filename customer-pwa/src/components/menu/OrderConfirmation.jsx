@@ -34,6 +34,12 @@ export default function OrderConfirmation({
   onQuickAdd,
   isCounter = false,
   labels,
+  restaurantId,
+  restaurantName,
+  onAskPush,
+  pushRegisteredForOrderId,
+  isPermissionDenied,
+  onShowRecovery,
 }) {
   const [dishRatings, setDishRatings] = useState(() =>
     (orderResult.items || []).map((item) => ({
@@ -238,6 +244,34 @@ export default function OrderConfirmation({
               <p className="mb-4 text-sm font-medium text-gray-500">#{orderResult.orderNumber}</p>
             </>
           )}
+
+          {/* Push CTA: only when we have order and haven't already registered for this order */}
+          {!isPendingApproval &&
+            orderResult?._id &&
+            restaurantId &&
+            typeof onAskPush === 'function' &&
+            (pushRegisteredForOrderId === orderResult._id ? (
+              <p className="mb-4 text-sm font-medium text-green-700">You&apos;ll be notified when your order is ready.</p>
+            ) : (
+              <div className="mb-4 rounded-xl border border-gray-100 bg-gray-50 px-4 py-3">
+                <p className="mb-2 text-sm text-gray-700">
+                  Get notified when your {orderResult?.items?.[0]?.name ? `${orderResult.items[0].name} is` : 'order is'} ready — no need to keep checking.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (typeof Notification !== 'undefined' && Notification.permission === 'denied' && typeof onShowRecovery === 'function') {
+                      onShowRecovery();
+                    } else {
+                      onAskPush(orderResult._id, restaurantId);
+                    }
+                  }}
+                  className="w-full rounded-lg bg-primary-600 py-2.5 text-sm font-semibold text-white hover:bg-primary-700"
+                >
+                  Notify me when ready
+                </button>
+              </div>
+            ))}
 
           {/* Course wave timeline (Smart KOT Rail) */}
           {!isPendingApproval && waveProgress?.length > 0 && (

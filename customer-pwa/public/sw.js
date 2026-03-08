@@ -31,12 +31,23 @@ self.addEventListener('notificationclick', (event) => {
   var tag = event.notification.tag;
   var data = pushDataByTag[tag] || {};
   delete pushDataByTag[tag];
+  var origin = self.registration.scope.replace(/\/$/, '');
+  var apiBase = origin + '/api/v1';
+  if (tag) {
+    fetch(apiBase + '/public/push-event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tag: tag, event: 'clicked' }),
+    }).catch(function () {});
+  }
+  var openUrl = data.url
+    ? (data.url.indexOf('http') === 0 ? data.url : origin + (data.url.indexOf('/') === 0 ? data.url : '/' + data.url))
+    : null;
   var payload = data.action === 'open_waiter_after_serve' && data.orderNumber && data.restaurantId
     ? { type: 'OPEN_WAITER_AFTER_SERVE', orderNumber: data.orderNumber, restaurantId: data.restaurantId }
     : null;
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (clientList) {
-      var origin = self.registration.scope.replace(/\/$/, '');
       if (payload && clientList.length > 0) {
         for (var i = 0; i < clientList.length; i++) {
           if (clientList[i].url.indexOf(origin) === 0) {
@@ -46,8 +57,16 @@ self.addEventListener('notificationclick', (event) => {
         }
       }
       if (payload && self.clients.openWindow) {
-        var url = origin + '?openWaiter=1&orderNumber=' + encodeURIComponent(payload.orderNumber) + '&restaurantId=' + encodeURIComponent(payload.restaurantId);
-        return self.clients.openWindow(url);
+        var waiterUrl = origin + '?openWaiter=1&orderNumber=' + encodeURIComponent(payload.orderNumber) + '&restaurantId=' + encodeURIComponent(payload.restaurantId);
+        return self.clients.openWindow(waiterUrl);
+      }
+      if (openUrl) {
+        for (var j = 0; j < clientList.length; j++) {
+          if (clientList[j].url === openUrl || clientList[j].url.indexOf(openUrl) === 0) {
+            return clientList[j].focus();
+          }
+        }
+        if (self.clients.openWindow) return self.clients.openWindow(openUrl);
       }
     })
   );

@@ -1,5 +1,6 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { SPICE_LABELS } from '../../constants/menu.js';
+import { trackUpsell } from '../../api.js';
 
 export default function ItemDetailSheet({
   item,
@@ -14,8 +15,11 @@ export default function ItemDetailSheet({
   onVariantSelect,
   onAddToCart,
   onClose,
+  restaurantId,
+  upsellConfig,
 }) {
   const [selectedModsByGroup, setSelectedModsByGroup] = useState({});
+  const sizeNudgeTrackedRef = useRef(false);
   if (!item) return null;
   const itemId = item._id?.toString?.() ?? item._id;
   const modifierGroups = item.modifierGroups || [];
@@ -32,6 +36,45 @@ export default function ItemDetailSheet({
   }, [modifierGroups, selectedModsByGroup]);
   const modifierTotal = selectedModifiers.reduce((s, m) => s + m.priceAdjust, 0);
   const totalPrice = (effectivePrice + modifierTotal) * quantity;
+
+  const aggressiveness = upsellConfig?.aggressiveness ?? 'moderate';
+  const showSizeNudge = (aggressiveness === 'moderate' || aggressiveness === 'active') &&
+    item.priceVariants?.length > 1 && showVariantSelector;
+
+  const sizeNudgeInfo = useMemo(() => {
+    if (!showSizeNudge) return null;
+    const variants = item.priceVariants;
+    const currentKey = selectedVariant?.key ?? variants[0].key;
+    const currentIdx = variants.findIndex((v) => v.key === currentKey);
+    if (currentIdx < 0 || currentIdx >= variants.length - 1) return null;
+    const next = variants[currentIdx + 1];
+    const current = variants[currentIdx];
+    const diff = next.price - current.price;
+    if (diff <= 0) return null;
+    return { diff, nextVariant: next };
+  }, [showSizeNudge, item.priceVariants, selectedVariant]);
+
+  useEffect(() => {
+    if (sizeNudgeInfo && restaurantId && !sizeNudgeTrackedRef.current) {
+      sizeNudgeTrackedRef.current = true;
+      trackUpsell(restaurantId, {
+        type: 'shown', source: 'size_nudge',
+        triggerItemId: itemId, suggestedItemId: null,
+      }).catch(() => {});
+    }
+  }, [sizeNudgeInfo, restaurantId, itemId]);
+
+  const handleSizeNudgeAccept = () => {
+    if (!sizeNudgeInfo) return;
+    const v = sizeNudgeInfo.nextVariant;
+    onVariantSelect(itemId, { key: v.key, label: v.label, price: v.price });
+    if (restaurantId) {
+      trackUpsell(restaurantId, {
+        type: 'accepted', source: 'size_nudge',
+        triggerItemId: itemId, suggestedItemId: null,
+      }).catch(() => {});
+    }
+  };
 
   return (
     <div
@@ -105,6 +148,16 @@ export default function ItemDetailSheet({
                   );
                 })}
               </div>
+              {sizeNudgeInfo && (
+                <button
+                  type="button"
+                  onClick={handleSizeNudgeAccept}
+                  className="mt-2 flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-sm text-amber-800 transition-colors hover:bg-amber-100"
+                >
+                  <span className="text-base">✨</span>
+                  Only ₹{sizeNudgeInfo.diff} more for {sizeNudgeInfo.nextVariant.label}
+                </button>
+              )}
             </div>
           ) : (
             <p className="mb-3 font-medium text-gray-900">₹{effectivePrice}</p>

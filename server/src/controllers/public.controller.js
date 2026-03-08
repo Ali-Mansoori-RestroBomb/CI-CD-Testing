@@ -12,6 +12,7 @@ import Complaint from '../models/Complaint.js';
 import Lead from '../models/Lead.js';
 import WaitlistEntry from '../models/WaitlistEntry.js';
 import UpsellEvent from '../models/UpsellEvent.js';
+import PushEvent from '../models/PushEvent.js';
 import Customer, { normalizePhoneForLookup } from '../models/Customer.js';
 import { getLearnedAvgDiningMinutes } from './order.controller.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining } from '../services/waitlistEngine.js';
@@ -42,6 +43,8 @@ import { checkAndIncrementBudget } from '../services/claudeBudget.js';
 import mongoose from 'mongoose';
 import { heuristicChatResponse, heuristicMoodSuggestions, intelligentChatFallback } from '../services/heuristicRecommend.service.js';
 import { getTopPairings, getCheckoutSuggestions } from '../services/cooccurrence.service.js';
+import { getFoodGraphPairings, getFoodGraphCheckoutSuggestions } from '../services/foodGraph.service.js';
+import { getSegmentPrompt } from '../services/segmentPrompt.service.js';
 
 const moodRateLimit = new Map();
 const MOOD_RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -150,7 +153,32 @@ export async function getBestsellers(req, res, next) {
         topGlobal.push(e);
       }
     });
-    const bestsellers = topGlobal;
+    let bestsellers = topGlobal;
+
+    if (bestsellers.length < 5) {
+      const usedIds = new Set(bestsellers.map((b) => b.menuItemId));
+      const manualItems = await MenuItem.find({
+        restaurantId,
+        isManualBestseller: true,
+        isAvailable: { $ne: false },
+      }).select('_id name price imageUrl category isVeg avgRating').lean();
+      for (const m of manualItems) {
+        const id = m._id.toString();
+        if (usedIds.has(id)) continue;
+        usedIds.add(id);
+        bestsellers.unshift({
+          menuItemId: id,
+          name: m.name,
+          price: m.price,
+          imageUrl: m.imageUrl,
+          category: m.category,
+          isVeg: m.isVeg,
+          avgRating: m.avgRating ?? 0,
+          orderCount: 0,
+        });
+      }
+    }
+
     const data = { bestsellers };
     bestsellersCache.set(restaurantId, { data, expiresAt: now + BESTSELLERS_CACHE_TTL_MS });
     res.json(data);
@@ -513,7 +541,7 @@ export async function getPublicMenu(req, res, next) {
   try {
     const { restaurantId } = req.params;
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes banners paymentConfig')
+      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled banners paymentConfig')
       .lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
@@ -609,6 +637,11 @@ export async function getPublicMenu(req, res, next) {
       rush,
       queueInfo: queueInfo ?? undefined,
       paymentConfig,
+      upsell: planFeatures.upsell ? {
+        aggressiveness: restaurant.settings?.upsell?.aggressiveness ?? 'moderate',
+        maxSuggestionsPerOrder: restaurant.settings?.upsell?.maxSuggestionsPerOrder ?? 2,
+        enabled: restaurant.settings?.upsell?.enabled ?? false,
+      } : undefined,
     });
   } catch (err) {
     next(err);
@@ -639,7 +672,7 @@ export async function getMoodSuggestions(req, res, next) {
     }
 
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('name isSuspended plan.tier moodPresets settings.timezone')
+      .select('name isSuspended plan.tier moodPresets settings.timezone segment')
       .lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
     if (restaurant.isSuspended) return res.status(403).json({ error: 'Restaurant unavailable' });
@@ -696,7 +729,7 @@ export async function getMoodSuggestions(req, res, next) {
       await setAICache('mood:' + key, { suggestions: fallback, expires: now + moodTtlMs }, moodTtlSeconds);
       return res.json({ suggestions: fallback });
     }
-    const suggestions = await generateSuggestionsForMood(restaurantId, moodLabel, restaurant.plan?.tier || 'growth');
+    const suggestions = await generateSuggestionsForMood(restaurantId, moodLabel, restaurant.plan?.tier || 'growth', restaurant.segment);
 
     if (!useCustomMood && suggestions.length > 0) {
       const generatedAt = new Date();
@@ -741,7 +774,7 @@ export async function menuChat(req, res, next) {
       return res.status(400).json({ error: 'message required' });
     }
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('name isSuspended settings.upsell plan.tier')
+      .select('name isSuspended settings.upsell plan.tier segment')
       .lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
     if (restaurant.isSuspended) return res.status(403).json({ error: 'Restaurant unavailable' });
@@ -885,7 +918,9 @@ export async function menuChat(req, res, next) {
     let intent;
     const placeOrderInstruction = ` If the customer wants to place their order (e.g. "place order", "order the food", "we're ready to order", "please place the order", "send the order"), reply in a friendly way confirming you will place it, and at the end of your reply add exactly one line: INTENT: place_order. Do NOT add INTENT for "bill please" or "check please" (that is a separate bill request). If the customer is only asking for recommendations or adding items, do not include INTENT: place_order.`;
     const languageRule = `CRITICAL: Reply in the EXACT same language and style as the customer's message. If they write in English only, reply in English only. If they write in Hindi (Devanagari), reply in Hindi. If they write in Hinglish (mix of Hindi + English), reply in Hinglish. If they write in Marathi, Tamil, Telugu, Kannada, or any other Indian language, reply in that language. Never switch to a different language than the one the customer used.`;
-    const systemPrompt = `You are a helpful assistant for the restaurant "${restaurant.name}". You can ONLY suggest dishes from the menu below. Be brief and friendly. ${languageRule} Do not suggest dishes the customer has already added (same name or same category as in their cart). Suggest complementary items: e.g. beverages or sides with mains, mains after starters, desserts or drinks after they have ordered.${dietaryLine} If the customer asks for recommendations, suggest 1-3 dishes and at the end of your reply include a line: SUGGESTED_IDS: id1,id2,id3 (the exact _id values from the menu, comma-separated). If you cannot suggest specific dishes, omit SUGGESTED_IDS. Use the menu's ingredients, allergens, and tasteProfile to answer questions accurately.${placeOrderInstruction}${cartContext}${moodContextLine}${upsellLine}
+    const segmentPrompt = getSegmentPrompt(restaurant.segment, restaurant.name);
+    const segmentPrefix = segmentPrompt.systemPrefix ? segmentPrompt.systemPrefix + ' ' : '';
+    const systemPrompt = `${segmentPrefix}You are a helpful assistant for the restaurant "${restaurant.name}". You can ONLY suggest dishes from the menu below. Be brief and friendly. ${languageRule} Do not suggest dishes the customer has already added (same name or same category as in their cart). Suggest complementary items: e.g. beverages or sides with mains, mains after starters, desserts or drinks after they have ordered.${dietaryLine} If the customer asks for recommendations, suggest 1-3 dishes and at the end of your reply include a line: SUGGESTED_IDS: id1,id2,id3 (the exact _id values from the menu, comma-separated). If you cannot suggest specific dishes, omit SUGGESTED_IDS. Use the menu's ingredients, allergens, and tasteProfile to answer questions accurately.${placeOrderInstruction}${cartContext}${moodContextLine}${upsellLine}
 
 Menu format: id|name|category|diet(V=veg,N=non-veg,J=jain,Vn=vegan)|spice|description
 ${menuSummary}`;
@@ -1475,9 +1510,11 @@ export async function savePushSubscription(req, res, next) {
 export async function saveMarketingPushSubscription(req, res, next) {
   try {
     const { restaurantId } = req.params;
-    const subscription = req.body;
-    if (!restaurantId || !subscription) {
-      return res.status(400).json({ error: 'restaurantId and subscription required' });
+    const body = req.body || {};
+    const { endpoint, keys, customerPhone, lastOrderedAt, orderCount, dietaryPref } = body;
+    const subscription = endpoint && keys ? { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } } : body;
+    if (!restaurantId || !subscription?.endpoint || !subscription?.keys) {
+      return res.status(400).json({ error: 'restaurantId and subscription (endpoint, keys) required' });
     }
     const restaurant = await Restaurant.findById(restaurantId).select('name plan').lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
@@ -1488,7 +1525,52 @@ export async function saveMarketingPushSubscription(req, res, next) {
     if (!isPushConfigured()) {
       return res.status(503).json({ error: 'Push notifications not configured' });
     }
-    await saveMarketingSubscription(restaurantId, subscription);
+    let metadata = {};
+    if (customerPhone != null) metadata.customerPhone = truncate(customerPhone, MAX_LENGTHS.customerPhone);
+    if (lastOrderedAt != null) metadata.lastOrderedAt = new Date(lastOrderedAt);
+    if (orderCount != null) metadata.orderCount = Math.max(0, Number(orderCount));
+    if (dietaryPref != null) metadata.dietaryPref = truncate(dietaryPref, 50);
+    metadata.subscribedAt = new Date();
+    if (metadata.customerPhone) {
+      const customer = await Customer.findOne({
+        restaurantId,
+        phone: normalizePhoneForLookup(metadata.customerPhone),
+      })
+        .select('lastOrderAt orderCount')
+        .lean();
+      if (customer) {
+        if (metadata.lastOrderedAt == null && customer.lastOrderAt) metadata.lastOrderedAt = customer.lastOrderAt;
+        if (metadata.orderCount == null && customer.orderCount != null) metadata.orderCount = customer.orderCount;
+      }
+    }
+    await saveMarketingSubscription(restaurantId, subscription, metadata);
+    res.status(201).json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function recordPushEvent(req, res, next) {
+  try {
+    const { tag, event: eventType } = req.body || {};
+    if (!tag || eventType !== 'clicked') {
+      return res.status(400).json({ error: 'tag and event "clicked" required' });
+    }
+    let restaurantId = null;
+    let subscriptionType = 'order';
+    if (String(tag).startsWith('marketing-')) {
+      const id = String(tag).slice('marketing-'.length);
+      if (mongoose.Types.ObjectId.isValid(id)) {
+        restaurantId = new mongoose.Types.ObjectId(id);
+        subscriptionType = 'marketing';
+      }
+    }
+    await PushEvent.create({
+      restaurantId,
+      subscriptionType,
+      event: 'clicked',
+      notificationTag: String(tag).slice(0, 100),
+    });
     res.status(201).json({ ok: true });
   } catch (err) {
     next(err);
@@ -1854,8 +1936,78 @@ export async function getUpsellPairings(req, res, next) {
       return res.status(400).json({ error: 'itemId required' });
     }
     const limit = Math.min(10, Math.max(1, parseInt(req.query.limit, 10) || 3));
-    const items = await getTopPairings(restaurantId, itemId, limit);
-    res.json(items);
+    const itemIdStr = itemId?.toString?.() ?? itemId;
+
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.upsell segment').lean();
+    const upsellSettings = restaurant?.settings?.upsell || {};
+    const excludedSet = new Set((upsellSettings.excludedItemIds || []).map((id) => id.toString()));
+    const customPairings = upsellSettings.customPairings || [];
+    const priorityItemIds = (upsellSettings.priorityItemIds || []).map((id) => id.toString());
+
+    const customSuggestIds = customPairings
+      .filter((p) => p.triggerItemId?.toString() === itemIdStr)
+      .map((p) => p.suggestItemId?.toString())
+      .filter((id) => id && !excludedSet.has(id) && id !== itemIdStr);
+
+    let customItems = [];
+    if (customSuggestIds.length > 0) {
+      const found = await MenuItem.find({ restaurantId, _id: { $in: customSuggestIds }, isAvailable: { $ne: false } })
+        .select('_id name price imageUrl').lean();
+      const byId = new Map(found.map((m) => [m._id.toString(), m]));
+      customItems = customSuggestIds.map((id) => byId.get(id)).filter(Boolean)
+        .map((m) => ({ menuItemId: m._id, name: m.name, price: m.price, imageUrl: m.imageUrl }));
+    }
+
+    const customIdSet = new Set(customItems.map((c) => c.menuItemId.toString()));
+    const remaining = limit - customItems.length;
+    let coItems = [];
+    if (remaining > 0) {
+      const raw = await getTopPairings(restaurantId, itemId, limit + customItems.length);
+      coItems = raw.filter((r) => {
+        const rid = (r.menuItemId?.toString?.() ?? r.menuItemId);
+        return !customIdSet.has(rid) && !excludedSet.has(rid);
+      }).slice(0, remaining);
+    }
+
+    let result = [...customItems, ...coItems];
+
+    // Food graph fallback — Day-1 pairings from Indian food taxonomy
+    if (result.length < limit) {
+      const usedIds = new Set(result.map((r) => r.menuItemId.toString()));
+      usedIds.add(itemIdStr);
+      const allMenuItems = await MenuItem.find({ restaurantId, isAvailable: { $ne: false } })
+        .select('_id name category courseOrder price imageUrl').lean();
+      const triggerItem = allMenuItems.find((m) => m._id.toString() === itemIdStr);
+      if (triggerItem) {
+        const fgItems = getFoodGraphPairings(triggerItem, allMenuItems, restaurant?.segment ?? null, limit - result.length);
+        for (const fg of fgItems) {
+          const fgId = fg.menuItemId.toString();
+          if (!usedIds.has(fgId) && !excludedSet.has(fgId)) {
+            result.push({ menuItemId: fg.menuItemId, name: fg.name, price: fg.price, imageUrl: fg.imageUrl });
+            usedIds.add(fgId);
+            if (result.length >= limit) break;
+          }
+        }
+      }
+    }
+
+    if (result.length < limit && priorityItemIds.length > 0) {
+      const usedIds = new Set(result.map((r) => r.menuItemId.toString()));
+      usedIds.add(itemIdStr);
+      const fillIds = priorityItemIds.filter((id) => !usedIds.has(id) && !excludedSet.has(id));
+      if (fillIds.length > 0) {
+        const fillItems = await MenuItem.find({ restaurantId, _id: { $in: fillIds.slice(0, limit - result.length) }, isAvailable: { $ne: false } })
+          .select('_id name price imageUrl').lean();
+        const byId = new Map(fillItems.map((m) => [m._id.toString(), m]));
+        for (const id of fillIds) {
+          if (result.length >= limit) break;
+          const m = byId.get(id);
+          if (m) result.push({ menuItemId: m._id, name: m.name, price: m.price, imageUrl: m.imageUrl });
+        }
+      }
+    }
+
+    res.json(result.slice(0, limit));
   } catch (err) {
     next(err);
   }
@@ -1867,8 +2019,145 @@ export async function getUpsellCheckout(req, res, next) {
     const cartItemIds = req.query.cartItemIds;
     const ids = typeof cartItemIds === 'string' ? cartItemIds.split(',').map((s) => s.trim()).filter(Boolean) : [];
     const limit = Math.min(12, Math.max(1, parseInt(req.query.limit, 10) || 6));
-    const items = await getCheckoutSuggestions(restaurantId, ids, limit);
-    res.json(items);
+    const cartIdSet = new Set(ids);
+
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.upsell segment').lean();
+    const upsellSettings = restaurant?.settings?.upsell || {};
+    const excludedSet = new Set((upsellSettings.excludedItemIds || []).map((id) => id.toString()));
+    const customPairings = upsellSettings.customPairings || [];
+    const priorityItemIds = (upsellSettings.priorityItemIds || []).map((id) => id.toString());
+
+    const customSuggestIds = [];
+    for (const p of customPairings) {
+      const tId = p.triggerItemId?.toString();
+      const sId = p.suggestItemId?.toString();
+      if (tId && sId && cartIdSet.has(tId) && !cartIdSet.has(sId) && !excludedSet.has(sId) && !customSuggestIds.includes(sId)) {
+        customSuggestIds.push(sId);
+      }
+    }
+
+    let customItems = [];
+    if (customSuggestIds.length > 0) {
+      const found = await MenuItem.find({ restaurantId, _id: { $in: customSuggestIds }, isAvailable: { $ne: false } })
+        .select('_id name price imageUrl').lean();
+      const byId = new Map(found.map((m) => [m._id.toString(), m]));
+      customItems = customSuggestIds.map((id) => byId.get(id)).filter(Boolean)
+        .map((m) => ({ menuItemId: m._id, name: m.name, price: m.price, imageUrl: m.imageUrl }));
+    }
+
+    const customIdSet = new Set(customItems.map((c) => c.menuItemId.toString()));
+    const remaining = limit - customItems.length;
+    let coItems = [];
+    if (remaining > 0) {
+      const raw = await getCheckoutSuggestions(restaurantId, ids, limit + customItems.length);
+      coItems = raw.filter((r) => {
+        const rid = (r.menuItemId?.toString?.() ?? r.menuItemId);
+        return !customIdSet.has(rid) && !excludedSet.has(rid);
+      }).slice(0, remaining);
+    }
+
+    let result = [...customItems, ...coItems];
+
+    // Food graph fallback — Day-1 checkout suggestions
+    if (result.length < limit) {
+      const usedIds = new Set([...result.map((r) => r.menuItemId.toString()), ...cartIdSet]);
+      const allMenuItems = await MenuItem.find({ restaurantId, isAvailable: { $ne: false } })
+        .select('_id name category courseOrder price imageUrl').lean();
+      const cartItemRefs = allMenuItems.filter((m) => cartIdSet.has(m._id.toString()));
+      const fgItems = getFoodGraphCheckoutSuggestions(cartItemRefs, allMenuItems, restaurant?.segment ?? null, limit - result.length);
+      for (const fg of fgItems) {
+        const fgId = fg.menuItemId.toString();
+        if (!usedIds.has(fgId) && !excludedSet.has(fgId)) {
+          result.push({ menuItemId: fg.menuItemId, name: fg.name, price: fg.price, imageUrl: fg.imageUrl });
+          usedIds.add(fgId);
+          if (result.length >= limit) break;
+        }
+      }
+    }
+
+    if (result.length < limit && priorityItemIds.length > 0) {
+      const usedIds = new Set([...result.map((r) => r.menuItemId.toString()), ...cartIdSet]);
+      const fillIds = priorityItemIds.filter((id) => !usedIds.has(id) && !excludedSet.has(id));
+      if (fillIds.length > 0) {
+        const fillItems = await MenuItem.find({ restaurantId, _id: { $in: fillIds.slice(0, limit - result.length) }, isAvailable: { $ne: false } })
+          .select('_id name price imageUrl').lean();
+        const byId = new Map(fillItems.map((m) => [m._id.toString(), m]));
+        for (const id of fillIds) {
+          if (result.length >= limit) break;
+          const m = byId.get(id);
+          if (m) result.push({ menuItemId: m._id, name: m.name, price: m.price, imageUrl: m.imageUrl });
+        }
+      }
+    }
+
+    res.json(result.slice(0, limit));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getComboProgress(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const cartItemIds = req.query.cartItemIds;
+    const ids = typeof cartItemIds === 'string' ? cartItemIds.split(',').map((s) => s.trim()).filter(Boolean) : [];
+    if (ids.length === 0) return res.json({ combos: [] });
+
+    const cartIdSet = new Set(ids);
+    const now = new Date();
+    const comboOffers = await Offer.find({
+      restaurantId,
+      type: 'combo',
+      isActive: true,
+      startAt: { $lte: now },
+      endAt: { $gte: now },
+    }).lean();
+
+    if (comboOffers.length === 0) return res.json({ combos: [] });
+
+    const allItemIds = new Set();
+    for (const offer of comboOffers) {
+      for (const ci of offer.comboItems || []) {
+        allItemIds.add(ci.itemId.toString());
+      }
+    }
+    const menuItems = await MenuItem.find({ _id: { $in: [...allItemIds] } })
+      .select('_id name price imageUrl').lean();
+    const byId = new Map(menuItems.map((m) => [m._id.toString(), m]));
+
+    const combos = [];
+    for (const offer of comboOffers) {
+      const inCart = [];
+      const missing = [];
+      let sumIndividual = 0;
+
+      for (const ci of offer.comboItems || []) {
+        const idStr = ci.itemId.toString();
+        const m = byId.get(idStr);
+        const price = m?.price ?? 0;
+        sumIndividual += price * (ci.qty || 1);
+
+        if (cartIdSet.has(idStr)) {
+          inCart.push({ id: idStr, name: ci.name || m?.name || '', price, imageUrl: m?.imageUrl || null });
+        } else {
+          missing.push({ id: idStr, name: ci.name || m?.name || '', price, imageUrl: m?.imageUrl || null });
+        }
+      }
+
+      if (inCart.length === 0) continue;
+
+      combos.push({
+        offerId: offer._id,
+        label: offer.label,
+        comboPrice: offer.comboPrice,
+        inCart,
+        missing,
+        savings: Math.max(0, sumIndividual - (offer.comboPrice || 0)),
+        isComplete: missing.length === 0,
+      });
+    }
+
+    res.json({ combos });
   } catch (err) {
     next(err);
   }

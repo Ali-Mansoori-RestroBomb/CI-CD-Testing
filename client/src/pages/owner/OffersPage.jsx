@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import Card from '../../components/ui/Card.jsx';
@@ -51,9 +51,13 @@ export default function OffersPage() {
     code: '',
     startAt: '',
     endAt: '',
+    maxUses: '',
+    comboItems: [],
+    comboPrice: '',
   });
   const [offerSaving, setOfferSaving] = useState(false);
   const [offerFormError, setOfferFormError] = useState('');
+  const [menuItems, setMenuItems] = useState([]);
 
   const fetchBanners = () => {
     if (!restaurantId) return;
@@ -81,6 +85,11 @@ export default function OffersPage() {
 
   useEffect(() => {
     fetchOffers();
+    if (restaurantId) {
+      axios.get(`/restaurants/${restaurantId}/menu/items`)
+        .then(({ data }) => setMenuItems(data.items || data || []))
+        .catch(() => {});
+    }
   }, [restaurantId]);
 
   const openAdd = () => {
@@ -202,15 +211,28 @@ export default function OffersPage() {
       .finally(() => setSaving(false));
   };
 
-  const openAddOffer = () => {
+  const openAddOffer = (prefillType) => {
+    const params = new URLSearchParams(window.location.search);
+    const isPrefillCombo = prefillType === 'combo' || params.get('prefill') === 'combo';
+    const prefillItemIds = params.get('items')?.split(',').filter(Boolean) || [];
+    const prefillPrice = params.get('price') || '';
+    const prefillComboItems = isPrefillCombo && prefillItemIds.length > 0
+      ? prefillItemIds.map((id) => {
+          const m = menuItems.find((mi) => (mi._id || mi.id) === id);
+          return { itemId: id, qty: 1, name: m?.name || '' };
+        })
+      : [];
     setOfferForm({
       label: '',
-      type: 'percentage',
-      value: 10,
+      type: isPrefillCombo ? 'combo' : 'percentage',
+      value: isPrefillCombo ? '' : 10,
       minOrderAmount: '',
       code: '',
       startAt: '',
       endAt: '',
+      maxUses: '',
+      comboItems: prefillComboItems,
+      comboPrice: prefillPrice,
     });
     setEditingOfferId(null);
     setShowOfferForm(true);
@@ -226,33 +248,73 @@ export default function OffersPage() {
       code: offer.code || '',
       startAt: offer.startAt ? new Date(offer.startAt).toISOString().slice(0, 16) : '',
       endAt: offer.endAt ? new Date(offer.endAt).toISOString().slice(0, 16) : '',
+      maxUses: offer.maxUses != null ? offer.maxUses : '',
+      comboItems: offer.type === 'combo' ? (offer.comboItems || []).map((ci) => ({
+        itemId: ci.itemId, qty: ci.qty || 1, name: ci.name || '',
+      })) : [],
+      comboPrice: offer.type === 'combo' ? (offer.comboPrice ?? '') : '',
     });
     setEditingOfferId(offer._id);
     setShowOfferForm(true);
     setOfferFormError('');
   };
 
+  const comboSumIndividual = useMemo(() => {
+    if (offerForm.type !== 'combo') return 0;
+    return (offerForm.comboItems || []).reduce((sum, ci) => {
+      const m = menuItems.find((mi) => (mi._id || mi.id) === ci.itemId);
+      return sum + (m?.price ?? 0) * (ci.qty || 1);
+    }, 0);
+  }, [offerForm.type, offerForm.comboItems, menuItems]);
+
+  const comboSavings = offerForm.type === 'combo' && offerForm.comboPrice
+    ? Math.max(0, comboSumIndividual - Number(offerForm.comboPrice))
+    : 0;
+
   const handleOfferSubmit = (e) => {
     e.preventDefault();
     setOfferFormError('');
-    if (!offerForm.label?.trim() || offerForm.value == null) {
-      setOfferFormError('Label and value are required');
+    if (!offerForm.label?.trim()) {
+      setOfferFormError('Label is required');
       return;
     }
     if (!offerForm.startAt || !offerForm.endAt) {
       setOfferFormError('Start and end date are required');
       return;
     }
+    if (offerForm.type === 'combo') {
+      if (!offerForm.comboItems || offerForm.comboItems.length < 2) {
+        setOfferFormError('Combo requires at least 2 items');
+        return;
+      }
+      if (!offerForm.comboPrice || Number(offerForm.comboPrice) <= 0) {
+        setOfferFormError('Combo price is required');
+        return;
+      }
+      if (Number(offerForm.comboPrice) >= comboSumIndividual) {
+        setOfferFormError('Combo price must be less than sum of individual prices');
+        return;
+      }
+    } else if (offerForm.value == null || offerForm.value === '') {
+      setOfferFormError('Value is required');
+      return;
+    }
     setOfferSaving(true);
     const payload = {
       label: offerForm.label.trim(),
       type: offerForm.type,
-      value: Number(offerForm.value),
       minOrderAmount: offerForm.minOrderAmount !== '' ? Number(offerForm.minOrderAmount) : undefined,
       code: offerForm.code?.trim() || undefined,
       startAt: new Date(offerForm.startAt).toISOString(),
       endAt: new Date(offerForm.endAt).toISOString(),
+      maxUses: offerForm.maxUses !== '' ? Number(offerForm.maxUses) : undefined,
     };
+    if (offerForm.type === 'combo') {
+      payload.comboItems = offerForm.comboItems.map((ci) => ({ itemId: ci.itemId, qty: ci.qty || 1, name: ci.name }));
+      payload.comboPrice = Number(offerForm.comboPrice);
+    } else {
+      payload.value = Number(offerForm.value);
+    }
     if (editingOfferId) {
       axios
         .patch(`/restaurants/${restaurantId}/offers/${editingOfferId}`, payload)
@@ -410,13 +472,21 @@ export default function OffersPage() {
                 <div>
                   <p className="font-medium text-gray-900">{o.label}</p>
                   <p className="text-xs text-gray-500">
-                    {o.type === 'percentage' ? `${o.value}% off` : `₹${o.value} off`}
+                    {o.type === 'combo'
+                      ? `Combo ₹${o.comboPrice} · Save ₹${o.value}`
+                      : o.type === 'percentage' ? `${o.value}% off` : `₹${o.value} off`}
                     {o.minOrderAmount != null && o.minOrderAmount > 0 && ` · Min order ₹${o.minOrderAmount}`}
                     {o.code && ` · Code: ${o.code}`}
+                    {o.maxUses != null && ` · ${o.usageCount || 0}/${o.maxUses} used`}
                     {' · '}
                     {formatDate(o.startAt)} – {formatDate(o.endAt)}
                     {!o.isActive && ' · Inactive'}
                   </p>
+                  {o.type === 'combo' && Array.isArray(o.comboItems) && (
+                    <p className="text-xs text-gray-400 mt-0.5">
+                      Items: {o.comboItems.map((ci) => `${ci.name}${ci.qty > 1 ? ` x${ci.qty}` : ''}`).join(', ')}
+                    </p>
+                  )}
                 </div>
                 <div className="flex gap-2">
                   <Button variant="secondary" size="sm" onClick={() => openEditOffer(o)} disabled={offerSaving}>Edit</Button>
@@ -453,18 +523,97 @@ export default function OffersPage() {
                   >
                     <option value="percentage">Percentage</option>
                     <option value="fixed">Fixed amount</option>
+                    <option value="combo">Combo / Bundle</option>
                   </select>
                 </div>
-                <Input
-                  label={offerForm.type === 'percentage' ? 'Value (%)' : 'Value (₹)'}
-                  type="number"
-                  min={0}
-                  max={offerForm.type === 'percentage' ? 100 : undefined}
-                  value={offerForm.value}
-                  onChange={(e) => setOfferForm((p) => ({ ...p, value: e.target.value }))}
-                  required
-                />
+                {offerForm.type !== 'combo' && (
+                  <Input
+                    label={offerForm.type === 'percentage' ? 'Value (%)' : 'Value (₹)'}
+                    type="number"
+                    min={0}
+                    max={offerForm.type === 'percentage' ? 100 : undefined}
+                    value={offerForm.value}
+                    onChange={(e) => setOfferForm((p) => ({ ...p, value: e.target.value }))}
+                    required
+                  />
+                )}
               </div>
+              {offerForm.type === 'combo' && (
+                <div className="space-y-3 rounded-lg border border-gray-200 p-3">
+                  <p className="text-sm font-medium text-gray-700">Combo items (2–6)</p>
+                  {(offerForm.comboItems || []).map((ci, idx) => {
+                    const m = menuItems.find((mi) => (mi._id || mi.id) === ci.itemId);
+                    return (
+                      <div key={idx} className="flex items-center gap-2">
+                        <span className="flex-1 text-sm truncate">{ci.name || m?.name || ci.itemId}</span>
+                        <span className="text-xs text-gray-400">₹{m?.price ?? '?'}</span>
+                        <input
+                          type="number" min={1} max={10}
+                          value={ci.qty}
+                          onChange={(e) => {
+                            const next = [...offerForm.comboItems];
+                            next[idx] = { ...next[idx], qty: Math.max(1, parseInt(e.target.value, 10) || 1) };
+                            setOfferForm((p) => ({ ...p, comboItems: next }));
+                          }}
+                          className="w-14 rounded border border-gray-300 px-2 py-1 text-sm text-center"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOfferForm((p) => ({ ...p, comboItems: p.comboItems.filter((_, i) => i !== idx) }));
+                          }}
+                          className="text-red-500 text-xs hover:underline"
+                        >Remove</button>
+                      </div>
+                    );
+                  })}
+                  {(offerForm.comboItems || []).length < 6 && (
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        if (!id) return;
+                        if (offerForm.comboItems.some((ci) => ci.itemId === id)) return;
+                        const m = menuItems.find((mi) => (mi._id || mi.id) === id);
+                        setOfferForm((p) => ({
+                          ...p,
+                          comboItems: [...p.comboItems, { itemId: id, qty: 1, name: m?.name || '' }],
+                        }));
+                      }}
+                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                    >
+                      <option value="">+ Add item…</option>
+                      {menuItems
+                        .filter((mi) => !offerForm.comboItems.some((ci) => ci.itemId === (mi._id || mi.id)))
+                        .map((mi) => (
+                          <option key={mi._id || mi.id} value={mi._id || mi.id}>
+                            {mi.name} — ₹{mi.price}
+                          </option>
+                        ))}
+                    </select>
+                  )}
+                  <div className="grid grid-cols-2 gap-4 pt-2">
+                    <Input
+                      label="Combo price (₹)"
+                      type="number"
+                      min={1}
+                      value={offerForm.comboPrice}
+                      onChange={(e) => setOfferForm((p) => ({ ...p, comboPrice: e.target.value }))}
+                      required
+                    />
+                    <div className="flex items-end pb-2">
+                      <p className="text-sm">
+                        {comboSumIndividual > 0 && (
+                          <>
+                            Individual: ₹{comboSumIndividual}
+                            {comboSavings > 0 && <span className="ml-1 text-green-600 font-semibold">Save ₹{comboSavings}</span>}
+                          </>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
               <Input
                 label="Min order amount (₹, optional)"
                 type="number"
@@ -473,12 +622,22 @@ export default function OffersPage() {
                 onChange={(e) => setOfferForm((p) => ({ ...p, minOrderAmount: e.target.value }))}
                 placeholder="e.g. 500"
               />
-              <Input
-                label="Code (optional)"
-                value={offerForm.code}
-                onChange={(e) => setOfferForm((p) => ({ ...p, code: e.target.value }))}
-                placeholder="e.g. SAVE20"
-              />
+              <div className="grid grid-cols-2 gap-4">
+                <Input
+                  label="Code (optional)"
+                  value={offerForm.code}
+                  onChange={(e) => setOfferForm((p) => ({ ...p, code: e.target.value }))}
+                  placeholder="e.g. SAVE20"
+                />
+                <Input
+                  label="Max uses (optional)"
+                  type="number"
+                  min={0}
+                  value={offerForm.maxUses}
+                  onChange={(e) => setOfferForm((p) => ({ ...p, maxUses: e.target.value }))}
+                  placeholder="Unlimited"
+                />
+              </div>
               <div className="grid grid-cols-2 gap-4">
                 <Input
                   label="Start"

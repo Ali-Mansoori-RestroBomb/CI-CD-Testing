@@ -2,6 +2,7 @@ import MenuItem from '../models/MenuItem.js';
 import { filterMenuForAI } from '../utils/menuForAI.js';
 import client, { AI_MODELS } from './claudeClient.js';
 import { checkAndIncrementBudget } from './claudeBudget.js';
+import { getSegmentPrompt } from './segmentPrompt.service.js';
 
 export const PRD_MOODS = ['celebratory', 'light_easy', 'adventurous', 'comfort_food', 'healthy', 'quick_bite'];
 export const MOOD_LABELS = {
@@ -33,7 +34,7 @@ export function buildMenuPromptLines(items) {
  * @param {string} [planTier] - e.g. 'growth', 'pro', 'enterprise' for budget
  * @returns {Promise<Array<{ menuItemId, name, price, imageUrl, reason }>>}
  */
-export async function generateSuggestionsForMood(restaurantId, moodLabel, planTier = 'growth') {
+export async function generateSuggestionsForMood(restaurantId, moodLabel, planTier = 'growth', segment = null) {
   const items = await MenuItem.find({ restaurantId, isAvailable: true })
     .select('_id name description price priceVariants category imageUrl isVeg isJain isVegan spiceLevel avgRating')
     .sort({ category: 1, sortOrder: 1 })
@@ -54,7 +55,9 @@ export async function generateSuggestionsForMood(restaurantId, moodLabel, planTi
 
   const filtered = filterMenuForAI(items, moodLabel, '', []);
   const menuText = buildMenuPromptLines(filtered);
-  const prompt = `You are a restaurant recommender. The customer's mood is: ${moodLabel}.
+  const segmentPersona = segment ? getSegmentPrompt(segment).persona : '';
+  const personaLine = segmentPersona ? `You are a ${segmentPersona} recommending dishes. ` : '';
+  const prompt = `${personaLine}You are a restaurant recommender. The customer's mood is: ${moodLabel}.
 
 Menu format: id|name|category|diet(V=veg,N=non-veg,J=jain,Vn=vegan)|spice|description
 ${menuText}

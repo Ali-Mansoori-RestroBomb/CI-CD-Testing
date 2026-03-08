@@ -76,6 +76,7 @@ export default function MenuManager() {
     unavailableReason: '',
     isTodaysSpecial: false,
     isChefSpecial: false,
+    isManualBestseller: false,
     isLimitedTime: false,
     limitedUntil: '',
     modifierGroups: [],
@@ -189,6 +190,7 @@ export default function MenuManager() {
       unavailableReason: '',
       isTodaysSpecial: false,
       isChefSpecial: false,
+      isManualBestseller: false,
       isLimitedTime: false,
       limitedUntil: '',
       modifierGroups: [],
@@ -325,6 +327,7 @@ export default function MenuManager() {
       unavailableReason: form.unavailableReason?.trim()?.slice(0, 100) || undefined,
       isTodaysSpecial: !!form.isTodaysSpecial,
       isChefSpecial: !!form.isChefSpecial,
+      isManualBestseller: !!form.isManualBestseller,
       isLimitedTime: !!form.isLimitedTime,
       limitedUntil: form.isLimitedTime && form.limitedUntil ? new Date(form.limitedUntil).toISOString() : undefined,
       modifierGroups: Array.isArray(form.modifierGroups) && form.modifierGroups.length > 0
@@ -400,6 +403,7 @@ export default function MenuManager() {
       unavailableReason: item.unavailableReason || '',
       isTodaysSpecial: item.isTodaysSpecial === true,
       isChefSpecial: item.isChefSpecial === true,
+      isManualBestseller: item.isManualBestseller === true,
       isLimitedTime: item.isLimitedTime === true,
       limitedUntil: item.limitedUntil ? (typeof item.limitedUntil === 'string' ? item.limitedUntil.slice(0, 10) : new Date(item.limitedUntil).toISOString().slice(0, 10)) : '',
       modifierGroups: Array.isArray(item.modifierGroups) && item.modifierGroups.length > 0
@@ -872,6 +876,15 @@ export default function MenuManager() {
                       className="rounded border-gray-300"
                     />
                     <span className="text-sm font-medium text-gray-700">Limited time</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={!!form.isManualBestseller}
+                      onChange={(e) => setForm((p) => ({ ...p, isManualBestseller: e.target.checked }))}
+                      className="rounded border-gray-300"
+                    />
+                    <span className="text-sm font-medium text-gray-700">Show as bestseller</span>
                   </label>
                 </div>
                 {form.isLimitedTime && (

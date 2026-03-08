@@ -12,11 +12,17 @@ const MarketingPushSubscriptionSchema = new Schema(
         auth: { type: String, required: true },
       },
     },
+    customerPhone: { type: String },
+    lastOrderedAt: { type: Date },
+    orderCount: { type: Number, default: 0 },
+    dietaryPref: { type: String },
+    subscribedAt: { type: Date, default: Date.now },
   },
   { timestamps: true }
 );
 
 MarketingPushSubscriptionSchema.index({ restaurantId: 1 });
+MarketingPushSubscriptionSchema.index({ restaurantId: 1, lastOrderedAt: 1 });
 MarketingPushSubscriptionSchema.index({ 'subscription.endpoint': 1, restaurantId: 1 }, { unique: true });
 
 export default mongoose.model('MarketingPushSubscription', MarketingPushSubscriptionSchema);

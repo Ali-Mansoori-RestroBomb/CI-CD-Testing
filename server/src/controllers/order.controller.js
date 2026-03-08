@@ -313,6 +313,9 @@ export async function createOrder(req, res, next) {
       if (!offer) {
         return res.status(400).json({ error: 'Invalid or expired offer code' });
       }
+      if (offer.maxUses != null && (offer.usageCount || 0) >= offer.maxUses) {
+        return res.status(400).json({ error: 'This offer has reached its usage limit' });
+      }
       let applicableSubtotal = subtotal;
       if (Array.isArray(offer.itemIds) && offer.itemIds.length > 0) {
         const idSet = new Set(offer.itemIds.map((id) => id.toString()));
@@ -326,7 +329,25 @@ export async function createOrder(req, res, next) {
           error: minOrder ? `This offer requires a minimum order of ₹${minOrder}` : 'Offer not applicable to this order',
         });
       }
-      if (offer.type === 'percentage') {
+      if (offer.type === 'combo') {
+        if (!Array.isArray(offer.comboItems) || offer.comboItems.length === 0) {
+          return res.status(400).json({ error: 'Invalid combo offer configuration' });
+        }
+        for (const ci of offer.comboItems) {
+          const ciIdStr = ci.itemId.toString();
+          const match = orderItems.find((oi) => oi.menuItemId?.toString() === ciIdStr);
+          if (!match || match.quantity < (ci.qty || 1)) {
+            return res.status(400).json({ error: 'Combo requires all items in cart with sufficient quantity' });
+          }
+        }
+        const comboItemTotal = offer.comboItems.reduce((sum, ci) => {
+          const ciIdStr = ci.itemId.toString();
+          const match = orderItems.find((oi) => oi.menuItemId?.toString() === ciIdStr);
+          return sum + (match ? match.price * (ci.qty || 1) : 0);
+        }, 0);
+        discountAmount = Math.max(0, comboItemTotal - (offer.comboPrice || 0));
+        discountAmount = Math.min(discountAmount, subtotal);
+      } else if (offer.type === 'percentage') {
         discountAmount = Math.round((applicableSubtotal * Math.min(100, Math.max(0, offer.value))) / 100);
       } else {
         discountAmount = Math.min(offer.value, applicableSubtotal);
@@ -455,6 +476,10 @@ export async function createOrder(req, res, next) {
     }
     const order = new Order(orderData);
     await order.save();
+
+    if (appliedOffer?.offerId) {
+      Offer.updateOne({ _id: appliedOffer.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
+    }
 
     await deductItemStock(orderItems, restaurantId, req.app.get('io'));
     await deductRecipeStock(orderItems, restaurantId);

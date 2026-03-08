@@ -32,6 +32,7 @@ router.post('/restaurants/:restaurantId/group/:groupId/cart', publicController.u
 router.get('/orders/status', publicController.getOrderStatus);
 router.post('/orders/:orderId/push-subscription', publicController.savePushSubscription);
 router.post('/restaurants/:restaurantId/marketing-push-subscription', publicController.saveMarketingPushSubscription);
+router.post('/push-event', publicController.recordPushEvent);
 router.post('/reviews', publicController.submitReview);
 router.post('/complaints', publicController.submitComplaint);
 router.post('/leads', publicController.submitLead);

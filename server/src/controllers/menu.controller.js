@@ -1,5 +1,12 @@
 import MenuItem from '../models/MenuItem.js';
 import Order from '../models/Order.js';
+import Restaurant from '../models/Restaurant.js';
+import { detectCategoryType, getFoodGraphPairings } from '../services/foodGraph.service.js';
+import { UNIVERSAL_PAIRINGS } from '../data/foodGraph.js';
+import { getAICache, setAICache, deleteAICacheByPattern } from '../services/aiCache.service.js';
+import { hasPlanFeature } from '../config/plans.js';
+import { checkAndIncrementBudget } from '../services/claudeBudget.js';
+import client, { AI_MODELS } from '../services/claudeClient.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -178,7 +185,9 @@ export async function createItem(req, res, next) {
       stockRemaining: Number(req.body.dailyStock) || 0,
       courseOrder: Number(req.body.courseOrder) || 3,
       stationName: req.body.stationName ? String(req.body.stationName).trim() : undefined,
+      isManualBestseller: req.body.isManualBestseller === true,
     });
+    deleteAICacheByPattern('menu-intelligence:' + restaurantId).catch(() => {});
     res.status(201).json(item);
   } catch (err) {
     next(err);
@@ -207,6 +216,7 @@ export async function updateItem(req, res, next) {
       'unavailableReason',
       'isTodaysSpecial',
       'isChefSpecial',
+      'isManualBestseller',
       'isLimitedTime',
       'limitedUntil',
       'availableInSlots',
@@ -242,6 +252,7 @@ export async function updateItem(req, res, next) {
     if (!item) {
       return res.status(404).json({ error: 'Menu item not found' });
     }
+    deleteAICacheByPattern('menu-intelligence:' + restaurantId).catch(() => {});
     res.json(item);
   } catch (err) {
     next(err);
@@ -269,6 +280,7 @@ export async function deleteItem(req, res, next) {
     if (!item) {
       return res.status(404).json({ error: 'Menu item not found' });
     }
+    deleteAICacheByPattern('menu-intelligence:' + restaurantId).catch(() => {});
     res.status(204).send();
   } catch (err) {
     next(err);
@@ -445,6 +457,169 @@ export async function syncZomato(req, res, next) {
       error: 'Zomato API sync is not yet implemented. Use the CSV template and import for now.',
       configured: true,
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getMenuIntelligence(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+
+    const cacheKey = 'menu-intelligence:' + restaurantId;
+    const cached = await getAICache(cacheKey);
+    if (cached) return res.json(cached);
+
+    const [items, restaurant] = await Promise.all([
+      MenuItem.find({ restaurantId }).select('_id name category courseOrder price imageUrl isAvailable').lean(),
+      Restaurant.findById(restaurantId).select('segment settings.upsell plan.tier').lean(),
+    ]);
+    const segment = restaurant?.segment || null;
+    const availableItems = items.filter((i) => i.isAvailable !== false);
+
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const orderCount = await Order.countDocuments({
+      restaurantId,
+      status: { $in: ['served', 'delivered'] },
+      createdAt: { $gte: thirtyDaysAgo },
+    });
+    const mode = orderCount < 50 ? 'day1' : orderCount < 500 ? 'learning' : 'full';
+
+    // Category balance
+    const categoryBalance = {};
+    for (const item of availableItems) {
+      const { categoryType } = detectCategoryType(item);
+      const type = categoryType || 'unknown';
+      if (!categoryBalance[type]) categoryBalance[type] = { categoryType: type, count: 0, items: [] };
+      categoryBalance[type].count++;
+      categoryBalance[type].items.push({ id: item._id, name: item.name });
+    }
+    const categoryBalanceArr = Object.values(categoryBalance).sort((a, b) => b.count - a.count);
+
+    // Category gaps
+    const categoryGaps = [];
+    const beverageTypes = ['hot_beverage', 'cold_beverage', 'filter_coffee_category'];
+    const bevTypesPresent = beverageTypes.filter((t) => categoryBalance[t]?.count > 0);
+    if (segment === 'cafe' && bevTypesPresent.length < 2) {
+      categoryGaps.push({
+        message: `Only ${bevTypesPresent.length} beverage type(s) found. Cafes typically need hot beverages, cold beverages, and specialty coffee.`,
+        severity: 'warning',
+      });
+    }
+    if (segment === 'qsr' && !categoryBalance['qsr_sides']?.count) {
+      categoryGaps.push({ message: 'No sides (fries, wedges, etc.) detected. QSR menus benefit from sides.', severity: 'warning' });
+    }
+
+    // Price gaps
+    const priceGaps = [];
+    const prices = availableItems.map((i) => i.price).filter(Boolean).sort((a, b) => a - b);
+    if (prices.length > 0) {
+      if (prices[0] > 100) {
+        priceGaps.push({ message: `No items under ₹100. Consider adding affordable options for price-sensitive customers.` });
+      }
+      if (prices.length > 3 && prices[prices.length - 1] - prices[0] > 500) {
+        const mid = Math.floor(prices.length / 2);
+        if (prices[mid + 1] - prices[mid] > 200) {
+          priceGaps.push({ message: `Large price gap detected in mid-range. Consider filling the ₹${prices[mid]}–₹${prices[mid + 1]} range.` });
+        }
+      }
+    }
+
+    // Pairing opportunities
+    const customPairings = restaurant?.settings?.upsell?.customPairings || [];
+    const configuredTriggerIds = new Set(customPairings.map((p) => p.triggerItemId?.toString()));
+    const pairingOpportunities = [];
+    for (const item of availableItems) {
+      if (configuredTriggerIds.has(item._id.toString())) continue;
+      const { categoryType } = detectCategoryType(item);
+      if (!categoryType) continue;
+      const partnerTypes = UNIVERSAL_PAIRINGS[categoryType];
+      if (!partnerTypes) continue;
+      const availablePartners = [];
+      for (const pt of partnerTypes) {
+        const partners = availableItems.filter((i) => {
+          if (i._id.toString() === item._id.toString()) return false;
+          return detectCategoryType(i).categoryType === pt;
+        }).slice(0, 3);
+        availablePartners.push(...partners.map((p) => ({ id: p._id, name: p.name, categoryType: pt })));
+      }
+      if (availablePartners.length > 0) {
+        pairingOpportunities.push({
+          itemId: item._id,
+          itemName: item.name,
+          suggestedPartnerType: partnerTypes[0],
+          availablePartners: availablePartners.slice(0, 5),
+        });
+      }
+    }
+
+    // Combo suggestions (~15% discount)
+    const comboSuggestions = [];
+    const seenComboPairs = new Set();
+    for (const item of availableItems.slice(0, 20)) {
+      const fgPairings = getFoodGraphPairings(item, availableItems, segment, 1);
+      for (const partner of fgPairings) {
+        const pairKey = [item._id.toString(), partner.menuItemId.toString()].sort().join('-');
+        if (seenComboPairs.has(pairKey)) continue;
+        seenComboPairs.add(pairKey);
+        const sumPrice = (item.price || 0) + (partner.price || 0);
+        if (sumPrice <= 0) continue;
+        const discount = Math.round(sumPrice * 0.15);
+        const suggestedComboPrice = sumPrice - discount;
+        comboSuggestions.push({
+          name: `${item.name} + ${partner.name}`,
+          items: [
+            { id: item._id, name: item.name, price: item.price },
+            { id: partner.menuItemId, name: partner.name, price: partner.price },
+          ],
+          suggestedComboPrice,
+          savings: discount,
+        });
+        if (comboSuggestions.length >= 5) break;
+      }
+      if (comboSuggestions.length >= 5) break;
+    }
+
+    const result = {
+      mode,
+      orderCount,
+      categoryBalance: categoryBalanceArr,
+      categoryGaps,
+      pairingOpportunities: pairingOpportunities.slice(0, 15),
+      comboSuggestions,
+      priceGaps,
+      aiSummary: null,
+    };
+
+    // AI summary (Growth+ with mood/AI feature)
+    const apiKey = process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY;
+    if (apiKey && hasPlanFeature(restaurant, 'mood')) {
+      const budget = await checkAndIncrementBudget(restaurantId, restaurant?.plan?.tier || 'growth');
+      if (budget.allowed) {
+        try {
+          const summaryPrompt = `Analyze this restaurant menu intelligence data and write a concise 2-3 sentence summary with actionable advice for the restaurant owner.
+Mode: ${mode} (${orderCount} orders in 30 days)
+Segment: ${segment || 'general'}
+Categories: ${categoryBalanceArr.map((c) => `${c.categoryType}(${c.count})`).join(', ')}
+Gaps: ${categoryGaps.map((g) => g.message).join('; ') || 'none'}
+Price range: ₹${prices[0] || 0}–₹${prices[prices.length - 1] || 0}
+Items with no pairings configured: ${pairingOpportunities.length}
+Combo opportunities: ${comboSuggestions.length}`;
+
+          const msg = await client.messages.create({
+            max_tokens: 256,
+            model: AI_MODELS.fast,
+            messages: [{ role: 'user', content: summaryPrompt }],
+          });
+          result.aiSummary = msg.content?.[0]?.type === 'text' ? msg.content[0].text.trim() : null;
+        } catch {
+          // AI summary is optional
+        }
+      }
+    }
+
+    await setAICache(cacheKey, result, 86400);
+    res.json(result);
   } catch (err) {
     next(err);
   }

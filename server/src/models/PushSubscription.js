@@ -12,6 +12,7 @@ const PushSubscriptionSchema = new Schema(
         auth: { type: String, required: true },
       },
     },
+    sentCount: { type: Number, default: 0 },
   },
   { timestamps: true }
 );

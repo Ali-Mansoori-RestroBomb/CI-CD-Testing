@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
-import { getUpsellCheckoutSuggestions, trackUpsell } from '../../api.js';
+import { getUpsellCheckoutSuggestions, trackUpsell, getComboProgress } from '../../api.js';
+import ComboProgressBanner from '../../components/menu/ComboProgressBanner.jsx';
 
 function PencilIcon({ className = 'h-4 w-4' }) {
   return (
@@ -51,10 +52,13 @@ export default function CartPage() {
     takeawayEnabled,
     isTakeaway,
     setIsTakeaway,
+    upsellConfig,
+    setLastCheckoutSuggestions,
   } = ctx;
   const [offerInput, setOfferInput] = useState('');
   const [customerSectionOpen, setCustomerSectionOpen] = useState(!customerName && !customerPhone);
   const [checkoutSuggestions, setCheckoutSuggestions] = useState([]);
+  const [comboProgress, setComboProgress] = useState([]);
   const checkoutShownTrackedRef = useRef(false);
   const restaurantId = tableInfo?.restaurantId;
   const cartItemIdsKey = useMemo(
@@ -64,16 +68,24 @@ export default function CartPage() {
   useEffect(() => {
     if (!restaurantId || cart.length === 0) {
       setCheckoutSuggestions([]);
+      setComboProgress([]);
       return;
     }
     const ids = cartItemIdsKey ? cartItemIdsKey.split(',').filter(Boolean) : [];
     if (ids.length === 0) {
       setCheckoutSuggestions([]);
+      setComboProgress([]);
       return;
     }
-    getUpsellCheckoutSuggestions(restaurantId, ids)
-      .then((list) => setCheckoutSuggestions(Array.isArray(list) ? list : []))
-      .catch(() => setCheckoutSuggestions([]));
+    Promise.all([
+      getUpsellCheckoutSuggestions(restaurantId, ids).catch(() => []),
+      getComboProgress(restaurantId, ids).catch(() => ({ combos: [] })),
+    ]).then(([upsellList, comboData]) => {
+      const items = Array.isArray(upsellList) ? upsellList : [];
+      setCheckoutSuggestions(items);
+      if (items.length > 0 && setLastCheckoutSuggestions) setLastCheckoutSuggestions(items);
+      setComboProgress(comboData?.combos || []);
+    });
   }, [restaurantId, cartItemIdsKey, cart.length]);
 
   useEffect(() => {
@@ -96,6 +108,22 @@ export default function CartPage() {
     : offerCode?.trim()
       ? activeOffers?.find((o) => o.code && o.code.toLowerCase() === offerCode.trim().toLowerCase()) || { label: offerCode.trim() }
       : null;
+
+  const autoAppliedRef = useRef(false);
+  useEffect(() => {
+    if (appliedOffer || !activeOffers?.length || autoAppliedRef.current) return;
+    const noCodeOffers = activeOffers.filter((o) => !o.code);
+    if (noCodeOffers.length === 0) return;
+    const applicable = noCodeOffers.filter((o) => {
+      const minAmt = Number(o.minOrderAmount) || 0;
+      return minAmt <= 0 || subtotal >= minAmt;
+    });
+    if (applicable.length === 0) return;
+    const best = applicable.sort((a, b) => (b.value || 0) - (a.value || 0))[0];
+    autoAppliedRef.current = true;
+    setOfferId(best.id);
+    setOfferCode('');
+  }, [activeOffers, subtotal, appliedOffer]);
 
   const updateQty = (line, delta) => {
     const item = {
@@ -281,25 +309,57 @@ export default function CartPage() {
             {activeOffers?.length > 0 && !appliedOffer && (
               <div className="mt-2 space-y-1">
                 <p className="text-xs font-medium text-gray-600">Available offers</p>
-                {activeOffers.map((o) => (
-                  <div key={o.id} className="flex items-center justify-between rounded border border-gray-100 bg-gray-50 px-2 py-1.5 text-sm">
-                    <span className="text-gray-700">{o.label}</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (o.code) { setOfferCode(o.code); setOfferId(null); setOfferInput(o.code); }
-                        else { setOfferId(o.id); setOfferCode(''); setOfferInput(''); }
-                      }}
-                      className="font-medium text-primary-600"
-                    >
-                      Apply
-                    </button>
-                  </div>
-                ))}
+                {activeOffers.map((o) => {
+                  const minAmt = Number(o.minOrderAmount) || 0;
+                  const meetsMin = minAmt <= 0 || subtotal >= minAmt;
+                  const shortfall = minAmt > 0 ? minAmt - subtotal : 0;
+                  return (
+                    <div key={o.id} className="rounded border border-gray-100 bg-gray-50 px-2 py-1.5 text-sm">
+                      <div className="flex items-center justify-between">
+                        <span className="text-gray-700">{o.label}</span>
+                        {meetsMin ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (o.code) { setOfferCode(o.code); setOfferId(null); setOfferInput(o.code); }
+                              else { setOfferId(o.id); setOfferCode(''); setOfferInput(''); }
+                            }}
+                            className="font-medium text-primary-600"
+                          >
+                            Apply
+                          </button>
+                        ) : (
+                          <span className="text-xs font-medium text-gray-400">Min ₹{minAmt}</span>
+                        )}
+                      </div>
+                      {!meetsMin && shortfall > 0 && (
+                        <p className="mt-1 text-xs text-amber-700">Add ₹{Math.ceil(shortfall)} more to unlock</p>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
         )}
+
+        {(() => {
+          if (appliedOffer || !activeOffers?.length) return null;
+          const nearOffer = activeOffers
+            .filter((o) => {
+              const minAmt = Number(o.minOrderAmount) || 0;
+              return minAmt > 0 && subtotal < minAmt && subtotal >= minAmt * 0.75;
+            })
+            .sort((a, b) => (Number(a.minOrderAmount) - subtotal) - (Number(b.minOrderAmount) - subtotal))[0];
+          if (!nearOffer) return null;
+          const diff = Math.ceil(Number(nearOffer.minOrderAmount) - subtotal);
+          return (
+            <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              <span className="text-lg">🎁</span>
+              <span>Add ₹{diff} more to get <strong>{nearOffer.label}</strong></span>
+            </div>
+          );
+        })()}
 
         <div className="rounded-xl border border-gray-200 bg-white p-4">
           <h2 className="mb-3 text-sm font-semibold text-gray-800">Bill details</h2>
@@ -362,11 +422,25 @@ export default function CartPage() {
           </div>
         )}
 
+        {comboProgress.length > 0 && (
+          <div className="rounded-xl border border-gray-200 bg-white p-4">
+            <h2 className="mb-3 text-sm font-semibold text-gray-800">Combo Deals</h2>
+            <ComboProgressBanner
+              combos={comboProgress}
+              onAddItem={(item) => {
+                if (item?.id) {
+                  addToCart({ menuItemId: item.id, name: item.name }, 1, item.price, undefined, undefined, 'combo_progress');
+                }
+              }}
+            />
+          </div>
+        )}
+
         {checkoutSuggestions.length > 0 && (
           <div className="rounded-xl border border-gray-200 bg-white p-4">
             <h2 className="mb-3 text-sm font-semibold text-gray-800">You might also like</h2>
             <div className="flex gap-3 overflow-x-auto pb-1">
-              {checkoutSuggestions.map((item) => (
+              {checkoutSuggestions.slice(0, (upsellConfig?.aggressiveness === 'subtle' ? 3 : upsellConfig?.aggressiveness === 'active' ? 6 : 4)).map((item) => (
                 <div
                   key={item.menuItemId?.toString?.() ?? item.menuItemId}
                   className="flex w-[120px] shrink-0 flex-col overflow-hidden rounded-lg border border-gray-100 bg-gray-50"
