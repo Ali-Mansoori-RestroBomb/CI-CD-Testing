@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
 import { getUpsellCheckoutSuggestions, trackUpsell, getComboProgress } from '../../api.js';
 import ComboProgressBanner from '../../components/menu/ComboProgressBanner.jsx';
+import { getItemBadge } from '../../components/menu/UpsellCard.jsx';
 
 function PencilIcon({ className = 'h-4 w-4' }) {
   return (
@@ -59,6 +60,8 @@ export default function CartPage() {
   const [customerSectionOpen, setCustomerSectionOpen] = useState(!customerName && !customerPhone);
   const [checkoutSuggestions, setCheckoutSuggestions] = useState([]);
   const [comboProgress, setComboProgress] = useState([]);
+  const [showContinueWithoutComboModal, setShowContinueWithoutComboModal] = useState(false);
+  const [dismissedComboIds, setDismissedComboIds] = useState(new Set());
   const checkoutShownTrackedRef = useRef(false);
   const restaurantId = tableInfo?.restaurantId;
   const cartItemIdsKey = useMemo(
@@ -103,11 +106,32 @@ export default function CartPage() {
   useEffect(() => {
     if (checkoutSuggestions.length === 0) checkoutShownTrackedRef.current = false;
   }, [checkoutSuggestions.length]);
+
+  const visibleSuggestionCount = useMemo(() => {
+    const maxByAggr = upsellConfig?.aggressiveness === 'subtle' ? 3 : upsellConfig?.aggressiveness === 'active' ? 6 : 4;
+    return Math.min(checkoutSuggestions.length, maxByAggr);
+  }, [checkoutSuggestions.length, upsellConfig?.aggressiveness]);
+
+  const checkoutRowHeading = useMemo(() => {
+    const top = checkoutSuggestions[0];
+    if (!top) return 'Complete your meal';
+    if (top.pairingStrength === 'popular') return 'Popular with your order 🔥';
+    if (top.pairingStrength === 'slow_mover' || top.isTodaysSpecial) return "Today's Specials";
+    return 'Complete your meal';
+  }, [checkoutSuggestions]);
+
   const appliedOffer = offerId
     ? activeOffers?.find((o) => o.id === offerId)
     : offerCode?.trim()
       ? activeOffers?.find((o) => o.code && o.code.toLowerCase() === offerCode.trim().toLowerCase()) || { label: offerCode.trim() }
       : null;
+
+  const incompleteCombo = useMemo(() => {
+    if (!appliedOffer?.id || !Array.isArray(comboProgress) || comboProgress.length === 0) return null;
+    const combo = comboProgress.find((c) => String(c.offerId) === String(appliedOffer.id));
+    if (!combo || combo.isComplete || !combo.missing?.length) return null;
+    return { label: combo.label, missing: combo.missing };
+  }, [appliedOffer?.id, comboProgress]);
 
   const autoAppliedRef = useRef(false);
   useEffect(() => {
@@ -185,6 +209,25 @@ export default function CartPage() {
           <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
             {error}
           </div>
+        )}
+
+        {comboProgress.length > 0 && (
+          <ComboProgressBanner
+            combos={comboProgress}
+            dismissedComboIds={dismissedComboIds}
+            onUpgradeCombo={(combo) => {
+              for (const item of combo.missing) {
+                if (item?.id) {
+                  const qty = item.requiredQty || 1;
+                  addToCart({ _id: item.id, name: item.name }, qty, item.price, undefined, undefined, 'combo_upgrade');
+                }
+              }
+              setOfferId(combo.offerId);
+            }}
+            onDismissCombo={(offerId) => {
+              setDismissedComboIds((prev) => new Set([...prev, offerId]));
+            }}
+          />
         )}
 
         <ul className="space-y-3">
@@ -422,60 +465,60 @@ export default function CartPage() {
           </div>
         )}
 
-        {comboProgress.length > 0 && (
-          <div className="rounded-xl border border-gray-200 bg-white p-4">
-            <h2 className="mb-3 text-sm font-semibold text-gray-800">Combo Deals</h2>
-            <ComboProgressBanner
-              combos={comboProgress}
-              onAddItem={(item) => {
-                if (item?.id) {
-                  addToCart({ menuItemId: item.id, name: item.name }, 1, item.price, undefined, undefined, 'combo_progress');
-                }
-              }}
-            />
-          </div>
-        )}
-
         {checkoutSuggestions.length > 0 && (
           <div className="rounded-xl border border-gray-200 bg-white p-4">
-            <h2 className="mb-3 text-sm font-semibold text-gray-800">You might also like</h2>
-            <div className="flex gap-3 overflow-x-auto pb-1">
-              {checkoutSuggestions.slice(0, (upsellConfig?.aggressiveness === 'subtle' ? 3 : upsellConfig?.aggressiveness === 'active' ? 6 : 4)).map((item) => (
-                <div
-                  key={item.menuItemId?.toString?.() ?? item.menuItemId}
-                  className="flex w-[120px] shrink-0 flex-col overflow-hidden rounded-lg border border-gray-100 bg-gray-50"
-                >
-                  <div className="aspect-square w-full bg-gray-100">
-                    {item.imageUrl ? (
-                      <img src={item.imageUrl} alt="" className="h-full w-full object-cover" />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-xl">🍽️</div>
-                    )}
+            <h2 className="mb-3 text-sm font-semibold text-gray-800">{checkoutRowHeading}</h2>
+            <div className={`flex gap-3 overflow-x-auto pb-1${visibleSuggestionCount < 3 ? ' justify-center' : ''}`}>
+              {checkoutSuggestions.slice(0, (upsellConfig?.aggressiveness === 'subtle' ? 3 : upsellConfig?.aggressiveness === 'active' ? 6 : 4)).map((item) => {
+                const badge = getItemBadge(item);
+                const orderCountLastHour = item.orderCountLastHour ?? 0;
+                return (
+                  <div
+                    key={item.menuItemId?.toString?.() ?? item.menuItemId}
+                    className="flex w-[120px] shrink-0 flex-col overflow-hidden rounded-lg border border-gray-100 bg-gray-50"
+                  >
+                    <div className="relative aspect-square w-full bg-gray-100">
+                      {item.imageUrl ? (
+                        <img src={item.imageUrl} alt="" className="h-full w-full object-cover" />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-xl">🍽️</div>
+                      )}
+                      {badge && (
+                        <span
+                          className={`absolute left-1.5 top-1.5 rounded-full border px-1.5 py-0.5 text-[9px] font-medium ${badge.className}`}
+                        >
+                          {badge.label}
+                        </span>
+                      )}
+                    </div>
+                    <div className="p-2">
+                      <p className="line-clamp-2 text-xs font-medium text-gray-900">{item.name}</p>
+                      {orderCountLastHour >= 2 && (
+                        <p className="text-[10px] text-gray-500">{orderCountLastHour} this hour</p>
+                      )}
+                      <p className="text-xs font-semibold text-gray-700">₹{item.price}</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (restaurantId) {
+                            const triggerId = cart[0]?.menuItemId?.toString?.() ?? cart[0]?.menuItemId;
+                            trackUpsell(restaurantId, {
+                              type: 'accepted',
+                              triggerItemId: triggerId,
+                              suggestedItemId: item._id ?? item.menuItemId,
+                              source: 'checkout_upsell',
+                            });
+                          }
+                          addToCart(item, 1, item.price, undefined, undefined, 'checkout_upsell');
+                        }}
+                        className="mt-1.5 w-full rounded bg-primary-600 px-2 py-1 text-xs font-medium text-white active:scale-95"
+                      >
+                        +
+                      </button>
+                    </div>
                   </div>
-                  <div className="p-2">
-                    <p className="line-clamp-2 text-xs font-medium text-gray-900">{item.name}</p>
-                    <p className="text-xs font-semibold text-gray-700">₹{item.price}</p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (restaurantId) {
-                          const triggerId = cart[0]?.menuItemId?.toString?.() ?? cart[0]?.menuItemId;
-                          trackUpsell(restaurantId, {
-                            type: 'accepted',
-                            triggerItemId: triggerId,
-                            suggestedItemId: item._id ?? item.menuItemId,
-                            source: 'checkout_upsell',
-                          });
-                        }
-                        addToCart(item, 1, item.price, undefined, undefined, 'checkout_upsell');
-                      }}
-                      className="mt-1.5 w-full rounded bg-primary-600 px-2 py-1 text-xs font-medium text-white active:scale-95"
-                    >
-                      +
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -487,12 +530,52 @@ export default function CartPage() {
         style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', bottom: 'calc(3.5rem + env(safe-area-inset-bottom, 0px))' }}
       >
         <div className="mx-auto max-w-md">
+          {checkoutSuggestions[0] && (
+            <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-dashed border-primary-300 bg-primary-50 px-4 py-3">
+              <div className="flex min-w-0 items-center gap-2">
+                {checkoutSuggestions[0].imageUrl && (
+                  <img
+                    src={checkoutSuggestions[0].imageUrl}
+                    alt=""
+                    className="h-10 w-10 shrink-0 rounded-lg object-cover"
+                  />
+                )}
+                <div className="min-w-0">
+                  <p className="text-xs text-gray-500">One more thing?</p>
+                  <p className="truncate text-sm font-semibold text-gray-900">{checkoutSuggestions[0].name}</p>
+                  <p className="text-xs font-medium text-primary-600">₹{checkoutSuggestions[0].price}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (restaurantId) {
+                    const triggerId = cart[0]?.menuItemId?.toString?.() ?? cart[0]?.menuItemId;
+                    trackUpsell(restaurantId, {
+                      type: 'accepted',
+                      triggerItemId: triggerId,
+                      suggestedItemId: checkoutSuggestions[0]._id ?? checkoutSuggestions[0].menuItemId,
+                      source: 'checkout_upsell',
+                    });
+                  }
+                  addToCart(checkoutSuggestions[0], 1, checkoutSuggestions[0].price, undefined, undefined, 'checkout_upsell');
+                }}
+                className="shrink-0 rounded-xl bg-primary-600 px-4 py-2 text-sm font-semibold text-white active:scale-95"
+              >
+                + Add
+              </button>
+            </div>
+          )}
           {canPlaceOrder ? (
             <button
               type="button"
               onClick={() => {
                 setError('');
-                handlePlaceOrder();
+                if (incompleteCombo) {
+                  setShowContinueWithoutComboModal(true);
+                } else {
+                  handlePlaceOrder();
+                }
               }}
               disabled={!canPlaceDelivery || placing}
               className="w-full rounded-xl bg-gradient-to-r from-primary-600 to-primary-500 py-3.5 font-semibold text-white shadow-lg disabled:opacity-50"
@@ -506,6 +589,40 @@ export default function CartPage() {
           )}
         </div>
       </div>
+
+      {showContinueWithoutComboModal && incompleteCombo && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 safe-area-inset-bottom sm:items-center sm:p-0" role="dialog" aria-modal="true" aria-labelledby="continue-without-combo-title">
+          <div className="w-full max-w-md rounded-t-2xl border border-gray-200 bg-white p-5 shadow-xl sm:rounded-2xl">
+            <h2 id="continue-without-combo-title" className="text-lg font-semibold text-gray-900">Continue without combo?</h2>
+            <p className="mt-2 text-sm text-gray-600">
+              You have selected {incompleteCombo.label} but not all items are in the cart. If you place the order now, you&apos;ll pay full price (no combo discount).
+            </p>
+            <p className="mt-1 text-sm text-gray-500">
+              Add: {incompleteCombo.missing.map((m) => m.name + (m.requiredQty > 1 ? ` ×${m.requiredQty}` : '')).join(', ')} to get the combo savings.
+            </p>
+            <div className="mt-5 flex gap-3">
+              <button
+                type="button"
+                onClick={() => setShowContinueWithoutComboModal(false)}
+                className="flex-1 rounded-xl border border-gray-300 px-4 py-3 text-sm font-medium text-gray-700 hover:bg-gray-50"
+              >
+                No, add items
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowContinueWithoutComboModal(false);
+                  handlePlaceOrder(undefined, undefined, { placeWithoutOffer: true });
+                }}
+                disabled={placing}
+                className="flex-1 rounded-xl bg-primary-600 px-4 py-3 text-sm font-semibold text-white hover:bg-primary-700 disabled:opacity-60"
+              >
+                {placing ? 'Placing…' : 'Yes, continue without combo'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,8 +1,62 @@
 'use client';
 import { motion } from 'framer-motion';
 import ScrollReveal from './ui/ScrollReveal';
+import { useSegment } from '../context/SegmentContext';
 
-const STEPS = [
+const STEPS_QSR = [
+  {
+    num: '01',
+    title: 'Customer opens the menu on their phone',
+    desc: 'Scan the QR at the table or counter. No app download — the menu opens instantly in the browser.',
+    icon: (
+      <svg className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25" />
+      </svg>
+    ),
+  },
+  {
+    num: '02',
+    title: 'They place their order instantly',
+    desc: 'No waiting for staff. Browse, add items, add modifiers. Order goes in without a queue.',
+    icon: (
+      <svg className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 18.75a60.07 60.07 0 0115.797 2.101c.727.198 1.453-.342 1.453-1.096V18.75M3.75 4.5v.75A.75.75 0 013 6h-.75m0 0v-.375c0-.621.504-1.125 1.125-1.125H20.25M2.25 6v9m18-10.5v.75c0 .414.336.75.75.75h.75m-1.5-1.5h.375c.621 0 1.125.504 1.125 1.125v9.75c0 .621-.504 1.125-1.125 1.125h-.375m1.5-1.5H21a.75.75 0 00-.75.75v.75m0 0H3.75m0 0h-.375a1.125 1.125 0 01-1.125-1.125V15m1.5 1.5v-.75A.75.75 0 003 15h-.75M15 10.5a3 3 0 11-6 0 3 3 0 016 0zm3 0h.008v.008H18V10.5zm-12 0h.008v.008H6V10.5z" />
+      </svg>
+    ),
+  },
+  {
+    num: '03',
+    title: 'Smart upsell suggests add-ons',
+    desc: 'AI suggests drinks, combos, and add-ons at checkout. 15–30% higher order value without staff saying a word.',
+    icon: (
+      <svg className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 18.75a60.07 60.07 0 0115.797 2.101c.727.198 1.453-.342 1.453-1.096V18.75M3.75 4.5v.75A.75.75 0 013 6h-.75m0 0v-.375c0-.621.504-1.125 1.125-1.125H20.25M2.25 6v9m18-10.5v.75c0 .414.336.75.75.75h.75m-1.5-1.5h.375c.621 0 1.125.504 1.125 1.125v9.75c0 .621-.504 1.125-1.125 1.125h-.375m1.5-1.5H21a.75.75 0 00-.75.75v.75m0 0H3.75m0 0h-.375a1.125 1.125 0 01-1.125-1.125V15m1.5 1.5v-.75A.75.75 0 003 15h-.75M15 10.5a3 3 0 11-6 0 3 3 0 016 0zm3 0h.008v.008H18V10.5zm-12 0h.008v.008H6V10.5z" />
+      </svg>
+    ),
+  },
+  {
+    num: '04',
+    title: 'Orders go directly to the kitchen',
+    desc: 'Kitchen display shows every order in real time. No mishearing, no relay errors. Mark ready when done.',
+    icon: (
+      <svg className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+      </svg>
+    ),
+  },
+  {
+    num: '05',
+    title: 'Owner gets real-time insights',
+    desc: 'Track orders, performance, and customer trends in one dashboard. Run your café smarter.',
+    icon: (
+      <svg className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 3v11.25A2.25 2.25 0 006 16.5h2.25M3.75 3h-1.5m1.5 0h16.5c0 .621.504 1.125 1.125 1.125h1.5m-1.5 0h-1.5m1.5 0c0 .621.504 1.125 1.125 1.125m1.5-1.5h-1.5m0 0h-1.5c-.621 0-1.125.504-1.125 1.125M20.25 3h-1.5m0 0h-1.5c.621 0 1.125.504 1.125 1.125M20.25 3v11.25c0 .621-.504 1.125-1.125 1.125h-1.5M16.5 3h-1.5m0 0h-1.5c.621 0 1.125.504 1.125 1.125M16.5 3v11.25c0 .621-.504 1.125-1.125 1.125m-1.5-1.5h1.5m0 0h1.5c.621 0 1.125.504 1.125 1.125m0 0v-1.5m0 1.125c0 .621-.504 1.125-1.125 1.125" />
+      </svg>
+    ),
+  },
+];
+
+const STEPS_RESTAURANT = [
   {
     num: '01',
     title: 'Set Up Your Menu & Tables',
@@ -34,6 +88,16 @@ const STEPS = [
       </svg>
     ),
   },
+  {
+    num: '04',
+    title: 'Smart upsell increases order value',
+    desc: 'AI suggests add-ons, combos, and drinks at checkout. Higher AOV without staff having to remember.',
+    icon: (
+      <svg className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 18.75a60.07 60.07 0 0115.797 2.101c.727.198 1.453-.342 1.453-1.096V18.75M3.75 4.5v.75A.75.75 0 013 6h-.75m0 0v-.375c0-.621.504-1.125 1.125-1.125H20.25M2.25 6v9m18-10.5v.75c0 .414.336.75.75.75h.75m-1.5-1.5h.375c.621 0 1.125.504 1.125 1.125v9.75c0 .621-.504 1.125-1.125 1.125h-.375m1.5-1.5H21a.75.75 0 00-.75.75v.75m0 0H3.75m0 0h-.375a1.125 1.125 0 01-1.125-1.125V15m1.5 1.5v-.75A.75.75 0 003 15h-.75M15 10.5a3 3 0 11-6 0 3 3 0 016 0zm3 0h.008v.008H18V10.5zm-12 0h.008v.008H6V10.5z" />
+      </svg>
+    ),
+  },
 ];
 
 const container = {
@@ -47,6 +111,8 @@ const item = {
 };
 
 export default function HowItWorks() {
+  const { isQSR } = useSegment();
+  const STEPS = isQSR ? STEPS_QSR : STEPS_RESTAURANT;
   return (
     <section id="how-it-works" className="bg-white py-24 md:py-32">
       <div className="mx-auto max-w-6xl px-6">
@@ -55,10 +121,10 @@ export default function HowItWorks() {
             How it works
           </p>
           <h2 className="mb-4 text-center text-3xl font-bold text-gray-900 md:text-5xl">
-            Up and Running in Minutes
+            {isQSR ? 'Simple for customers. Powerful for café owners.' : 'Up and Running in Minutes'}
           </h2>
           <p className="mx-auto mb-16 max-w-2xl text-center text-gray-500">
-            No complex setup. No training. No hardware. Just three simple steps.
+            {isQSR ? 'Five steps to smarter service. Order, upsell, kitchen, insights — no app, no hardware.' : 'No complex setup. No training. No hardware. Four simple steps.'}
           </p>
         </ScrollReveal>
 
@@ -67,7 +133,7 @@ export default function HowItWorks() {
           initial="hidden"
           whileInView="visible"
           viewport={{ once: true, margin: '-100px' }}
-          className="grid gap-8 md:grid-cols-3"
+          className={`grid gap-8 ${STEPS.length >= 4 ? 'md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5' : 'md:grid-cols-3'}`}
         >
           {STEPS.map((step, i) => (
             <motion.div key={i} variants={item} className="relative text-center">

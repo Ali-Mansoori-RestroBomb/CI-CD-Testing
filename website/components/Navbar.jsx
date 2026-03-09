@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import Image from 'next/image';
 import Button from './ui/Button';
+import { useSegment, SEGMENTS } from '../context/SegmentContext';
 
 const NAV_LINKS = [
   { label: 'Features', href: '#features' },
@@ -11,6 +12,7 @@ const NAV_LINKS = [
 ];
 
 export default function Navbar() {
+  const { segment, setSegment } = useSegment();
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -55,8 +57,30 @@ export default function Navbar() {
             <span className="text-xl font-bold text-white">RestroBomb</span>
           </a>
 
+          {/* Segment toggle pill — desktop */}
+          <div className="hidden md:flex items-center rounded-full bg-white/5 border border-white/10 p-0.5">
+            <button
+              type="button"
+              onClick={() => setSegment(SEGMENTS.QSR)}
+              className={`rounded-full px-4 py-2 text-xs font-semibold transition-all ${
+                segment === SEGMENTS.QSR ? 'bg-primary-600 text-white' : 'text-white/60 hover:text-white'
+              }`}
+            >
+              QSR & Cafes
+            </button>
+            <button
+              type="button"
+              onClick={() => setSegment(SEGMENTS.RESTAURANT)}
+              className={`rounded-full px-4 py-2 text-xs font-semibold transition-all ${
+                segment === SEGMENTS.RESTAURANT ? 'bg-primary-600 text-white' : 'text-white/60 hover:text-white'
+              }`}
+            >
+              Restaurants & Hotels
+            </button>
+          </div>
+
           {/* Desktop links */}
-          <div className="hidden items-center gap-8 md:flex">
+          <div className="hidden items-center gap-8 lg:flex">
             {NAV_LINKS.map((link) => (
               <a
                 key={link.href}
@@ -103,6 +127,22 @@ export default function Navbar() {
             transition={{ type: 'spring', damping: 25, stiffness: 200 }}
             className="fixed inset-0 z-40 bg-dark/95 backdrop-blur-lg pt-24 px-8 md:hidden"
           >
+            <div className="flex rounded-full bg-white/5 border border-white/10 p-0.5 mb-6 w-full max-w-xs">
+              <button
+                type="button"
+                onClick={() => setSegment(SEGMENTS.QSR)}
+                className={`flex-1 rounded-full py-2.5 text-sm font-semibold transition-all ${segment === SEGMENTS.QSR ? 'bg-primary-600 text-white' : 'text-white/60'}`}
+              >
+                QSR & Cafes
+              </button>
+              <button
+                type="button"
+                onClick={() => setSegment(SEGMENTS.RESTAURANT)}
+                className={`flex-1 rounded-full py-2.5 text-sm font-semibold transition-all ${segment === SEGMENTS.RESTAURANT ? 'bg-primary-600 text-white' : 'text-white/60'}`}
+              >
+                Restaurants & Hotels
+              </button>
+            </div>
             <div className="flex flex-col gap-6">
               {NAV_LINKS.map((link) => (
                 <a

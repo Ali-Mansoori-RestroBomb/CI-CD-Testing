@@ -3,9 +3,17 @@ import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import Image from 'next/image';
 import Button from './ui/Button';
+import { useSegment, SEGMENTS } from '../context/SegmentContext';
 
-/* ── Animated flow steps that cycle in the hero ── */
-const FLOW_STEPS = [
+/* ── Animated flow steps — QSR vs Restaurant ── */
+const FLOW_STEPS_QSR = [
+  { emoji: '📱', label: 'Scan' },
+  { emoji: '🛒', label: 'Order' },
+  { emoji: '🍳', label: 'Cook' },
+  { emoji: '🔔', label: 'Ready' },
+  { emoji: '✅', label: 'Pick up' },
+];
+const FLOW_STEPS_RESTAURANT = [
   { emoji: '📱', label: 'Scan' },
   { emoji: '🤖', label: 'AI Picks' },
   { emoji: '🛒', label: 'Order' },
@@ -13,19 +21,19 @@ const FLOW_STEPS = [
   { emoji: '✅', label: 'Served' },
 ];
 
-function FlowPipeline() {
+function FlowPipeline({ steps }) {
   const [active, setActive] = useState(0);
 
   useEffect(() => {
     const interval = setInterval(() => {
-      setActive((prev) => (prev + 1) % FLOW_STEPS.length);
+      setActive((prev) => (prev + 1) % steps.length);
     }, 2000);
     return () => clearInterval(interval);
-  }, []);
+  }, [steps.length]);
 
   return (
     <div className="flex items-center justify-center gap-1.5 sm:gap-3">
-      {FLOW_STEPS.map((step, i) => {
+      {steps.map((step, i) => {
         const isActive = i === active;
         const isPast = i < active;
         return (
@@ -51,7 +59,7 @@ function FlowPipeline() {
                 {step.label}
               </span>
             </motion.div>
-            {i < FLOW_STEPS.length - 1 && (
+            {i < steps.length - 1 && (
               <div className={`h-px w-2 sm:w-5 mb-3 sm:mb-4 ${isPast ? 'bg-white/30' : 'bg-white/10'}`} />
             )}
           </div>
@@ -61,21 +69,28 @@ function FlowPipeline() {
   );
 }
 
-/* ── Rotating value props ── */
-const TAGLINES = [
-  'Save ₹25,000+/mo vs Zomato',
+/* ── Rotating value props — segment-aware ── */
+const TAGLINES_QSR = [
+  'Zero queue lines at peak',
+  '15–30% higher AOV with smart upsell',
+  'Setup in 2 minutes',
+  'No app download. Just scan.',
+  'Combo deals that actually convert',
+];
+const TAGLINES_RESTAURANT = [
+  'Orders go straight to the kitchen',
   'AI suggests what customers love',
   'Zero app downloads. Just scan.',
-  'Your own delivery fleet',
+  'Your data, your customers',
   'Kitchen gets orders in real-time',
 ];
 
-function RotatingTagline() {
+function RotatingTagline({ taglines }) {
   const [idx, setIdx] = useState(0);
   useEffect(() => {
-    const interval = setInterval(() => setIdx((p) => (p + 1) % TAGLINES.length), 3000);
+    const interval = setInterval(() => setIdx((p) => (p + 1) % taglines.length), 3000);
     return () => clearInterval(interval);
-  }, []);
+  }, [taglines.length]);
 
   return (
     <div className="h-6 sm:h-7 overflow-hidden">
@@ -88,7 +103,7 @@ function RotatingTagline() {
           transition={{ duration: 0.4 }}
           className="block text-sm sm:text-base text-primary-400 font-semibold"
         >
-          {TAGLINES[idx]}
+          {taglines[idx]}
         </motion.span>
       </AnimatePresence>
     </div>
@@ -96,7 +111,29 @@ function RotatingTagline() {
 }
 
 /* ── Main Hero ── */
+const HERO_QSR = {
+  badge: 'Built for QSR & Cafes',
+  headline: 'Increase Order Value and Serve Customers Faster',
+  subtitle: 'RestroBomb is a smart ordering system that lets customers order instantly from their phone while helping cafés increase order value, improve table turnover, and run smoother operations.',
+  ctaPrimary: 'Get a 5-Minute Demo',
+  ctaSecondary: 'See How It Works',
+  proof: ['Zero queue lines', '15–30% higher AOV', 'Setup in 2 min'],
+};
+const HERO_RESTAURANT = {
+  badge: 'Powered by AI — Now live',
+  headline: 'Every Table Gets an AI Waiter. Every Owner Gets Superpowers.',
+  subtitle: 'One QR code replaces your entire front-of-house. AI handles the rest.',
+  ctaPrimary: 'Get Started — ₹999/mo',
+  ctaSecondary: 'See How It Works',
+  proof: ['50+ restaurants', 'No app download', 'No hardware'],
+};
+
 export default function Hero() {
+  const { segment, isQSR } = useSegment();
+  const copy = isQSR ? HERO_QSR : HERO_RESTAURANT;
+  const flowSteps = isQSR ? FLOW_STEPS_QSR : FLOW_STEPS_RESTAURANT;
+  const taglines = isQSR ? TAGLINES_QSR : TAGLINES_RESTAURANT;
+
   return (
     <section className="hero-gradient relative min-h-screen overflow-hidden">
       {/* Particles — hidden on mobile for clean look */}
@@ -126,7 +163,7 @@ export default function Hero() {
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary-500 opacity-75" />
               <span className="relative inline-flex h-2 w-2 rounded-full bg-primary-500" />
             </span>
-            <span className="text-[11px] sm:text-xs font-semibold text-primary-400">Powered by AI — Now live</span>
+            <span className="text-[11px] sm:text-xs font-semibold text-primary-400">{copy.badge}</span>
           </motion.div>
 
           {/* Headline */}
@@ -136,13 +173,23 @@ export default function Hero() {
             transition={{ duration: 0.6, delay: 0.15 }}
             className="mb-4 text-[2rem] leading-[1.1] font-extrabold tracking-tight text-white sm:text-5xl md:text-6xl lg:text-7xl"
           >
-            Every Table Gets{' '}
-            <br className="hidden sm:block" />
-            an <span className="gradient-text">AI Waiter.</span>{' '}
-            <br className="hidden sm:block" />
-            Every Owner Gets{' '}
-            <br className="hidden sm:block" />
-            <span className="gradient-text">Superpowers.</span>
+            {isQSR ? (
+              <>
+                Increase Order Value and{' '}
+                <br className="hidden sm:block" />
+                <span className="gradient-text">Serve Customers Faster</span>
+              </>
+            ) : (
+              <>
+                Every Table Gets{' '}
+                <br className="hidden sm:block" />
+                an <span className="gradient-text">AI Waiter.</span>{' '}
+                <br className="hidden sm:block" />
+                Every Owner Gets{' '}
+                <br className="hidden sm:block" />
+                <span className="gradient-text">Superpowers.</span>
+              </>
+            )}
           </motion.h1>
 
           {/* Subtitle */}
@@ -152,8 +199,7 @@ export default function Hero() {
             transition={{ duration: 0.5, delay: 0.4 }}
             className="mb-2 text-base sm:text-lg text-white/50 max-w-lg mx-auto lg:mx-0"
           >
-            One QR code replaces your entire front-of-house.
-            AI handles the rest.
+            {copy.subtitle}
           </motion.p>
 
           {/* Rotating tagline */}
@@ -163,7 +209,7 @@ export default function Hero() {
             transition={{ delay: 0.6 }}
             className="mb-7 sm:mb-8"
           >
-            <RotatingTagline />
+            <RotatingTagline taglines={taglines} />
           </motion.div>
 
           {/* CTAs */}
@@ -174,10 +220,10 @@ export default function Hero() {
             className="mb-7 sm:mb-8 flex flex-col gap-3 sm:flex-row sm:justify-center lg:justify-start"
           >
             <Button href="#lead-form" variant="primary" className="text-base sm:text-lg px-8 sm:px-10 py-3.5 sm:py-4">
-              Get Started — ₹999/mo
+              {copy.ctaPrimary}
             </Button>
             <Button href="#features" variant="ghost" className="text-base sm:text-lg px-6 sm:px-8 py-3.5 sm:py-4 border border-white/10">
-              See How It Works
+              {copy.ctaSecondary}
             </Button>
           </motion.div>
 
@@ -188,20 +234,12 @@ export default function Hero() {
             transition={{ delay: 1 }}
             className="flex flex-wrap items-center justify-center gap-3 sm:gap-6 lg:justify-start"
           >
-            <div className="flex items-center gap-2">
-              <div className="flex -space-x-1.5">
-                {['bg-orange-400', 'bg-amber-500', 'bg-red-400'].map((bg, i) => (
-                  <div key={i} className={`h-6 w-6 rounded-full ${bg} border-2 border-dark flex items-center justify-center text-[9px] text-white font-bold`}>
-                    {['P', 'R', 'A'][i]}
-                  </div>
-                ))}
-              </div>
-              <span className="text-[11px] sm:text-xs text-white/40">50+ restaurants</span>
-            </div>
-            <div className="h-3 w-px bg-white/10 hidden sm:block" />
-            <span className="text-[11px] sm:text-xs text-white/40">No app download</span>
-            <div className="h-3 w-px bg-white/10 hidden sm:block" />
-            <span className="text-[11px] sm:text-xs text-white/40">No hardware</span>
+            {copy.proof.map((item, i) => (
+              <span key={i} className="text-[11px] sm:text-xs text-white/40">
+                {item}
+                {i < copy.proof.length - 1 && <span className="hidden sm:inline mx-1">·</span>}
+              </span>
+            ))}
           </motion.div>
         </div>
 
@@ -267,7 +305,7 @@ export default function Hero() {
               </div>
             </motion.div>
 
-            {/* Savings badge */}
+            {/* Value badge */}
             <motion.div
               initial={{ opacity: 0, scale: 0.8 }}
               animate={{ opacity: 1, scale: 1 }}
@@ -275,38 +313,57 @@ export default function Hero() {
               className="absolute -right-12 bottom-12 z-20"
             >
               <div className="rounded-xl bg-green-500/90 backdrop-blur-sm shadow-lg px-3 py-2">
-                <p className="text-[10px] text-green-100 font-medium">vs Zomato</p>
-                <p className="text-sm font-bold text-white">Save ₹25K+/mo</p>
+                <p className="text-[10px] text-green-100 font-medium">Higher AOV</p>
+                <p className="text-sm font-bold text-white">Smart upsell</p>
               </div>
             </motion.div>
           </div>
         </motion.div>
 
-        {/* ── Mobile-only: compact visual strip ── */}
+        {/* ── Mobile-only: compact visual strip (segment-aware) ── */}
         <motion.div
           initial={{ opacity: 0, y: 30 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.8, duration: 0.6 }}
           className="flex lg:hidden gap-3 w-full max-w-sm mx-auto"
         >
-          {/* Mini savings card */}
-          <div className="flex-1 rounded-xl bg-green-500/10 p-3">
-            <p className="text-[10px] text-green-400/70 font-medium">vs Zomato</p>
-            <p className="text-lg font-bold text-green-400">₹25K+</p>
-            <p className="text-[10px] text-green-400/50">saved/month</p>
-          </div>
-          {/* Mini AI card */}
-          <div className="flex-1 rounded-xl bg-primary-600/10 p-3">
-            <p className="text-[10px] text-primary-400/70 font-medium">AI Waiter</p>
-            <p className="text-lg font-bold text-primary-400">24/7</p>
-            <p className="text-[10px] text-primary-400/50">always on</p>
-          </div>
-          {/* Mini speed card */}
-          <div className="flex-1 rounded-xl bg-white/[0.05] p-3">
-            <p className="text-[10px] text-white/40 font-medium">Setup</p>
-            <p className="text-lg font-bold text-white">&lt;2m</p>
-            <p className="text-[10px] text-white/30">to go live</p>
-          </div>
+          {isQSR ? (
+            <>
+              <div className="flex-1 rounded-xl bg-primary-600/10 p-3">
+                <p className="text-[10px] text-primary-400/70 font-medium">Queue</p>
+                <p className="text-lg font-bold text-primary-400">Zero</p>
+                <p className="text-[10px] text-primary-400/50">lines at peak</p>
+              </div>
+              <div className="flex-1 rounded-xl bg-green-500/10 p-3">
+                <p className="text-[10px] text-green-400/70 font-medium">AOV</p>
+                <p className="text-lg font-bold text-green-400">15–30%</p>
+                <p className="text-[10px] text-green-400/50">higher</p>
+              </div>
+              <div className="flex-1 rounded-xl bg-white/[0.05] p-3">
+                <p className="text-[10px] text-white/40 font-medium">Setup</p>
+                <p className="text-lg font-bold text-white">&lt;2m</p>
+                <p className="text-[10px] text-white/30">to go live</p>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex-1 rounded-xl bg-primary-600/10 p-3">
+                <p className="text-[10px] text-primary-400/70 font-medium">Orders</p>
+                <p className="text-lg font-bold text-primary-400">To kitchen</p>
+                <p className="text-[10px] text-primary-400/50">direct</p>
+              </div>
+              <div className="flex-1 rounded-xl bg-green-500/10 p-3">
+                <p className="text-[10px] text-green-400/70 font-medium">Your data</p>
+                <p className="text-lg font-bold text-green-400">Your rules</p>
+                <p className="text-[10px] text-green-400/50">own customers</p>
+              </div>
+              <div className="flex-1 rounded-xl bg-white/[0.05] p-3">
+                <p className="text-[10px] text-white/40 font-medium">Setup</p>
+                <p className="text-lg font-bold text-white">&lt;2m</p>
+                <p className="text-[10px] text-white/30">to go live</p>
+              </div>
+            </>
+          )}
         </motion.div>
       </div>
 
@@ -318,7 +375,7 @@ export default function Hero() {
         className="absolute bottom-4 sm:bottom-6 left-0 right-0 flex justify-center px-3 sm:px-4"
       >
         <div className="rounded-xl sm:rounded-2xl bg-white/[0.04] backdrop-blur-sm px-3 sm:px-8 py-3 sm:py-4">
-          <FlowPipeline />
+          <FlowPipeline steps={flowSteps} />
         </div>
       </motion.div>
     </section>

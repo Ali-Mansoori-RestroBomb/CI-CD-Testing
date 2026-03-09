@@ -2,146 +2,111 @@
 import { useRef } from 'react';
 import { motion, useScroll, useTransform } from 'framer-motion';
 import ScrollReveal from './ui/ScrollReveal';
+import { useSegment } from '../context/SegmentContext';
+import Link from 'next/link';
 
-const PAIN_STATS = [
-  {
-    stat: '40%',
-    label: 'customers leave',
-    desc: 'during peak hours because no one took their order in time.',
-    color: 'text-red-500',
-  },
-  {
-    stat: '1 in 5',
-    label: 'orders are wrong',
-    desc: 'when a waiter manually relays orders to the kitchen.',
-    color: 'text-orange-500',
-  },
-  {
-    stat: '₹25K+',
-    label: 'lost every month',
-    desc: 'to Zomato/Swiggy commissions eating into your margins.',
-    color: 'text-yellow-500',
-  },
-  {
-    stat: '78%',
-    label: 'diners prefer digital',
-    desc: 'menus over paper — and you\'re still handing them laminated cards.',
-    color: 'text-red-400',
-  },
-  {
-    stat: '~35%',
-    label: 'walkaway rate',
-    desc: 'from waitlists with no estimated time. They leave and never return.',
-    color: 'text-orange-400',
-  },
+const PAIN_ITEMS_QSR = [
+  { title: 'Customers waiting to place orders', desc: 'Long queues at peak mean lost sales and frustrated customers.' },
+  { title: 'Staff missing upsell opportunities', desc: 'No time to suggest drinks or combos when the line is long.' },
+  { title: 'Order mistakes between waiter and kitchen', desc: 'Misheard modifiers and wrong items hurt experience and waste food.' },
+  { title: 'Slow service during peak hours', desc: "One person can't keep up. Tables wait. Revenue drops." },
+  { title: 'Tables staying occupied longer than needed', desc: 'Slower ordering and clearing means fewer turns per day.' },
 ];
 
-function StatCard({ item, index }) {
-  return (
-    <ScrollReveal delay={index * 0.12}>
-      <motion.div
-        whileHover={{ scale: 1.02, y: -4 }}
-        transition={{ type: 'spring', stiffness: 300, damping: 20 }}
-        className="group relative"
-      >
-        {/* Soft glow on hover */}
-        <div className="absolute -inset-1 rounded-2xl bg-red-500/0 group-hover:bg-red-500/[0.04] transition-all duration-500 blur-xl" />
-
-        <div className="relative rounded-2xl bg-white/[0.03] p-6 sm:p-8 overflow-hidden">
-          {/* Background stat watermark */}
-          <div className="absolute -right-4 -top-6 text-[100px] sm:text-[120px] font-black text-white/[0.03] leading-none select-none pointer-events-none">
-            {item.stat}
-          </div>
-
-          {/* Red pulse dot */}
-          <div className="flex items-center gap-2 mb-4">
-            <span className="relative flex h-2.5 w-2.5">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-500 opacity-40" />
-              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-red-500" />
-            </span>
-            <span className="text-[10px] sm:text-xs font-semibold uppercase tracking-widest text-red-400/60">Pain point {index + 1}</span>
-          </div>
-
-          {/* The big stat */}
-          <div className={`text-4xl sm:text-5xl md:text-6xl font-black ${item.color} mb-1 tracking-tight`}>
-            {item.stat}
-          </div>
-          <div className="text-base sm:text-lg font-bold text-white/80 mb-2">
-            {item.label}
-          </div>
-          <p className="text-sm text-white/40 leading-relaxed max-w-sm">
-            {item.desc}
-          </p>
-
-          {/* Subtle bottom glow on hover */}
-          <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-red-500/0 to-transparent group-hover:via-red-500/30 transition-all duration-500" />
-        </div>
-      </motion.div>
-    </ScrollReveal>
-  );
-}
+const PAIN_ITEMS_RESTAURANT = [
+  { title: '40% of customers leave during peak', desc: "Because no one took their order in time." },
+  { title: '1 in 5 orders are wrong', desc: 'When a waiter manually relays orders to the kitchen.' },
+  { title: 'Peak-hour chaos', desc: 'No customer data ownership. Manual billing errors. Tables stuck.' },
+  { title: '78% of diners prefer digital menus', desc: "And you're still handing them laminated cards." },
+  { title: '~35% walk away from waitlists', desc: 'No estimated time. They leave and never return.' },
+];
 
 export default function Problem() {
+  const { isQSR } = useSegment();
   const sectionRef = useRef(null);
   const { scrollYProgress } = useScroll({
     target: sectionRef,
     offset: ['start end', 'end start'],
   });
-  const bgY = useTransform(scrollYProgress, [0, 1], ['0%', '30%']);
+  const bgY = useTransform(scrollYProgress, [0, 0.5, 1], ['0%', '15%', '30%']);
+  const opacity = useTransform(scrollYProgress, [0, 0.2], [0.6, 1]);
+  const PAINS = isQSR ? PAIN_ITEMS_QSR : PAIN_ITEMS_RESTAURANT;
+  const headline = isQSR
+    ? "Running a busy café shouldn't feel chaotic"
+    : 'Your restaurant is bleeding money every day';
+  const intro = isQSR
+    ? 'During rush hours most cafés struggle with the same problems.'
+    : 'Every day without a digital system costs you customers, revenue, and reputation.';
+  const closing = isQSR
+    ? 'These small issues reduce customer experience and revenue every day.'
+    : 'Sound familiar? There’s a better way.';
 
   return (
-    <section id="problem" ref={sectionRef} className="relative bg-dark py-20 sm:py-24 md:py-32 overflow-hidden">
-      {/* Animated red glow that drifts */}
+    <section id="problem" ref={sectionRef} className="relative bg-dark py-24 sm:py-28 md:py-36 overflow-hidden">
+      {/* Ambient glow */}
       <motion.div
         style={{ y: bgY }}
-        className="absolute top-1/4 -left-40 w-[500px] h-[500px] bg-red-600/[0.04] rounded-full blur-[150px] pointer-events-none"
+        className="absolute top-1/4 -left-40 w-[500px] h-[500px] bg-red-600/[0.05] rounded-full blur-[150px] pointer-events-none"
       />
       <motion.div
         style={{ y: bgY }}
-        className="absolute bottom-1/4 -right-40 w-[400px] h-[400px] bg-orange-600/[0.04] rounded-full blur-[120px] pointer-events-none"
+        className="absolute bottom-1/4 -right-40 w-[400px] h-[400px] bg-orange-600/[0.05] rounded-full blur-[120px] pointer-events-none"
+      />
+      <div
+        className="pointer-events-none absolute inset-0 opacity-[0.02]"
+        style={{ backgroundImage: 'url("data:image/svg+xml,%3Csvg viewBox=\'0 0 256 256\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cfilter id=\'n\'%3E%3CfeTurbulence type=\'fractalNoise\' baseFrequency=\'0.9\' numOctaves=\'4\' stitchTiles=\'stitch\'/%3E%3C/filter%3E%3Crect width=\'100%25\' height=\'100%25\' filter=\'url(%23n)\'/%3E%3C/svg%3E")' }}
       />
 
-      {/* Subtle noise texture overlay */}
-      <div className="pointer-events-none absolute inset-0 opacity-[0.015]"
-        style={{ backgroundImage: 'url("data:image/svg+xml,%3Csvg viewBox=\'0 0 256 256\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cfilter id=\'noise\'%3E%3CfeTurbulence type=\'fractalNoise\' baseFrequency=\'0.9\' numOctaves=\'4\' stitchTiles=\'stitch\'/%3E%3C/filter%3E%3Crect width=\'100%25\' height=\'100%25\' filter=\'url(%23noise)\'/%3E%3C/svg%3E")' }}
-      />
-
-      <div className="relative mx-auto max-w-6xl px-5 sm:px-6">
+      <motion.div style={{ opacity }} className="relative mx-auto max-w-3xl px-5 sm:px-6">
         <ScrollReveal>
-          <div className="text-center mb-12 sm:mb-16">
-            <p className="mb-3 text-sm font-semibold uppercase tracking-widest text-red-400/70">
-              The brutal truth
-            </p>
-            <h2 className="mb-4 text-2xl sm:text-3xl font-bold text-white md:text-5xl">
-              Your Restaurant Is <span className="text-red-400">Bleeding Money</span>
-            </h2>
-            <p className="mx-auto max-w-2xl text-sm sm:text-base text-white/40">
-              Every day without a digital system costs you customers, revenue, and reputation.
-            </p>
-          </div>
+          <p className="mb-4 text-xs font-semibold uppercase tracking-[0.2em] text-red-400/80">
+            {isQSR ? 'The daily struggle' : 'The brutal truth'}
+          </p>
+          <h2 className="mb-6 text-3xl font-bold leading-tight text-white sm:text-4xl md:text-5xl md:leading-tight">
+            {headline}
+          </h2>
+          <p className="mb-14 text-lg text-white/50 leading-relaxed">
+            {intro}
+          </p>
         </ScrollReveal>
 
-        {/* Masonry-ish layout: 2 cols on mobile, 3 on desktop with varying sizes */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-          {/* First card spans 2 cols on lg */}
-          <div className="lg:col-span-2">
-            <StatCard item={PAIN_STATS[0]} index={0} />
+        <ul className="space-y-8 sm:space-y-10">
+          {PAINS.map((item, i) => (
+            <ScrollReveal key={i} delay={i * 0.08}>
+              <li className="group flex gap-6">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/[0.03] text-sm font-semibold text-white/60 transition-colors group-hover:border-red-500/40 group-hover:bg-red-500/10 group-hover:text-red-400">
+                  {i + 1}
+                </span>
+                <div>
+                  <h3 className="text-lg font-semibold text-white sm:text-xl">
+                    {item.title}
+                  </h3>
+                  <p className="mt-1 text-sm text-white/45 leading-relaxed sm:text-base">
+                    {item.desc}
+                  </p>
+                </div>
+              </li>
+            </ScrollReveal>
+          ))}
+        </ul>
+
+        <ScrollReveal delay={0.4}>
+          <p className="mt-14 text-center text-base text-white/50 sm:text-lg">
+            {closing}
+          </p>
+          <div className="mt-8 flex flex-col items-center gap-4 sm:flex-row sm:justify-center">
+            <Link
+              href="#solution"
+              className="inline-flex items-center gap-2 rounded-full border border-primary-500/50 bg-primary-500/10 px-6 py-3.5 text-sm font-semibold text-primary-400 transition-colors hover:border-primary-500 hover:bg-primary-500/20"
+            >
+              See how RestroBomb solves this
+              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3" />
+              </svg>
+            </Link>
           </div>
-          <div>
-            <StatCard item={PAIN_STATS[1]} index={1} />
-          </div>
-          <div>
-            <StatCard item={PAIN_STATS[2]} index={2} />
-          </div>
-          <div className="lg:col-span-2">
-            <StatCard item={PAIN_STATS[3]} index={3} />
-          </div>
-          {/* Last card full width on mobile, centered */}
-          <div className="sm:col-span-2 lg:col-span-3 max-w-lg mx-auto w-full lg:max-w-xl">
-            <StatCard item={PAIN_STATS[4]} index={4} />
-          </div>
-        </div>
-      </div>
+        </ScrollReveal>
+      </motion.div>
     </section>
   );
 }

@@ -17,7 +17,7 @@
   --color-dark-card: #111111;
   --color-dark-border: #222222;
 
-  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: var(--font-body), ui-sans-serif, system-ui, sans-serif;
 }
 
 html {
@@ -27,8 +27,12 @@ html {
 body {
   background: #0a0a0a;
   color: #ededed;
-  font-family: var(--font-sans);
+  font-family: var(--font-body), ui-sans-serif, system-ui, sans-serif;
   overflow-x: hidden;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-heading), var(--font-body), ui-sans-serif, system-ui, sans-serif;
 }
 
 /* Hero animated gradient */

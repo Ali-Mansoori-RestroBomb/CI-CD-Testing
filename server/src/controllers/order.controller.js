@@ -333,12 +333,23 @@ export async function createOrder(req, res, next) {
         if (!Array.isArray(offer.comboItems) || offer.comboItems.length === 0) {
           return res.status(400).json({ error: 'Invalid combo offer configuration' });
         }
+        const missingComboItems = [];
         for (const ci of offer.comboItems) {
           const ciIdStr = ci.itemId.toString();
+          const requiredQty = ci.qty || 1;
           const match = orderItems.find((oi) => oi.menuItemId?.toString() === ciIdStr);
-          if (!match || match.quantity < (ci.qty || 1)) {
-            return res.status(400).json({ error: 'Combo requires all items in cart with sufficient quantity' });
+          if (!match || match.quantity < requiredQty) {
+            missingComboItems.push({
+              name: ci.name || match?.name || 'Required item',
+              requiredQty,
+            });
           }
+        }
+        if (missingComboItems.length > 0) {
+          return res.status(400).json({
+            error: 'Combo requires all items in cart with sufficient quantity',
+            missingComboItems,
+          });
         }
         const comboItemTotal = offer.comboItems.reduce((sum, ci) => {
           const ciIdStr = ci.itemId.toString();

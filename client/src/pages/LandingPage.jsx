@@ -47,7 +47,7 @@ export default function LandingPage() {
     <div className="min-h-screen bg-gray-50">
       <header className="border-b border-gray-200 bg-white px-4 py-4">
         <div className="mx-auto flex max-w-4xl items-center justify-between">
-          <span className="text-xl font-semibold text-gray-900">TableOS</span>
+          <span className="text-xl font-semibold text-gray-900">RestroBomb</span>
           <div className="flex gap-3">
             <Link to="/login" className="text-sm font-medium text-gray-600 hover:text-gray-900">
               Log in

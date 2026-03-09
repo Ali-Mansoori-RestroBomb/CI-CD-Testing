@@ -14,7 +14,7 @@ export default function SuperadminLayout() {
     <ProtectedSuperadmin>
       <AppLayout
         sidebarLinks={SUPERADMIN_LINKS}
-        brandName="TableOS Admin"
+        brandName="RestroBomb Admin"
       />
     </ProtectedSuperadmin>
   );

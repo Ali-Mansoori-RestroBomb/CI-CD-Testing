@@ -1,11 +1,21 @@
 'use client';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import ScrollReveal from './ui/ScrollReveal';
+import { useSegment, SEGMENTS } from '../context/SegmentContext';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api/v1';
 
+const SEGMENT_OPTIONS = [
+  { value: 'qsr', label: 'QSR / Cafe' },
+  { value: 'restaurant', label: 'Restaurant' },
+  { value: 'hotel', label: 'Hotel' },
+  { value: 'cloud_kitchen', label: 'Cloud Kitchen' },
+  { value: 'other', label: 'Other' },
+];
+
 export default function LeadForm() {
+  const { segment } = useSegment();
   const [form, setForm] = useState({
     name: '',
     restaurantName: '',
@@ -13,7 +23,15 @@ export default function LeadForm() {
     email: '',
     phone: '',
     tableCount: '',
+    segment: segment === SEGMENTS.QSR ? 'qsr' : 'restaurant',
   });
+
+  useEffect(() => {
+    setForm((prev) => ({
+      ...prev,
+      segment: segment === SEGMENTS.QSR ? 'qsr' : 'restaurant',
+    }));
+  }, [segment]);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -36,6 +54,7 @@ export default function LeadForm() {
           email: form.email.trim() || undefined,
           phone: form.phone.trim() || undefined,
           tableCount: form.tableCount ? Number(form.tableCount) : undefined,
+          segment: form.segment || undefined,
           source: 'website_v2',
         }),
       });
@@ -67,10 +86,10 @@ export default function LeadForm() {
             Get started
           </p>
           <h2 className="mb-4 text-center text-3xl font-bold text-white md:text-5xl">
-            Ready to Transform Your Restaurant?
+            Turn your café into a smarter ordering experience
           </h2>
           <p className="mx-auto mb-12 max-w-lg text-center text-white/50">
-            Fill in your details and we&apos;ll get you set up in minutes. No credit card required.
+            Serve customers faster, increase order value, and run smoother operations with RestroBomb.
           </p>
         </ScrollReveal>
 
@@ -191,7 +210,7 @@ export default function LeadForm() {
                 </div>
                 <div>
                   <label className="mb-1.5 block text-sm font-medium text-white/70">
-                    Number of tables
+                    Number of tables / spots
                   </label>
                   <input
                     type="number"
@@ -202,6 +221,23 @@ export default function LeadForm() {
                     placeholder="e.g. 10"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-white/70">
+                  I am a
+                </label>
+                <select
+                  value={form.segment}
+                  onChange={(e) => setForm((p) => ({ ...p, segment: e.target.value }))}
+                  className={inputClass}
+                >
+                  {SEGMENT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value} className="bg-dark text-white">
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <motion.button
@@ -220,12 +256,12 @@ export default function LeadForm() {
                     Submitting...
                   </span>
                 ) : (
-                  'Request a Demo'
+                  'Book a Demo'
                 )}
               </motion.button>
 
               <p className="text-center text-xs text-white/30">
-                No credit card required. We&apos;ll reach out within 24 hours.
+                No credit card required. 5-minute demo. We&apos;ll reach out within 24 hours.
               </p>
             </motion.form>
           )}

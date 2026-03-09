@@ -1,9 +1,17 @@
-import { Inter } from "next/font/google";
+import { Instrument_Sans, DM_Sans } from "next/font/google";
 import "./globals.css";
+import ClientProviders from "../components/ClientProviders";
 
-const inter = Inter({
+const instrumentSans = Instrument_Sans({
   subsets: ["latin"],
-  variable: "--font-inter",
+  variable: "--font-heading",
+  display: "swap",
+});
+
+const dmSans = DM_Sans({
+  subsets: ["latin"],
+  variable: "--font-body",
+  display: "swap",
 });
 
 export const metadata = {
@@ -28,7 +36,9 @@ export const metadata = {
 export default function RootLayout({ children }) {
   return (
     <html lang="en" className="scroll-smooth">
-      <body className={`${inter.variable} antialiased`}>{children}</body>
+      <body className={`${instrumentSans.variable} ${dmSans.variable} font-sans antialiased`}>
+        <ClientProviders>{children}</ClientProviders>
+      </body>
     </html>
   );
 }

@@ -1,65 +1,80 @@
 import React from 'react';
 
-export default function ComboProgressBanner({ combos, onAddItem }) {
+export default function ComboProgressBanner({ combos, onUpgradeCombo, onDismissCombo, dismissedComboIds }) {
   if (!Array.isArray(combos) || combos.length === 0) return null;
 
+  const dismissed = dismissedComboIds instanceof Set ? dismissedComboIds : new Set(dismissedComboIds || []);
+
+  const visibleCombos = combos.filter(
+    (c) => !c.isComplete && c.missing?.length > 0 && !dismissed.has(c.offerId)
+  );
+  const appliedCombos = combos.filter((c) => c.isComplete);
+
+  if (visibleCombos.length === 0 && appliedCombos.length === 0) return null;
+
   return (
-    <div className="overflow-x-auto scrollbar-hide -mx-1 px-1 pb-2">
-      <div className="flex gap-3" style={{ minWidth: 'min-content' }}>
-        {combos.map((combo) => (
+    <div className="space-y-3">
+      {visibleCombos.map((combo) => {
+        const inCartTotal = combo.inCart.reduce((sum, item) => sum + (item.price || 0) * (item.requiredQty || 1), 0);
+        const extraCost = Math.max(0, combo.comboPrice - inCartTotal);
+        const allItems = [...combo.inCart.map((i) => i.name), ...combo.missing.map((i) => i.name)];
+
+        return (
           <div
             key={combo.offerId}
-            className={`flex-shrink-0 w-72 rounded-xl p-3 border ${
-              combo.isComplete
-                ? 'bg-green-50 border-green-200'
-                : 'bg-orange-50 border-orange-200'
-            }`}
+            className="rounded-2xl border border-primary-200 bg-gradient-to-br from-primary-50 to-orange-50 p-4"
           >
-            <div className="flex items-center justify-between mb-2">
-              <span className="font-semibold text-sm truncate">{combo.label}</span>
-              <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                combo.isComplete ? 'bg-green-100 text-green-700' : 'bg-orange-100 text-orange-700'
-              }`}>
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-sm font-bold text-gray-900">Make it a combo?</p>
+              <span className="shrink-0 rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-bold text-green-700">
                 Save ₹{combo.savings}
               </span>
             </div>
 
-            <div className="flex flex-wrap gap-1.5 mb-2">
-              {combo.inCart.map((item) => (
-                <span key={item.id} className="inline-flex items-center gap-1 text-xs bg-green-100 text-green-700 rounded-full px-2 py-0.5">
-                  {item.name} <span>✓</span>
+            <p className="mt-1.5 text-xs text-gray-600">
+              {combo.label}: {allItems.join(' + ')}
+            </p>
+
+            <div className="mt-3 flex items-baseline gap-2">
+              <span className="text-lg font-bold text-gray-900">₹{combo.comboPrice}</span>
+              {extraCost > 0 && (
+                <span className="text-sm font-medium text-primary-600">
+                  Just ₹{extraCost} more
                 </span>
-              ))}
-              {combo.missing.map((item) => (
-                <button
-                  key={item.id}
-                  onClick={() => onAddItem?.(item)}
-                  className="inline-flex items-center gap-1 text-xs bg-white border border-dashed border-orange-300 text-orange-600 rounded-full px-2 py-0.5 hover:bg-orange-50 transition-colors"
-                >
-                  {item.name} <span className="font-bold">+</span>
-                </button>
-              ))}
+              )}
             </div>
 
-            {combo.isComplete ? (
-              <p className="text-xs text-green-600 font-medium">
-                Combo applied! ₹{combo.savings} saved
-              </p>
-            ) : combo.missing.length === 1 ? (
+            <div className="mt-3 flex gap-2">
               <button
-                onClick={() => onAddItem?.(combo.missing[0])}
-                className="w-full text-center text-xs font-semibold py-1.5 rounded-lg bg-orange-500 text-white hover:bg-orange-600 transition-colors"
+                type="button"
+                onClick={() => onUpgradeCombo?.(combo)}
+                className="flex-1 rounded-xl bg-primary-600 py-2.5 text-sm font-semibold text-white shadow-sm active:scale-[0.98] transition-transform"
               >
-                Add {combo.missing[0].name} — Save ₹{combo.savings}
+                Yes, upgrade
               </button>
-            ) : (
-              <p className="text-xs text-orange-600">
-                Add {combo.missing.length} more items to unlock this combo
-              </p>
-            )}
+              <button
+                type="button"
+                onClick={() => onDismissCombo?.(combo.offerId)}
+                className="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-600 active:scale-[0.98] transition-transform"
+              >
+                No thanks
+              </button>
+            </div>
           </div>
-        ))}
-      </div>
+        );
+      })}
+
+      {appliedCombos.map((combo) => (
+        <div
+          key={combo.offerId}
+          className="flex items-center gap-2 rounded-xl border border-green-200 bg-green-50 px-4 py-3"
+        >
+          <span className="text-sm text-green-600">&#10003;</span>
+          <p className="text-sm font-medium text-green-700">
+            {combo.label} applied — ₹{combo.savings} saved
+          </p>
+        </div>
+      ))}
     </div>
   );
 }

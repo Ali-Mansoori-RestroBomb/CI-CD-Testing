@@ -38,7 +38,7 @@ export default function SuperadminLogin() {
     <PageLayout>
       <div className="w-full max-w-md">
         <div className="mb-6 text-center">
-          <h1 className="text-2xl font-semibold text-gray-900">TableOS Admin</h1>
+          <h1 className="text-2xl font-semibold text-gray-900">RestroBomb Admin</h1>
           <p className="mt-1 text-sm text-gray-500">Super admin login</p>
         </div>
         <Card>

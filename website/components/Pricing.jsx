@@ -1,10 +1,11 @@
 'use client';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import ScrollReveal from './ui/ScrollReveal';
 import Button from './ui/Button';
+import { useSegment } from '../context/SegmentContext';
 
-const PLANS = [
+const PLANS_RESTAURANT = [
   {
     tier: 'starter',
     name: 'Starter',
@@ -49,7 +50,7 @@ const PLANS = [
       '📥 CSV import + 3 staff roles',
       'Unlimited tables',
     ],
-    savings: 'Saves ₹25,000+/mo vs Zomato',
+    savings: 'Unlimited tables, full analytics',
     cta: 'Get Growth',
     highlight: true,
   },
@@ -93,16 +94,85 @@ const PLANS = [
   },
 ];
 
+const PLANS_QSR = [
+  {
+    tier: 'cafe_starter',
+    name: 'Cafe Starter',
+    emoji: '☕',
+    price: '₹699',
+    usd: '$8',
+    period: '/mo',
+    tagline: 'Up to 10 tables/spots · Go digital',
+    features: [
+      'QR code per counter/table',
+      'Customer PWA — no app download',
+      'Kitchen Display (KDS)',
+      'Cafe mode — batch by item',
+      'Combo deals & offers',
+      'Menu + daily stock limits',
+      'Reviews & complaints',
+      'Basic stats',
+    ],
+    cta: 'Start with Cafe Starter',
+    highlight: false,
+  },
+  {
+    tier: 'cafe_growth',
+    name: 'Cafe Growth',
+    emoji: '🚀',
+    price: '₹1,499',
+    usd: '$17',
+    period: '/mo',
+    tagline: 'Unlimited · AI + combos + analytics',
+    badge: 'Most Popular',
+    features: [
+      'Everything in Cafe Starter, plus:',
+      '🤖 AI Mood + Menu Chat',
+      '📊 Full analytics + upsell ROI',
+      '🧾 Invoice PDF + Web Push',
+      '📋 Shift reports',
+      'Unlimited tables/spots',
+    ],
+    savings: 'Zero queue. Higher AOV.',
+    cta: 'Get Cafe Growth',
+    highlight: true,
+  },
+  {
+    tier: 'pro',
+    name: 'Pro Chain',
+    emoji: '🏢',
+    price: '₹4,999',
+    usd: '$59',
+    period: '/mo',
+    tagline: 'Up to 5 branches',
+    features: [
+      'Everything in Cafe Growth, plus:',
+      'Multi-branch (up to 5)',
+      'White-label PWA',
+      'Custom domain',
+      'Cross-branch analytics',
+    ],
+    cta: 'Get Pro Chain',
+    highlight: false,
+  },
+];
+
 /* ── Mobile: tab-based pricing ── */
-function MobilePricing() {
-  const [activeIdx, setActiveIdx] = useState(1); // Growth by default
-  const plan = PLANS[activeIdx];
+function MobilePricing({ plans }) {
+  const defaultIdx = plans.findIndex((p) => p.highlight) >= 0 ? plans.findIndex((p) => p.highlight) : 0;
+  const [activeIdx, setActiveIdx] = useState(defaultIdx);
+  const safeIdx = Math.min(activeIdx, plans.length - 1);
+  const plan = plans[safeIdx];
+  useEffect(() => {
+    const idx = plans.findIndex((p) => p.highlight) >= 0 ? plans.findIndex((p) => p.highlight) : 0;
+    setActiveIdx(idx);
+  }, [plans]);
 
   return (
     <div className="md:hidden">
       {/* Tab pills */}
       <div className="flex gap-1.5 mb-6 overflow-x-auto pb-1 -mx-1 px-1 scrollbar-hide">
-        {PLANS.map((p, i) => (
+        {plans.map((p, i) => (
           <button
             key={p.tier}
             onClick={() => setActiveIdx(i)}
@@ -190,10 +260,10 @@ function MobilePricing() {
 }
 
 /* ── Desktop: grid layout ── */
-function DesktopPricing() {
+function DesktopPricing({ plans }) {
   return (
-    <div className="hidden md:grid gap-6 md:grid-cols-2 xl:grid-cols-4">
-      {PLANS.map((plan, idx) => (
+    <div className={`hidden md:grid gap-6 ${plans.length === 3 ? 'md:grid-cols-3' : 'md:grid-cols-2 xl:grid-cols-4'}`}>
+      {plans.map((plan, idx) => (
         <motion.div
           key={plan.tier}
           initial={{ opacity: 0, y: 30 }}
@@ -277,6 +347,9 @@ function DesktopPricing() {
 }
 
 export default function Pricing() {
+  const { isQSR } = useSegment();
+  const plans = isQSR ? PLANS_QSR : PLANS_RESTAURANT;
+
   return (
     <section id="pricing" className="bg-white py-20 sm:py-24 md:py-32">
       <div className="mx-auto max-w-7xl px-5 sm:px-6">
@@ -291,12 +364,14 @@ export default function Pricing() {
             Monthly. Cancel anytime. No annual lock-in.
           </p>
           <p className="mx-auto mb-12 sm:mb-16 max-w-xl text-center text-xs sm:text-sm text-primary-600 font-medium">
-            A restaurant doing ₹1L/mo on Zomato loses ₹25K+ in commission. RestroBomb Growth = ₹2,499 flat.
+            {isQSR
+              ? 'Cafe Growth includes AI, analytics, and shift reports — no queue, higher AOV.'
+              : 'One flat fee. No per-order commission.'}
           </p>
         </ScrollReveal>
 
-        <MobilePricing />
-        <DesktopPricing />
+        <MobilePricing plans={plans} />
+        <DesktopPricing plans={plans} />
 
         <ScrollReveal>
           <p className="mt-10 sm:mt-12 text-center text-xs text-gray-400">

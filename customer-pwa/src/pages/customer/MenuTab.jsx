@@ -146,6 +146,46 @@ export default function MenuTab() {
       ),
     [itemsByCategory, isCafe]
   );
+
+  const mealGap = useMemo(() => {
+    if (cart.length === 0) return null;
+    const menuItems = allItems;
+    const cartCourses = new Set(
+      cart.map((c) => {
+        const fi = menuItems.find((i) => String(i._id) === String(c.menuItemId));
+        return fi?.courseOrder;
+      }).filter(Boolean)
+    );
+    const hasMains = [2, 3, 4].some((c) => cartCourses.has(c));
+    const hasBeverage = cartCourses.has(5);
+    const hasStarter = cartCourses.has(1);
+    if (hasMains && !hasBeverage) {
+      const beverageCat =
+        categoryKeys.find((k) => /beverage|drink|juice|tea|coffee|mocktail|cold|hot\s*drink/.test(k.toLowerCase())) ||
+        categoryKeys.find((k) => (itemsByCategory[k] || []).some((item) => item.courseOrder === 5));
+      return beverageCat
+        ? { message: 'Add a drink to complete your meal 🥤', category: beverageCat }
+        : { message: 'Add a drink to complete your meal 🥤', category: categoryKeys[0] || 'Beverages' };
+    }
+    if (hasMains && !hasStarter && cart.length === 1) return null;
+    return null;
+  }, [cart, allItems, categoryKeys, itemsByCategory]);
+
+  const scrollToCategory = useCallback(
+    (category) => {
+      setActiveCategory(ALL_CATEGORY);
+      const id = `section-${String(category).replace(/\s+/g, '-')}`;
+      const scrollToEl = () => {
+        const el = document.getElementById(id);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      };
+      requestAnimationFrame(() => {
+        setTimeout(scrollToEl, 150);
+      });
+    },
+    [setActiveCategory]
+  );
+
   const todaysSpecials = useMemo(
     () => itemsFilteredByVeg.filter((item) => item.isTodaysSpecial),
     [itemsFilteredByVeg]
@@ -550,6 +590,19 @@ export default function MenuTab() {
               Ask AI
             </button>
           </div>
+        )}
+
+        {mealGap && (
+          <button
+            type="button"
+            onClick={() => scrollToCategory(mealGap.category)}
+            className="mx-4 mb-3 flex w-full items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-left shadow-sm transition-colors active:bg-blue-100"
+          >
+            <span className="flex-1 text-sm font-medium text-blue-800 min-w-0">
+              {mealGap.message}
+            </span>
+            <span className="shrink-0 text-sm font-medium text-blue-600">See options →</span>
+          </button>
         )}
 
         {activeCategory === RECOMMENDED_CATEGORY && (

@@ -100,6 +100,7 @@ export async function getTopPairings(restaurantId, itemId, limit = 3) {
       name: item.name,
       price: item.price,
       imageUrl: item.imageUrl,
+      _coCount: p.count,
     };
   });
   return ordered.filter(Boolean);
@@ -152,6 +153,7 @@ export async function getCheckoutSuggestions(restaurantId, cartItemIds, limit = 
         name: item.name,
         price: item.price,
         imageUrl: item.imageUrl,
+        _coCount: s.count,
       };
     })
     .filter(Boolean);

@@ -69,6 +69,85 @@ function truncate(val, max) {
   return String(val).trim().slice(0, max);
 }
 
+const HOURLY_COUNT_CACHE_TTL_MS = 5 * 60 * 1000;
+const hourlyCountCache = new Map();
+
+function hourlyCountCacheKey(restaurantId, triggerItemIds) {
+  const sorted = [...(Array.isArray(triggerItemIds) ? triggerItemIds : [triggerItemIds])].map((id) => id?.toString?.() ?? id).filter(Boolean).sort();
+  return `hourly:${restaurantId}:${sorted.join(',')}`;
+}
+
+/**
+ * For orders in the last 60 minutes that contain at least one trigger item,
+ * return a map: suggestedItemId -> count of such orders that also contain that suggested item.
+ * Caches the full map per (restaurantId, triggerIds) and returns only requested suggestedIds.
+ */
+async function getHourlyOrderCounts(restaurantId, triggerItemIds, suggestedItemIds) {
+  const triggerStrs = [...(Array.isArray(triggerItemIds) ? triggerItemIds : [triggerItemIds])].map((id) => id?.toString?.() ?? id).filter(Boolean);
+  if (!triggerStrs.length) return new Map();
+  const suggestedStrs = suggestedItemIds?.length
+    ? [...new Set(suggestedItemIds.map((id) => id?.toString?.() ?? id).filter(Boolean))]
+    : [];
+  const key = hourlyCountCacheKey(restaurantId, triggerStrs);
+  let fullMap = null;
+  const cached = hourlyCountCache.get(key);
+  if (cached && Date.now() < cached.expiresAt) {
+    fullMap = cached.data;
+  } else {
+    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+    const pipeline = [
+      { $match: { restaurantId: new mongoose.Types.ObjectId(restaurantId), createdAt: { $gte: oneHourAgo } } },
+      { $unwind: '$items' },
+      { $group: { _id: '$_id', itemIds: { $addToSet: { $toString: '$items.menuItemId' } } } },
+      triggerStrs.length === 1
+        ? { $match: { $expr: { $in: [triggerStrs[0], '$itemIds'] } } }
+        : { $match: { $expr: { $gt: [{ $size: { $setIntersection: ['$itemIds', triggerStrs] } }, 0] } } },
+      { $unwind: '$itemIds' },
+      { $group: { _id: '$itemIds', orderCountLastHour: { $sum: 1 } } },
+    ];
+    const raw = await Order.aggregate(pipeline).exec();
+    fullMap = new Map(raw.map((r) => [r._id, r.orderCountLastHour]));
+    hourlyCountCache.set(key, { data: fullMap, expiresAt: Date.now() + HOURLY_COUNT_CACHE_TTL_MS });
+  }
+  if (suggestedStrs.length === 0) return fullMap;
+  const result = new Map();
+  for (const id of suggestedStrs) {
+    const count = fullMap.get(id);
+    if (count != null) result.set(id, count);
+  }
+  return result;
+}
+
+/**
+ * Sum of quantities sold per menuItemId in last 7 days (served/delivered).
+ */
+async function getWeekCounts(restaurantId, suggestedItemIds) {
+  if (!suggestedItemIds?.length) return new Map();
+  const suggestedStrs = [...new Set(suggestedItemIds.map((id) => id?.toString?.() ?? id).filter(Boolean))];
+  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const pipeline = [
+    {
+      $match: {
+        restaurantId: new mongoose.Types.ObjectId(restaurantId),
+        status: { $in: ['served', 'delivered'] },
+        createdAt: { $gte: sevenDaysAgo },
+      },
+    },
+    { $unwind: '$items' },
+    { $match: { 'items.menuItemId': { $in: suggestedStrs.map((id) => new mongoose.Types.ObjectId(id)) } } },
+    { $group: { _id: { $toString: '$items.menuItemId' }, weekCount: { $sum: '$items.quantity' } } },
+  ];
+  const raw = await Order.aggregate(pipeline).exec();
+  return new Map(raw.map((r) => [r._id, r.weekCount]));
+}
+
+function computePairingStrength(orderCountLastHour, weekCount, coCount, pushSlowMovers) {
+  if (orderCountLastHour >= 3 && coCount >= 3) return 'popular';
+  if (weekCount > 10 && orderCountLastHour >= 1) return 'trending';
+  if (weekCount <= 2 && pushSlowMovers !== false) return 'slow_mover';
+  return 'chef_pick';
+}
+
 const BESTSELLERS_CACHE_TTL_MS = 5 * 60 * 1000;
 const bestsellersCache = new Map();
 
@@ -2033,7 +2112,38 @@ export async function getUpsellPairings(req, res, next) {
       }
     }
 
-    res.json(result.slice(0, limit));
+    const finalResult = result.slice(0, limit);
+    const suggestedIds = finalResult.map((r) => r.menuItemId?.toString?.() ?? r.menuItemId).filter(Boolean);
+    if (suggestedIds.length > 0) {
+      const [hourlyMap, weekMap] = await Promise.all([
+        getHourlyOrderCounts(restaurantId, [itemIdStr], suggestedIds),
+        getWeekCounts(restaurantId, suggestedIds),
+      ]);
+      const menuItemExtras = await MenuItem.find({ restaurantId, _id: { $in: suggestedIds } })
+        .select('_id isLimitedTime isTodaysSpecial isChefSpecial courseOrder limitedUntil')
+        .lean();
+      const extrasById = new Map(menuItemExtras.map((m) => [m._id.toString(), m]));
+      const pushSlowMovers = restaurant?.settings?.upsell?.pushSlowMovers;
+      for (const item of finalResult) {
+        const idStr = item.menuItemId?.toString?.() ?? item.menuItemId;
+        const orderCountLastHour = hourlyMap.get(idStr) ?? 0;
+        const weekCount = weekMap.get(idStr) ?? 0;
+        const coCount = item._coCount ?? 0;
+        item.orderCountLastHour = orderCountLastHour;
+        item.pairingStrength = computePairingStrength(orderCountLastHour, weekCount, coCount, pushSlowMovers);
+        const extras = extrasById.get(idStr);
+        if (extras) {
+          item.isLimitedTime = extras.isLimitedTime ?? false;
+          item.isTodaysSpecial = extras.isTodaysSpecial ?? false;
+          item.isChefSpecial = extras.isChefSpecial ?? false;
+          item.courseOrder = extras.courseOrder;
+          if (extras.limitedUntil) item.limitedUntil = extras.limitedUntil;
+        }
+        delete item._coCount;
+      }
+    }
+
+    res.json(finalResult);
   } catch (err) {
     next(err);
   }
@@ -2084,6 +2194,26 @@ export async function getUpsellCheckout(req, res, next) {
 
     let result = [...customItems, ...coItems];
 
+    // Build set of categories already represented in cart to avoid suggesting same-category items
+    const cartMenuItems = await MenuItem.find({ restaurantId, _id: { $in: ids } })
+      .select('_id category courseOrder').lean();
+    const cartCategories = new Set(cartMenuItems.map((m) => m.category).filter(Boolean));
+
+    // Helper: check if a suggestion shares a category with cart items
+    const sharesCartCategory = (category) => category && cartCategories.has(category);
+
+    // Filter co-occurrence results by category overlap
+    if (cartCategories.size > 0 && result.length > 0) {
+      const resultIds = result.map((r) => r.menuItemId?.toString?.() ?? r.menuItemId);
+      const resultMenuItems = await MenuItem.find({ restaurantId, _id: { $in: resultIds } })
+        .select('_id category').lean();
+      const categoryById = new Map(resultMenuItems.map((m) => [m._id.toString(), m.category]));
+      result = result.filter((r) => {
+        const rId = r.menuItemId?.toString?.() ?? r.menuItemId;
+        return !sharesCartCategory(categoryById.get(rId));
+      });
+    }
+
     // Food graph fallback — Day-1 checkout suggestions
     if (result.length < limit) {
       const usedIds = new Set([...result.map((r) => r.menuItemId.toString()), ...cartIdSet]);
@@ -2093,7 +2223,7 @@ export async function getUpsellCheckout(req, res, next) {
       const fgItems = getFoodGraphCheckoutSuggestions(cartItemRefs, allMenuItems, restaurant?.segment ?? null, limit - result.length);
       for (const fg of fgItems) {
         const fgId = fg.menuItemId.toString();
-        if (!usedIds.has(fgId) && !excludedSet.has(fgId)) {
+        if (!usedIds.has(fgId) && !excludedSet.has(fgId) && !sharesCartCategory(fg.category)) {
           result.push({ menuItemId: fg.menuItemId, name: fg.name, price: fg.price, imageUrl: fg.imageUrl });
           usedIds.add(fgId);
           if (result.length >= limit) break;
@@ -2106,17 +2236,48 @@ export async function getUpsellCheckout(req, res, next) {
       const fillIds = priorityItemIds.filter((id) => !usedIds.has(id) && !excludedSet.has(id));
       if (fillIds.length > 0) {
         const fillItems = await MenuItem.find({ restaurantId, _id: { $in: fillIds.slice(0, limit - result.length) }, isAvailable: { $ne: false } })
-          .select('_id name price imageUrl').lean();
+          .select('_id name price imageUrl category').lean();
         const byId = new Map(fillItems.map((m) => [m._id.toString(), m]));
         for (const id of fillIds) {
           if (result.length >= limit) break;
           const m = byId.get(id);
-          if (m) result.push({ menuItemId: m._id, name: m.name, price: m.price, imageUrl: m.imageUrl });
+          if (m && !sharesCartCategory(m.category)) result.push({ menuItemId: m._id, name: m.name, price: m.price, imageUrl: m.imageUrl });
         }
       }
     }
 
-    res.json(result.slice(0, limit));
+    const finalResult = result.slice(0, limit);
+    const suggestedIds = finalResult.map((r) => r.menuItemId?.toString?.() ?? r.menuItemId).filter(Boolean);
+    if (suggestedIds.length > 0) {
+      const [hourlyMap, weekMap] = await Promise.all([
+        getHourlyOrderCounts(restaurantId, ids, suggestedIds),
+        getWeekCounts(restaurantId, suggestedIds),
+      ]);
+      const menuItemExtras = await MenuItem.find({ restaurantId, _id: { $in: suggestedIds } })
+        .select('_id isLimitedTime isTodaysSpecial isChefSpecial courseOrder limitedUntil')
+        .lean();
+      const extrasById = new Map(menuItemExtras.map((m) => [m._id.toString(), m]));
+      const pushSlowMovers = restaurant?.settings?.upsell?.pushSlowMovers;
+      for (const item of finalResult) {
+        const idStr = item.menuItemId?.toString?.() ?? item.menuItemId;
+        const orderCountLastHour = hourlyMap.get(idStr) ?? 0;
+        const weekCount = weekMap.get(idStr) ?? 0;
+        const coCount = item._coCount ?? 0;
+        item.orderCountLastHour = orderCountLastHour;
+        item.pairingStrength = computePairingStrength(orderCountLastHour, weekCount, coCount, pushSlowMovers);
+        const extras = extrasById.get(idStr);
+        if (extras) {
+          item.isLimitedTime = extras.isLimitedTime ?? false;
+          item.isTodaysSpecial = extras.isTodaysSpecial ?? false;
+          item.isChefSpecial = extras.isChefSpecial ?? false;
+          item.courseOrder = extras.courseOrder;
+          if (extras.limitedUntil) item.limitedUntil = extras.limitedUntil;
+        }
+        delete item._coCount;
+      }
+    }
+
+    res.json(finalResult);
   } catch (err) {
     next(err);
   }
@@ -2129,7 +2290,10 @@ export async function getComboProgress(req, res, next) {
     const ids = typeof cartItemIds === 'string' ? cartItemIds.split(',').map((s) => s.trim()).filter(Boolean) : [];
     if (ids.length === 0) return res.json({ combos: [] });
 
-    const cartIdSet = new Set(ids);
+    const cartQtyById = ids.reduce((acc, id) => {
+      acc[id] = (acc[id] || 0) + 1;
+      return acc;
+    }, {});
     const now = new Date();
     const comboOffers = await Offer.find({
       restaurantId,
@@ -2161,12 +2325,15 @@ export async function getComboProgress(req, res, next) {
         const idStr = ci.itemId.toString();
         const m = byId.get(idStr);
         const price = m?.price ?? 0;
-        sumIndividual += price * (ci.qty || 1);
+        const requiredQty = ci.qty || 1;
+        sumIndividual += price * requiredQty;
+        const haveQty = cartQtyById[idStr] || 0;
 
-        if (cartIdSet.has(idStr)) {
-          inCart.push({ id: idStr, name: ci.name || m?.name || '', price, imageUrl: m?.imageUrl || null });
+        if (haveQty >= requiredQty) {
+          inCart.push({ id: idStr, name: ci.name || m?.name || '', price, imageUrl: m?.imageUrl || null, qty: requiredQty });
         } else {
-          missing.push({ id: idStr, name: ci.name || m?.name || '', price, imageUrl: m?.imageUrl || null });
+          const needMore = requiredQty - haveQty;
+          missing.push({ id: idStr, name: ci.name || m?.name || '', price, imageUrl: m?.imageUrl || null, requiredQty: needMore });
         }
       }
 

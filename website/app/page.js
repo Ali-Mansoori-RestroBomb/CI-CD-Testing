@@ -2,10 +2,15 @@ import Navbar from '../components/Navbar';
 import Hero from '../components/Hero';
 import Problem from '../components/Problem';
 import Solution from '../components/Solution';
-import FeatureShowcase from '../components/FeatureShowcase';
+import Differentiation from '../components/Differentiation';
+import FeatureGrid from '../components/FeatureGrid';
+import DemoSection from '../components/DemoSection';
+import QSRSpotlight from '../components/QSRSpotlight';
+import RestaurantSpotlight from '../components/RestaurantSpotlight';
 import WaitlistSection from '../components/WaitlistSection';
+import Comparison from '../components/Comparison';
 import HowItWorks from '../components/HowItWorks';
-import Stats from '../components/Stats';
+import Testimonials from '../components/Testimonials';
 import Pricing from '../components/Pricing';
 import LeadForm from '../components/LeadForm';
 import Footer from '../components/Footer';
@@ -15,12 +20,17 @@ export default function Home() {
     <main>
       <Navbar />
       <Hero />
+      <HowItWorks />
       <Problem />
       <Solution />
-      <FeatureShowcase />
+      <QSRSpotlight />
+      <Differentiation />
+      <FeatureGrid />
+      <Testimonials />
+      <DemoSection />
+      <RestaurantSpotlight />
       <WaitlistSection />
-      <HowItWorks />
-      <Stats />
+      <Comparison />
       <Pricing />
       <LeadForm />
       <Footer />
