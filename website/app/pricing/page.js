@@ -63,8 +63,8 @@ function XIcon() {
 }
 
 export default function PricingPage() {
-  const { isQSR } = useSegment();
-  const plans = isQSR ? CAFE_PLANS : RESTAURANT_PLANS;
+  const { isQSR, isCloudKitchen } = useSegment();
+  const plans = isCloudKitchen ? CLOUD_KITCHEN_PLANS : isQSR ? CAFE_PLANS : RESTAURANT_PLANS;
 
   const pricingSchema = {
     '@context': 'https://schema.org',
