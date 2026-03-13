@@ -9,6 +9,7 @@ import { RouteErrorBoundary } from './RouteErrorBoundary.jsx';
 import { debug } from './debug.js';
 import { isStandalone } from './utils/device.js';
 import ScanPage from './pages/ScanPage.jsx';
+import SlugResolverPage from './pages/SlugResolverPage.jsx';
 
 function HomeOrLanding() {
   return isStandalone() ? <PWAHomePage /> : <LandingPage />;
@@ -53,6 +54,7 @@ function AppRoutes() {
 
   return (
     <Routes>
+      <Route path="/order/:slug" element={<SlugResolverPage />} />
       <Route path="/w/:restaurantId" element={<WaitlistViewPage />} />
       <Route path="/r/:restaurantId/menu-preview" element={<MenuPreviewPage />} />
       <Route path="/scan" element={<ScanPage />} />
@@ -68,6 +70,16 @@ function AppRoutes() {
       />
       <Route
         path="/r/:restaurantId/delivery/*"
+        element={
+          <RouteErrorBoundary>
+            <Suspense fallback={<SessionFallback />}>
+              <SessionRoutesDelivery />
+            </Suspense>
+          </RouteErrorBoundary>
+        }
+      />
+      <Route
+        path="/r/:restaurantId/online/*"
         element={
           <RouteErrorBoundary>
             <Suspense fallback={<SessionFallback />}>

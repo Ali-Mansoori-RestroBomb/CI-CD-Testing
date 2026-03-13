@@ -135,7 +135,7 @@ export default function Dashboard() {
       </div>
 
       {/* Alerts */}
-      {restaurant?.plan?.tier === 'starter' && restaurant?.segment !== 'cafe' && (
+      {restaurant?.plan?.tier === 'starter' && restaurant?.segment !== 'cafe' && restaurant?.segment !== 'cloud_kitchen' && (
         <div className="mb-6 rounded-lg border border-primary-200 bg-primary-50 px-4 py-3 text-sm text-primary-800">
           <p className="font-medium">Upgrade to Growth for Analytics, AI Mood, Delivery and weekly digest.</p>
           <p className="mt-2 text-xs text-primary-700">What you get:</p>
@@ -311,6 +311,30 @@ export default function Dashboard() {
         </div>
       )}
 
+      {/* Share your ordering link — cloud kitchen */}
+      {restaurant?.segment === 'cloud_kitchen' && restaurant?.slug && (
+        <Card title="Share your ordering link" className="mb-8 border-l-4 border-l-primary-500">
+          <p className="mb-3 text-sm text-gray-600">
+            Share this link so customers can order directly. Add it to your website, social media, or delivery platforms.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <code className="rounded bg-gray-100 px-2 py-1.5 text-sm break-all">
+              {(import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '')}/order/{restaurant.slug}
+            </code>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                const url = (import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '') + '/order/' + restaurant.slug;
+                navigator.clipboard?.writeText(url);
+              }}
+            >
+              Copy
+            </Button>
+          </div>
+        </Card>
+      )}
+
       {/* Quick actions */}
       <Card title="Quick actions">
         <div className="flex flex-wrap gap-3">
@@ -322,9 +346,11 @@ export default function Dashboard() {
               <Button variant="secondary" size="lg">Analytics</Button>
             </Link>
           )}
-          <Link to="/table-map">
-            <Button variant="secondary" size="lg">{labels.tableMap}</Button>
-          </Link>
+          {restaurant?.segment !== 'cloud_kitchen' && (
+            <Link to="/table-map">
+              <Button variant="secondary" size="lg">{labels.tableMap}</Button>
+            </Link>
+          )}
           <Link to="/kitchen">
             <Button variant="secondary" size="lg">{labels.kitchen}</Button>
           </Link>

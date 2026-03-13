@@ -38,6 +38,8 @@ const OrderSchema = new Schema(
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer' },
     customerName: { type: String },
     customerPhone: { type: String },
+    /** Order source for cloud kitchens: direct (PWA), swiggy, zomato, other. */
+    source: { type: String, enum: ['direct', 'swiggy', 'zomato', 'other'], default: 'direct' },
     delivery: {
       address: { type: String },
       landmark: { type: String },

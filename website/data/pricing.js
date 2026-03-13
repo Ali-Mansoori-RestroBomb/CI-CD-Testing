@@ -59,6 +59,66 @@ export const CAFE_PLANS = [
   },
 ];
 
+export const CLOUD_KITCHEN_PLANS = [
+  {
+    tier: 'cloud_starter',
+    name: 'Cloud Starter',
+    price: '₹1,499',
+    usd: '$18',
+    period: '/mo',
+    tagline: 'KDS · Delivery · No tables',
+    features: [
+      'Shareable ordering link',
+      'Customer PWA — no app download',
+      'Kitchen Display (KDS)',
+      'Delivery orders — COD, zero commission',
+      'Web Push notifications',
+      'Shift reports',
+      'Online payments',
+      'GST invoice',
+    ],
+    cta: 'Start with Cloud Starter',
+    highlight: false,
+  },
+  {
+    tier: 'cloud_growth',
+    name: 'Cloud Growth',
+    price: '₹2,999',
+    usd: '$36',
+    period: '/mo',
+    tagline: 'Full analytics · Inventory',
+    badge: 'Most Popular',
+    features: [
+      'Everything in Cloud Starter, plus:',
+      '📊 Full analytics + inventory',
+      '📦 Upsell + repeat customer',
+      '📥 CSV import + adaptive ETA',
+      'WhatsApp kitchen alerts',
+    ],
+    excluded: ['AI Mood', 'Kitchen narrator', 'Profitability analytics', 'Menu matrix'],
+    savings: 'Scale with data.',
+    cta: 'Get Cloud Growth',
+    highlight: true,
+  },
+  {
+    tier: 'cloud_pro',
+    name: 'Cloud Pro',
+    price: '₹5,999',
+    usd: '$72',
+    period: '/mo',
+    tagline: 'AI-powered · Menu intelligence',
+    features: [
+      'Everything in Cloud Growth, plus:',
+      '🤖 AI Mood + Menu Chat',
+      'Kitchen narrator',
+      'Profitability analytics',
+      'Menu matrix + purchase suggestions',
+    ],
+    cta: 'Get Cloud Pro',
+    highlight: false,
+  },
+];
+
 export const RESTAURANT_PLANS = [
   {
     tier: 'starter',

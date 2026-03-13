@@ -34,6 +34,7 @@ import inventoryRoutes from './routes/inventory.routes.js';
 import * as paymentWebhook from './controllers/payment.controller.js';
 import * as orderController from './controllers/order.controller.js';
 import { sanitizeBody } from './middleware/sanitize.js';
+import { requireOrderQuota } from './middleware/planFeatures.js';
 
 const app = express();
 
@@ -153,7 +154,7 @@ app.use('/api/v1/restaurants', roomServiceRoutes);
 app.use('/api/v1/restaurants', shiftRoutes);
 app.use('/api/v1/restaurants', inventoryRoutes);
 app.use('/api/v1/superadmin', superadminRoutes);
-app.post('/api/v1/orders', orderController.createOrder);
+app.post('/api/v1/orders', requireOrderQuota(), orderController.createOrder);
 const publicMax = Math.max(30, parseInt(process.env.RATE_LIMIT_PUBLIC_MAX, 10) || 200);
 const publicLimiter = rateLimit({
   windowMs: 60 * 1000,

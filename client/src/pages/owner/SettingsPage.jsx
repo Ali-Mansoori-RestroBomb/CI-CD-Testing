@@ -9,6 +9,7 @@ import PageHeader from '../../components/ui/PageHeader.jsx';
 
 const SEGMENTS = [
   { value: 'cafe', label: 'Cafe', desc: 'Counter service, simple menu', emoji: '☕' },
+  { value: 'cloud_kitchen', label: 'Cloud Kitchen', desc: 'Delivery only, no tables', emoji: '🏠' },
   { value: 'restro', label: 'Restaurant', desc: 'Full table service, multi-course', emoji: '🍽️' },
   { value: 'restro_hotel', label: 'Restaurant + Hotel', desc: 'Hotel dining + rooms', emoji: '🏨' },
   { value: 'bar_restro', label: 'Bar + Restaurant', desc: 'Bar and food', emoji: '🍺' },
@@ -35,6 +36,9 @@ export default function SettingsPage() {
     const payload = { segment };
     if (segment === 'cafe') {
       payload.settings = { takeawayEnabled: true };
+    }
+    if (segment === 'cloud_kitchen') {
+      payload.settings = { ...(payload.settings || {}), deliveryEnabled: true };
     }
     axios
       .patch('/restaurants/me', payload)

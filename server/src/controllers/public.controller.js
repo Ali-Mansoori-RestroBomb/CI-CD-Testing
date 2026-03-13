@@ -427,6 +427,27 @@ export async function smartMenuSearch(req, res, next) {
   }
 }
 
+export async function resolveSlug(req, res, next) {
+  try {
+    const { slug } = req.params;
+    if (!slug || !String(slug).trim()) {
+      return res.status(400).json({ error: 'Slug required' });
+    }
+    const restaurant = await Restaurant.findOne({ slug: String(slug).trim().toLowerCase() })
+      .select('_id name isSuspended')
+      .lean();
+    if (!restaurant) {
+      return res.status(404).json({ error: 'Restaurant not found' });
+    }
+    if (restaurant.isSuspended) {
+      return res.status(403).json({ error: 'Restaurant unavailable' });
+    }
+    return res.json({ restaurantId: restaurant._id, name: restaurant.name });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function resolveTable(req, res, next) {
   try {
     const { token } = req.query;

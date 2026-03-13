@@ -18,6 +18,22 @@ const CAFE_LABELS = {
   kitchenSettings: 'Board settings',
 };
 
+const CLOUD_KITCHEN_LABELS = {
+  table: '—', tables: '—', tableMap: '—',
+  served: 'Delivered', preparing: 'Preparing', received: 'Received',
+  kitchen: 'KDS', takeOrder: 'New order',
+  waiterUpsell: 'Upsell', serviceSlots: 'Service slots',
+  aov: 'AOV', prepTime: 'Prep time',
+  starters: 'Starters', mainCourse: 'Main Course',
+  riceBread: 'Rice/Bread', desserts: 'Desserts',
+  beverages: 'Beverages', chefSpecial: "Chef's special",
+  todaysSpecial: "Today's special",
+  breakfast: 'Breakfast', lunch: 'Lunch',
+  dinner: 'Dinner', lateNight: 'Late night',
+  course: 'Course', station: 'Station',
+  kitchenSettings: 'Kitchen settings',
+};
+
 const DEFAULT_LABELS = {
   table: 'Table', tables: 'Tables', tableMap: 'Table map',
   served: 'Served', preparing: 'Preparing', received: 'Received',
@@ -35,5 +51,7 @@ const DEFAULT_LABELS = {
 };
 
 export function getLabels(segment) {
-  return segment === 'cafe' ? CAFE_LABELS : DEFAULT_LABELS;
+  if (segment === 'cafe') return CAFE_LABELS;
+  if (segment === 'cloud_kitchen') return CLOUD_KITCHEN_LABELS;
+  return DEFAULT_LABELS;
 }

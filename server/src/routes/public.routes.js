@@ -6,6 +6,7 @@ import * as uploadController from '../controllers/upload.controller.js';
 const router = express.Router();
 router.use(validateObjectId('restaurantId', 'entryId', 'orderId', 'groupId'));
 
+router.get('/resolve-slug/:slug', publicController.resolveSlug);
 router.get('/tables/resolve', publicController.resolveTable);
 router.post('/tables/start-session', publicController.startTableSession);
 router.get('/restaurants/:restaurantId/menu', publicController.getPublicMenu);

@@ -6,6 +6,7 @@
 
 const ALL_FALSE = {
   tableLimit: 15,
+  orderLimit: null,
   mood: false,
   analytics: false,
   digest: false,
@@ -39,11 +40,13 @@ export const PLAN_FEATURES = {
   starter: {
     ...ALL_FALSE,
     tableLimit: 15,
+    orderLimit: null,
     push: true,
     splitBill: true,
   },
   growth: {
     tableLimit: null,
+    orderLimit: null,
     mood: true,
     analytics: true,
     digest: true,
@@ -74,6 +77,7 @@ export const PLAN_FEATURES = {
   },
   pro: {
     tableLimit: null,
+    orderLimit: null,
     mood: true,
     analytics: true,
     digest: true,
@@ -104,6 +108,7 @@ export const PLAN_FEATURES = {
   },
   enterprise: {
     tableLimit: null,
+    orderLimit: null,
     mood: true,
     analytics: true,
     digest: true,
@@ -135,7 +140,60 @@ export const PLAN_FEATURES = {
   custom: {
     ...ALL_FALSE,
     tableLimit: 15,
+    orderLimit: null,
   },
+};
+
+const CLOUD_STARTER_OVERRIDES = {
+  tableLimit: 0,
+  orderLimit: null,
+  delivery: true,
+  onlinePayments: true,
+  push: true,
+  shiftReports: true,
+  splitBill: true,
+  invoice: true,
+  mood: false,
+  analytics: false,
+  digest: false,
+  waitlist: false,
+  groupOrder: false,
+  csvImport: false,
+  roomService: false,
+  cafeMode: false,
+  upsell: false,
+  sizeNudge: false,
+  repeatCustomer: false,
+  waveKds: false,
+  customerCourseTracking: false,
+  kitchenNarrator: false,
+  adaptiveEta: false,
+  captainApp: false,
+  whatsappKitchenAlerts: false,
+  inventory: false,
+  profitabilityAnalytics: false,
+  menuMatrix: false,
+  purchaseSuggestions: false,
+};
+
+const CLOUD_GROWTH_OVERRIDES = {
+  ...CLOUD_STARTER_OVERRIDES,
+  analytics: true,
+  inventory: true,
+  upsell: true,
+  repeatCustomer: true,
+  csvImport: true,
+  adaptiveEta: true,
+  whatsappKitchenAlerts: true,
+};
+
+const CLOUD_PRO_OVERRIDES = {
+  ...CLOUD_GROWTH_OVERRIDES,
+  mood: true,
+  kitchenNarrator: true,
+  profitabilityAnalytics: true,
+  menuMatrix: true,
+  purchaseSuggestions: true,
 };
 
 /** India prices: monthly (INR). Yearly = 10 × monthly (2 months free). */
@@ -246,6 +304,27 @@ export const SEGMENT_PLAN_TEMPLATES = {
     monthlyPrice: 9599,
     yearlyPrice: 95990,
   },
+  cloud_starter: {
+    tier: 'custom',
+    featureOverrides: CLOUD_STARTER_OVERRIDES,
+    label: 'Cloud Starter',
+    monthlyPrice: 1499,
+    yearlyPrice: 14990,
+  },
+  cloud_growth: {
+    tier: 'custom',
+    featureOverrides: CLOUD_GROWTH_OVERRIDES,
+    label: 'Cloud Growth',
+    monthlyPrice: 2999,
+    yearlyPrice: 29990,
+  },
+  cloud_pro: {
+    tier: 'custom',
+    featureOverrides: CLOUD_PRO_OVERRIDES,
+    label: 'Cloud Pro',
+    monthlyPrice: 5999,
+    yearlyPrice: 59990,
+  },
 };
 
 export function applySegmentTemplate(templateKey) {
@@ -267,7 +346,7 @@ export function getPlanFeatures(restaurant) {
     const baseKeys = Object.keys(PLAN_FEATURES.starter);
     for (const key of Object.keys(overrides)) {
       if (!baseKeys.includes(key)) continue;
-      if (key === 'tableLimit' && (typeof overrides[key] === 'number' || overrides[key] === null)) {
+      if ((key === 'tableLimit' || key === 'orderLimit') && (typeof overrides[key] === 'number' || overrides[key] === null)) {
         base[key] = overrides[key];
       } else if (typeof overrides[key] === 'boolean') {
         base[key] = overrides[key];

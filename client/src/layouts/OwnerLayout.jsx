@@ -13,12 +13,12 @@ import { getLabels } from '../utils/labels.js';
 const NAV_GROUPS = [
   { section: 'Live', links: [
     { to: '/dashboard', label: 'Dashboard', roles: ['owner', 'manager'] },
-    { to: '/kitchen', label: 'Kitchen', cafeLabel: 'Pickup Board', roles: ['owner', 'manager', 'supervisor', 'kitchen'] },
-    { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', roles: ['owner', 'manager', 'supervisor', 'cashier'] },
-    { to: '/take-order', label: 'Take order', cafeLabel: 'New order', roles: ['owner', 'manager', 'supervisor'] },
+    { to: '/kitchen', label: 'Kitchen', cafeLabel: 'Pickup Board', cloudLabel: 'KDS', roles: ['owner', 'manager', 'supervisor', 'kitchen'] },
+    { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', hideForCloudKitchen: true, roles: ['owner', 'manager', 'supervisor', 'cashier'] },
+    { to: '/take-order', label: 'Take order', cafeLabel: 'New order', cloudLabel: 'New order', roles: ['owner', 'manager', 'supervisor'] },
     { to: '/orders', label: 'Orders', roles: ['owner', 'manager', 'supervisor'] },
   ]},
-  { section: 'Menu & Spots', cafeSection: 'Menu & Spots', links: [
+  { section: 'Menu & Spots', cafeSection: 'Menu & Spots', cloudSection: 'Menu', links: [
     { to: '/menu', label: 'Menu', roles: ['owner', 'manager'] },
     { to: '/menu/upsell', label: 'Waiter upsell', cafeLabel: 'Counter upsell', feature: 'upsell', roles: ['owner', 'manager'] },
     { to: '/upsell-settings', label: 'Upsell settings', feature: 'upsell', roles: ['owner', 'manager'] },
@@ -46,29 +46,31 @@ const NAV_GROUPS = [
     { to: '/settings', label: 'General', roles: ['owner', 'manager'] },
     { to: '/onboarding', label: 'Setup', roles: ['owner', 'manager'] },
     { to: '/kitchen/settings', label: 'Kitchen settings', cafeLabel: 'Board settings', roles: ['owner', 'manager'] },
-    { to: '/captain', label: 'Room service', feature: 'roomService', roles: ['owner', 'manager', 'captain'], hideForCafe: true },
-    { to: '/rooms', label: 'Rooms', feature: 'roomService', roles: ['owner', 'manager'], hideForCafe: true },
-    { to: '/room-orders', label: 'Room orders', feature: 'roomService', roles: ['owner', 'manager'], hideForCafe: true },
+    { to: '/captain', label: 'Room service', feature: 'roomService', roles: ['owner', 'manager', 'captain'], hideForCafe: true, hideForCloudKitchen: true },
+    { to: '/rooms', label: 'Rooms', feature: 'roomService', roles: ['owner', 'manager'], hideForCafe: true, hideForCloudKitchen: true },
+    { to: '/room-orders', label: 'Room orders', feature: 'roomService', roles: ['owner', 'manager'], hideForCafe: true, hideForCloudKitchen: true },
   ]},
 ];
 
 function buildSidebarGroups(restaurant, role) {
   const isCafe = restaurant?.segment === 'cafe';
+  const isCloudKitchen = restaurant?.segment === 'cloud_kitchen';
 
   return NAV_GROUPS.map((group) => {
     const filteredLinks = group.links
       .filter((l) => l.roles.includes(role))
       .filter((l) => !l.feature || !restaurant || hasPlanFeature(restaurant, l.feature))
       .filter((l) => !(isCafe && l.hideForCafe))
+      .filter((l) => !(isCloudKitchen && l.hideForCloudKitchen))
       .map((l) => ({
         ...l,
-        label: isCafe && l.cafeLabel ? l.cafeLabel : l.label,
+        label: isCloudKitchen && l.cloudLabel ? l.cloudLabel : isCafe && l.cafeLabel ? l.cafeLabel : l.label,
       }));
 
     if (filteredLinks.length === 0) return null;
 
     return {
-      section: isCafe && group.cafeSection ? group.cafeSection : group.section,
+      section: isCloudKitchen && group.cloudSection ? group.cloudSection : isCafe && group.cafeSection ? group.cafeSection : group.section,
       links: filteredLinks,
     };
   }).filter(Boolean);

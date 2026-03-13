@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import ScrollReveal from './ui/ScrollReveal';
 import Button from './ui/Button';
 import { useSegment } from '../context/SegmentContext';
-import { CAFE_PLANS, RESTAURANT_PLANS } from '@/data/pricing';
+import { CAFE_PLANS, RESTAURANT_PLANS, CLOUD_KITCHEN_PLANS } from '@/data/pricing';
 
 /* ── Mobile: tab-based pricing ── */
 function MobilePricing({ plans }) {
@@ -195,8 +195,8 @@ function DesktopPricing({ plans }) {
 }
 
 export default function Pricing() {
-  const { isQSR } = useSegment();
-  const plans = isQSR ? CAFE_PLANS : RESTAURANT_PLANS;
+  const { isQSR, isCloudKitchen } = useSegment();
+  const plans = isCloudKitchen ? CLOUD_KITCHEN_PLANS : isQSR ? CAFE_PLANS : RESTAURANT_PLANS;
 
   return (
     <section id="pricing" className="bg-white py-20 sm:py-24 md:py-32">
@@ -212,9 +212,11 @@ export default function Pricing() {
             Monthly. Cancel anytime. No annual lock-in.
           </p>
           <p className="mx-auto mb-12 sm:mb-16 max-w-xl text-center text-xs sm:text-sm text-primary-600 font-medium">
-            {isQSR
-              ? 'Cafe Growth: analytics, upsell, and shift reports — no queue, higher AOV.'
-              : 'One flat fee. No per-order commission.'}
+            {isCloudKitchen
+              ? 'Share your link. Zero commission on delivery.'
+              : isQSR
+                ? 'Cafe Growth: analytics, upsell, and shift reports — no queue, higher AOV.'
+                : 'One flat fee. No per-order commission.'}
           </p>
         </ScrollReveal>
 

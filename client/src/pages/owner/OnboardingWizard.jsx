@@ -11,6 +11,7 @@ import { getTableLimit } from '../../config/plans.js';
 
 const STEPS_DEFAULT = ['Restaurant details', 'Tables', 'Printer', 'Download QR'];
 const STEPS_CAFE = ['Your cafe', 'Ordering spots', 'Printer', 'Download QR', 'Try it yourself'];
+const STEPS_CLOUD_KITCHEN = ['Your kitchen', 'Delivery settings', 'Printer', 'Your ordering link', 'Try it yourself'];
 
 export default function OnboardingWizard() {
   const navigate = useNavigate();
@@ -40,6 +41,11 @@ export default function OnboardingWizard() {
   const [previousSystem, setPreviousSystem] = useState('');
   const [printer, setPrinter] = useState({ printerType: 'none', printerUrl: '' });
   const [testPrintMessage, setTestPrintMessage] = useState('');
+  const [deliverySettings, setDeliverySettings] = useState({
+    deliveryCharge: 0,
+    deliveryRadius: 5,
+    minOrderValue: 0,
+  });
   const [tableImportFile, setTableImportFile] = useState(null);
   const [tableImporting, setTableImporting] = useState(false);
   const [tableImportError, setTableImportError] = useState('');
@@ -71,18 +77,23 @@ export default function OnboardingWizard() {
           printerUrl: data.settings?.printerUrl || '',
         });
         setPreviousSystem(data.settings?.previousSystem || '');
+        setDeliverySettings({
+          deliveryCharge: data.settings?.deliveryCharge ?? 0,
+          deliveryRadius: data.settings?.deliveryRadius ?? 5,
+          minOrderValue: data.settings?.minOrderValue ?? 0,
+        });
       })
       .catch(() => setError('Failed to load restaurant'))
       .finally(() => setLoading(false));
   }, [restaurantId]);
 
   useEffect(() => {
-    if (step !== 1 || !restaurantId) return;
+    if (step !== 1 || !restaurantId || segment === 'cloud_kitchen') return;
     axios
       .get(`/restaurants/${restaurantId}/tables`)
       .then(({ data }) => setTables(data))
       .catch(() => setError('Failed to load tables'));
-  }, [step, restaurantId]);
+  }, [step, restaurantId, segment]);
 
   const handleSaveDetails = (e) => {
     e.preventDefault();
@@ -90,12 +101,15 @@ export default function OnboardingWizard() {
     setSaving(true);
     const { gstRatePercent, ...rest } = form;
     const payload = { ...rest };
-    if (segment && ['cafe', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'].includes(segment)) {
+    if (segment && ['cafe', 'cloud_kitchen', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'].includes(segment)) {
       payload.segment = segment;
     }
     payload.settings = { previousSystem: previousSystem || null };
     if (segment === 'cafe') {
       payload.settings.takeawayEnabled = true;
+    }
+    if (segment === 'cloud_kitchen') {
+      payload.settings.deliveryEnabled = true;
     }
     if (gstRatePercent !== '' && gstRatePercent != null) {
       const num = Number(gstRatePercent);
@@ -106,6 +120,27 @@ export default function OnboardingWizard() {
       .then(({ data }) => {
         setRestaurant(data);
         setStep(1);
+      })
+      .catch((err) => setError(err.response?.data?.error || 'Save failed'))
+      .finally(() => setSaving(false));
+  };
+
+  const handleSaveDeliverySettings = (e) => {
+    e.preventDefault();
+    setError('');
+    setSaving(true);
+    axios
+      .patch('/restaurants/me', {
+        settings: {
+          deliveryEnabled: true,
+          deliveryCharge: Number(deliverySettings.deliveryCharge) || 0,
+          deliveryRadius: Math.max(1, Math.min(50, Number(deliverySettings.deliveryRadius) || 5)),
+          minOrderValue: Math.max(0, Number(deliverySettings.minOrderValue) || 0),
+        },
+      })
+      .then(({ data }) => {
+        setRestaurant(data);
+        setStep(2);
       })
       .catch((err) => setError(err.response?.data?.error || 'Save failed'))
       .finally(() => setSaving(false));
@@ -250,11 +285,14 @@ export default function OnboardingWizard() {
   }
 
   const isCafe = segment === 'cafe';
-  const STEPS = isCafe ? STEPS_CAFE : STEPS_DEFAULT;
+  const isCloudKitchen = segment === 'cloud_kitchen';
+  const STEPS = isCloudKitchen ? STEPS_CLOUD_KITCHEN : isCafe ? STEPS_CAFE : STEPS_DEFAULT;
 
   return (
     <div className="mx-auto max-w-xl">
-      <h1 className="mb-1 text-2xl font-bold text-gray-900">{isCafe ? 'Set up your cafe' : 'Setup'}</h1>
+      <h1 className="mb-1 text-2xl font-bold text-gray-900">
+        {isCloudKitchen ? 'Set up your cloud kitchen' : isCafe ? 'Set up your cafe' : 'Setup'}
+      </h1>
       <p className="mb-8 text-sm text-gray-500">
         Step {step + 1} of {STEPS.length}: {STEPS[step]}
       </p>
@@ -298,6 +336,7 @@ export default function OnboardingWizard() {
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 {[
                   { value: 'cafe', label: 'Cafe', desc: 'Counter service, simple menu', emoji: '☕' },
+                  { value: 'cloud_kitchen', label: 'Cloud Kitchen', desc: 'Delivery only, no tables', emoji: '🏠' },
                   { value: 'restro', label: 'Restaurant', desc: 'Full table service, multi-course', emoji: '🍽️' },
                   { value: 'restro_hotel', label: 'Restaurant + Hotel', desc: 'Hotel dining + rooms', emoji: '🏨' },
                   { value: 'bar_restro', label: 'Bar + Restaurant', desc: 'Bar and food', emoji: '🍺' },
@@ -319,7 +358,7 @@ export default function OnboardingWizard() {
               </div>
             </div>
             <Input
-              label={isCafe ? 'Cafe name' : 'Restaurant name'}
+              label={isCloudKitchen ? 'Kitchen name' : isCafe ? 'Cafe name' : 'Restaurant name'}
               value={form.name}
               onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
             />
@@ -330,7 +369,11 @@ export default function OnboardingWizard() {
                 onChange={(e) => setForm((p) => ({ ...p, slug: e.target.value.replace(/\s/g, '-').toLowerCase() }))}
                 placeholder="e.g. joes-pizza"
               />
-              <p className="mt-1 text-xs text-gray-500">Table QR codes will open: https://<strong>{form.slug || 'your-slug'}</strong>.restrobomb.com — use only letters, numbers, hyphens</p>
+              <p className="mt-1 text-xs text-gray-500">
+                {isCloudKitchen
+                  ? `Your ordering link: https://order.restrobomb.com/order/${form.slug || 'your-slug'} — use only letters, numbers, hyphens`
+                  : `Table QR codes will open: https://${form.slug || 'your-slug'}.restrobomb.com — use only letters, numbers, hyphens`}
+              </p>
             </div>
             <Input
               label="City"
@@ -418,7 +461,43 @@ export default function OnboardingWizard() {
         </Card>
       )}
 
-      {step === 1 && (
+      {step === 1 && isCloudKitchen && (
+        <Card>
+          <p className="mb-4 text-sm text-gray-600">Configure delivery for your cloud kitchen. Customers will order via your shareable link.</p>
+          <form onSubmit={handleSaveDeliverySettings} className="space-y-4">
+            <Input
+              type="number"
+              min={0}
+              label="Delivery charge (₹)"
+              value={deliverySettings.deliveryCharge}
+              onChange={(e) => setDeliverySettings((p) => ({ ...p, deliveryCharge: e.target.value }))}
+              placeholder="0"
+            />
+            <Input
+              type="number"
+              min={1}
+              max={50}
+              label="Delivery radius (km)"
+              value={deliverySettings.deliveryRadius}
+              onChange={(e) => setDeliverySettings((p) => ({ ...p, deliveryRadius: e.target.value }))}
+              placeholder="5"
+            />
+            <Input
+              type="number"
+              min={0}
+              label="Minimum order (₹)"
+              value={deliverySettings.minOrderValue}
+              onChange={(e) => setDeliverySettings((p) => ({ ...p, minOrderValue: e.target.value }))}
+              placeholder="0"
+            />
+            <Button type="submit" disabled={saving} loading={saving}>
+              Save and continue
+            </Button>
+          </form>
+        </Card>
+      )}
+
+      {step === 1 && !isCloudKitchen && (
         <Card>
           {segment === 'cafe' && (
             <div className="mb-6 space-y-3">
@@ -636,12 +715,37 @@ export default function OnboardingWizard() {
             className="mt-4"
             onClick={() => setStep(3)}
           >
-            Next: Download QR PDF
+            Next: {isCloudKitchen ? 'Your ordering link' : 'Download QR PDF'}
           </Button>
         </Card>
       )}
 
-      {step === 3 && (
+      {step === 3 && isCloudKitchen && (
+        <Card>
+          <p className="mb-4 text-sm text-gray-600">Share this link so customers can order directly from your kitchen. Add it to your website, social media, or delivery platforms.</p>
+          <div className="mb-4 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 font-mono text-sm break-all">
+            {(import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '')}/order/{restaurant?.slug || 'your-slug'}
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                const url = (import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '') + '/order/' + (restaurant?.slug || '');
+                navigator.clipboard?.writeText(url).then(() => setTestPrintMessage('Link copied!')).catch(() => {});
+                setTimeout(() => setTestPrintMessage(''), 2000);
+              }}
+            >
+              Copy link
+            </Button>
+            <Button type="button" variant="secondary" onClick={() => setStep(4)}>
+              Next: Try it yourself
+            </Button>
+          </div>
+        </Card>
+      )}
+
+      {step === 3 && !isCloudKitchen && (
         <Card>
           <p className="mb-4 text-gray-600">
             Download a PDF with QR codes for all your {isCafe ? 'spots' : 'tables'}. Print and place one
@@ -664,7 +768,7 @@ export default function OnboardingWizard() {
         </Card>
       )}
 
-      {step === 4 && isCafe && (
+      {step === 4 && (isCafe || isCloudKitchen) && (
         <Card>
           <div className="space-y-5 text-center">
             <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-primary-100">
@@ -673,35 +777,61 @@ export default function OnboardingWizard() {
             <div>
               <h2 className="text-lg font-bold text-gray-900">See what your customers see</h2>
               <p className="mt-1 text-sm text-gray-600">
-                Open your phone camera and scan one of the QR codes you just downloaded.
-                You'll see your cafe menu exactly as a walk-in customer would.
+                {isCloudKitchen
+                  ? "Open your ordering link on your phone and place a test delivery order. You'll see the full flow exactly as your customers will."
+                  : "Open your phone camera and scan one of the QR codes you just downloaded. You'll see your cafe menu exactly as a walk-in customer would."}
               </p>
             </div>
             <div className="rounded-lg border border-primary-200 bg-primary-50 px-4 py-3 text-left">
               <p className="text-sm font-medium text-primary-800">Quick checklist:</p>
               <ul className="mt-2 space-y-1.5 text-sm text-primary-700">
-                <li className="flex items-start gap-2">
-                  <span className="mt-0.5 text-primary-500">1.</span>
-                  Print or display a QR on your phone screen
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="mt-0.5 text-primary-500">2.</span>
-                  Scan it with another phone — you'll see the ordering menu
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="mt-0.5 text-primary-500">3.</span>
-                  Place a test order — watch it appear on your Pickup Board
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="mt-0.5 text-primary-500">4.</span>
-                  Mark it "Done" from the board — the customer sees "Ready for pickup"
-                </li>
+                {isCloudKitchen ? (
+                  <>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 text-primary-500">1.</span>
+                      Open your ordering link on your phone
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 text-primary-500">2.</span>
+                      Add items and enter delivery address
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 text-primary-500">3.</span>
+                      Place a test order — watch it appear on KDS
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 text-primary-500">4.</span>
+                      Mark it "Ready" from KDS — customer sees live status
+                    </li>
+                  </>
+                ) : (
+                  <>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 text-primary-500">1.</span>
+                      Print or display a QR on your phone screen
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 text-primary-500">2.</span>
+                      Scan it with another phone — you'll see the ordering menu
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 text-primary-500">3.</span>
+                      Place a test order — watch it appear on your Pickup Board
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 text-primary-500">4.</span>
+                      Mark it "Done" from the board — the customer sees "Ready for pickup"
+                    </li>
+                  </>
+                )}
               </ul>
             </div>
             <div className="flex flex-wrap justify-center gap-3">
-              <Button type="button" onClick={handleDownloadPdf}>
-                Download QR again
-              </Button>
+              {!isCloudKitchen && (
+                <Button type="button" onClick={handleDownloadPdf}>
+                  Download QR again
+                </Button>
+              )}
               <Button type="button" variant="secondary" onClick={handleFinish}>
                 Go to Dashboard
               </Button>

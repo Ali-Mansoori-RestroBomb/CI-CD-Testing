@@ -23,6 +23,7 @@ const ALL_FEATURE_KEYS = Object.keys(PLAN_FEATURES.starter).filter((k) => k !== 
 const SEGMENT_OPTIONS = [
   { value: '', label: '— Not set —' },
   { value: 'cafe', label: 'Cafe' },
+  { value: 'cloud_kitchen', label: 'Cloud Kitchen' },
   { value: 'restro', label: 'Restaurant' },
   { value: 'restro_hotel', label: 'Restro + Hotel' },
   { value: 'bar_restro', label: 'Bar + Restro' },
@@ -31,6 +32,7 @@ const SEGMENT_OPTIONS = [
 ];
 
 const CAFE_TEMPLATE_KEYS = ['cafe_starter', 'cafe_growth'];
+const CLOUD_TEMPLATE_KEYS = ['cloud_starter', 'cloud_growth', 'cloud_pro'];
 const RESTAURANT_TEMPLATE_KEYS = ['restaurant_starter', 'restaurant_growth', 'restaurant_pro'];
 
 const INITIAL_FORM = {
@@ -68,10 +70,11 @@ function getDefaultFeatureChecks(tier, overrides = {}) {
 
 function getTemplatesForSegment(segment) {
   if (segment === 'cafe') return [...CAFE_TEMPLATE_KEYS, 'custom'];
+  if (segment === 'cloud_kitchen') return [...CLOUD_TEMPLATE_KEYS, 'custom'];
   if (segment === 'restro' || segment === 'restro_hotel' || segment === 'bar_restro' || segment === 'bar_restro_hotel') {
     return [...RESTAURANT_TEMPLATE_KEYS, 'custom'];
   }
-  return [...CAFE_TEMPLATE_KEYS, ...RESTAURANT_TEMPLATE_KEYS, 'custom'];
+  return [...CAFE_TEMPLATE_KEYS, ...CLOUD_TEMPLATE_KEYS, ...RESTAURANT_TEMPLATE_KEYS, 'custom'];
 }
 
 export default function CreateRestaurantPage() {

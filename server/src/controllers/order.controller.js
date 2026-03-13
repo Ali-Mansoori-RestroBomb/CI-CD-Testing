@@ -130,6 +130,7 @@ export async function createOrder(req, res, next) {
       offerCode,
       offerId,
       isTakeaway: isTakeawayBody,
+      source: sourceBody,
     } = req.body;
 
     if (!restaurantId || !items || !Array.isArray(items) || items.length === 0) {
@@ -447,9 +448,13 @@ export async function createOrder(req, res, next) {
     else if (useRail) initialStatus = 'preparing';
     else initialStatus = 'received';
 
+    const validOrderSources = ['direct', 'swiggy', 'zomato', 'other'];
+    const orderSource = validOrderSources.includes(sourceBody) ? sourceBody : 'direct';
+
     const orderData = {
       restaurantId,
       orderType: isCounter ? 'counter' : isDelivery ? 'delivery' : 'dine_in',
+      source: orderSource,
       tableId: table?._id,
       tableNumber: table?.tableNumber,
       sessionId,

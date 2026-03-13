@@ -44,7 +44,7 @@ export async function patchMe(req, res, next) {
         updates.slug = await ensureUniqueSlug(baseSlug, restaurantId);
       }
     }
-    const validSegments = ['cafe', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'];
+    const validSegments = ['cafe', 'qsr', 'cloud_kitchen', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'];
     if (req.body.segment !== undefined) {
       if (validSegments.includes(req.body.segment)) updates.segment = req.body.segment;
       else if (req.body.segment === null) updates.segment = null;
@@ -81,10 +81,17 @@ export async function patchMe(req, res, next) {
         updates.settings.kitchen = updates.settings.kitchen || {};
         updates.settings.kitchen.cafeMode = true;
       }
+      if (updates.segment === 'cloud_kitchen') {
+        updates.settings.deliveryEnabled = true;
+      }
     }
     if (updates.segment === 'cafe' && !updates.settings) {
       const cur = await Restaurant.findById(restaurantId).select('settings').lean();
       updates.settings = { ...(cur?.settings || {}), kitchen: { ...(cur?.settings?.kitchen || {}), cafeMode: true } };
+    }
+    if (updates.segment === 'cloud_kitchen' && !updates.settings) {
+      const cur = await Restaurant.findById(restaurantId).select('settings').lean();
+      updates.settings = { ...(cur?.settings || {}), deliveryEnabled: true };
     }
     const restaurant = await Restaurant.findByIdAndUpdate(
       restaurantId,

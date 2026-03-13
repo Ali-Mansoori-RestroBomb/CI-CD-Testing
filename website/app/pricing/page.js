@@ -1,7 +1,7 @@
 'use client';
 
 import { useSegment } from '@/context/SegmentContext';
-import { CAFE_PLANS, RESTAURANT_PLANS } from '@/data/pricing';
+import { CAFE_PLANS, RESTAURANT_PLANS, CLOUD_KITCHEN_PLANS } from '@/data/pricing';
 import InnerPageLayout from '@/components/InnerPageLayout';
 import StructuredData from '@/components/StructuredData';
 import ScrollReveal from '@/components/ui/ScrollReveal';
@@ -170,7 +170,7 @@ export default function PricingPage() {
             <p className="mb-6 text-center text-gray-500">
               Every feature across every plan — see exactly what you get.
             </p>
-            {isQSR && (
+            {isQSR && !isCloudKitchen && (
               <p className="mb-8 text-center text-sm text-amber-700 bg-amber-50 max-w-2xl mx-auto rounded-lg px-4 py-3">
                 Cafe plans: Growth tier does not include AI (Mood, Menu Chat, Digest), Delivery, Waitlist, Invoice PDF, or Group orders. See plan cards above for exact inclusions.
               </p>

@@ -5,6 +5,7 @@ import Staff from '../models/Staff.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { hashPassword, comparePassword, signToken, generateOtp } from '../services/auth.service.js';
 import { isEmailConfigured, sendPasswordResetOtp } from '../services/email.service.js';
+import { applySegmentTemplate } from '../config/plans.js';
 
 function hashOtp(otp) {
   return crypto.createHash('sha256').update(otp + (process.env.JWT_SECRET || '')).digest('hex');
@@ -15,7 +16,7 @@ const DUMMY_HASH = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy
 
 export async function register(req, res, next) {
   try {
-    const { ownerName, email, phone, password, restaurantName, city, address } = req.body;
+    const { ownerName, email, phone, password, restaurantName, city, address, segment } = req.body;
     if (!ownerName || !email || !phone || !password || !restaurantName) {
       return res.status(400).json({
         error: 'Missing required fields: ownerName, email, phone, password, restaurantName',
@@ -28,13 +29,25 @@ export async function register(req, res, next) {
     const passwordHash = await hashPassword(password);
     const baseSlug = slugify(restaurantName) || 'restaurant';
     const slug = await ensureUniqueSlug(baseSlug);
+
+    let plan = { tier: 'starter', isActive: false };
+    let segmentVal = null;
+    if (segment === 'cloud_kitchen') {
+      segmentVal = 'cloud_kitchen';
+      const template = applySegmentTemplate('cloud_starter');
+      if (template) {
+        plan = { tier: template.tier, isActive: false, featureOverrides: template.featureOverrides || {} };
+      }
+    }
+
     const restaurant = await Restaurant.create({
       name: restaurantName,
       slug,
       owner: { name: ownerName, email, phone, passwordHash },
       city: city || undefined,
       address: address || undefined,
-      plan: { tier: 'starter', isActive: false },
+      segment: segmentVal,
+      plan,
     });
     const token = signToken({
       id: restaurant._id.toString(),

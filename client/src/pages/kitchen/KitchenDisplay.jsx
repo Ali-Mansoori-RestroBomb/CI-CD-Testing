@@ -116,6 +116,9 @@ export default function KitchenDisplay() {
   const kitchenSettings = restaurant?.settings?.kitchen;
   const railMode = kitchenSettings?.railModeEnabled === true;
   const cafeMode = restaurant?.segment === 'cafe' || kitchenSettings?.cafeMode === true;
+  const isCloudKitchen = restaurant?.segment === 'cloud_kitchen';
+
+  const SOURCE_LABELS = { direct: 'Direct', swiggy: 'Swiggy', zomato: 'Zomato', other: 'Other' };
   const stations = kitchenSettings?.stations || [];
   const [orderTypeFilter, setOrderTypeFilter] = useState('all');
   const [cafeViewMode, setCafeViewMode] = useState('make_next');
@@ -921,7 +924,19 @@ export default function KitchenDisplay() {
                       TAKEAWAY
                     </span>
                   )}
+                  {isCloudKitchen && order.source && (
+                    <span className="ml-2 inline-flex rounded bg-blue-100 px-1.5 py-0.5 text-xs font-semibold text-blue-800">
+                      {SOURCE_LABELS[order.source] || order.source}
+                    </span>
+                  )}
                 </p>
+                {isCloudKitchen && (order.customerName || order.customerPhone) && (
+                  <p className="mb-1 text-sm text-gray-600">
+                    {order.customerName || ''}
+                    {order.customerName && order.customerPhone ? ' · ' : ''}
+                    {order.customerPhone || ''}
+                  </p>
+                )}
                 {order.orderType === 'delivery' && order.delivery?.address && (
                   <p className="mb-2 text-xs text-gray-500">{order.delivery.address}</p>
                 )}

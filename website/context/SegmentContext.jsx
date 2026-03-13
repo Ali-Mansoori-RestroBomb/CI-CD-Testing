@@ -7,6 +7,7 @@ const SEGMENT_KEY = 'restrobomb-segment';
 export const SEGMENTS = {
   QSR: 'qsr',
   RESTAURANT: 'restaurant',
+  CLOUD_KITCHEN: 'cloud_kitchen',
 };
 
 const SegmentContext = createContext({
@@ -14,13 +15,14 @@ const SegmentContext = createContext({
   setSegment: () => {},
   isQSR: true,
   isRestaurant: false,
+  isCloudKitchen: false,
 });
 
 function readStoredSegment() {
   if (typeof window === 'undefined') return SEGMENTS.QSR;
   try {
     const stored = localStorage.getItem(SEGMENT_KEY);
-    if (stored === SEGMENTS.QSR || stored === SEGMENTS.RESTAURANT) return stored;
+    if (stored === SEGMENTS.QSR || stored === SEGMENTS.RESTAURANT || stored === SEGMENTS.CLOUD_KITCHEN) return stored;
   } catch (_) {}
   return SEGMENTS.QSR;
 }
@@ -46,6 +48,7 @@ export function SegmentProvider({ children }) {
     setSegment,
     isQSR: segment === SEGMENTS.QSR,
     isRestaurant: segment === SEGMENTS.RESTAURANT,
+    isCloudKitchen: segment === SEGMENTS.CLOUD_KITCHEN,
   };
 
   return (

@@ -36,12 +36,14 @@ const TRIAL_OPTIONS = [
 const SEGMENT_OPTIONS = [
   { value: '', label: '— Not set —' },
   { value: 'cafe', label: 'Cafe' },
+  { value: 'cloud_kitchen', label: 'Cloud Kitchen' },
   { value: 'restro', label: 'Restaurant' },
   { value: 'restro_hotel', label: 'Restro + Hotel' },
   { value: 'bar_restro', label: 'Bar + Restro' },
   { value: 'other', label: 'Other' },
 ];
 const CAFE_TEMPLATE_KEYS = ['cafe_starter', 'cafe_growth'];
+const CLOUD_TEMPLATE_KEYS = ['cloud_starter', 'cloud_growth', 'cloud_pro'];
 const RESTAURANT_TEMPLATE_KEYS = ['restaurant_starter', 'restaurant_growth', 'restaurant_pro'];
 
 function getDefaultFeatureChecks(tier, overrides = {}) {
@@ -55,8 +57,9 @@ function getDefaultFeatureChecks(tier, overrides = {}) {
 
 function getTemplatesForSegment(segment) {
   if (segment === 'cafe') return [...CAFE_TEMPLATE_KEYS, 'custom'];
+  if (segment === 'cloud_kitchen') return [...CLOUD_TEMPLATE_KEYS, 'custom'];
   if (segment === 'restro' || segment === 'restro_hotel' || segment === 'bar_restro') return [...RESTAURANT_TEMPLATE_KEYS, 'custom'];
-  return [...CAFE_TEMPLATE_KEYS, ...RESTAURANT_TEMPLATE_KEYS, 'custom'];
+  return [...CAFE_TEMPLATE_KEYS, ...CLOUD_TEMPLATE_KEYS, ...RESTAURANT_TEMPLATE_KEYS, 'custom'];
 }
 
 export default function RestaurantsPage() {
@@ -306,7 +309,7 @@ export default function RestaurantsPage() {
                           Activate plan
                         </button>
                       )}
-                      {r.plan?.isActive && (
+                      {(r.plan?.isActive || (r.plan?.trialEndsAt && new Date(r.plan.trialEndsAt) > new Date())) && (
                         <button
                           type="button"
                           onClick={() => openPlanModal(r, false)}

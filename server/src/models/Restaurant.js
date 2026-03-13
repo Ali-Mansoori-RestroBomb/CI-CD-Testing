@@ -45,12 +45,13 @@ const RestaurantSchema = new Schema(
       currentPeriodEndsAt: { type: Date },
       featureOverrides: { type: Schema.Types.Mixed },
       tableLimitOverride: { type: Number, default: null },
+      orderLimit: { type: Number, default: null },
       customMonthlyPrice: { type: Number },
       customLabel: { type: String },
     },
     segment: {
       type: String,
-      enum: ['cafe', 'qsr', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'],
+      enum: ['cafe', 'qsr', 'cloud_kitchen', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'],
       default: null,
     },
     settings: {

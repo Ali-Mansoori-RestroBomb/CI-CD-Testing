@@ -1,4 +1,5 @@
 import Restaurant from '../models/Restaurant.js';
+import Order from '../models/Order.js';
 import { getPlanFeatures, hasPlanFeature, isSubscriptionActive } from '../config/plans.js';
 
 export function getPlanFeaturesForRestaurant(restaurant) {
@@ -45,6 +46,42 @@ export function requirePlanFeature(feature) {
       if (!hasPlanFeature(restaurant, feature)) {
         return res.status(403).json({
           error: 'Upgrade to Growth plan to use this feature',
+        });
+      }
+      next();
+    } catch (err) {
+      next(err);
+    }
+  };
+}
+
+/**
+ * Middleware: enforce monthly order limit for cloud kitchens (orderLimit in plan).
+ * Skips when orderLimit is null (unlimited). Use before order creation.
+ */
+export function requireOrderQuota() {
+  return async function (req, res, next) {
+    try {
+      const restaurantId = req.user?.restaurantId || req.params?.restaurantId || req.body?.restaurantId;
+      if (!restaurantId) return next();
+      const restaurant = await Restaurant.findById(restaurantId).select('plan segment').lean();
+      if (!restaurant) return next();
+      const features = getPlanFeatures(restaurant);
+      const orderLimit = features.orderLimit ?? restaurant.plan?.orderLimit;
+      if (orderLimit == null) return next();
+      const periodEnd = restaurant.plan?.currentPeriodEndsAt;
+      const periodStart = periodEnd
+        ? new Date(new Date(periodEnd).getTime() - 30 * 24 * 60 * 60 * 1000)
+        : new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+      const count = await Order.countDocuments({
+        restaurantId,
+        createdAt: { $gte: periodStart },
+        status: { $nin: ['cancelled'] },
+      });
+      if (count >= orderLimit) {
+        return res.status(403).json({
+          error: 'Monthly order limit reached. Upgrade your plan.',
+          code: 'ORDER_LIMIT_REACHED',
         });
       }
       next();

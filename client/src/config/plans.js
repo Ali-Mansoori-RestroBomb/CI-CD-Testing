@@ -5,6 +5,7 @@
 
 const ALL_FALSE = {
   tableLimit: 15,
+  orderLimit: null,
   mood: false,
   analytics: false,
   digest: false,
@@ -144,6 +145,9 @@ export const PLAN_PRICES_INR = {
   enterprise: { monthly: null, yearly: null },
 };
 
+/** Cloud kitchen plan template keys for superadmin. */
+export const CLOUD_TEMPLATE_KEYS = ['cloud_starter', 'cloud_growth', 'cloud_pro'];
+
 /** Segment plan templates for superadmin picker. Keys and featureOverrides must match server. */
 export const SEGMENT_PLAN_TEMPLATES = {
   cafe_starter: {
@@ -200,6 +204,70 @@ export const SEGMENT_PLAN_TEMPLATES = {
     yearlyPrice: 95990,
     featureOverrides: {},
   },
+  cloud_starter: {
+    tier: 'custom',
+    label: 'Cloud Starter',
+    monthlyPrice: 1499,
+    yearlyPrice: 14990,
+    featureOverrides: {
+      tableLimit: 0,
+      delivery: true,
+      onlinePayments: true,
+      push: true,
+      shiftReports: true,
+      splitBill: true,
+      invoice: true,
+    },
+  },
+  cloud_growth: {
+    tier: 'custom',
+    label: 'Cloud Growth',
+    monthlyPrice: 2999,
+    yearlyPrice: 29990,
+    featureOverrides: {
+      tableLimit: 0,
+      delivery: true,
+      onlinePayments: true,
+      push: true,
+      shiftReports: true,
+      splitBill: true,
+      invoice: true,
+      analytics: true,
+      inventory: true,
+      upsell: true,
+      repeatCustomer: true,
+      csvImport: true,
+      adaptiveEta: true,
+      whatsappKitchenAlerts: true,
+    },
+  },
+  cloud_pro: {
+    tier: 'custom',
+    label: 'Cloud Pro',
+    monthlyPrice: 5999,
+    yearlyPrice: 59990,
+    featureOverrides: {
+      tableLimit: 0,
+      delivery: true,
+      onlinePayments: true,
+      push: true,
+      shiftReports: true,
+      splitBill: true,
+      invoice: true,
+      analytics: true,
+      inventory: true,
+      upsell: true,
+      repeatCustomer: true,
+      csvImport: true,
+      adaptiveEta: true,
+      whatsappKitchenAlerts: true,
+      mood: true,
+      kitchenNarrator: true,
+      profitabilityAnalytics: true,
+      menuMatrix: true,
+      purchaseSuggestions: true,
+    },
+  },
 };
 
 export function getPlanDisplayName(tier) {
@@ -217,6 +285,7 @@ export function getSegmentPlanName(restaurant) {
   const { segment, plan } = restaurant || {};
   if (plan?.customLabel) return plan.customLabel;
   if (segment === 'cafe') return `Cafe ${capitalize(plan?.tier || 'starter')}`;
+  if (segment === 'cloud_kitchen') return `Cloud ${capitalize(plan?.tier || 'starter')}`;
   return `${capitalize(plan?.tier || 'starter')} Plan`;
 }
 
@@ -228,7 +297,7 @@ export function getPlanFeatures(restaurant) {
     const baseKeys = Object.keys(PLAN_FEATURES.starter);
     for (const key of Object.keys(overrides)) {
       if (!baseKeys.includes(key)) continue;
-      if (key === 'tableLimit' && (typeof overrides[key] === 'number' || overrides[key] === null)) {
+      if ((key === 'tableLimit' || key === 'orderLimit') && (typeof overrides[key] === 'number' || overrides[key] === null)) {
         base[key] = overrides[key];
       } else if (typeof overrides[key] === 'boolean') {
         base[key] = overrides[key];

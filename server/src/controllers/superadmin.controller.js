@@ -9,7 +9,7 @@ import { PLAN_FEATURES, applySegmentTemplate } from '../config/plans.js';
 
 const ALLOWED_FEATURE_KEYS = Object.keys(PLAN_FEATURES.starter);
 const VALID_TIERS = ['starter', 'growth', 'pro', 'enterprise', 'custom'];
-const SEGMENT_ENUM = ['cafe', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'];
+const SEGMENT_ENUM = ['cafe', 'qsr', 'cloud_kitchen', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'];
 
 export async function listComplaints(req, res, next) {
   try {
@@ -157,13 +157,19 @@ export async function updateRestaurant(req, res, next) {
         update['plan.tier'] = template.tier;
         update['plan.featureOverrides'] = template.featureOverrides || {};
       }
+    } else if (bodySegment === 'cloud_kitchen') {
+      const template = applySegmentTemplate('cloud_starter');
+      if (template) {
+        update['plan.tier'] = template.tier;
+        update['plan.featureOverrides'] = template.featureOverrides || {};
+      }
     }
     if (req.body.featureOverrides !== undefined && typeof req.body.featureOverrides === 'object') {
       const sanitized = {};
       for (const key of Object.keys(req.body.featureOverrides)) {
         if (!ALLOWED_FEATURE_KEYS.includes(key)) continue;
         const v = req.body.featureOverrides[key];
-        if (key === 'tableLimit' && (typeof v === 'number' || v === null)) sanitized[key] = v;
+        if ((key === 'tableLimit' || key === 'orderLimit') && (typeof v === 'number' || v === null)) sanitized[key] = v;
         else if (typeof v === 'boolean') sanitized[key] = v;
       }
       update['plan.featureOverrides'] = sanitized;
@@ -293,10 +299,17 @@ export async function createRestaurant(req, res, next) {
 
     const baseSlug = (restSlug && String(restSlug).trim()) ? slugify(restSlug) : slugify(restaurantName);
     const slug = await ensureUniqueSlug(baseSlug || 'restaurant');
+    const segmentForPlan = restSegment && SEGMENT_ENUM.includes(restSegment) ? restSegment : null;
     let planTier = VALID_TIERS.includes(restPlanTier) ? restPlanTier : 'starter';
     let planFeatureOverrides = {};
     if (restPlanTemplateKey && typeof restPlanTemplateKey === 'string') {
       const template = applySegmentTemplate(restPlanTemplateKey.trim());
+      if (template) {
+        planTier = template.tier;
+        planFeatureOverrides = template.featureOverrides || {};
+      }
+    } else if (segmentForPlan === 'cloud_kitchen') {
+      const template = applySegmentTemplate('cloud_starter');
       if (template) {
         planTier = template.tier;
         planFeatureOverrides = template.featureOverrides || {};
@@ -314,7 +327,7 @@ export async function createRestaurant(req, res, next) {
       for (const key of Object.keys(restFeatureOverrides)) {
         if (!ALLOWED_FEATURE_KEYS.includes(key)) continue;
         const v = restFeatureOverrides[key];
-        if (key === 'tableLimit' && (typeof v === 'number' || v === null)) sanitized[key] = v;
+        if ((key === 'tableLimit' || key === 'orderLimit') && (typeof v === 'number' || v === null)) sanitized[key] = v;
         else if (typeof v === 'boolean') sanitized[key] = v;
       }
       if (Object.keys(sanitized).length > 0) plan.featureOverrides = sanitized;
@@ -330,7 +343,7 @@ export async function createRestaurant(req, res, next) {
     if (restCustomLabel != null && String(restCustomLabel).trim() !== '') {
       plan.customLabel = String(restCustomLabel).trim().slice(0, 120);
     }
-    const segment = restSegment && SEGMENT_ENUM.includes(restSegment) ? restSegment : null;
+    const segment = segmentForPlan;
     const restaurant = await Restaurant.create({
       name: restaurantName,
       slug,

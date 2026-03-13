@@ -8,6 +8,10 @@ export const api = axios.create({
   timeout: 15000,
 });
 
+export function resolveSlug(slug) {
+  return api.get(`/public/resolve-slug/${encodeURIComponent(slug)}`).then((r) => r.data);
+}
+
 export function resolveTable(token) {
   return api.get('/public/tables/resolve', { params: { token } }).then((r) => r.data);
 }

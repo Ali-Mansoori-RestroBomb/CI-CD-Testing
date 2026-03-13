@@ -21,6 +21,17 @@ const SEGMENT_PROMPTS = {
       default: 'Upgrade your order — add a side or drink!',
     },
   },
+  cloud_kitchen: {
+    persona: 'delivery menu advisor',
+    systemPrefix: (name) =>
+      `You are a delivery menu advisor at ${name}. Help customers build satisfying delivery orders. Focus on combos, popular pairings, and items that travel well. Be concise and value-focused.`,
+    nudgeMessages: {
+      starters_only: 'Add a main to complete your order!',
+      has_mains: 'How about a drink or dessert to go with that?',
+      beverages_only: 'Grab a meal to go with your drink!',
+      default: 'Complete your order — add a side or drink!',
+    },
+  },
 };
 
 const DEFAULT_PROMPT = {

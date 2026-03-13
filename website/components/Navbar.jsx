@@ -63,7 +63,7 @@ export default function Navbar() {
             <button
               type="button"
               onClick={() => setSegment(SEGMENTS.QSR)}
-              className={`rounded-full px-4 py-2 text-xs font-semibold transition-all ${
+              className={`rounded-full px-3 py-2 text-xs font-semibold transition-all ${
                 segment === SEGMENTS.QSR ? 'bg-primary-600 text-white' : 'text-gray-600 hover:text-gray-900'
               }`}
             >
@@ -71,8 +71,17 @@ export default function Navbar() {
             </button>
             <button
               type="button"
+              onClick={() => setSegment(SEGMENTS.CLOUD_KITCHEN)}
+              className={`rounded-full px-3 py-2 text-xs font-semibold transition-all ${
+                segment === SEGMENTS.CLOUD_KITCHEN ? 'bg-primary-600 text-white' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              Cloud Kitchen
+            </button>
+            <button
+              type="button"
               onClick={() => setSegment(SEGMENTS.RESTAURANT)}
-              className={`rounded-full px-4 py-2 text-xs font-semibold transition-all ${
+              className={`rounded-full px-3 py-2 text-xs font-semibold transition-all ${
                 segment === SEGMENTS.RESTAURANT ? 'bg-primary-600 text-white' : 'text-gray-600 hover:text-gray-900'
               }`}
             >
@@ -128,18 +137,25 @@ export default function Navbar() {
             transition={{ type: 'spring', damping: 25, stiffness: 200 }}
             className="fixed inset-0 z-40 bg-white backdrop-blur-xl pt-24 px-8 md:hidden"
           >
-            <div className="flex rounded-full bg-gray-100 border border-gray-200 p-0.5 mb-6 w-full max-w-xs">
+            <div className="flex flex-wrap gap-1.5 mb-6">
               <button
                 type="button"
                 onClick={() => setSegment(SEGMENTS.QSR)}
-                className={`flex-1 rounded-full py-2.5 text-sm font-semibold transition-all ${segment === SEGMENTS.QSR ? 'bg-primary-600 text-white' : 'text-gray-600'}`}
+                className={`rounded-full px-4 py-2.5 text-sm font-semibold transition-all ${segment === SEGMENTS.QSR ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'}`}
               >
                 QSR & Cafes
               </button>
               <button
                 type="button"
+                onClick={() => setSegment(SEGMENTS.CLOUD_KITCHEN)}
+                className={`rounded-full px-4 py-2.5 text-sm font-semibold transition-all ${segment === SEGMENTS.CLOUD_KITCHEN ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'}`}
+              >
+                Cloud Kitchen
+              </button>
+              <button
+                type="button"
                 onClick={() => setSegment(SEGMENTS.RESTAURANT)}
-                className={`flex-1 rounded-full py-2.5 text-sm font-semibold transition-all ${segment === SEGMENTS.RESTAURANT ? 'bg-primary-600 text-white' : 'text-gray-600'}`}
+                className={`rounded-full px-4 py-2.5 text-sm font-semibold transition-all ${segment === SEGMENTS.RESTAURANT ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'}`}
               >
                 Restaurants & Hotels
               </button>
