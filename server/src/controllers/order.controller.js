@@ -169,8 +169,9 @@ export async function createOrder(req, res, next) {
       if (!deliveryPayload?.address?.trim()) {
         return res.status(400).json({ error: 'Delivery address required for delivery orders' });
       }
-      const restaurant = await Restaurant.findById(restaurantId).select('settings plan.tier').lean();
-      if (!restaurant?.settings?.deliveryEnabled) {
+      const restaurant = await Restaurant.findById(restaurantId).select('settings plan.tier segment').lean();
+      const deliveryAllowed = restaurant?.settings?.deliveryEnabled === true || restaurant?.segment === 'cloud_kitchen';
+      if (!deliveryAllowed) {
         return res.status(400).json({ error: 'Delivery not enabled for this restaurant' });
       }
       if (!hasPlanFeature(restaurant, 'delivery')) {

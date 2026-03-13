@@ -10,9 +10,16 @@ export async function getMe(req, res, next) {
     if (!restaurantId) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
-    const restaurant = await Restaurant.findById(restaurantId).select('-owner.passwordHash');
+    let restaurant = await Restaurant.findById(restaurantId).select('-owner.passwordHash');
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
+    }
+    // Backfill: cloud kitchens must have deliveryEnabled (fix for existing restaurants)
+    if (restaurant.segment === 'cloud_kitchen' && restaurant.settings?.deliveryEnabled !== true) {
+      await Restaurant.findByIdAndUpdate(restaurantId, {
+        $set: { 'settings.deliveryEnabled': true },
+      });
+      restaurant = await Restaurant.findById(restaurantId).select('-owner.passwordHash');
     }
     res.json(restaurant);
   } catch (err) {

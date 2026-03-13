@@ -163,6 +163,7 @@ export async function updateRestaurant(req, res, next) {
         update['plan.tier'] = template.tier;
         update['plan.featureOverrides'] = template.featureOverrides || {};
       }
+      update['settings.deliveryEnabled'] = true;
     }
     if (req.body.featureOverrides !== undefined && typeof req.body.featureOverrides === 'object') {
       const sanitized = {};
@@ -344,11 +345,13 @@ export async function createRestaurant(req, res, next) {
       plan.customLabel = String(restCustomLabel).trim().slice(0, 120);
     }
     const segment = segmentForPlan;
+    const settings = segment === 'cloud_kitchen' ? { deliveryEnabled: true } : undefined;
     const restaurant = await Restaurant.create({
       name: restaurantName,
       slug,
       owner: { name: ownerName, email, phone, passwordHash },
       city: city || undefined,
+      ...(settings && { settings }),
       address: address || undefined,
       addressLine2: addressLine2 != null ? String(addressLine2).slice(0, 200) : undefined,
       state: state != null ? String(state).slice(0, 100) : undefined,

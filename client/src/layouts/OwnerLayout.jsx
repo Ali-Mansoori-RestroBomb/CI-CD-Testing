@@ -25,7 +25,7 @@ const NAV_GROUPS = [
     { to: '/menu/intelligence', label: 'Menu Intelligence', feature: 'analytics', roles: ['owner', 'manager'] },
     { to: '/menu/service-slots', label: 'Service slots', cafeLabel: 'Shift hours', roles: ['owner', 'manager'] },
     { to: '/offers', label: 'Offers', roles: ['owner', 'manager'] },
-    { to: '/tables', label: 'Tables', cafeLabel: 'Spots', roles: ['owner', 'manager', 'cashier'] },
+    { to: '/tables', label: 'Tables', cafeLabel: 'Spots', hideForCloudKitchen: true, roles: ['owner', 'manager', 'cashier'] },
   ]},
   { section: 'Business', links: [
     { to: '/analytics', label: 'Analytics', feature: 'analytics', roles: ['owner'] },
