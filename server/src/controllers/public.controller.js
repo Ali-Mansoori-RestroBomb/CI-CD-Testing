@@ -728,7 +728,7 @@ export async function getPublicMenu(req, res, next) {
       activeOffers: activeOffersSafe,
       moodEnabled: planFeatures.mood === true,
       aiEnabled: planFeatures.mood === true,
-      deliveryEnabled: planFeatures.delivery === true && ((restaurant.settings?.deliveryEnabled ?? false) || restaurant.segment === 'cloud_kitchen'),
+      deliveryEnabled: restaurant.segment === 'cloud_kitchen' ? true : ((restaurant.settings?.deliveryEnabled ?? false) && planFeatures.delivery === true),
       deliveryCharge: restaurant.settings?.deliveryCharge ?? 0,
       minOrderValue: restaurant.settings?.minOrderValue ?? 0,
       gstRatePercent: restaurant.settings?.gstRatePercent ?? null,
