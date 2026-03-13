@@ -6,9 +6,10 @@ import Button from './ui/Button';
 import { useSegment, SEGMENTS } from '../context/SegmentContext';
 
 const NAV_LINKS = [
-  { label: 'Features', href: '#features' },
-  { label: 'How It Works', href: '#how-it-works' },
-  { label: 'Pricing', href: '#pricing' },
+  { label: 'Features', href: '/#features' },
+  { label: 'Pricing', href: '/pricing' },
+  { label: 'ROI Calculator', href: '/roi-calculator' },
+  { label: 'Blog', href: '/blog' },
 ];
 
 export default function Navbar() {
@@ -40,30 +41,30 @@ export default function Navbar() {
         transition={{ duration: 0.6, ease: 'easeOut' }}
         className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
           scrolled
-            ? 'bg-dark/90 backdrop-blur-md border-b border-white/5'
+            ? 'bg-white/80 backdrop-blur-xl border-b border-gray-200/60'
             : 'bg-transparent'
         }`}
       >
         <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4">
           <a href="#" className="flex items-center gap-3">
             <Image
-              src="/logo-light.png"
+              src="/logo-dark.png"
               alt="RestroBomb"
               width={40}
               height={40}
               className="h-10 w-10 object-contain"
               priority
             />
-            <span className="text-xl font-bold text-white">RestroBomb</span>
+            <span className="text-xl font-bold text-gray-900">RestroBomb</span>
           </a>
 
           {/* Segment toggle pill — desktop */}
-          <div className="hidden md:flex items-center rounded-full bg-white/5 border border-white/10 p-0.5">
+          <div className="hidden md:flex items-center rounded-full bg-gray-100 border border-gray-200 p-0.5">
             <button
               type="button"
               onClick={() => setSegment(SEGMENTS.QSR)}
               className={`rounded-full px-4 py-2 text-xs font-semibold transition-all ${
-                segment === SEGMENTS.QSR ? 'bg-primary-600 text-white' : 'text-white/60 hover:text-white'
+                segment === SEGMENTS.QSR ? 'bg-primary-600 text-white' : 'text-gray-600 hover:text-gray-900'
               }`}
             >
               QSR & Cafes
@@ -72,7 +73,7 @@ export default function Navbar() {
               type="button"
               onClick={() => setSegment(SEGMENTS.RESTAURANT)}
               className={`rounded-full px-4 py-2 text-xs font-semibold transition-all ${
-                segment === SEGMENTS.RESTAURANT ? 'bg-primary-600 text-white' : 'text-white/60 hover:text-white'
+                segment === SEGMENTS.RESTAURANT ? 'bg-primary-600 text-white' : 'text-gray-600 hover:text-gray-900'
               }`}
             >
               Restaurants & Hotels
@@ -85,7 +86,7 @@ export default function Navbar() {
               <a
                 key={link.href}
                 href={link.href}
-                className="text-sm font-medium text-white/70 transition-colors hover:text-white"
+                className="text-sm font-medium text-gray-600 transition-colors hover:text-gray-900"
               >
                 {link.label}
               </a>
@@ -103,15 +104,15 @@ export default function Navbar() {
           >
             <motion.span
               animate={mobileOpen ? { rotate: 45, y: 6 } : { rotate: 0, y: 0 }}
-              className="block h-0.5 w-6 bg-white"
+              className="block h-0.5 w-6 bg-gray-900"
             />
             <motion.span
               animate={mobileOpen ? { opacity: 0 } : { opacity: 1 }}
-              className="block h-0.5 w-6 bg-white"
+              className="block h-0.5 w-6 bg-gray-900"
             />
             <motion.span
               animate={mobileOpen ? { rotate: -45, y: -6 } : { rotate: 0, y: 0 }}
-              className="block h-0.5 w-6 bg-white"
+              className="block h-0.5 w-6 bg-gray-900"
             />
           </button>
         </div>
@@ -125,20 +126,20 @@ export default function Navbar() {
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: '100%' }}
             transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-            className="fixed inset-0 z-40 bg-dark/95 backdrop-blur-lg pt-24 px-8 md:hidden"
+            className="fixed inset-0 z-40 bg-white backdrop-blur-xl pt-24 px-8 md:hidden"
           >
-            <div className="flex rounded-full bg-white/5 border border-white/10 p-0.5 mb-6 w-full max-w-xs">
+            <div className="flex rounded-full bg-gray-100 border border-gray-200 p-0.5 mb-6 w-full max-w-xs">
               <button
                 type="button"
                 onClick={() => setSegment(SEGMENTS.QSR)}
-                className={`flex-1 rounded-full py-2.5 text-sm font-semibold transition-all ${segment === SEGMENTS.QSR ? 'bg-primary-600 text-white' : 'text-white/60'}`}
+                className={`flex-1 rounded-full py-2.5 text-sm font-semibold transition-all ${segment === SEGMENTS.QSR ? 'bg-primary-600 text-white' : 'text-gray-600'}`}
               >
                 QSR & Cafes
               </button>
               <button
                 type="button"
                 onClick={() => setSegment(SEGMENTS.RESTAURANT)}
-                className={`flex-1 rounded-full py-2.5 text-sm font-semibold transition-all ${segment === SEGMENTS.RESTAURANT ? 'bg-primary-600 text-white' : 'text-white/60'}`}
+                className={`flex-1 rounded-full py-2.5 text-sm font-semibold transition-all ${segment === SEGMENTS.RESTAURANT ? 'bg-primary-600 text-white' : 'text-gray-600'}`}
               >
                 Restaurants & Hotels
               </button>
@@ -149,7 +150,7 @@ export default function Navbar() {
                   key={link.href}
                   href={link.href}
                   onClick={() => setMobileOpen(false)}
-                  className="text-2xl font-semibold text-white/80 hover:text-white"
+                  className="text-2xl font-semibold text-gray-600 hover:text-gray-900"
                 >
                   {link.label}
                 </a>

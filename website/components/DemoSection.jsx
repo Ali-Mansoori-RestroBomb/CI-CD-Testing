@@ -24,7 +24,7 @@ export default function DemoSection() {
             </p>
             <Link
               href="#lead-form"
-              className="inline-flex items-center justify-center rounded-xl bg-primary-600 px-6 py-3.5 text-base font-semibold text-white shadow-lg shadow-primary-600/25 transition-colors hover:bg-primary-700"
+              className="inline-flex items-center justify-center rounded-full bg-primary-600 px-6 py-3.5 text-base font-semibold text-white transition-colors hover:bg-primary-700"
             >
               Watch Demo
             </Link>

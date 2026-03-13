@@ -55,17 +55,17 @@ export default function QSRSpotlight() {
 
         <ScrollReveal delay={0.2}>
           <div className="mt-16 grid sm:grid-cols-3 gap-6 text-center">
-            <div className="rounded-2xl bg-gray-50 p-6">
+            <div className="rounded-2xl bg-[var(--color-surface)] p-6">
               <p className="text-3xl font-black text-primary-600">50+</p>
               <p className="mt-1 text-sm font-medium text-gray-700">orders/hour</p>
               <p className="mt-0.5 text-xs text-gray-500">with 1 staff at counter</p>
             </div>
-            <div className="rounded-2xl bg-gray-50 p-6">
+            <div className="rounded-2xl bg-[var(--color-surface)] p-6">
               <p className="text-3xl font-black text-primary-600">0</p>
               <p className="mt-1 text-sm font-medium text-gray-700">queue lines</p>
               <p className="mt-0.5 text-xs text-gray-500">every phone is a kiosk</p>
             </div>
-            <div className="rounded-2xl bg-gray-50 p-6">
+            <div className="rounded-2xl bg-[var(--color-surface)] p-6">
               <p className="text-3xl font-black text-primary-600">15–30%</p>
               <p className="mt-1 text-sm font-medium text-gray-700">higher AOV</p>
               <p className="mt-0.5 text-xs text-gray-500">smart upsell at checkout</p>

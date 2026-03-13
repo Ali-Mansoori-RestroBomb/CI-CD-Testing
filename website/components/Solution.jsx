@@ -114,23 +114,20 @@ export default function Solution() {
   const { isQSR } = useSegment();
   const SOLUTIONS = isQSR ? SOLUTIONS_QSR : SOLUTIONS_RESTAURANT;
   return (
-    <section id="solution" className="relative bg-dark py-24 md:py-32 overflow-hidden">
-      {/* Subtle accent glow */}
-      <div className="absolute top-1/3 left-1/2 -translate-x-1/2 w-[700px] h-[500px] bg-primary-600/[0.06] rounded-full blur-[150px] pointer-events-none" />
-
+    <section id="solution" className="relative bg-white py-24 md:py-32 overflow-hidden">
       <div className="relative mx-auto max-w-6xl px-6">
         <ScrollReveal>
           <p className="mb-3 text-center text-sm font-semibold uppercase tracking-widest text-primary-500">
             The solution
           </p>
-          <h2 className="mb-4 text-center text-3xl font-bold text-white md:text-5xl">
+          <h2 className="mb-4 text-center text-3xl font-bold text-gray-900 md:text-5xl">
             {isQSR ? (
-              <>A smarter ordering experience for <span className="gradient-text">modern cafés</span></>
+              <>A smarter ordering experience for <span className="text-primary-600">modern cafés</span></>
             ) : (
-              <>The <span className="gradient-text">RestroBomb</span> Way</>
+              <>The <span className="text-primary-600">RestroBomb</span> Way</>
             )}
           </h2>
-          <p className="mx-auto mb-16 max-w-2xl text-center text-white/50">
+          <p className="mx-auto mb-16 max-w-2xl text-center text-gray-500">
             {isQSR
               ? 'RestroBomb helps cafés streamline ordering and operations by letting customers place orders directly from their phone while giving owners powerful insights to run their café more efficiently.'
               : 'Every pain point solved with one platform. Simple, powerful, instant.'}
@@ -140,15 +137,15 @@ export default function Solution() {
         <div className="space-y-6">
           {SOLUTIONS.map((s, i) => (
             <ScrollReveal key={i} delay={i * 0.1}>
-              <div className="group flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-6 rounded-2xl bg-white/[0.03] p-5 sm:p-6 md:p-8 transition-all hover:bg-white/[0.06]">
+              <div className="group flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-6 rounded-2xl bg-[var(--color-surface)] p-5 sm:p-6 md:p-8 transition-all hover:bg-gray-100">
                 {/* Before + Arrow (inline on mobile) */}
                 <div className="flex items-center gap-2 sm:gap-3 sm:w-auto md:w-1/4">
-                  <div className="rounded-full bg-red-500/10 p-1.5 sm:p-2">
-                    <svg className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <div className="rounded-full bg-red-50 p-1.5 sm:p-2">
+                    <svg className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
                     </svg>
                   </div>
-                  <span className="text-sm sm:text-base text-white/40 line-through">{s.before}</span>
+                  <span className="text-sm sm:text-base text-gray-500 line-through">{s.before}</span>
                   <svg className="h-4 w-4 text-primary-500 sm:hidden shrink-0 ml-auto" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
                   </svg>
@@ -163,12 +160,12 @@ export default function Solution() {
 
                 {/* After */}
                 <div className="flex flex-1 items-start gap-3 sm:gap-4">
-                  <div className="rounded-xl bg-primary-600/10 p-2.5 sm:p-3 text-primary-500 shrink-0">
+                  <div className="rounded-xl bg-primary-50 p-2.5 sm:p-3 text-primary-600 shrink-0">
                     {s.icon}
                   </div>
                   <div>
-                    <h3 className="text-base sm:text-lg font-semibold text-white">{s.after}</h3>
-                    <p className="mt-0.5 sm:mt-1 text-sm sm:text-base text-white/50 leading-relaxed">{s.desc}</p>
+                    <h3 className="text-base sm:text-lg font-semibold text-gray-900">{s.after}</h3>
+                    <p className="mt-0.5 sm:mt-1 text-sm sm:text-base text-gray-500 leading-relaxed">{s.desc}</p>
                   </div>
                 </div>
               </div>
@@ -176,8 +173,6 @@ export default function Solution() {
           ))}
         </div>
       </div>
-      {/* Smooth transition to white */}
-      <div className="absolute bottom-0 left-0 right-0 h-32 bg-gradient-to-b from-transparent to-white pointer-events-none" />
     </section>
   );
 }

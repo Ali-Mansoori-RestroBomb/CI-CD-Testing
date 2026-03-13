@@ -114,7 +114,7 @@ export default function HowItWorks() {
   const { isQSR } = useSegment();
   const STEPS = isQSR ? STEPS_QSR : STEPS_RESTAURANT;
   return (
-    <section id="how-it-works" className="bg-white py-24 md:py-32">
+    <section id="how-it-works" className="bg-white py-32 md:py-40">
       <div className="mx-auto max-w-6xl px-6">
         <ScrollReveal>
           <p className="mb-3 text-center text-sm font-semibold uppercase tracking-widest text-primary-600">

@@ -45,19 +45,16 @@ const HIGHLIGHTS = [
 
 export default function WaitlistSection() {
   return (
-    <section className="relative bg-dark py-24 md:py-32 overflow-hidden">
-      {/* Accent glow */}
-      <div className="absolute top-1/3 right-0 w-[500px] h-[500px] bg-primary-600/5 rounded-full blur-[120px] pointer-events-none" />
-
+    <section className="relative bg-white py-24 md:py-32 overflow-hidden">
       <div className="relative mx-auto max-w-7xl px-6">
         <ScrollReveal>
           <p className="mb-3 text-center text-sm font-semibold uppercase tracking-widest text-primary-500">
             Waitlist Management
           </p>
-          <h2 className="mb-4 text-center text-3xl font-bold text-white md:text-5xl">
-            No More <span className="gradient-text">Walk-Aways</span>
+          <h2 className="mb-4 text-center text-3xl font-bold text-gray-900 md:text-5xl">
+            No More <span className="text-primary-600">Walk-Aways</span>
           </h2>
-          <p className="mx-auto mb-16 max-w-2xl text-center text-white/50">
+          <p className="mx-auto mb-16 max-w-2xl text-center text-gray-500">
             Customers scan a QR at the entrance, add their name, and see their live position with an AI-estimated wait time.
             They get notified the moment their table is ready.
           </p>
@@ -68,8 +65,6 @@ export default function WaitlistSection() {
           <ScrollReveal direction="left">
             <div className="relative">
               <WaitlistDemo />
-              {/* Glow behind demo */}
-              <div className="absolute -inset-12 -z-10 rounded-full bg-primary-600/10 blur-[80px]" />
             </div>
           </ScrollReveal>
 
@@ -77,13 +72,13 @@ export default function WaitlistSection() {
           <div className="space-y-6">
             {HIGHLIGHTS.map((h, i) => (
               <ScrollReveal key={i} delay={i * 0.1} direction="right">
-                <div className="group flex gap-4 rounded-2xl bg-white/[0.03] p-6 transition-all hover:bg-white/[0.06]">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-600/10 text-primary-500 group-hover:bg-primary-600/20 transition-colors">
+                <div className="group flex gap-4 rounded-2xl bg-[var(--color-surface)] p-6 transition-all hover:bg-gray-100">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-50 text-primary-600 group-hover:bg-primary-100 transition-colors">
                     {h.icon}
                   </div>
                   <div>
-                    <h4 className="mb-1 text-base font-semibold text-white">{h.title}</h4>
-                    <p className="text-sm text-white/45 leading-relaxed">{h.desc}</p>
+                    <h4 className="mb-1 text-base font-semibold text-gray-900">{h.title}</h4>
+                    <p className="text-sm text-gray-500 leading-relaxed">{h.desc}</p>
                   </div>
                 </div>
               </ScrollReveal>
@@ -92,15 +87,15 @@ export default function WaitlistSection() {
             {/* Before / After mini comparison */}
             <ScrollReveal delay={0.5} direction="right">
               <div className="mt-4 grid grid-cols-2 gap-4">
-                <div className="rounded-xl bg-red-500/[0.07] p-4 text-center">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-red-400/60 mb-2">Before</p>
-                  <p className="text-2xl font-bold text-red-400">~40%</p>
-                  <p className="text-xs text-white/30 mt-1">customers leave during peak wait</p>
+                <div className="rounded-xl bg-red-50 p-4 text-center">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-red-600/80 mb-2">Before</p>
+                  <p className="text-2xl font-bold text-red-600">~40%</p>
+                  <p className="text-xs text-gray-500 mt-1">customers leave during peak wait</p>
                 </div>
-                <div className="rounded-xl bg-green-500/[0.07] p-4 text-center">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-green-400/60 mb-2">After</p>
-                  <p className="text-2xl font-bold text-green-400">~95%</p>
-                  <p className="text-xs text-white/30 mt-1">retention with estimated wait times</p>
+                <div className="rounded-xl bg-green-50 p-4 text-center">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-green-600/80 mb-2">After</p>
+                  <p className="text-2xl font-bold text-green-600">~95%</p>
+                  <p className="text-xs text-gray-500 mt-1">retention with estimated wait times</p>
                 </div>
               </div>
             </ScrollReveal>

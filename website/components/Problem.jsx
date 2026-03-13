@@ -1,103 +1,102 @@
 'use client';
-import { useRef } from 'react';
-import { motion, useScroll, useTransform } from 'framer-motion';
 import ScrollReveal from './ui/ScrollReveal';
 import { useSegment } from '../context/SegmentContext';
 import Link from 'next/link';
+import { PAIN_POINTS_QSR, PAIN_POINTS_RESTAURANT, CLOSING_LINE } from '@/data/painPoints';
 
-const PAIN_ITEMS_QSR = [
-  { title: 'Customers waiting to place orders', desc: 'Long queues at peak mean lost sales and frustrated customers.' },
-  { title: 'Staff missing upsell opportunities', desc: 'No time to suggest drinks or combos when the line is long.' },
-  { title: 'Order mistakes between waiter and kitchen', desc: 'Misheard modifiers and wrong items hurt experience and waste food.' },
-  { title: 'Slow service during peak hours', desc: "One person can't keep up. Tables wait. Revenue drops." },
-  { title: 'Tables staying occupied longer than needed', desc: 'Slower ordering and clearing means fewer turns per day.' },
-];
+const PLATFORM_COLORS = {
+  'Google Reviews': 'bg-gray-100 text-gray-500 border-gray-200',
+  'Zomato': 'bg-gray-100 text-gray-500 border-gray-200',
+  'TripAdvisor': 'bg-gray-100 text-gray-500 border-gray-200',
+  'SoftwareSuggest 2025': 'bg-gray-100 text-gray-500 border-gray-200',
+};
 
-const PAIN_ITEMS_RESTAURANT = [
-  { title: '40% of customers leave during peak', desc: "Because no one took their order in time." },
-  { title: '1 in 5 orders are wrong', desc: 'When a waiter manually relays orders to the kitchen.' },
-  { title: 'Peak-hour chaos', desc: 'No customer data ownership. Manual billing errors. Tables stuck.' },
-  { title: '78% of diners prefer digital menus', desc: "And you're still handing them laminated cards." },
-  { title: '~35% walk away from waitlists', desc: 'No estimated time. They leave and never return.' },
-];
+function StarRating({ count, max = 5 }) {
+  return (
+    <div className="flex gap-0.5">
+      {Array.from({ length: max }, (_, i) => (
+        <svg
+          key={i}
+          className={`h-3.5 w-3.5 ${i < count ? 'text-yellow-500' : 'text-gray-200'}`}
+          viewBox="0 0 20 20"
+          fill="currentColor"
+        >
+          <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
+        </svg>
+      ))}
+    </div>
+  );
+}
+
+function ReviewCard({ quote, source, platform, stars, index }) {
+  const platformClass = PLATFORM_COLORS[platform] || 'bg-gray-100 text-gray-500 border-gray-200';
+  return (
+    <ScrollReveal delay={index * 0.1}>
+      <div className="group relative rounded-xl border border-gray-200 bg-white p-5 sm:p-6 transition-colors hover:border-gray-300">
+        {/* Star rating */}
+        <StarRating count={stars} />
+
+        {/* Quote */}
+        <p className="mt-3 text-base italic leading-relaxed text-gray-700 sm:text-lg">
+          &ldquo;{quote}&rdquo;
+        </p>
+
+        {/* Source + Platform */}
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <span className="text-sm text-gray-500">{source}</span>
+          <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${platformClass}`}>
+            {platform}
+          </span>
+        </div>
+      </div>
+    </ScrollReveal>
+  );
+}
 
 export default function Problem() {
   const { isQSR } = useSegment();
-  const sectionRef = useRef(null);
-  const { scrollYProgress } = useScroll({
-    target: sectionRef,
-    offset: ['start end', 'end start'],
-  });
-  const bgY = useTransform(scrollYProgress, [0, 0.5, 1], ['0%', '15%', '30%']);
-  const opacity = useTransform(scrollYProgress, [0, 0.2], [0.6, 1]);
-  const PAINS = isQSR ? PAIN_ITEMS_QSR : PAIN_ITEMS_RESTAURANT;
-  const headline = isQSR
-    ? "Running a busy café shouldn't feel chaotic"
-    : 'Your restaurant is bleeding money every day';
+  const PAINS = isQSR ? PAIN_POINTS_QSR : PAIN_POINTS_RESTAURANT;
+  const headline = 'Sound familiar?';
   const intro = isQSR
-    ? 'During rush hours most cafés struggle with the same problems.'
-    : 'Every day without a digital system costs you customers, revenue, and reputation.';
-  const closing = isQSR
-    ? 'These small issues reduce customer experience and revenue every day.'
-    : 'Sound familiar? There’s a better way.';
+    ? 'Real reviews from real customers at cafes just like yours.'
+    : 'Real reviews from real customers and real restaurant software users.';
 
   return (
-    <section id="problem" ref={sectionRef} className="relative bg-dark py-24 sm:py-28 md:py-36 overflow-hidden">
-      {/* Ambient glow */}
-      <motion.div
-        style={{ y: bgY }}
-        className="absolute top-1/4 -left-40 w-[500px] h-[500px] bg-red-600/[0.05] rounded-full blur-[150px] pointer-events-none"
-      />
-      <motion.div
-        style={{ y: bgY }}
-        className="absolute bottom-1/4 -right-40 w-[400px] h-[400px] bg-orange-600/[0.05] rounded-full blur-[120px] pointer-events-none"
-      />
-      <div
-        className="pointer-events-none absolute inset-0 opacity-[0.02]"
-        style={{ backgroundImage: 'url("data:image/svg+xml,%3Csvg viewBox=\'0 0 256 256\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cfilter id=\'n\'%3E%3CfeTurbulence type=\'fractalNoise\' baseFrequency=\'0.9\' numOctaves=\'4\' stitchTiles=\'stitch\'/%3E%3C/filter%3E%3Crect width=\'100%25\' height=\'100%25\' filter=\'url(%23n)\'/%3E%3C/svg%3E")' }}
-      />
-
-      <motion.div style={{ opacity }} className="relative mx-auto max-w-3xl px-5 sm:px-6">
+    <section id="problem" className="relative bg-[var(--color-surface)] py-24 sm:py-28 md:py-36 overflow-hidden">
+      <div className="relative mx-auto max-w-3xl px-5 sm:px-6">
         <ScrollReveal>
-          <p className="mb-4 text-xs font-semibold uppercase tracking-[0.2em] text-red-400/80">
+          <p className="mb-4 text-xs font-semibold uppercase tracking-[0.2em] text-red-500/80">
             {isQSR ? 'The daily struggle' : 'The brutal truth'}
           </p>
-          <h2 className="mb-6 text-3xl font-bold leading-tight text-white sm:text-4xl md:text-5xl md:leading-tight">
+          <h2 className="mb-6 text-3xl font-bold leading-tight text-gray-900 sm:text-4xl md:text-5xl md:leading-tight">
             {headline}
           </h2>
-          <p className="mb-14 text-lg text-white/50 leading-relaxed">
+          <p className="mb-14 text-lg text-gray-500 leading-relaxed">
             {intro}
           </p>
         </ScrollReveal>
 
-        <ul className="space-y-8 sm:space-y-10">
+        <div className="space-y-4 sm:space-y-5">
           {PAINS.map((item, i) => (
-            <ScrollReveal key={i} delay={i * 0.08}>
-              <li className="group flex gap-6">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/[0.03] text-sm font-semibold text-white/60 transition-colors group-hover:border-red-500/40 group-hover:bg-red-500/10 group-hover:text-red-400">
-                  {i + 1}
-                </span>
-                <div>
-                  <h3 className="text-lg font-semibold text-white sm:text-xl">
-                    {item.title}
-                  </h3>
-                  <p className="mt-1 text-sm text-white/45 leading-relaxed sm:text-base">
-                    {item.desc}
-                  </p>
-                </div>
-              </li>
-            </ScrollReveal>
+            <ReviewCard
+              key={i}
+              quote={item.quote}
+              source={item.source}
+              platform={item.platform}
+              stars={item.stars}
+              index={i}
+            />
           ))}
-        </ul>
+        </div>
 
         <ScrollReveal delay={0.4}>
-          <p className="mt-14 text-center text-base text-white/50 sm:text-lg">
-            {closing}
+          <p className="mt-14 text-center text-lg font-bold text-gray-800 sm:text-xl">
+            {CLOSING_LINE}
           </p>
           <div className="mt-8 flex flex-col items-center gap-4 sm:flex-row sm:justify-center">
             <Link
               href="#solution"
-              className="inline-flex items-center gap-2 rounded-full border border-primary-500/50 bg-primary-500/10 px-6 py-3.5 text-sm font-semibold text-primary-400 transition-colors hover:border-primary-500 hover:bg-primary-500/20"
+              className="inline-flex items-center gap-2 rounded-full border border-primary-500/50 bg-primary-50 px-6 py-3.5 text-sm font-semibold text-primary-600 transition-colors hover:border-primary-500 hover:bg-primary-100"
             >
               See how RestroBomb solves this
               <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -106,7 +105,7 @@ export default function Problem() {
             </Link>
           </div>
         </ScrollReveal>
-      </motion.div>
+      </div>
     </section>
   );
 }

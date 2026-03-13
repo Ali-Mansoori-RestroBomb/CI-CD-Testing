@@ -4,7 +4,19 @@ import { motion, AnimatePresence } from 'framer-motion';
 import ScrollReveal from './ui/ScrollReveal';
 import { useSegment, SEGMENTS } from '../context/SegmentContext';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api/v1';
+/** API base for lead form. Must be set at build time for production (NEXT_PUBLIC_API_URL). */
+function getApiBase() {
+  if (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_API_URL) {
+    return process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, '');
+  }
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host === 'restrobomb.com' || host === 'www.restrobomb.com') {
+      return 'https://app.restrobomb.com/api/v1';
+    }
+  }
+  return 'http://localhost:5000/api/v1';
+}
 
 const SEGMENT_OPTIONS = [
   { value: 'qsr', label: 'QSR / Cafe' },
@@ -44,7 +56,7 @@ export default function LeadForm() {
     setLoading(true);
 
     try {
-      const res = await fetch(`${API_URL}/public/leads`, {
+      const res = await fetch(`${getApiBase()}/public/leads`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -77,9 +89,6 @@ export default function LeadForm() {
 
   return (
     <section id="lead-form" className="relative bg-dark py-24 md:py-32 overflow-hidden">
-      {/* Background glow */}
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[600px] bg-primary-600/8 rounded-full blur-[150px] pointer-events-none" />
-
       <div className="relative mx-auto max-w-2xl px-6">
         <ScrollReveal>
           <p className="mb-3 text-center text-sm font-semibold uppercase tracking-widest text-primary-500">
@@ -245,7 +254,7 @@ export default function LeadForm() {
                 disabled={loading}
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
-                className="w-full rounded-xl bg-primary-600 py-4 text-lg font-semibold text-white shadow-lg shadow-primary-600/25 transition-colors hover:bg-primary-700 disabled:opacity-50 cursor-pointer"
+                className="w-full rounded-xl bg-primary-600 py-4 text-lg font-semibold text-white transition-colors hover:bg-primary-700 disabled:opacity-50 cursor-pointer"
               >
                 {loading ? (
                   <span className="flex items-center justify-center gap-2">

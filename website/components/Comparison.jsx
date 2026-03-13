@@ -3,7 +3,7 @@ import ScrollReveal from './ui/ScrollReveal';
 import { motion } from 'framer-motion';
 
 const ROWS = [
-  { feature: 'Pricing model', restrobomb: 'Flat monthly (₹699–2,499)', petpooja: 'Custom / enterprise', dotpe: 'Per-transaction fee + custom', posist: 'Enterprise / custom' },
+  { feature: 'Pricing model', restrobomb: 'Flat monthly (₹999–9,599)', petpooja: 'Custom / enterprise', dotpe: 'Per-transaction fee + custom', posist: 'Enterprise / custom' },
   { feature: 'QR ordering (no app)', restrobomb: 'Yes', petpooja: 'Yes', dotpe: 'Yes', posist: 'Yes' },
   { feature: 'Kitchen display (KDS)', restrobomb: 'Yes', petpooja: 'Yes', dotpe: 'Yes', posist: 'Yes' },
   { feature: 'AI menu chat / smart suggestions', restrobomb: 'Yes', petpooja: 'Not a stated focus', dotpe: 'Not a stated focus', posist: 'Not a stated focus' },
@@ -58,7 +58,18 @@ export default function Comparison() {
           </div>
         </motion.div>
 
-        <p className="mt-6 text-center text-sm text-gray-500">
+        <div className="mt-8 flex flex-wrap justify-center gap-3">
+          <a href="/vs/petpooja" className="text-sm font-medium text-primary-600 hover:text-primary-700 transition-colors">
+            RestroBomb vs Petpooja →
+          </a>
+          <a href="/vs/dotpe" className="text-sm font-medium text-primary-600 hover:text-primary-700 transition-colors">
+            RestroBomb vs DotPe →
+          </a>
+          <a href="/vs/posist" className="text-sm font-medium text-primary-600 hover:text-primary-700 transition-colors">
+            RestroBomb vs POSist →
+          </a>
+        </div>
+        <p className="mt-4 text-center text-sm text-gray-500">
           Flat monthly pricing. Built for cafés and QSRs first.
         </p>
       </div>

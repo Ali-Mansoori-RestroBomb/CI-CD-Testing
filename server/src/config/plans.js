@@ -39,6 +39,8 @@ export const PLAN_FEATURES = {
   starter: {
     ...ALL_FALSE,
     tableLimit: 15,
+    push: true,
+    splitBill: true,
   },
   growth: {
     tableLimit: null,
@@ -138,9 +140,9 @@ export const PLAN_FEATURES = {
 
 /** India prices: monthly (INR). Yearly = 10 × monthly (2 months free). */
 export const PLAN_PRICES_INR = {
-  starter: { monthly: 999, yearly: 9990 },
-  growth: { monthly: 2499, yearly: 24990 },
-  pro: { monthly: 6999, yearly: 69990 },
+  starter: { monthly: 1799, yearly: 17990 },
+  growth: { monthly: 4799, yearly: 47990 },
+  pro: { monthly: 9599, yearly: 95990 },
   enterprise: { monthly: null, yearly: null },
 };
 
@@ -213,36 +215,36 @@ export const SEGMENT_PLAN_TEMPLATES = {
     tier: 'custom',
     featureOverrides: CAFE_STARTER_OVERRIDES,
     label: 'Cafe Starter',
-    monthlyPrice: 699,
-    yearlyPrice: 6990,
+    monthlyPrice: 999,
+    yearlyPrice: 9990,
   },
   cafe_growth: {
     tier: 'custom',
     featureOverrides: CAFE_GROWTH_OVERRIDES,
     label: 'Cafe Growth',
-    monthlyPrice: 1499,
-    yearlyPrice: 14990,
+    monthlyPrice: 2499,
+    yearlyPrice: 24990,
   },
   restaurant_starter: {
     tier: 'starter',
     featureOverrides: {},
     label: 'Restaurant Starter',
-    monthlyPrice: 999,
-    yearlyPrice: 9990,
+    monthlyPrice: 1799,
+    yearlyPrice: 17990,
   },
   restaurant_growth: {
     tier: 'growth',
     featureOverrides: {},
     label: 'Restaurant Growth',
-    monthlyPrice: 2499,
-    yearlyPrice: 24990,
+    monthlyPrice: 4799,
+    yearlyPrice: 47990,
   },
   restaurant_pro: {
     tier: 'pro',
     featureOverrides: {},
     label: 'Restaurant Pro',
-    monthlyPrice: 4999,
-    yearlyPrice: 49990,
+    monthlyPrice: 9599,
+    yearlyPrice: 95990,
   },
 };
 

@@ -19,7 +19,7 @@ Segment is set in `Restaurant.segment` and drives labels, KDS mode, AI persona, 
 
 ### Cafe Plans
 
-| Feature | Cafe Starter (₹699/mo) | Cafe Growth (₹1,499/mo) |
+| Feature | Cafe Starter (₹999/mo) | Cafe Growth (₹2,499/mo) |
 |---------|------------------------|--------------------------|
 | Table/spot limit | 10 | Unlimited |
 | Cafe Mode KDS | Yes | Yes |
@@ -42,10 +42,12 @@ Segment is set in `Restaurant.segment` and drives labels, KDS mode, AI persona, 
 | Kitchen Narrator | No | No |
 | Room Service | No | No |
 
+Cafe plans do not include AI features (Mood, Menu Chat, Digest), Delivery, Waitlist, Invoice PDF, or Group Orders. Prices from `server/src/config/plans.js` SEGMENT_PLAN_TEMPLATES.
+
 ### QSR / Restaurant Plans
 
-| Feature | Starter (₹999/mo) | Growth (₹2,499/mo) | Pro (₹6,999/mo) |
-|---------|-------------------|---------------------|-------------------|
+| Feature | Starter (₹1,799/mo) | Growth (₹4,799/mo) | Pro (₹9,599/mo) |
+|---------|---------------------|---------------------|-------------------|
 | Table limit | 15 | Unlimited | Unlimited |
 | KDS | Basic | Wave + Rail + Cafe | Wave + Rail + Cafe + Narrator |
 | Mood Engine (AI) | No | Yes | Yes |
@@ -71,6 +73,8 @@ Segment is set in `Restaurant.segment` and drives labels, KDS mode, AI persona, 
 | Menu Matrix | No | No | Yes |
 | Purchase Suggestions | No | No | Yes |
 | Dish Profitability | No | No | Yes |
+
+Prices from `server/src/config/plans.js` PLAN_PRICES_INR.
 
 ---
 

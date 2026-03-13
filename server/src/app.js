@@ -41,9 +41,15 @@ const app = express();
 app.set('trust proxy', 1);
 
 const ALLOWED_PORTS = [3000, 5173, 5174, 5175, 5176, 5177, 5178, 5179, 5180, 5181];
+/** WEBSITE_URL: marketing site (e.g. https://restrobomb.com) — for lead form CORS. Comma-separate for www + non-www. */
+const websiteUrls = (process.env.WEBSITE_URL || '')
+  .split(',')
+  .map((u) => u.trim())
+  .filter(Boolean);
 const allowedOrigins = [
   process.env.CLIENT_URL,
   process.env.PWA_URL,
+  ...websiteUrls,
   ...(process.env.NODE_ENV !== 'production'
     ? [...ALLOWED_PORTS.map((p) => `http://localhost:${p}`), ...ALLOWED_PORTS.map((p) => `http://127.0.0.1:${p}`)]
     : []),

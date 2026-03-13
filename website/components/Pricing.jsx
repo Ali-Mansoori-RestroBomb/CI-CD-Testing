@@ -4,158 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import ScrollReveal from './ui/ScrollReveal';
 import Button from './ui/Button';
 import { useSegment } from '../context/SegmentContext';
-
-const PLANS_RESTAURANT = [
-  {
-    tier: 'starter',
-    name: 'Starter',
-    emoji: '🌱',
-    price: '₹999',
-    usd: '$12',
-    period: '/mo',
-    tagline: 'Up to 15 tables · Go digital',
-    features: [
-      'QR code per table',
-      'Customer PWA — no app download',
-      'Kitchen Display (KDS) — real-time',
-      'Auto-print thermal receipt',
-      'Table map — live floor plan',
-      'Menu management + images',
-      'Returning customer detection',
-      'Reviews & complaints system',
-      'GST-compliant receipts',
-      'Basic stats + 2 staff roles',
-    ],
-    excluded: ['AI features', 'Delivery', 'Waitlist', 'Full analytics'],
-    cta: 'Start with Starter',
-    highlight: false,
-  },
-  {
-    tier: 'growth',
-    name: 'Growth',
-    emoji: '🚀',
-    price: '₹2,499',
-    usd: '$29',
-    period: '/mo',
-    tagline: 'Unlimited tables · AI-powered',
-    badge: 'Most Popular',
-    features: [
-      'Everything in Starter, plus:',
-      '🤖 AI Mood + Menu Chat + Digest',
-      '🛵 COD Delivery — zero commission',
-      '👥 Group ordering — shared cart',
-      '📊 Full analytics + dish intelligence',
-      '📋 Waitlist + merged tables',
-      '🧾 Invoice PDF + Web Push',
-      '📥 CSV import + 3 staff roles',
-      'Unlimited tables',
-    ],
-    savings: 'Unlimited tables, full analytics',
-    cta: 'Get Growth',
-    highlight: true,
-  },
-  {
-    tier: 'pro',
-    name: 'Pro Chain',
-    emoji: '🏢',
-    price: '₹6,999',
-    usd: '$79',
-    period: '/mo',
-    tagline: 'Up to 5 branches',
-    features: [
-      'Everything in Growth, plus:',
-      'Multi-branch (up to 5)',
-      'White-label customer PWA',
-      'Custom domain',
-      'Cross-branch analytics',
-      'Priority WhatsApp support',
-      'Early feature access',
-    ],
-    cta: 'Get Pro Chain',
-    highlight: false,
-  },
-  {
-    tier: 'enterprise',
-    name: 'Enterprise',
-    emoji: '🌍',
-    price: 'Custom',
-    period: '',
-    tagline: '5+ branches · Full API',
-    features: [
-      'Everything in Pro, plus:',
-      'Unlimited branches',
-      'Custom API (POS/ERP)',
-      'Dedicated infrastructure',
-      '99.9% SLA + account manager',
-      'Custom development',
-    ],
-    cta: 'Contact Sales',
-    highlight: false,
-  },
-];
-
-const PLANS_QSR = [
-  {
-    tier: 'cafe_starter',
-    name: 'Cafe Starter',
-    emoji: '☕',
-    price: '₹699',
-    usd: '$8',
-    period: '/mo',
-    tagline: 'Up to 10 tables/spots · Go digital',
-    features: [
-      'QR code per counter/table',
-      'Customer PWA — no app download',
-      'Kitchen Display (KDS)',
-      'Cafe mode — batch by item',
-      'Combo deals & offers',
-      'Menu + daily stock limits',
-      'Reviews & complaints',
-      'Basic stats',
-    ],
-    cta: 'Start with Cafe Starter',
-    highlight: false,
-  },
-  {
-    tier: 'cafe_growth',
-    name: 'Cafe Growth',
-    emoji: '🚀',
-    price: '₹1,499',
-    usd: '$17',
-    period: '/mo',
-    tagline: 'Unlimited · AI + combos + analytics',
-    badge: 'Most Popular',
-    features: [
-      'Everything in Cafe Starter, plus:',
-      '🤖 AI Mood + Menu Chat',
-      '📊 Full analytics + upsell ROI',
-      '🧾 Invoice PDF + Web Push',
-      '📋 Shift reports',
-      'Unlimited tables/spots',
-    ],
-    savings: 'Zero queue. Higher AOV.',
-    cta: 'Get Cafe Growth',
-    highlight: true,
-  },
-  {
-    tier: 'pro',
-    name: 'Pro Chain',
-    emoji: '🏢',
-    price: '₹4,999',
-    usd: '$59',
-    period: '/mo',
-    tagline: 'Up to 5 branches',
-    features: [
-      'Everything in Cafe Growth, plus:',
-      'Multi-branch (up to 5)',
-      'White-label PWA',
-      'Custom domain',
-      'Cross-branch analytics',
-    ],
-    cta: 'Get Pro Chain',
-    highlight: false,
-  },
-];
+import { CAFE_PLANS, RESTAURANT_PLANS } from '@/data/pricing';
 
 /* ── Mobile: tab-based pricing ── */
 function MobilePricing({ plans }) {
@@ -178,11 +27,11 @@ function MobilePricing({ plans }) {
             onClick={() => setActiveIdx(i)}
             className={`shrink-0 rounded-full px-4 py-2 text-xs font-semibold transition-all ${
               i === activeIdx
-                ? 'bg-primary-600 text-white shadow-lg shadow-primary-600/20'
+                ? 'bg-primary-600 text-white'
                 : 'bg-gray-100 text-gray-500'
             }`}
           >
-            {p.emoji} {p.name}
+            {p.name}
           </button>
         ))}
       </div>
@@ -197,7 +46,7 @@ function MobilePricing({ plans }) {
           transition={{ duration: 0.25 }}
           className={`rounded-2xl p-6 ${
             plan.highlight
-              ? 'bg-white shadow-lg shadow-primary-600/10 ring-1 ring-primary-600/30'
+              ? 'bg-white shadow-lg ring-1 ring-primary-600/30'
               : 'bg-gray-50/80'
           }`}
         >
@@ -272,7 +121,7 @@ function DesktopPricing({ plans }) {
           transition={{ duration: 0.5, delay: idx * 0.1 }}
           className={`relative flex flex-col rounded-2xl p-6 lg:p-7 ${
             plan.highlight
-              ? 'bg-white shadow-xl shadow-primary-600/10 ring-1 ring-primary-600/30 md:scale-[1.03] z-10'
+              ? 'bg-white shadow-lg ring-1 ring-primary-600/30 md:scale-[1.03] z-10'
               : 'bg-gray-50/80'
           }`}
         >
@@ -284,7 +133,6 @@ function DesktopPricing({ plans }) {
 
           <div className="mb-5">
             <div className="flex items-center gap-2 mb-1">
-              <span className="text-xl">{plan.emoji}</span>
               <h3 className="text-lg font-bold text-gray-900">{plan.name}</h3>
             </div>
             <p className="text-xs text-gray-400">{plan.tagline}</p>
@@ -348,7 +196,7 @@ function DesktopPricing({ plans }) {
 
 export default function Pricing() {
   const { isQSR } = useSegment();
-  const plans = isQSR ? PLANS_QSR : PLANS_RESTAURANT;
+  const plans = isQSR ? CAFE_PLANS : RESTAURANT_PLANS;
 
   return (
     <section id="pricing" className="bg-white py-20 sm:py-24 md:py-32">
@@ -365,7 +213,7 @@ export default function Pricing() {
           </p>
           <p className="mx-auto mb-12 sm:mb-16 max-w-xl text-center text-xs sm:text-sm text-primary-600 font-medium">
             {isQSR
-              ? 'Cafe Growth includes AI, analytics, and shift reports — no queue, higher AOV.'
+              ? 'Cafe Growth: analytics, upsell, and shift reports — no queue, higher AOV.'
               : 'One flat fee. No per-order commission.'}
           </p>
         </ScrollReveal>

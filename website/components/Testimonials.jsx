@@ -2,8 +2,6 @@
 import { useEffect, useRef } from 'react';
 import { motion, useInView, useMotionValue, useSpring, useTransform } from 'framer-motion';
 import ScrollReveal from './ui/ScrollReveal';
-import ParallaxSection from './ui/ParallaxSection';
-
 function AnimatedCounter({ target, suffix = '', prefix = '' }) {
   const ref = useRef(null);
   const isInView = useInView(ref, { once: true });
@@ -72,10 +70,7 @@ const STATS = [
 export default function Testimonials() {
   return (
     <section id="testimonials" className="relative bg-dark py-24 md:py-32 overflow-hidden">
-      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[600px] h-[300px] bg-primary-600/10 rounded-full blur-[120px] pointer-events-none" />
-
-      <ParallaxSection speed={0.15} className="relative">
-        <div className="relative mx-auto max-w-6xl px-5 sm:px-6">
+      <div className="relative mx-auto max-w-6xl px-5 sm:px-6">
           <ScrollReveal>
             <p className="mb-3 text-center text-sm font-semibold uppercase tracking-widest text-primary-500">
               What you get
@@ -120,8 +115,7 @@ export default function Testimonials() {
               </ScrollReveal>
             ))}
           </div>
-        </div>
-      </ParallaxSection>
+      </div>
     </section>
   );
 }

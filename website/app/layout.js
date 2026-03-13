@@ -15,21 +15,18 @@ const dmSans = DM_Sans({
 });
 
 export const metadata = {
-  title: "RestroBomb — Your Restaurant, Digitally Supercharged",
-  description:
-    "QR table ordering, AI menu chat, real-time kitchen display. One platform for modern restaurants.",
+  title: "RestroBomb — Restaurant Management Software India | QR Ordering, KDS & AI",
+  description: "India's smartest restaurant management platform. QR scan-to-order, real-time kitchen display, AI-powered upselling & analytics. Cafe plans from ₹999/month. Free trial.",
   openGraph: {
-    title: "RestroBomb",
-    description:
-      "QR table ordering, AI menu chat, real-time kitchen display. One platform for modern restaurants.",
+    title: "RestroBomb — Restaurant Management Software India",
+    description: "QR scan-to-order, real-time kitchen display, AI-powered upselling & analytics. Cafe plans from ₹999/month.",
     images: ["/logo-dark.png"],
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
-    title: "RestroBomb — Your Restaurant, Digitally Supercharged",
-    description:
-      "QR table ordering, AI menu chat, real-time kitchen display. One platform for modern restaurants.",
+    title: "RestroBomb — Restaurant Management Software India | QR Ordering, KDS & AI",
+    description: "QR scan-to-order, real-time kitchen display, AI-powered upselling & analytics. Cafe plans from ₹999/month.",
   },
 };
 

@@ -6,6 +6,7 @@ import {
   getPlanDisplayName,
   SEGMENT_PLAN_TEMPLATES,
   FEATURE_LABELS,
+  FEATURE_DESCRIPTIONS,
   FEATURE_KEYS_ORDERING,
   FEATURE_KEYS_CAFE,
   FEATURE_KEYS_RESTAURANT,
@@ -450,7 +451,7 @@ export default function RestaurantsPage() {
                     <p className="text-xs text-gray-500">{title}</p>
                     <div className="flex flex-wrap gap-x-4 gap-y-1">
                       {keys.filter((k) => ALL_FEATURE_KEYS.includes(k)).map((key) => (
-                        <label key={key} className="flex cursor-pointer items-center gap-1.5 text-sm">
+                        <label key={key} className="flex cursor-pointer items-center gap-1.5 text-sm" title={FEATURE_DESCRIPTIONS[key]}>
                           <input
                             type="checkbox"
                             checked={planModal.featureChecks[key] === true}

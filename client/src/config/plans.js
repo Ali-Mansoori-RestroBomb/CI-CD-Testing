@@ -38,6 +38,8 @@ export const PLAN_FEATURES = {
   starter: {
     ...ALL_FALSE,
     tableLimit: 15,
+    push: true,
+    splitBill: true,
   },
   growth: {
     tableLimit: null,
@@ -136,9 +138,9 @@ export const PLAN_FEATURES = {
 };
 
 export const PLAN_PRICES_INR = {
-  starter: { monthly: 999, yearly: 9990 },
-  growth: { monthly: 2499, yearly: 24990 },
-  pro: { monthly: 6999, yearly: 69990 },
+  starter: { monthly: 1799, yearly: 17990 },
+  growth: { monthly: 4799, yearly: 47990 },
+  pro: { monthly: 9599, yearly: 95990 },
   enterprise: { monthly: null, yearly: null },
 };
 
@@ -147,8 +149,8 @@ export const SEGMENT_PLAN_TEMPLATES = {
   cafe_starter: {
     tier: 'custom',
     label: 'Cafe Starter',
-    monthlyPrice: 699,
-    yearlyPrice: 6990,
+    monthlyPrice: 999,
+    yearlyPrice: 9990,
     featureOverrides: {
       tableLimit: 10,
       push: true,
@@ -160,8 +162,8 @@ export const SEGMENT_PLAN_TEMPLATES = {
   cafe_growth: {
     tier: 'custom',
     label: 'Cafe Growth',
-    monthlyPrice: 1499,
-    yearlyPrice: 14990,
+    monthlyPrice: 2499,
+    yearlyPrice: 24990,
     featureOverrides: {
       tableLimit: null,
       push: true,
@@ -180,22 +182,22 @@ export const SEGMENT_PLAN_TEMPLATES = {
   restaurant_starter: {
     tier: 'starter',
     label: 'Restaurant Starter',
-    monthlyPrice: 999,
-    yearlyPrice: 9990,
+    monthlyPrice: 1799,
+    yearlyPrice: 17990,
     featureOverrides: {},
   },
   restaurant_growth: {
     tier: 'growth',
     label: 'Restaurant Growth',
-    monthlyPrice: 2499,
-    yearlyPrice: 24990,
+    monthlyPrice: 4799,
+    yearlyPrice: 47990,
     featureOverrides: {},
   },
   restaurant_pro: {
     tier: 'pro',
     label: 'Restaurant Pro',
-    monthlyPrice: 4999,
-    yearlyPrice: 49990,
+    monthlyPrice: 9599,
+    yearlyPrice: 95990,
     featureOverrides: {},
   },
 };
@@ -299,38 +301,69 @@ export const FEATURE_LABELS = {
   purchaseSuggestions: 'Smart purchase suggestions (AI-based reorder)',
 };
 
+/** One-line descriptions for tooltips (superadmin, marketing). */
+export const FEATURE_DESCRIPTIONS = {
+  mood: 'AI suggests dishes based on customer mood picked at start of order.',
+  analytics: 'Revenue, order volume, dish performance, and trend charts.',
+  digest: 'Weekly AI briefing: observations, analysis, and recommended actions.',
+  delivery: 'COD delivery orders with rider assignment and Fleet PWA.',
+  waitlist: 'Queue management, table assignment, and merged tables.',
+  groupOrder: 'Shared cart — multiple customers add to one order.',
+  push: 'Web push for order status and marketing campaigns.',
+  invoice: 'GST-compliant PDF invoice and email to customer.',
+  csvImport: 'Bulk import menu items from CSV file.',
+  onlinePayments: 'Razorpay, Cashfree, PhonePe, Paytm integration.',
+  roomService: 'Hotel room ordering with captain approval flow.',
+  cafeMode: 'Counter-style: batch by item, Make Next KDS, queue view.',
+  upsell: 'AI and rule-based add-on suggestions at cart and checkout.',
+  sizeNudge: 'Inline size/variant buttons to nudge Half/Full, etc.',
+  repeatCustomer: '"Your Usual?" prompt for returning customers.',
+  waveKds: 'Course-based cooking stages (Starters → Mains → Drinks).',
+  customerCourseTracking: 'PWA shows progress bar for course completion.',
+  kitchenNarrator: 'Claude AI reads order aloud on KDS for hands-free.',
+  adaptiveEta: 'ETA learns from your kitchen’s actual prep times.',
+  captainApp: 'Approve or reject room service orders before kitchen.',
+  whatsappKitchenAlerts: 'WhatsApp alerts to kitchen on new orders.',
+  inventory: 'Ingredients, recipes, suppliers, POs, and waste logs.',
+  shiftReports: 'Z-Report for shift close and daily reconciliation.',
+  splitBill: 'Split order total across multiple payers.',
+  profitabilityAnalytics: 'Per-dish cost, margin, and profit analysis.',
+  menuMatrix: 'Star / Plow Horse / Puzzle / Dog menu engineering.',
+  purchaseSuggestions: 'AI reorder suggestions based on usage trends.',
+};
+
 /** Base monthly price (INR) for custom plan builder. */
-export const BASE_PRICE_CUSTOM = 499;
+export const BASE_PRICE_CUSTOM = 699;
 
 /** Per-feature add-on monthly price (INR) for itemized price chart. Use 0 for "included in base". */
 export const FEATURE_PRICES_INR = {
-  mood: 100,
-  analytics: 200,
+  mood: 200,
+  analytics: 300,
   digest: 100,
-  delivery: 150,
+  delivery: 200,
   waitlist: 100,
   groupOrder: 50,
   push: 50,
   invoice: 50,
   csvImport: 50,
-  onlinePayments: 150,
+  onlinePayments: 200,
   roomService: 100,
   cafeMode: 150,
-  upsell: 150,
+  upsell: 250,
   sizeNudge: 0,
   repeatCustomer: 100,
-  waveKds: 200,
+  waveKds: 300,
   customerCourseTracking: 50,
-  kitchenNarrator: 150,
+  kitchenNarrator: 300,
   adaptiveEta: 50,
   captainApp: 100,
   whatsappKitchenAlerts: 50,
-  inventory: 200,
+  inventory: 300,
   shiftReports: 100,
   splitBill: 50,
-  profitabilityAnalytics: 200,
-  menuMatrix: 150,
-  purchaseSuggestions: 150,
+  profitabilityAnalytics: 350,
+  menuMatrix: 250,
+  purchaseSuggestions: 250,
 };
 
 const YEARLY_MULTIPLIER = 10;

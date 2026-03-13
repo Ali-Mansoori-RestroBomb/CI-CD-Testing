@@ -20,9 +20,9 @@ const NAV_GROUPS = [
   ]},
   { section: 'Menu & Spots', cafeSection: 'Menu & Spots', links: [
     { to: '/menu', label: 'Menu', roles: ['owner', 'manager'] },
-    { to: '/menu/upsell', label: 'Waiter upsell', cafeLabel: 'Counter upsell', roles: ['owner', 'manager'] },
-    { to: '/upsell-settings', label: 'Upsell settings', roles: ['owner', 'manager'] },
-    { to: '/menu/intelligence', label: 'Menu Intelligence', roles: ['owner', 'manager'] },
+    { to: '/menu/upsell', label: 'Waiter upsell', cafeLabel: 'Counter upsell', feature: 'upsell', roles: ['owner', 'manager'] },
+    { to: '/upsell-settings', label: 'Upsell settings', feature: 'upsell', roles: ['owner', 'manager'] },
+    { to: '/menu/intelligence', label: 'Menu Intelligence', feature: 'analytics', roles: ['owner', 'manager'] },
     { to: '/menu/service-slots', label: 'Service slots', cafeLabel: 'Shift hours', roles: ['owner', 'manager'] },
     { to: '/offers', label: 'Offers', roles: ['owner', 'manager'] },
     { to: '/tables', label: 'Tables', cafeLabel: 'Spots', roles: ['owner', 'manager', 'cashier'] },

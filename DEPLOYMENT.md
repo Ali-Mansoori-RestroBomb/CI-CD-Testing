@@ -103,9 +103,12 @@ SMTP_PASS=
 SMTP_FROM=noreply@restrobomb.com
 
 # Optional: DO Spaces, Web Push, Twilio (see server/.env.example)
+
+# Marketing website (restrobomb.com) — for lead form CORS. Comma-separate if you use both www and non-www.
+WEBSITE_URL=https://restrobomb.com,https://www.restrobomb.com
 ```
 
-Use your real domain for `CLIENT_URL` and `LOGIN_URL`. For per-restaurant PWA subdomains (`restaurantname.restrobomb.com`), set `PWA_DOMAIN=restrobomb.com` and see [§7](#7-per-restaurant-pwa-subdomains-restaurantnamerestrobombcom).
+Use your real domain for `CLIENT_URL` and `LOGIN_URL`. Add `WEBSITE_URL` if your marketing site (restrobomb.com) is on a different domain than the dashboard — required for the lead form to submit. For per-restaurant PWA subdomains (`restaurantname.restrobomb.com`), set `PWA_DOMAIN=restrobomb.com` and see [§7](#7-per-restaurant-pwa-subdomains-restaurantnamerestrobombcom).
 
 ### 3.2 Dashboard client (build-time)
 
@@ -127,6 +130,16 @@ VITE_API_BASE_URL=https://app.restrobomb.com/api/v1
 ```
 
 If the PWA is served at a different domain (e.g. `https://order.restrobomb.com`), use that for the PWA’s API base so requests go to the same API origin or your proxy.
+
+### 3.4 Marketing website (build-time)
+
+Create `website/.env.production` (or set in Vercel/hosting env):
+
+```env
+NEXT_PUBLIC_API_URL=https://app.restrobomb.com/api/v1
+```
+
+Required for the lead form to work in production. Without it, the form may post to localhost and fail. The server must also have `WEBSITE_URL` in CORS (see §3.1).
 
 ---
 

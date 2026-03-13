@@ -64,6 +64,18 @@ Copy `.env.e2e.example` to `.env.e2e` and adjust if needed. Load with `dotenv` o
 5. **Customer**: Asserts PWA shows the status update (e.g. Ready/Served).
 6. **Owner**: Goes to Tables, closes the table session. **Customer**: Asserts goodbye view (“Goodbye” / “Scan again to order”) on the PWA.
 
+## Manual Test Case Documents
+
+- **`TEST-CASES-FULL-PROJECT.md`** — Manual E2E test cases for the entire platform (auth, onboarding, menu, orders, kitchen, PWA, delivery, waitlist, analytics, inventory, etc.)
+- **`TEST-CASES-PRICING-PLAN-GATING.md`** — Manual test cases for pricing tiers, plan gating, custom plans, and feature access
+
+## Testing on Production
+
+See **`README-PRODUCTION-TESTING.md`** for:
+- Manual testing against production (recommended)
+- Automated E2E against production (env config, CORS, cleanup)
+- Staging best practices
+
 ## Scripts
 
 - `npm test` – run E2E tests (headless)

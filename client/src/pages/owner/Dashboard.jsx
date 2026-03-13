@@ -8,7 +8,7 @@ import Button from '../../components/ui/Button.jsx';
 import StatCard from '../../components/ui/StatCard.jsx';
 import { SkeletonCard } from '../../components/ui/Skeleton.jsx';
 import { IconShoppingBag, IconCurrency, IconChart } from '../../components/icons/index.jsx';
-import { hasPlanFeature, getSegmentPlanName } from '../../config/plans.js';
+import { hasPlanFeature, getSegmentPlanName, FEATURE_DESCRIPTIONS } from '../../config/plans.js';
 import { getLabels } from '../../utils/labels.js';
 import TokenDisplay from '../../components/TokenDisplay.jsx';
 
@@ -137,17 +137,36 @@ export default function Dashboard() {
       {/* Alerts */}
       {restaurant?.plan?.tier === 'starter' && restaurant?.segment !== 'cafe' && (
         <div className="mb-6 rounded-lg border border-primary-200 bg-primary-50 px-4 py-3 text-sm text-primary-800">
-          Upgrade to Growth for Analytics, AI Mood, Delivery and weekly digest.
+          <p className="font-medium">Upgrade to Growth for Analytics, AI Mood, Delivery and weekly digest.</p>
+          <p className="mt-2 text-xs text-primary-700">What you get:</p>
+          <ul className="mt-1 space-y-0.5 text-xs text-primary-700/90">
+            <li>• {FEATURE_DESCRIPTIONS.analytics}</li>
+            <li>• {FEATURE_DESCRIPTIONS.mood}</li>
+            <li>• {FEATURE_DESCRIPTIONS.digest}</li>
+            <li>• {FEATURE_DESCRIPTIONS.delivery}</li>
+            <li>• {FEATURE_DESCRIPTIONS.waitlist}</li>
+            <li>• {FEATURE_DESCRIPTIONS.groupOrder}</li>
+            <li>• {FEATURE_DESCRIPTIONS.invoice}</li>
+          </ul>
         </div>
       )}
       {restaurant?.plan?.tier === 'starter' && restaurant?.segment === 'cafe' && (
         <div className="mb-6 rounded-lg border border-primary-200 bg-primary-50 px-4 py-3 text-sm text-primary-800">
-          Upgrade to Cafe Growth for Analytics, Upsell, Online payments and more.
+          <p className="font-medium">Upgrade to Cafe Growth for Analytics, Upsell, Online payments and more.</p>
+          <p className="mt-2 text-xs text-primary-700">What you get:</p>
+          <ul className="mt-1 space-y-0.5 text-xs text-primary-700/90">
+            <li>• {FEATURE_DESCRIPTIONS.analytics}</li>
+            <li>• {FEATURE_DESCRIPTIONS.upsell}</li>
+            <li>• {FEATURE_DESCRIPTIONS.onlinePayments}</li>
+            <li>• {FEATURE_DESCRIPTIONS.csvImport}</li>
+            <li>• {FEATURE_DESCRIPTIONS.inventory}, {FEATURE_DESCRIPTIONS.shiftReports}</li>
+          </ul>
         </div>
       )}
       {restaurant?.plan?.tier === 'custom' && !hasPlanFeature(restaurant, 'analytics') && (
         <div className="mb-6 rounded-lg border border-primary-200 bg-primary-50 px-4 py-3 text-sm text-primary-800">
-          Contact us to add Analytics, Upsell or other features to your plan.
+          <p className="font-medium">Contact us to add Analytics, Upsell or other features to your plan.</p>
+          <p className="mt-2 text-xs text-primary-700">Popular add-ons: Analytics, Upsell, Delivery, Waitlist, Invoice PDF, AI Mood.</p>
         </div>
       )}
       {restaurant?.warningCount > 0 && (
