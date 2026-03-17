@@ -4,6 +4,7 @@ import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
 import MenuItem from '../models/MenuItem.js';
 import { generateAndSaveDigest } from './digest.service.js';
+import { brain } from './brainClient.js';
 import {
   PRD_MOODS,
   MOOD_LABELS,
@@ -79,7 +80,7 @@ export function startWhatsAppReviewNudgeCron() {
 
 export function startDigestCron() {
   cron.schedule(
-    '0 8 * * 1',
+    '0 6 * * *',
     async () => {
       try {
         const restaurants = await Restaurant.find({
@@ -89,15 +90,27 @@ export function startDigestCron() {
           .lean();
         for (const r of restaurants) {
           if (!hasPlanFeature(r, 'digest')) continue;
-          await generateAndSaveDigest(r._id);
+          try {
+            const brainUrl = process.env.BRAIN_URL || 'http://127.0.0.1:8080';
+            const today = new Date().toISOString().slice(0, 10);
+            const res = await fetch(`${brainUrl}/brain/pulse/generate`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ restaurant_id: r._id.toString(), pulse_date: today }),
+            });
+            if (!res.ok) throw new Error(`Brain ${res.status}`);
+          } catch (err) {
+            console.warn(`[cron] Daily pulse for ${r._id} failed, fallback to digest:`, err.message);
+            await generateAndSaveDigest(r._id);
+          }
         }
       } catch (err) {
-        console.error('[cron] Digest error:', err);
+        console.error('[cron] Daily pulse error:', err);
       }
     },
     { timezone: 'Asia/Kolkata' }
   );
-  console.log('[cron] Weekly digest cron started (Mon 8 AM Asia/Kolkata)');
+  console.log('[cron] Daily pulse cron started (6 AM Asia/Kolkata)');
 }
 
 export function startMoodPresetsCron() {

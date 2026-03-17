@@ -31,10 +31,12 @@ import upsellRoutes from './routes/upsell.routes.js';
 import paymentRoutes from './routes/payment.routes.js';
 import shiftRoutes from './routes/shift.routes.js';
 import inventoryRoutes from './routes/inventory.routes.js';
+import brainRoutes from './routes/brain.routes.js';
 import * as paymentWebhook from './controllers/payment.controller.js';
 import * as orderController from './controllers/order.controller.js';
 import { sanitizeBody } from './middleware/sanitize.js';
 import { requireOrderQuota } from './middleware/planFeatures.js';
+import { brain } from './services/brainClient.js';
 
 const app = express();
 
@@ -127,12 +129,19 @@ const limiter = rateLimit({
 });
 app.use(limiter);
 
-// Health before CORS/helmet so load balancers and tools (curl, autocannon) always get 200
 app.get('/api/v1/health', (req, res) => {
   const db = process.env.MONGODB_URI
     ? (mongoose.connection.readyState === 1 ? 'connected' : 'disconnected')
     : 'not configured';
   res.json({ status: 'ok', db });
+});
+
+app.get('/api/v1/brain/health', async (req, res) => {
+  const data = await brain.health();
+  if (!data) {
+    return res.status(503).json({ status: 'unavailable', error: 'Brain service not reachable' });
+  }
+  res.json(data);
 });
 
 app.use('/api/v1/auth', authRoutes);
@@ -153,6 +162,7 @@ app.use('/api/v1/restaurants', mergedTableRoutes);
 app.use('/api/v1/restaurants', roomServiceRoutes);
 app.use('/api/v1/restaurants', shiftRoutes);
 app.use('/api/v1/restaurants', inventoryRoutes);
+app.use('/api/v1/restaurants', brainRoutes);
 app.use('/api/v1/superadmin', superadminRoutes);
 app.post('/api/v1/orders', requireOrderQuota(), orderController.createOrder);
 const publicMax = Math.max(30, parseInt(process.env.RATE_LIMIT_PUBLIC_MAX, 10) || 200);

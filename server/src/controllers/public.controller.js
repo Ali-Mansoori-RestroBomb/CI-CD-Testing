@@ -40,6 +40,8 @@ import {
 } from '../services/moodPresets.service.js';
 import { getAICache, setAICache } from '../services/aiCache.service.js';
 import { checkAndIncrementBudget } from '../services/claudeBudget.js';
+import { brain } from '../services/brainClient.js';
+import { checkAndIncrementBrainBudget } from '../services/brainBudget.js';
 import mongoose from 'mongoose';
 import { heuristicChatResponse, heuristicMoodSuggestions, intelligentChatFallback } from '../services/heuristicRecommend.service.js';
 import { getTopPairings, getCheckoutSuggestions } from '../services/cooccurrence.service.js';
@@ -294,10 +296,32 @@ export async function smartMenuSearch(req, res, next) {
     }
 
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('settings.upsell.priorityItemIds settings.timezone')
+      .select('settings.upsell.priorityItemIds settings.timezone plan.tier')
       .lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
+    }
+
+    const brainBudget = await checkAndIncrementBrainBudget(restaurantId, restaurant.plan?.tier || 'growth', 'brain');
+    if (brainBudget.allowed) {
+      const tz = restaurant.settings?.timezone || 'Asia/Kolkata';
+      const brainResult = await brain.search({
+        restaurant_id: restaurantId,
+        query: q,
+        cart_item_ids: cartIds,
+        dietary: validVeg ? [validVeg] : [],
+        timezone: tz,
+      });
+      if (brainResult) {
+        const data = {
+          reply: brainResult.reply || '',
+          suggestedItemIds: brainResult.suggestedItemIds || [],
+          upsellItemIds: brainResult.upsellItemIds || [],
+          tags: [],
+        };
+        menuSearchCache.set(cacheKey, { data, expiresAt: now + MENU_SEARCH_CACHE_TTL_MS });
+        return res.json(data);
+      }
     }
 
     const priorityIds = (restaurant.settings?.upsell?.priorityItemIds || [])
@@ -845,12 +869,47 @@ export async function getMoodSuggestions(req, res, next) {
     }
 
     const moodLabel = useCustomMood ? customMood : (MOOD_LABELS[mood] || mood.replace(/_/g, ' '));
+    const moodKeyOrText = useCustomMood ? customMood : mood;
     const moodTtlSeconds = useCustomMood ? AI_MOOD_CUSTOM_CACHE_TTL_SECONDS : AI_MOOD_CACHE_TTL_SECONDS;
     const moodTtlMs = moodTtlSeconds * 1000;
+    const dietaryPreference = (req.body?.dietaryPreference || '').trim().toLowerCase();
+    const dietForHeuristic = ['veg', 'jain', 'vegan'].includes(dietaryPreference) ? dietaryPreference : '';
+
+    const planTier = (restaurant.plan?.tier || 'growth').toLowerCase();
+    const brainBudget = await checkAndIncrementBrainBudget(restaurantId, planTier);
+    if (brainBudget.allowed) {
+      const brainData = await brain.mood({
+        restaurant_id: restaurantId,
+        mood_key_or_text: moodKeyOrText,
+        dietary: dietForHeuristic ? [dietaryPreference] : [],
+        customer_phone_hash: req.body?.customerPhoneHash || undefined,
+      });
+      if (brainData?.suggestions?.length > 0) {
+        const suggestions = brainData.suggestions.map((s) => ({
+          menuItemId: s.menuItemId,
+          name: s.name,
+          price: s.price,
+          imageUrl: s.imageUrl,
+          reason: s.reason,
+        }));
+        if (!useCustomMood && suggestions.length > 0) {
+          await Restaurant.updateOne(
+            { _id: restaurantId },
+            {
+              $set: {
+                'moodPresets.generatedAt': new Date(),
+                [`moodPresets.presets.${mood}`]: suggestions,
+              },
+            }
+          );
+        }
+        await setAICache('mood:' + key, { suggestions, expires: now + moodTtlMs }, moodTtlSeconds);
+        return res.json({ suggestions });
+      }
+    }
+
     const budget = await checkAndIncrementBudget(restaurantId, restaurant.plan?.tier || 'growth');
     if (!budget.allowed) {
-      const dietaryPreference = (req.body?.dietaryPreference || '').trim().toLowerCase();
-      const dietForHeuristic = ['veg', 'jain', 'vegan'].includes(dietaryPreference) ? dietaryPreference : '';
       const fallback = await heuristicMoodSuggestions(restaurantId, dietForHeuristic);
       await setAICache('mood:' + key, { suggestions: fallback, expires: now + moodTtlMs }, moodTtlSeconds);
       return res.json({ suggestions: fallback });
@@ -975,6 +1034,40 @@ export async function menuChat(req, res, next) {
         .filter((id) => filteredItems.some((i) => i._id.toString() === id));
       if (validUpsellIds.length > 0) {
         upsellLine = ` When relevant, prefer suggesting these menu item IDs (restaurant's featured upsell items): ${validUpsellIds.join(', ')}.`;
+      }
+    }
+
+    // Try brain first (Growth+ preferred; brain has own API key)
+    const brainBudget = await checkAndIncrementBrainBudget(restaurantId, restaurant.plan?.tier || 'growth', 'brain');
+    if (brainBudget.allowed) {
+      const brainPayload = {
+        restaurant_id: restaurantId,
+        message,
+        cart: cartNames.map((n) => ({ name: n })),
+        dietary: validDiet ? [validDiet] : [],
+        mood: moodContext || undefined,
+        cartItemNames: cartNames,
+        cartCategories,
+        dietaryPreference: validDiet,
+        moodContext,
+      };
+      const brainResult = await brain.chatSync(brainPayload);
+      if (brainResult && typeof brainResult.reply === 'string' && brainResult.reply.length > 0) {
+        const reply = brainResult.reply;
+        const suggestedItemIds = Array.isArray(brainResult.suggestedItemIds) ? brainResult.suggestedItemIds : [];
+        const intent = brainResult.intent || undefined;
+        await setAICache(
+          'chat:' + cacheKey,
+          {
+            reply,
+            suggestedItemIds,
+            intent,
+            fromFallback: false,
+            expiresAt: now + AI_CHAT_CACHE_TTL_SECONDS * 1000,
+          },
+          AI_CHAT_CACHE_TTL_SECONDS
+        );
+        return res.json({ reply, suggestedItemIds, intent, fromCache: false });
       }
     }
 
@@ -1776,7 +1869,7 @@ export async function identifyCustomer(req, res, next) {
     if (!normalized) {
       return res.status(400).json({ error: 'valid phone required' });
     }
-    const restaurant = await Restaurant.findById(restaurantId).select('name isSuspended').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('name isSuspended plan').lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
     if (restaurant.isSuspended) return res.status(403).json({ error: 'Restaurant unavailable' });
 
@@ -1790,7 +1883,7 @@ export async function identifyCustomer(req, res, next) {
         { $set: { lastSeenAt: now, ...(nameStr && { name: nameStr }) } }
       );
       customer = { ...customer, lastSeenAt: now, name: nameStr || customer.name };
-      return res.json({
+      const payload = {
         customer: {
           _id: customer._id,
           name: customer.name || '',
@@ -1799,7 +1892,18 @@ export async function identifyCustomer(req, res, next) {
           lastOrderAt: customer.lastOrderAt,
         },
         isReturning: true,
-      });
+      };
+      if (hasPlanFeature(restaurant, 'repeatCustomer')) {
+        const brainBudget = await checkAndIncrementBrainBudget(restaurantId, restaurant.plan?.tier || 'growth', 'brain');
+        if (brainBudget.allowed) {
+          const phoneHash = crypto.createHash('sha256').update(`${restaurantId}:${normalized}`).digest('hex');
+          const brainResult = await brain.identify({ restaurant_id: restaurantId, phone_hash: phoneHash, name: nameStr || undefined });
+          if (brainResult) {
+            payload.brain = brainResult;
+          }
+        }
+      }
+      return res.json(payload);
     }
 
     const newCustomer = await Customer.create({
@@ -1809,7 +1913,7 @@ export async function identifyCustomer(req, res, next) {
       firstSeenAt: now,
       lastSeenAt: now,
     });
-    return res.status(201).json({
+    const payload = {
       customer: {
         _id: newCustomer._id,
         name: newCustomer.name || '',
@@ -1818,7 +1922,18 @@ export async function identifyCustomer(req, res, next) {
         lastOrderAt: null,
       },
       isReturning: false,
-    });
+    };
+    if (hasPlanFeature(restaurant, 'repeatCustomer')) {
+      const brainBudget = await checkAndIncrementBrainBudget(restaurantId, restaurant.plan?.tier || 'growth', 'brain');
+      if (brainBudget.allowed) {
+        const phoneHash = crypto.createHash('sha256').update(`${restaurantId}:${normalized}`).digest('hex');
+        const brainResult = await brain.identify({ restaurant_id: restaurantId, phone_hash: phoneHash, name: nameStr || undefined });
+        if (brainResult) {
+          payload.brain = brainResult;
+        }
+      }
+    }
+    return res.status(201).json(payload);
   } catch (err) {
     next(err);
   }

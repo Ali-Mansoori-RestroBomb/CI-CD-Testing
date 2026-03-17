@@ -41,6 +41,7 @@ export default function Dashboard() {
   const [readyAlerts, setReadyAlerts] = useState([]);
   const [pipeline, setPipeline] = useState(null);
   const [lowStockItems, setLowStockItems] = useState([]);
+  const [pulse, setPulse] = useState(null);
 
   const fetchPipeline = useCallback(() => {
     if (!restaurantId) return;
@@ -98,6 +99,11 @@ export default function Dashboard() {
     axios.get(`/restaurants/${restaurantId}/inventory/dashboard`).then(({ data }) => {
       setLowStockItems(data.lowStockItems || []);
     }).catch(() => {});
+  }, [restaurantId, restaurant]);
+
+  useEffect(() => {
+    if (!restaurantId || !restaurant || !hasPlanFeature(restaurant, 'digest')) return;
+    axios.get(`/restaurants/${restaurantId}/brain/pulse`).then(({ data }) => setPulse(data)).catch(() => {});
   }, [restaurantId, restaurant]);
 
   useEffect(() => {
@@ -244,43 +250,31 @@ export default function Dashboard() {
         )}
       </div>
 
-      {/* Digest / Monday Briefing card */}
-      {canDigest && (restaurant?.digestLastBriefing || restaurant?.digestLastText) && (
-        <Card title="Monday Briefing" className="mb-8 border-l-4 border-l-primary-500">
-          {restaurant.digestLastBriefing?.observation != null || restaurant.digestLastBriefing?.action != null ? (
-            <div className="space-y-4">
-              {restaurant.digestLastBriefing.observation && (
-                <div>
-                  <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Observation</h4>
-                  <p className="mt-1 text-gray-700">{restaurant.digestLastBriefing.observation}</p>
-                </div>
-              )}
-              {restaurant.digestLastBriefing.analysis && (
-                <div>
-                  <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500">AI Analysis</h4>
-                  <p className="mt-1 text-gray-700">{restaurant.digestLastBriefing.analysis}</p>
-                </div>
-              )}
-              {restaurant.digestLastBriefing.action && (
-                <div className="rounded-lg bg-primary-50 p-3">
-                  <h4 className="text-xs font-semibold uppercase tracking-wide text-primary-700">Recommended action</h4>
-                  <p className="mt-1 font-medium text-primary-900">{restaurant.digestLastBriefing.action}</p>
-                </div>
-              )}
-              {restaurant.digestLastBriefing.expectedLift && (
-                <div>
-                  <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Expected lift</h4>
-                  <p className="mt-1 text-gray-700">{restaurant.digestLastBriefing.expectedLift}</p>
-                </div>
-              )}
-            </div>
-          ) : (
-            <p className="whitespace-pre-wrap text-gray-700">{restaurant.digestLastText}</p>
+      {/* Daily Pulse card */}
+      {canDigest && (pulse?.summary || (pulse?.highlights && pulse.highlights.length > 0) || (pulse?.actions && pulse.actions.length > 0)) && (
+        <Card title={`Daily Pulse — ${pulse?.date || 'Today'}`} className="mb-8 border-l-4 border-l-primary-500">
+          {pulse?.summary && (
+            <p className="mb-4 whitespace-pre-wrap text-gray-700">{pulse.summary}</p>
           )}
-          {restaurant.digestLastAt && (
-            <p className="mt-2 text-sm text-gray-500">
-              Generated on {new Date(restaurant.digestLastAt).toLocaleDateString()}
-            </p>
+          {pulse?.highlights && pulse.highlights.length > 0 && (
+            <div className="mb-4">
+              <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Highlights</h4>
+              <ul className="mt-1 list-disc space-y-1 pl-4 text-gray-700">
+                {pulse.highlights.map((h, i) => (
+                  <li key={i}>{h}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {pulse?.actions && pulse.actions.length > 0 && (
+            <div className="rounded-lg bg-primary-50 p-3">
+              <h4 className="text-xs font-semibold uppercase tracking-wide text-primary-700">Suggested actions</h4>
+              <ul className="mt-1 list-disc space-y-1 pl-4 text-primary-900">
+                {pulse.actions.map((a, i) => (
+                  <li key={i}>{a}</li>
+                ))}
+              </ul>
+            </div>
           )}
           {canAnalytics && (
             <Link to="/analytics" className="mt-4 inline-block">

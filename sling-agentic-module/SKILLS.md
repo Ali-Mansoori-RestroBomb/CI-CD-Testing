@@ -76,7 +76,7 @@ The module provides **two complementary pipelines** that can be used independent
 ## 2. Module Map
 
 ```
-atikan-agentic-module/
+sling-agentic-module/
 ├── SKILLS.md                          # This file — complete guide
 ├── config/
 │   └── skills/                        # Dynamic context files (Section 17)

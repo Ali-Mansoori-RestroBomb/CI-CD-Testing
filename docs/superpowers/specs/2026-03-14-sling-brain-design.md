@@ -1,4 +1,4 @@
-# Atikan: India's First AI Brain for Restaurants — Design Spec
+# RestroBombxSling: India's First AI Brain for Restaurants — Design Spec
 
 **Date:** 2026-03-14
 **Status:** Approved
@@ -8,11 +8,11 @@
 
 ## 1. Overview
 
-RestoBomb is a restaurant SaaS with 40+ features and basic AI (mood engine, menu chat, weekly digest via direct Claude API calls). Alongside it sits `atikan-agentic-module` — a production-grade Python agentic framework with supervisor agent (LangGraph), task orchestrator (95% deterministic), multi-provider LLM routing, memory, knowledge graphs, guardrails, and circuit breakers.
+RestoBomb is a restaurant SaaS with 40+ features and basic AI (mood engine, menu chat, weekly digest via direct Claude API calls). Alongside it sits `sling-agentic-module` — a production-grade Python agentic framework with supervisor agent (LangGraph), task orchestrator (95% deterministic), multi-provider LLM routing, memory, knowledge graphs, guardrails, and circuit breakers.
 
-**Goal:** Integrate atikan into RestoBomb as a FastAPI microservice ("the brain"), replacing direct Claude calls and adding 69 new AI features across the full restaurant lifecycle. Rebrand as an AI-first company — "India's first AI brain for restaurants."
+**Goal:** Integrate sling into RestoBomb as a FastAPI microservice ("the brain"), replacing direct Claude calls and adding 69 new AI features across the full restaurant lifecycle. Rebrand as an AI-first company — "India's first AI brain for restaurants."
 
-**Architecture:** Approach C — Atikan FastAPI microservice + Supabase PostgreSQL for brain data + existing MongoDB for business data.
+**Architecture:** Approach C — Sling FastAPI microservice + Supabase PostgreSQL for brain data + existing MongoDB for business data.
 
 ---
 
@@ -38,7 +38,7 @@ NODE.JS SERVER (Express) ─── Port 5000
 │              │
 │              │ HTTP (~5-20ms hop)
 │              ▼
-ATIKAN BRAIN SERVICE (FastAPI) ─── Port 8000 (127.0.0.1 only)
+SLING BRAIN SERVICE (FastAPI) ─── Port 8000 (127.0.0.1 only)
 │
 ├── SUPERVISOR AGENT (LangGraph) ─── Interactive paths
 │   ├── Customer Menu Chat (memory + persona + context)
@@ -85,7 +85,7 @@ ATIKAN BRAIN SERVICE (FastAPI) ─── Port 8000 (127.0.0.1 only)
 
 DATABASES
 ├── MongoDB (existing) ─── All business data (orders, menu, tables, etc.)
-│   └── Brain reads via tools (read-only from atikan)
+│   └── Brain reads via tools (read-only from sling)
 ├── Supabase PostgreSQL ─── Brain's own data
 │   ├── LangGraph checkpoints (conversation state)
 │   ├── Long-term memory (customer + restaurant)
@@ -360,7 +360,7 @@ CREATE INDEX idx_bal_cost ON brain_audit_log(restaurant_id, cost_usd) WHERE cost
 ### Row Level Security
 
 ```sql
--- All tables get RLS enabled. Atikan connects via service_role key (bypasses RLS).
+-- All tables get RLS enabled. Sling connects via service_role key (bypasses RLS).
 ALTER TABLE customer_profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customer_interactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customer_memories ENABLE ROW LEVEL SECURITY;
@@ -579,7 +579,7 @@ Reads limits from `restaurant.plan` via `getPlanFeatures()`. Same Redis counter 
 ### Seed Directory
 
 ```
-atikan-agentic-module/knowledge/seeds/
+sling-agentic-module/knowledge/seeds/
 ├── indian_food_taxonomy.json      ─── 200+ dishes, cuisines, pairings, allergens
 ├── pricing_benchmarks.json        ─── avg prices by dish × city × segment
 ├── festival_calendar.json         ─── Indian festivals with food associations + dates
@@ -593,7 +593,7 @@ atikan-agentic-module/knowledge/seeds/
 ### Live Data APIs
 
 ```
-atikan-agentic-module/knowledge/live/
+sling-agentic-module/knowledge/live/
 ├── weather.py          ─── OpenWeatherMap (free tier, 1000 calls/day)
 ├── mandi_prices.py     ─── Agmarknet (government, free)
 ├── google_places.py    ─── Google Places ($200 free credit/mo)
@@ -926,7 +926,7 @@ Cafe: QuickReorder (one-tap usual order).
 
 No Ollama at launch. Add when data maturity justifies it.
 
-### Atikan Environment
+### Sling Environment
 
 ```bash
 DATABASE_URL=postgresql://...@supabase.com:6543/postgres
@@ -972,8 +972,8 @@ CALENDARIFIC_API_KEY=xxxxx
 | Phase | Brand Action |
 |-------|-------------|
 | Phase 1 | No visible change (backend swap) |
-| Phase 2 | "Powered by Atikan" badge on AI features (dashboard) |
-| Phase 3 | Atikan badge on PWA brain features |
+| Phase 2 | "Powered by Sling" badge on AI features (dashboard) |
+| Phase 3 | Sling badge on PWA brain features |
 | Phase 4 | Landing page leads with AI story |
 | Phase 5+ | Full rebrand evaluation |
 
@@ -984,8 +984,8 @@ Badge: subtle, non-intrusive. Only on brain-generated content. Never on basic CR
 ## 14. Verification Plan
 
 ### Phase 1
-1. Atikan FastAPI health check passes
-2. PWA mood suggestions come from atikan (check logs)
+1. Sling FastAPI health check passes
+2. PWA mood suggestions come from sling (check logs)
 3. Menu chat uses brain with memory
 4. Response times comparable or better than direct Claude
 5. Claude API call count drops
@@ -1013,3 +1013,264 @@ Badge: subtle, non-intrusive. Only on brain-generated content. Never on basic CR
 1. Demand forecast accuracy within 20%
 2. Menu doctor correctly identifies underperformers
 3. Offers show measurable redemption rates
+
+---
+
+## 15. Spec Review Fixes
+
+Issues identified during spec review and their resolutions:
+
+### Critical Fix 1: Plan Feature Key Registration
+
+All brain feature keys must be added to `ALL_FALSE` in `server/src/config/plans.js` (since `ALLOWED_FEATURE_KEYS` is auto-derived from starter keys). Every brain key defaults to `false` in starter, then overridden per tier:
+
+```javascript
+// Add to ALL_FALSE (the starter base object):
+brainChat: false, brainChatMemory: false, brainChatSessionLimit: null,
+brainMood: false, brainMoodCustom: false, brainMoodPersonalized: false,
+brainPulseBasic: false, brainPulseActions: false,
+brainAsk: false, brainAskTeaser: false, brainAskDailyLimit: null,
+brainMenuDoctor: false, brainMenuDoctorWeekly: false,
+brainInventoryBasicAlerts: false, brainInventoryDepletion: false,
+brainInventoryCostSpike: false, brainInventoryWaste: false,
+brainInventoryReorder: false, brainInventorySubstitution: false,
+brainInventoryMandi: false,
+brainOffersSuggested: false, brainOffersManual: false, brainOffersExpiry: false,
+brainOffersFestival: false, brainOffersDeadHour: false, brainOffersChurn: false,
+brainOffersWeather: false, brainOffersAutoApprove: false,
+brainKdsSequencing: false, brainKdsBottleneck: false,
+brainKdsPrepGuide: false, brainKdsRushForecast: false,
+brainKdsStationBalancing: false,
+brainComplaintPatterns: false, brainComplaintRootCause: false,
+brainComplaintHygiene: false,
+brainCustomerMemory: false, brainCustomerChurn: false, brainCustomerLtv: false,
+brainNudges: false, brainNudgesCartAbandonment: false,
+brainReorder: false, brainAllergyGuard: false, brainWelcomeBack: false,
+brainGroupIntelligence: false, brainTasteEvolution: false,
+brainReviewResponse: false,
+brainStaffInsights: false, brainStaffShiftOptimization: false,
+brainForecast: false,
+brainPricingMargin: false, brainPricingDynamic: false,
+brainPricingCombo: false, brainPricingSurge: false,
+brainPricingCompetitor: false,
+brainCampaignIntelligence: false,
+brainMultiBrand: false, brainVirtualBrand: false,
+brainBenchmarking: false, brainCashFlow: false, brainApiAccess: false,
+brainDailyLimit: 0, brainLlmLimit: 0,
+```
+
+Then each tier override object (starter, growth, pro, enterprise) sets the appropriate keys to `true` with limits. Every segment template override (CAFE_STARTER_OVERRIDES, etc.) must also include the brain keys they enable.
+
+**IMPORTANT: `getPlanFeatures()` numeric-key allowlist must be expanded.** The existing function (line ~349 of `plans.js`) only allows numeric overrides for `tableLimit` and `orderLimit`. Brain limit keys (`brainDailyLimit`, `brainLlmLimit`, `brainChatSessionLimit`, `brainAskDailyLimit`) will be silently dropped for custom-tier restaurants unless the allowlist is expanded:
+
+```javascript
+// Update in getPlanFeatures():
+const NUMERIC_KEYS = ['tableLimit', 'orderLimit', 'brainChatSessionLimit', 'brainAskDailyLimit', 'brainDailyLimit', 'brainLlmLimit'];
+// Replace the hardcoded (key === 'tableLimit' || key === 'orderLimit') check
+```
+
+**IMPORTANT: Brain limit keys are checked via direct value access, NOT `hasPlanFeature()`.** Since `hasPlanFeature()` checks `=== true`, numeric keys like `brainDailyLimit: 200` would fail that check. Brain limit values must be read directly:
+
+```javascript
+// WRONG: hasPlanFeature(restaurant, 'brainDailyLimit') → false (it's 200, not true)
+// RIGHT: const limit = getPlanFeatures(restaurant).brainDailyLimit || 30;
+```
+
+### Critical Fix 2: Order.items.source Enum — Append, Don't Replace
+
+The existing enum is `['manual', 'upsell', 'checkout_upsell', 'reorder', 'mood', 'waiter']`. Append to it:
+
+```javascript
+source: { type: String, enum: ['manual', 'upsell', 'checkout_upsell', 'reorder', 'mood', 'waiter', 'brain_nudge', 'brain_offer'] }
+```
+
+Do NOT drop `checkout_upsell`.
+
+### Critical Fix 3: Public Route Pattern — Match Existing Convention
+
+Existing public routes use `/restaurants/:restaurantId/...`. Brain public routes must follow the same pattern:
+
+```
+POST /restaurants/:restaurantId/brain/identify
+POST /restaurants/:restaurantId/brain/chat
+POST /restaurants/:restaurantId/brain/mood
+POST /restaurants/:restaurantId/brain/nudge
+POST /restaurants/:restaurantId/brain/reorder
+GET  /restaurants/:restaurantId/brain/offers/active
+```
+
+NOT `/public/:restaurantId/brain/...`.
+
+### Important Fix 4: Phase 1 Migration Strategy
+
+Phase 1 does NOT change PWA routes. Existing route handlers in `public.controller.js` are updated internally to call `brain.mood()` and `brain.chat()` via `brainClient.js`. The PWA continues calling the same endpoints (`/restaurants/:restaurantId/mood-suggestions` and `/restaurants/:restaurantId/menu-chat`). No PWA code changes needed in Phase 1.
+
+### Important Fix 5: Customer Identify — Brain Wraps Existing
+
+The existing `POST /restaurants/:restaurantId/customers/identify` stays as-is for basic session identification. The new `POST /restaurants/:restaurantId/brain/identify` is an additional call made AFTER the existing identify, specifically to load/create the Supabase customer profile with brain intelligence (welcome back, favorites, suggestions). The PWA calls both: existing identify first, then brain identify if brain is enabled for the restaurant.
+
+### Important Fix 6: MongoDB Write Ownership — Node.js Controllers Write
+
+The rule "brain never writes to MongoDB" means the Sling FastAPI service does not have write access to MongoDB. However, Node.js controllers DO write brain-related fields to MongoDB after receiving brain responses:
+
+- `MenuItem.brainTags`, `marginPct`, `demandTrend`, `bcgStatus` — written by a Node.js cron job that calls `brain.menuDoctor()` and updates items
+- `Order.brainAttribution` — written by the order controller when placing an order that was brain-influenced (source from request body)
+- `Restaurant.brain.maturityLevel` — written by a Node.js cron that calls `brain.stats()` and syncs
+- `Complaint.brainAnalysis`, `Review.brainAnalysis` — written by Node.js cron jobs that call brain analysis endpoints and update documents
+- `Ingredient.avgDailyConsumption`, `daysUntilDepletion` — written by Node.js cron that calls `brain.inventoryAlerts()` and syncs
+
+Pattern: Brain computes → Node.js receives → Node.js writes to MongoDB.
+
+### Important Fix 7: Redis — Required for Brain, with In-Memory Fallback
+
+Redis is a soft requirement. `brainBudget.js` follows the same pattern as existing `claudeBudget.js` and `aiCache.service.js`: attempt Redis, fall back to in-memory `Map()` if unavailable. The brain service (FastAPI) does NOT depend on Redis directly — all caching from the brain side goes through Supabase or its own in-memory cache. Redis is only used on the Node.js side for brain response caching and rate limiting.
+
+### Important Fix 8: Brain Service Downtime — Fallback Strategy
+
+`brainClient.js` must implement:
+
+```javascript
+const BRAIN_TIMEOUT_MS = 5000;       // 5s timeout for non-streaming calls
+const BRAIN_STREAM_TIMEOUT_MS = 30000; // 30s for SSE streaming calls
+
+async function post(path, data) {
+  try {
+    const res = await fetch(`${BRAIN_URL}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+      signal: AbortSignal.timeout(BRAIN_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`Brain ${res.status}`);
+    return await res.json();
+  } catch (err) {
+    console.error('[brainClient] Error:', err.message);
+    return null; // caller handles null → fallback
+  }
+}
+```
+
+Fallback behavior per feature:
+- **Chat:** If brain returns null → fall back to existing `intelligentChatFallback()` in `heuristicRecommend.service.js`
+- **Mood:** If brain returns null → fall back to existing `heuristicMoodSuggestions()`
+- **Pulse/MenuDoctor/Inventory:** If brain returns null → return last cached response from Redis/memory, or empty state
+- **Ask Restaurant:** If brain returns null → return `{ error: 'Brain is temporarily unavailable. Please try again.' }`
+
+### Important Fix 9: Restaurant ID Serialization
+
+All `restaurant_id` values stored in Supabase are MongoDB ObjectId hex strings (24-char). Brain tools query MongoDB using `new ObjectId(restaurant_id)`. Documented convention: always pass `restaurant._id.toString()` from Node.js to brain, and brain stores/uses the string form.
+
+### Important Fix 10: Cost Estimate Correction
+
+Revised cost estimates for cold start phase (all Haiku):
+
+| Restaurants | Daily Brain Calls | Est. Monthly Haiku Cost |
+|-------------|-------------------|------------------------|
+| 1 | ~50 | ~$2 |
+| 5 | ~250 | ~$8 |
+| 20 | ~1000 | ~$25-30 |
+| 50 | ~2500 | ~$60-80 |
+
+Updated total cost table:
+
+| Stage | Restaurants | Monthly Cost |
+|-------|-------------|-------------|
+| Start | 1-5 | $24 droplet + $0-25 Supabase + ~$5-10 Haiku = **$29-59** |
+| Growing | 5-20 | $24 + $25 + ~$25-30 Haiku = **$74-79** |
+| Scaling | 20-100 | $48 droplet + $25 + ~$50-80 Haiku = **$123-153** |
+
+### Suggestion Fix 11: SSE Streaming Proxy Pattern
+
+For `/brain/chat` and `/brain/ask` SSE streaming, Node.js proxies the stream using chunked `res.write()`:
+
+```javascript
+async function streamPost(path, data, req, res) {
+  const controller = new AbortController();
+
+  // Abort upstream fetch if client disconnects
+  req.on('close', () => controller.abort());
+
+  try {
+    const response = await fetch(`${BRAIN_URL}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+      signal: AbortSignal.any([
+        controller.signal,
+        AbortSignal.timeout(BRAIN_STREAM_TIMEOUT_MS),
+      ]),
+    });
+
+    if (!response.ok) {
+      res.status(502).json({ error: 'Brain service error' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+
+    for await (const chunk of response.body) {
+      if (res.writableEnded) break; // client gone
+      res.write(chunk);
+    }
+    res.end();
+  } catch (err) {
+    if (err.name === 'AbortError') return; // client disconnected, normal
+    console.error('[brainClient] Stream error:', err.message);
+    if (!res.headersSent) {
+      res.status(502).json({ error: 'Brain service unavailable' });
+    }
+  }
+}
+```
+
+Must handle: (a) upstream fetch failure → 502, (b) client disconnect → abort upstream, (c) timeout via `AbortSignal.timeout()`.
+
+PWA and Dashboard consume via `EventSource` or `fetch()` with `ReadableStream`. No direct PWA→Brain connection — Node.js always proxies.
+
+### Suggestion Fix 12: Cron Location
+
+All 13 brain-related cron jobs run in **Node.js** (`server/src/services/cron.service.js`). They call brain endpoints via `brainClient.js`. The existing weekly digest cron is replaced by the daily pulse cron. The existing mood presets cron is replaced by a brain mood refresh cron. Python-side has no crons — it only responds to requests.
+
+### Suggestion Fix 13: Database Migrations
+
+Use Supabase CLI for migrations:
+```bash
+supabase migration new create_brain_tables
+# Writes SQL files to supabase/migrations/
+supabase db push  # Apply to remote
+```
+
+Migration files stored in `sling-agentic-module/supabase/migrations/`. Enum changes require `ALTER TYPE ... ADD VALUE` (PostgreSQL supports adding values but not removing).
+
+### Suggestion Fix 14: sling-agentic-module Location
+
+`sling-agentic-module/` already exists in the monorepo root as a directory. Knowledge seed files and Supabase migrations are added inside it.
+
+### Suggestion Fix 15: MenuItem stationType vs stationName
+
+The existing `MenuItem.stationName` (free-text, used for KDS display) is different from the proposed `stationType` (enum matching `kitchen_workflows.json` station types for brain analysis). Both coexist:
+- `stationName`: "Tandoor Station" (display name, owner-defined)
+- `stationType`: "tandoor" (brain classification, auto-inferred or mapped from stationName)
+
+Brain auto-maps `stationName → stationType` using keyword matching. No conflict.
+
+### Suggestion Fix 16: Test Strategy
+
+- **brainClient.js:** Unit tests with mocked fetch (test timeout, fallback, error handling)
+- **Brain routes:** Integration tests calling Node.js endpoints with brain service mocked
+- **FastAPI endpoints:** pytest with test MongoDB + test Supabase
+- **E2E (Playwright):** Add brain-specific flows in Phase 2+ (ask restaurant, pulse display)
+- Test files follow existing patterns in `e2e/` directory
+
+### Suggestion Fix 17: brainAttribution Index
+
+Add MongoDB index for offer performance queries:
+
+```javascript
+// In Order model
+OrderSchema.index({ 'brainAttribution.offerId': 1 }, { sparse: true });
+OrderSchema.index({ 'brainAttribution.feature': 1, restaurantId: 1 }, { sparse: true });
+```
+
