@@ -220,16 +220,21 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const tablePriceZone =
     tableInfo?.isAc === true ? 'ac' : tableInfo?.isAc === false ? 'non_ac' : null;
   const showVariantSelector = tablePriceZone == null;
+  const getShowVariantSelectorForItem = (item) => {
+    if (deliveryOnly && item?.variantType === 'zone') return false;
+    return showVariantSelector;
+  };
 
   const getEffectivePrice = (item) => {
     if (!item) return 0;
     const pv = Array.isArray(item.priceVariants) ? item.priceVariants : [];
     if (!pv.length) return Number(item.price) || 0;
-    if (tablePriceZone === 'ac') {
+    const effectiveZone = tablePriceZone ?? (deliveryOnly && item.variantType === 'zone' ? 'non_ac' : null);
+    if (effectiveZone === 'ac') {
       const acVariant = pv.find((v) => v?.key === 'ac');
       return acVariant != null && acVariant.price != null ? Number(acVariant.price) : Number(item.price) || 0;
     }
-    if (tablePriceZone === 'non_ac') {
+    if (effectiveZone === 'non_ac') {
       const nonAc = pv.find((v) => v?.key === 'non_ac' || v?.key === 'default');
       return nonAc != null && nonAc.price != null ? Number(nonAc.price) : Number(item.price) || 0;
     }
@@ -239,14 +244,18 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     return first != null && first.price != null ? Number(first.price) : Number(item.price) || 0;
   };
 
+  const getEffectiveZoneForItem = (item) =>
+    tablePriceZone ?? (deliveryOnly && item?.variantType === 'zone' ? 'non_ac' : null);
+
   const addToCart = (item, qty = 1, explicitPrice, variantKey, variantLabel, source, selectedModifiers) => {
     let price = explicitPrice != null ? explicitPrice : getEffectivePrice(item);
     const mods = Array.isArray(selectedModifiers) ? selectedModifiers : [];
     const modifierTotal = mods.reduce((s, m) => s + (Number(m.priceAdjust) || 0), 0);
     price += modifierTotal;
     const id = item._id?.toString?.() ?? item._id;
-    const resolvedVariantKey = variantKey ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null) ?? selectedVariantByItem[id]?.key ?? null;
-    const resolvedVariantLabel = variantLabel ?? (tablePriceZone === 'ac' ? 'AC' : tablePriceZone === 'non_ac' ? 'Non-AC' : null) ?? selectedVariantByItem[id]?.label ?? null;
+    const effZone = getEffectiveZoneForItem(item);
+    const resolvedVariantKey = variantKey ?? (effZone === 'ac' ? 'ac' : effZone === 'non_ac' ? 'non_ac' : null) ?? selectedVariantByItem[id]?.key ?? null;
+    const resolvedVariantLabel = variantLabel ?? (effZone === 'ac' ? 'AC' : effZone === 'non_ac' ? 'Non-AC' : null) ?? selectedVariantByItem[id]?.label ?? null;
     const modsKey = mods.length ? JSON.stringify(mods.map((m) => ({ g: m.modifierGroupId, o: m.optionId }).sort((a, b) => (a.g || '').localeCompare(b.g || '')))) : '';
     const buildNextCart = (prev) => {
       const next = [...prev];
@@ -1755,6 +1764,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     quickAddItems,
     tablePriceZone,
     showVariantSelector,
+    getShowVariantSelectorForItem,
+    getEffectiveZoneForItem,
     selectedVariantByItem,
     selectedItemDetail,
     setSelectedItemDetail,
@@ -2120,7 +2131,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             ? selectedVariantByItem[selectedItemDetail._id?.toString?.() ?? selectedItemDetail._id]
             : null
         }
-        showVariantSelector={showVariantSelector}
+        showVariantSelector={selectedItemDetail ? getShowVariantSelectorForItem(selectedItemDetail) : false}
         isSuggested={
           selectedItemDetail &&
           suggestionIds.has(selectedItemDetail._id?.toString?.() ?? selectedItemDetail._id)

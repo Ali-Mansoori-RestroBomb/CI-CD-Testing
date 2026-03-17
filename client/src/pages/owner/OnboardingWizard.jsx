@@ -271,6 +271,13 @@ export default function OnboardingWizard() {
   };
 
   const handleFinish = () => {
+    if (segment === 'cloud_kitchen') {
+      const slug = (restaurant?.slug ?? form?.slug ?? '').trim();
+      if (!slug) {
+        setError('Please set your ordering link slug in "Your kitchen" before finishing. Go back and add a unique URL slug (e.g. my-kitchen).');
+        return;
+      }
+    }
     navigate('/dashboard', { replace: true });
   };
 
@@ -723,22 +730,33 @@ export default function OnboardingWizard() {
       {step === 3 && isCloudKitchen && (
         <Card>
           <p className="mb-4 text-sm text-gray-600">Share this link so customers can order directly from your kitchen. Add it to your website, social media, or delivery platforms.</p>
+          {!(restaurant?.slug ?? form?.slug ?? '').trim() && (
+            <Alert variant="warning" className="mb-4">
+              Please go back to &quot;Your kitchen&quot; and set your ordering link slug (e.g. my-kitchen) before continuing.
+            </Alert>
+          )}
           <div className="mb-4 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 font-mono text-sm break-all">
-            {(import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '')}/order/{restaurant?.slug || 'your-slug'}
+            {(import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '')}/order/{restaurant?.slug || form?.slug || 'your-slug'}
           </div>
           <div className="flex flex-wrap gap-3">
             <Button
               type="button"
               variant="secondary"
               onClick={() => {
-                const url = (import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '') + '/order/' + (restaurant?.slug || '');
+                const url = (import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '') + '/order/' + (restaurant?.slug || form?.slug || '');
                 navigator.clipboard?.writeText(url).then(() => setTestPrintMessage('Link copied!')).catch(() => {});
                 setTimeout(() => setTestPrintMessage(''), 2000);
               }}
+              disabled={!(restaurant?.slug ?? form?.slug ?? '').trim()}
             >
               Copy link
             </Button>
-            <Button type="button" variant="secondary" onClick={() => setStep(4)}>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setStep(4)}
+              disabled={!(restaurant?.slug ?? form?.slug ?? '').trim()}
+            >
               Next: Try it yourself
             </Button>
           </div>
@@ -832,7 +850,17 @@ export default function OnboardingWizard() {
                   Download QR again
                 </Button>
               )}
-              <Button type="button" variant="secondary" onClick={handleFinish}>
+              {isCloudKitchen && !(restaurant?.slug ?? form?.slug ?? '').trim() && (
+                <Alert variant="warning" className="w-full">
+                  Please go back to &quot;Your kitchen&quot; and set your ordering link slug before finishing.
+                </Alert>
+              )}
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={handleFinish}
+                disabled={isCloudKitchen && !(restaurant?.slug ?? form?.slug ?? '').trim()}
+              >
                 Go to Dashboard
               </Button>
             </div>

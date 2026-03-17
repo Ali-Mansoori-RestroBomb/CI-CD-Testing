@@ -72,6 +72,8 @@ export default function MenuTab() {
     suggestionIds,
     tablePriceZone,
     showVariantSelector,
+    getShowVariantSelectorForItem,
+    getEffectiveZoneForItem,
     selectedVariantByItem,
     setReviewModalDish,
     setSelectedItemDetail,
@@ -523,7 +525,8 @@ export default function MenuTab() {
             <div className="space-y-5">
               {mustTryItems.map((item) => {
                 const itemId = item._id?.toString?.() ?? item._id;
-                const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null);
+                const effZone = getEffectiveZoneForItem ? getEffectiveZoneForItem(item) : tablePriceZone;
+                const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (effZone === 'ac' ? 'ac' : effZone === 'non_ac' ? 'non_ac' : null);
                 const qty =
                   cart.find(
                     (c) =>
@@ -538,13 +541,13 @@ export default function MenuTab() {
                     effectivePrice={getEffectivePrice(item)}
                     cartQty={qty}
                     instructions={instructions[item._id] || ''}
-                    showVariantSelector={showVariantSelector}
+                    showVariantSelector={getShowVariantSelectorForItem ? getShowVariantSelectorForItem(item) : showVariantSelector}
                     selectedVariant={selectedVariantByItem[itemId]}
                     dishSummary={dishSummaryMap[itemId]}
                     isSuggested={suggestionIds.has(itemId)}
                     isBestseller={!!b}
                     orderCount={b?.orderCount}
-                    tablePriceZone={tablePriceZone}
+                    tablePriceZone={getEffectiveZoneForItem ? (getEffectiveZoneForItem(item) ?? tablePriceZone) : tablePriceZone}
                     onAddToCart={addToCart}
                     onSetInstruction={(id, value) => setCartInstruction(id, value)}
                     onVariantSelect={handleVariantSelectLocal}
@@ -617,7 +620,8 @@ export default function MenuTab() {
               ) : (
                 recommendedFilteredBySearch.map((item) => {
                   const itemId = item._id?.toString?.() ?? item._id;
-                  const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null);
+                  const effZoneRec = getEffectiveZoneForItem ? getEffectiveZoneForItem(item) : tablePriceZone;
+                  const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (effZoneRec === 'ac' ? 'ac' : effZoneRec === 'non_ac' ? 'non_ac' : null);
                   const qty =
                     cart.find(
                       (c) =>
@@ -673,7 +677,8 @@ export default function MenuTab() {
                 <div className="space-y-5">
                   {visibleItems.map((item) => {
                     const itemId = item._id?.toString?.() ?? item._id;
-                    const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null);
+                    const effZoneCat = getEffectiveZoneForItem ? getEffectiveZoneForItem(item) : tablePriceZone;
+                    const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (effZoneCat === 'ac' ? 'ac' : effZoneCat === 'non_ac' ? 'non_ac' : null);
                     const qty =
                       cart.find(
                         (c) =>
@@ -688,13 +693,13 @@ export default function MenuTab() {
                         effectivePrice={getEffectivePrice(item)}
                         cartQty={qty}
                         instructions={instructions[item._id] || ''}
-                        showVariantSelector={showVariantSelector}
+                        showVariantSelector={getShowVariantSelectorForItem ? getShowVariantSelectorForItem(item) : showVariantSelector}
                         selectedVariant={selectedVariantByItem[itemId]}
                         dishSummary={dishSummaryMap[itemId]}
                         isSuggested={suggestionIds.has(itemId)}
                         isBestseller={!!b}
                         orderCount={b?.orderCount}
-                        tablePriceZone={tablePriceZone}
+                        tablePriceZone={getEffectiveZoneForItem ? (getEffectiveZoneForItem(item) ?? tablePriceZone) : tablePriceZone}
                         onAddToCart={addToCart}
                         onSetInstruction={(id, value) => setCartInstruction(id, value)}
                         onVariantSelect={handleVariantSelectLocal}
@@ -736,7 +741,8 @@ export default function MenuTab() {
                 <div className="space-y-5">
                   {visibleItems.map((item) => {
                     const itemId = item._id?.toString?.() ?? item._id;
-                    const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null);
+                    const effZoneCat = getEffectiveZoneForItem ? getEffectiveZoneForItem(item) : tablePriceZone;
+                    const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (effZoneCat === 'ac' ? 'ac' : effZoneCat === 'non_ac' ? 'non_ac' : null);
                     const qty =
                       cart.find(
                         (c) =>
@@ -751,13 +757,13 @@ export default function MenuTab() {
                         effectivePrice={getEffectivePrice(item)}
                         cartQty={qty}
                         instructions={instructions[item._id] || ''}
-                        showVariantSelector={showVariantSelector}
+                        showVariantSelector={getShowVariantSelectorForItem ? getShowVariantSelectorForItem(item) : showVariantSelector}
                         selectedVariant={selectedVariantByItem[itemId]}
                         dishSummary={dishSummaryMap[itemId]}
                         isSuggested={suggestionIds.has(itemId)}
                         isBestseller={!!b}
                         orderCount={b?.orderCount}
-                        tablePriceZone={tablePriceZone}
+                        tablePriceZone={getEffectiveZoneForItem ? (getEffectiveZoneForItem(item) ?? tablePriceZone) : tablePriceZone}
                         onAddToCart={addToCart}
                         onSetInstruction={(id, value) => setCartInstruction(id, value)}
                         onVariantSelect={handleVariantSelectLocal}
