@@ -108,6 +108,18 @@ export default function MenuTab() {
   } = ctx;
 
   const allItems = menu?.items || [];
+  /** Merge partial suggestion objects with full menu row so ItemDetailSheet always gets modifierGroups / priceVariants. */
+  const resolveItemForDetail = useCallback(
+    (raw) => {
+      if (!raw) return raw;
+      const id = raw._id?.toString?.() ?? raw.menuItemId?.toString?.() ?? raw.menuItemId ?? raw._id;
+      if (id == null) return raw;
+      const full = allItems.find((m) => String(m._id) === String(id));
+      if (!full) return raw;
+      return { ...full, ...raw, _id: full._id };
+    },
+    [allItems]
+  );
   const searchLower = (menuSearchQuery || '').trim().toLowerCase();
   const itemsFilteredBySearch =
     searchLower === ''
@@ -552,8 +564,8 @@ export default function MenuTab() {
                     onSetInstruction={(id, value) => setCartInstruction(id, value)}
                     onVariantSelect={handleVariantSelectLocal}
                     onSeeReviews={(_, summary) => setReviewModalDish({ item, summary })}
-                    onViewDetail={(item) => {
-                      setSelectedItemDetail(item);
+                    onViewDetail={(it) => {
+                      setSelectedItemDetail(resolveItemForDetail(it));
                       setDetailSheetQty(1);
                     }}
                   />
@@ -647,8 +659,8 @@ export default function MenuTab() {
                       onSetInstruction={(id, value) => setCartInstruction(id, value)}
                       onVariantSelect={handleVariantSelectLocal}
                       onSeeReviews={(_, summary) => setReviewModalDish({ item, summary })}
-                      onViewDetail={(item) => {
-                        setSelectedItemDetail(item);
+                      onViewDetail={(it) => {
+                        setSelectedItemDetail(resolveItemForDetail(it));
                         setDetailSheetQty(1);
                       }}
                     />
@@ -704,8 +716,8 @@ export default function MenuTab() {
                         onSetInstruction={(id, value) => setCartInstruction(id, value)}
                         onVariantSelect={handleVariantSelectLocal}
                         onSeeReviews={(_, summary) => setReviewModalDish({ item, summary })}
-                        onViewDetail={(item) => {
-                          setSelectedItemDetail(item);
+                        onViewDetail={(it) => {
+                          setSelectedItemDetail(resolveItemForDetail(it));
                           setDetailSheetQty(1);
                         }}
                       />
@@ -768,8 +780,8 @@ export default function MenuTab() {
                         onSetInstruction={(id, value) => setCartInstruction(id, value)}
                         onVariantSelect={handleVariantSelectLocal}
                         onSeeReviews={(_, summary) => setReviewModalDish({ item, summary })}
-                        onViewDetail={(item) => {
-                          setSelectedItemDetail(item);
+                        onViewDetail={(it) => {
+                          setSelectedItemDetail(resolveItemForDetail(it));
                           setDetailSheetQty(1);
                         }}
                       />

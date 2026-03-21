@@ -1,7 +1,8 @@
 import Restaurant from '../models/Restaurant.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
+import { generateDeliveryQRPng } from '../services/qr.service.js';
 import { hasPlanFeature } from '../config/plans.js';
-import { sendPushForMarketing, isPushConfigured } from '../services/push.service.js';
+import { sendPushForMarketing, isPushConfigured, saveOwnerPushSubscription } from '../services/push.service.js';
 import { encryptSecret } from '../services/payment.service.js';
 
 export async function getMe(req, res, next) {
@@ -42,6 +43,14 @@ export async function patchMe(req, res, next) {
     if (req.body.state !== undefined) updates.state = req.body.state;
     if (req.body.stateCode !== undefined) updates.stateCode = req.body.stateCode;
     if (req.body.pincode !== undefined) updates.pincode = req.body.pincode;
+    if (req.body.location !== undefined) {
+      const loc = req.body.location;
+      if (loc && loc.type === 'Point' && Array.isArray(loc.coordinates) && loc.coordinates.length >= 2) {
+        updates.location = { type: 'Point', coordinates: [Number(loc.coordinates[0]), Number(loc.coordinates[1])] };
+      } else if (loc === null) {
+        updates.location = null;
+      }
+    }
     if (req.body.gstin !== undefined) updates.gstin = req.body.gstin;
     if (req.body.legalName !== undefined) updates.legalName = req.body.legalName;
     if (req.body.slug !== undefined) {
@@ -109,6 +118,26 @@ export async function patchMe(req, res, next) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
     res.json(restaurant);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getDeliveryQR(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    if (!restaurantId) {
+      return res.status(404).json({ error: 'Restaurant not found' });
+    }
+    const restaurant = await Restaurant.findById(restaurantId).select('slug').lean();
+    if (!restaurant) {
+      return res.status(404).json({ error: 'Restaurant not found' });
+    }
+    const size = ['small', 'medium', 'large'].includes(req.query.size) ? req.query.size : 'medium';
+    const png = await generateDeliveryQRPng(restaurantId, restaurant?.slug, size);
+    res.set('Content-Type', 'image/png');
+    res.set('Content-Disposition', `inline; filename="delivery-qr-${size}.png"`);
+    res.send(png);
   } catch (err) {
     next(err);
   }
@@ -277,6 +306,23 @@ export async function updatePaymentConfig(req, res, next) {
   }
 }
 
+/** POST /restaurants/me/push-subscription — save owner push for new-order notifications */
+export async function saveOwnerPushSubscriptionHandler(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+    const subscription = req.body?.subscription;
+    if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
+      return res.status(400).json({ error: 'subscription object with endpoint and keys (p256dh, auth) required' });
+    }
+    if (!isPushConfigured()) return res.status(503).json({ error: 'Push notifications not configured' });
+    await saveOwnerPushSubscription(restaurantId, req.user.id, subscription, req.user.role || null);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function sendMarketingPush(req, res, next) {
   try {
     const restaurantId = req.user.restaurantId;
@@ -299,3 +345,4 @@ export async function sendMarketingPush(req, res, next) {
     next(err);
   }
 }
+

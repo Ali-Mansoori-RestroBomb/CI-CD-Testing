@@ -5,6 +5,7 @@ import {
   startTableSession,
   recoverSession,
   getPublicMenu,
+  checkDelivery,
   getBestsellers,
   getDishSummary,
   getMoodSuggestions,
@@ -26,6 +27,7 @@ import {
   getUpsellPairings,
   trackUpsell,
   getCustomerHistory,
+  callStaffFromTable,
 } from '@/api.js';
 import { usePaymentGateway } from '../hooks/usePaymentGateway.js';
 import {
@@ -42,6 +44,9 @@ import {
   saveCustomerForRestaurant,
   loadCustomerForRestaurant,
   saveLastSession,
+  getSavedAddresses,
+  saveAddress,
+  deleteSavedAddress,
 } from '../orderStorage.js';
 import { subscribeOrderStatus, subscribeTableSession, subscribeGroupCart, subscribeTableOrderReady } from '../orderSocket.js';
 import { tryRegisterPushForOrder, isPermissionDenied, getIOSFirstStandaloneKey } from '../utils/push.js';
@@ -119,6 +124,11 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryLandmark, setDeliveryLandmark] = useState('');
   const [deliveryPhone, setDeliveryPhone] = useState('');
+  const [deliveryPinCode, setDeliveryPinCode] = useState('');
+  const [deliveryCoords, setDeliveryCoords] = useState(null);
+  const [deliveryFeeInfo, setDeliveryFeeInfo] = useState(null);
+  const [deliveryCheckLoading, setDeliveryCheckLoading] = useState(false);
+  const [saveAddressChecked, setSaveAddressChecked] = useState(false);
   const [isTakeaway, setIsTakeaway] = useState(false);
   const [moodSelected, setMoodSelected] = useState('');
   const [activeCategory, setActiveCategory] = useState('');
@@ -175,6 +185,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [currentOrderStatus, setCurrentOrderStatus] = useState(null);
   const [showReadyBanner, setShowReadyBanner] = useState(false);
   const [tableSessionId, setTableSessionId] = useState(null);
+  const [staffCallToast, setStaffCallToast] = useState('');
+  const [callCooldownUntil, setCallCooldownUntil] = useState({ waiter: 0, assistance: 0 });
+  const [, setCallCooldownTick] = useState(0);
   const [tableReadyBanner, setTableReadyBanner] = useState(null);
   const readyNotifiedRef = useRef(false);
   const lastOrderedCartNamesRef = useRef(null);
@@ -205,6 +218,35 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       tableOccupiedPrefilledRef.current = true;
     }
   }, [tableOccupied, tableInfo?.restaurantId]);
+
+  // Check delivery when pin code is complete (6 digits) — debounced
+  const deliveryCheckTimeoutRef = useRef(null);
+  useEffect(() => {
+    if (orderType !== 'delivery' && !deliveryOnly) return;
+    const pin = String(deliveryPinCode || '').trim();
+    if (pin.length !== 6 || !restaurantId) {
+      setDeliveryFeeInfo(null);
+      return;
+    }
+    if (deliveryCheckTimeoutRef.current) clearTimeout(deliveryCheckTimeoutRef.current);
+    deliveryCheckTimeoutRef.current = setTimeout(() => {
+      setDeliveryCheckLoading(true);
+      checkDelivery(restaurantId, {
+        pinCode: pin,
+        lat: deliveryCoords?.[1],
+        lng: deliveryCoords?.[0],
+      })
+        .then((data) => setDeliveryFeeInfo(data))
+        .catch(() => setDeliveryFeeInfo({ deliverable: false, message: 'Unable to check delivery area' }))
+        .finally(() => {
+          setDeliveryCheckLoading(false);
+          deliveryCheckTimeoutRef.current = null;
+        });
+    }, 400);
+    return () => {
+      if (deliveryCheckTimeoutRef.current) clearTimeout(deliveryCheckTimeoutRef.current);
+    };
+  }, [restaurantId, deliveryPinCode, deliveryCoords, orderType, deliveryOnly]);
 
   // When on Orders/Bill view, fetch session status so "Waiting for bill" and payment status persist after refresh
   useEffect(() => {
@@ -375,12 +417,18 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
 
   const subtotal = cart.reduce((sum, c) => sum + c.price * c.quantity, 0);
   const deliveryCharge =
-    orderType === 'delivery' && menu?.deliveryCharge ? Number(menu.deliveryCharge) : 0;
+    orderType === 'delivery'
+      ? deliveryFeeInfo?.totalDeliveryFee ?? (menu?.deliveryCharge ? Number(menu.deliveryCharge) : 0)
+      : 0;
   const minOrderValue =
     orderType === 'delivery' && menu?.minOrderValue ? Number(menu.minOrderValue) : 0;
   const total = subtotal + deliveryCharge;
   const canPlaceDelivery =
-    orderType !== 'delivery' || (deliveryAddress.trim() && subtotal >= minOrderValue);
+    orderType !== 'delivery' ||
+    (deliveryAddress.trim() &&
+      deliveryPinCode.trim().length === 6 &&
+      subtotal >= minOrderValue &&
+      (deliveryFeeInfo?.deliverable !== false));
 
   const restaurantName = menu?.restaurantName || tableInfo?.restaurantName;
   const restaurantRating = dishSummary.restaurantRating || { avgStars: 0, reviewCount: 0 };
@@ -728,11 +776,15 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     const apiBase = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
     const link = document.querySelector('link[rel="manifest"]');
     if (!link) return;
+    const originalHref = link.getAttribute('href');
     if (rid) {
       const manifestUrl = `${apiBase}/public/restaurants/${rid}/manifest`;
       link.setAttribute('href', manifestUrl);
-      return () => link.setAttribute('href', '/manifest.json');
+      return () => {
+        if (originalHref) link.setAttribute('href', originalHref);
+      };
     }
+    return undefined;
   }, [tableInfo?.restaurantId]);
 
   useEffect(() => {
@@ -750,6 +802,13 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     const timer = setTimeout(() => setTableReadyBanner(null), 8000);
     return () => clearTimeout(timer);
   }, [tableReadyBanner]);
+
+  useEffect(() => {
+    const maxEnd = Math.max(callCooldownUntil.waiter, callCooldownUntil.assistance);
+    if (Date.now() >= maxEnd) return;
+    const id = setInterval(() => setCallCooldownTick((n) => n + 1), 1000);
+    return () => clearInterval(id);
+  }, [callCooldownUntil]);
 
   useEffect(() => {
     if (isIOS() && isStandalone() && typeof localStorage !== 'undefined' && !localStorage.getItem(getIOSFirstStandaloneKey())) {
@@ -837,8 +896,20 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         setError('Please enter delivery address');
         return;
       }
+      if (!deliveryPinCode.trim() || deliveryPinCode.trim().length !== 6) {
+        setError('Please enter a 6-digit pin code');
+        return;
+      }
+      if (deliveryFeeInfo?.deliverable === false) {
+        setError(deliveryFeeInfo?.message || 'We don\'t deliver to your area');
+        return;
+      }
       if (subtotal < minOrderValue) {
         setError(`Minimum order value is ₹${minOrderValue}`);
+        return;
+      }
+      if (!deliveryPhone.trim() && !customerPhone.trim()) {
+        setError('Please enter your phone number');
         return;
       }
     }
@@ -879,10 +950,22 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         address: deliveryAddress.trim(),
         landmark: deliveryLandmark.trim() || undefined,
         phone: deliveryPhone.trim() || customerPhone.trim() || undefined,
+        pinCode: deliveryPinCode.trim() || undefined,
+        lat: deliveryCoords?.[1],
+        lng: deliveryCoords?.[0],
       };
     }
 
     const finishOrder = (data) => {
+      if (effectiveOrderType === 'delivery' && saveAddressChecked && tableInfo?.restaurantId) {
+        saveAddress(tableInfo.restaurantId, {
+          address: deliveryAddress.trim(),
+          landmark: deliveryLandmark.trim() || undefined,
+          pinCode: deliveryPinCode.trim(),
+          phone: deliveryPhone.trim() || customerPhone.trim() || '',
+          coords: deliveryCoords ? [deliveryCoords[0], deliveryCoords[1]] : undefined,
+        });
+      }
       lastOrderedCartNamesRef.current = cart.map((c) => c.name).filter(Boolean);
       const orderWithToken = { ...data, tableToken: data.tableToken ?? effectiveTableToken };
       setOrderResult(orderWithToken);
@@ -1682,6 +1765,30 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     }
   };
 
+  const handleStaffCall = useCallback(
+    async (type) => {
+      const key = type === 'waiter' ? 'waiter' : 'assistance';
+      if (Date.now() < callCooldownUntil[key]) return;
+      if (!tableSessionId) return;
+      try {
+        await callStaffFromTable(tableSessionId, type);
+        setStaffCallToast(
+          type === 'waiter'
+            ? 'Staff has been notified — someone will be with you shortly.'
+            : 'A manager has been notified.'
+        );
+        window.setTimeout(() => setStaffCallToast(''), 3500);
+        setCallCooldownUntil((c) => ({ ...c, [key]: Date.now() + 30000 }));
+      } catch (err) {
+        const msg =
+          err?.response?.data?.error || err?.message || 'Could not reach staff. Try again in a moment.';
+        setStaffCallToast(msg);
+        window.setTimeout(() => setStaffCallToast(''), 4000);
+      }
+    },
+    [tableSessionId, callCooldownUntil]
+  );
+
   const contextValue = {
     deliveryOnly,
     effectiveTableToken,
@@ -1715,6 +1822,26 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     setDeliveryLandmark,
     deliveryPhone,
     setDeliveryPhone,
+    deliveryPinCode,
+    setDeliveryPinCode,
+    deliveryCoords,
+    setDeliveryCoords,
+    deliveryFeeInfo,
+    deliveryCheckLoading,
+    saveAddressChecked,
+    setSaveAddressChecked,
+    savedAddresses: restaurantId ? getSavedAddresses(restaurantId) : [],
+    saveAddress,
+    deleteSavedAddress: restaurantId ? (index) => deleteSavedAddress(restaurantId, index) : () => {},
+    selectSavedAddress: (addr) => {
+      if (addr) {
+        setDeliveryAddress(addr.address || '');
+        setDeliveryLandmark(addr.landmark || '');
+        setDeliveryPinCode(addr.pinCode || '');
+        setDeliveryPhone(addr.phone || '');
+        setDeliveryCoords(addr.coords || null);
+      }
+    },
     minOrderValue,
     deliveryCharge,
     subtotal,
@@ -2320,6 +2447,54 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             </button>
           </div>
         </div>
+      )}
+      {!deliveryOnly && tableSessionId && (
+        <>
+          {staffCallToast && (
+            <div
+              className="fixed inset-x-3 z-[42] rounded-xl bg-gray-900 px-3 py-2.5 text-center text-sm font-medium text-white shadow-lg"
+              style={{
+                bottom:
+                  cart.length > 0 && !location.pathname.endsWith('/cart')
+                    ? 'calc(10.75rem + env(safe-area-inset-bottom, 0px))'
+                    : 'calc(7.5rem + env(safe-area-inset-bottom, 0px))',
+              }}
+              role="status"
+            >
+              {staffCallToast}
+            </div>
+          )}
+          <div
+            className="fixed left-2 right-2 z-[38] flex gap-2"
+            style={{
+              bottom:
+                cart.length > 0 && !location.pathname.endsWith('/cart')
+                  ? 'calc(7.75rem + env(safe-area-inset-bottom, 0px))'
+                  : 'calc(4.5rem + env(safe-area-inset-bottom, 0px))',
+            }}
+          >
+            <button
+              type="button"
+              disabled={Date.now() < callCooldownUntil.waiter}
+              onClick={() => handleStaffCall('waiter')}
+              className="flex-1 rounded-xl border border-primary-200 bg-white py-2.5 text-xs font-semibold text-primary-800 shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {Date.now() < callCooldownUntil.waiter
+                ? `Call waiter (${Math.ceil((callCooldownUntil.waiter - Date.now()) / 1000)}s)`
+                : 'Call waiter'}
+            </button>
+            <button
+              type="button"
+              disabled={Date.now() < callCooldownUntil.assistance}
+              onClick={() => handleStaffCall('assistance')}
+              className="flex-1 rounded-xl border border-amber-200 bg-amber-50 py-2.5 text-xs font-semibold text-amber-900 shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {Date.now() < callCooldownUntil.assistance
+                ? `Assistance (${Math.ceil((callCooldownUntil.assistance - Date.now()) / 1000)}s)`
+                : 'Need assistance'}
+            </button>
+          </div>
+        </>
       )}
       <BottomNav cartCount={cart.length} sessionBasePath={sessionBasePath} />
     </CustomerSessionContext.Provider>

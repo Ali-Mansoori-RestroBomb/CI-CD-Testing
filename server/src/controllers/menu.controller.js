@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import MenuItem from '../models/MenuItem.js';
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
@@ -148,11 +149,18 @@ function normalizeModifierGroups(arr) {
     if (!name) continue;
     const options = (Array.isArray(g?.options) ? g.options : [])
       .filter((o) => o && String(o?.label ?? '').trim())
-      .map((o) => ({
-        id: String(o?.id ?? '').trim() || `opt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-        label: String(o?.label ?? '').trim(),
-        priceAdjust: Number(o?.priceAdjust) || 0,
-      }));
+      .map((o) => {
+        const opt = {
+          id: String(o?.id ?? '').trim() || `opt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          label: String(o?.label ?? '').trim(),
+          priceAdjust: Number(o?.priceAdjust) || 0,
+        };
+        const pid = o?.preparationId;
+        if (pid && mongoose.Types.ObjectId.isValid(String(pid))) {
+          opt.preparationId = pid;
+        }
+        return opt;
+      });
     out.push({
       id,
       name,

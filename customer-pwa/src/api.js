@@ -32,6 +32,16 @@ export function getPublicMenu(restaurantId) {
   return api.get(`/public/restaurants/${restaurantId}/menu`).then((r) => r.data);
 }
 
+export function checkDelivery(restaurantId, { pinCode, lat, lng }) {
+  return api
+    .post(`/public/restaurants/${restaurantId}/check-delivery`, {
+      pinCode: pinCode?.trim() || undefined,
+      lat: lat != null ? Number(lat) : undefined,
+      lng: lng != null ? Number(lng) : undefined,
+    })
+    .then((r) => r.data);
+}
+
 export function getBestsellers(restaurantId) {
   return api.get(`/public/restaurants/${restaurantId}/bestsellers`).then((r) => r.data);
 }
@@ -66,6 +76,11 @@ export function cancelWaitlistEntry(restaurantId, entryId, viewToken) {
 
 export function getDishSummary(restaurantId) {
   return api.get(`/public/restaurants/${restaurantId}/reviews/dish-summary`).then((r) => r.data);
+}
+
+/** Notify floor staff (waiter) or manager (assistance) from dine-in session. */
+export function callStaffFromTable(tableSessionId, type) {
+  return api.post('/public/call-staff', { tableSessionId, type }).then((r) => r.data);
 }
 
 export function identifyCustomer(restaurantId, { phone, name }) {

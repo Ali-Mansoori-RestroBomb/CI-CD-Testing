@@ -17,7 +17,12 @@ import Customer, { normalizePhoneForLookup } from '../models/Customer.js';
 import { getLearnedAvgDiningMinutes } from './order.controller.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining } from '../services/waitlistEngine.js';
 import { emitWaitlistUpdate, emitWaitlistEntryStatus } from '../sockets/order.socket.js';
-import { saveSubscription as savePushSubscriptionToDb, saveMarketingSubscription, isPushConfigured } from '../services/push.service.js';
+import {
+  saveSubscription as savePushSubscriptionToDb,
+  saveMarketingSubscription,
+  isPushConfigured,
+  sendPushToStaffByRole,
+} from '../services/push.service.js';
 import { getPlanFeatures, hasPlanFeature } from '../config/plans.js';
 import { getPublicPaymentConfig } from '../services/payment.service.js';
 import {
@@ -45,6 +50,8 @@ import { heuristicChatResponse, heuristicMoodSuggestions, intelligentChatFallbac
 import { getTopPairings, getCheckoutSuggestions } from '../services/cooccurrence.service.js';
 import { getFoodGraphPairings, getFoodGraphCheckoutSuggestions } from '../services/foodGraph.service.js';
 import { getSegmentPrompt } from '../services/segmentPrompt.service.js';
+import { geocodePinCode as geocodePinCodeService } from '../services/pincode.service.js';
+import { validateDeliverability } from '../services/delivery.service.js';
 
 const moodRateLimit = new Map();
 const MOOD_RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -2377,6 +2384,64 @@ export async function getComboProgress(req, res, next) {
   }
 }
 
+/**
+ * Pre-checkout deliverability check. POST /api/v1/public/check-delivery/:restaurantId
+ * Body: { pinCode, lat?, lng? }
+ */
+export async function checkDelivery(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const { pinCode, lat, lng } = req.body || {};
+    if (!pinCode || String(pinCode).trim().length !== 6) {
+      return res.status(400).json({ error: 'pinCode required (6 digits)' });
+    }
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('settings location segment')
+      .lean();
+    if (!restaurant) {
+      return res.status(404).json({ error: 'Restaurant not found' });
+    }
+    const allowed = restaurant?.settings?.deliveryEnabled === true || restaurant?.segment === 'cloud_kitchen';
+    if (!allowed) {
+      return res.status(400).json({ deliverable: false, message: 'Delivery not enabled', deliveryCharge: 0, surcharge: 0, totalDeliveryFee: 0, estimatedMinutes: null });
+    }
+    const customerCoords = lat != null && lng != null ? [Number(lng), Number(lat)] : null;
+    const result = await validateDeliverability(restaurant, String(pinCode).trim(), customerCoords, {
+      prepMinutes: restaurant?.settings?.avgPrepMinutes ?? 8,
+    });
+    res.json({
+      deliverable: result.deliverable,
+      deliveryCharge: result.deliveryCharge,
+      surcharge: result.surcharge,
+      totalDeliveryFee: result.totalDeliveryFee,
+      estimatedMinutes: result.estimatedMinutes ?? null,
+      message: result.message ?? null,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Pin-code to lat/lng (India). Public, no auth.
+ * GET /api/v1/public/geocode-pincode/:pincode
+ */
+export async function geocodePincode(req, res, next) {
+  try {
+    const { pincode } = req.params;
+    if (!pincode || String(pincode).length !== 6) {
+      return res.status(400).json({ error: 'Invalid pincode (must be 6 digits)' });
+    }
+    const result = geocodePinCodeService(pincode.trim());
+    if (!result) {
+      return res.status(404).json({ error: 'Pincode not found' });
+    }
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
 /** Fire-and-forget upsell tracking for analytics. */
 export async function trackUpsell(req, res, next) {
   try {
@@ -2397,6 +2462,54 @@ export async function trackUpsell(req, res, next) {
       source: ['pairing', 'checkout_upsell', 'size_nudge', 'waiter'].includes(source) ? source : 'pairing',
     });
     res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Customer PWA: notify floor staff / manager. */
+export async function callStaff(req, res, next) {
+  try {
+    const { tableSessionId, type } = req.body || {};
+    if (!tableSessionId || !['waiter', 'assistance'].includes(type)) {
+      return res.status(400).json({ error: 'tableSessionId and type (waiter|assistance) required' });
+    }
+    const session = await TableSession.findOne({ _id: tableSessionId, endedAt: null })
+      .populate('tableId', 'tableNumber label')
+      .lean();
+    if (!session) return res.status(404).json({ error: 'Session not found' });
+    const restaurantId = session.restaurantId;
+    const tableNum = session.tableId?.tableNumber ?? session.tableId?.label ?? '?';
+    const io = req.app.get('io');
+    const payload = {
+      type: 'staff_call',
+      callType: type,
+      tableSessionId: String(tableSessionId),
+      tableNumber: tableNum,
+      restaurantId: String(restaurantId),
+      at: new Date().toISOString(),
+    };
+    if (io) {
+      io.to(`restaurant:${restaurantId}`).emit('staff:call', payload);
+    }
+    const baseUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
+    const url = `${baseUrl}/orders`;
+    if (type === 'waiter') {
+      await sendPushToStaffByRole(restaurantId, ['captain', 'supervisor', 'cashier'], {
+        title: 'Guest calling',
+        body: `Table ${tableNum}: customer is calling for service`,
+        url,
+        tag: 'call-waiter',
+      });
+    } else {
+      await sendPushToStaffByRole(restaurantId, ['manager'], {
+        title: 'Assistance needed',
+        body: `Table ${tableNum}: customer needs assistance`,
+        url,
+        tag: 'call-assistance',
+      });
+    }
+    res.json({ ok: true });
   } catch (err) {
     next(err);
   }

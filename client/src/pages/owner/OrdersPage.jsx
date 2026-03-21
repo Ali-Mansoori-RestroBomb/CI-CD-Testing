@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
@@ -12,6 +12,7 @@ import Badge from '../../components/ui/Badge.jsx';
 import EmptyState from '../../components/ui/EmptyState.jsx';
 import { SkeletonCard } from '../../components/ui/Skeleton.jsx';
 import { IconOrders } from '../../components/icons/index.jsx';
+import { isBluetoothSupported, printEscPosViaBluetooth } from '../../services/bluetoothPrinter.js';
 
 function getStatusOptions(labels) {
   return [
@@ -45,6 +46,38 @@ function orderStatusVariant(status) {
   return 'neutral';
 }
 
+function dateRangeForPreset(preset, customStart, customEnd) {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const d = now.getDate();
+  const pad = (n) => String(n).padStart(2, '0');
+  const iso = (dt) => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+  if (preset === 'today') {
+    const t = new Date(y, m, d);
+    return { start: iso(t), end: iso(t) };
+  }
+  if (preset === 'yesterday') {
+    const t = new Date(y, m, d - 1);
+    return { start: iso(t), end: iso(t) };
+  }
+  if (preset === 'week') {
+    const day = now.getDay();
+    const mondayOffset = day === 0 ? -6 : 1 - day;
+    const start = new Date(y, m, d + mondayOffset);
+    return { start: iso(start), end: iso(now) };
+  }
+  if (preset === 'month') {
+    const start = new Date(y, m, 1);
+    return { start: iso(start), end: iso(now) };
+  }
+  if (preset === 'custom' && customStart && customEnd) {
+    return { start: customStart.slice(0, 10), end: customEnd.slice(0, 10) };
+  }
+  const t = new Date(y, m, d);
+  return { start: iso(t), end: iso(t) };
+}
+
 export default function OrdersPage({
   tableType,
   statusOptions,
@@ -62,16 +95,37 @@ export default function OrdersPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [typeTab, setTypeTab] = useState('all');
+  const [datePreset, setDatePreset] = useState('today');
+  const [customStart, setCustomStart] = useState('');
+  const [customEnd, setCustomEnd] = useState('');
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [summary, setSummary] = useState(null);
+  const [printBusyKey, setPrintBusyKey] = useState('');
+
+  const { startDate, endDate } = useMemo(
+    () => dateRangeForPreset(datePreset, customStart, customEnd),
+    [datePreset, customStart, customEnd]
+  );
+
+  const isRoomOnlyPage = tableType === 'room';
 
   const fetchOrders = useCallback(() => {
     if (!restaurantId) return;
-    const params = { ...(statusFilter ? { status: statusFilter } : {}), ...(tableType ? { tableType } : {}) };
+    setLoading(true);
+    const params = {
+      limit: 100,
+      ...(statusFilter ? { status: statusFilter } : {}),
+      ...(isRoomOnlyPage ? { tableType: 'room' } : typeTab !== 'all' ? { scope: typeTab } : {}),
+      startDate,
+      endDate,
+    };
     axios
       .get(`/restaurants/${restaurantId}/orders`, { params })
-      .then(({ data }) => setOrders(data))
+      .then(({ data }) => setOrders(Array.isArray(data) ? data : data.orders || []))
       .catch(() => setError('Failed to load orders'))
       .finally(() => setLoading(false));
-  }, [restaurantId, statusFilter, tableType]);
+  }, [restaurantId, statusFilter, isRoomOnlyPage, typeTab, startDate, endDate]);
 
   const fetchRiders = useCallback(() => {
     if (!restaurantId) return;
@@ -114,6 +168,46 @@ export default function OrdersPage({
       .catch((err) => setError(err.response?.data?.error || 'Assign failed'));
   };
 
+  const printerType = restaurant?.settings?.printerType || 'none';
+
+  const printLanEscpos = async (orderId, type) => {
+    const key = `${orderId}-lan-${type}`;
+    setPrintBusyKey(key);
+    setError('');
+    try {
+      await axios.post(`/restaurants/${restaurantId}/orders/print`, { orderId, type });
+    } catch (err) {
+      setError(err.response?.data?.error || 'LAN print failed');
+    } finally {
+      setPrintBusyKey('');
+    }
+  };
+
+  const printBluetoothEscpos = async (orderId, type) => {
+    if (!isBluetoothSupported()) {
+      setError('Web Bluetooth is not supported. Use Chrome or Edge, or switch to LAN printer in Settings.');
+      return;
+    }
+    const key = `${orderId}-bt-${type}`;
+    setPrintBusyKey(key);
+    setError('');
+    try {
+      const { data } = await axios.get(`/restaurants/${restaurantId}/orders/${orderId}/receipt-escpos`, {
+        params: { type },
+        responseType: 'arraybuffer',
+      });
+      await printEscPosViaBluetooth(data);
+    } catch (err) {
+      const msg =
+        err.response?.data?.error ||
+        err.message ||
+        (err.name === 'NotFoundError' ? 'No Bluetooth device selected' : 'Bluetooth print failed');
+      setError(typeof msg === 'string' ? msg : 'Bluetooth print failed');
+    } finally {
+      setPrintBusyKey('');
+    }
+  };
+
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader
@@ -125,6 +219,85 @@ export default function OrdersPage({
         <Alert variant="error" className="mb-6">
           {error}
         </Alert>
+      )}
+
+      {!isRoomOnlyPage && (
+        <>
+          <div className="mb-4">
+            <button
+              type="button"
+              onClick={() => setSummaryOpen((v) => !v)}
+              className="text-sm font-medium text-primary-600 hover:text-primary-800"
+            >
+              {summaryOpen ? 'Hide summary' : 'Show summary'}
+            </button>
+            {summaryOpen && summary && (
+              <Card className="mt-3">
+                <div className="grid gap-3 text-sm sm:grid-cols-2">
+                  <p><span className="text-gray-500">Orders:</span> <strong>{summary.totalOrders}</strong></p>
+                  <p><span className="text-gray-500">Revenue:</span> <strong>₹{Number(summary.totalRevenue || 0).toFixed(2)}</strong></p>
+                  <p><span className="text-gray-500">Avg order:</span> <strong>₹{Number(summary.avgOrderValue || 0).toFixed(2)}</strong></p>
+                  <p>
+                    <span className="text-gray-500">Top item:</span>{' '}
+                    <strong>{summary.topItem ? `${summary.topItem.name} (${summary.topItem.quantity})` : '—'}</strong>
+                  </p>
+                </div>
+                <p className="mt-2 text-xs text-gray-500">
+                  Dine-in: {summary.countsByTab?.dine_in ?? 0} · Delivery: {summary.countsByTab?.delivery ?? 0} · Counter: {summary.countsByTab?.counter ?? 0} · Room: {summary.countsByTab?.room ?? 0}
+                </p>
+              </Card>
+            )}
+          </div>
+
+          <div className="mb-4 flex flex-wrap gap-2 border-b border-gray-200 pb-2">
+            {[
+              { id: 'all', label: 'All' },
+              { id: 'dine_in', label: 'Dine-in' },
+              { id: 'delivery', label: 'Delivery' },
+              { id: 'counter', label: 'Counter' },
+              { id: 'room', label: 'Room service' },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setTypeTab(tab.id)}
+                className={`rounded-full px-3 py-1.5 text-sm font-medium ${
+                  typeTab === tab.id ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                }`}
+              >
+                {tab.label}
+                {summary?.countsByTab && (
+                  <span className="ml-1.5 opacity-90">
+                    ({tab.id === 'all' ? summary.countsByTab.all : summary.countsByTab[tab.id] ?? 0})
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+
+          <div className="mb-6 flex flex-wrap items-end gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-gray-600">Date range</label>
+              <select
+                value={datePreset}
+                onChange={(e) => setDatePreset(e.target.value)}
+                className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="today">Today</option>
+                <option value="yesterday">Yesterday</option>
+                <option value="week">This week</option>
+                <option value="month">This month</option>
+                <option value="custom">Custom</option>
+              </select>
+            </div>
+            {datePreset === 'custom' && (
+              <>
+                <Input type="date" label="From" value={customStart} onChange={(e) => setCustomStart(e.target.value)} className="w-auto" />
+                <Input type="date" label="To" value={customEnd} onChange={(e) => setCustomEnd(e.target.value)} className="w-auto" />
+              </>
+            )}
+          </div>
+        </>
       )}
 
       <div className="mb-6">
@@ -220,6 +393,50 @@ export default function OrdersPage({
                 )}
                 {order.status === 'out_for_delivery' && (
                   <Button size="sm" onClick={() => updateStatus(order._id, 'delivered')}>Mark delivered</Button>
+                )}
+                {printerType === 'lan' && (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!!printBusyKey}
+                      loading={printBusyKey === `${order._id}-lan-order`}
+                      onClick={() => printLanEscpos(order._id, 'order')}
+                    >
+                      Print receipt
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!!printBusyKey}
+                      loading={printBusyKey === `${order._id}-lan-bill`}
+                      onClick={() => printLanEscpos(order._id, 'bill')}
+                    >
+                      Print bill
+                    </Button>
+                  </>
+                )}
+                {printerType === 'local' && (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!!printBusyKey}
+                      loading={printBusyKey === `${order._id}-bt-order`}
+                      onClick={() => printBluetoothEscpos(order._id, 'order')}
+                    >
+                      Print receipt (Bluetooth)
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!!printBusyKey}
+                      loading={printBusyKey === `${order._id}-bt-bill`}
+                      onClick={() => printBluetoothEscpos(order._id, 'bill')}
+                    >
+                      Print bill (Bluetooth)
+                    </Button>
+                  </>
                 )}
               </div>
             </Card>

@@ -4,6 +4,8 @@ import axios from '../api/axiosInstance.js';
 import ProtectedOwner from '../components/ProtectedOwner.jsx';
 import AppLayout from '../components/ui/AppLayout.jsx';
 import BillRequestAlert from '../components/BillRequestAlert.jsx';
+import StaffCallListener from '../components/StaffCallListener.jsx';
+import PushNotificationPrompt from '../components/PushNotificationPrompt.jsx';
 import PlanExpiryBanner from '../components/PlanExpiryBanner.jsx';
 import { RestaurantProvider } from '../context/RestaurantContext.jsx';
 import { useAuthStore } from '../store/authStore.js';
@@ -114,6 +116,7 @@ export default function OwnerLayout() {
         restaurantId={restaurant?._id}
         userRole={role}
       />
+      <StaffCallListener restaurantId={restaurant?._id} />
       {restaurant && isExpired ? (
         <div className="flex min-h-screen flex-col items-center justify-center bg-gray-50 p-4">
           <div className="max-w-md rounded-xl border border-red-200 bg-red-50 p-6 text-center">
@@ -132,6 +135,7 @@ export default function OwnerLayout() {
       ) : (
         <RestaurantProvider restaurant={restaurant} refetchRestaurant={refetchRestaurant}>
           {restaurant && <PlanExpiryBanner restaurant={restaurant} />}
+          <PushNotificationPrompt />
           <AppLayout
             sidebarGroups={sidebarGroups}
             brandName={brandName}

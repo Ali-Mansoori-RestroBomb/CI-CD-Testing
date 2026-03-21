@@ -56,6 +56,8 @@ export default function MenuManager() {
   const isCafe = restaurant?.segment === 'cafe';
   const orderedTemplates = getOrderedTemplates(restaurant?.segment);
   const canImportCsv = restaurant && hasPlanFeature(restaurant, 'csvImport');
+  const canInventory = restaurant && hasPlanFeature(restaurant, 'inventory');
+  const [preparations, setPreparations] = useState([]);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -174,6 +176,17 @@ export default function MenuManager() {
   useEffect(() => {
     fetchCategories();
   }, [restaurantId]);
+
+  useEffect(() => {
+    if (!restaurantId || !canInventory) {
+      setPreparations([]);
+      return;
+    }
+    axios
+      .get(`/restaurants/${restaurantId}/inventory/preparations`)
+      .then(({ data }) => setPreparations(Array.isArray(data) ? data : []))
+      .catch(() => setPreparations([]));
+  }, [restaurantId, canInventory]);
 
   useEffect(() => {
     setLoading(true);
@@ -350,11 +363,15 @@ export default function MenuManager() {
             required: !!g.required,
             min: Math.max(0, Number(g.min) || 0),
             max: Math.max(1, Number(g.max) || 1),
-            options: (g.options || []).map((o, i) => ({
-              id: (o.id || '').trim() || `opt_${i}`,
-              label: (o.label || '').trim() || 'Option',
-              priceAdjust: Number(o.priceAdjust) || 0,
-            })),
+            options: (g.options || []).map((o, i) => {
+              const row = {
+                id: (o.id || '').trim() || `opt_${i}`,
+                label: (o.label || '').trim() || 'Option',
+                priceAdjust: Number(o.priceAdjust) || 0,
+              };
+              if (o.preparationId) row.preparationId = o.preparationId;
+              return row;
+            }),
           }))
         : undefined,
       availableInSlots: Array.isArray(form.availableInSlots) && form.availableInSlots.length > 0 ? form.availableInSlots : undefined,
@@ -426,7 +443,12 @@ export default function MenuManager() {
             required: !!g.required,
             min: g.min ?? 0,
             max: g.max ?? 1,
-            options: (g.options || []).map((o) => ({ id: o.id || `opt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, label: o.label || '', priceAdjust: Number(o.priceAdjust) || 0 })),
+            options: (g.options || []).map((o) => ({
+              id: o.id || `opt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+              label: o.label || '',
+              priceAdjust: Number(o.priceAdjust) || 0,
+              preparationId: o.preparationId ? String(o.preparationId) : '',
+            })),
           }))
         : [],
       availableInSlots: Array.isArray(item.availableInSlots) ? [...item.availableInSlots] : [],
@@ -475,7 +497,12 @@ export default function MenuManager() {
             required: !!g.required,
             min: g.min ?? 0,
             max: g.max ?? 1,
-            options: (g.options || []).map((o) => ({ id: o.id || '', label: o.label || '', priceAdjust: Number(o.priceAdjust) || 0 })),
+            options: (g.options || []).map((o) => ({
+              id: o.id || '',
+              label: o.label || '',
+              priceAdjust: Number(o.priceAdjust) || 0,
+              preparationId: o.preparationId ? String(o.preparationId) : '',
+            })),
           }))
         : [],
       availableInSlots: Array.isArray(item.availableInSlots) ? [...item.availableInSlots] : [],
@@ -569,32 +596,32 @@ export default function MenuManager() {
           </div>
           {(showImportCardExpanded || items.length === 0) && (
             <>
-              {restaurant?.settings?.previousSystem && restaurant.settings.previousSystem !== 'none' && (
+          {restaurant?.settings?.previousSystem && restaurant.settings.previousSystem !== 'none' && (
                 <p className="mb-2 mt-2 text-sm text-gray-700">
-                  You&apos;re switching from {restaurant.settings.previousSystem === 'petpooja' ? 'Petpooja' : restaurant.settings.previousSystem === 'posist' ? 'POSist' : restaurant.settings.previousSystem === 'zomato' ? 'Zomato' : restaurant.settings.previousSystem === 'dotpe' ? 'DotPe' : 'Excel/Sheets'} — download our template and follow the guide below.
-                </p>
-              )}
-              <p className="mb-3 text-sm text-gray-600">
-                Zomato doesn&apos;t offer a direct menu CSV download. You can (1) Use our CSV template and fill from your Zomato listing manually, or (2) Use any export tool that outputs name, category, price, veg/non-veg, then import here.
-              </p>
-              <p className="mb-2 text-sm text-gray-600">Switching from Petpooja, POSist, or Excel? See our guides below.</p>
-              <div className="mb-3 flex flex-wrap gap-2">
-                <Link to="/help/switch-from-petpooja" className="text-sm font-medium text-primary-600 hover:underline">Switch from Petpooja</Link>
-                <span className="text-gray-400">·</span>
-                <Link to="/help/switch-from-posist" className="text-sm font-medium text-primary-600 hover:underline">Switch from POSist</Link>
-                <span className="text-gray-400">·</span>
-                <Link to="/help/switch-from-zomato" className="text-sm font-medium text-primary-600 hover:underline">Switch from Zomato</Link>
-                <span className="text-gray-400">·</span>
-                <Link to="/help/import-from-excel" className="text-sm font-medium text-primary-600 hover:underline">Import from Excel</Link>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button variant="secondary" size="sm" onClick={downloadTemplate}>Download CSV template</Button>
-                {canImportCsv && (
-                  <Button variant="secondary" size="sm" onClick={() => { setShowImport(true); setImportResult(null); setImportFile(null); setZomatoSyncMessage(null); }}>Import CSV</Button>
-                )}
-                <Button variant="secondary" size="sm" onClick={handleSyncZomato}>Sync from Zomato</Button>
-                {zomatoSyncMessage && <span className="text-sm text-gray-600">{zomatoSyncMessage}</span>}
-              </div>
+              You&apos;re switching from {restaurant.settings.previousSystem === 'petpooja' ? 'Petpooja' : restaurant.settings.previousSystem === 'posist' ? 'POSist' : restaurant.settings.previousSystem === 'zomato' ? 'Zomato' : restaurant.settings.previousSystem === 'dotpe' ? 'DotPe' : 'Excel/Sheets'} — download our template and follow the guide below.
+            </p>
+          )}
+          <p className="mb-3 text-sm text-gray-600">
+            Zomato doesn&apos;t offer a direct menu CSV download. You can (1) Use our CSV template and fill from your Zomato listing manually, or (2) Use any export tool that outputs name, category, price, veg/non-veg, then import here.
+          </p>
+          <p className="mb-2 text-sm text-gray-600">Switching from Petpooja, POSist, or Excel? See our guides below.</p>
+          <div className="mb-3 flex flex-wrap gap-2">
+            <Link to="/help/switch-from-petpooja" className="text-sm font-medium text-primary-600 hover:underline">Switch from Petpooja</Link>
+            <span className="text-gray-400">·</span>
+            <Link to="/help/switch-from-posist" className="text-sm font-medium text-primary-600 hover:underline">Switch from POSist</Link>
+            <span className="text-gray-400">·</span>
+            <Link to="/help/switch-from-zomato" className="text-sm font-medium text-primary-600 hover:underline">Switch from Zomato</Link>
+            <span className="text-gray-400">·</span>
+            <Link to="/help/import-from-excel" className="text-sm font-medium text-primary-600 hover:underline">Import from Excel</Link>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={downloadTemplate}>Download CSV template</Button>
+            {canImportCsv && (
+              <Button variant="secondary" size="sm" onClick={() => { setShowImport(true); setImportResult(null); setImportFile(null); setZomatoSyncMessage(null); }}>Import CSV</Button>
+            )}
+            <Button variant="secondary" size="sm" onClick={handleSyncZomato}>Sync from Zomato</Button>
+            {zomatoSyncMessage && <span className="text-sm text-gray-600">{zomatoSyncMessage}</span>}
+          </div>
             </>
           )}
         </div>
@@ -742,10 +769,10 @@ export default function MenuManager() {
               <label className="mb-1 block text-sm font-medium text-gray-700">Category</label>
               <input
                 list="category-list"
-                value={form.category}
-                onChange={(e) => setForm((p) => ({ ...p, category: e.target.value }))}
+              value={form.category}
+              onChange={(e) => setForm((p) => ({ ...p, category: e.target.value }))}
                 placeholder={isCafe ? 'Select or type e.g. Coffee, Snacks' : isCloudKitchen ? 'Select or type e.g. Combos, Sides' : 'Select or type e.g. Starters'}
-                required
+              required
                 className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
               />
               <datalist id="category-list">
@@ -877,31 +904,31 @@ export default function MenuManager() {
 
             <div className="flex flex-wrap gap-4">
               <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={form.isVeg}
-                  onChange={(e) => setForm((p) => ({ ...p, isVeg: e.target.checked }))}
-                  className="rounded border-gray-300"
-                />
+              <input
+                type="checkbox"
+                checked={form.isVeg}
+                onChange={(e) => setForm((p) => ({ ...p, isVeg: e.target.checked }))}
+                className="rounded border-gray-300"
+              />
                 <span className="text-sm font-medium text-gray-700">Vegetarian</span>
               </label>
               <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={form.isJain}
-                  onChange={(e) => setForm((p) => ({ ...p, isJain: e.target.checked }))}
-                  className="rounded border-gray-300"
-                />
+              <input
+                type="checkbox"
+                checked={form.isJain}
+                onChange={(e) => setForm((p) => ({ ...p, isJain: e.target.checked }))}
+                className="rounded border-gray-300"
+              />
                 <span className="text-sm font-medium text-gray-700">Jain</span>
                 <span className="text-xs text-gray-500">(no onion, garlic)</span>
               </label>
               <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={form.isVegan}
-                  onChange={(e) => setForm((p) => ({ ...p, isVegan: e.target.checked }))}
-                  className="rounded border-gray-300"
-                />
+              <input
+                type="checkbox"
+                checked={form.isVegan}
+                onChange={(e) => setForm((p) => ({ ...p, isVegan: e.target.checked }))}
+                className="rounded border-gray-300"
+              />
                 <span className="text-sm font-medium text-gray-700">Vegan</span>
                 <span className="text-xs text-gray-500">(no dairy, eggs)</span>
               </label>
@@ -922,9 +949,12 @@ export default function MenuManager() {
             </div>
             {showCustomization && (
               <div className="space-y-4 rounded-lg border border-gray-100 bg-surface-50/50 p-4">
-                <div>
+            <div>
                   <h4 className="mb-2 text-sm font-medium text-gray-700">Modifier groups (e.g. Milk, Syrup)</h4>
-                  <p className="mb-2 text-xs text-gray-500">Customers can add options like Oat milk +₹40 or Vanilla syrup +₹30 per item.</p>
+                  <p className="mb-2 text-xs text-gray-500">
+                    Customers can add options like Oat milk +₹40 or Vanilla syrup +₹30 per item.
+                    {canInventory && ' Link a preparation (Inventory → Preparations) to deduct ingredients when ordered.'}
+                  </p>
                   {(form.modifierGroups || []).map((grp, gi) => (
                     <div key={gi} className="mb-4 rounded-lg border border-gray-200 bg-gray-50 p-3">
                       <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -1030,6 +1060,44 @@ export default function MenuManager() {
                               className="w-16 rounded border border-gray-300 px-2 py-1 text-right text-sm"
                             />
                             <span className="text-xs text-gray-500">₹</span>
+                            {canInventory && (
+                              <select
+                                value={opt.preparationId || ''}
+                                onChange={(e) => {
+                                  const pid = e.target.value;
+                                  const prep = preparations.find((pr) => String(pr._id) === pid);
+                                  setForm((p) => ({
+                                    ...p,
+                                    modifierGroups: (p.modifierGroups || []).map((g, i) =>
+                                      i === gi
+                                        ? {
+                                            ...g,
+                                            options: (g.options || []).map((o, j) =>
+                                              j === oi
+                                                ? {
+                                                    ...o,
+                                                    preparationId: pid,
+                                                    ...(prep ? { label: prep.name, priceAdjust: Number(prep.price) || 0 } : {}),
+                                                  }
+                                                : o
+                                            ),
+                                          }
+                                        : g
+                                    ),
+                                  }));
+                                }}
+                                className="max-w-[140px] rounded border border-gray-300 px-1 py-1 text-xs"
+                                title="Inventory preparation (ingredient deduction)"
+                              >
+                                <option value="">No prep</option>
+                                {preparations.map((pr) => (
+                                  <option key={pr._id} value={pr._id}>
+                                    {pr.name}
+                                    {Number(pr.price) > 0 ? ` ₹${pr.price}` : ' (free)'}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
                             <button
                               type="button"
                               onClick={() =>
@@ -1052,7 +1120,7 @@ export default function MenuManager() {
                             setForm((p) => ({
                               ...p,
                               modifierGroups: (p.modifierGroups || []).map((g, i) =>
-                                i === gi ? { ...g, options: [...(g.options || []), { id: `opt_${Date.now()}`, label: '', priceAdjust: 0 }] } : g
+                                i === gi ? { ...g, options: [...(g.options || []), { id: `opt_${Date.now()}`, label: '', priceAdjust: 0, preparationId: '' }] } : g
                               ),
                             }))
                           }
@@ -1078,16 +1146,16 @@ export default function MenuManager() {
                 </div>
                 <div>
                   <label className="mb-1 block text-sm font-medium text-gray-700">Spice level</label>
-                  <select
-                    value={form.spiceLevel}
-                    onChange={(e) => setForm((p) => ({ ...p, spiceLevel: e.target.value }))}
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2"
-                  >
-                    {SPICE_OPTIONS.map((o) => (
-                      <option key={o} value={o}>{o}</option>
-                    ))}
-                  </select>
-                </div>
+              <select
+                value={form.spiceLevel}
+                onChange={(e) => setForm((p) => ({ ...p, spiceLevel: e.target.value }))}
+                className="w-full rounded-lg border border-gray-300 px-3 py-2"
+              >
+                {SPICE_OPTIONS.map((o) => (
+                  <option key={o} value={o}>{o}</option>
+                ))}
+              </select>
+            </div>
               </div>
             )}
 
@@ -1156,8 +1224,8 @@ export default function MenuManager() {
                     <p className="mt-1 text-xs text-gray-500">Item will be hidden from menu after this date.</p>
                   </div>
                 )}
-                <Input
-                  type="number"
+            <Input
+              type="number"
                   label="Sort order"
                   value={form.sortOrder}
                   onChange={(e) => setForm((p) => ({ ...p, sortOrder: e.target.value }))}
@@ -1210,9 +1278,9 @@ export default function MenuManager() {
                   <Input
                     type="number"
                     label={labels.prepTime + ' (min)'}
-                    value={form.prepTime}
-                    onChange={(e) => setForm((p) => ({ ...p, prepTime: e.target.value }))}
-                  />
+              value={form.prepTime}
+              onChange={(e) => setForm((p) => ({ ...p, prepTime: e.target.value }))}
+            />
                   <div>
                     <label className="mb-1 block text-sm font-medium text-gray-700">{labels.course}</label>
                     <select
@@ -1415,12 +1483,12 @@ export default function MenuManager() {
                       <td className="px-4 py-3">
                         <div className="flex flex-col gap-0.5">
                           <Badge variant={item.isAvailable ? 'success' : 'danger'}>{item.isAvailable ? 'Available' : 'Off'}</Badge>
-                          {!item.isAvailable && item.unavailableReason && (
+                        {!item.isAvailable && item.unavailableReason && (
                             <span className="text-xs text-gray-500 truncate max-w-[120px]" title={item.unavailableReason}>{item.unavailableReason}</span>
-                          )}
+                        )}
                           <Button variant="ghost" size="sm" className="h-6 w-auto self-start px-1 text-xs" onClick={() => handleToggleAvailable(item)}>
                             {item.isAvailable ? 'Turn off' : 'Turn on'}
-                          </Button>
+                        </Button>
                         </div>
                       </td>
                       <td className="px-4 py-3">

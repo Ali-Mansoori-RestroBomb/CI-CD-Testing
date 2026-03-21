@@ -12,6 +12,7 @@ import {
   getPublicPaymentConfig,
 } from '../services/payment.service.js';
 import { printOrderReceipt } from '../services/printer.service.js';
+import { sendPushForNewOrder } from '../services/push.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 
 /** In-memory set of processed webhook payment IDs for idempotency (use Redis in production). */
@@ -242,10 +243,11 @@ export async function verifyPayment(req, res, next) {
         if (io) {
           io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
         }
+        sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
 
         // Print receipt
-        const restaurant = await Restaurant.findById(restaurantId).select('name').lean();
-        await printOrderReceipt(order, restaurant?.name || 'Restaurant');
+        const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
+        await printOrderReceipt(order, restaurant);
       } else {
         await order.save();
       }
@@ -386,8 +388,9 @@ export async function gatewayWebhook(req, res, next) {
           if (io) {
             io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
           }
-          const restaurant = await Restaurant.findById(restaurantId).select('name').lean();
-          await printOrderReceipt(order, restaurant?.name || 'Restaurant');
+          sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
+          const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
+          await printOrderReceipt(order, restaurant);
         }
         await order.save();
       }

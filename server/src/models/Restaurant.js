@@ -23,6 +23,11 @@ const RestaurantSchema = new Schema(
     state: { type: String },
     stateCode: { type: String },
     pincode: { type: String },
+    /** GeoJSON Point for radius-based delivery. [longitude, latitude] */
+    location: {
+      type: { type: String, enum: ['Point'], default: 'Point' },
+      coordinates: [Number],
+    },
     gstin: { type: String },
     legalName: { type: String },
     plan: {
@@ -59,10 +64,27 @@ const RestaurantSchema = new Schema(
       deliveryCharge: { type: Number, default: 0 },
       deliveryRadius: { type: Number, default: 5 },
       minOrderValue: { type: Number, default: 0 },
+      deliveryAreaMode: { type: String, enum: ['radius', 'pincode'], default: 'radius' },
+      serviceablePinCodes: [{
+        pinCode: { type: String },
+        deliveryCharge: { type: Number },
+        label: { type: String },
+      }],
+      outsideRadiusPolicy: { type: String, enum: ['block', 'surcharge'], default: 'block' },
+      outsideRadiusSurcharge: { type: Number },
+      outsideRadiusMaxKm: { type: Number },
+      deliveryBufferMinutes: { type: Number, default: 20 },
+      minutesPerKm: { type: Number, default: 4 },
+      /** Area name from pincode when kitchen location was set via pin code (for display) */
+      kitchenLocationArea: { type: String },
+      distanceProvider: { type: String, enum: ['mongodb', 'haversine', 'google'], default: 'mongodb' },
       currency: { type: String, default: 'INR' },
       timezone: { type: String, default: 'Asia/Kolkata' },
-      printerType: { type: String, enum: ['none', 'local', 'network'], default: 'none' },
+      printerType: { type: String, enum: ['none', 'local', 'network', 'lan'], default: 'none' },
       printerUrl: { type: String },
+      /** Raw ESC/POS over TCP (thermal LAN, port usually 9100) */
+      lanPrinterIp: { type: String },
+      lanPrinterPort: { type: Number, default: 9100 },
       gstRatePercent: { type: Number },
       avgDiningDurationMinutes: { type: Number, default: 45 },
       turnoverBufferMinutes: { type: Number, default: 5 },
@@ -174,5 +196,7 @@ const RestaurantSchema = new Schema(
   },
   { timestamps: true }
 );
+
+RestaurantSchema.index({ location: '2dsphere' });
 
 export default mongoose.model('Restaurant', RestaurantSchema);

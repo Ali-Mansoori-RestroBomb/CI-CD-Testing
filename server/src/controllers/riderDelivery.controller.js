@@ -70,6 +70,13 @@ export async function markDelivered(req, res, next) {
       return res.status(404).json({ error: 'Order not found or already delivered' });
     }
     order.status = 'delivered';
+    order.delivery = order.delivery || {};
+    order.delivery.deliveredAt = new Date();
+    if (order.delivery.pickedUpAt) {
+      order.delivery.actualDeliveryMinutes = Math.round(
+        (order.delivery.deliveredAt - order.delivery.pickedUpAt) / 60000
+      );
+    }
     await order.save();
 
     const io = req.app.get('io');

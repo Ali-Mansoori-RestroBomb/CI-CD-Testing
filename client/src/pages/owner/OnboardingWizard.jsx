@@ -39,17 +39,26 @@ export default function OnboardingWizard() {
   });
   const [tableInput, setTableInput] = useState({ count: 5, defaultIsAc: false, defaultCapacity: 4 });
   const [previousSystem, setPreviousSystem] = useState('');
-  const [printer, setPrinter] = useState({ printerType: 'none', printerUrl: '' });
+  const [printer, setPrinter] = useState({
+    printerType: 'none',
+    printerUrl: '',
+    lanPrinterIp: '',
+    lanPrinterPort: 9100,
+  });
   const [testPrintMessage, setTestPrintMessage] = useState('');
   const [deliverySettings, setDeliverySettings] = useState({
     deliveryCharge: 0,
     deliveryRadius: 5,
     minOrderValue: 0,
+    deliveryBufferMinutes: 20,
   });
   const [tableImportFile, setTableImportFile] = useState(null);
   const [tableImporting, setTableImporting] = useState(false);
   const [tableImportError, setTableImportError] = useState('');
   const [tableImportSuccess, setTableImportSuccess] = useState('');
+  const [locationPinCode, setLocationPinCode] = useState('');
+  const [locationAddress, setLocationAddress] = useState('');
+  const [settingLocationFromPin, setSettingLocationFromPin] = useState(false);
   const tableCsvInputRef = useRef(null);
 
   useEffect(() => {
@@ -75,12 +84,15 @@ export default function OnboardingWizard() {
         setPrinter({
           printerType: data.settings?.printerType || 'none',
           printerUrl: data.settings?.printerUrl || '',
+          lanPrinterIp: data.settings?.lanPrinterIp || '',
+          lanPrinterPort: data.settings?.lanPrinterPort ?? 9100,
         });
         setPreviousSystem(data.settings?.previousSystem || '');
         setDeliverySettings({
           deliveryCharge: data.settings?.deliveryCharge ?? 0,
           deliveryRadius: data.settings?.deliveryRadius ?? 5,
           minOrderValue: data.settings?.minOrderValue ?? 0,
+          deliveryBufferMinutes: data.settings?.deliveryBufferMinutes ?? 20,
         });
       })
       .catch(() => setError('Failed to load restaurant'))
@@ -136,6 +148,7 @@ export default function OnboardingWizard() {
           deliveryCharge: Number(deliverySettings.deliveryCharge) || 0,
           deliveryRadius: Math.max(1, Math.min(50, Number(deliverySettings.deliveryRadius) || 5)),
           minOrderValue: Math.max(0, Number(deliverySettings.minOrderValue) || 0),
+          deliveryBufferMinutes: Math.max(5, Math.min(60, Number(deliverySettings.deliveryBufferMinutes) || 20)),
         },
       })
       .then(({ data }) => {
@@ -470,7 +483,90 @@ export default function OnboardingWizard() {
 
       {step === 1 && isCloudKitchen && (
         <Card>
-          <p className="mb-4 text-sm text-gray-600">Configure delivery for your cloud kitchen. Customers will order via your shareable link.</p>
+          <p className="mb-4 text-sm text-gray-600">Configure delivery for your cloud kitchen. Set your location for accurate radius checks.</p>
+          <div className="mb-4">
+            <label className="mb-2 block text-sm font-medium text-gray-700">Kitchen location</label>
+            {restaurant?.location?.coordinates?.length >= 2 && (
+              <p className="mb-2 text-sm text-green-700">
+                {restaurant?.settings?.kitchenLocationArea
+                  ? `Location set: ${restaurant.settings.kitchenLocationArea}`
+                  : 'Location set for radius checks'}
+              </p>
+            )}
+            <p className="mb-2 text-xs text-gray-500">Required for radius-based delivery checks. Set this while at your kitchen.</p>
+            <div className="flex flex-wrap gap-2 items-end">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  if (!navigator?.geolocation) return;
+                  navigator.geolocation.getCurrentPosition(
+                    (pos) => {
+                      axios.patch('/restaurants/me', {
+                        location: { type: 'Point', coordinates: [pos.coords.longitude, pos.coords.latitude] },
+                      }).then(() => setRestaurant((r) => r ? { ...r, location: { type: 'Point', coordinates: [pos.coords.longitude, pos.coords.latitude] } } : null)).catch(() => setError('Could not save location'));
+                    },
+                    () => setError('Could not get location')
+                  );
+                }}
+              >
+                Use my current location
+              </Button>
+              <div className="flex items-end gap-2 flex-1 min-w-[200px]">
+                <input
+                  type="text"
+                  placeholder="Address (optional)"
+                  value={locationAddress}
+                  onChange={(e) => setLocationAddress(e.target.value)}
+                  className="flex-1 rounded border border-gray-200 px-2 py-1.5 text-sm"
+                />
+                <input
+                  type="text"
+                  placeholder="Pin code (6 digits)"
+                  maxLength={6}
+                  value={locationPinCode}
+                  onChange={(e) => setLocationPinCode(e.target.value.replace(/\D/g, ''))}
+                  className="w-24 rounded border border-gray-200 px-2 py-1.5 text-sm font-mono"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={locationPinCode.length !== 6 || settingLocationFromPin}
+                  loading={settingLocationFromPin}
+                  onClick={async () => {
+                    if (locationPinCode.length !== 6) return;
+                    setError('');
+                    setSettingLocationFromPin(true);
+                    try {
+                      const { data } = await axios.get(`/public/geocode-pincode/${locationPinCode.trim()}`);
+                      if (data?.lat == null || data?.lng == null) {
+                        setError('Could not geocode pin code');
+                        return;
+                      }
+                      const [lng, lat] = [Number(data.lng), Number(data.lat)];
+                      await axios.patch('/restaurants/me', {
+                        location: { type: 'Point', coordinates: [lng, lat] },
+                        settings: { kitchenLocationArea: data.area || '' },
+                      });
+                      setRestaurant((r) => r ? { ...r, location: { type: 'Point', coordinates: [lng, lat] }, settings: { ...r.settings, kitchenLocationArea: data.area || '' } } : null);
+                      setError('');
+                      setLocationPinCode('');
+                      setLocationAddress('');
+                    } catch (e) {
+                      setError(e.response?.data?.error || 'Pin code not found in our database');
+                    } finally {
+                      setSettingLocationFromPin(false);
+                    }
+                  }}
+                >
+                  Set from pin code
+                </Button>
+              </div>
+            </div>
+            <p className="mt-1 text-xs text-gray-500">Or enter address + pin code to set location via geocoding (fallback when GPS is unavailable)</p>
+          </div>
           <form onSubmit={handleSaveDeliverySettings} className="space-y-4">
             <Input
               type="number"
@@ -496,6 +592,14 @@ export default function OnboardingWizard() {
               value={deliverySettings.minOrderValue}
               onChange={(e) => setDeliverySettings((p) => ({ ...p, minOrderValue: e.target.value }))}
               placeholder="0"
+            />
+            <Input
+              type="number"
+              min={5}
+              max={60}
+              label="Delivery buffer (min) — added to prep time for ETA"
+              value={deliverySettings.deliveryBufferMinutes}
+              onChange={(e) => setDeliverySettings((p) => ({ ...p, deliveryBufferMinutes: e.target.value }))}
             />
             <Button type="submit" disabled={saving} loading={saving}>
               Save and continue
@@ -692,10 +796,34 @@ export default function OnboardingWizard() {
                 className="w-full rounded-lg border border-gray-300 px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
               >
                 <option value="none">None</option>
-                <option value="local">Local</option>
-                <option value="network">Network</option>
+                <option value="lan">LAN thermal (kitchen printer)</option>
+                <option value="local">Bluetooth (Chrome/Edge on this device)</option>
+                <option value="network">Network URL (PDF invoices)</option>
               </select>
             </div>
+            {printer.printerType === 'lan' && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Input
+                  label="Printer IP or hostname"
+                  placeholder="192.168.1.50"
+                  value={printer.lanPrinterIp}
+                  onChange={(e) => setPrinter((p) => ({ ...p, lanPrinterIp: e.target.value }))}
+                />
+                <Input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  label="Port (usually 9100)"
+                  value={printer.lanPrinterPort}
+                  onChange={(e) => setPrinter((p) => ({ ...p, lanPrinterPort: e.target.value }))}
+                />
+              </div>
+            )}
+            {printer.printerType === 'local' && (
+              <p className="text-sm text-gray-600">
+                Pair your BLE thermal printer from the Orders page when you print. Web Bluetooth works in Chrome and Edge only.
+              </p>
+            )}
             {printer.printerType === 'network' && (
               <Input
                 label="Printer URL"

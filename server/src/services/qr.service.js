@@ -64,6 +64,18 @@ export function getWaitlistCounterUrl(restaurantId, slug = null) {
   return `${base}/w/${restaurantId}`;
 }
 
+export function getDeliveryUrl(restaurantId, slug = null) {
+  const base = getPwaBaseUrl(slug).replace(/\/$/, '');
+  return `${base}/r/${restaurantId}/delivery`;
+}
+
+export async function generateDeliveryQRPng(restaurantId, slug = null, size = 'medium') {
+  const sizes = { small: 200, medium: 400, large: 800 };
+  const px = sizes[size] || sizes.medium;
+  const url = getDeliveryUrl(restaurantId, slug);
+  return QRCode.toBuffer(url, { width: px, margin: 2, type: 'png' });
+}
+
 export async function generateWaitlistCounterQRPdf(restaurantId, restaurantName = 'Restaurant', slug = null) {
   const url = getWaitlistCounterUrl(restaurantId, slug);
   const qrSize = 200;
@@ -93,10 +105,19 @@ export async function generateWaitlistCounterQRPdf(restaurantId, restaurantName 
 
 export async function generateQRPdf(restaurantId, restaurantName = 'Restaurant', slug = null) {
   const tables = await Table.find({ restaurantId, isActive: true }).sort({
+    floorOrWing: 1,
     tableNumber: 1,
   });
   if (tables.length === 0) {
     return null;
+  }
+
+  // Group tables by zone/floor for organized output
+  const groups = new Map();
+  for (const table of tables) {
+    const zone = table.floorOrWing || 'Tables';
+    if (!groups.has(zone)) groups.set(zone, []);
+    groups.get(zone).push(table);
   }
 
   const doc = new PDFDocument({ size: 'A4', margin: 30 });
@@ -107,35 +128,86 @@ export async function generateQRPdf(restaurantId, restaurantName = 'Restaurant',
     doc.on('error', reject);
   });
 
-  const pageWidth = doc.page.width - 60;
-  const cellWidth = pageWidth / 2;
-  const cellHeight = 180;
-  const qrSize = 120;
+  const margin = 30;
+  const pageWidth = doc.page.width - margin * 2;
+  const pageHeight = doc.page.height - margin * 2;
+  const cols = 2;
+  const rows = 3;
+  const cellWidth = pageWidth / cols;
+  const qrSize = 130;
+  const cellHeight = qrSize + 40; // QR + label + spacing
 
-  doc.fontSize(16).text(restaurantName, { align: 'center' });
-  doc.moveDown();
+  // Title on first page
+  doc.fontSize(18).font('Helvetica-Bold').text(restaurantName, { align: 'center' });
+  doc.moveDown(0.3);
+  doc.fontSize(10).font('Helvetica').fillColor('#666666').text('Table QR Codes', { align: 'center' });
+  doc.fillColor('#000000');
+  doc.moveDown(0.5);
 
-  let x = 30;
-  let y = doc.y;
-  let count = 0;
+  let curY = doc.y;
+  let colIdx = 0;
+  let isFirstItem = true;
 
-  for (const table of tables) {
-    const url = getQrUrlForToken(restaurantId, table.qrToken, slug);
-    const buf = await QRCode.toBuffer(url, { width: qrSize, margin: 1, type: 'png' });
-    const col = count % 2;
-    const row = Math.floor(count / 2);
-    const px = x + col * cellWidth + (cellWidth - qrSize) / 2;
-    const py = y + row * cellHeight;
-    doc.image(buf, px, py, { width: qrSize, height: qrSize });
-    doc.fontSize(12).text(`Table ${table.tableNumber}${table.label ? ` - ${table.label}` : ''}`, px, py + qrSize + 8, {
-      width: qrSize,
-      align: 'center',
-    });
-
-    count += 1;
-    if (count % 4 === 0 && count < tables.length) {
+  function ensureSpace(needed) {
+    if (curY + needed > doc.page.height - margin) {
       doc.addPage();
-      y = 30;
+      curY = margin;
+      return true;
+    }
+    return false;
+  }
+
+  for (const [zone, zoneTables] of groups) {
+    // Zone header
+    const headerHeight = 30;
+    ensureSpace(headerHeight + cellHeight);
+
+    if (!isFirstItem) {
+      curY += 10; // spacing before zone header
+    }
+
+    // Draw zone header with a subtle background
+    doc.save();
+    doc.roundedRect(margin, curY, pageWidth, 22, 4).fill('#f3f4f6');
+    doc.restore();
+    doc.fontSize(11).font('Helvetica-Bold').fillColor('#374151')
+      .text(zone, margin + 10, curY + 5, { width: pageWidth - 20 });
+    doc.fillColor('#000000').font('Helvetica');
+    curY += headerHeight;
+    colIdx = 0;
+
+    for (const table of zoneTables) {
+      // Check if we need a new page
+      if (colIdx === 0) {
+        ensureSpace(cellHeight);
+      }
+
+      const url = getQrUrlForToken(restaurantId, table.qrToken, slug);
+      const buf = await QRCode.toBuffer(url, { width: qrSize, margin: 1, type: 'png' });
+
+      const cellX = margin + (colIdx % cols) * cellWidth;
+      const imgX = cellX + (cellWidth - qrSize) / 2;
+
+      doc.image(buf, imgX, curY, { width: qrSize, height: qrSize });
+
+      // Label: just the table label (not "Table X - Label")
+      const label = table.label || `Table ${table.tableNumber}`;
+      doc.fontSize(11).font('Helvetica-Bold')
+        .text(label, imgX, curY + qrSize + 6, { width: qrSize, align: 'center' });
+
+      colIdx++;
+      if (colIdx >= cols) {
+        colIdx = 0;
+        curY += cellHeight;
+      }
+
+      isFirstItem = false;
+    }
+
+    // If we ended mid-row, advance to next row
+    if (colIdx > 0) {
+      colIdx = 0;
+      curY += cellHeight;
     }
   }
 

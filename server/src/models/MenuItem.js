@@ -8,7 +8,12 @@ const PriceVariantSchema = new Schema(
 );
 
 const ModifierOptionSchema = new Schema(
-  { id: { type: String, required: true }, label: { type: String, required: true }, priceAdjust: { type: Number, default: 0 } },
+  {
+    id: { type: String, required: true },
+    label: { type: String, required: true },
+    priceAdjust: { type: Number, default: 0 },
+    preparationId: { type: Schema.Types.ObjectId, ref: 'Preparation' },
+  },
   { _id: false }
 );
 

@@ -1,11 +1,13 @@
 import webpush from 'web-push';
 import PushSubscriptionModel from '../models/PushSubscription.js';
 import MarketingPushSubscriptionModel from '../models/MarketingPushSubscription.js';
+import OwnerPushSubscriptionModel from '../models/OwnerPushSubscription.js';
 import Table from '../models/Table.js';
 
 const VAPID_PUBLIC = process.env.VAPID_PUBLIC_KEY;
 const VAPID_PRIVATE = process.env.VAPID_PRIVATE_KEY;
 const PWA_BASE_URL = process.env.PWA_URL || process.env.CLIENT_URL || '';
+const DASHBOARD_BASE_URL = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
 
 if (VAPID_PUBLIC && VAPID_PRIVATE) {
   webpush.setVapidDetails('mailto:support@tableos.app', VAPID_PUBLIC, VAPID_PRIVATE);
@@ -174,6 +176,95 @@ export async function sendPushForMarketing(restaurantId, title, body, options = 
         await MarketingPushSubscriptionModel.deleteOne({ _id: doc._id }).catch(() => {});
       } else {
         console.error('[push] Marketing send failed', restaurantId, err.message);
+      }
+    }
+  }
+}
+
+// ---------- Owner "New Order" notifications ----------
+
+export async function saveOwnerPushSubscription(restaurantId, userId, subscription, role = null) {
+  if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
+    throw new Error('Invalid subscription object');
+  }
+  await OwnerPushSubscriptionModel.findOneAndUpdate(
+    { restaurantId, 'subscription.endpoint': subscription.endpoint },
+    {
+      $set: {
+        restaurantId,
+        userId: userId || null,
+        role: role || null,
+        subscription: {
+          endpoint: subscription.endpoint,
+          keys: {
+            p256dh: subscription.keys.p256dh,
+            auth: subscription.keys.auth,
+          },
+        },
+      },
+    },
+    { upsert: true, new: true }
+  );
+}
+
+/** Web push to staff dashboard subscriptions matching any of the given roles. */
+export async function sendPushToStaffByRole(restaurantId, roles, { title, body, url = '', tag = 'staff-alert' }) {
+  if (!isPushConfigured() || !roles?.length) return;
+  const rid = restaurantId?.toString?.() || restaurantId;
+  const roleList = roles.map((r) => String(r).trim()).filter(Boolean);
+  const subs = await OwnerPushSubscriptionModel.find({
+    restaurantId: rid,
+    role: { $in: roleList },
+  }).lean();
+  if (subs.length === 0) return;
+  const payload = JSON.stringify({ title, body, url, tag: `${tag}-${rid}` });
+  for (const doc of subs) {
+    try {
+      await webpush.sendNotification(
+        { endpoint: doc.subscription.endpoint, keys: doc.subscription.keys },
+        payload,
+        { TTL: 120 }
+      );
+    } catch (err) {
+      if (err.statusCode === 410 || err.statusCode === 404) {
+        await OwnerPushSubscriptionModel.deleteOne({ _id: doc._id }).catch(() => {});
+      } else {
+        console.error('[push] Staff role send failed', rid, err.message);
+      }
+    }
+  }
+}
+
+/**
+ * Send push to restaurant owner/staff when a new order arrives.
+ * Called after order:new socket emit. Does not apply quiet hours (owners want real-time alerts).
+ */
+export async function removeOwnerPushSubscriptionsForUser(restaurantId, userId) {
+  if (!restaurantId || !userId) return;
+  await OwnerPushSubscriptionModel.deleteMany({ restaurantId, userId }).catch(() => {});
+}
+
+export async function sendPushForNewOrder(restaurantId, order) {
+  if (!isPushConfigured()) return;
+  const orderNumber = order?.orderNumber || order?._id?.toString?.() || '?';
+  const title = 'New order received';
+  const body = `Order #${orderNumber} — tap to view`;
+  const url = DASHBOARD_BASE_URL ? `${DASHBOARD_BASE_URL}/orders` : '';
+  const tag = `new-order-${restaurantId}`;
+  const payload = JSON.stringify({ title, body, url, tag });
+  const subs = await OwnerPushSubscriptionModel.find({ restaurantId }).lean();
+  for (const doc of subs) {
+    try {
+      await webpush.sendNotification(
+        { endpoint: doc.subscription.endpoint, keys: doc.subscription.keys },
+        payload,
+        { TTL: 60 }
+      );
+    } catch (err) {
+      if (err.statusCode === 410 || err.statusCode === 404) {
+        await OwnerPushSubscriptionModel.deleteOne({ _id: doc._id }).catch(() => {});
+      } else {
+        console.error('[push] Owner new-order send failed', restaurantId, err.message);
       }
     }
   }

@@ -10,8 +10,14 @@ import Offer from '../models/Offer.js';
 import Rider from '../models/Rider.js';
 import Customer from '../models/Customer.js';
 import { calculateETA } from '../services/eta.service.js';
-import { printOrderReceipt } from '../services/printer.service.js';
-import { sendPushForOrder, getOrderPushContext } from '../services/push.service.js';
+import { validateDeliverability } from '../services/delivery.service.js';
+import {
+  printOrderReceipt,
+  buildEscPosOrderReceipt,
+  buildEscPosBillReceipt,
+  sendEscPosToLan,
+} from '../services/printer.service.js';
+import { sendPushForOrder, getOrderPushContext, sendPushForNewOrder } from '../services/push.service.js';
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
@@ -169,6 +175,9 @@ export async function createOrder(req, res, next) {
       if (!deliveryPayload?.address?.trim()) {
         return res.status(400).json({ error: 'Delivery address required for delivery orders' });
       }
+      if (!deliveryPayload?.pinCode || String(deliveryPayload.pinCode).trim().length !== 6) {
+        return res.status(400).json({ error: '6-digit pin code required for delivery' });
+      }
       const restaurant = await Restaurant.findById(restaurantId).select('settings plan.tier segment').lean();
       const deliveryAllowed = restaurant?.settings?.deliveryEnabled === true || restaurant?.segment === 'cloud_kitchen';
       if (!deliveryAllowed) {
@@ -277,7 +286,7 @@ export async function createOrder(req, res, next) {
       return res.status(400).json({ error: 'No valid items' });
     }
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings name paymentConfig plan').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('settings name paymentConfig plan location').lean();
     const settings = restaurant?.settings || {};
     if (!isDelivery && !isCounter && table && settings.requireTableOccupancy === true && table.orderingEnabled !== true) {
       return res.status(403).json({
@@ -377,17 +386,29 @@ export async function createOrder(req, res, next) {
     const subtotalAfterDiscount = subtotal - discountAmount;
 
     let deliveryCharge = 0;
+    let deliveryValidation = null;
     if (isDelivery) {
-      deliveryCharge = Number(settings.deliveryCharge) || 0;
       const minOrderValue = Number(settings.minOrderValue) || 0;
       if (subtotalAfterDiscount < minOrderValue) {
         return res.status(400).json({
           error: `Minimum order value is ₹${minOrderValue}`,
         });
       }
+      const pinCode = deliveryPayload?.pinCode ? String(deliveryPayload.pinCode).trim() : null;
+      const customerCoords =
+        deliveryPayload?.lat != null && deliveryPayload?.lng != null ? [Number(deliveryPayload.lng), Number(deliveryPayload.lat)] : null;
+      deliveryValidation = await validateDeliverability(restaurant, pinCode, customerCoords, { prepMinutes: undefined });
+      if (!deliveryValidation.deliverable) {
+        return res.status(400).json({ error: deliveryValidation.message || 'We don\'t deliver to your area' });
+      }
+      deliveryCharge = (deliveryValidation.totalDeliveryFee ?? Number(settings.deliveryCharge)) || 0;
     }
 
-    const estimatedTime = await calculateETA(restaurantId, prepTimes);
+    const prepETA = await calculateETA(restaurantId, prepTimes);
+    const estimatedTime =
+      isDelivery && deliveryValidation
+        ? prepETA + (settings.deliveryBufferMinutes ?? 20)
+        : prepETA;
 
     let customerId = null;
     let customerNameFinal = customerName ? String(customerName).trim().slice(0, 100) : undefined;
@@ -489,6 +510,15 @@ export async function createOrder(req, res, next) {
         address: String(deliveryPayload.address).trim().slice(0, 300),
         landmark: deliveryPayload.landmark ? String(deliveryPayload.landmark).trim().slice(0, 100) : undefined,
         phone: deliveryPayload.phone ? String(deliveryPayload.phone).trim().slice(0, 20) : undefined,
+        pinCode: deliveryPayload.pinCode ? String(deliveryPayload.pinCode).trim().slice(0, 10) : undefined,
+        customerCoords:
+          deliveryPayload.lat != null && deliveryPayload.lng != null
+            ? [Number(deliveryPayload.lng), Number(deliveryPayload.lat)]
+            : undefined,
+        locationSource: deliveryValidation?.locationSource,
+        distanceKm: deliveryValidation?.distanceKm,
+        deliveryBufferMinutes: settings.deliveryBufferMinutes ?? 20,
+        estimatedDeliveryMinutes: estimatedTime,
       };
     }
     const order = new Order(orderData);
@@ -499,7 +529,7 @@ export async function createOrder(req, res, next) {
     }
 
     await deductItemStock(orderItems, restaurantId, req.app.get('io'));
-    await deductRecipeStock(orderItems, restaurantId);
+    await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
 
     if (order.customerId) {
       await Customer.updateOne(
@@ -520,7 +550,8 @@ export async function createOrder(req, res, next) {
       if (io) {
         io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
       }
-      await printOrderReceipt(order, restaurant?.name || 'Restaurant');
+      sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
+      await printOrderReceipt(order, restaurant);
     }
 
     res.status(201).json(order);
@@ -672,14 +703,15 @@ export async function createManualOrder(req, res, next) {
     await order.save();
 
     await deductItemStock(orderItems, restaurantId, req.app.get('io'));
-    await deductRecipeStock(orderItems, restaurantId);
+    await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
 
     const io = req.app.get('io');
     if (io) {
       io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
     }
+    sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
 
-    await printOrderReceipt(order, restaurant?.name || 'Restaurant');
+    await printOrderReceipt(order, restaurant);
 
     res.status(201).json(order);
   } catch (err) {
@@ -994,7 +1026,10 @@ function buildCafeMakeNext(orders) {
 export async function listOrders(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { status, limit = 50, view, tableType, station } = req.query;
+    const { status, limit = 50, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate } =
+      req.query;
+    /** `scope` is canonical; `orderType` is accepted as an alias for API/doc parity. */
+    const scope = scopeFromQuery || orderType;
     const filter = { restaurantId };
     if (status) {
       const statuses = status.split(',').map((s) => s.trim()).filter(Boolean);
@@ -1006,6 +1041,22 @@ export async function listOrders(req, res, next) {
         : { $nin: ['pending_approval', 'rejected'] };
     }
     if (tableType === 'room') filter.tableType = 'room';
+    else if (scope === 'dine_in') {
+      filter.orderType = 'dine_in';
+      filter.tableType = { $ne: 'room' };
+    } else if (scope === 'delivery') {
+      filter.orderType = 'delivery';
+    } else if (scope === 'counter') {
+      filter.orderType = 'counter';
+    } else if (scope === 'room') {
+      filter.tableType = 'room';
+    }
+    if (startDate && endDate) {
+      filter.createdAt = {
+        $gte: new Date(String(startDate)),
+        $lte: new Date(`${String(endDate).slice(0, 10)}T23:59:59.999Z`),
+      };
+    }
     let orders = await Order.find(filter)
       .sort({ createdAt: -1 })
       .limit(Math.min(Number(limit) || 50, 100))
@@ -1034,6 +1085,67 @@ export async function listOrders(req, res, next) {
       }
     }
     res.json(orders);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Aggregated stats for owner orders dashboard (date range). */
+export async function ordersSummary(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { startDate, endDate } = req.query;
+    const match = { restaurantId: new mongoose.Types.ObjectId(restaurantId) };
+    if (startDate && endDate) {
+      match.createdAt = {
+        $gte: new Date(String(startDate)),
+        $lte: new Date(`${String(endDate).slice(0, 10)}T23:59:59.999Z`),
+      };
+    }
+
+    const [totals, byKind, topItem] = await Promise.all([
+      Order.aggregate([
+        { $match: match },
+        { $group: { _id: null, count: { $sum: 1 }, revenue: { $sum: { $ifNull: ['$total', 0] } } } },
+      ]),
+      Order.aggregate([
+        { $match: match },
+        {
+          $project: {
+            kind: {
+              $cond: [{ $eq: ['$tableType', 'room'] }, 'room', '$orderType'],
+            },
+            total: { $ifNull: ['$total', 0] },
+          },
+        },
+        { $group: { _id: '$kind', count: { $sum: 1 }, revenue: { $sum: '$total' } } },
+      ]),
+      Order.aggregate([
+        { $match: match },
+        { $unwind: '$items' },
+        { $group: { _id: '$items.name', qty: { $sum: '$items.quantity' } } },
+        { $sort: { qty: -1 } },
+        { $limit: 1 },
+      ]),
+    ]);
+
+    const t = totals[0] || { count: 0, revenue: 0 };
+    const countsByTab = { all: t.count, dine_in: 0, delivery: 0, counter: 0, room: 0 };
+    const revenueByTab = { dine_in: 0, delivery: 0, counter: 0, room: 0 };
+    for (const b of byKind) {
+      const k = b._id;
+      if (k && countsByTab[k] !== undefined) countsByTab[k] = b.count;
+      if (k && revenueByTab[k] !== undefined) revenueByTab[k] = b.revenue;
+    }
+
+    res.json({
+      totalOrders: t.count,
+      totalRevenue: t.revenue,
+      avgOrderValue: t.count ? Math.round((t.revenue / t.count) * 100) / 100 : 0,
+      countsByTab,
+      revenueByTab,
+      topItem: topItem[0] ? { name: topItem[0]._id, quantity: topItem[0].qty } : null,
+    });
   } catch (err) {
     next(err);
   }
@@ -1451,6 +1563,7 @@ export async function assignRider(req, res, next) {
     order.delivery = order.delivery || {};
     order.delivery.riderId = rider._id;
     order.delivery.riderName = rider.name;
+    order.delivery.pickedUpAt = new Date();
     order.status = 'out_for_delivery';
     await order.save();
 
@@ -1534,6 +1647,51 @@ export async function splitBill(req, res, next) {
     }
 
     return res.json({ type: 'summary', grandTotal, items: allItems });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** POST body: { orderId, type: 'order' | 'bill' } — sends ESC/POS to LAN printer. */
+export async function printOrderEscpos(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { type, orderId } = req.body || {};
+    if (!orderId || !['order', 'bill'].includes(type)) {
+      return res.status(400).json({ error: 'orderId and type (order|bill) required' });
+    }
+    const order = await Order.findOne({ _id: orderId, restaurantId }).lean();
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
+    const settings = restaurant?.settings || {};
+    if (settings.printerType !== 'lan' || !settings.lanPrinterIp) {
+      return res.status(400).json({ error: 'LAN thermal printer not configured (Settings → Printer → LAN)' });
+    }
+    const buf =
+      type === 'bill'
+        ? buildEscPosBillReceipt(order, restaurant)
+        : buildEscPosOrderReceipt(order, restaurant);
+    await sendEscPosToLan(settings.lanPrinterIp, settings.lanPrinterPort, buf);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Raw ESC/POS bytes for Web Bluetooth printing from dashboard. Query: type=order|bill (default order). */
+export async function getOrderReceiptEscpos(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { orderId } = req.params;
+    const type = req.query?.type === 'bill' ? 'bill' : 'order';
+    const order = await Order.findOne({ _id: orderId, restaurantId }).lean();
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
+    const buf =
+      type === 'bill' ? buildEscPosBillReceipt(order, restaurant) : buildEscPosOrderReceipt(order, restaurant);
+    res.set('Content-Type', 'application/octet-stream');
+    res.set('Content-Disposition', `inline; filename="receipt-${order.orderNumber || orderId}.bin"`);
+    res.send(Buffer.from(buf));
   } catch (err) {
     next(err);
   }
