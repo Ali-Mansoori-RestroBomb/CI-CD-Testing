@@ -7,12 +7,9 @@ import {
   SEGMENT_PLAN_TEMPLATES,
   FEATURE_LABELS,
   FEATURE_DESCRIPTIONS,
-  FEATURE_KEYS_ORDERING,
-  FEATURE_KEYS_CAFE,
-  FEATURE_KEYS_RESTAURANT,
-  FEATURE_KEYS_AI,
-  FEATURE_KEYS_ANALYTICS,
-  FEATURE_KEYS_POS_INVENTORY,
+  getValidTemplateKeysForSegment,
+  getSuperadminFeatureGroups,
+  isPlanTemplateKeyValidForSegment,
 } from '../../config/plans.js';
 import PlanPriceBreakdown from '../../components/superadmin/PlanPriceBreakdown.jsx';
 
@@ -36,15 +33,14 @@ const TRIAL_OPTIONS = [
 const SEGMENT_OPTIONS = [
   { value: '', label: '— Not set —' },
   { value: 'cafe', label: 'Cafe' },
+  { value: 'qsr', label: 'QSR' },
   { value: 'cloud_kitchen', label: 'Cloud Kitchen' },
   { value: 'restro', label: 'Restaurant' },
   { value: 'restro_hotel', label: 'Restro + Hotel' },
   { value: 'bar_restro', label: 'Bar + Restro' },
+  { value: 'bar_restro_hotel', label: 'Bar + Restro + Hotel' },
   { value: 'other', label: 'Other' },
 ];
-const CAFE_TEMPLATE_KEYS = ['cafe_starter', 'cafe_growth'];
-const CLOUD_TEMPLATE_KEYS = ['cloud_starter', 'cloud_growth', 'cloud_pro'];
-const RESTAURANT_TEMPLATE_KEYS = ['restaurant_starter', 'restaurant_growth', 'restaurant_pro'];
 
 function getDefaultFeatureChecks(tier, overrides = {}) {
   const base = PLAN_FEATURES[tier] || PLAN_FEATURES.starter;
@@ -55,19 +51,13 @@ function getDefaultFeatureChecks(tier, overrides = {}) {
   return out;
 }
 
-function getTemplatesForSegment(segment) {
-  if (segment === 'cafe') return [...CAFE_TEMPLATE_KEYS, 'custom'];
-  if (segment === 'cloud_kitchen') return [...CLOUD_TEMPLATE_KEYS, 'custom'];
-  if (segment === 'restro' || segment === 'restro_hotel' || segment === 'bar_restro') return [...RESTAURANT_TEMPLATE_KEYS, 'custom'];
-  return [...CAFE_TEMPLATE_KEYS, ...CLOUD_TEMPLATE_KEYS, ...RESTAURANT_TEMPLATE_KEYS, 'custom'];
-}
-
 export default function RestaurantsPage() {
   const [restaurants, setRestaurants] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [updatingId, setUpdatingId] = useState(null);
   const [planModal, setPlanModal] = useState(null); // { restaurant, activate: true|false }
+  const [planModalError, setPlanModalError] = useState('');
 
   const fetchRestaurants = () => {
     axios
@@ -89,6 +79,7 @@ export default function RestaurantsPage() {
   };
 
   const openPlanModal = (restaurant, activate) => {
+    setPlanModalError('');
     const tier = restaurant.plan?.tier || 'starter';
     const overrides = restaurant.plan?.featureOverrides || {};
     const trialEndsAt = restaurant.plan?.trialEndsAt;
@@ -143,6 +134,15 @@ export default function RestaurantsPage() {
   const handleSavePlan = () => {
     if (!planModal?.restaurant) return;
     const { restaurant, activate, planTier, planBillingInterval, trialDays, currentPeriodEndsAt } = planModal;
+    const templateKey =
+      planModal.planTemplateKey && planModal.planTemplateKey !== 'custom'
+        ? planModal.planTemplateKey
+        : null;
+    if (templateKey && !isPlanTemplateKeyValidForSegment(templateKey, planModal.segment)) {
+      setPlanModalError('Selected plan template does not match segment.');
+      return;
+    }
+    setPlanModalError('');
     setUpdatingId(restaurant._id);
     const payload = {
       planTier,
@@ -160,9 +160,14 @@ export default function RestaurantsPage() {
       .patch(`/superadmin/restaurants/${restaurant._id}`, payload)
       .then(() => {
         setPlanModal(null);
+        setPlanModalError('');
         fetchRestaurants();
       })
-      .catch((err) => setError(err.response?.data?.error || 'Update failed'))
+      .catch((err) => {
+        const msg = err.response?.data?.error || 'Update failed';
+        setPlanModalError(msg);
+        setError(msg);
+      })
       .finally(() => setUpdatingId(null));
   };
 
@@ -212,6 +217,9 @@ export default function RestaurantsPage() {
                   City
                 </th>
                 <th className="px-4 py-2 text-left text-xs font-medium uppercase text-gray-500">
+                  Segment
+                </th>
+                <th className="px-4 py-2 text-left text-xs font-medium uppercase text-gray-500">
                   Plan
                 </th>
                 <th className="px-4 py-2 text-left text-xs font-medium uppercase text-gray-500">
@@ -240,6 +248,9 @@ export default function RestaurantsPage() {
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-sm text-gray-600">
                     {r.city ?? '—'}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 text-sm text-gray-600">
+                    {SEGMENT_OPTIONS.find((o) => o.value === (r.segment || ''))?.label ?? (r.segment || '—')}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-sm text-gray-600">
                     {r.plan?.tier
@@ -353,12 +364,20 @@ export default function RestaurantsPage() {
             <h3 className="mb-4 font-semibold text-gray-900">
               {planModal.activate ? 'Activate plan' : 'Edit plan'} — {planModal.restaurant?.name}
             </h3>
+            {planModalError && (
+              <div className="mb-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+                {planModalError}
+              </div>
+            )}
             <div className="space-y-4">
               <div>
                 <label className="mb-1 block text-sm text-gray-600">Segment</label>
                 <select
                   value={planModal.segment}
-                  onChange={(e) => setPlanModal((p) => ({ ...p, segment: e.target.value, planTemplateKey: '' }))}
+                  onChange={(e) => {
+                    setPlanModalError('');
+                    setPlanModal((p) => ({ ...p, segment: e.target.value, planTemplateKey: '' }));
+                  }}
                   className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
                 >
                   {SEGMENT_OPTIONS.map((o) => (
@@ -369,7 +388,7 @@ export default function RestaurantsPage() {
               <div>
                 <label className="mb-2 block text-sm text-gray-600">Template</label>
                 <div className="flex flex-wrap gap-2">
-                  {getTemplatesForSegment(planModal.segment).map((key) => {
+                  {getValidTemplateKeysForSegment(planModal.segment).map((key) => {
                     const t = key === 'custom' ? { label: 'Custom' } : SEGMENT_PLAN_TEMPLATES[key];
                     if (!t) return null;
                     const isSelected = planModal.planTemplateKey === key;
@@ -377,10 +396,18 @@ export default function RestaurantsPage() {
                       <button
                         key={key}
                         type="button"
-                        onClick={() => applyTemplateInModal(key)}
-                        className={`rounded-lg border px-3 py-1.5 text-sm ${isSelected ? 'border-primary-600 bg-primary-50' : 'border-gray-300'}`}
+                        onClick={() => {
+                          setPlanModalError('');
+                          applyTemplateInModal(key);
+                        }}
+                        className={`flex flex-col items-start rounded-lg border px-3 py-1.5 text-left text-sm ${isSelected ? 'border-primary-600 bg-primary-50' : 'border-gray-300'}`}
                       >
-                        {t.label}
+                        <span className="font-medium">{t.label}</span>
+                        {key !== 'custom' && t.monthlyPrice != null && (
+                          <span className="text-xs text-gray-600">
+                            ₹{t.monthlyPrice}/mo · ₹{t.yearlyPrice ?? t.monthlyPrice * 10}/yr
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -391,12 +418,15 @@ export default function RestaurantsPage() {
                   <label className="mb-1 block text-sm text-gray-600">Plan tier</label>
                   <select
                     value={planModal.planTier}
-                    onChange={(e) => setPlanModal((p) => ({
-                      ...p,
-                      planTier: e.target.value,
-                      planTemplateKey: '',
-                      featureChecks: getDefaultFeatureChecks(e.target.value),
-                    }))}
+                    onChange={(e) => {
+                      setPlanModalError('');
+                      setPlanModal((p) => ({
+                        ...p,
+                        planTier: e.target.value,
+                        planTemplateKey: '',
+                        featureChecks: getDefaultFeatureChecks(e.target.value),
+                      }));
+                    }}
                     className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
                   >
                     {PLAN_OPTIONS.map((o) => (
@@ -442,14 +472,7 @@ export default function RestaurantsPage() {
               </div>
               <div>
                 <p className="mb-2 text-sm font-medium text-gray-700">Features</p>
-                {[
-                  ['Ordering & service', FEATURE_KEYS_ORDERING],
-                  ['Cafe', FEATURE_KEYS_CAFE],
-                  ['Restaurant', FEATURE_KEYS_RESTAURANT],
-                  ['AI', FEATURE_KEYS_AI],
-                  ['Analytics & tools', FEATURE_KEYS_ANALYTICS],
-                  ['POS & Inventory', FEATURE_KEYS_POS_INVENTORY],
-                ].map(([title, keys]) => (
+                {getSuperadminFeatureGroups(planModal.segment).map(([title, keys]) => (
                   <div key={title} className="mb-2">
                     <p className="text-xs text-gray-500">{title}</p>
                     <div className="flex flex-wrap gap-x-4 gap-y-1">
@@ -458,10 +481,13 @@ export default function RestaurantsPage() {
                           <input
                             type="checkbox"
                             checked={planModal.featureChecks[key] === true}
-                            onChange={() => setPlanModal((p) => ({
-                              ...p,
-                              featureChecks: { ...p.featureChecks, [key]: !p.featureChecks[key] },
-                            }))}
+                            onChange={() => {
+                              setPlanModalError('');
+                              setPlanModal((p) => ({
+                                ...p,
+                                featureChecks: { ...p.featureChecks, [key]: !p.featureChecks[key] },
+                              }));
+                            }}
                             className="rounded border-gray-300"
                           />
                           {FEATURE_LABELS[key] || key}

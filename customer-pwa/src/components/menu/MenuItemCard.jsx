@@ -108,6 +108,7 @@ export default function MenuItemCard({
   }
   if (!isBestseller && orderCount != null && orderCount > 20) badgeItems.push({ key: 'fast', label: 'Selling fast', className: 'bg-orange-100 text-orange-800' });
   if (isSuggested) badgeItems.push({ key: 'suggested', label: 'Highly reordered', className: 'bg-primary-100 text-primary-800' });
+  if (item.isCombo) badgeItems.push({ key: 'combo', label: 'Combo', className: 'bg-indigo-100 text-indigo-800' });
 
   const visibleBadges = badgesExpanded ? badgeItems : badgeItems.slice(0, MAX_VISIBLE_BADGES);
   const overflowCount = badgeItems.length - MAX_VISIBLE_BADGES;
@@ -271,6 +272,9 @@ export default function MenuItemCard({
                 ₹{effectivePrice}
                 {item.priceVariants?.length > 0 && tablePriceZone === 'ac' && <span className="text-xs text-gray-500"> (AC)</span>}
                 {item.priceVariants?.length > 0 && tablePriceZone === 'non_ac' && <span className="text-xs text-gray-500"> (Non-AC)</span>}
+                {item.isCombo && Number(item.comboSavings) > 0 && (
+                  <span className="ml-2 text-xs font-semibold text-green-600">Save ₹{item.comboSavings}</span>
+                )}
               </p>
               {item.priceVariants?.length > 0 && showVariantSelector && (
                 <div className="mt-2">

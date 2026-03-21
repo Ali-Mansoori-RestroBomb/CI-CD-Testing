@@ -20,7 +20,7 @@ export function subscribeOrderStatus(orderId, onStatusUpdate) {
   });
   socket.on('order:updated', (order) => {
     if (order && order.status != null) {
-      onStatusUpdate(order.status, order.waveProgress || null);
+      onStatusUpdate(order.status, order.waveProgress || null, order);
     }
   });
   return () => {

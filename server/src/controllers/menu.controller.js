@@ -6,6 +6,7 @@ import { detectCategoryType, getFoodGraphPairings } from '../services/foodGraph.
 import { UNIVERSAL_PAIRINGS } from '../data/foodGraph.js';
 import { getAICache, setAICache, deleteAICacheByPattern } from '../services/aiCache.service.js';
 import { hasPlanFeature } from '../config/plans.js';
+import { validateComboItems, calculateComboSavings, recalculateComboSavingsForItem } from '../services/combo.service.js';
 import { checkAndIncrementBudget } from '../services/claudeBudget.js';
 import client, { AI_MODELS } from '../services/claudeClient.js';
 
@@ -228,6 +229,14 @@ export async function createItem(req, res, next) {
       limitedUntil: req.body.limitedUntil ? new Date(req.body.limitedUntil) : undefined,
       availableInSlots: Array.isArray(req.body.availableInSlots) && req.body.availableInSlots.length > 0 ? req.body.availableInSlots : undefined,
     });
+    if (req.body.isCombo === true && Array.isArray(req.body.comboItems)) {
+      const result = await validateComboItems(restaurantId, req.body.comboItems);
+      if (!result.valid) return res.status(400).json({ error: result.error });
+      item.isCombo = true;
+      item.comboItems = req.body.comboItems;
+      item.comboSavings = calculateComboSavings(item.price, result.items);
+      await item.save();
+    }
     deleteAICacheByPattern('menu-intelligence:' + restaurantId).catch(() => {});
     res.status(201).json(item);
   } catch (err) {
@@ -273,6 +282,9 @@ export async function updateItem(req, res, next) {
       'stockRemaining',
       'courseOrder',
       'stationName',
+      'isCombo',
+      'comboItems',
+      'comboSavings',
     ];
     const filtered = {};
     for (const k of allowed) {
@@ -292,6 +304,15 @@ export async function updateItem(req, res, next) {
     );
     if (!item) {
       return res.status(404).json({ error: 'Menu item not found' });
+    }
+    if (filtered.isCombo === true && Array.isArray(filtered.comboItems)) {
+      const result = await validateComboItems(restaurantId, filtered.comboItems);
+      if (!result.valid) return res.status(400).json({ error: result.error });
+      item.comboSavings = calculateComboSavings(item.price, result.items);
+      await item.save();
+    }
+    if (filtered.price != null) {
+      recalculateComboSavingsForItem(restaurantId, itemId).catch(() => {});
     }
     deleteAICacheByPattern('menu-intelligence:' + restaurantId).catch(() => {});
     res.json(item);

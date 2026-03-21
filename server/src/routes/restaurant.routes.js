@@ -13,5 +13,14 @@ router.post('/me/push-subscription', requireOwner, restaurantController.saveOwne
 router.post('/me/send-marketing-push', requireOwner, requireActivePlan, requirePlanFeature('push'), restaurantController.sendMarketingPush);
 router.get('/me/payment-config', requireOwner, restaurantController.getPaymentConfigOwner);
 router.patch('/me/payment-config', requireOwner, requireActivePlan, requirePlanFeature('onlinePayments'), restaurantController.updatePaymentConfig);
+router.get('/me/frequent-items', requireRestaurant, requireActivePlan, restaurantController.getFrequentItems);
+router.get('/me/ordering-flow', requireOwner, requireActivePlan, restaurantController.getOrderingFlow);
+router.put(
+  '/me/ordering-flow',
+  requireOwner,
+  requireActivePlan,
+  requirePlanFeature('decisionTree'),
+  restaurantController.updateOrderingFlow
+);
 
 export default router;

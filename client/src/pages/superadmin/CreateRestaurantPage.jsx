@@ -9,12 +9,9 @@ import {
   SEGMENT_PLAN_TEMPLATES,
   FEATURE_LABELS,
   FEATURE_DESCRIPTIONS,
-  FEATURE_KEYS_ORDERING,
-  FEATURE_KEYS_CAFE,
-  FEATURE_KEYS_RESTAURANT,
-  FEATURE_KEYS_AI,
-  FEATURE_KEYS_ANALYTICS,
-  FEATURE_KEYS_POS_INVENTORY,
+  getValidTemplateKeysForSegment,
+  getSuperadminFeatureGroups,
+  isPlanTemplateKeyValidForSegment,
 } from '../../config/plans.js';
 import PlanPriceBreakdown from '../../components/superadmin/PlanPriceBreakdown.jsx';
 
@@ -23,6 +20,7 @@ const ALL_FEATURE_KEYS = Object.keys(PLAN_FEATURES.starter).filter((k) => k !== 
 const SEGMENT_OPTIONS = [
   { value: '', label: '— Not set —' },
   { value: 'cafe', label: 'Cafe' },
+  { value: 'qsr', label: 'QSR' },
   { value: 'cloud_kitchen', label: 'Cloud Kitchen' },
   { value: 'restro', label: 'Restaurant' },
   { value: 'restro_hotel', label: 'Restro + Hotel' },
@@ -30,10 +28,6 @@ const SEGMENT_OPTIONS = [
   { value: 'bar_restro_hotel', label: 'Bar + Restro + Hotel' },
   { value: 'other', label: 'Other' },
 ];
-
-const CAFE_TEMPLATE_KEYS = ['cafe_starter', 'cafe_growth'];
-const CLOUD_TEMPLATE_KEYS = ['cloud_starter', 'cloud_growth', 'cloud_pro'];
-const RESTAURANT_TEMPLATE_KEYS = ['restaurant_starter', 'restaurant_growth', 'restaurant_pro'];
 
 const INITIAL_FORM = {
   ownerName: '',
@@ -68,15 +62,6 @@ function getDefaultFeatureChecks(tier, overrides = {}) {
   return out;
 }
 
-function getTemplatesForSegment(segment) {
-  if (segment === 'cafe') return [...CAFE_TEMPLATE_KEYS, 'custom'];
-  if (segment === 'cloud_kitchen') return [...CLOUD_TEMPLATE_KEYS, 'custom'];
-  if (segment === 'restro' || segment === 'restro_hotel' || segment === 'bar_restro' || segment === 'bar_restro_hotel') {
-    return [...RESTAURANT_TEMPLATE_KEYS, 'custom'];
-  }
-  return [...CAFE_TEMPLATE_KEYS, ...CLOUD_TEMPLATE_KEYS, ...RESTAURANT_TEMPLATE_KEYS, 'custom'];
-}
-
 export default function CreateRestaurantPage() {
   const [form, setForm] = useState(INITIAL_FORM);
   const [featureChecks, setFeatureChecks] = useState(() => getDefaultFeatureChecks('starter'));
@@ -84,7 +69,7 @@ export default function CreateRestaurantPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const templateKeys = useMemo(() => getTemplatesForSegment(form.segment), [form.segment]);
+  const templateKeys = useMemo(() => getValidTemplateKeysForSegment(form.segment), [form.segment]);
   const tierFeatures = useMemo(() => PLAN_FEATURES[form.planTier] || PLAN_FEATURES.starter, [form.planTier]);
 
   const applyTemplate = (templateKey) => {
@@ -131,6 +116,12 @@ export default function CreateRestaurantPage() {
     setResult(null);
     if (!form.ownerName || !form.ownerEmail || !form.ownerPhone || !form.restaurantName) {
       setError('Owner name, email, phone and restaurant name are required.');
+      return;
+    }
+    const templateKey =
+      form.planTemplateKey && form.planTemplateKey !== 'custom' ? form.planTemplateKey : null;
+    if (templateKey && !isPlanTemplateKeyValidForSegment(templateKey, form.segment)) {
+      setError('Selected plan template does not match restaurant segment.');
       return;
     }
     setLoading(true);
@@ -329,12 +320,7 @@ export default function CreateRestaurantPage() {
           />
 
           <h3 className="text-sm font-medium text-gray-700">Features — fine-tune below</h3>
-          {renderFeatureGroup('Ordering & service', FEATURE_KEYS_ORDERING)}
-          {renderFeatureGroup('Cafe intelligence', FEATURE_KEYS_CAFE)}
-          {renderFeatureGroup('Restaurant intelligence', FEATURE_KEYS_RESTAURANT)}
-          {renderFeatureGroup('AI features (requires AI budget)', FEATURE_KEYS_AI)}
-          {renderFeatureGroup('Analytics & tools', FEATURE_KEYS_ANALYTICS)}
-          {renderFeatureGroup('POS & Inventory', FEATURE_KEYS_POS_INVENTORY)}
+          {getSuperadminFeatureGroups(form.segment).map(([title, keys]) => renderFeatureGroup(title, keys))}
 
           {form.planTier === 'custom' && (
             <>

@@ -5,7 +5,7 @@ import Order from '../models/Order.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { hashPassword, generateSecurePassword } from '../services/auth.service.js';
 import { isEmailConfigured, sendRestaurantOwnerCredentials } from '../services/email.service.js';
-import { PLAN_FEATURES, applySegmentTemplate } from '../config/plans.js';
+import { PLAN_FEATURES, applySegmentTemplate, isPlanTemplateAllowedForSegment } from '../config/plans.js';
 
 const ALLOWED_FEATURE_KEYS = Object.keys(PLAN_FEATURES.starter);
 const VALID_TIERS = ['starter', 'growth', 'pro', 'enterprise', 'custom'];
@@ -304,11 +304,16 @@ export async function createRestaurant(req, res, next) {
     let planTier = VALID_TIERS.includes(restPlanTier) ? restPlanTier : 'starter';
     let planFeatureOverrides = {};
     if (restPlanTemplateKey && typeof restPlanTemplateKey === 'string') {
-      const template = applySegmentTemplate(restPlanTemplateKey.trim());
-      if (template) {
-        planTier = template.tier;
-        planFeatureOverrides = template.featureOverrides || {};
+      const trimmed = restPlanTemplateKey.trim();
+      const template = applySegmentTemplate(trimmed);
+      if (!template) {
+        return res.status(400).json({ error: 'Unknown plan template' });
       }
+      if (!isPlanTemplateAllowedForSegment(trimmed, segmentForPlan)) {
+        return res.status(400).json({ error: 'Plan template does not match segment' });
+      }
+      planTier = template.tier;
+      planFeatureOverrides = template.featureOverrides || {};
     } else if (segmentForPlan === 'cloud_kitchen') {
       const template = applySegmentTemplate('cloud_starter');
       if (template) {

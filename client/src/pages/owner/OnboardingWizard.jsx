@@ -12,6 +12,7 @@ import { getTableLimit } from '../../config/plans.js';
 const STEPS_DEFAULT = ['Restaurant details', 'Tables', 'Printer', 'Download QR'];
 const STEPS_CAFE = ['Your cafe', 'Ordering spots', 'Printer', 'Download QR', 'Try it yourself'];
 const STEPS_CLOUD_KITCHEN = ['Your kitchen', 'Delivery settings', 'Printer', 'Your ordering link', 'Try it yourself'];
+const STEPS_QSR = ['Your QSR', 'Ordering flow', 'Kiosk setup', 'Printer', 'Try it yourself'];
 
 export default function OnboardingWizard() {
   const navigate = useNavigate();
@@ -306,7 +307,8 @@ export default function OnboardingWizard() {
 
   const isCafe = segment === 'cafe';
   const isCloudKitchen = segment === 'cloud_kitchen';
-  const STEPS = isCloudKitchen ? STEPS_CLOUD_KITCHEN : isCafe ? STEPS_CAFE : STEPS_DEFAULT;
+  const isQsr = segment === 'qsr';
+  const STEPS = isCloudKitchen ? STEPS_CLOUD_KITCHEN : isCafe ? STEPS_CAFE : isQsr ? STEPS_QSR : STEPS_DEFAULT;
 
   return (
     <div className="mx-auto max-w-xl">

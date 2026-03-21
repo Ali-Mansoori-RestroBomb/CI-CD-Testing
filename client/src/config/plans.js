@@ -33,6 +33,78 @@ const ALL_FALSE = {
   profitabilityAnalytics: false,
   menuMatrix: false,
   purchaseSuggestions: false,
+  counterFlow: false,
+  kioskMode: false,
+  decisionTree: false,
+  tokenBoard: false,
+  fixedCombos: false,
+  qsrKds: false,
+  fastPos: false,
+  buildYourCombo: false,
+  comboSuggester: false,
+  menuInsights: false,
+  peakHourAlerts: false,
+  dynamicPricingHints: false,
+  decisionTreeOptimizer: false,
+  reorderIntelligence: false,
+  comboAnalytics: false,
+  frequentItems: false,
+};
+
+const QSR_STARTER_OVERRIDES = {
+  tableLimit: 0,
+  counterFlow: true,
+  kioskMode: true,
+  decisionTree: true,
+  tokenBoard: true,
+  fixedCombos: true,
+  qsrKds: true,
+  onlinePayments: true,
+  invoice: true,
+  push: false,
+  fastPos: false,
+  buildYourCombo: false,
+  analytics: false,
+  mood: false,
+  delivery: false,
+  comboSuggester: false,
+  menuInsights: false,
+  peakHourAlerts: false,
+  dynamicPricingHints: false,
+  decisionTreeOptimizer: false,
+  reorderIntelligence: false,
+  frequentItems: false,
+  comboAnalytics: false,
+};
+
+const QSR_GROWTH_OVERRIDES = {
+  ...QSR_STARTER_OVERRIDES,
+  fastPos: true,
+  buildYourCombo: true,
+  push: true,
+  analytics: true,
+  frequentItems: true,
+  csvImport: true,
+  whatsappKitchenAlerts: true,
+  menuInsights: true,
+  comboSuggester: true,
+  peakHourAlerts: true,
+  upsell: true,
+  repeatCustomer: true,
+};
+
+const QSR_PRO_OVERRIDES = {
+  ...QSR_GROWTH_OVERRIDES,
+  tableLimit: 20,
+  delivery: true,
+  mood: true,
+  kitchenNarrator: true,
+  profitabilityAnalytics: true,
+  menuMatrix: true,
+  dynamicPricingHints: true,
+  decisionTreeOptimizer: true,
+  reorderIntelligence: true,
+  comboAnalytics: true,
 };
 
 export const PLAN_FEATURES = {
@@ -147,6 +219,36 @@ export const PLAN_PRICES_INR = {
 
 /** Cloud kitchen plan template keys for superadmin. */
 export const CLOUD_TEMPLATE_KEYS = ['cloud_starter', 'cloud_growth', 'cloud_pro'];
+
+/** QSR segment plan template keys for superadmin. */
+export const QSR_TEMPLATE_KEYS = ['qsr_starter', 'qsr_growth', 'qsr_pro'];
+
+/** Cafe segment templates (superadmin). */
+export const CAFE_TEMPLATE_KEYS = ['cafe_starter', 'cafe_growth'];
+
+/** Full-service restaurant segment templates (superadmin). */
+export const RESTAURANT_TEMPLATE_KEYS = ['restaurant_starter', 'restaurant_growth', 'restaurant_pro'];
+
+const RESTAURANT_SEGMENTS = ['restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel'];
+
+/**
+ * Valid plan template keys for a segment (includes 'custom'). Single source for superadmin + validation.
+ */
+export function getValidTemplateKeysForSegment(segment) {
+  if (segment === 'cafe') return [...CAFE_TEMPLATE_KEYS, 'custom'];
+  if (segment === 'qsr') return [...QSR_TEMPLATE_KEYS, 'custom'];
+  if (segment === 'cloud_kitchen') return [...CLOUD_TEMPLATE_KEYS, 'custom'];
+  if (RESTAURANT_SEGMENTS.includes(segment)) return [...RESTAURANT_TEMPLATE_KEYS, 'custom'];
+  /* No segment or "other": bundle templates require a segment; use Custom or set segment first. */
+  if (!segment || segment === 'other') return ['custom'];
+  return ['custom'];
+}
+
+/** True if chosen template is allowed for restaurant segment (custom / empty always ok). */
+export function isPlanTemplateKeyValidForSegment(templateKey, segment) {
+  if (!templateKey || templateKey === 'custom') return true;
+  return getValidTemplateKeysForSegment(segment || '').includes(templateKey);
+}
 
 /** Segment plan templates for superadmin picker. Keys and featureOverrides must match server. */
 export const SEGMENT_PLAN_TEMPLATES = {
@@ -268,6 +370,27 @@ export const SEGMENT_PLAN_TEMPLATES = {
       purchaseSuggestions: true,
     },
   },
+  qsr_starter: {
+    tier: 'custom',
+    label: 'QSR Starter',
+    monthlyPrice: 999,
+    yearlyPrice: 9990,
+    featureOverrides: QSR_STARTER_OVERRIDES,
+  },
+  qsr_growth: {
+    tier: 'custom',
+    label: 'QSR Growth',
+    monthlyPrice: 2499,
+    yearlyPrice: 24990,
+    featureOverrides: QSR_GROWTH_OVERRIDES,
+  },
+  qsr_pro: {
+    tier: 'custom',
+    label: 'QSR Pro',
+    monthlyPrice: 4499,
+    yearlyPrice: 44990,
+    featureOverrides: QSR_PRO_OVERRIDES,
+  },
 };
 
 export function getPlanDisplayName(tier) {
@@ -286,6 +409,7 @@ export function getSegmentPlanName(restaurant) {
   if (plan?.customLabel) return plan.customLabel;
   if (segment === 'cafe') return `Cafe ${capitalize(plan?.tier || 'starter')}`;
   if (segment === 'cloud_kitchen') return `Cloud ${capitalize(plan?.tier || 'starter')}`;
+  if (segment === 'qsr') return `QSR ${capitalize(plan?.tier || 'starter')}`;
   return `${capitalize(plan?.tier || 'starter')} Plan`;
 }
 
@@ -340,6 +464,45 @@ export const FEATURE_KEYS_AI = ['kitchenNarrator', 'captainApp', 'whatsappKitche
 export const FEATURE_KEYS_ANALYTICS = ['analytics', 'csvImport', 'digest', 'push', 'mood'];
 export const FEATURE_KEYS_POS_INVENTORY = ['inventory', 'shiftReports', 'splitBill', 'profitabilityAnalytics', 'menuMatrix', 'purchaseSuggestions'];
 
+/** QSR / counter-specific toggles (superadmin); not shown in Cafe/Restaurant groups. */
+export const FEATURE_KEYS_QSR = [
+  'counterFlow',
+  'kioskMode',
+  'decisionTree',
+  'tokenBoard',
+  'fixedCombos',
+  'qsrKds',
+  'fastPos',
+  'buildYourCombo',
+  'frequentItems',
+  'peakHourAlerts',
+  'comboSuggester',
+  'menuInsights',
+  'dynamicPricingHints',
+  'decisionTreeOptimizer',
+  'comboAnalytics',
+  'reorderIntelligence',
+];
+
+/**
+ * Superadmin feature checkbox groups by segment. QSR omits Cafe/Restaurant intelligence rows.
+ * @returns {Array<[string, string[]]>}
+ */
+export function getSuperadminFeatureGroups(segment) {
+  const ordering = ['Ordering & service', FEATURE_KEYS_ORDERING];
+  const cafe = ['Cafe intelligence', FEATURE_KEYS_CAFE];
+  const restaurant = ['Restaurant intelligence', FEATURE_KEYS_RESTAURANT];
+  const qsr = ['QSR & counter', FEATURE_KEYS_QSR];
+  const ai = ['AI features (requires AI budget)', FEATURE_KEYS_AI];
+  const analytics = ['Analytics & tools', FEATURE_KEYS_ANALYTICS];
+  const pos = ['POS & Inventory', FEATURE_KEYS_POS_INVENTORY];
+
+  if (segment === 'qsr') {
+    return [ordering, qsr, ai, analytics, pos];
+  }
+  return [ordering, cafe, restaurant, ai, analytics, pos];
+}
+
 export const FEATURE_LABELS = {
   mood: 'Mood engine',
   analytics: 'Analytics dashboard',
@@ -368,6 +531,22 @@ export const FEATURE_LABELS = {
   profitabilityAnalytics: 'Per-dish profitability analytics',
   menuMatrix: 'Menu engineering matrix (Star/Plow Horse/Puzzle/Dog)',
   purchaseSuggestions: 'Smart purchase suggestions (AI-based reorder)',
+  counterFlow: 'Counter / QR ordering flow',
+  kioskMode: 'Tablet kiosk URL',
+  decisionTree: 'Guided ordering decision tree',
+  tokenBoard: 'TV token display',
+  fixedCombos: 'Fixed combo meals (Type A)',
+  qsrKds: 'QSR counter KDS (Make Next)',
+  fastPos: 'Fast POS tile screen',
+  buildYourCombo: 'Build-your-combo templates (Type B)',
+  comboSuggester: 'AI combo suggestions',
+  menuInsights: 'Smart menu insights (AI)',
+  peakHourAlerts: 'Peak hour prep alerts',
+  dynamicPricingHints: 'Dynamic pricing hints (AI)',
+  decisionTreeOptimizer: 'Decision tree dropout analytics',
+  reorderIntelligence: 'Repeat customer intelligence',
+  comboAnalytics: 'Combo performance analytics',
+  frequentItems: 'POS frequent items panel',
 };
 
 /** One-line descriptions for tooltips (superadmin, marketing). */
@@ -399,6 +578,22 @@ export const FEATURE_DESCRIPTIONS = {
   profitabilityAnalytics: 'Per-dish cost, margin, and profit analysis.',
   menuMatrix: 'Star / Plow Horse / Puzzle / Dog menu engineering.',
   purchaseSuggestions: 'AI reorder suggestions based on usage trends.',
+  counterFlow: 'Customers order at counter via QR or staff.',
+  kioskMode: 'Dedicated always-on tablet ordering URL.',
+  decisionTree: 'Owner-built questions that narrow menu categories.',
+  tokenBoard: 'Full-screen TV board for preparing / ready tokens.',
+  fixedCombos: 'Bundle menu items at a set combo price.',
+  qsrKds: 'Kitchen display optimized for counter tokens and batches.',
+  fastPos: 'Large-tile POS for fastest counter punching.',
+  buildYourCombo: 'Customers pick one item per step at template price.',
+  comboSuggester: 'AI suggests new combo templates from order patterns.',
+  menuInsights: 'Actionable patterns from order history.',
+  peakHourAlerts: 'Alerts before predicted busy periods.',
+  dynamicPricingHints: 'AI suggestions for pricing and capacity.',
+  decisionTreeOptimizer: 'See where customers drop off in guided flow.',
+  reorderIntelligence: 'Insights and PWA hints for repeat guests.',
+  comboAnalytics: 'Which combos sell and margin views.',
+  frequentItems: 'Top items from last 7 days on POS.',
 };
 
 /** Base monthly price (INR) for custom plan builder. */
@@ -433,6 +628,22 @@ export const FEATURE_PRICES_INR = {
   profitabilityAnalytics: 350,
   menuMatrix: 250,
   purchaseSuggestions: 250,
+  counterFlow: 0,
+  kioskMode: 0,
+  decisionTree: 100,
+  tokenBoard: 0,
+  fixedCombos: 0,
+  qsrKds: 0,
+  fastPos: 200,
+  buildYourCombo: 150,
+  comboSuggester: 100,
+  menuInsights: 150,
+  peakHourAlerts: 80,
+  dynamicPricingHints: 120,
+  decisionTreeOptimizer: 100,
+  reorderIntelligence: 100,
+  comboAnalytics: 100,
+  frequentItems: 0,
 };
 
 const YEARLY_MULTIPLIER = 10;

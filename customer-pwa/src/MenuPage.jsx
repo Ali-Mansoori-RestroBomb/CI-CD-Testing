@@ -410,9 +410,14 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
 
   useEffect(() => {
     if (!orderResult?._id) return;
-    const cleanup = subscribeOrderStatus(orderResult._id, (status, wp) => {
+    const cleanup = subscribeOrderStatus(orderResult._id, (status, wp, fullOrder) => {
       setOrderStatus(status);
       if (wp) setWaveProgress(wp);
+      if (fullOrder?.queuePosition) {
+        setOrderResult((prev) =>
+          prev && fullOrder ? { ...prev, queuePosition: fullOrder.queuePosition, estimatedTime: fullOrder.estimatedTime ?? prev.estimatedTime } : prev
+        );
+      }
       if (status === 'cancelled') {
         clearCurrentOrder(orderResult.restaurantId, orderResult.tableToken);
         setOrderResult(null);

@@ -105,6 +105,10 @@ export default function MenuTab() {
     usualLoading,
     handleOrderUsual,
     customerName,
+    isCounter = false,
+    menuCategoryFilter = null,
+    comboTemplates = [],
+    setComboBuilderTemplate = () => {},
   } = ctx;
 
   const allItems = menu?.items || [];
@@ -141,13 +145,17 @@ export default function MenuTab() {
             : vegFilter === 'vegan'
               ? itemsFilteredBySearch.filter((item) => item.isVegan === true)
               : itemsFilteredBySearch.filter((item) => item.isVeg === false);
+  const itemsFilteredByGuidedTree =
+    isCounter && Array.isArray(menuCategoryFilter) && menuCategoryFilter.length > 0
+      ? itemsFilteredByVeg.filter((item) => menuCategoryFilter.includes(item.category))
+      : itemsFilteredByVeg;
   const itemsByCategory = useMemo(
     () =>
-      itemsFilteredByVeg.reduce((acc, item) => {
+      itemsFilteredByGuidedTree.reduce((acc, item) => {
         (acc[item.category] = acc[item.category] || []).push(item);
         return acc;
       }, {}),
-    [itemsFilteredByVeg]
+    [itemsFilteredByGuidedTree]
   );
   const segment = menu?.segment;
   const isCafe = segment === 'cafe';
@@ -201,19 +209,19 @@ export default function MenuTab() {
   );
 
   const todaysSpecials = useMemo(
-    () => itemsFilteredByVeg.filter((item) => item.isTodaysSpecial),
-    [itemsFilteredByVeg]
+    () => itemsFilteredByGuidedTree.filter((item) => item.isTodaysSpecial),
+    [itemsFilteredByGuidedTree]
   );
   const chefSpecials = useMemo(
-    () => itemsFilteredByVeg.filter((item) => item.isChefSpecial),
-    [itemsFilteredByVeg]
+    () => itemsFilteredByGuidedTree.filter((item) => item.isChefSpecial),
+    [itemsFilteredByGuidedTree]
   );
   const ltoItems = useMemo(() => {
     const now = new Date();
-    return itemsFilteredByVeg.filter(
+    return itemsFilteredByGuidedTree.filter(
       (item) => item.isLimitedTime && item.limitedUntil && new Date(item.limitedUntil) > now && item.isAvailable !== false
     );
-  }, [itemsFilteredByVeg]);
+  }, [itemsFilteredByGuidedTree]);
 
   const bestsellerMap = useMemo(() => {
     const map = new Map();
@@ -386,6 +394,25 @@ export default function MenuTab() {
 
   return (
     <>
+      {isCounter && comboTemplates.length > 0 && (
+        <div className="border-b border-primary-100 bg-primary-50 px-4 py-3">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-primary-900">Meal deals</p>
+          <div className="flex gap-3 overflow-x-auto pb-1">
+            {comboTemplates.map((t) => (
+              <button
+                key={t._id}
+                type="button"
+                onClick={() => setComboBuilderTemplate(t)}
+                className="min-w-[148px] shrink-0 rounded-xl border-2 border-primary-200 bg-white p-3 text-left shadow-sm active:scale-[0.98]"
+              >
+                <span className="text-sm font-bold text-gray-900">{t.name}</span>
+                <p className="mt-1 text-lg font-black text-primary-700">₹{t.price}</p>
+                {t.savings > 0 && <p className="text-xs font-medium text-green-600">Save ₹{t.savings}</p>}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {/* Sticky bar: header + Smart Bar + category tabs */}
       <div className="sticky top-0 z-10 bg-white shadow-sm" data-sticky-header>
         {isScrolled ? (

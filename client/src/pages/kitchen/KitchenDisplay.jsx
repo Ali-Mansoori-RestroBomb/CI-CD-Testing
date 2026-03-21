@@ -43,6 +43,41 @@ function getMinutesRemaining(order, now = Date.now()) {
   return Math.floor((getExpectedReadyAt(order) - now) / 60000);
 }
 
+/** Counter KDS: large token #, smaller internal order ref when both exist (spec §7.2). */
+function kdsCounterDisplay(order) {
+  if (!order || order.orderType !== 'counter') return null;
+  const tok = order.tokenNumber;
+  const ord = order.orderNumber;
+  const hasTok = tok != null && String(tok).trim() !== '';
+  if (!hasTok && (ord == null || String(ord).trim() === '')) return { primary: '—', secondary: null };
+  return {
+    primary: hasTok ? String(tok) : String(ord),
+    secondary: hasTok && ord != null && String(ord).trim() !== '' ? String(ord) : null,
+  };
+}
+
+function KdsOrderHeadline({ order, primaryClassName, secondaryClassName }) {
+  const cd = kdsCounterDisplay(order);
+  const sc = secondaryClassName || 'font-mono text-[10px] font-normal text-gray-500 leading-tight';
+  if (!cd) {
+    return <span className={primaryClassName}>{order?.orderNumber}</span>;
+  }
+  return (
+    <span className="inline-flex flex-col items-start gap-0">
+      <span className={primaryClassName}>#{cd.primary}</span>
+      {cd.secondary && <span className={sc}>ORD {cd.secondary}</span>}
+    </span>
+  );
+}
+
+function kdsCafeEntryOrderLabel(entry, orderMap) {
+  const id = entry?.orderId;
+  const o = id != null ? orderMap.get(id) ?? orderMap.get(String(id)) : null;
+  const cd = kdsCounterDisplay(o);
+  if (cd) return cd.secondary ? `#${cd.primary} · ${cd.secondary}` : `#${cd.primary}`;
+  return entry?.orderNumber ?? '—';
+}
+
 function sortByUrgency(orders) {
   const now = Date.now();
   return [...orders].sort((a, b) => {
@@ -115,7 +150,7 @@ export default function KitchenDisplay() {
   const labels = getLabels(restaurant?.segment);
   const kitchenSettings = restaurant?.settings?.kitchen;
   const railMode = kitchenSettings?.railModeEnabled === true;
-  const cafeMode = restaurant?.segment === 'cafe' || kitchenSettings?.cafeMode === true;
+  const counterMode = restaurant?.segment === 'cafe' || restaurant?.segment === 'qsr' || kitchenSettings?.cafeMode === true;
   const isCloudKitchen = restaurant?.segment === 'cloud_kitchen';
 
   const SOURCE_LABELS = { direct: 'Direct', swiggy: 'Swiggy', zomato: 'Zomato', other: 'Other' };
@@ -381,7 +416,10 @@ export default function KitchenDisplay() {
                       >
                         <div className="mb-2 flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <span className="font-mono text-lg font-semibold text-gray-900">{order.orderNumber}</span>
+                            <KdsOrderHeadline
+                              order={order}
+                              primaryClassName="font-mono text-lg font-semibold text-gray-900"
+                            />
                             <span className="text-sm text-gray-500">T{order.tableNumber}</span>
                           </div>
                           <Badge variant={isOverdue ? 'error' : isUrgent ? 'warning' : 'info'}>
@@ -411,7 +449,7 @@ export default function KitchenDisplay() {
 
                         <ul className="mb-4 space-y-2 text-sm text-gray-800">
                           {(wave?.items || []).map((item, i) => {
-                            const showVarProminent = cafeMode && item.variantLabel;
+                            const showVarProminent = counterMode && item.variantLabel;
                             return (
                               <li key={i} className="flex items-start gap-2">
                                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gray-200 text-sm font-bold text-gray-900">
@@ -462,7 +500,10 @@ export default function KitchenDisplay() {
                     return (
                       <div key={order._id} className="min-w-[200px] shrink-0 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
                         <div className="flex items-center justify-between">
-                          <span className="font-mono text-sm font-semibold text-gray-700">{order.orderNumber}</span>
+                          <KdsOrderHeadline
+                            order={order}
+                            primaryClassName="font-mono text-sm font-semibold text-gray-700"
+                          />
                           <span className="text-xs text-gray-500">T{order.tableNumber}</span>
                         </div>
                         <p className="mt-1 text-xs text-gray-500">
@@ -485,7 +526,10 @@ export default function KitchenDisplay() {
                   {readyOrders.map((order) => (
                     <div key={order._id} className="rounded-lg border border-green-200 bg-green-50 px-4 py-3">
                       <div className="flex items-center justify-between">
-                        <span className="font-mono text-sm font-bold text-green-800">{order.orderNumber}</span>
+                        <KdsOrderHeadline
+                          order={order}
+                          primaryClassName="font-mono text-sm font-bold text-green-800"
+                        />
                         <Badge variant="success">Ready</Badge>
                       </div>
                       <p className="mt-1 text-sm text-green-700">{labels.table} {order.tableNumber}</p>
@@ -508,9 +552,13 @@ export default function KitchenDisplay() {
     );
   }
 
-  if (cafeMode && cafeMakeNext) {
+  if (counterMode && cafeMakeNext) {
     const { batches, singles, queued, doneToday } = cafeMakeNext;
-    const orderMap = new Map(orders.map((o) => [o._id, o]));
+    const orderMap = new Map();
+    for (const o of orders) {
+      orderMap.set(o._id, o);
+      if (o._id != null) orderMap.set(String(o._id), o);
+    }
     const filterByOrderType = (list, getOrder) => {
       if (orderTypeFilter === 'all') return list;
       return list.filter((x) => {
@@ -529,7 +577,7 @@ export default function KitchenDisplay() {
     return (
       <div className="mx-auto max-w-7xl">
         <div className="mb-4 flex items-center justify-between gap-4 flex-wrap">
-          <PageHeader title={cafeMode ? 'Make Next' : labels.kitchen} description={cafeMode ? 'Batch & singles' : 'Active orders'} className="mb-0" />
+          <PageHeader title={counterMode ? 'Make Next' : labels.kitchen} description={counterMode ? 'Batch & singles' : 'Active orders'} className="mb-0" />
           <Link to="/kitchen/settings" className="text-sm font-medium text-primary-600 hover:underline">
             Settings
           </Link>
@@ -598,7 +646,10 @@ export default function KitchenDisplay() {
                 {filteredQueued.map((q, i) => (
                   <div key={q.orderId || i} className="rounded-lg border border-gray-200 bg-white px-4 py-3">
                     <div className="flex items-center justify-between">
-                      <span className="font-mono text-lg font-bold text-gray-800">#{q.order?.orderNumber}</span>
+                      <KdsOrderHeadline
+                        order={q.order}
+                        primaryClassName="font-mono text-lg font-bold text-gray-800"
+                      />
                       {q.order?.isTakeaway && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">TA</span>}
                     </div>
                     <p className="mt-1 text-xs text-gray-500">{elapsed(q.order?.createdAt)} ago</p>
@@ -631,7 +682,10 @@ export default function KitchenDisplay() {
                     {batch.variantLabel && <p className="text-sm font-bold text-primary-700">{batch.variantLabel}</p>}
                     <div className="mt-2 space-y-0.5 text-sm text-gray-600">
                       {batch.entries?.map((e, j) => (
-                        <div key={j} className="flex justify-between"><span>{e.orderNumber}</span><span>×{e.quantity}</span></div>
+                        <div key={j} className="flex justify-between">
+                          <span className="font-mono text-sm">{kdsCafeEntryOrderLabel(e, orderMap)}</span>
+                          <span>×{e.quantity}</span>
+                        </div>
                       ))}
                     </div>
                     <Button size="sm" className="mt-3 w-full bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(batch.entries)}>
@@ -642,7 +696,10 @@ export default function KitchenDisplay() {
                 {filteredSingles.map((single, i) => (
                   <div key={`s-${i}`} className="rounded-lg border-l-4 border-l-primary-500 border border-primary-200 bg-white px-4 py-3">
                     <div className="mb-1 flex items-center justify-between gap-2">
-                      <span className="font-mono text-lg font-bold text-gray-900">#{single.order?.orderNumber}</span>
+                      <KdsOrderHeadline
+                        order={single.order}
+                        primaryClassName="font-mono text-lg font-bold text-gray-900"
+                      />
                       {single.order?.isTakeaway && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">TA</span>}
                     </div>
                     <ul className="space-y-0.5 text-sm text-gray-800">
@@ -668,7 +725,10 @@ export default function KitchenDisplay() {
                 {readyOrders.map((order) => (
                   <div key={order._id} className="rounded-lg border border-green-300 bg-white px-4 py-3">
                     <div className="flex items-center justify-between">
-                      <span className="font-mono text-2xl font-bold text-green-800">#{order.orderNumber}</span>
+                      <KdsOrderHeadline
+                        order={order}
+                        primaryClassName="font-mono text-2xl font-bold text-green-800"
+                      />
                       <Badge variant="success">READY</Badge>
                     </div>
                     <p className="mt-1 text-sm text-green-700">
@@ -707,7 +767,7 @@ export default function KitchenDisplay() {
                       <div className="mb-3 space-y-1">
                         {batch.entries?.map((e, j) => (
                           <div key={j} className="flex justify-between text-sm text-gray-600">
-                            <span>{e.orderNumber}</span>
+                            <span className="font-mono text-sm">{kdsCafeEntryOrderLabel(e, orderMap)}</span>
                             <span>×{e.quantity}</span>
                           </div>
                         ))}
@@ -724,9 +784,10 @@ export default function KitchenDisplay() {
                   {filteredSingles.map((single, i) => (
                     <Card key={`s-${i}`} className="border-l-4 border-l-primary-500">
                       <div className="mb-2 flex items-center justify-between gap-2">
-                        <span className="font-mono text-lg font-semibold text-gray-900">
-                          {single.order?.orderNumber}
-                        </span>
+                        <KdsOrderHeadline
+                          order={single.order}
+                          primaryClassName="font-mono text-lg font-semibold text-gray-900"
+                        />
                         {single.order?.isTakeaway && (
                           <span className="inline-flex rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">
                             TAKEAWAY
@@ -769,7 +830,10 @@ export default function KitchenDisplay() {
                       className="min-w-[200px] shrink-0 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3"
                     >
                       <div className="flex items-center justify-between">
-                        <span className="font-mono text-sm font-semibold text-gray-700">{q.order?.orderNumber}</span>
+                        <KdsOrderHeadline
+                          order={q.order}
+                          primaryClassName="font-mono text-sm font-semibold text-gray-700"
+                        />
                         {q.order?.isTakeaway && (
                           <span className="text-xs text-amber-600">TA</span>
                         )}
@@ -790,7 +854,10 @@ export default function KitchenDisplay() {
                   {readyOrders.map((order) => (
                     <div key={order._id} className="rounded-lg border border-green-200 bg-green-50 px-4 py-3">
                       <div className="flex items-center justify-between">
-                        <span className="font-mono text-sm font-bold text-green-800">{order.orderNumber}</span>
+                        <KdsOrderHeadline
+                          order={order}
+                          primaryClassName="font-mono text-sm font-bold text-green-800"
+                        />
                         <Badge variant="success">Ready</Badge>
                       </div>
                       <p className="mt-1 text-sm text-green-700">
@@ -887,7 +954,10 @@ export default function KitchenDisplay() {
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-600 text-sm font-bold text-white" aria-label={`Priority ${priority}`}>
                       #{priority}
                     </span>
-                    <span className="font-mono text-lg font-semibold text-gray-900">{order.orderNumber}</span>
+                    <KdsOrderHeadline
+                      order={order}
+                      primaryClassName="font-mono text-lg font-semibold text-gray-900"
+                    />
                     {order.priorityLabel && (
                       <Badge variant={order.priorityLabel === 'High' ? 'error' : order.priorityLabel === 'Medium' ? 'warning' : 'success'} className="shrink-0">
                         AI Priority: {order.priorityLabel}
@@ -917,7 +987,7 @@ export default function KitchenDisplay() {
                   {order.orderType === 'delivery'
                     ? 'Delivery'
                     : order.orderType === 'counter'
-                      ? `Counter ${order.orderNumber ? `#${order.orderNumber}` : ''}`
+                      ? 'Counter'
                       : `${labels.table} ${order.tableNumber}`}
                   {order.isTakeaway && (
                     <span className="ml-2 inline-flex rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">
@@ -964,7 +1034,7 @@ export default function KitchenDisplay() {
                 <ul className="mb-4 space-y-2 text-sm text-gray-800">
                   {order.items?.map((item, i) => {
                     const isServiceItem = item.instructions === 'Please serve' || (item.name && (item.name.includes('Please serve') || item.name.includes('Water')));
-                    const showVariantProminent = (cafeMode || order.orderType === 'counter') && item.variantLabel;
+                    const showVariantProminent = (counterMode || order.orderType === 'counter') && item.variantLabel;
                     return (
                       <li
                         key={i}

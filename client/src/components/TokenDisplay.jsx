@@ -36,27 +36,29 @@ export default function TokenDisplay({ fullScreen = false }) {
 
   const handleOrderReady = useCallback((order) => {
     if (order?.orderType !== 'counter') return;
-    const token = order.orderNumber || order.tokenNumber;
+    const token = order.tokenNumber || order.orderNumber;
     if (!token) return;
+    const isTakeaway = order.isTakeaway === true;
     if (!lastChimedRef.current.has(token)) {
       lastChimedRef.current.add(token);
       playPickupChime();
     }
     setReadyTokens((prev) => {
       if (prev.some((t) => t.token === token)) return prev;
-      return [{ token, at: Date.now() }, ...prev].slice(0, MAX_TOKENS);
+      return [{ token, isTakeaway, at: Date.now() }, ...prev].slice(0, MAX_TOKENS);
     });
     setMakingTokens((prev) => prev.filter((t) => t.token !== token));
   }, []);
 
   const handleOrderUpdated = useCallback((order) => {
     if (order?.orderType !== 'counter') return;
-    const token = order.orderNumber || order.tokenNumber;
+    const token = order.tokenNumber || order.orderNumber;
     if (!token) return;
+    const isTakeaway = order.isTakeaway === true;
     if (order.status === 'preparing') {
       setMakingTokens((prev) => {
         if (prev.some((t) => t.token === token)) return prev;
-        return [{ token, at: Date.now() }, ...prev].slice(0, MAX_TOKENS);
+        return [{ token, isTakeaway, at: Date.now() }, ...prev].slice(0, MAX_TOKENS);
       });
     } else if (order.status === 'served' || order.status === 'delivered') {
       setReadyTokens((prev) => prev.filter((t) => t.token !== token));
@@ -110,6 +112,7 @@ export default function TokenDisplay({ fullScreen = false }) {
                   #{t.token}
                 </span>
                 <span className="mt-0.5 text-[10px] text-green-600">READY</span>
+                {t.isTakeaway && <span className="mt-0.5 text-[10px]">📦</span>}
               </button>
             ))}
           </div>
@@ -125,16 +128,23 @@ export default function TokenDisplay({ fullScreen = false }) {
             {makingTokens.map((t) => (
               <div
                 key={t.token}
-                className={`flex items-center justify-center rounded-lg border border-blue-200 bg-blue-50 ${
+                className={`flex flex-col items-center justify-center rounded-lg border border-blue-200 bg-blue-50 ${
                   fullScreen ? 'h-16 w-16' : 'h-12 w-12'
                 }`}
               >
                 <span className={`font-semibold text-blue-700 ${fullScreen ? 'text-xl' : 'text-sm'}`}>
                   #{t.token}
                 </span>
+                {t.isTakeaway && <span className="text-[10px]">📦</span>}
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {fullScreen && readyTokens.length > 0 && (
+        <div className="mt-auto border-t border-gray-700 pt-4 text-center text-xl text-gray-300">
+          Now serving token {readyTokens.map((t) => `#${t.token}`).join(' and ')}
         </div>
       )}
 

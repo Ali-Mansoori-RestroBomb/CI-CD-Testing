@@ -1,4 +1,5 @@
 import Restaurant from '../models/Restaurant.js';
+import MenuItem from '../models/MenuItem.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { generateDeliveryQRPng } from '../services/qr.service.js';
 import { hasPlanFeature } from '../config/plans.js';
@@ -340,6 +341,108 @@ export async function sendMarketingPush(req, res, next) {
     if (targetUrl && String(targetUrl).trim()) opts.targetUrl = String(targetUrl).trim();
     if (segment && ['all', 'active_7d', 'inactive_30d', 'veg_only', 'high_value'].includes(segment)) opts.segment = segment;
     await sendPushForMarketing(restaurantId, String(title).trim().slice(0, 100), (body && String(body).trim().slice(0, 200)) || '', opts);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getFrequentItems(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.frequentItemIds').lean();
+    const ids = restaurant?.settings?.frequentItemIds || [];
+    if (ids.length === 0) return res.json([]);
+    const items = await MenuItem.find({ _id: { $in: ids }, restaurantId })
+      .select('_id name price category imageUrl isVeg')
+      .lean();
+    res.json(items);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getOrderingFlow(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('settings.orderingFlow')
+      .lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    res.json(restaurant.settings?.orderingFlow || { mode: 'direct' });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateOrderingFlow(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const { mode, decisionTree } = req.body;
+
+    if (mode && !['direct', 'guided'].includes(mode)) {
+      return res.status(400).json({ error: 'mode must be "direct" or "guided"' });
+    }
+
+    if (mode === 'guided' && Array.isArray(decisionTree) && decisionTree.length > 0) {
+      const categories = await MenuItem.distinct('category', { restaurantId, isAvailable: true });
+      const catSet = new Set(categories);
+      const nodeMap = new Map(decisionTree.map((n) => [n.id, n]));
+
+      for (const node of decisionTree) {
+        if (!node.id || !node.question || !Array.isArray(node.options) || node.options.length < 2) {
+          return res.status(400).json({ error: `Question "${node.question || node.id}" must have at least 2 options` });
+        }
+        for (const opt of node.options) {
+          if (!opt.label) return res.status(400).json({ error: 'Each option must have a label' });
+          if (opt.nextNodeId && !nodeMap.has(opt.nextNodeId)) {
+            return res.status(400).json({ error: `Option "${opt.label}" points to non-existent question "${opt.nextNodeId}"` });
+          }
+          if (!opt.nextNodeId && (!opt.categories || opt.categories.length === 0)) {
+            return res.status(400).json({ error: `Option "${opt.label}" must lead to a question or show categories` });
+          }
+          if (opt.categories) {
+            for (const cat of opt.categories) {
+              if (!catSet.has(cat)) {
+                return res.status(400).json({ error: `Category "${cat}" not found in your menu` });
+              }
+            }
+          }
+        }
+      }
+
+      const reachable = new Set();
+      const stack = [decisionTree[0].id];
+      let depth = 0;
+      const depthMap = new Map([[decisionTree[0].id, 0]]);
+      while (stack.length > 0) {
+        const nodeId = stack.pop();
+        if (reachable.has(nodeId)) continue;
+        reachable.add(nodeId);
+        const node = nodeMap.get(nodeId);
+        if (!node) continue;
+        const d = depthMap.get(nodeId) || 0;
+        if (d > 5) return res.status(400).json({ error: 'Decision tree exceeds 5 levels deep' });
+        for (const opt of node.options) {
+          if (opt.nextNodeId && !reachable.has(opt.nextNodeId)) {
+            depthMap.set(opt.nextNodeId, d + 1);
+            stack.push(opt.nextNodeId);
+          }
+        }
+      }
+
+      const orphans = decisionTree.filter((n) => !reachable.has(n.id));
+      if (orphans.length > 0) {
+        return res.status(400).json({ error: `Unreachable questions: ${orphans.map((n) => n.question || n.id).join(', ')}` });
+      }
+    }
+
+    await Restaurant.findByIdAndUpdate(restaurantId, {
+      $set: {
+        'settings.orderingFlow.mode': mode || 'direct',
+        ...(decisionTree && { 'settings.orderingFlow.decisionTree': decisionTree }),
+      },
+    });
     res.json({ ok: true });
   } catch (err) {
     next(err);

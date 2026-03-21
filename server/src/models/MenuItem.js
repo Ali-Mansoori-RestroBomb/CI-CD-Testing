@@ -72,6 +72,16 @@ const MenuItemSchema = new Schema(
     dailyStock: { type: Number, default: 0 },
     stockRemaining: { type: Number, default: 0 },
     isManualBestseller: { type: Boolean, default: false },
+    isCombo: { type: Boolean, default: false },
+    comboItems: {
+      type: [{
+        menuItemId: { type: Schema.Types.ObjectId, ref: 'MenuItem' },
+        variantId: { type: String },
+        quantity: { type: Number, default: 1 },
+      }],
+      default: undefined,
+    },
+    comboSavings: { type: Number },
   },
   { timestamps: true }
 );

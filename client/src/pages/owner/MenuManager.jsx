@@ -57,6 +57,7 @@ export default function MenuManager() {
   const orderedTemplates = getOrderedTemplates(restaurant?.segment);
   const canImportCsv = restaurant && hasPlanFeature(restaurant, 'csvImport');
   const canInventory = restaurant && hasPlanFeature(restaurant, 'inventory');
+  const canFixedCombo = restaurant?.segment === 'qsr' && hasPlanFeature(restaurant, 'fixedCombos');
   const [preparations, setPreparations] = useState([]);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -92,6 +93,8 @@ export default function MenuManager() {
     availableInSlots: [],
     stockTrackingEnabled: false,
     dailyStock: '',
+    isCombo: false,
+    comboItems: [],
   });
   const [uploadingImage, setUploadingImage] = useState(false);
   const [categories, setCategories] = useState([]);
@@ -223,6 +226,8 @@ export default function MenuManager() {
       availableInSlots: [],
       stockTrackingEnabled: false,
       dailyStock: '',
+      isCombo: false,
+      comboItems: [],
     });
     setEditingId(null);
     setShowForm(false);
@@ -378,6 +383,23 @@ export default function MenuManager() {
       stockTrackingEnabled: !!form.stockTrackingEnabled,
       dailyStock: form.stockTrackingEnabled ? (Number(form.dailyStock) || 0) : 0,
     };
+    if (canFixedCombo && form.isCombo) {
+      payload.isCombo = true;
+      payload.comboItems = (form.comboItems || [])
+        .filter((c) => c.menuItemId)
+        .map((c) => ({
+          menuItemId: c.menuItemId,
+          quantity: Math.max(1, Number(c.quantity) || 1),
+          ...(c.variantId ? { variantId: String(c.variantId).slice(0, 80) } : {}),
+        }));
+      if (payload.comboItems.length === 0) {
+        setError('Add at least one component item for a combo');
+        return;
+      }
+    } else {
+      payload.isCombo = false;
+      payload.comboItems = undefined;
+    }
     if (editingId) {
       axios
         .patch(`/restaurants/${restaurantId}/menu/items/${editingId}`, payload)
@@ -454,6 +476,14 @@ export default function MenuManager() {
       availableInSlots: Array.isArray(item.availableInSlots) ? [...item.availableInSlots] : [],
       stockTrackingEnabled: item.stockTrackingEnabled === true,
       dailyStock: item.dailyStock || '',
+      isCombo: item.isCombo === true,
+      comboItems: Array.isArray(item.comboItems)
+        ? item.comboItems.map((c) => ({
+            menuItemId: c.menuItemId?._id?.toString?.() ?? c.menuItemId?.toString?.() ?? c.menuItemId,
+            quantity: c.quantity || 1,
+            variantId: c.variantId,
+          }))
+        : [],
     });
     setEditingId(null);
     setShowForm(true);
@@ -508,6 +538,14 @@ export default function MenuManager() {
       availableInSlots: Array.isArray(item.availableInSlots) ? [...item.availableInSlots] : [],
       stockTrackingEnabled: item.stockTrackingEnabled === true,
       dailyStock: item.dailyStock || '',
+      isCombo: item.isCombo === true,
+      comboItems: Array.isArray(item.comboItems)
+        ? item.comboItems.map((c) => ({
+            menuItemId: c.menuItemId?._id?.toString?.() ?? c.menuItemId?.toString?.() ?? c.menuItemId,
+            quantity: c.quantity || 1,
+            variantId: c.variantId,
+          }))
+        : [],
     });
     setEditingId(item._id);
     setShowForm(true);
@@ -933,6 +971,113 @@ export default function MenuManager() {
                 <span className="text-xs text-gray-500">(no dairy, eggs)</span>
               </label>
             </div>
+
+            {canFixedCombo && (
+              <div className="rounded-lg border border-indigo-100 bg-indigo-50/60 p-4 space-y-3">
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={!!form.isCombo}
+                    onChange={(e) =>
+                      setForm((p) => ({
+                        ...p,
+                        isCombo: e.target.checked,
+                        comboItems: e.target.checked
+                          ? p.comboItems?.length
+                            ? p.comboItems
+                            : [{ menuItemId: '', quantity: 1 }]
+                          : [],
+                      }))
+                    }
+                    className="rounded border-gray-300"
+                  />
+                  <span className="text-sm font-semibold text-gray-800">This is a fixed combo</span>
+                </label>
+                {form.isCombo && (
+                  <>
+                    <p className="text-xs text-gray-600">
+                      Set the combo price above. Pick component items below; savings vs à la carte are calculated when you save.
+                    </p>
+                    {(form.comboItems || []).map((row, idx) => (
+                      <div key={idx} className="flex flex-wrap items-end gap-2">
+                        <select
+                          className="min-w-[200px] flex-1 rounded border border-gray-300 px-2 py-2 text-sm"
+                          value={row.menuItemId || ''}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setForm((p) => ({
+                              ...p,
+                              comboItems: (p.comboItems || []).map((c, i) => (i === idx ? { ...c, menuItemId: v } : c)),
+                            }));
+                          }}
+                        >
+                          <option value="">Select component…</option>
+                          {items
+                            .filter(
+                              (it) =>
+                                String(it._id) !== String(editingId || '') &&
+                                it.isAvailable !== false &&
+                                !it.isCombo
+                            )
+                            .map((it) => (
+                              <option key={it._id} value={it._id}>
+                                {it.name} — ₹{it.price}
+                              </option>
+                            ))}
+                        </select>
+                        <input
+                          type="number"
+                          min={1}
+                          max={10}
+                          className="w-16 rounded border border-gray-300 px-2 py-2 text-sm"
+                          value={row.quantity || 1}
+                          onChange={(e) =>
+                            setForm((p) => ({
+                              ...p,
+                              comboItems: (p.comboItems || []).map((c, i) =>
+                                i === idx ? { ...c, quantity: Math.max(1, Number(e.target.value) || 1) } : c
+                              ),
+                            }))
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="text-xs text-red-600 hover:underline"
+                          onClick={() =>
+                            setForm((p) => ({
+                              ...p,
+                              comboItems: (p.comboItems || []).filter((_, i) => i !== idx),
+                            }))
+                          }
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() =>
+                        setForm((p) => ({
+                          ...p,
+                          comboItems: [...(p.comboItems || []), { menuItemId: '', quantity: 1 }],
+                        }))
+                      }
+                    >
+                      + Add component
+                    </Button>
+                    {editingId &&
+                      (() => {
+                        const cur = items.find((i) => String(i._id) === String(editingId));
+                        return cur?.comboSavings > 0 ? (
+                          <p className="text-sm font-medium text-green-700">Save ₹{cur.comboSavings} vs buying items separately</p>
+                        ) : null;
+                      })()}
+                  </>
+                )}
+              </div>
+            )}
 
             {/* Section 2 — Customization */}
             <div className="border-t border-gray-200 pt-4">

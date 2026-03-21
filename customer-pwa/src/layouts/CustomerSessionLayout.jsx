@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useParams, useNavigate, useSearchParams, useLocation, Outlet } from 'react-router-dom';
+import { api } from '@/api.js';
 import {
   resolveTable,
   startTableSession,
@@ -66,12 +67,18 @@ import { useWaiterNudge, getCartCategories } from '../hooks/useWaiterNudge.js';
 import { notifyOrderReady } from '../utils/readyNotify.js';
 import GroupCodeInstructionCollapsible from '../components/menu/GroupCodeInstructionCollapsible.jsx';
 import UpsellCard from '../components/menu/UpsellCard.jsx';
+import DecisionTreeView from '../components/DecisionTreeView.jsx';
+import ComboBuilder from '../components/ComboBuilder.jsx';
+import UpsellPrompt from '../components/UpsellPrompt.jsx';
+import TokenScreen from '../components/TokenScreen.jsx';
+import { isKioskSession } from './KioskSessionLayout.jsx';
 import { getLabels } from '../utils/labels.js';
 
-export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp = false }) {
+export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp = false, counterOnly = false }) {
   const { restaurantId, tableToken } = useParams();
   const location = useLocation();
   const deliveryOnly = deliveryOnlyProp || location.pathname.includes('/delivery');
+  const isCounterRoute = counterOnly || location.pathname.includes('/counter/');
   const effectiveTableToken = deliveryOnly ? 'delivery' : tableToken;
   const navigate = useNavigate();
 
@@ -81,7 +88,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     restaurantId && effectiveTableToken
       ? deliveryOnly
         ? `/r/${restaurantId}/delivery`
-        : `/r/${restaurantId}/t/${effectiveTableToken}`
+        : isCounterRoute
+          ? `/r/${restaurantId}/counter/${effectiveTableToken}`
+          : `/r/${restaurantId}/t/${effectiveTableToken}`
       : '';
 
   useEffect(() => {
@@ -130,6 +139,12 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [deliveryCheckLoading, setDeliveryCheckLoading] = useState(false);
   const [saveAddressChecked, setSaveAddressChecked] = useState(false);
   const [isTakeaway, setIsTakeaway] = useState(false);
+  const [kioskMode, setKioskMode] = useState(false);
+  const [counterQsrPhase, setCounterQsrPhase] = useState('menu');
+  const [menuCategoryFilter, setMenuCategoryFilter] = useState(null);
+  const [comboTemplates, setComboTemplates] = useState([]);
+  const [comboBuilderTemplate, setComboBuilderTemplate] = useState(null);
+  const [qsrUpsellPrompt, setQsrUpsellPrompt] = useState(null);
   const [moodSelected, setMoodSelected] = useState('');
   const [activeCategory, setActiveCategory] = useState('');
   const [vegFilter, setVegFilter] = useState('all');
@@ -172,8 +187,16 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [requestedAtFromResponse, setRequestedAtFromResponse] = useState(null);
   const [selectedVariantByItem, setSelectedVariantByItem] = useState({});
   const pollRef = useRef(null);
+  useEffect(() => {
+    try {
+      setKioskMode(isKioskSession());
+    } catch {
+      setKioskMode(false);
+    }
+  }, []);
   const sessionSuccessRef = useRef(false); // so we don't set tableOccupied when a parallel request already started
   const upsellShownCountRef = useRef(0);
+  const qsrUpsellCountRef = useRef(0);
   const pendingUpsellRef = useRef(null);
   const cartRef = useRef(cart);
   const menuRef = useRef(menu);
@@ -347,6 +370,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       const aggressiveness = menu?.upsell?.aggressiveness ?? 'moderate';
       const maxUpsellShows = aggressiveness === 'subtle' ? 0 : aggressiveness === 'active' ? 3 : 2;
       if (
+        !isCounterRoute &&
         !hadItem &&
         qty > 0 &&
         tableInfo?.restaurantId &&
@@ -396,9 +420,46 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           );
         }
       }
+      if (
+        isCounterRoute &&
+        !hadItem &&
+        qty > 0 &&
+        tableInfo?.restaurantId &&
+        qsrUpsellCountRef.current < 3
+      ) {
+        const cat = (item.category || '').toLowerCase();
+        const skipCat = /beverage|drink|juice|side|fries|extra|add-on|dessert|sweet/.test(cat);
+        const mainish = item.courseOrder == null || item.courseOrder >= 2;
+        if (!skipCat && mainish) {
+          getUpsellPairings(tableInfo.restaurantId, id)
+            .then((raw) => {
+              const suggestions = (raw || []).filter(Boolean).slice(0, 4);
+              if (suggestions.length) {
+                qsrUpsellCountRef.current += 1;
+                setQsrUpsellPrompt(suggestions);
+              }
+            })
+            .catch(() => {});
+        }
+      }
       return next;
     });
   };
+
+  const addComboTemplateToCart = useCallback((payload) => {
+    setCart((prev) => [
+      ...prev,
+      {
+        _cartKey: `combo_${payload.comboTemplateId}_${Date.now()}`,
+        comboTemplateId: payload.comboTemplateId,
+        name: payload.name,
+        price: payload.price,
+        quantity: 1,
+        comboSelections: payload.comboSelections,
+      },
+    ]);
+    setComboBuilderTemplate(null);
+  }, []);
 
   useEffect(() => {
     if (upsellSuggestion && tableInfo?.restaurantId && upsellSuggestion.triggerItemId) {
@@ -701,10 +762,50 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   }, [tableInfo?.restaurantId, customer?.phone]);
 
   useEffect(() => {
+    if (!isCounterRoute) {
+      setCounterQsrPhase('menu');
+      setMenuCategoryFilter(null);
+      setComboTemplates([]);
+    }
+  }, [isCounterRoute]);
+
+  useEffect(() => {
+    if (!isCounterRoute || !tableInfo?.restaurantId || !menu) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [flowRes, comboRes] = await Promise.all([
+          api.get(`/public/restaurants/${tableInfo.restaurantId}/ordering-flow`),
+          api.get(`/public/restaurants/${tableInfo.restaurantId}/combo-templates`),
+        ]);
+        if (cancelled) return;
+        setComboTemplates(Array.isArray(comboRes.data) ? comboRes.data : []);
+        const flow = flowRes.data;
+        if (flow?.mode === 'guided' && Array.isArray(flow.decisionTree) && flow.decisionTree.length > 0) {
+          setCounterQsrPhase('tree');
+        } else {
+          setCounterQsrPhase('menu');
+          setMenuCategoryFilter(null);
+        }
+      } catch {
+        if (!cancelled) setCounterQsrPhase('menu');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isCounterRoute, tableInfo?.restaurantId, menu]);
+
+  useEffect(() => {
     if (!orderResult?._id) return;
-    const cleanup = subscribeOrderStatus(orderResult._id, (status, wp) => {
+    const cleanup = subscribeOrderStatus(orderResult._id, (status, wp, fullOrder) => {
       setOrderStatus(status);
       if (wp) setWaveProgress(wp);
+      if (fullOrder?.queuePosition) {
+        setOrderResult((prev) =>
+          prev && fullOrder ? { ...prev, queuePosition: fullOrder.queuePosition, estimatedTime: fullOrder.estimatedTime ?? prev.estimatedTime } : prev
+        );
+      }
       if (status === 'cancelled') {
         clearCurrentOrder(orderResult.restaurantId, orderResult.tableToken);
         setOrderResult(null);
@@ -919,17 +1020,28 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     const payload = {
       restaurantId: tableInfo.restaurantId,
       orderType: effectiveOrderType,
-      items: cart.map((c) => ({
-        menuItemId: c.menuItemId,
-        quantity: c.quantity,
-        price: c.price,
-        instructions:
-          instructions[c.menuItemId?.toString?.() ?? c.menuItemId] ?? c.instructions ?? undefined,
-        variantKey: c.variantKey ?? undefined,
-        variantLabel: c.variantLabel ?? undefined,
-        selectedModifiers: c.selectedModifiers ?? undefined,
-        source: c.source || 'manual',
-      })),
+      items: cart.map((c) =>
+        c.comboTemplateId
+          ? {
+              comboTemplateId: c.comboTemplateId,
+              quantity: c.quantity,
+              price: c.price,
+              name: c.name,
+              comboSelections: c.comboSelections,
+              source: c.source || 'manual',
+            }
+          : {
+              menuItemId: c.menuItemId,
+              quantity: c.quantity,
+              price: c.price,
+              instructions:
+                instructions[c.menuItemId?.toString?.() ?? c.menuItemId] ?? c.instructions ?? undefined,
+              variantKey: c.variantKey ?? undefined,
+              variantLabel: c.variantLabel ?? undefined,
+              selectedModifiers: c.selectedModifiers ?? undefined,
+              source: c.source || 'manual',
+            }
+      ),
       customerName: customerName.trim() || undefined,
       customerPhone: customerPhone.trim() || undefined,
       moodSelected: moodSelected.trim() || undefined,
@@ -1942,6 +2054,11 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     takeawayEnabled: menu?.takeawayEnabled === true,
     isTakeaway,
     setIsTakeaway,
+    menuCategoryFilter,
+    comboTemplates,
+    setComboBuilderTemplate,
+    addComboTemplateToCart,
+    counterQsrPhase,
   };
 
   // --- Render ---
@@ -2069,6 +2186,20 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const isOnOrdersRoute = location.pathname.endsWith('/orders');
   if (orderResult && !isOnOrdersRoute) {
     const served = orderStatus === 'served' || orderStatus === 'delivered';
+    if (kioskMode && tableInfo?.isCounter) {
+      return (
+        <div className="min-h-screen bg-white">
+          <TokenScreen
+            order={orderResult}
+            status={orderStatus || orderResult.status || 'received'}
+            kioskMode
+            onReset={() => {
+              handleOrderAgain();
+            }}
+          />
+        </div>
+      );
+    }
     return (
       <>
         {showReadyBanner && (
@@ -2289,7 +2420,21 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             onDismiss={waiterDismiss}
           />
         )}
-        <Outlet />
+        {isCounterRoute && counterQsrPhase === 'tree' && tableInfo?.restaurantId ? (
+          <DecisionTreeView
+            restaurantId={tableInfo.restaurantId}
+            onCategoriesSelected={(cats) => {
+              setMenuCategoryFilter(Array.isArray(cats) ? cats : []);
+              setCounterQsrPhase('menu');
+            }}
+            onSkip={() => {
+              setMenuCategoryFilter(null);
+              setCounterQsrPhase('menu');
+            }}
+          />
+        ) : (
+          <Outlet />
+        )}
       </div>
       {tableInfo?.restaurantId && menu && (
         <>
@@ -2362,8 +2507,26 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           )}
         </>
       )}
+      {comboBuilderTemplate && tableInfo?.restaurantId && (
+        <ComboBuilder
+          template={comboBuilderTemplate}
+          restaurantId={tableInfo.restaurantId}
+          onAddToCart={addComboTemplateToCart}
+          onClose={() => setComboBuilderTemplate(null)}
+        />
+      )}
+      {qsrUpsellPrompt?.length > 0 && isCounterRoute && (
+        <UpsellPrompt
+          suggestions={qsrUpsellPrompt}
+          onAdd={(item) => {
+            addToCart(item, 1, item.price, undefined, undefined, 'upsell');
+            setQsrUpsellPrompt(null);
+          }}
+          onDismiss={() => setQsrUpsellPrompt(null)}
+        />
+      )}
       {/* Cart strip fixed above bottom nav when cart has items; Order → cart page */}
-      {cart.length > 0 && !location.pathname.endsWith('/cart') && (
+      {cart.length > 0 && !location.pathname.endsWith('/cart') && !(isCounterRoute && counterQsrPhase === 'tree') && (
         <div
           className="fixed left-0 right-0 z-30 flex items-center justify-between gap-3 border-t border-gray-200 bg-white px-4 py-3 shadow-[0_-4px_12px_rgba(0,0,0,0.08)]"
           style={{ bottom: 'calc(3.5rem + env(safe-area-inset-bottom, 0px))' }}
@@ -2496,7 +2659,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           </div>
         </>
       )}
-      <BottomNav cartCount={cart.length} sessionBasePath={sessionBasePath} />
+      {!(isCounterRoute && counterQsrPhase === 'tree') && (
+        <BottomNav cartCount={cart.length} sessionBasePath={sessionBasePath} />
+      )}
     </CustomerSessionContext.Provider>
   );
 }

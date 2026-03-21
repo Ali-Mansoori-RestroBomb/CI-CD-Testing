@@ -23,9 +23,9 @@ const RestaurantSchema = new Schema(
     state: { type: String },
     stateCode: { type: String },
     pincode: { type: String },
-    /** GeoJSON Point for radius-based delivery. [longitude, latitude] */
+    /** GeoJSON Point for radius-based delivery. [longitude, latitude]. Omit until coords exist — default type-only Point breaks 2dsphere index. */
     location: {
-      type: { type: String, enum: ['Point'], default: 'Point' },
+      type: { type: String, enum: ['Point'] },
       coordinates: [Number],
     },
     gstin: { type: String },
@@ -129,6 +129,22 @@ const RestaurantSchema = new Schema(
           default: undefined,
         },
       },
+      orderingFlow: {
+        mode: { type: String, enum: ['direct', 'guided'], default: 'direct' },
+        decisionTree: {
+          type: [{
+            id: { type: String, required: true },
+            question: { type: String, required: true },
+            options: [{
+              label: { type: String, required: true },
+              nextNodeId: { type: String, default: null },
+              categories: { type: [String], default: [] },
+            }],
+          }],
+          default: undefined,
+        },
+      },
+      frequentItemIds: { type: [Schema.Types.ObjectId], default: undefined },
     },
     complaintScore: { type: Number, default: 0 },
     warningCount: { type: Number, default: 0 },
@@ -143,6 +159,8 @@ const RestaurantSchema = new Schema(
       action: { type: String },
       expectedLift: { type: String },
     },
+    /** YYYY-MM-DD (UTC calendar day) — last automated peak-prep WhatsApp (dedupe; see peakPrepAlert.service.js). */
+    peakPrepWhatsAppSentYmd: { type: String, default: null },
     moodPresets: {
       generatedAt: { type: Date },
       presets: { type: Schema.Types.Mixed, default: {} },
@@ -197,6 +215,23 @@ const RestaurantSchema = new Schema(
   { timestamps: true }
 );
 
-RestaurantSchema.index({ location: '2dsphere' });
+/** Drop invalid / partial GeoJSON so inserts (e.g. superadmin create) do not fail on 2dsphere. */
+RestaurantSchema.pre('validate', function clearInvalidLocation(next) {
+  const loc = this.location;
+  if (loc == null || typeof loc !== 'object') return next();
+  const coords = loc.coordinates;
+  const ok =
+    Array.isArray(coords) &&
+    coords.length >= 2 &&
+    coords.slice(0, 2).every((n) => Number.isFinite(Number(n)));
+  if (!ok) {
+    this.set('location', undefined);
+    return next();
+  }
+  if (!loc.type) loc.type = 'Point';
+  next();
+});
+
+RestaurantSchema.index({ location: '2dsphere' }, { sparse: true });
 
 export default mongoose.model('Restaurant', RestaurantSchema);

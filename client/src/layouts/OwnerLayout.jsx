@@ -44,6 +44,11 @@ const NAV_GROUPS = [
     { to: '/complaints', label: 'Complaints', roles: ['owner', 'manager'] },
     { to: '/marketing', label: 'Marketing', feature: 'push', roles: ['owner', 'manager'] },
   ]},
+  { section: 'QSR', segment: 'qsr', links: [
+    { to: '/qsr-pos', label: 'Fast POS', feature: 'fastPos', roles: ['owner', 'manager', 'supervisor'] },
+    { to: '/ordering-flow', label: 'Ordering flow', feature: 'decisionTree', roles: ['owner', 'manager'] },
+    { to: '/combo-templates', label: 'Combo templates', feature: 'buildYourCombo', roles: ['owner', 'manager'] },
+  ]},
   { section: 'Settings', links: [
     { to: '/settings', label: 'General', roles: ['owner', 'manager'] },
     { to: '/onboarding', label: 'Setup', roles: ['owner', 'manager'] },
@@ -57,8 +62,10 @@ const NAV_GROUPS = [
 function buildSidebarGroups(restaurant, role) {
   const isCafe = restaurant?.segment === 'cafe';
   const isCloudKitchen = restaurant?.segment === 'cloud_kitchen';
+  const isQsr = restaurant?.segment === 'qsr';
 
   return NAV_GROUPS.map((group) => {
+    if (group.segment === 'qsr' && !isQsr) return null;
     const filteredLinks = group.links
       .filter((l) => l.roles.includes(role))
       .filter((l) => !l.feature || !restaurant || hasPlanFeature(restaurant, l.feature))

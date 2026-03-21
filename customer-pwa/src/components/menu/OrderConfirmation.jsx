@@ -230,8 +230,30 @@ export default function OrderConfirmation({
               <h2 className="mt-3 text-xl font-semibold text-gray-900">Order confirmed!</h2>
               {isCounter ? (
                 <>
-                  <p className="mt-2 text-center text-2xl font-bold tracking-wide text-primary-600">#{orderResult.orderNumber}</p>
+                  <p className="mt-2 text-center text-4xl font-extrabold tracking-wide text-primary-600">
+                    #{orderResult.tokenNumber || orderResult.orderNumber}
+                  </p>
                   <p className="mt-1 text-sm text-gray-500">Pick up at counter when ready</p>
+                  {orderStatus && (
+                    <p className={`mt-2 text-sm font-semibold ${
+                      orderStatus === 'ready' ? 'text-green-600' :
+                      orderStatus === 'preparing' ? 'text-yellow-600 animate-pulse' :
+                      'text-gray-500'
+                    }`}>
+                      {orderStatus === 'ready' ? 'Ready! Pick up at counter' :
+                       orderStatus === 'preparing' ? 'Preparing...' :
+                       orderStatus === 'served' ? 'Picked up. Thank you!' :
+                       'Order received'}
+                    </p>
+                  )}
+                  {orderResult?.queuePosition?.position > 0 &&
+                    orderStatus !== 'ready' &&
+                    orderStatus !== 'served' && (
+                      <p className="mt-2 text-sm text-gray-500">
+                        {orderResult.queuePosition.position}{' '}
+                        {orderResult.queuePosition.position === 1 ? 'order' : 'orders'} ahead of you
+                      </p>
+                    )}
                 </>
               ) : (
                 <p className="text-sm font-medium text-gray-500">#{orderResult.orderNumber}</p>

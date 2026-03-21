@@ -830,7 +830,7 @@ Without this, QSR plan template overrides would be silently ignored.
 |--------|------|------|---------|
 | GET | `/api/v1/public/restaurant/:id/ordering-flow` | None | Get decision tree + ordering mode for PWA/kiosk |
 | GET | `/api/v1/public/restaurant/:id/combo-templates` | None | Get active build-your-combo templates |
-| POST | `/api/v1/public/restaurant/:id/resolve-counter` | None | Resolve counter table for kiosk/counter self-service (returns tableToken for counter table) |
+| GET | `/api/v1/public/restaurant/:id/resolve-counter` | None | Resolve counter table for kiosk/counter self-service (returns tableToken for counter table) |
 | GET | `/api/v1/public/orders/:id/queue-position` | None | Get queue position for a token |
 | GET | `/api/v1/restaurants/me/combo-templates` | Owner | CRUD combo templates |
 | POST | `/api/v1/restaurants/me/combo-templates` | Owner | Create combo template |

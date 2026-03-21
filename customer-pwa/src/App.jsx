@@ -37,6 +37,28 @@ const SessionRoutesDelivery = lazy(() =>
       throw err;
     })
 );
+const SessionRoutesCounter = lazy(() =>
+  import('./SessionRoutes.jsx')
+    .then((m) => {
+      debug('SessionChunk', 'counter chunk loaded');
+      return { default: m.SessionRoutesCounter };
+    })
+    .catch((err) => {
+      debug('SessionChunk', 'counter chunk load FAILED', err);
+      throw err;
+    })
+);
+const SessionRoutesKiosk = lazy(() =>
+  import('./SessionRoutes.jsx')
+    .then((m) => {
+      debug('SessionChunk', 'kiosk chunk loaded');
+      return { default: m.SessionRoutesKiosk };
+    })
+    .catch((err) => {
+      debug('SessionChunk', 'kiosk chunk load FAILED', err);
+      throw err;
+    })
+);
 
 function SessionFallback() {
   return (
@@ -84,6 +106,26 @@ function AppRoutes() {
           <RouteErrorBoundary>
             <Suspense fallback={<SessionFallback />}>
               <SessionRoutesDelivery />
+            </Suspense>
+          </RouteErrorBoundary>
+        }
+      />
+      <Route
+        path="/r/:restaurantId/counter/:tableToken/*"
+        element={
+          <RouteErrorBoundary>
+            <Suspense fallback={<SessionFallback />}>
+              <SessionRoutesCounter />
+            </Suspense>
+          </RouteErrorBoundary>
+        }
+      />
+      <Route
+        path="/r/:restaurantId/kiosk/*"
+        element={
+          <RouteErrorBoundary>
+            <Suspense fallback={<SessionFallback />}>
+              <SessionRoutesKiosk />
             </Suspense>
           </RouteErrorBoundary>
         }

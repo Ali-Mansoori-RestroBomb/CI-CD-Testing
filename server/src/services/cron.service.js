@@ -13,6 +13,8 @@ import { hasPlanFeature } from '../config/plans.js';
 import { sendWhatsApp } from './whatsapp.service.js';
 import { sendPushForOrder, getOrderPushContext } from './push.service.js';
 import { buildCooccurrenceMap, shouldBuildForRestaurant } from './cooccurrence.service.js';
+import { enrichOrderPayloadWithQueuePosition } from './queuePosition.service.js';
+import { runPeakPrepWhatsAppTick } from './peakPrepAlert.service.js';
 
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
 const THIRTY_MIN_MS = 30 * 60 * 1000;
@@ -207,7 +209,7 @@ export function startWaveFireInterval(io) {
           order.markModified('waveProgress');
           await order.save();
           if (io) {
-            const payload = order.toObject();
+            const payload = await enrichOrderPayloadWithQueuePosition(order);
             io.to(`restaurant:${order.restaurantId}`).emit('order:updated', payload);
             io.of('/customer').to(`order:${order._id}`).emit('order:updated', payload);
             if (order.status === 'ready') {
@@ -315,6 +317,36 @@ export function startCooccurrenceCron() {
   console.log('[cron] Co-occurrence daily cron started (2 AM Asia/Kolkata)');
 }
 
+export function startFrequentItemsCron() {
+  cron.schedule(
+    '30 0 * * *',
+    async () => {
+      try {
+        const restaurants = await Restaurant.find({ 'plan.isActive': true }).select('_id').lean();
+        const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+        for (const r of restaurants) {
+          const top = await Order.aggregate([
+            { $match: { restaurantId: r._id, status: { $in: ['served', 'delivered'] }, createdAt: { $gte: sevenDaysAgo } } },
+            { $unwind: '$items' },
+            { $group: { _id: '$items.menuItemId', qty: { $sum: '$items.quantity' } } },
+            { $sort: { qty: -1 } },
+            { $limit: 6 },
+          ]);
+          const ids = top.map((t) => t._id).filter(Boolean);
+          if (ids.length > 0) {
+            await Restaurant.updateOne({ _id: r._id }, { $set: { 'settings.frequentItemIds': ids } });
+          }
+        }
+        console.log(`[cron] Refreshed frequent items for ${restaurants.length} restaurant(s)`);
+      } catch (err) {
+        console.error('[cron] Frequent items cron error:', err);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Frequent items daily cron started (00:30 Asia/Kolkata)');
+}
+
 export function startStockResetCron() {
   cron.schedule(
     '0 0 * * *',
@@ -334,4 +366,16 @@ export function startStockResetCron() {
     { timezone: 'Asia/Kolkata' }
   );
   console.log('[cron] Stock reset midnight cron started (midnight Asia/Kolkata)');
+}
+
+/** QSR: WhatsApp owner ~1h before predicted peak in UTC (see peakPrepAlert.service.js). */
+export function startPeakHourPrepWhatsAppCron() {
+  cron.schedule('10 * * * *', async () => {
+    try {
+      await runPeakPrepWhatsAppTick();
+    } catch (err) {
+      console.error('[cron] Peak hour prep WhatsApp error:', err);
+    }
+  });
+  console.log('[cron] Peak hour prep WhatsApp cron started (hourly at :10 UTC server time)');
 }

@@ -23,13 +23,15 @@ export async function deductRecipeStock(orderItems, restaurantId, options = {}) 
     const { orderId, performedBy } = options;
     const recipeInc = new Map();
     const prepInc = new Map();
-    const menuItemIds = [
-      ...new Set(
-        orderItems
-          .map((i) => (i.menuItemId?.toString?.() ? i.menuItemId.toString() : String(i.menuItemId)))
-          .filter(Boolean)
-      ),
-    ];
+    const collectIds = (oi) => {
+      const ids = [];
+      if (oi.menuItemId) ids.push(oi.menuItemId.toString());
+      for (const s of oi.comboSelections || []) {
+        if (s.menuItemId) ids.push(s.menuItemId.toString());
+      }
+      return ids;
+    };
+    const menuItemIds = [...new Set(orderItems.flatMap(collectIds))];
     if (!menuItemIds.length) return;
 
     const recipes = await Recipe.find({ restaurantId, menuItemId: { $in: menuItemIds } }).lean();
@@ -39,15 +41,17 @@ export async function deductRecipeStock(orderItems, restaurantId, options = {}) 
     }
 
     for (const orderItem of orderItems) {
-      const mid = orderItem.menuItemId?.toString?.() || String(orderItem.menuItemId);
-      const recipe = recipeMap[mid];
-      if (!recipe?.ingredients?.length) continue;
       const qty = orderItem.quantity || 1;
-      const yieldVal = recipe.yield || 1;
-      for (const ri of recipe.ingredients) {
-        const deduction = (ri.quantity * qty) / yieldVal;
-        const id = ri.ingredientId.toString();
-        recipeInc.set(id, (recipeInc.get(id) || 0) + deduction);
+      const componentIds = collectIds(orderItem);
+      for (const mid of componentIds) {
+        const recipe = recipeMap[mid];
+        if (!recipe?.ingredients?.length) continue;
+        const yieldVal = recipe.yield || 1;
+        for (const ri of recipe.ingredients) {
+          const deduction = (ri.quantity * qty) / yieldVal;
+          const id = ri.ingredientId.toString();
+          recipeInc.set(id, (recipeInc.get(id) || 0) + deduction);
+        }
       }
     }
 
@@ -60,7 +64,8 @@ export async function deductRecipeStock(orderItems, restaurantId, options = {}) 
       }
 
       const prepIdSet = new Set();
-      for (const oi of orderItems) {
+      const orderItemsWithMenuId = orderItems.filter((oi) => oi.menuItemId);
+      for (const oi of orderItemsWithMenuId) {
         const mi = menuMap[oi.menuItemId?.toString?.() || String(oi.menuItemId)];
         if (!mi?.modifierGroups?.length || !oi.selectedModifiers?.length) continue;
         for (const sm of oi.selectedModifiers) {

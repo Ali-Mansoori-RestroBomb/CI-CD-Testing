@@ -10,6 +10,9 @@ import Offer from '../models/Offer.js';
 import Rider from '../models/Rider.js';
 import Customer from '../models/Customer.js';
 import { calculateETA } from '../services/eta.service.js';
+import { getNextToken } from '../services/token.service.js';
+import { validateBuildYourComboLine, isBuildYourComboRequestLine } from '../services/combo.service.js';
+import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
 import { validateDeliverability } from '../services/delivery.service.js';
 import {
   printOrderReceipt,
@@ -92,14 +95,27 @@ function assertRestaurantMatch(req) {
 
 async function deductItemStock(orderItems, restaurantId, io) {
   try {
-    const ids = orderItems.map((i) => i.menuItemId);
-    const tracked = await MenuItem.find({ _id: { $in: ids }, restaurantId, stockTrackingEnabled: true }).select('_id stockRemaining dailyStock');
-    if (!tracked.length) return;
     const qtyMap = new Map();
     for (const line of orderItems) {
-      const key = line.menuItemId.toString();
-      qtyMap.set(key, (qtyMap.get(key) || 0) + line.quantity);
+      const q = line.quantity || 1;
+      if (line.menuItemId) {
+        const key = line.menuItemId.toString();
+        qtyMap.set(key, (qtyMap.get(key) || 0) + q);
+      }
+      for (const sel of line.comboSelections || []) {
+        if (sel.menuItemId) {
+          const key = sel.menuItemId.toString();
+          qtyMap.set(key, (qtyMap.get(key) || 0) + q);
+        }
+      }
     }
+    const ids = [...qtyMap.keys()];
+    const tracked = await MenuItem.find({
+      _id: { $in: ids },
+      restaurantId,
+      stockTrackingEnabled: true,
+    }).select('_id stockRemaining dailyStock');
+    if (!tracked.length) return;
     for (const item of tracked) {
       const deduct = qtyMap.get(item._id.toString()) || 0;
       if (!deduct) continue;
@@ -117,6 +133,18 @@ async function deductItemStock(orderItems, restaurantId, io) {
   } catch (err) {
     console.error('[stock] deductItemStock error:', err.message);
   }
+}
+
+/** Customer socket: include queuePosition for counter orders when Mongo supports $dateToString timezone. */
+async function emitOrderUpdatedWithQueuePosition(io, restaurantId, orderDoc) {
+  if (!io) return;
+  const payload = await enrichOrderPayloadWithQueuePosition(orderDoc);
+  io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+  const oid = orderDoc._id?.toString?.();
+  if (oid) {
+    io.of('/customer').to(`order:${oid}`).emit('order:updated', payload);
+  }
+  return payload;
 }
 
 export async function createOrder(req, res, next) {
@@ -149,6 +177,11 @@ export async function createOrder(req, res, next) {
       const q = Number(line.quantity);
       if (!Number.isInteger(q) || q < 1 || q > MAX_QTY) {
         return res.status(400).json({ error: `Each item quantity must be between 1 and ${MAX_QTY}` });
+      }
+      if (line.comboTemplateId && line.menuItemId) {
+        return res.status(400).json({
+          error: 'Build-your-combo lines must not include menuItemId; use comboSelections only.',
+        });
       }
     }
 
@@ -193,14 +226,16 @@ export async function createOrder(req, res, next) {
       }
     }
 
-    const menuItemIds = items.map((i) => i.menuItemId).filter(Boolean);
+    const menuItemIds = items.filter((i) => !isBuildYourComboRequestLine(i)).map((i) => i.menuItemId).filter(Boolean);
     const [restaurantForSlot, menuItems] = await Promise.all([
       Restaurant.findById(restaurantId).select('settings.timezone settings.serviceSlots').lean(),
-      MenuItem.find({
-        _id: { $in: menuItemIds },
-        restaurantId,
-        isAvailable: true,
-      }).lean(),
+      menuItemIds.length
+        ? MenuItem.find({
+            _id: { $in: menuItemIds },
+            restaurantId,
+            isAvailable: true,
+          }).lean()
+        : Promise.resolve([]),
     ]);
     const menuMap = new Map(menuItems.map((m) => [m._id.toString(), m]));
     const currentSlotIds = getCurrentSlotIds(restaurantForSlot || {});
@@ -208,7 +243,26 @@ export async function createOrder(req, res, next) {
     const orderItems = [];
     let subtotal = 0;
     const prepTimes = [];
+
+    if (items.some(isBuildYourComboRequestLine)) {
+      const rPlan = await Restaurant.findById(restaurantId).select('plan').lean();
+      if (!hasPlanFeature(rPlan, 'buildYourCombo')) {
+        return res.status(403).json({ error: 'Build-your-combo is not included in your plan' });
+      }
+    }
+
+    for (const line of items.filter(isBuildYourComboRequestLine)) {
+      const result = await validateBuildYourComboLine(restaurantId, { ...line, source: sourceBody });
+      if (!result.valid) {
+        return res.status(400).json({ error: result.error });
+      }
+      orderItems.push(result.orderItem);
+      subtotal += result.orderItem.price * result.orderItem.quantity;
+      prepTimes.push({ prepTime: result.prepTime });
+    }
+
     for (const line of items) {
+      if (isBuildYourComboRequestLine(line)) continue;
       const isServiceItem = !line.menuItemId && line.name && String(line.name).trim();
       if (isServiceItem) {
         const name = String(line.name).trim().slice(0, 120);
@@ -266,7 +320,7 @@ export async function createOrder(req, res, next) {
       const itemSource = ['manual', 'upsell', 'checkout_upsell', 'reorder', 'mood', 'waiter'].includes(line.source)
         ? line.source
         : 'manual';
-      orderItems.push({
+      const orderItem = {
         menuItemId: menuItem._id,
         name: menuItem.name,
         price,
@@ -277,7 +331,18 @@ export async function createOrder(req, res, next) {
         selectedModifiers: selectedModifiers.length ? selectedModifiers : undefined,
         courseOrder: menuItem.courseOrder ?? 3,
         source: itemSource,
-      });
+      };
+      if (line.isCombo || menuItem.isCombo) orderItem.isCombo = true;
+      if (line.comboTemplateId) orderItem.comboTemplateId = line.comboTemplateId;
+      if (Array.isArray(line.comboSelections) && line.comboSelections.length > 0) {
+        orderItem.comboSelections = line.comboSelections.map((s) => ({
+          step: s.step,
+          menuItemId: s.menuItemId,
+          name: s.name,
+          variantId: s.variantId,
+        }));
+      }
+      orderItems.push(orderItem);
       subtotal += price * qty;
       prepTimes.push({ prepTime: menuItem.prepTime ?? 10 });
     }
@@ -521,6 +586,10 @@ export async function createOrder(req, res, next) {
         estimatedDeliveryMinutes: estimatedTime,
       };
     }
+    if (isCounter) {
+      const tz = settings.timezone || 'Asia/Kolkata';
+      orderData.tokenNumber = await getNextToken(restaurantId, tz);
+    }
     const order = new Order(orderData);
     await order.save();
 
@@ -570,6 +639,14 @@ export async function createManualOrder(req, res, next) {
       return res.status(400).json({ error: 'items (array) required' });
     }
 
+    for (const line of items) {
+      if (line.comboTemplateId && line.menuItemId) {
+        return res.status(400).json({
+          error: 'Build-your-combo lines must not include menuItemId; use comboSelections only.',
+        });
+      }
+    }
+
     const isCounter = orderTypeBody === 'counter';
     let table;
     if (isCounter) {
@@ -584,14 +661,16 @@ export async function createManualOrder(req, res, next) {
       }
     }
 
-    const menuItemIds = items.map((i) => i.menuItemId).filter(Boolean);
+    const menuItemIds = items.filter((i) => !isBuildYourComboRequestLine(i)).map((i) => i.menuItemId).filter(Boolean);
     const [restaurantForSlot, menuItems] = await Promise.all([
       Restaurant.findById(restaurantId).select('settings.timezone settings.serviceSlots').lean(),
-      MenuItem.find({
-        _id: { $in: menuItemIds },
-        restaurantId,
-        isAvailable: true,
-      }).lean(),
+      menuItemIds.length
+        ? MenuItem.find({
+            _id: { $in: menuItemIds },
+            restaurantId,
+            isAvailable: true,
+          }).lean()
+        : Promise.resolve([]),
     ]);
     const menuMap = new Map(menuItems.map((m) => [m._id.toString(), m]));
     const currentSlotIds = getCurrentSlotIds(restaurantForSlot || {});
@@ -599,7 +678,26 @@ export async function createManualOrder(req, res, next) {
     const orderItems = [];
     let subtotal = 0;
     const prepTimes = [];
+
+    if (items.some(isBuildYourComboRequestLine)) {
+      const rPlan = await Restaurant.findById(restaurantId).select('plan').lean();
+      if (!hasPlanFeature(rPlan, 'buildYourCombo')) {
+        return res.status(403).json({ error: 'Build-your-combo is not included in your plan' });
+      }
+    }
+
+    for (const line of items.filter(isBuildYourComboRequestLine)) {
+      const result = await validateBuildYourComboLine(restaurantId, { ...line, source: 'manual' });
+      if (!result.valid) {
+        return res.status(400).json({ error: result.error });
+      }
+      orderItems.push(result.orderItem);
+      subtotal += result.orderItem.price * result.orderItem.quantity;
+      prepTimes.push({ prepTime: result.prepTime });
+    }
+
     for (const line of items) {
+      if (isBuildYourComboRequestLine(line)) continue;
       const menuItem = menuMap.get(line.menuItemId?.toString());
       if (!menuItem || !line.quantity || line.quantity < 1) continue;
       if (currentSlotIds.length > 0 && !currentSlotIds.some((sid) => isItemAvailableInSlot(menuItem, sid))) {
@@ -638,7 +736,7 @@ export async function createManualOrder(req, res, next) {
       }
       const modifierTotal = selectedModifiers.reduce((s, m) => s + (Number(m.priceAdjust) || 0), 0);
       price += modifierTotal;
-      orderItems.push({
+      const manualOi = {
         menuItemId: menuItem._id,
         name: menuItem.name,
         price,
@@ -649,7 +747,18 @@ export async function createManualOrder(req, res, next) {
         selectedModifiers: selectedModifiers.length ? selectedModifiers : undefined,
         courseOrder: menuItem.courseOrder ?? 3,
         source: 'manual',
-      });
+      };
+      if (line.isCombo || menuItem.isCombo) manualOi.isCombo = true;
+      if (line.comboTemplateId) manualOi.comboTemplateId = line.comboTemplateId;
+      if (Array.isArray(line.comboSelections) && line.comboSelections.length > 0) {
+        manualOi.comboSelections = line.comboSelections.map((s) => ({
+          step: s.step,
+          menuItemId: s.menuItemId,
+          name: s.name,
+          variantId: s.variantId,
+        }));
+      }
+      orderItems.push(manualOi);
       subtotal += price * qty;
       prepTimes.push({ prepTime: menuItem.prepTime ?? 10 });
     }
@@ -699,6 +808,10 @@ export async function createManualOrder(req, res, next) {
       const waves = buildWaveProgress(orderItems, restaurant.settings.kitchen);
       if (waves?.length) orderData.waveProgress = waves;
     }
+    if (isCounter) {
+      const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
+      orderData.tokenNumber = await getNextToken(restaurantId, tz);
+    }
     const order = new Order(orderData);
     await order.save();
 
@@ -743,11 +856,7 @@ export async function markWaveDone(req, res, next) {
     await order.save();
 
     const io = req.app.get('io');
-    if (io) {
-      const payload = order.toObject();
-      io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
-      io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
-    }
+    await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
 
     const label = COURSE_LABELS[Number(courseOrder)] || 'food';
     const pushCtx = await getOrderPushContext(order);
@@ -781,11 +890,7 @@ export async function markWaveDoneBatch(req, res, next) {
       order.markModified('waveProgress');
       await order.save();
       results.push(order._id);
-      if (io) {
-        const payload = order.toObject();
-        io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
-        io.of('/customer').to(`order:${order._id}`).emit('order:updated', payload);
-      }
+      await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
       const label = COURSE_LABELS[Number(courseOrder)] || 'food';
       const pushCtx = await getOrderPushContext(order);
       sendPushForOrder(order._id, `${label} ready!`, `Your ${label.toLowerCase()} is almost at your table!`, pushCtx)
@@ -831,11 +936,7 @@ export async function markCafeItemsDone(req, res, next) {
         readyOrderIds.push(order._id);
       }
       await order.save();
-      if (io) {
-        const payload = order.toObject();
-        io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
-        io.of('/customer').to(`order:${order._id}`).emit('order:updated', payload);
-      }
+      await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
     }
 
     for (const orderId of readyOrderIds) {
@@ -1078,7 +1179,7 @@ export async function listOrders(req, res, next) {
         .select('segment settings.kitchen.cafeMode')
         .lean();
       const isCafe =
-        restaurant?.segment === 'cafe' || restaurant?.settings?.kitchen?.cafeMode === true;
+        restaurant?.segment === 'cafe' || restaurant?.segment === 'qsr' || restaurant?.settings?.kitchen?.cafeMode === true;
       if (isCafe && !hasRail) {
         const cafeMakeNext = buildCafeMakeNext(orders);
         return res.json({ orders, ...cafeMakeNext });
@@ -1442,9 +1543,7 @@ export async function updateOrderStatus(req, res, next) {
 
     const io = req.app.get('io');
     if (io) {
-      const payload = order.toObject();
-      io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
-      io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
+      const payload = await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
       if (order.status === 'ready') {
         io.to(`restaurant:${restaurantId}`).emit('order:ready', payload);
         if (order.sessionId) {
@@ -1470,7 +1569,11 @@ export async function updateOrderStatus(req, res, next) {
     }
     if (order.status === 'ready') {
       const pushCtxReady = await getOrderPushContext(order);
-      sendPushForOrder(order._id, 'Order ready', 'Your order is ready and being prepared to serve.', pushCtxReady)
+      const readyTitle = order.tokenNumber ? `Token #${order.tokenNumber} ready!` : 'Order ready';
+      const readyBody = order.orderType === 'counter'
+        ? `Token #${order.tokenNumber || order.orderNumber} is ready! Pick up at counter.`
+        : 'Your order is ready and being prepared to serve.';
+      sendPushForOrder(order._id, readyTitle, readyBody, pushCtxReady)
         .catch((err) => console.error('[push]', err.message));
       const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
       if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {

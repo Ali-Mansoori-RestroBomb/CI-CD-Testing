@@ -52,6 +52,7 @@ import { getFoodGraphPairings, getFoodGraphCheckoutSuggestions } from '../servic
 import { getSegmentPrompt } from '../services/segmentPrompt.service.js';
 import { geocodePinCode as geocodePinCodeService } from '../services/pincode.service.js';
 import { validateDeliverability } from '../services/delivery.service.js';
+import { getCounterQueuePosition } from '../services/queuePosition.service.js';
 
 const moodRateLimit = new Map();
 const MOOD_RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -2510,6 +2511,75 @@ export async function callStaff(req, res, next) {
       });
     }
     res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function resolveCounter(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const restaurant = await Restaurant.findById(restaurantId).select('name isSuspended').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    if (restaurant.isSuspended) return res.status(403).json({ error: 'Restaurant unavailable' });
+
+    let table = await Table.findOne({ restaurantId, tableType: 'counter', isActive: true });
+    if (!table) {
+      table = await Table.create({
+        restaurantId,
+        tableType: 'counter',
+        tableNumber: 0,
+        label: 'Counter Pickup',
+        isActive: true,
+        qrToken: `counter_${restaurantId}_${Date.now()}`,
+      });
+    }
+    res.json({ tableToken: table.qrToken, tableId: table._id, restaurantName: restaurant.name });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getQueuePosition(req, res, next) {
+  try {
+    const { orderId } = req.params;
+    const order = await Order.findById(orderId).select('restaurantId tokenNumber status orderType').lean();
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    if (order.orderType !== 'counter' || !order.tokenNumber) {
+      return res.json({ position: 0, estimatedMinutes: 0 });
+    }
+
+    const r = await Restaurant.findById(order.restaurantId).select('settings.timezone').lean();
+    const tz = r?.settings?.timezone || 'Asia/Kolkata';
+    const qp = await getCounterQueuePosition(order.restaurantId, order.tokenNumber, tz);
+    res.json(qp);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getOrderingFlow(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('settings.orderingFlow isSuspended')
+      .lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    if (restaurant.isSuspended) return res.status(403).json({ error: 'Restaurant unavailable' });
+
+    const flow = restaurant.settings?.orderingFlow || { mode: 'direct' };
+    res.json(flow);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getPublicComboTemplates(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const ComboTemplate = (await import('../models/ComboTemplate.js')).default;
+    const templates = await ComboTemplate.find({ restaurantId, isActive: true }).lean();
+    res.json(templates);
   } catch (err) {
     next(err);
   }

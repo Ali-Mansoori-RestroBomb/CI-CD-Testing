@@ -12,6 +12,16 @@ const SelectedModifierSchema = new Schema(
   { _id: false }
 );
 
+const ComboSelectionSchema = new Schema(
+  {
+    step: { type: String },
+    menuItemId: { type: Schema.Types.ObjectId },
+    name: { type: String },
+    variantId: { type: String },
+  },
+  { _id: false }
+);
+
 const OrderItemSchema = new Schema({
   menuItemId: { type: Schema.Types.ObjectId, ref: 'MenuItem' },
   name: { type: String },
@@ -25,12 +35,16 @@ const OrderItemSchema = new Schema({
   source: { type: String, enum: ['manual', 'upsell', 'checkout_upsell', 'reorder', 'mood', 'waiter'], default: 'manual' },
   /** Cafe KDS: prepared quantity so far (when === quantity, line is done). */
   preparedQty: { type: Number, default: 0 },
+  isCombo: { type: Boolean, default: false },
+  comboTemplateId: { type: Schema.Types.ObjectId },
+  comboSelections: { type: [ComboSelectionSchema], default: undefined },
 });
 
 const OrderSchema = new Schema(
   {
     restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
     orderNumber: { type: String },
+    tokenNumber: { type: Number },
     orderType: { type: String, enum: ['dine_in', 'delivery', 'counter'], required: true },
     tableId: { type: Schema.Types.ObjectId, ref: 'Table' },
     tableNumber: { type: Number },

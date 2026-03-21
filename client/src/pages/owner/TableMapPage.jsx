@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
@@ -225,6 +225,9 @@ export default function TableMapPage() {
   const [requireTableOccupancySaving, setRequireTableOccupancySaving] = useState(false);
   const [occupancyTogglingId, setOccupancyTogglingId] = useState(null);
   const [billDoneTableId, setBillDoneTableId] = useState(null);
+  const [billDonePromptTableId, setBillDonePromptTableId] = useState(null);
+  const [billDoneFlow, setBillDoneFlow] = useState(null);
+  const [billDoneSuccess, setBillDoneSuccess] = useState('');
   const [tableMapTab, setTableMapTab] = useState('dine_in');
 
   const displayedTables = useMemo(() => {
@@ -236,6 +239,15 @@ export default function TableMapPage() {
   const labels = useMemo(() => getLabels(restaurant?.segment), [restaurant?.segment]);
   const tableDisplayName = (t) =>
     t.tableType === 'counter' ? (t.label || 'Counter') : t.tableType === 'room' ? `Room ${t.tableNumber}` : `${labels?.table ?? 'Table'} ${t.tableNumber}`;
+
+  const billDoneShowInvoicePrint = restaurant && hasPlanFeature(restaurant, 'invoice');
+  const billDoneNetworkPrinterReady =
+    restaurant?.settings?.printerType === 'network' && String(restaurant?.settings?.printerUrl || '').trim().length > 0;
+
+  const billDonePromptTable = useMemo(() => {
+    if (!billDonePromptTableId) return null;
+    return tables.find((t) => (t.tableId?.toString?.() ?? t.tableId) === billDonePromptTableId) || null;
+  }, [tables, billDonePromptTableId]);
 
   const fetchTables = useCallback(() => {
     if (!restaurantId) return;
@@ -331,16 +343,59 @@ export default function TableMapPage() {
       .finally(() => setOccupancyTogglingId(null));
   };
 
-  const handleBillDone = (tableId) => {
+  const openBillDonePrompt = (tableId) => {
     if (!restaurantId) return;
     const id = tableId?.toString?.() ?? tableId;
+    setError('');
+    setBillDoneSuccess('');
+    setBillDonePromptTableId(id);
+  };
+
+  const closeBillDonePrompt = () => {
+    setBillDonePromptTableId(null);
+  };
+
+  const markBillDoneOnly = () => {
+    if (!restaurantId || !billDonePromptTableId) return;
+    const id = billDonePromptTableId;
     setBillDoneTableId(id);
+    setBillDoneFlow('mark');
     setError('');
     axios
       .post(`/restaurants/${restaurantId}/tables/${id}/bill-done`)
-      .then(() => fetchTables())
+      .then(() => {
+        setBillDonePromptTableId(null);
+        setBillDoneSuccess('Table closed — bill marked done.');
+        setTimeout(() => setBillDoneSuccess(''), 4000);
+        fetchTables();
+      })
       .catch((err) => setError(err.response?.data?.error || 'Failed to mark bill done'))
-      .finally(() => setBillDoneTableId(null));
+      .finally(() => {
+        setBillDoneTableId(null);
+        setBillDoneFlow(null);
+      });
+  };
+
+  const printBillThenMarkDone = () => {
+    if (!restaurantId || !billDonePromptTableId) return;
+    const id = billDonePromptTableId;
+    setBillDoneTableId(id);
+    setBillDoneFlow('print');
+    setError('');
+    axios
+      .post(`/restaurants/${restaurantId}/tables/${id}/print-invoice`)
+      .then(() => axios.post(`/restaurants/${restaurantId}/tables/${id}/bill-done`))
+      .then(() => {
+        setBillDonePromptTableId(null);
+        setBillDoneSuccess('Invoice sent to printer; table closed.');
+        setTimeout(() => setBillDoneSuccess(''), 4000);
+        fetchTables();
+      })
+      .catch((err) => setError(err.response?.data?.error || 'Failed to print or close table'))
+      .finally(() => {
+        setBillDoneTableId(null);
+        setBillDoneFlow(null);
+      });
   };
 
   const handleDownloadWaitlistQr = () => {
@@ -457,6 +512,11 @@ export default function TableMapPage() {
       {error && (
         <Alert variant="error" className="mb-6" onDismiss={() => setError('')}>
           {error}
+        </Alert>
+      )}
+      {billDoneSuccess && (
+        <Alert variant="success" className="mb-6" onDismiss={() => setBillDoneSuccess('')}>
+          {billDoneSuccess}
         </Alert>
       )}
 
@@ -920,6 +980,78 @@ export default function TableMapPage() {
         </div>
       )}
 
+      {billDonePromptTableId && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !billDoneFlow) closeBillDonePrompt();
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bill-done-dialog-title"
+            className="w-full max-w-md rounded-xl bg-white shadow-xl p-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="bill-done-dialog-title" className="text-lg font-semibold text-gray-900 mb-1">
+              Bill done — {billDonePromptTable ? tableDisplayName(billDonePromptTable) : 'Table'}
+            </h2>
+            <p className="text-sm text-gray-600 mb-4">
+              Print the bill to your network printer and close the spot, or close without printing.
+            </p>
+            {!billDoneShowInvoicePrint && (
+              <p className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4">
+                <strong>Print bill</strong> needs the <strong>Invoice / PDF</strong> feature on your plan. You can still{' '}
+                <strong>Mark done only</strong> below, or upgrade billing so printing is available.
+              </p>
+            )}
+            {billDoneShowInvoicePrint && !billDoneNetworkPrinterReady && (
+              <p className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4">
+                Network printer isn&apos;t configured.{' '}
+                <Link to="/settings" className="font-medium text-primary-600 underline hover:no-underline">
+                  Set printer in Settings
+                </Link>{' '}
+                (type &quot;network&quot; and URL) to enable print.
+              </p>
+            )}
+            <div className="flex flex-col gap-2">
+              <Button
+                variant="primary"
+                className="w-full justify-center"
+                onClick={printBillThenMarkDone}
+                loading={billDoneFlow === 'print'}
+                disabled={
+                  !!billDoneFlow || !billDoneShowInvoicePrint || !billDoneNetworkPrinterReady
+                }
+                title={
+                  !billDoneShowInvoicePrint
+                    ? 'Invoice / PDF feature required to print bills'
+                    : !billDoneNetworkPrinterReady
+                      ? 'Set printer type to network and printer URL in Settings'
+                      : undefined
+                }
+              >
+                Print bill &amp; mark done
+              </Button>
+              <Button
+                variant="secondary"
+                className="w-full justify-center"
+                onClick={markBillDoneOnly}
+                loading={billDoneFlow === 'mark'}
+                disabled={!!billDoneFlow}
+              >
+                Mark done only
+              </Button>
+              <Button variant="ghost" className="w-full justify-center" onClick={closeBillDonePrompt} disabled={!!billDoneFlow}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {rush && !loading && (
         <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm font-medium text-amber-900">
           Rush — {activeOrderCount} active orders, {waitingCount} waiting
@@ -993,7 +1125,7 @@ export default function TableMapPage() {
                       labels={labels}
                       isCafe={isCafe}
                       onTakeOrder={!isCashier ? (id) => navigate(`/take-order?tableId=${id}`) : undefined}
-                      onBillDone={!isCashier ? handleBillDone : undefined}
+                      onBillDone={!isCashier ? openBillDonePrompt : undefined}
                       billDoneLoading={billDoneTableId === (t.tableId?.toString?.() ?? t.tableId)}
                       mergedGroupLabel={tableToMergedLabel.get(t.tableId?.toString?.() ?? t.tableId)}
                       showOccupiedToggle={requireTableOccupancy && !isCashier}
@@ -1019,7 +1151,7 @@ export default function TableMapPage() {
                     table={t}
                     labels={labels}
                     onTakeOrder={!isCashier ? (id) => navigate(`/take-order?tableId=${id}`) : undefined}
-                    onBillDone={!isCashier ? handleBillDone : undefined}
+                    onBillDone={!isCashier ? openBillDonePrompt : undefined}
                     billDoneLoading={billDoneTableId === (t.tableId?.toString?.() ?? t.tableId)}
                     mergedGroupLabel={tableToMergedLabel.get(t.tableId?.toString?.() ?? t.tableId)}
                     showOccupiedToggle={requireTableOccupancy && !isCashier}
