@@ -38,6 +38,18 @@ const OrderItemSchema = new Schema({
   isCombo: { type: Boolean, default: false },
   comboTemplateId: { type: Schema.Types.ObjectId },
   comboSelections: { type: [ComboSelectionSchema], default: undefined },
+  billAdjustment: {
+    originalQty: { type: Number },
+    originalPrice: { type: Number },
+    adjustedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    adjustedAt: { type: Date },
+    reason: {
+      type: String,
+      enum: ['cancelled', 'wrong_qty', 'wrong_price', 'customer_complaint', 'other'],
+    },
+    reasonNote: { type: String },
+    voided: { type: Boolean, default: false },
+  },
 });
 
 const OrderSchema = new Schema(

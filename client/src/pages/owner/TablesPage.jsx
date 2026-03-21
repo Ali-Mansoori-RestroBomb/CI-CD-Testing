@@ -12,6 +12,7 @@ import Skeleton from '../../components/ui/Skeleton.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import Badge from '../../components/ui/Badge.jsx';
 import { IconTable } from '../../components/icons/index.jsx';
+import BillManagementModal from '../../components/owner/BillManagementModal.jsx';
 
 const BILL_REQUESTS_POLL_MS = 20000;
 
@@ -48,6 +49,7 @@ export default function TablesPage() {
   const [thermalPrintLoadingId, setThermalPrintLoadingId] = useState(null);
   const [successMessage, setSuccessMessage] = useState('');
   const [closeSessionLoadingId, setCloseSessionLoadingId] = useState(null);
+  const [billEditorTable, setBillEditorTable] = useState(null);
 
   const fetchTables = useCallback(() => {
     if (!restaurantId) return;
@@ -184,6 +186,10 @@ export default function TablesPage() {
 
   const openBill = (table) => {
     if (!restaurantId) return;
+    if (canManageBill) {
+      setBillEditorTable(table);
+      return;
+    }
     setBillLoading(true);
     setBillData(null);
     axios
@@ -652,8 +658,20 @@ export default function TablesPage() {
         </div>
       )}
 
-      {/* Bill modal */}
-      {(billData !== null || billLoading) && (
+      {billEditorTable && restaurantId && (
+        <BillManagementModal
+          restaurantId={restaurantId}
+          table={billEditorTable}
+          onClose={() => setBillEditorTable(null)}
+          onRefresh={() => {
+            fetchTables();
+            fetchBillRequests();
+          }}
+        />
+      )}
+
+      {/* Bill modal (cashier / read-only) */}
+      {(billData !== null || billLoading) && !canManageBill && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="max-h-[90vh] w-full max-w-lg overflow-hidden rounded-xl bg-white shadow-xl">
             <div className="border-b border-gray-200 px-4 py-3 flex items-center justify-between">
@@ -698,11 +716,20 @@ export default function TablesPage() {
                           </div>
                           <ul className="mt-2 space-y-1 text-sm text-gray-600">
                             {(order.items || []).map((item, idx) => (
-                              <li key={idx} className="flex justify-between">
+                              <li
+                                key={idx}
+                                className={`flex justify-between ${item.billAdjustment?.voided ? 'line-through opacity-60' : ''}`}
+                              >
                                 <span>
                                   {item.name} × {item.quantity}
+                                  {item.billAdjustment?.voided ? ' (void)' : ''}
                                 </span>
-                                <span>₹{((item.price || 0) * (item.quantity || 0)).toFixed(2)}</span>
+                                <span>
+                                  ₹
+                                  {item.billAdjustment?.voided
+                                    ? '0.00'
+                                    : ((item.price || 0) * (item.quantity || 0)).toFixed(2)}
+                                </span>
                               </li>
                             ))}
                           </ul>
@@ -712,10 +739,27 @@ export default function TablesPage() {
                         </div>
                       ))}
                       <div className="mt-4 border-t-2 border-gray-200 pt-3 space-y-1 text-right text-sm">
+                        {billData.billBreakdown && (
+                          <>
+                            <p className="text-gray-600">
+                              Items subtotal: ₹{(billData.billBreakdown.rawSubtotal ?? 0).toFixed(2)}
+                            </p>
+                            {(billData.billBreakdown.offerDiscountTotal ?? 0) > 0 && (
+                              <p className="text-emerald-700">
+                                Offer discount: -₹{(billData.billBreakdown.offerDiscountTotal ?? 0).toFixed(2)}
+                              </p>
+                            )}
+                            {(billData.billBreakdown.manualDiscountAmount ?? 0) > 0 && (
+                              <p className="text-gray-700">
+                                Manager discount: -₹{(billData.billBreakdown.manualDiscountAmount ?? 0).toFixed(2)}
+                              </p>
+                            )}
+                          </>
+                        )}
                         {billData.gstBreakdown ? (
                           <>
                             <p className="text-gray-600">
-                              Subtotal: ₹{(billData.gstBreakdown.taxableValue ?? 0).toFixed(2)}
+                              Taxable: ₹{(billData.gstBreakdown.taxableValue ?? 0).toFixed(2)}
                             </p>
                             <p className="text-gray-600">
                               CGST @ {(billData.gstBreakdown.cgstPercent ?? 0).toFixed(1)}%: ₹{(billData.gstBreakdown.cgstAmount ?? 0).toFixed(2)}

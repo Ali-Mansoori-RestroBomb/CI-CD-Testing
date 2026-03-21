@@ -1334,7 +1334,7 @@ export async function getActiveOrdersByTable(req, res, next) {
     const [restaurant, tables, openSessions, waitlistEntries, learnedAvgDining, smartAvgDining] = await Promise.all([
       Restaurant.findById(restaurantId).select('settings').lean(),
       Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }).select('_id tableNumber label capacity orderingEnabled tableType floorOrWing').lean(),
-      TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt payment').lean(),
+      TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt payment manualDiscount').lean(),
       WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
       getLearnedAvgDiningMinutes(restaurantId),
       getSmartAvgDining(restaurantId),
@@ -1410,8 +1410,8 @@ export async function getActiveOrdersByTable(req, res, next) {
           tableId: table._id,
           sessionId: openSession._id,
           status: { $nin: ['cancelled'] },
-        }).select('totalAmount').lean();
-        const runningTotal = sessionOrders.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+        }).select('total').lean();
+        const runningTotal = sessionOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
         let status = activeOrder ? activeOrder.status : 'pending_bill';
         if (latestOrder?.status === 'pending_approval') status = 'pending_captain';
         const isRoom = table.tableType === 'room';
@@ -1433,6 +1433,8 @@ export async function getActiveOrdersByTable(req, res, next) {
           _customerId: latestOrder?.customerId,
           customerName: latestOrder?.customerName || null,
           runningTotal: Math.round(runningTotal * 100) / 100,
+          hasManualDiscount: !!openSession.manualDiscount,
+          manualDiscountAmount: openSession.manualDiscount?.amount ?? null,
         };
         if (!isRoom) {
           const startedAt = openSession.startedAt;

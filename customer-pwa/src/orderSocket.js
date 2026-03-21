@@ -34,7 +34,7 @@ export function subscribeOrderStatus(orderId, onStatusUpdate) {
  * - onPaymentCompleted(payload): when post-pay payment is completed (session paid).
  * Returns cleanup function.
  */
-export function subscribeTableSession(restaurantId, tableId, onSessionClosed, onPaymentCompleted) {
+export function subscribeTableSession(restaurantId, tableId, onSessionClosed, onPaymentCompleted, onBillUpdated) {
   if (!restaurantId || !tableId) return () => {};
   const socket = io(`${baseURL}/customer`, {
     path: '/socket.io',
@@ -51,6 +51,9 @@ export function subscribeTableSession(restaurantId, tableId, onSessionClosed, on
   });
   socket.on('payment:completed', (payload) => {
     if (typeof onPaymentCompleted === 'function') onPaymentCompleted(payload);
+  });
+  socket.on('session:bill_updated', (payload) => {
+    if (typeof onBillUpdated === 'function') onBillUpdated(payload);
   });
   return () => {
     socket.disconnect();

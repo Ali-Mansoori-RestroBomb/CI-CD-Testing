@@ -184,6 +184,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [requestBillLoading, setRequestBillLoading] = useState(false);
   const [requestBillSent, setRequestBillSent] = useState(false);
   const [billRequestedAtFromServer, setBillRequestedAtFromServer] = useState(null);
+  const [customerBill, setCustomerBill] = useState(null);
   const [requestedAtFromResponse, setRequestedAtFromResponse] = useState(null);
   const [selectedVariantByItem, setSelectedVariantByItem] = useState({});
   const pollRef = useRef(null);
@@ -271,16 +272,25 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     };
   }, [restaurantId, deliveryPinCode, deliveryCoords, orderType, deliveryOnly]);
 
-  // When on Orders/Bill view, fetch session status so "Waiting for bill" and payment status persist after refresh
-  useEffect(() => {
-    if (!location.pathname.endsWith('/orders') || !tableInfo?.restaurantId || !effectiveTableToken) return;
-    getSessionStatus(tableInfo.restaurantId, effectiveTableToken)
+  const refreshCustomerBill = useCallback(() => {
+    if (!tableInfo?.restaurantId || !effectiveTableToken) return;
+    getSessionStatus(tableInfo.restaurantId, effectiveTableToken, { includeCustomerBill: true })
       .then((data) => {
         setBillRequestedAtFromServer(data?.billRequestedAt ?? null);
         if (data?.sessionPaymentStatus) setSessionPaymentStatus(data.sessionPaymentStatus);
+        setCustomerBill(data?.customerBill ?? null);
       })
       .catch(() => {});
-  }, [location.pathname, tableInfo?.restaurantId, effectiveTableToken]);
+  }, [tableInfo?.restaurantId, effectiveTableToken]);
+
+  // When on Orders/Bill view, fetch session status + authoritative bill (discounts / voids)
+  useEffect(() => {
+    if (!location.pathname.endsWith('/orders') || !tableInfo?.restaurantId || !effectiveTableToken) {
+      setCustomerBill(null);
+      return;
+    }
+    refreshCustomerBill();
+  }, [location.pathname, tableInfo?.restaurantId, effectiveTableToken, refreshCustomerBill]);
 
   const tablePriceZone =
     tableInfo?.isAc === true ? 'ac' : tableInfo?.isAc === false ? 'non_ac' : null;
@@ -929,10 +939,12 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           clearSession(tableInfo.restaurantId, effectiveTableToken);
         }
         setSessionOrders([]);
+        setCustomerBill(null);
         setGoodbyeRestaurantName(payload?.restaurantName ?? tableInfo?.restaurantName ?? '');
         setView('goodbye');
       },
-      () => setSessionPaymentStatus('paid')
+      () => setSessionPaymentStatus('paid'),
+      () => refreshCustomerBill()
     );
     return cleanup;
   }, [
@@ -942,6 +954,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     tableInfo?.isCounter,
     effectiveTableToken,
     deliveryOnly,
+    refreshCustomerBill,
   ]);
 
   useEffect(() => {
@@ -1972,6 +1985,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     requestBillLoading,
     requestBillSent,
     billRequestedAt: billRequestedAtFromServer,
+    customerBill,
+    refreshCustomerBill,
     requestedAt: requestedAtFromResponse ?? billRequestedAtFromServer,
     rush: menu?.rush ?? false,
     groupId,

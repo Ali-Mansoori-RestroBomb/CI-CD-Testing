@@ -15,6 +15,7 @@ function formatTime(iso) {
 
 export default function BillView({
   session,
+  customerBill = null,
   gstBreakdown = null,
   onOrderMore,
   onRequestBill,
@@ -28,20 +29,27 @@ export default function BillView({
   sessionPaymentStatus,
   showRequestBill = true,
 }) {
-  const { orders = [], restaurantName, tableNumber } = session;
+  const { orders: sessionOrders = [], restaurantName, tableNumber } = session;
   const billRequested = requestBillSent || !!(billRequestedAt ?? requestedAt);
   const displayRequestedAt = requestedAt ?? billRequestedAt;
   const isPaid = sessionPaymentStatus === 'paid';
   const { grandTotal, byOrder } = useMemo(() => {
+    const orders = customerBill?.orders?.length ? customerBill.orders : sessionOrders;
     let total = 0;
     const list = orders.map((o) => {
-      const orderTotal = Number(o.total) ?? Number(o.subtotal) ?? 0;
+      const orderTotal =
+        Number(o.subtotal) ||
+        (o.items || []).reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.quantity) || 0), 0) ||
+        Number(o.total) ||
+        0;
       total += orderTotal;
       return { ...o, orderTotal };
     });
-    return { grandTotal: total, byOrder: list };
-  }, [orders]);
-  const displayTotal = gstBreakdown?.grandTotal ?? grandTotal;
+    const serverGrand = customerBill?.gstBreakdown?.grandTotal ?? customerBill?.grandTotal;
+    return { grandTotal: serverGrand != null ? Number(serverGrand) : total, byOrder: list };
+  }, [customerBill, sessionOrders]);
+  const gstBreakdownEffective = customerBill?.gstBreakdown ?? gstBreakdown;
+  const displayTotal = gstBreakdownEffective?.grandTotal ?? grandTotal;
   const [gstExpanded, setGstExpanded] = useState(false);
 
   // Show "Pay Online" if post-pay or both, and online is available
@@ -96,21 +104,43 @@ export default function BillView({
               </div>
             ))}
             <div className="space-y-1.5 border-t border-gray-200 pt-4">
-              {gstBreakdown ? (
+              {customerBill && (customerBill.rawSubtotal != null || customerBill.managerDiscountAmount > 0 || customerBill.offerDiscountTotal > 0) && (
+                <>
+                  {customerBill.rawSubtotal != null && (
+                    <div className="flex justify-between text-sm text-gray-600">
+                      <span>Subtotal (items)</span>
+                      <span>₹{Number(customerBill.rawSubtotal).toFixed(2)}</span>
+                    </div>
+                  )}
+                  {customerBill.offerDiscountTotal > 0 && (
+                    <div className="flex justify-between text-sm text-emerald-700">
+                      <span>Offer discount</span>
+                      <span>- ₹{Number(customerBill.offerDiscountTotal).toFixed(2)}</span>
+                    </div>
+                  )}
+                  {customerBill.managerDiscountAmount > 0 && (
+                    <div className="flex justify-between text-sm text-gray-700">
+                      <span>Manager discount</span>
+                      <span>- ₹{Number(customerBill.managerDiscountAmount).toFixed(2)}</span>
+                    </div>
+                  )}
+                </>
+              )}
+              {gstBreakdownEffective ? (
                 <>
                   <div className="flex justify-between text-sm text-gray-600">
-                    <span>Subtotal</span>
-                    <span>₹{(gstBreakdown.taxableValue ?? grandTotal).toFixed(2)}</span>
+                    <span>Taxable amount</span>
+                    <span>₹{(gstBreakdownEffective.taxableValue ?? displayTotal).toFixed(2)}</span>
                   </div>
                   {gstExpanded ? (
                     <>
                       <div className="flex justify-between text-sm text-gray-600">
-                        <span>CGST @ {(gstBreakdown.cgstPercent ?? 0).toFixed(1)}%</span>
-                        <span>₹{(gstBreakdown.cgstAmount ?? 0).toFixed(2)}</span>
+                        <span>CGST @ {(gstBreakdownEffective.cgstPercent ?? 0).toFixed(1)}%</span>
+                        <span>₹{(gstBreakdownEffective.cgstAmount ?? 0).toFixed(2)}</span>
                       </div>
                       <div className="flex justify-between text-sm text-gray-600">
-                        <span>SGST @ {(gstBreakdown.sgstPercent ?? 0).toFixed(1)}%</span>
-                        <span>₹{(gstBreakdown.sgstAmount ?? 0).toFixed(2)}</span>
+                        <span>SGST @ {(gstBreakdownEffective.sgstPercent ?? 0).toFixed(1)}%</span>
+                        <span>₹{(gstBreakdownEffective.sgstAmount ?? 0).toFixed(2)}</span>
                       </div>
                     </>
                   ) : null}
@@ -124,7 +154,7 @@ export default function BillView({
                   </button>
                   <div className="flex justify-between text-base font-semibold text-gray-900 pt-1">
                     <span>To pay</span>
-                    <span>₹{(gstBreakdown.grandTotal ?? grandTotal).toFixed(2)}</span>
+                    <span>₹{(gstBreakdownEffective.grandTotal ?? grandTotal).toFixed(2)}</span>
                   </div>
                 </>
               ) : (

@@ -8,6 +8,31 @@ import { generateInvoicePdf } from '../services/invoice.service.js';
 import { sendInvoiceEmail } from '../services/email.service.js';
 import { printPdfToNetwork } from '../services/printer.service.js';
 import { getTableLimit, hasPlanFeature } from '../config/plans.js';
+import {
+  computeSessionBill,
+  cappedOfferDiscountForOrder,
+  recomputeOrderMoneyFields,
+  isManualDiscountReason,
+  isItemAdjustmentReason,
+} from '../services/sessionBill.service.js';
+import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
+
+const SESSION_ORDER_TYPES = ['dine_in', 'counter'];
+
+async function emitBillOrderUpdated(io, restaurantId, orderDoc) {
+  if (!io || !orderDoc) return;
+  const payload = await enrichOrderPayloadWithQueuePosition(orderDoc);
+  io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+  const oid = orderDoc._id?.toString?.();
+  if (oid) {
+    io.of('/customer').to(`order:${oid}`).emit('order:updated', payload);
+  }
+}
+
+function emitSessionBillUpdated(io, restaurantId, tableId) {
+  if (!io) return;
+  io.of('/customer').to(`table:${restaurantId}:${tableId}`).emit('session:bill_updated', { tableId: String(tableId) });
+}
 
 /** Load restaurant and ensure it has a slug (backfill from name if missing). Returns { name, slug, ... } with slug set. */
 async function getRestaurantWithSlug(restaurantId, select = 'name slug') {
@@ -43,40 +68,29 @@ async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null, sessio
     restaurantId,
     tableId: table._id,
     sessionId: session._id,
-    orderType: 'dine_in',
+    orderType: { $in: SESSION_ORDER_TYPES },
     status: { $ne: 'cancelled' },
   };
   if (orderIds?.length) orderFilter._id = { $in: orderIds };
   const orders = await Order.find(orderFilter)
     .sort({ createdAt: 1 })
-    .select('orderNumber items subtotal total createdAt status payment')
+    .select('orderNumber items subtotal total createdAt status payment appliedOffer')
     .lean();
-
-  const subtotalSum = orders.reduce((sum, o) => sum + (o.subtotal ?? 0), 0);
-  const totalSum = orders.reduce((sum, o) => sum + (o.total ?? 0), 0);
 
   const restaurant = await Restaurant.findById(restaurantId)
     .select('name legalName address addressLine2 city state stateCode pincode gstin settings.gstRatePercent settings.printerType settings.printerUrl')
     .lean();
   if (!restaurant) return null;
 
-  let gstBreakdown = null;
   const gstRate = restaurant?.settings?.gstRatePercent;
-  if (gstRate != null && gstRate > 0 && subtotalSum > 0) {
-    const taxableValue = subtotalSum;
-    const halfRate = gstRate / 2;
-    gstBreakdown = {
-      taxableValue,
-      cgstPercent: halfRate,
-      sgstPercent: halfRate,
-      cgstAmount: (taxableValue * halfRate) / 100,
-      sgstAmount: (taxableValue * halfRate) / 100,
-      totalTax: (taxableValue * gstRate) / 100,
-      grandTotal: taxableValue + (taxableValue * gstRate) / 100,
-    };
-  } else {
-    gstBreakdown = { taxableValue: subtotalSum, grandTotal: totalSum };
-  }
+  const gstBreakdown = computeSessionBill(session, orders, gstRate);
+
+  const billSummary = {
+    rawSubtotal: gstBreakdown.rawSubtotal,
+    offerDiscountTotal: gstBreakdown.offerDiscountTotal,
+    manualDiscountAmount: gstBreakdown.manualDiscountAmount,
+    replacedOfferApplied: gstBreakdown.replacedOfferApplied,
+  };
 
   const updated = await Restaurant.findByIdAndUpdate(
     restaurantId,
@@ -102,6 +116,7 @@ async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null, sessio
     gstBreakdown,
     invoiceNumber,
     paymentInfo,
+    billSummary,
   });
 
   return { buffer, invoiceNumber, table, restaurant };
@@ -467,7 +482,9 @@ export async function getTableBill(req, res, next) {
       restaurantId,
       tableId: table._id,
       endedAt: null,
-    }).lean();
+    })
+      .select('manualDiscount payment billRequestedAt')
+      .lean();
 
     if (!openSession) {
       return res.json({
@@ -484,42 +501,39 @@ export async function getTableBill(req, res, next) {
       restaurantId,
       tableId: table._id,
       sessionId: openSession._id,
-      orderType: 'dine_in',
+      orderType: { $in: SESSION_ORDER_TYPES },
       status: { $ne: 'cancelled' },
     })
       .sort({ createdAt: 1 })
-      .select('orderNumber items subtotal total createdAt status')
+      .select('orderNumber items subtotal total createdAt status appliedOffer _id')
       .lean();
 
     const subtotalSum = orders.reduce((sum, o) => sum + (o.subtotal ?? 0), 0);
     const totalSum = orders.reduce((sum, o) => sum + (o.total ?? 0), 0);
 
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
+    const gstRate = restaurant?.settings?.gstRatePercent;
+    const billBreakdown = computeSessionBill(openSession, orders, gstRate);
+
     const payload = {
       tableId: table._id,
       tableNumber: table.tableNumber,
+      sessionId: openSession._id,
       orders,
       subtotalSum,
       totalSum,
+      manualDiscount: openSession.manualDiscount || null,
+      billBreakdown,
+      gstBreakdown: {
+        taxableValue: billBreakdown.taxableValue,
+        cgstPercent: billBreakdown.cgstPercent,
+        sgstPercent: billBreakdown.sgstPercent,
+        cgstAmount: billBreakdown.cgstAmount,
+        sgstAmount: billBreakdown.sgstAmount,
+        totalTax: billBreakdown.totalTax,
+        grandTotal: billBreakdown.grandTotal,
+      },
     };
-
-    const restaurant = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
-    const gstRate = restaurant?.settings?.gstRatePercent;
-    if (gstRate != null && gstRate > 0 && subtotalSum > 0) {
-      const taxableValue = subtotalSum;
-      const halfRate = gstRate / 2;
-      const cgstAmount = (taxableValue * halfRate) / 100;
-      const sgstAmount = (taxableValue * halfRate) / 100;
-      const totalTax = cgstAmount + sgstAmount;
-      payload.gstBreakdown = {
-        taxableValue,
-        cgstPercent: halfRate,
-        sgstPercent: halfRate,
-        cgstAmount,
-        sgstAmount,
-        totalTax,
-        grandTotal: taxableValue + totalTax,
-      };
-    }
 
     res.json(payload);
   } catch (err) {
@@ -667,6 +681,247 @@ export async function markBillDone(req, res, next) {
       io.of('/customer').to(`table:${restaurantId}:${table._id}`).emit('session:closed', { restaurantName });
     }
     res.json({ success: true, session, message: 'Bill marked paid; table is free.' });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function postManualDiscount(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { tableId } = req.params;
+    const body = req.body || {};
+    const discountType = body.type === 'percentage' || body.type === 'fixed' ? body.type : body.discountType;
+    const value = Number(body.value);
+    const reason = body.reason;
+    const reasonNote = body.reasonNote != null ? String(body.reasonNote).trim().slice(0, 500) : '';
+    const replaceOffer = body.replaceOffer === true;
+
+    if (discountType !== 'percentage' && discountType !== 'fixed') {
+      return res.status(400).json({ error: 'type must be percentage or fixed' });
+    }
+    if (!Number.isFinite(value) || value < 0) {
+      return res.status(400).json({ error: 'value must be a non-negative number' });
+    }
+    if (discountType === 'percentage' && value > 100) {
+      return res.status(400).json({ error: 'Percentage cannot exceed 100' });
+    }
+    if (!isManualDiscountReason(reason)) {
+      return res.status(400).json({ error: 'Invalid discount reason' });
+    }
+    if (reason === 'other' && !reasonNote) {
+      return res.status(400).json({ error: 'reasonNote is required when reason is other' });
+    }
+
+    const table = await Table.findOne({ _id: tableId, restaurantId }).lean();
+    if (!table) return res.status(404).json({ error: 'Table not found' });
+
+    const session = await TableSession.findOne({
+      restaurantId,
+      tableId: table._id,
+      endedAt: null,
+    });
+    if (!session) return res.status(404).json({ error: 'No open session for this table' });
+
+    const orders = await Order.find({
+      restaurantId,
+      tableId: table._id,
+      sessionId: session._id,
+      orderType: { $in: SESSION_ORDER_TYPES },
+      status: { $ne: 'cancelled' },
+    })
+      .select('items appliedOffer')
+      .lean();
+
+    let offerDiscountTotal = 0;
+    for (const o of orders) {
+      offerDiscountTotal += cappedOfferDiscountForOrder(o);
+    }
+    if (offerDiscountTotal > 0 && !replaceOffer) {
+      return res.status(409).json({
+        error: 'This session has offer discounts. Confirm replaceOffer: true to ignore offers for bill totals, or remove the manual discount request.',
+        code: 'OFFER_DISCOUNT_PRESENT',
+        offerDiscountTotal,
+      });
+    }
+
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
+    const gstRate = restaurant?.settings?.gstRatePercent;
+    const tempSession = {
+      manualDiscount: {
+        discountType,
+        value,
+        replacedOffer: replaceOffer,
+      },
+    };
+    const breakdown = computeSessionBill(tempSession, orders, gstRate);
+    const userId = req.user?.id || req.user?._id;
+
+    session.manualDiscount = {
+      discountType,
+      value,
+      amount: breakdown.manualDiscountAmount,
+      reason,
+      reasonNote: reasonNote || undefined,
+      appliedBy: userId,
+      appliedAt: new Date(),
+      replacedOffer: replaceOffer,
+    };
+    await session.save();
+
+    const io = req.app.get('io');
+    emitSessionBillUpdated(io, restaurantId, table._id);
+
+    res.json({
+      success: true,
+      manualDiscount: session.manualDiscount,
+      billBreakdown: computeSessionBill(session.toObject(), orders, gstRate),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteManualDiscount(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { tableId } = req.params;
+    const table = await Table.findOne({ _id: tableId, restaurantId }).lean();
+    if (!table) return res.status(404).json({ error: 'Table not found' });
+
+    const session = await TableSession.findOneAndUpdate(
+      { restaurantId, tableId: table._id, endedAt: null },
+      { $unset: { manualDiscount: 1 } },
+      { new: true }
+    );
+    if (!session) return res.status(404).json({ error: 'No open session for this table' });
+
+    const io = req.app.get('io');
+    emitSessionBillUpdated(io, restaurantId, table._id);
+
+    res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function patchBillItems(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { tableId } = req.params;
+    const body = req.body || {};
+    const orderId = body.orderId;
+    const itemIndex = Number(body.itemIndex);
+    const action = body.action;
+    const reason = body.reason;
+    const reasonNote = body.reasonNote != null ? String(body.reasonNote).trim().slice(0, 500) : '';
+    const newQty = body.newQty != null ? Number(body.newQty) : null;
+    const newPrice = body.newPrice != null ? Number(body.newPrice) : null;
+
+    if (!orderId) return res.status(400).json({ error: 'orderId is required' });
+    if (!Number.isInteger(itemIndex) || itemIndex < 0) {
+      return res.status(400).json({ error: 'itemIndex must be a non-negative integer' });
+    }
+    if (!['void', 'editQty', 'editPrice'].includes(action)) {
+      return res.status(400).json({ error: 'action must be void, editQty, or editPrice' });
+    }
+    if (!isItemAdjustmentReason(reason)) {
+      return res.status(400).json({ error: 'Invalid adjustment reason' });
+    }
+    if (reason === 'other' && !reasonNote) {
+      return res.status(400).json({ error: 'reasonNote is required when reason is other' });
+    }
+
+    const table = await Table.findOne({ _id: tableId, restaurantId }).lean();
+    if (!table) return res.status(404).json({ error: 'Table not found' });
+
+    const session = await TableSession.findOne({
+      restaurantId,
+      tableId: table._id,
+      endedAt: null,
+    }).lean();
+    if (!session) return res.status(404).json({ error: 'No open session for this table' });
+
+    const order = await Order.findOne({
+      _id: orderId,
+      restaurantId,
+      tableId: table._id,
+      sessionId: session._id,
+      status: { $ne: 'cancelled' },
+    });
+    if (!order) return res.status(404).json({ error: 'Order not found for this table/session' });
+
+    if (itemIndex >= order.items.length) {
+      return res.status(400).json({ error: 'Invalid itemIndex' });
+    }
+
+    const userId = req.user?.id || req.user?._id;
+    const now = new Date();
+    const item = order.items[itemIndex];
+    const prevAdj = item.billAdjustment;
+    const adj =
+      prevAdj && typeof prevAdj.toObject === 'function'
+        ? prevAdj.toObject()
+        : prevAdj
+          ? { ...prevAdj }
+          : {};
+
+    if (!('originalQty' in adj)) {
+      adj.originalQty = item.quantity;
+      adj.originalPrice = item.price;
+    }
+
+    if (action === 'void') {
+      adj.voided = true;
+    } else if (action === 'editQty') {
+      if (!Number.isFinite(newQty) || newQty < 1 || newQty > 999) {
+        return res.status(400).json({ error: 'newQty must be between 1 and 999' });
+      }
+      item.quantity = Math.floor(newQty);
+    } else if (action === 'editPrice') {
+      if (!Number.isFinite(newPrice) || newPrice < 0 || newPrice > 1e7) {
+        return res.status(400).json({ error: 'newPrice must be a valid non-negative amount' });
+      }
+      item.price = Math.round(newPrice * 100) / 100;
+    }
+
+    adj.adjustedBy = userId;
+    adj.adjustedAt = now;
+    adj.reason = reason;
+    adj.reasonNote = reasonNote || undefined;
+    item.billAdjustment = adj;
+
+    order.markModified('items');
+
+    const sessionDoc = await TableSession.findById(session._id).lean();
+    const replaced = sessionDoc?.manualDiscount?.replacedOffer === true;
+    const { subtotal, total } = recomputeOrderMoneyFields(order, replaced);
+    order.subtotal = subtotal;
+    order.total = total;
+
+    await order.save();
+
+    const io = req.app.get('io');
+    await emitBillOrderUpdated(io, restaurantId, order);
+    emitSessionBillUpdated(io, restaurantId, table._id);
+
+    const ordersAll = await Order.find({
+      restaurantId,
+      tableId: table._id,
+      sessionId: session._id,
+      orderType: { $in: SESSION_ORDER_TYPES },
+      status: { $ne: 'cancelled' },
+    })
+      .select('orderNumber items subtotal total createdAt status appliedOffer _id')
+      .lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
+    const billBreakdown = computeSessionBill(sessionDoc, ordersAll, restaurant?.settings?.gstRatePercent);
+
+    res.json({
+      success: true,
+      order,
+      billBreakdown,
+    });
   } catch (err) {
     next(err);
   }

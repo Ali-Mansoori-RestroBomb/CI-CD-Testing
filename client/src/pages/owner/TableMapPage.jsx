@@ -13,6 +13,7 @@ import EmptyState from '../../components/ui/EmptyState.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import { IconTable } from '../../components/icons/index.jsx';
 import { getLabels } from '../../utils/labels.js';
+import BillManagementModal from '../../components/owner/BillManagementModal.jsx';
 
 const POLL_INTERVAL_MS = 20000;
 
@@ -48,7 +49,20 @@ function elapsedLabel(startedAt) {
   return `${Math.floor(min / 60)}h ${min % 60}m`;
 }
 
-function TableTile({ table, labels, isCafe, onTakeOrder, onBillDone, billDoneLoading, mergedGroupLabel, showOccupiedToggle, onToggleOccupied, occupancyToggling }) {
+function TableTile({
+  table,
+  labels,
+  isCafe,
+  onTakeOrder,
+  onBillDone,
+  billDoneLoading,
+  mergedGroupLabel,
+  showOccupiedToggle,
+  onToggleOccupied,
+  occupancyToggling,
+  onManageBill,
+  canManageBill,
+}) {
   const variant = BADGE_VARIANT[table.status] || 'neutral';
   const billRequested = !!table.billRequested;
   const canMarkBillDone =
@@ -92,6 +106,9 @@ function TableTile({ table, labels, isCafe, onTakeOrder, onBillDone, billDoneLoa
           )}
           {table.returningGuest && (
             <Badge variant="neutral" className="shrink-0">Returning</Badge>
+          )}
+          {table.hasManualDiscount && (
+            <Badge variant="info" className="shrink-0">Mgr discount</Badge>
           )}
           <Badge variant={variant}>{getStatusLabel(table.status)}</Badge>
         </div>
@@ -165,6 +182,11 @@ function TableTile({ table, labels, isCafe, onTakeOrder, onBillDone, billDoneLoa
         <p className="mt-1 text-xs text-gray-500">Session open — close after billing</p>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
+        {canManageBill && onManageBill && table.hasOpenSession && (
+          <Button size="sm" variant="ghost" className="w-full" onClick={() => onManageBill(table.tableId)}>
+            Manage bill
+          </Button>
+        )}
         {canMarkBillDone && onBillDone && (
           <Button
             size="sm"
@@ -198,6 +220,7 @@ export default function TableMapPage() {
   const restaurant = useRestaurant();
   const restaurantId = user?.restaurantId;
   const isCashier = user?.role === 'cashier';
+  const canManageBill = user?.role === 'owner' || user?.role === 'manager';
   const showWaitlist = !isCashier && restaurant && hasPlanFeature(restaurant, 'waitlist');
   const [tables, setTables] = useState([]);
   const [waitingCount, setWaitingCount] = useState(0);
@@ -228,6 +251,7 @@ export default function TableMapPage() {
   const [billDonePromptTableId, setBillDonePromptTableId] = useState(null);
   const [billDoneFlow, setBillDoneFlow] = useState(null);
   const [billDoneSuccess, setBillDoneSuccess] = useState('');
+  const [billManageTable, setBillManageTable] = useState(null);
   const [tableMapTab, setTableMapTab] = useState('dine_in');
 
   const displayedTables = useMemo(() => {
@@ -441,6 +465,15 @@ export default function TableMapPage() {
     [tables]
   );
   const tableIdToNumber = useMemo(() => new Map(tables.map((t) => [(t.tableId?.toString?.() ?? t.tableId).toString(), t.tableNumber])), [tables]);
+
+  const openManageBill = (tableId) => {
+    const id = tableId?.toString?.() ?? tableId;
+    const row = tables.find((t) => (t.tableId?.toString?.() ?? t.tableId) === id);
+    setBillManageTable({
+      _id: id,
+      tableNumber: row?.tableNumber ?? tableIdToNumber.get(id),
+    });
+  };
   const dineInTableIdSet = useMemo(
     () => new Set(tables.filter((t) => t.tableType !== 'room').map((t) => (t.tableId?.toString?.() ?? t.tableId).toString())),
     [tables]
@@ -980,6 +1013,15 @@ export default function TableMapPage() {
         </div>
       )}
 
+      {billManageTable && restaurantId && (
+        <BillManagementModal
+          restaurantId={restaurantId}
+          table={billManageTable}
+          onClose={() => setBillManageTable(null)}
+          onRefresh={fetchTables}
+        />
+      )}
+
       {billDonePromptTableId && (
         <div
           className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
@@ -1131,6 +1173,8 @@ export default function TableMapPage() {
                       showOccupiedToggle={requireTableOccupancy && !isCashier}
                       onToggleOccupied={handleToggleTableOccupied}
                       occupancyToggling={occupancyTogglingId === (t.tableId?.toString?.() ?? t.tableId)}
+                      canManageBill={canManageBill}
+                      onManageBill={canManageBill ? openManageBill : undefined}
                     />
                   ))}
               </div>
@@ -1150,6 +1194,7 @@ export default function TableMapPage() {
                     key={t.tableId}
                     table={t}
                     labels={labels}
+                    isCafe={isCafe}
                     onTakeOrder={!isCashier ? (id) => navigate(`/take-order?tableId=${id}`) : undefined}
                     onBillDone={!isCashier ? openBillDonePrompt : undefined}
                     billDoneLoading={billDoneTableId === (t.tableId?.toString?.() ?? t.tableId)}
@@ -1157,6 +1202,8 @@ export default function TableMapPage() {
                     showOccupiedToggle={requireTableOccupancy && !isCashier}
                     onToggleOccupied={handleToggleTableOccupied}
                     occupancyToggling={occupancyTogglingId === (t.tableId?.toString?.() ?? t.tableId)}
+                    canManageBill={canManageBill}
+                    onManageBill={canManageBill ? openManageBill : undefined}
                   />
                 ))}
             </div>

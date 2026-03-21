@@ -48,6 +48,7 @@ import { checkAndIncrementBudget } from '../services/claudeBudget.js';
 import mongoose from 'mongoose';
 import { heuristicChatResponse, heuristicMoodSuggestions, intelligentChatFallback } from '../services/heuristicRecommend.service.js';
 import { getTopPairings, getCheckoutSuggestions } from '../services/cooccurrence.service.js';
+import { computeSessionBill, sanitizeOrdersForCustomer } from '../services/sessionBill.service.js';
 import { getFoodGraphPairings, getFoodGraphCheckoutSuggestions } from '../services/foodGraph.service.js';
 import { getSegmentPrompt } from '../services/segmentPrompt.service.js';
 import { geocodePinCode as geocodePinCodeService } from '../services/pincode.service.js';
@@ -1338,19 +1339,57 @@ export async function getSessionStatus(req, res, next) {
     }
     const table = await Table.findOne({ qrToken: tableToken, restaurantId, isActive: true }).lean();
     if (!table) return res.json({});
+    const includeBill =
+      req.query?.includeCustomerBill === '1' ||
+      req.query?.includeCustomerBill === 'true';
+
     const session = await TableSession.findOne({
       restaurantId,
       tableId: table._id,
       endedAt: null,
     })
-      .select('billRequestedAt payment.status')
+      .select(includeBill ? 'billRequestedAt payment.status manualDiscount' : 'billRequestedAt payment.status')
       .lean();
     if (!session) return res.json({});
     const sessionPaymentStatus = session.payment?.status === 'paid' ? 'paid' : 'unpaid';
-    return res.json({
+    const base = {
       billRequestedAt: session.billRequestedAt ?? null,
       sessionPaymentStatus,
-    });
+    };
+
+    if (includeBill) {
+      const orders = await Order.find({
+        restaurantId,
+        tableId: table._id,
+        sessionId: session._id,
+        orderType: { $in: ['dine_in', 'counter'] },
+        status: { $ne: 'cancelled' },
+      })
+        .sort({ createdAt: 1 })
+        .select('orderNumber items subtotal total createdAt appliedOffer _id')
+        .lean();
+      const restaurant = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
+      const billBreakdown = computeSessionBill(session, orders, restaurant?.settings?.gstRatePercent);
+      base.customerBill = {
+        orders: sanitizeOrdersForCustomer(orders),
+        managerDiscountAmount: billBreakdown.manualDiscountAmount,
+        rawSubtotal: billBreakdown.rawSubtotal,
+        offerDiscountTotal: billBreakdown.offerDiscountTotal,
+        subtotalAfterOffers: billBreakdown.subtotalAfterOffers,
+        gstBreakdown: {
+          taxableValue: billBreakdown.taxableValue,
+          cgstPercent: billBreakdown.cgstPercent,
+          sgstPercent: billBreakdown.sgstPercent,
+          cgstAmount: billBreakdown.cgstAmount,
+          sgstAmount: billBreakdown.sgstAmount,
+          totalTax: billBreakdown.totalTax,
+          grandTotal: billBreakdown.grandTotal,
+        },
+        grandTotal: billBreakdown.grandTotal,
+      };
+    }
+
+    return res.json(base);
   } catch (err) {
     next(err);
   }

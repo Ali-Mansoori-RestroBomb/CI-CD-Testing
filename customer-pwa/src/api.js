@@ -136,9 +136,14 @@ export function requestBill(restaurantId, tableToken) {
     .then((r) => r.data);
 }
 
-export function getSessionStatus(restaurantId, tableToken) {
+export function getSessionStatus(restaurantId, tableToken, { includeCustomerBill = false } = {}) {
   return api
-    .get(`/public/restaurants/${restaurantId}/session-status`, { params: { tableToken: tableToken || '' } })
+    .get(`/public/restaurants/${restaurantId}/session-status`, {
+      params: {
+        tableToken: tableToken || '',
+        ...(includeCustomerBill ? { includeCustomerBill: '1' } : {}),
+      },
+    })
     .then((r) => r.data);
 }
 
