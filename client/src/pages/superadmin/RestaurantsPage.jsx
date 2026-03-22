@@ -90,7 +90,7 @@ export default function RestaurantsPage() {
       activate,
       segment: restaurant.segment || '',
       planTier: tier,
-      planTemplateKey: '',
+      planTemplateKey: restaurant.plan?.planTemplateKey || '',
       planBillingInterval: restaurant.plan?.billingInterval || 'monthly',
       trialDays: trialDays ?? 0,
       currentPeriodEndsAt: formatDateForInput(restaurant.plan?.currentPeriodEndsAt),
@@ -122,6 +122,17 @@ export default function RestaurantsPage() {
 
   const buildFeatureOverridesFromModal = () => {
     if (!planModal) return undefined;
+    const templateKey = planModal.planTemplateKey;
+    const template = templateKey && templateKey !== 'custom' ? SEGMENT_PLAN_TEMPLATES[templateKey] : null;
+    if (template) {
+      const templateOverrides = template.featureOverrides || {};
+      const customizations = {};
+      ALL_FEATURE_KEYS.forEach((key) => {
+        const templateVal = templateOverrides[key] !== undefined ? templateOverrides[key] === true : (PLAN_FEATURES[template.tier] || PLAN_FEATURES.starter)[key] === true;
+        if (planModal.featureChecks[key] !== templateVal) customizations[key] = planModal.featureChecks[key];
+      });
+      return Object.keys(customizations).length > 0 ? customizations : undefined;
+    }
     const tierFeatures = PLAN_FEATURES[planModal.planTier] || PLAN_FEATURES.starter;
     const overrides = {};
     ALL_FEATURE_KEYS.forEach((key) => {

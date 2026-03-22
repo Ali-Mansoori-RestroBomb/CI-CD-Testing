@@ -12,7 +12,8 @@ import { getTableLimit } from '../../config/plans.js';
 const STEPS_DEFAULT = ['Restaurant details', 'Tables', 'Printer', 'Download QR'];
 const STEPS_CAFE = ['Your cafe', 'Ordering spots', 'Printer', 'Download QR', 'Try it yourself'];
 const STEPS_CLOUD_KITCHEN = ['Your kitchen', 'Delivery settings', 'Printer', 'Your ordering link', 'Try it yourself'];
-const STEPS_QSR = ['Your QSR', 'Ordering flow', 'Kiosk setup', 'Printer', 'Try it yourself'];
+/** Same flow as cafe (counter + spots, printer, QR, trial) — labels tuned for fast food / counter. */
+const STEPS_QSR = ['Your QSR', 'Ordering spots', 'Printer', 'Download QR', 'Try it yourself'];
 
 export default function OnboardingWizard() {
   const navigate = useNavigate();
@@ -114,11 +115,14 @@ export default function OnboardingWizard() {
     setSaving(true);
     const { gstRatePercent, ...rest } = form;
     const payload = { ...rest };
-    if (segment && ['cafe', 'cloud_kitchen', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'].includes(segment)) {
+    if (
+      segment &&
+      ['cafe', 'qsr', 'cloud_kitchen', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'].includes(segment)
+    ) {
       payload.segment = segment;
     }
     payload.settings = { previousSystem: previousSystem || null };
-    if (segment === 'cafe') {
+    if (segment === 'cafe' || segment === 'qsr') {
       payload.settings.takeawayEnabled = true;
     }
     if (segment === 'cloud_kitchen') {
@@ -313,7 +317,7 @@ export default function OnboardingWizard() {
   return (
     <div className="mx-auto max-w-xl">
       <h1 className="mb-1 text-2xl font-bold text-gray-900">
-        {isCloudKitchen ? 'Set up your cloud kitchen' : isCafe ? 'Set up your cafe' : 'Setup'}
+        {isCloudKitchen ? 'Set up your cloud kitchen' : isCafe ? 'Set up your cafe' : isQsr ? 'Set up your QSR' : 'Setup'}
       </h1>
       <p className="mb-8 text-sm text-gray-500">
         Step {step + 1} of {STEPS.length}: {STEPS[step]}
@@ -358,6 +362,7 @@ export default function OnboardingWizard() {
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 {[
                   { value: 'cafe', label: 'Cafe', desc: 'Counter service, simple menu', emoji: '☕' },
+                  { value: 'qsr', label: 'QSR / Fast food', desc: 'Counter, kiosk, tokens & combos', emoji: '🍔' },
                   { value: 'cloud_kitchen', label: 'Cloud Kitchen', desc: 'Delivery only, no tables', emoji: '🏠' },
                   { value: 'restro', label: 'Restaurant', desc: 'Full table service, multi-course', emoji: '🍽️' },
                   { value: 'restro_hotel', label: 'Restaurant + Hotel', desc: 'Hotel dining + rooms', emoji: '🏨' },
@@ -380,7 +385,9 @@ export default function OnboardingWizard() {
               </div>
             </div>
             <Input
-              label={isCloudKitchen ? 'Kitchen name' : isCafe ? 'Cafe name' : 'Restaurant name'}
+              label={
+                isCloudKitchen ? 'Kitchen name' : isCafe ? 'Cafe name' : isQsr ? 'Outlet name' : 'Restaurant name'
+              }
               value={form.name}
               onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
             />
@@ -612,7 +619,7 @@ export default function OnboardingWizard() {
 
       {step === 1 && !isCloudKitchen && (
         <Card>
-          {segment === 'cafe' && (
+          {(segment === 'cafe' || segment === 'qsr') && (
             <div className="mb-6 space-y-3">
               <p className="text-sm font-medium text-gray-700">Ordering points</p>
               <div className="flex flex-wrap gap-3">
@@ -625,7 +632,9 @@ export default function OnboardingWizard() {
                   {tables.some((t) => t.tableType === 'counter') ? 'Counter QR added. One QR for the whole counter.' : 'One QR for the entire counter — customers order and get a token number.'}
                 </p>
               </div>
-              <p className="text-sm text-gray-500">Or add numbered spots (for cafes with reserved spots):</p>
+              <p className="text-sm text-gray-500">
+                Or add numbered spots (for {segment === 'qsr' ? 'tables or pickup spots' : 'cafes with reserved spots'}):
+              </p>
             </div>
           )}
           <form onSubmit={handleAddTables} className="space-y-4">
@@ -633,11 +642,14 @@ export default function OnboardingWizard() {
               type="number"
               min={1}
               max={100}
-              label={segment === 'cafe' ? 'How many spots?' : 'How many tables do you have?'}
+              label={segment === 'cafe' || segment === 'qsr' ? 'How many spots?' : 'How many tables do you have?'}
               value={tableInput.count}
               onChange={(e) => setTableInput((p) => ({ ...p, count: e.target.value }))}
             />
-            <p className="text-sm text-gray-500">We&apos;ll create that many {segment === 'cafe' ? 'spots' : 'tables'}; you can edit labels and capacity below.</p>
+            <p className="text-sm text-gray-500">
+              We&apos;ll create that many {segment === 'cafe' || segment === 'qsr' ? 'spots' : 'tables'}; you can edit
+              labels and capacity below.
+            </p>
             <div>
               <label className="mb-1 block text-sm font-medium text-gray-700">New tables are</label>
               <div className="flex gap-4">
@@ -678,7 +690,7 @@ export default function OnboardingWizard() {
               return (
                 <>
                   <Button type="submit" disabled={saving || atLimit} loading={saving}>
-                    {segment === 'cafe' ? 'Add spots' : 'Add tables'}
+                    {segment === 'cafe' || segment === 'qsr' ? 'Add spots' : 'Add tables'}
                   </Button>
                   {atLimit && (
                     <p className="mt-2 text-sm text-amber-700">
@@ -715,7 +727,11 @@ export default function OnboardingWizard() {
           </div>
           {tables.length > 0 && (
             <div className="mt-6">
-              <p className="mb-3 text-sm font-medium text-gray-700">{segment === 'cafe' ? 'Your ordering points' : 'Your tables — set AC and seating capacity per table'}</p>
+              <p className="mb-3 text-sm font-medium text-gray-700">
+                {segment === 'cafe' || segment === 'qsr'
+                  ? 'Your ordering points'
+                  : 'Your tables — set AC and seating capacity per table'}
+              </p>
               <ul className="space-y-2">
                 {tables.map((t) => (
                   <li
@@ -896,14 +912,14 @@ export default function OnboardingWizard() {
       {step === 3 && !isCloudKitchen && (
         <Card>
           <p className="mb-4 text-gray-600">
-            Download a PDF with QR codes for all your {isCafe ? 'spots' : 'tables'}. Print and place one
-            per {isCafe ? 'spot' : 'table'}.
+            Download a PDF with QR codes for all your {isCafe || isQsr ? 'spots' : 'tables'}. Print and place one per{' '}
+            {isCafe || isQsr ? 'spot' : 'table'}.
           </p>
           <div className="flex flex-wrap gap-3">
             <Button type="button" onClick={handleDownloadPdf}>
               Download QR PDF
             </Button>
-            {isCafe ? (
+            {isCafe || isQsr ? (
               <Button type="button" variant="secondary" onClick={() => setStep(4)}>
                 Next: Try it yourself
               </Button>
@@ -916,7 +932,7 @@ export default function OnboardingWizard() {
         </Card>
       )}
 
-      {step === 4 && (isCafe || isCloudKitchen) && (
+      {step === 4 && (isCafe || isCloudKitchen || isQsr) && (
         <Card>
           <div className="space-y-5 text-center">
             <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-primary-100">
@@ -927,7 +943,9 @@ export default function OnboardingWizard() {
               <p className="mt-1 text-sm text-gray-600">
                 {isCloudKitchen
                   ? "Open your ordering link on your phone and place a test delivery order. You'll see the full flow exactly as your customers will."
-                  : "Open your phone camera and scan one of the QR codes you just downloaded. You'll see your cafe menu exactly as a walk-in customer would."}
+                  : isQsr
+                    ? "Scan a counter or table QR with your phone. You'll get the fast ordering flow your QSR customers use — tokens, pickup, and KDS."
+                    : "Open your phone camera and scan one of the QR codes you just downloaded. You'll see your cafe menu exactly as a walk-in customer would."}
               </p>
             </div>
             <div className="rounded-lg border border-primary-200 bg-primary-50 px-4 py-3 text-left">
@@ -950,6 +968,25 @@ export default function OnboardingWizard() {
                     <li className="flex items-start gap-2">
                       <span className="mt-0.5 text-primary-500">4.</span>
                       Mark it "Ready" from KDS — customer sees live status
+                    </li>
+                  </>
+                ) : isQsr ? (
+                  <>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 text-primary-500">1.</span>
+                      Print or show a counter QR on a tablet or stand
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 text-primary-500">2.</span>
+                      Scan with another phone — order and get a token number
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 text-primary-500">3.</span>
+                      Watch the order on KDS / pickup board
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 text-primary-500">4.</span>
+                      Mark ready — customer sees live status
                     </li>
                   </>
                 ) : (
@@ -975,7 +1012,7 @@ export default function OnboardingWizard() {
               </ul>
             </div>
             <div className="flex flex-wrap justify-center gap-3">
-              {!isCloudKitchen && (
+              {!isCloudKitchen && (isCafe || isQsr) && (
                 <Button type="button" onClick={handleDownloadPdf}>
                   Download QR again
                 </Button>

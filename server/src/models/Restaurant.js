@@ -53,6 +53,7 @@ const RestaurantSchema = new Schema(
       orderLimit: { type: Number, default: null },
       customMonthlyPrice: { type: Number },
       customLabel: { type: String },
+      planTemplateKey: { type: String },
     },
     segment: {
       type: String,

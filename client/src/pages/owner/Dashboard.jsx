@@ -83,7 +83,9 @@ export default function Dashboard() {
     const onReady = (order) => {
       const label = order.orderType === 'delivery'
         ? `Delivery ${order.orderNumber || ''}`
-        : `Table ${order.tableNumber ?? ''}`;
+        : order.orderType === 'counter'
+          ? `Token #${order.tokenNumber || order.orderNumber || ''}`
+          : `Table ${order.tableNumber ?? ''}`;
       setReadyAlerts((prev) => [
         { id: order._id, label, orderNumber: order.orderNumber, at: Date.now() },
         ...prev.slice(0, MAX_READY_ALERTS - 1),
@@ -160,6 +162,19 @@ export default function Dashboard() {
             <li>• {FEATURE_DESCRIPTIONS.onlinePayments}</li>
             <li>• {FEATURE_DESCRIPTIONS.csvImport}</li>
             <li>• {FEATURE_DESCRIPTIONS.inventory}, {FEATURE_DESCRIPTIONS.shiftReports}</li>
+          </ul>
+        </div>
+      )}
+      {restaurant?.segment === 'qsr' && restaurant?.plan?.tier === 'starter' && (
+        <div className="mb-6 rounded-lg border border-primary-200 bg-primary-50 px-4 py-3 text-sm text-primary-800">
+          <p className="font-medium">Upgrade to QSR Growth for Fast POS, Build-your-combo, Analytics and more.</p>
+          <p className="mt-2 text-xs text-primary-700">What you get:</p>
+          <ul className="mt-1 space-y-0.5 text-xs text-primary-700/90">
+            <li>• {FEATURE_DESCRIPTIONS.fastPos}</li>
+            <li>• {FEATURE_DESCRIPTIONS.buildYourCombo}</li>
+            <li>• {FEATURE_DESCRIPTIONS.analytics}</li>
+            <li>• {FEATURE_DESCRIPTIONS.push}</li>
+            <li>• {FEATURE_DESCRIPTIONS.frequentItems}</li>
           </ul>
         </div>
       )}
@@ -305,7 +320,7 @@ export default function Dashboard() {
       )}
 
       {/* Token display for counter orders */}
-      {restaurant?.segment === 'cafe' && (
+      {(restaurant?.segment === 'cafe' || restaurant?.segment === 'qsr') && (
         <div className="mb-8">
           <TokenDisplay />
         </div>
@@ -341,12 +356,17 @@ export default function Dashboard() {
           <Link to="/orders">
             <Button size="lg">Orders</Button>
           </Link>
+          {restaurant?.segment === 'qsr' && hasPlanFeature(restaurant, 'fastPos') && (
+            <Link to="/qsr-pos">
+              <Button size="lg">Fast POS</Button>
+            </Link>
+          )}
           {canAnalytics && (
             <Link to="/analytics">
               <Button variant="secondary" size="lg">Analytics</Button>
             </Link>
           )}
-          {restaurant?.segment !== 'cloud_kitchen' && (
+          {restaurant?.segment !== 'cloud_kitchen' && restaurant?.segment !== 'qsr' && (
             <Link to="/table-map">
               <Button variant="secondary" size="lg">{labels.tableMap}</Button>
             </Link>

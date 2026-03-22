@@ -150,30 +150,36 @@ export async function updateRestaurant(req, res, next) {
     if (planTier !== undefined && VALID_TIERS.includes(planTier)) {
       update['plan.tier'] = planTier;
     }
+    let resolvedOverrides = {};
     const planTemplateKey = req.body.planTemplateKey;
     if (planTemplateKey && typeof planTemplateKey === 'string') {
       const template = applySegmentTemplate(planTemplateKey.trim());
       if (template) {
         update['plan.tier'] = template.tier;
-        update['plan.featureOverrides'] = template.featureOverrides || {};
+        update['plan.planTemplateKey'] = planTemplateKey.trim();
+        resolvedOverrides = { ...(template.featureOverrides || {}) };
+        if (template.label) update['plan.customLabel'] = template.label;
+        if (template.monthlyPrice != null) update['plan.customMonthlyPrice'] = template.monthlyPrice;
       }
     } else if (bodySegment === 'cloud_kitchen') {
       const template = applySegmentTemplate('cloud_starter');
       if (template) {
         update['plan.tier'] = template.tier;
-        update['plan.featureOverrides'] = template.featureOverrides || {};
+        update['plan.planTemplateKey'] = 'cloud_starter';
+        resolvedOverrides = { ...(template.featureOverrides || {}) };
       }
       update['settings.deliveryEnabled'] = true;
     }
     if (req.body.featureOverrides !== undefined && typeof req.body.featureOverrides === 'object') {
-      const sanitized = {};
       for (const key of Object.keys(req.body.featureOverrides)) {
         if (!ALLOWED_FEATURE_KEYS.includes(key)) continue;
         const v = req.body.featureOverrides[key];
-        if ((key === 'tableLimit' || key === 'orderLimit') && (typeof v === 'number' || v === null)) sanitized[key] = v;
-        else if (typeof v === 'boolean') sanitized[key] = v;
+        if ((key === 'tableLimit' || key === 'orderLimit') && (typeof v === 'number' || v === null)) resolvedOverrides[key] = v;
+        else if (typeof v === 'boolean') resolvedOverrides[key] = v;
       }
-      update['plan.featureOverrides'] = sanitized;
+    }
+    if (Object.keys(resolvedOverrides).length > 0) {
+      update['plan.featureOverrides'] = resolvedOverrides;
     }
     if (req.body.customMonthlyPrice !== undefined) {
       update['plan.customMonthlyPrice'] = req.body.customMonthlyPrice == null || req.body.customMonthlyPrice === '' ? null : Number(req.body.customMonthlyPrice);

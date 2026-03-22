@@ -11,6 +11,7 @@ import { subscribeForNewOrderNotifications, isPushSupported, getNotificationPerm
 
 const SEGMENTS = [
   { value: 'cafe', label: 'Cafe', desc: 'Counter service, simple menu', emoji: '☕' },
+  { value: 'qsr', label: 'QSR / Fast food', desc: 'Counter, kiosk, tokens & combos', emoji: '🍔' },
   { value: 'cloud_kitchen', label: 'Cloud Kitchen', desc: 'Delivery only, no tables', emoji: '🏠' },
   { value: 'restro', label: 'Restaurant', desc: 'Full table service, multi-course', emoji: '🍽️' },
   { value: 'restro_hotel', label: 'Restaurant + Hotel', desc: 'Hotel dining + rooms', emoji: '🏨' },
@@ -81,7 +82,7 @@ export default function SettingsPage() {
     setSuccess('');
     setSaving(true);
     const payload = { segment };
-    if (segment === 'cafe') {
+    if (segment === 'cafe' || segment === 'qsr') {
       payload.settings = { takeawayEnabled: true };
     }
     if (segment === 'cloud_kitchen') {
@@ -141,6 +142,51 @@ export default function SettingsPage() {
           </div>
         )}
       </Card>
+
+      {restaurant?.segment === 'qsr' && (
+        <Card className="mb-6">
+          <h2 className="mb-1 text-lg font-semibold text-gray-900">QSR / Counter settings</h2>
+          <p className="mb-4 text-sm text-gray-500">
+            Configure your counter ordering flow, kiosk, and token system.
+          </p>
+
+          <div className="space-y-4">
+            <div className="rounded-lg border border-gray-200 bg-gray-50 p-4">
+              <label className="mb-1 block text-sm font-medium text-gray-700">Ordering flow</label>
+              <p className="text-sm text-gray-600">
+                Mode: <span className="font-semibold">{restaurant?.settings?.orderingFlow?.mode === 'guided' ? 'Guided (decision tree)' : 'Direct (category tabs)'}</span>
+              </p>
+              <p className="mt-1 text-xs text-gray-500">
+                Configure your ordering flow and decision tree from the <a href="/ordering-flow" className="text-primary-600 underline">Ordering Flow</a> page.
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-gray-200 bg-gray-50 p-4">
+              <label className="mb-1 block text-sm font-medium text-gray-700">Counter ordering link</label>
+              <p className="mb-2 break-all font-mono text-sm text-gray-800">
+                {(import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '')}/r/{restaurant?._id}/counter
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const url = (import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '') + '/r/' + restaurant?._id + '/counter';
+                  navigator.clipboard?.writeText(url).then(() => { setSuccess('Link copied'); setTimeout(() => setSuccess(''), 2000); }).catch(() => {});
+                }}
+              >
+                Copy link
+              </Button>
+            </div>
+
+            <div className="rounded-lg border border-gray-200 bg-gray-50 p-4">
+              <label className="mb-1 block text-sm font-medium text-gray-700">Takeaway</label>
+              <p className="text-sm text-gray-600">
+                Takeaway is <span className="font-semibold">{restaurant?.settings?.takeawayEnabled ? 'enabled' : 'disabled'}</span> for counter orders.
+              </p>
+            </div>
+          </div>
+        </Card>
+      )}
 
       {(restaurant?.settings?.deliveryEnabled || restaurant?.segment === 'cloud_kitchen') && (
         <Card className="mb-6">

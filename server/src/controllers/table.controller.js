@@ -658,12 +658,14 @@ export async function markBillDone(req, res, next) {
     }
     const now = new Date();
     const closedBy = req.user?.id?.toString() || req.user?._id?.toString() || 'owner';
+    const VALID_METHODS = ['cash', 'upi', 'card', 'online', 'manual'];
+    const paymentMethod = VALID_METHODS.includes(req.body?.paymentMethod) ? req.body.paymentMethod : 'manual';
     const session = await TableSession.findOneAndUpdate(
       { restaurantId, tableId: table._id, endedAt: null },
       {
         $set: {
           'payment.status': 'paid',
-          'payment.method': 'manual',
+          'payment.method': paymentMethod,
           'payment.paidAt': now,
           endedAt: now,
           closedBy,

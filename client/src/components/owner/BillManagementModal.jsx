@@ -49,6 +49,7 @@ export default function BillManagementModal({ restaurantId, table, onClose, onRe
 
   const [printLoading, setPrintLoading] = useState(false);
   const [billDoneLoading, setBillDoneLoading] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState('cash');
 
   const fetchBill = useCallback(() => {
     if (!restaurantId || !tableId) return;
@@ -421,6 +422,31 @@ export default function BillManagementModal({ restaurantId, table, onClose, onRe
                 )}
               </div>
 
+              <div className="rounded-lg border border-gray-200 p-3 space-y-2">
+                <h3 className="text-sm font-semibold text-gray-800">Payment method</h3>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { value: 'cash', label: 'Cash' },
+                    { value: 'upi', label: 'UPI' },
+                    { value: 'card', label: 'Card' },
+                    { value: 'online', label: 'Online' },
+                  ].map((m) => (
+                    <button
+                      key={m.value}
+                      type="button"
+                      onClick={() => setPaymentMethod(m.value)}
+                      className={`rounded-lg border-2 px-4 py-2 text-sm font-medium transition ${
+                        paymentMethod === m.value
+                          ? 'border-primary-500 bg-primary-50 text-primary-700'
+                          : 'border-gray-200 text-gray-600 hover:border-gray-300'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="flex flex-wrap gap-2 pt-2">
                 <Button
                   variant="secondary"
@@ -445,7 +471,7 @@ export default function BillManagementModal({ restaurantId, table, onClose, onRe
                   onClick={() => {
                     setBillDoneLoading(true);
                     axios
-                      .post(`/restaurants/${restaurantId}/tables/${tableId}/bill-done`)
+                      .post(`/restaurants/${restaurantId}/tables/${tableId}/bill-done`, { paymentMethod })
                       .then(() => {
                         onRefresh?.();
                         onClose();

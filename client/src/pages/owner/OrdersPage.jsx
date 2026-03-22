@@ -333,9 +333,12 @@ export default function OrdersPage({
           {orders.map((order) => (
             <Card key={order._id} hover>
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <span className="font-mono text-lg font-semibold text-gray-900">#{order.orderNumber}</span>
+                <span className="font-mono text-lg font-semibold text-gray-900">
+                  {order.orderType === 'counter' && order.tokenNumber ? `Token #${order.tokenNumber}` : `#${order.orderNumber}`}
+                </span>
                 <div className="flex flex-wrap gap-2">
                   <Badge variant="neutral">{order.orderType?.replace(/_/g, ' ')}</Badge>
+                  {order.isTakeaway && <Badge variant="warning">Takeaway</Badge>}
                   <Badge variant={orderStatusVariant(order.status)}>
                     {order.status?.replace(/_/g, ' ')}
                   </Badge>
