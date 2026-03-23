@@ -2572,6 +2572,10 @@ export async function resolveCounter(req, res, next) {
         isActive: true,
         qrToken: `counter_${restaurantId}_${Date.now()}`,
       });
+    } else if (!table.qrToken) {
+      // Backfill token for counter tables created before fix
+      table.qrToken = `counter_${restaurantId}_${Date.now()}`;
+      await table.save();
     }
     res.json({ tableToken: table.qrToken, tableId: table._id, restaurantName: restaurant.name });
   } catch (err) {

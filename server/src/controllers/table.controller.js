@@ -140,7 +140,7 @@ export async function list(req, res, next) {
     const slug = restaurant?.slug;
     const tablesWithQrUrl = tables.map((t) => ({
       ...t,
-      qrUrl: t.qrToken ? getQrUrlForToken(restaurantId, t.qrToken, slug) : t.qrUrl,
+      qrUrl: t.qrToken ? getQrUrlForToken(restaurantId, t.qrToken, slug, t.tableType) : t.qrUrl,
     }));
     res.json(tablesWithQrUrl);
   } catch (err) {
@@ -243,10 +243,13 @@ export async function bulkCreate(req, res, next) {
       if (itemTableType === 'counter') {
         const existingCounter = await Table.findOne({ restaurantId, tableType: 'counter' });
         if (existingCounter) continue;
+        const counterToken = `counter_${restaurantId}_${Date.now()}`;
         const table = await Table.create({
           restaurantId,
           tableType: 'counter',
+          tableNumber: 0,
           label: label || 'Counter Pickup',
+          qrToken: counterToken,
         });
         created.push(table);
         continue;

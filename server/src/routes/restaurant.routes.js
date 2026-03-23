@@ -23,4 +23,8 @@ router.put(
   restaurantController.updateOrderingFlow
 );
 
+// ── Print relay endpoints (polled by local relay agent) ──
+router.get('/me/print-jobs', requireRestaurant, restaurantController.getPendingPrintJobs);
+router.patch('/me/print-jobs/:jobId/done', requireRestaurant, restaurantController.markPrintJobDone);
+
 export default router;

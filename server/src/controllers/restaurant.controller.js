@@ -1,5 +1,6 @@
 import Restaurant from '../models/Restaurant.js';
 import MenuItem from '../models/MenuItem.js';
+import PrintJob from '../models/PrintJob.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { generateDeliveryQRPng } from '../services/qr.service.js';
 import { hasPlanFeature } from '../config/plans.js';
@@ -444,6 +445,49 @@ export async function updateOrderingFlow(req, res, next) {
       },
     });
     res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ── Print relay endpoints ───────────────────────────────────────────
+
+/** GET /restaurants/me/print-jobs — relay agent polls this */
+export async function getPendingPrintJobs(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const jobs = await PrintJob.find({
+      restaurantId,
+      status: 'pending',
+    })
+      .sort({ createdAt: 1 })
+      .limit(10)
+      .lean();
+    res.json(jobs);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** PATCH /restaurants/me/print-jobs/:jobId/done — relay marks job as printed or failed */
+export async function markPrintJobDone(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const { jobId } = req.params;
+    const { success, failReason } = req.body;
+    const update = {
+      status: success === false ? 'failed' : 'printed',
+      printedAt: new Date(),
+      $inc: { attempts: 1 },
+    };
+    if (failReason) update.failReason = String(failReason).slice(0, 200);
+    const job = await PrintJob.findOneAndUpdate(
+      { _id: jobId, restaurantId },
+      update,
+      { new: true }
+    );
+    if (!job) return res.status(404).json({ error: 'Print job not found' });
+    res.json({ ok: true, status: job.status });
   } catch (err) {
     next(err);
   }

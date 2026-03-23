@@ -32,8 +32,11 @@ function getPwaRootDomain() {
  * @param {string} token - table qrToken
  * @param {string} [slug] - restaurant slug (subdomain), e.g. "textbomb"
  */
-export function getQrUrlForToken(restaurantId, token, slug = null) {
-  const path = `/r/${restaurantId}/t/${token}`;
+export function getQrUrlForToken(restaurantId, token, slug = null, tableType = null) {
+  const isCounter = tableType === 'counter';
+  const path = isCounter
+    ? `/r/${restaurantId}/counter/${token}`
+    : `/r/${restaurantId}/t/${token}`;
   const pwaDomain = getPwaRootDomain();
   if (pwaDomain && slug && String(slug).trim()) {
     const subdomain = String(slug).trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
@@ -182,7 +185,7 @@ export async function generateQRPdf(restaurantId, restaurantName = 'Restaurant',
         ensureSpace(cellHeight);
       }
 
-      const url = getQrUrlForToken(restaurantId, table.qrToken, slug);
+      const url = getQrUrlForToken(restaurantId, table.qrToken, slug, table.tableType);
       const buf = await QRCode.toBuffer(url, { width: qrSize, margin: 1, type: 'png' });
 
       const cellX = margin + (colIdx % cols) * cellWidth;
@@ -191,7 +194,7 @@ export async function generateQRPdf(restaurantId, restaurantName = 'Restaurant',
       doc.image(buf, imgX, curY, { width: qrSize, height: qrSize });
 
       // Label: just the table label (not "Table X - Label")
-      const label = table.label || `Table ${table.tableNumber}`;
+      const label = table.tableType === 'counter' ? (table.label || 'Counter') : (table.label || `Table ${table.tableNumber}`);
       doc.fontSize(11).font('Helvetica-Bold')
         .text(label, imgX, curY + qrSize + 6, { width: qrSize, align: 'center' });
 
@@ -216,7 +219,7 @@ export async function generateQRPdf(restaurantId, restaurantName = 'Restaurant',
 }
 
 export async function generateSingleTableQRPdf(table, restaurantId, restaurantName = 'Restaurant', slug = null) {
-  const url = getQrUrlForToken(restaurantId, table.qrToken, slug);
+  const url = getQrUrlForToken(restaurantId, table.qrToken, slug, table.tableType);
   const qrSize = 200;
   const buf = await QRCode.toBuffer(url, { width: qrSize, margin: 1, type: 'png' });
 

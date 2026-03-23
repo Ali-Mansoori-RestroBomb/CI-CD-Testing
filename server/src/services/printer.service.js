@@ -1,9 +1,15 @@
 import net from 'net';
+import PrintJob from '../models/PrintJob.js';
 
 /**
  * Thermal receipt print: LAN ESC/POS (TCP 9100) when settings.printerType === 'lan'.
  * Invoice PDF over HTTP remains in printPdfToNetwork (settings.printerType === 'network').
+ *
+ * When PRINT_MODE=relay (cloud deployment), print jobs are queued in MongoDB
+ * instead of direct TCP. A local relay agent polls and delivers them.
  */
+
+const PRINT_MODE = process.env.PRINT_MODE || 'direct'; // 'direct' | 'relay'
 
 const ESC = '\x1B';
 const GS = '\x1D';
@@ -42,6 +48,8 @@ function escPosOrderBody(order, restaurant) {
   parts.push(bufLine(`Order #${o.orderNumber || o._id}`));
   parts.push(bufLine(new Date(o.createdAt || Date.now()).toLocaleString('en-IN')));
   if (o.tableNumber != null) parts.push(bufLine(`Table: ${o.tableNumber}`));
+  if (o.tokenNumber != null) parts.push(bufLine(`Token: #${o.tokenNumber}`));
+  if (o.isTakeaway) parts.push(bufLine('** TAKEAWAY **'));
   if (o.orderType === 'delivery' && o.delivery?.address) {
     parts.push(bufLine(`Delivery: ${String(o.delivery.address).slice(0, 48)}`));
   }
@@ -147,6 +155,35 @@ export function sendEscPosToLan(host, port, buffer) {
   });
 }
 
+// ── Print job queue (relay mode) ────────────────────────────────────
+
+/**
+ * Queue a print job for the relay agent to pick up.
+ * @param {string} restaurantId
+ * @param {Buffer} buffer ESC/POS or PDF bytes
+ * @param {object} opts { type: 'receipt'|'invoice', label: string }
+ */
+export async function queuePrintJob(restaurantId, buffer, opts = {}) {
+  const job = await PrintJob.create({
+    restaurantId,
+    type: opts.type || 'receipt',
+    payload: buffer.toString('base64'),
+    label: opts.label || 'Print job',
+  });
+  console.log(`[printer] Queued print job ${job._id} for restaurant ${restaurantId}`);
+  return job;
+}
+
+/**
+ * Send ESC/POS to printer — direct TCP or relay queue depending on PRINT_MODE.
+ */
+export async function sendToPrinter(restaurantId, host, port, buffer, label) {
+  if (PRINT_MODE === 'relay') {
+    return queuePrintJob(restaurantId, buffer, { type: 'receipt', label });
+  }
+  return sendEscPosToLan(host, port, buffer);
+}
+
 /**
  * Auto-print on new order when LAN printer configured.
  * @param {object} order
@@ -163,8 +200,10 @@ export async function printOrderReceipt(order, restaurantOrName) {
   }
   try {
     const buf = buildEscPosOrderReceipt(order, restaurant);
-    await sendEscPosToLan(settings.lanPrinterIp, settings.lanPrinterPort, buf);
-    console.log(`[printer] LAN receipt sent for order ${order?.orderNumber || order?._id}`);
+    const restaurantId = restaurant._id || restaurant.id;
+    const label = `Order #${order?.orderNumber || order?._id}`;
+    await sendToPrinter(restaurantId, settings.lanPrinterIp, settings.lanPrinterPort, buf, label);
+    console.log(`[printer] ${PRINT_MODE === 'relay' ? 'Queued' : 'Sent'} receipt for ${label}`);
   } catch (err) {
     console.error('[printer] LAN print failed:', err.message);
   }

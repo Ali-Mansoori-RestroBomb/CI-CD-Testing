@@ -19,6 +19,7 @@ import {
   buildEscPosOrderReceipt,
   buildEscPosBillReceipt,
   sendEscPosToLan,
+  sendToPrinter,
 } from '../services/printer.service.js';
 import { sendPushForOrder, getOrderPushContext, sendPushForNewOrder } from '../services/push.service.js';
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
@@ -198,7 +199,7 @@ export async function createOrder(req, res, next) {
       }
     }
     const isCounter = !isDelivery && table?.tableType === 'counter';
-    if (!isDelivery && table) {
+    if (!isDelivery && table && !isCounter) {
       const rateKey = `${restaurantId}:${table._id.toString()}`;
       if (!checkOrderRateLimit(rateKey)) {
         return res.status(429).json({ error: 'Too many orders from this table. Please try again in a minute.' });
@@ -1776,7 +1777,7 @@ export async function printOrderEscpos(req, res, next) {
       type === 'bill'
         ? buildEscPosBillReceipt(order, restaurant)
         : buildEscPosOrderReceipt(order, restaurant);
-    await sendEscPosToLan(settings.lanPrinterIp, settings.lanPrinterPort, buf);
+    await sendToPrinter(restaurantId, settings.lanPrinterIp, settings.lanPrinterPort, buf, `${type === 'bill' ? 'Bill' : 'Receipt'} #${order.orderNumber || orderId}`);
     res.json({ ok: true });
   } catch (err) {
     next(err);

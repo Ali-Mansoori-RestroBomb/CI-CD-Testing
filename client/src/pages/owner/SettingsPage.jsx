@@ -162,7 +162,8 @@ export default function SettingsPage() {
             </div>
 
             <div className="rounded-lg border border-gray-200 bg-gray-50 p-4">
-              <label className="mb-1 block text-sm font-medium text-gray-700">Counter ordering link</label>
+              <label className="mb-1 block text-sm font-medium text-gray-700">Counter QR link (for customers in line)</label>
+              <p className="mb-1 text-xs text-gray-500">Print this QR and place it at the counter. Customers scan to order from their phone.</p>
               <p className="mb-2 break-all font-mono text-sm text-gray-800">
                 {(import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '')}/r/{restaurant?._id}/counter
               </p>
@@ -171,11 +172,41 @@ export default function SettingsPage() {
                 size="sm"
                 onClick={() => {
                   const url = (import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '') + '/r/' + restaurant?._id + '/counter';
-                  navigator.clipboard?.writeText(url).then(() => { setSuccess('Link copied'); setTimeout(() => setSuccess(''), 2000); }).catch(() => {});
+                  navigator.clipboard?.writeText(url).then(() => { setSuccess('Counter link copied'); setTimeout(() => setSuccess(''), 2000); }).catch(() => {});
                 }}
               >
-                Copy link
+                Copy counter link
               </Button>
+            </div>
+
+            <div className="rounded-lg border border-primary-200 bg-primary-50 p-4">
+              <label className="mb-1 block text-sm font-medium text-gray-700">Kiosk mode (tablet at counter)</label>
+              <p className="mb-1 text-xs text-gray-500">Open this URL on a tablet and place it at the counter. Customers tap to order, get a token, and the screen auto-resets for the next person.</p>
+              <p className="mb-2 break-all font-mono text-sm text-gray-800">
+                {(import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '')}/r/{restaurant?._id}/kiosk
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const url = (import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '') + '/r/' + restaurant?._id + '/kiosk';
+                    navigator.clipboard?.writeText(url).then(() => { setSuccess('Kiosk link copied'); setTimeout(() => setSuccess(''), 2000); }).catch(() => {});
+                  }}
+                >
+                  Copy kiosk link
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    const url = (import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '') + '/r/' + restaurant?._id + '/kiosk';
+                    window.open(url, '_blank');
+                  }}
+                >
+                  Open kiosk
+                </Button>
+              </div>
             </div>
 
             <div className="rounded-lg border border-gray-200 bg-gray-50 p-4">
