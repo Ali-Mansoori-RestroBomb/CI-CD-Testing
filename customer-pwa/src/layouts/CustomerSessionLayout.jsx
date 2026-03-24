@@ -34,6 +34,7 @@ import { usePaymentGateway } from '../hooks/usePaymentGateway.js';
 import {
   saveCurrentOrder,
   loadCurrentOrder,
+  loadActiveCounterOrder,
   clearCurrentOrder,
   loadSession,
   addOrderToSession,
@@ -778,8 +779,21 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   }, [isCounterRoute]);
 
   useEffect(() => {
+    if (!isCounterRoute || !tableInfo?.restaurantId || !effectiveTableToken) return;
+    if (orderResult) return;
+    const activeOrder = loadActiveCounterOrder(tableInfo.restaurantId, effectiveTableToken);
+    if (!activeOrder) return;
+    setOrderResult(activeOrder);
+    setOrderStatus(activeOrder.status || 'received');
+  }, [isCounterRoute, tableInfo?.restaurantId, effectiveTableToken, orderResult]);
+
+  useEffect(() => {
     const isQsrSegment = menu?.segment === 'qsr';
-    if ((!isCounterRoute && !isQsrSegment) || !tableInfo?.restaurantId || !menu) return;
+    if ((!isCounterRoute && !isQsrSegment) || !tableInfo?.restaurantId || !menu || !effectiveTableToken) {
+      return;
+    }
+    if (orderResult) return;
+    if (loadActiveCounterOrder(tableInfo.restaurantId, effectiveTableToken)) return;
     let cancelled = false;
     (async () => {
       try {
@@ -810,7 +824,18 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     return () => {
       cancelled = true;
     };
-  }, [isCounterRoute, tableInfo?.restaurantId, menu]);
+  }, [isCounterRoute, tableInfo?.restaurantId, menu, effectiveTableToken, orderResult]);
+
+  useEffect(() => {
+    if (!orderResult?._id || !tableInfo?.restaurantId || !effectiveTableToken) return;
+    if (orderResult.orderType !== 'counter' && !orderResult.isCounter) return;
+    saveCurrentOrder(
+      tableInfo.restaurantId,
+      effectiveTableToken,
+      { ...orderResult, status: orderStatus ?? orderResult.status },
+      tableInfo
+    );
+  }, [orderResult, orderStatus, tableInfo?.restaurantId, effectiveTableToken, tableInfo]);
 
   useEffect(() => {
     if (!orderResult?._id) return;
@@ -1342,6 +1367,33 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     setView('menu');
     navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu');
   };
+
+  const handleCounterReset = useCallback(() => {
+    if (tableInfo?.restaurantId && effectiveTableToken) {
+      clearCurrentOrder(tableInfo.restaurantId, effectiveTableToken);
+    }
+    setCurrentOrderFromStorage(null);
+    setCurrentOrderStatus(null);
+    setOrderResult(null);
+    setOrderStatus(null);
+    setWaveProgress(null);
+    setAiUpsellIds([]);
+    setReviewSubmitted(false);
+    setComplaintView(false);
+    setComplaintSubmitted(false);
+    setQsrUpsellPrompt(null);
+    setCart([]);
+    setInstructions({});
+    setCounterQsrPhase('tree');
+    setView('menu');
+    if (kioskMode) {
+      setCustomerName('');
+      setCustomerPhone('');
+      setCustomer(null);
+      setIsTakeaway(false);
+    }
+    navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu');
+  }, [tableInfo?.restaurantId, effectiveTableToken, sessionBasePath, navigate, kioskMode]);
 
   const handleViewBill = () => navigate(sessionBasePath ? `${sessionBasePath}/orders` : 'orders');
   const handleBillOrderMore = () => navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu');
@@ -1988,6 +2040,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     currentOrderStatus,
     currentOrderStatusLabel,
     handleClearCurrentOrderAndOrderAgain,
+    handleCounterReset,
     requestBillLoading,
     requestBillSent,
     billRequestedAt: billRequestedAtFromServer,
@@ -2206,16 +2259,14 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const isOnOrdersRoute = location.pathname.endsWith('/orders');
   if (orderResult && !isOnOrdersRoute) {
     const served = orderStatus === 'served' || orderStatus === 'delivered';
-    if (kioskMode && tableInfo?.isCounter) {
+    if (tableInfo?.isCounter) {
       return (
         <div className="min-h-screen bg-white">
           <TokenScreen
             order={orderResult}
             status={orderStatus || orderResult.status || 'received'}
-            kioskMode
-            onReset={() => {
-              handleOrderAgain();
-            }}
+            kioskMode={kioskMode}
+            onReset={handleCounterReset}
           />
         </div>
       );
@@ -2440,7 +2491,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             onDismiss={waiterDismiss}
           />
         )}
-        {(isCounterRoute || menu?.segment === 'qsr') && counterQsrPhase === 'tree' && tableInfo?.restaurantId ? (
+        {(isCounterRoute || menu?.segment === 'qsr') && counterQsrPhase === 'tree' && tableInfo?.restaurantId && !location.pathname.endsWith('/cart') && !location.pathname.endsWith('/orders') && !location.pathname.endsWith('/more') ? (
           <GuidedFlowView
             restaurantId={tableInfo.restaurantId}
             onAddToCart={(item, qty) => addToCart(item, qty)}
@@ -2546,7 +2597,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         />
       )}
       {/* Cart strip fixed above bottom nav when cart has items; Order → cart page */}
-      {cart.length > 0 && !location.pathname.endsWith('/cart') && !((isCounterRoute || menu?.segment === 'qsr') && counterQsrPhase === 'tree') && (
+      {cart.length > 0 && !location.pathname.endsWith('/cart') && (
         <div
           className="fixed left-0 right-0 z-30 flex items-center justify-between gap-3 border-t border-gray-200 bg-white px-4 py-3 shadow-[0_-4px_12px_rgba(0,0,0,0.08)]"
           style={{ bottom: 'calc(3.5rem + env(safe-area-inset-bottom, 0px))' }}
@@ -2679,9 +2730,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           </div>
         </>
       )}
-      {!((isCounterRoute || menu?.segment === 'qsr') && counterQsrPhase === 'tree') && (
-        <BottomNav cartCount={cart.length} sessionBasePath={sessionBasePath} />
-      )}
+      <BottomNav cartCount={cart.length} sessionBasePath={sessionBasePath} />
     </CustomerSessionContext.Provider>
   );
 }

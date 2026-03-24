@@ -505,20 +505,51 @@ export default function TablesPage() {
                               : ''}
                           </span>
                         </div>
-                        <div className="mt-2 text-sm text-gray-600">
-                          {(order.items || []).map((item, idx) => (
-                            <span key={idx}>
-                              {item.name} x{item.quantity}
-                              {idx < order.items.length - 1 ? ', ' : ''}
-                            </span>
-                          ))}
+                        {/* Bill breakdown */}
+                        <div className="mt-3 rounded-lg border border-gray-100 bg-gray-50 p-3">
+                          <table className="w-full text-sm">
+                            <tbody>
+                              {(order.items || []).map((item, idx) => (
+                                <tr key={idx} className="border-b border-gray-200 last:border-0">
+                                  <td className="py-1.5 pr-2">
+                                    <span className={`inline-block h-2.5 w-2.5 rounded-sm mr-1.5 ${item.isVeg !== false ? 'bg-green-600' : 'bg-red-600'}`} />
+                                    {item.name}
+                                  </td>
+                                  <td className="py-1.5 text-center text-gray-500 w-16">x{item.quantity}</td>
+                                  <td className="py-1.5 text-right font-medium w-20">₹{((item.price || 0) * (item.quantity || 1)).toFixed(0)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                          <div className="mt-2 border-t border-gray-300 pt-2 space-y-1">
+                            <div className="flex justify-between text-sm">
+                              <span className="text-gray-600">Subtotal</span>
+                              <span>₹{(order.subtotal ?? order.total ?? 0).toFixed(0)}</span>
+                            </div>
+                            {(order.gstAmount ?? 0) > 0 && (
+                              <div className="flex justify-between text-sm text-gray-600">
+                                <span>GST</span>
+                                <span>₹{(order.gstAmount ?? 0).toFixed(0)}</span>
+                              </div>
+                            )}
+                            {(order.discountAmount ?? 0) > 0 && (
+                              <div className="flex justify-between text-sm text-green-700">
+                                <span>Discount</span>
+                                <span>- ₹{(order.discountAmount ?? 0).toFixed(0)}</span>
+                              </div>
+                            )}
+                            <div className="flex justify-between text-base font-bold">
+                              <span>Total</span>
+                              <span>₹{(order.total ?? 0).toFixed(0)}</span>
+                            </div>
+                          </div>
                         </div>
-                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-semibold text-gray-900">
-                            Total: ₹{(order.total ?? 0).toFixed(0)}
-                          </span>
+
+                        {/* Actions */}
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
                           {!isServed && (
-                            <div className="flex items-center gap-2">
+                            <>
+                              <span className="text-xs font-semibold text-gray-500 uppercase mr-1">Collect:</span>
                               <Button
                                 size="sm"
                                 variant="primary"
@@ -543,8 +574,32 @@ export default function TablesPage() {
                               >
                                 Card
                               </Button>
-                            </div>
+                              <span className="mx-1 h-5 border-l border-gray-300" />
+                            </>
                           )}
+                          {isServed && order.paymentMethod && (
+                            <Badge className="bg-green-100 text-green-800">
+                              Paid via {order.paymentMethod.toUpperCase()}
+                            </Badge>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            loading={thermalPrintLoadingId === order._id}
+                            onClick={() => {
+                              setThermalPrintLoadingId(order._id);
+                              axios
+                                .post(`/restaurants/${restaurantId}/orders/print`, { orderId: order._id })
+                                .then(() => {
+                                  setSuccessMessage('Receipt sent to printer');
+                                  setTimeout(() => setSuccessMessage(''), 4000);
+                                })
+                                .catch((err) => setError(err.response?.data?.error || 'Failed to print'))
+                                .finally(() => setThermalPrintLoadingId(null));
+                            }}
+                          >
+                            Print Bill
+                          </Button>
                         </div>
                       </li>
                     );

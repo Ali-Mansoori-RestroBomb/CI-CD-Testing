@@ -208,11 +208,14 @@ export function saveCurrentOrder(restaurantId, tableToken, order, tableInfo) {
       restaurantName: tableInfo?.restaurantName ?? order.restaurantName,
       tableNumber: tableInfo?.tableNumber ?? order.tableNumber,
       orderType: order.orderType,
+      isCounter: order.isCounter,
       items: order.items ?? [],
       estimatedTime: order.estimatedTime,
       createdAt: order.createdAt ?? new Date().toISOString(),
       status: order.status,
       captainNote: order.captainNote,
+      tokenNumber: order.tokenNumber,
+      isTakeaway: order.isTakeaway,
     };
     localStorage.setItem(orderStorageKey(restaurantId, tableToken), JSON.stringify(payload));
   } catch (e) {
@@ -246,6 +249,26 @@ export function clearCurrentOrder(restaurantId, tableToken) {
     }
   } catch (e) {
     console.warn('orderStorage clear failed', e);
+  }
+}
+
+const COUNTER_SESSION_TTL_MS = 15 * 60 * 1000;
+
+/**
+ * Stored counter order still active: under 15 min and not served/delivered.
+ * Matches orderType 'counter' or isCounter from API.
+ */
+export function loadActiveCounterOrder(restaurantId, tableToken) {
+  try {
+    const stored = loadCurrentOrder(restaurantId, tableToken);
+    if (!stored) return null;
+    if (stored.orderType !== 'counter' && !stored.isCounter) return null;
+    const age = Date.now() - new Date(stored.createdAt).getTime();
+    if (age > COUNTER_SESSION_TTL_MS) return null;
+    if (stored.status === 'served' || stored.status === 'delivered') return null;
+    return stored;
+  } catch {
+    return null;
   }
 }
 

@@ -9,6 +9,7 @@ export default function GuidedFlowView({
   onDetailOpen,
   showAiChat,
   planFeatures,
+  restaurantName,
 }) {
   const [flowData, setFlowData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -36,7 +37,7 @@ export default function GuidedFlowView({
         setLoading(false);
       }
     })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- onSkip often inline; stable tree fetch by restaurantId only
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restaurantId]);
 
   const nodeMap = flowData
@@ -44,7 +45,6 @@ export default function GuidedFlowView({
     : new Map();
 
   const currentNode = currentNodeId ? nodeMap.get(currentNodeId) : null;
-
   const displayNode = currentNode || (flowData ? { children: flowData.rootChildren } : null);
 
   const handleNavigate = useCallback(
@@ -84,8 +84,9 @@ export default function GuidedFlowView({
 
   if (loading) {
     return (
-      <div className="flex min-h-[50vh] items-center justify-center">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary-600 border-t-transparent" />
+      <div className="flex min-h-[60vh] flex-col items-center justify-center gap-3">
+        <div className="h-10 w-10 animate-spin rounded-full border-3 border-primary-600 border-t-transparent" />
+        <p className="text-sm text-gray-400">Loading menu...</p>
       </div>
     );
   }
@@ -93,31 +94,87 @@ export default function GuidedFlowView({
   if (!flowData) return null;
 
   const isRoot = currentNodeId === null;
+  const isLeaf = currentNode?.items != null;
+
+  // Build breadcrumb trail
+  const breadcrumb = [];
+  if (!isRoot) {
+    for (const hId of history) {
+      if (hId) {
+        const n = nodeMap.get(hId);
+        if (n) breadcrumb.push({ id: hId, label: n.label });
+      }
+    }
+    if (currentNode) breadcrumb.push({ id: currentNodeId, label: currentNode.label });
+  }
 
   return (
-    <div className="flex min-h-[60vh] flex-col">
-      {!isRoot && (
-        <div className="flex items-center gap-3 px-4 pb-2 pt-4">
-          <button
-            type="button"
-            onClick={goBack}
-            className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm font-medium text-gray-600 hover:bg-gray-100"
-          >
-            ← Back
-          </button>
-          {currentNode && (
-            <h2 className="text-lg font-bold text-gray-800">{currentNode.label}</h2>
-          )}
+    <div className="flex min-h-[60vh] flex-col pb-14">
+      {/* Header */}
+      {isRoot ? (
+        <div className="px-4 pb-1 pt-6">
+          <p className="text-sm font-medium text-primary-600 mb-1">
+            {restaurantName || 'Our Menu'}
+          </p>
+          <h2 className="text-2xl font-extrabold text-gray-900">
+            What are you craving?
+          </h2>
+          <p className="mt-1 text-sm text-gray-400">
+            Tap a category to explore
+          </p>
+        </div>
+      ) : (
+        <div className="px-4 pb-1 pt-4">
+          {/* Breadcrumb */}
+          <div className="flex items-center gap-1.5 text-xs text-gray-400 mb-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => { setCurrentNodeId(null); setHistory([]); }}
+              className="hover:text-primary-600 transition"
+            >
+              Home
+            </button>
+            {breadcrumb.map((b, i) => (
+              <span key={b.id} className="flex items-center gap-1.5">
+                <span>/</span>
+                {i < breadcrumb.length - 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCurrentNodeId(b.id);
+                      setHistory((h) => h.slice(0, h.indexOf(b.id) + 1));
+                    }}
+                    className="hover:text-primary-600 transition"
+                  >
+                    {b.label}
+                  </button>
+                ) : (
+                  <span className="font-semibold text-gray-700">{b.label}</span>
+                )}
+              </span>
+            ))}
+          </div>
+
+          {/* Back + title */}
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={goBack}
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-gray-100 text-gray-600 hover:bg-gray-200 transition shrink-0"
+            >
+              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
+              </svg>
+            </button>
+            <h2 className="text-xl font-extrabold text-gray-900">
+              {currentNode?.label}
+            </h2>
+          </div>
         </div>
       )}
 
-      {isRoot && (
-        <div className="px-4 pb-2 pt-6">
-          <h2 className="text-xl font-bold text-gray-800">What are you looking for?</h2>
-        </div>
-      )}
-
-      <div className="flex-1">
+      {/* Level content */}
+      <div className="flex-1 mt-2">
         <GuidedFlowLevel
           node={displayNode}
           nodes={flowData.nodes}
@@ -127,23 +184,26 @@ export default function GuidedFlowView({
         />
       </div>
 
-      <div className="sticky bottom-0 border-t border-gray-200 bg-white px-4 py-3">
-        <div className="flex items-center justify-center gap-4">
+      {/* Bottom actions */}
+      <div className="sticky bottom-14 z-10 border-t border-gray-100 bg-white/95 backdrop-blur-sm px-4 py-2.5">
+        <div className="flex items-center justify-center gap-3">
           {planFeatures?.mood && showAiChat && (
             <button
               type="button"
               onClick={showAiChat}
-              className="text-sm font-medium text-primary-600 hover:underline"
+              className="flex items-center gap-1.5 rounded-full bg-primary-50 px-4 py-2 text-sm font-semibold text-primary-700 transition hover:bg-primary-100"
             >
-              Don&apos;t know? Ask me
+              <span className="text-base">💬</span>
+              Not sure? Ask me
             </button>
           )}
           <button
             type="button"
             onClick={onSkip}
-            className="text-sm font-medium text-gray-500 hover:underline"
+            className="flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-4 py-2 text-sm font-semibold text-gray-600 transition hover:bg-gray-50"
           >
-            Browse full menu
+            <span className="text-base">📋</span>
+            Full menu
           </button>
         </div>
       </div>
