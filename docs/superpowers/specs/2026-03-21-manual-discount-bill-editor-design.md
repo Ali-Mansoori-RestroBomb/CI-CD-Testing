@@ -8,7 +8,7 @@
 Add the ability for owners and managers to apply ad-hoc discounts and edit bill items (void, adjust qty/price) when generating or reviewing a bill. This is separate from the existing offer/promo system — it's a manual override for situations like complaints, staff errors, or regular customer goodwill.
 
 ## Constraints
-
+x
 - Only owner and manager roles can use these features
 - No discount caps — full trust in owner/manager judgment
 - Discount is session-level (not per-order)

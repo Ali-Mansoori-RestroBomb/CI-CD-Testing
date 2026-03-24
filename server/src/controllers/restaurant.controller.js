@@ -6,6 +6,7 @@ import { generateDeliveryQRPng } from '../services/qr.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { sendPushForMarketing, isPushConfigured, saveOwnerPushSubscription } from '../services/push.service.js';
 import { encryptSecret } from '../services/payment.service.js';
+import { validateTreeNodes } from '../utils/validateTreeNodes.js';
 
 export async function getMe(req, res, next) {
   try {
@@ -444,6 +445,94 @@ export async function updateOrderingFlow(req, res, next) {
         ...(decisionTree && { 'settings.orderingFlow.decisionTree': decisionTree }),
       },
     });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getGuidedFlow(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('settings.guidedFlow')
+      .lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    res.json(restaurant.settings?.guidedFlow || { enabled: false });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateGuidedFlow(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const { enabled, rootChildren, nodes } = req.body;
+    const nodesArr = Array.isArray(nodes) ? nodes : [];
+    const rootsArr = Array.isArray(rootChildren) ? rootChildren : [];
+
+    if (enabled === true) {
+      if (nodesArr.length === 0 || rootsArr.length === 0) {
+        return res.status(400).json({
+          error: 'When enabling guided flow, provide a non-empty tree (rootChildren and nodes)',
+        });
+      }
+      const result = await validateTreeNodes(nodesArr, rootsArr, restaurantId);
+      if (!result.valid) return res.status(400).json({ error: result.error });
+    }
+
+    await Restaurant.findByIdAndUpdate(restaurantId, {
+      $set: {
+        'settings.guidedFlow.enabled': enabled === true,
+        'settings.guidedFlow.rootChildren': rootsArr,
+        'settings.guidedFlow.nodes': nodesArr,
+      },
+    });
+
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getFastPosFlow(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('settings.fastPosFlow')
+      .lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    res.json(restaurant.settings?.fastPosFlow || { enabled: false });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateFastPosFlow(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const { enabled, rootChildren, nodes } = req.body;
+    const nodesArr = Array.isArray(nodes) ? nodes : [];
+    const rootsArr = Array.isArray(rootChildren) ? rootChildren : [];
+
+    if (enabled === true) {
+      if (nodesArr.length === 0 || rootsArr.length === 0) {
+        return res.status(400).json({
+          error: 'When enabling fast POS flow, provide a non-empty tree (rootChildren and nodes)',
+        });
+      }
+      const result = await validateTreeNodes(nodesArr, rootsArr, restaurantId);
+      if (!result.valid) return res.status(400).json({ error: result.error });
+    }
+
+    await Restaurant.findByIdAndUpdate(restaurantId, {
+      $set: {
+        'settings.fastPosFlow.enabled': enabled === true,
+        'settings.fastPosFlow.rootChildren': rootsArr,
+        'settings.fastPosFlow.nodes': nodesArr,
+      },
+    });
+
     res.json({ ok: true });
   } catch (err) {
     next(err);

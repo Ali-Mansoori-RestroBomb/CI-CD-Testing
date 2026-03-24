@@ -145,6 +145,34 @@ const RestaurantSchema = new Schema(
           default: undefined,
         },
       },
+      guidedFlow: {
+        enabled: { type: Boolean, default: false },
+        rootChildren: { type: [String], default: undefined },
+        nodes: {
+          type: [{
+            id: { type: String, required: true },
+            label: { type: String, required: true },
+            imageUrl: { type: String },
+            children: { type: [String], default: undefined },
+            menuItemIds: { type: [Schema.Types.ObjectId], default: undefined },
+          }],
+          default: undefined,
+        },
+      },
+      fastPosFlow: {
+        enabled: { type: Boolean, default: false },
+        rootChildren: { type: [String], default: undefined },
+        nodes: {
+          type: [{
+            id: { type: String, required: true },
+            label: { type: String, required: true },
+            imageUrl: { type: String },
+            children: { type: [String], default: undefined },
+            menuItemIds: { type: [Schema.Types.ObjectId], default: undefined },
+          }],
+          default: undefined,
+        },
+      },
       frequentItemIds: { type: [Schema.Types.ObjectId], default: undefined },
     },
     complaintScore: { type: Number, default: 0 },

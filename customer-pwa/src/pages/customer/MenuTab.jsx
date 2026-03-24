@@ -106,7 +106,6 @@ export default function MenuTab() {
     handleOrderUsual,
     customerName,
     isCounter = false,
-    menuCategoryFilter = null,
     comboTemplates = [],
     setComboBuilderTemplate = () => {},
   } = ctx;
@@ -145,17 +144,13 @@ export default function MenuTab() {
             : vegFilter === 'vegan'
               ? itemsFilteredBySearch.filter((item) => item.isVegan === true)
               : itemsFilteredBySearch.filter((item) => item.isVeg === false);
-  const itemsFilteredByGuidedTree =
-    isCounter && Array.isArray(menuCategoryFilter) && menuCategoryFilter.length > 0
-      ? itemsFilteredByVeg.filter((item) => menuCategoryFilter.includes(item.category))
-      : itemsFilteredByVeg;
   const itemsByCategory = useMemo(
     () =>
-      itemsFilteredByGuidedTree.reduce((acc, item) => {
+      itemsFilteredByVeg.reduce((acc, item) => {
         (acc[item.category] = acc[item.category] || []).push(item);
         return acc;
       }, {}),
-    [itemsFilteredByGuidedTree]
+    [itemsFilteredByVeg]
   );
   const segment = menu?.segment;
   const isCafe = segment === 'cafe';
@@ -209,19 +204,19 @@ export default function MenuTab() {
   );
 
   const todaysSpecials = useMemo(
-    () => itemsFilteredByGuidedTree.filter((item) => item.isTodaysSpecial),
-    [itemsFilteredByGuidedTree]
+    () => itemsFilteredByVeg.filter((item) => item.isTodaysSpecial),
+    [itemsFilteredByVeg]
   );
   const chefSpecials = useMemo(
-    () => itemsFilteredByGuidedTree.filter((item) => item.isChefSpecial),
-    [itemsFilteredByGuidedTree]
+    () => itemsFilteredByVeg.filter((item) => item.isChefSpecial),
+    [itemsFilteredByVeg]
   );
   const ltoItems = useMemo(() => {
     const now = new Date();
-    return itemsFilteredByGuidedTree.filter(
+    return itemsFilteredByVeg.filter(
       (item) => item.isLimitedTime && item.limitedUntil && new Date(item.limitedUntil) > now && item.isAvailable !== false
     );
-  }, [itemsFilteredByGuidedTree]);
+  }, [itemsFilteredByVeg]);
 
   const bestsellerMap = useMemo(() => {
     const map = new Map();

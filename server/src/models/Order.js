@@ -149,6 +149,7 @@ const OrderSchema = new Schema(
       }],
       default: undefined,
     },
+    paymentMethod: { type: String, enum: ['cash', 'upi', 'card', 'online', 'manual'], default: null },
     delayNotifiedAt: { type: Date },
     isReviewed: { type: Boolean, default: false },
     reviewPromptSentAt: { type: Date },

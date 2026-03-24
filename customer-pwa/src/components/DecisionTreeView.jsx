@@ -34,7 +34,12 @@ export default function DecisionTreeView({ restaurantId, onCategoriesSelected, o
       if (restaurantId && currentNodeId) {
         api
           .post(`/public/restaurants/${restaurantId}/tree-analytics`, {
-            events: [{ nodeId: currentNodeId, optionLabel: opt.label, timestamp: new Date().toISOString() }],
+            events: [{
+              nodeId: currentNodeId,
+              selectedLabel: opt.label,
+              optionLabel: opt.label,
+              timestamp: new Date().toISOString(),
+            }],
           })
           .catch(() => {});
       }

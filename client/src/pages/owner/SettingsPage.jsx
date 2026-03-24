@@ -8,6 +8,7 @@ import Button from '../../components/ui/Button.jsx';
 import Input from '../../components/ui/Input.jsx';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import { subscribeForNewOrderNotifications, isPushSupported, getNotificationPermission } from '../../utils/ownerPush.js';
+import { getSegmentPlanName } from '../../config/plans.js';
 
 const SEGMENTS = [
   { value: 'cafe', label: 'Cafe', desc: 'Counter service, simple menu', emoji: '☕' },
@@ -718,7 +719,7 @@ export default function SettingsPage() {
       <Card>
         <h2 className="mb-1 text-lg font-semibold text-gray-900">Current plan</h2>
         <p className="text-sm text-gray-500">
-          {restaurant?.plan?.tier ? `${restaurant.plan.tier.charAt(0).toUpperCase()}${restaurant.plan.tier.slice(1)}` : 'Unknown'}
+          {restaurant ? getSegmentPlanName(restaurant) : 'Unknown'}
           {restaurant?.plan?.isActive === false && ' (inactive)'}
         </p>
       </Card>

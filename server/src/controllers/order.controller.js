@@ -1535,6 +1535,13 @@ export async function updateOrderStatus(req, res, next) {
       }
     }
     if (status === 'ready') update.readyAt = new Date();
+    if (status === 'served' && req.body.paymentMethod) {
+      const validMethods = ['cash', 'upi', 'card', 'online', 'manual'];
+      if (validMethods.includes(req.body.paymentMethod)) {
+        update.paymentMethod = req.body.paymentMethod;
+      }
+    }
+    if (status === 'served') update.servedAt = new Date();
     const order = await Order.findOneAndUpdate(
       { _id: orderId, restaurantId },
       { $set: update },

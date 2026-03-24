@@ -2605,13 +2605,69 @@ export async function getOrderingFlow(req, res, next) {
   try {
     const { restaurantId } = req.params;
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('settings.orderingFlow isSuspended')
+      .select('settings.guidedFlow settings.orderingFlow isSuspended')
       .lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
     if (restaurant.isSuspended) return res.status(403).json({ error: 'Restaurant unavailable' });
 
-    const flow = restaurant.settings?.orderingFlow || { mode: 'direct' };
-    res.json(flow);
+    const gf = restaurant.settings?.guidedFlow;
+
+    if (!gf || !gf.enabled) {
+      const legacy = restaurant.settings?.orderingFlow;
+      if (legacy?.mode === 'guided' && legacy.decisionTree?.length) {
+        return res.json(legacy);
+      }
+      return res.json({ enabled: false });
+    }
+
+    const rid = restaurant._id;
+    const allItemIds = (gf.nodes || []).flatMap((n) => n.menuItemIds || []);
+
+    const items = allItemIds.length > 0
+      ? await MenuItem.find({
+          _id: { $in: allItemIds },
+          restaurantId: rid,
+          isAvailable: true,
+        })
+          .select('name price imageUrl isVeg category priceVariants')
+          .lean()
+      : [];
+
+    const itemMap = new Map(items.map((it) => [it._id.toString(), it]));
+
+    const resolvedNodes = (gf.nodes || []).map((node) => {
+      if (node.menuItemIds && node.menuItemIds.length > 0) {
+        const resolvedItems = node.menuItemIds
+          .map((id) => itemMap.get(id.toString()))
+          .filter(Boolean)
+          .map((it) => ({
+            _id: it._id,
+            name: it.name,
+            price: it.price,
+            imageUrl: it.imageUrl || null,
+            isVeg: it.isVeg ?? true,
+            priceVariants: it.priceVariants,
+          }));
+        return {
+          id: node.id,
+          label: node.label,
+          imageUrl: node.imageUrl || null,
+          items: resolvedItems,
+        };
+      }
+      return {
+        id: node.id,
+        label: node.label,
+        imageUrl: node.imageUrl || null,
+        children: node.children || [],
+      };
+    });
+
+    res.json({
+      enabled: true,
+      rootChildren: gf.rootChildren || [],
+      nodes: resolvedNodes,
+    });
   } catch (err) {
     next(err);
   }

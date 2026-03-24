@@ -23,6 +23,9 @@ import {
   IconRoomService,
   IconRoom,
   IconClipboardList,
+  IconBolt,
+  IconRoute,
+  IconLayers,
 } from '../icons/index.jsx';
 
 const ICON_MAP = {
@@ -53,6 +56,9 @@ const ICON_MAP = {
   '/inventory': IconClipboardList,
   '/shift-reports': IconChart,
   '/settings': IconSetup,
+  '/qsr-pos': IconBolt,
+  '/ordering-flow': IconRoute,
+  '/combo-templates': IconLayers,
 };
 
 function renderNavLink(link, onClose) {

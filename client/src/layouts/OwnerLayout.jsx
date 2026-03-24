@@ -9,7 +9,7 @@ import PushNotificationPrompt from '../components/PushNotificationPrompt.jsx';
 import PlanExpiryBanner from '../components/PlanExpiryBanner.jsx';
 import { RestaurantProvider } from '../context/RestaurantContext.jsx';
 import { useAuthStore } from '../store/authStore.js';
-import { hasPlanFeature } from '../config/plans.js';
+import { hasPlanFeature, getSegmentPlanName } from '../config/plans.js';
 import { getLabels } from '../utils/labels.js';
 
 const NAV_GROUPS = [
@@ -109,8 +109,8 @@ export default function OwnerLayout() {
   }
 
   const sidebarGroups = buildSidebarGroups(restaurant, role);
-  const planLabel = role === 'owner' && restaurant?.plan?.tier
-    ? `${restaurant.plan.tier}${restaurant.plan.billingInterval === 'yearly' ? ' (yearly)' : ''}`
+  const planLabel = role === 'owner' && restaurant
+    ? `${getSegmentPlanName(restaurant)}${restaurant.plan?.billingInterval === 'yearly' ? ' (yearly)' : ''}`
     : null;
   const userEmail = role === 'owner' ? restaurant?.owner?.email : user?.email;
   const brandName = restaurant?.name || 'RestroBomb';

@@ -22,6 +22,22 @@ router.put(
   requirePlanFeature('decisionTree'),
   restaurantController.updateOrderingFlow
 );
+router.get('/me/guided-flow', requireRestaurant, requireActivePlan, restaurantController.getGuidedFlow);
+router.put(
+  '/me/guided-flow',
+  requireOwner,
+  requireActivePlan,
+  requirePlanFeature('decisionTree'),
+  restaurantController.updateGuidedFlow
+);
+router.get('/me/fast-pos-flow', requireRestaurant, requireActivePlan, restaurantController.getFastPosFlow);
+router.put(
+  '/me/fast-pos-flow',
+  requireOwner,
+  requireActivePlan,
+  requirePlanFeature('fastPos'),
+  restaurantController.updateFastPosFlow
+);
 
 // ── Print relay endpoints (polled by local relay agent) ──
 router.get('/me/print-jobs', requireRestaurant, restaurantController.getPendingPrintJobs);

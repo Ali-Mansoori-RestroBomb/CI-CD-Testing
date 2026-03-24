@@ -211,12 +211,20 @@ export async function submitTreeAnalytics(req, res, next) {
     if (!Array.isArray(events) || events.length === 0) {
       return res.status(400).json({ error: 'events array required' });
     }
-    const docs = events.slice(0, 50).map((e) => ({
-      restaurantId,
-      nodeId: String(e.nodeId),
-      optionLabel: e.optionLabel ? String(e.optionLabel) : undefined,
-      timestamp: e.timestamp ? new Date(e.timestamp) : new Date(),
-    }));
+    const docs = events.slice(0, 50).map((e) => {
+      const label =
+        e.selectedLabel != null && e.selectedLabel !== ''
+          ? String(e.selectedLabel)
+          : e.optionLabel != null && e.optionLabel !== ''
+            ? String(e.optionLabel)
+            : undefined;
+      return {
+        restaurantId,
+        nodeId: String(e.nodeId),
+        optionLabel: label,
+        timestamp: e.timestamp ? new Date(e.timestamp) : new Date(),
+      };
+    });
     await TreeAnalyticsEvent.insertMany(docs);
     res.json({ ok: true });
   } catch (err) {

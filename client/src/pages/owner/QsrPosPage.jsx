@@ -4,6 +4,7 @@ import { useAuthStore } from '../../store/authStore.js';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Card from '../../components/ui/Card.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
+import TreeFlowBuilder from './TreeFlowBuilder.jsx';
 
 export default function QsrPosPage() {
   const user = useAuthStore((s) => s.user);
@@ -22,6 +23,7 @@ export default function QsrPosPage() {
   const [tokenFlash, setTokenFlash] = useState(null);
   const [variantModal, setVariantModal] = useState(null);
   const [showFrequent, setShowFrequent] = useState(true);
+  const [activeTab, setActiveTab] = useState('pos');
 
   useEffect(() => {
     if (!restaurantId) return;
@@ -187,6 +189,43 @@ export default function QsrPosPage() {
 
   return (
     <div className="flex h-screen flex-col bg-gray-50">
+      <div className="shrink-0 border-b bg-white px-4 py-3">
+        <div className="mb-3 flex gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('pos')}
+            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+              activeTab === 'pos' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'
+            }`}
+          >
+            Quick POS
+          </button>
+          {hasPlanFeature(restaurant, 'fastPos') && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('layout')}
+              className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+                activeTab === 'layout' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'
+              }`}
+            >
+              Configure Layout
+            </button>
+          )}
+        </div>
+      </div>
+
+      {activeTab === 'layout' ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto max-w-4xl p-6">
+            <TreeFlowBuilder
+              getUrl="/restaurants/me/fast-pos-flow"
+              putUrl="/restaurants/me/fast-pos-flow"
+              enableLabel="Enable fast POS layout"
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col">
       <div className="shrink-0 border-b bg-white px-4 py-2">
         <div className="flex items-center gap-4 overflow-x-auto">
           {categories.map((cat) => (
@@ -349,6 +388,8 @@ export default function QsrPosPage() {
               Cancel
             </button>
           </div>
+        </div>
+      )}
         </div>
       )}
     </div>

@@ -67,7 +67,7 @@ import { useWaiterNudge, getCartCategories } from '../hooks/useWaiterNudge.js';
 import { notifyOrderReady } from '../utils/readyNotify.js';
 import GroupCodeInstructionCollapsible from '../components/menu/GroupCodeInstructionCollapsible.jsx';
 import UpsellCard from '../components/menu/UpsellCard.jsx';
-import DecisionTreeView from '../components/DecisionTreeView.jsx';
+import GuidedFlowView from '../components/GuidedFlowView.jsx';
 import ComboBuilder from '../components/ComboBuilder.jsx';
 import UpsellPrompt from '../components/UpsellPrompt.jsx';
 import TokenScreen from '../components/TokenScreen.jsx';
@@ -141,7 +141,6 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [isTakeaway, setIsTakeaway] = useState(false);
   const [kioskMode, setKioskMode] = useState(false);
   const [counterQsrPhase, setCounterQsrPhase] = useState('menu');
-  const [menuCategoryFilter, setMenuCategoryFilter] = useState(null);
   const [comboTemplates, setComboTemplates] = useState([]);
   const [comboBuilderTemplate, setComboBuilderTemplate] = useState(null);
   const [qsrUpsellPrompt, setQsrUpsellPrompt] = useState(null);
@@ -774,13 +773,13 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   useEffect(() => {
     if (!isCounterRoute) {
       setCounterQsrPhase('menu');
-      setMenuCategoryFilter(null);
       setComboTemplates([]);
     }
   }, [isCounterRoute]);
 
   useEffect(() => {
-    if (!isCounterRoute || !tableInfo?.restaurantId || !menu) return;
+    const isQsrSegment = menu?.segment === 'qsr';
+    if ((!isCounterRoute && !isQsrSegment) || !tableInfo?.restaurantId || !menu) return;
     let cancelled = false;
     (async () => {
       try {
@@ -791,11 +790,18 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         if (cancelled) return;
         setComboTemplates(Array.isArray(comboRes.data) ? comboRes.data : []);
         const flow = flowRes.data;
-        if (flow?.mode === 'guided' && Array.isArray(flow.decisionTree) && flow.decisionTree.length > 0) {
+        const legacyGuided =
+          flow?.mode === 'guided' &&
+          Array.isArray(flow.decisionTree) &&
+          flow.decisionTree.length > 0;
+        const newGuided =
+          flow?.enabled === true &&
+          Array.isArray(flow.nodes) &&
+          flow.nodes.length > 0;
+        if (legacyGuided || newGuided) {
           setCounterQsrPhase('tree');
         } else {
           setCounterQsrPhase('menu');
-          setMenuCategoryFilter(null);
         }
       } catch {
         if (!cancelled) setCounterQsrPhase('menu');
@@ -2069,7 +2075,6 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     takeawayEnabled: menu?.takeawayEnabled === true,
     isTakeaway,
     setIsTakeaway,
-    menuCategoryFilter,
     comboTemplates,
     setComboBuilderTemplate,
     addComboTemplateToCart,
@@ -2435,17 +2440,17 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             onDismiss={waiterDismiss}
           />
         )}
-        {isCounterRoute && counterQsrPhase === 'tree' && tableInfo?.restaurantId ? (
-          <DecisionTreeView
+        {(isCounterRoute || menu?.segment === 'qsr') && counterQsrPhase === 'tree' && tableInfo?.restaurantId ? (
+          <GuidedFlowView
             restaurantId={tableInfo.restaurantId}
-            onCategoriesSelected={(cats) => {
-              setMenuCategoryFilter(Array.isArray(cats) ? cats : []);
+            onAddToCart={(item, qty) => addToCart(item, qty)}
+            onDetailOpen={(item) => setSelectedItemDetail(item)}
+            onSkip={() => setCounterQsrPhase('menu')}
+            showAiChat={menu?.planFeatures?.mood ? () => {
               setCounterQsrPhase('menu');
-            }}
-            onSkip={() => {
-              setMenuCategoryFilter(null);
-              setCounterQsrPhase('menu');
-            }}
+              setSmartBarExpanded(true);
+            } : null}
+            planFeatures={menu?.planFeatures}
           />
         ) : (
           <Outlet />
@@ -2541,7 +2546,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         />
       )}
       {/* Cart strip fixed above bottom nav when cart has items; Order → cart page */}
-      {cart.length > 0 && !location.pathname.endsWith('/cart') && !(isCounterRoute && counterQsrPhase === 'tree') && (
+      {cart.length > 0 && !location.pathname.endsWith('/cart') && !((isCounterRoute || menu?.segment === 'qsr') && counterQsrPhase === 'tree') && (
         <div
           className="fixed left-0 right-0 z-30 flex items-center justify-between gap-3 border-t border-gray-200 bg-white px-4 py-3 shadow-[0_-4px_12px_rgba(0,0,0,0.08)]"
           style={{ bottom: 'calc(3.5rem + env(safe-area-inset-bottom, 0px))' }}
@@ -2626,7 +2631,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           </div>
         </div>
       )}
-      {!deliveryOnly && tableSessionId && (
+      {!deliveryOnly && tableSessionId && !location.pathname.endsWith('/cart') && !location.pathname.endsWith('/orders') && !location.pathname.endsWith('/more') && (
         <>
           {staffCallToast && (
             <div
@@ -2674,7 +2679,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           </div>
         </>
       )}
-      {!(isCounterRoute && counterQsrPhase === 'tree') && (
+      {!((isCounterRoute || menu?.segment === 'qsr') && counterQsrPhase === 'tree') && (
         <BottomNav cartCount={cart.length} sessionBasePath={sessionBasePath} />
       )}
     </CustomerSessionContext.Provider>
