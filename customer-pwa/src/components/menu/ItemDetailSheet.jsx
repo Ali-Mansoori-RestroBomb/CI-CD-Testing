@@ -1,8 +1,50 @@
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { Component, useState, useMemo, useEffect, useRef } from 'react';
 import { SPICE_LABELS } from '../../constants/menu.js';
 import { trackUpsell } from '../../api.js';
 
-export default function ItemDetailSheet({
+/** Catches render errors in the detail sheet so RouteErrorBoundary does not take over the whole menu. */
+export class ItemDetailErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          className="fixed inset-0 z-50 flex flex-col bg-black/40"
+          onClick={this.props.onClose}
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Item details error"
+        >
+          <div
+            className="mt-auto rounded-t-2xl bg-white p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="text-center text-sm font-medium text-gray-900">Unable to load item details</p>
+            <p className="mt-1 text-center text-xs text-gray-500">Something went wrong. Try again or pick another item.</p>
+            <button
+              type="button"
+              onClick={this.props.onClose}
+              className="mt-4 w-full rounded-lg border border-gray-300 py-2.5 text-sm font-medium text-gray-800"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function ItemDetailSheetInner({
   item,
   effectivePrice,
   quantity,
@@ -20,17 +62,17 @@ export default function ItemDetailSheet({
 }) {
   const [selectedModsByGroup, setSelectedModsByGroup] = useState({});
   const sizeNudgeTrackedRef = useRef(false);
-  if (!item) return null;
-  const itemId = item._id?.toString?.() ?? item._id;
-  const modifierGroups = Array.isArray(item.modifierGroups) ? item.modifierGroups : [];
+  const itemId = item?._id?.toString?.() ?? item?._id;
+  const modifierGroups = Array.isArray(item?.modifierGroups) ? item.modifierGroups : [];
   const selectedModifiers = useMemo(() => {
     const out = [];
     modifierGroups.forEach((grp) => {
-      const chosen = selectedModsByGroup[grp?.id];
-      const opts = grp?.options;
-      if (chosen && Array.isArray(opts)) {
+      if (!grp || grp?.id == null) return;
+      const chosen = selectedModsByGroup[grp.id];
+      const opts = Array.isArray(grp?.options) ? grp.options : [];
+      if (chosen != null && opts.length > 0) {
         const opt = opts.find((o) => o?.id === chosen);
-        if (opt) out.push({ modifierGroupId: grp.id, optionId: opt.id, label: opt.label, priceAdjust: Number(opt.priceAdjust) || 0 });
+        if (opt) out.push({ modifierGroupId: grp.id, optionId: opt.id, label: opt?.label ?? '', priceAdjust: Number(opt?.priceAdjust) || 0 });
       }
     });
     return out;
@@ -40,7 +82,7 @@ export default function ItemDetailSheet({
   const totalPrice = (safeEffectivePrice + modifierTotal) * quantity;
 
   const aggressiveness = upsellConfig?.aggressiveness ?? 'moderate';
-  const variantsArray = Array.isArray(item.priceVariants) ? item.priceVariants : [];
+  const variantsArray = Array.isArray(item?.priceVariants) ? item.priceVariants : [];
   const showSizeNudge = (aggressiveness === 'moderate' || aggressiveness === 'active') &&
     variantsArray.length > 1 && showVariantSelector;
 
@@ -81,6 +123,14 @@ export default function ItemDetailSheet({
     }
   };
 
+  if (!item) return null;
+
+  const displayName = item?.name ?? 'Item';
+  const imageSrc = item?.imageUrl ?? item?.image;
+  const description = item?.description;
+  const spiceKey = item?.spiceLevel;
+  const spiceLabel = spiceKey && spiceKey !== 'none' ? SPICE_LABELS?.[spiceKey] : null;
+
   return (
     <div
       className="fixed inset-0 z-50 flex flex-col bg-black/40"
@@ -95,7 +145,7 @@ export default function ItemDetailSheet({
       >
         <div className="flex-1 overflow-y-auto p-4">
           <div className="mb-3 flex items-center justify-between">
-            <h3 className="text-lg font-semibold text-gray-900">{item.name}</h3>
+            <h3 className="text-lg font-semibold text-gray-900">{displayName}</h3>
             <button
               type="button"
               onClick={onClose}
@@ -105,21 +155,21 @@ export default function ItemDetailSheet({
               ×
             </button>
           </div>
-          {item.imageUrl && (
+          {imageSrc && (
             <img
-              src={item.imageUrl}
+              src={imageSrc}
               alt=""
               className="mb-4 w-full rounded-xl object-cover"
               style={{ maxHeight: '220px' }}
             />
           )}
           <div className="mb-2 flex flex-wrap gap-1.5">
-            {item.isVeg !== false && (
+            {item?.isVeg !== false && (
               <span className="rounded bg-green-100 px-1.5 py-0.5 text-xs text-green-800">Veg</span>
             )}
-            {item.spiceLevel && item.spiceLevel !== 'none' && SPICE_LABELS[item.spiceLevel] && (
+            {spiceLabel && (
               <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800">
-                {SPICE_LABELS[item.spiceLevel]}
+                {spiceLabel}
               </span>
             )}
             {isSuggested && (
@@ -128,8 +178,8 @@ export default function ItemDetailSheet({
               </span>
             )}
           </div>
-          {item.description && (
-            <p className="mb-3 text-sm text-gray-600">{item.description}</p>
+          {description && (
+            <p className="mb-3 text-sm text-gray-600">{description}</p>
           )}
           {variantsArray.length > 0 && showVariantSelector ? (
             <div className="mb-3">
@@ -141,14 +191,14 @@ export default function ItemDetailSheet({
                     <button
                       key={v?.key ?? v?.label ?? idx}
                       type="button"
-                      onClick={() => onVariantSelect(itemId, { key: v.key, label: v.label, price: v.price })}
+                      onClick={() => onVariantSelect(itemId, { key: v?.key, label: v?.label, price: v?.price })}
                       className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${
                         isSelected
                           ? 'border-primary-600 bg-primary-50 text-primary-700'
                           : 'border-gray-300 bg-white text-gray-700'
                       }`}
                     >
-                      {v.label} — ₹{v.price}
+                      {v?.label} — ₹{v?.price}
                     </button>
                   );
                 })}
@@ -160,12 +210,12 @@ export default function ItemDetailSheet({
                   className="mt-2 flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-sm text-amber-800 transition-colors hover:bg-amber-100"
                 >
                   <span className="text-base">✨</span>
-                  Only ₹{sizeNudgeInfo.diff} more for {sizeNudgeInfo.nextVariant.label}
+                  Only ₹{sizeNudgeInfo.diff} more for {sizeNudgeInfo.nextVariant?.label}
                 </button>
               )}
             </div>
           ) : (
-            <p className="mb-3 font-medium text-gray-900">₹{effectivePrice}</p>
+            <p className="mb-3 font-medium text-gray-900">₹{safeEffectivePrice}</p>
           )}
           {modifierGroups.length > 0 && (
             <div className="mb-3 space-y-2">
@@ -176,24 +226,26 @@ export default function ItemDetailSheet({
                     {grp?.required ? ' *' : ''}
                   </p>
                   <div className="mt-1 flex flex-wrap gap-2">
-                    {(Array.isArray(grp?.options) ? grp.options : []).map((opt) => {
-                      const isSelected = selectedModsByGroup[grp.id] === opt.id;
+                    {(Array.isArray(grp?.options) ? grp.options : []).map((opt, oidx) => {
+                      if (!opt) return null;
+                      const optId = opt?.id ?? `opt-${oidx}`;
+                      const isSelected = selectedModsByGroup[grp?.id] === optId;
                       return (
                         <button
-                          key={opt.id}
+                          key={optId}
                           type="button"
                           onClick={() =>
                             setSelectedModsByGroup((p) => ({
                               ...p,
-                              [grp.id]: grp.max <= 1 ? (isSelected ? undefined : opt.id) : opt.id,
+                              [grp?.id]: (grp?.max ?? 1) <= 1 ? (isSelected ? undefined : optId) : optId,
                             }))
                           }
                           className={`rounded-lg border px-3 py-1.5 text-sm ${
                             isSelected ? 'border-primary-600 bg-primary-50 text-primary-700' : 'border-gray-300 bg-white text-gray-700'
                           }`}
                         >
-                          {opt.label}
-                          {Number(opt.priceAdjust) > 0 ? ` +₹${opt.priceAdjust}` : ''}
+                          {opt?.label ?? 'Option'}
+                          {Number(opt?.priceAdjust) > 0 ? ` +₹${opt.priceAdjust}` : ''}
                         </button>
                       );
                     })}
@@ -242,7 +294,7 @@ export default function ItemDetailSheet({
               onAddToCart(
                 item,
                 quantity,
-                effectivePrice + modifierTotal,
+                safeEffectivePrice + modifierTotal,
                 selectedVariant?.key,
                 selectedVariant?.label,
                 selectedModifiers.length ? selectedModifiers : undefined
@@ -255,5 +307,13 @@ export default function ItemDetailSheet({
         </div>
       </div>
     </div>
+  );
+}
+
+export default function ItemDetailSheet(props) {
+  return (
+    <ItemDetailErrorBoundary onClose={props.onClose}>
+      <ItemDetailSheetInner {...props} />
+    </ItemDetailErrorBoundary>
   );
 }

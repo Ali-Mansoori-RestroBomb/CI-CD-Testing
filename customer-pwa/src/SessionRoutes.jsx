@@ -1,5 +1,6 @@
 import { Routes, Route, Navigate, useParams } from 'react-router-dom';
 import CustomerSessionLayout from './layouts/CustomerSessionLayout.jsx';
+import KioskSessionLayout from './layouts/KioskSessionLayout.jsx';
 import MenuTab from './pages/customer/MenuTab.jsx';
 import OrdersPage from './pages/customer/OrdersPage.jsx';
 import CartPage from './pages/customer/CartPage.jsx';
@@ -44,6 +45,32 @@ export function SessionRoutesDelivery() {
         <Route path="cart" element={<CartPage />} />
         <Route path="more" element={<MorePage />} />
       </Route>
+    </Routes>
+  );
+}
+
+export function SessionRoutesCounter() {
+  const { restaurantId, tableToken } = useParams();
+  const indexRedirectTo =
+    restaurantId && tableToken ? `/r/${restaurantId}/counter/${tableToken}/menu` : 'menu';
+  debug('SessionRoutes', 'SessionRoutesCounter render');
+  return (
+    <Routes>
+      <Route path="*" element={<CustomerSessionLayout counterOnly />}>
+        <Route index element={<Navigate to={indexRedirectTo} replace />} />
+        <Route path="menu" element={<MenuTab />} />
+        <Route path="orders" element={<OrdersPage />} />
+        <Route path="cart" element={<CartPage />} />
+      </Route>
+    </Routes>
+  );
+}
+
+export function SessionRoutesKiosk() {
+  debug('SessionRoutes', 'SessionRoutesKiosk render');
+  return (
+    <Routes>
+      <Route path="*" element={<KioskSessionLayout />} />
     </Routes>
   );
 }

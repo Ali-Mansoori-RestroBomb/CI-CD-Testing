@@ -2,10 +2,13 @@ import express from 'express';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as publicController from '../controllers/public.controller.js';
 import * as uploadController from '../controllers/upload.controller.js';
+import { submitTreeAnalytics } from '../controllers/qsrAi.controller.js';
 
 const router = express.Router();
 router.use(validateObjectId('restaurantId', 'entryId', 'orderId', 'groupId'));
 
+router.post('/restaurants/:restaurantId/check-delivery', publicController.checkDelivery);
+router.get('/geocode-pincode/:pincode', publicController.geocodePincode);
 router.get('/resolve-slug/:slug', publicController.resolveSlug);
 router.get('/tables/resolve', publicController.resolveTable);
 router.post('/tables/start-session', publicController.startTableSession);
@@ -24,6 +27,7 @@ router.get('/restaurants/:restaurantId/customer-history', publicController.getCu
 router.post('/restaurants/:restaurantId/mood-suggestions', publicController.getMoodSuggestions);
 router.post('/restaurants/:restaurantId/menu-chat', publicController.menuChat);
 router.post('/restaurants/:restaurantId/bill-request', publicController.requestBill);
+router.post('/call-staff', publicController.callStaff);
 router.get('/restaurants/:restaurantId/session-status', publicController.getSessionStatus);
 router.post('/restaurants/:restaurantId/session-recover', publicController.recoverSession);
 router.post('/restaurants/:restaurantId/group/start', publicController.startGroup);
@@ -39,5 +43,10 @@ router.post('/reviews', publicController.submitReview);
 router.post('/complaints', publicController.submitComplaint);
 router.post('/leads', publicController.submitLead);
 router.post('/upload-photo', uploadController.uploadPhoto);
+router.get('/restaurants/:restaurantId/resolve-counter', publicController.resolveCounter);
+router.post('/restaurants/:restaurantId/tree-analytics', submitTreeAnalytics);
+router.get('/orders/:orderId/queue-position', publicController.getQueuePosition);
+router.get('/restaurants/:restaurantId/ordering-flow', publicController.getOrderingFlow);
+router.get('/restaurants/:restaurantId/combo-templates', publicController.getPublicComboTemplates);
 
 export default router;

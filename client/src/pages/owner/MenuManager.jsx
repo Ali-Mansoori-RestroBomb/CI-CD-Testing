@@ -32,13 +32,20 @@ const VARIANT_TEMPLATES = [
 
 const CAFE_TEMPLATE_ORDER = ['small_medium_large', 'hot_iced', 'single_double', 'by_piece', 'half_full', 'quarter_half_full', 'handi_plate', 'plate_bowl_thali', 'ac_non_ac', 'custom'];
 
+const CLOUD_KITCHEN_EXCLUDED_TEMPLATES = new Set(['ac_non_ac', 'handi_plate', 'plate_bowl_thali']);
+
 function getOrderedTemplates(segment) {
-  if (segment !== 'cafe') return VARIANT_TEMPLATES;
-  return [...VARIANT_TEMPLATES].sort((a, b) => {
-    const ai = CAFE_TEMPLATE_ORDER.indexOf(a.id);
-    const bi = CAFE_TEMPLATE_ORDER.indexOf(b.id);
-    return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
-  });
+  let templates = VARIANT_TEMPLATES;
+  if (segment === 'cloud_kitchen') {
+    templates = templates.filter((t) => !CLOUD_KITCHEN_EXCLUDED_TEMPLATES.has(t.id));
+  } else if (segment === 'cafe') {
+    templates = [...templates].sort((a, b) => {
+      const ai = CAFE_TEMPLATE_ORDER.indexOf(a.id);
+      const bi = CAFE_TEMPLATE_ORDER.indexOf(b.id);
+      return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
+    });
+  }
+  return templates;
 }
 
 export default function MenuManager() {
@@ -49,6 +56,9 @@ export default function MenuManager() {
   const isCafe = restaurant?.segment === 'cafe';
   const orderedTemplates = getOrderedTemplates(restaurant?.segment);
   const canImportCsv = restaurant && hasPlanFeature(restaurant, 'csvImport');
+  const canInventory = restaurant && hasPlanFeature(restaurant, 'inventory');
+  const canFixedCombo = restaurant?.segment === 'qsr' && hasPlanFeature(restaurant, 'fixedCombos');
+  const [preparations, setPreparations] = useState([]);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -83,6 +93,8 @@ export default function MenuManager() {
     availableInSlots: [],
     stockTrackingEnabled: false,
     dailyStock: '',
+    isCombo: false,
+    comboItems: [],
   });
   const [uploadingImage, setUploadingImage] = useState(false);
   const [categories, setCategories] = useState([]);
@@ -101,8 +113,14 @@ export default function MenuManager() {
   const [bulkTemplateId, setBulkTemplateId] = useState('');
   const [bulkCategory, setBulkCategory] = useState('');
   const [bulkApplying, setBulkApplying] = useState(false);
+  const [showImportCardExpanded, setShowImportCardExpanded] = useState(false);
   const csvFileInputRef = useRef(null);
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  const isRestroLike = ['restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel'].includes(restaurant?.segment);
+  const isCafeOrQsr = ['cafe', 'qsr'].includes(restaurant?.segment);
+  const isCloudKitchen = restaurant?.segment === 'cloud_kitchen';
+  const [showCustomization, setShowCustomization] = useState(isCafeOrQsr);
+  const [showVisibility, setShowVisibility] = useState(false);
+  const [showKitchen, setShowKitchen] = useState(isRestroLike || isCloudKitchen);
 
   const isAcceptableCsvFile = (file) =>
     file && file.type && (file.type === 'text/csv' || file.type === 'text/plain' || file.name?.toLowerCase().endsWith('.csv') || file.name?.toLowerCase().endsWith('.txt'));
@@ -163,6 +181,17 @@ export default function MenuManager() {
   }, [restaurantId]);
 
   useEffect(() => {
+    if (!restaurantId || !canInventory) {
+      setPreparations([]);
+      return;
+    }
+    axios
+      .get(`/restaurants/${restaurantId}/inventory/preparations`)
+      .then(({ data }) => setPreparations(Array.isArray(data) ? data : []))
+      .catch(() => setPreparations([]));
+  }, [restaurantId, canInventory]);
+
+  useEffect(() => {
     setLoading(true);
     fetchItems();
   }, [restaurantId, categoryFilter, availabilityFilter, vegFilter, searchQuery]);
@@ -197,6 +226,8 @@ export default function MenuManager() {
       availableInSlots: [],
       stockTrackingEnabled: false,
       dailyStock: '',
+      isCombo: false,
+      comboItems: [],
     });
     setEditingId(null);
     setShowForm(false);
@@ -204,7 +235,7 @@ export default function MenuManager() {
 
   const usePriceVariants = form.priceVariants.length > 0;
   const applyVariantTemplate = (templateId) => {
-    const t = VARIANT_TEMPLATES.find((x) => x.id === templateId);
+    const t = orderedTemplates.find((x) => x.id === templateId);
     if (!t) return;
     setForm((p) => ({
       ...p,
@@ -337,17 +368,38 @@ export default function MenuManager() {
             required: !!g.required,
             min: Math.max(0, Number(g.min) || 0),
             max: Math.max(1, Number(g.max) || 1),
-            options: (g.options || []).map((o, i) => ({
-              id: (o.id || '').trim() || `opt_${i}`,
-              label: (o.label || '').trim() || 'Option',
-              priceAdjust: Number(o.priceAdjust) || 0,
-            })),
+            options: (g.options || []).map((o, i) => {
+              const row = {
+                id: (o.id || '').trim() || `opt_${i}`,
+                label: (o.label || '').trim() || 'Option',
+                priceAdjust: Number(o.priceAdjust) || 0,
+              };
+              if (o.preparationId) row.preparationId = o.preparationId;
+              return row;
+            }),
           }))
         : undefined,
       availableInSlots: Array.isArray(form.availableInSlots) && form.availableInSlots.length > 0 ? form.availableInSlots : undefined,
       stockTrackingEnabled: !!form.stockTrackingEnabled,
       dailyStock: form.stockTrackingEnabled ? (Number(form.dailyStock) || 0) : 0,
     };
+    if (canFixedCombo && form.isCombo) {
+      payload.isCombo = true;
+      payload.comboItems = (form.comboItems || [])
+        .filter((c) => c.menuItemId)
+        .map((c) => ({
+          menuItemId: c.menuItemId,
+          quantity: Math.max(1, Number(c.quantity) || 1),
+          ...(c.variantId ? { variantId: String(c.variantId).slice(0, 80) } : {}),
+        }));
+      if (payload.comboItems.length === 0) {
+        setError('Add at least one component item for a combo');
+        return;
+      }
+    } else {
+      payload.isCombo = false;
+      payload.comboItems = undefined;
+    }
     if (editingId) {
       axios
         .patch(`/restaurants/${restaurantId}/menu/items/${editingId}`, payload)
@@ -376,6 +428,68 @@ export default function MenuManager() {
       .delete(`/restaurants/${restaurantId}/menu/items/${itemId}`)
       .then(() => { fetchCategories(); fetchItems(); })
       .catch(() => setError('Delete failed'));
+  };
+
+  const handleDuplicate = (item) => {
+    setForm({
+      category: item.category,
+      name: `${item.name} (copy)`,
+      description: item.description || '',
+      price: item.price,
+      imageUrl: item.imageUrl || '',
+      isVeg: item.isVeg !== false,
+      isJain: item.isJain === true,
+      isVegan: item.isVegan === true,
+      spiceLevel: item.spiceLevel || 'none',
+      prepTime: item.prepTime ?? 10,
+      sortOrder: item.sortOrder ?? 0,
+      courseOrder: item.courseOrder ?? 3,
+      stationName: item.stationName || '',
+      priceVariants: Array.isArray(item.priceVariants) && item.priceVariants.length > 0
+        ? item.priceVariants.map((v) => ({ key: v.key, label: v.label, price: v.price }))
+        : [],
+      variantType: item.variantType || '',
+      ingredients: item.ingredients || '',
+      allergens: Array.isArray(item.allergens) ? item.allergens.join(', ') : (item.allergens || ''),
+      tasteProfile: item.tasteProfile || '',
+      unavailableReason: '',
+      isTodaysSpecial: item.isTodaysSpecial === true,
+      isChefSpecial: item.isChefSpecial === true,
+      isManualBestseller: item.isManualBestseller === true,
+      isLimitedTime: item.isLimitedTime === true,
+      limitedUntil: item.limitedUntil ? (typeof item.limitedUntil === 'string' ? item.limitedUntil.slice(0, 10) : new Date(item.limitedUntil).toISOString().slice(0, 10)) : '',
+      modifierGroups: Array.isArray(item.modifierGroups) && item.modifierGroups.length > 0
+        ? item.modifierGroups.map((g) => ({
+            id: g.id || `grp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+            name: g.name || '',
+            required: !!g.required,
+            min: g.min ?? 0,
+            max: g.max ?? 1,
+            options: (g.options || []).map((o) => ({
+              id: o.id || `opt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+              label: o.label || '',
+              priceAdjust: Number(o.priceAdjust) || 0,
+              preparationId: o.preparationId ? String(o.preparationId) : '',
+            })),
+          }))
+        : [],
+      availableInSlots: Array.isArray(item.availableInSlots) ? [...item.availableInSlots] : [],
+      stockTrackingEnabled: item.stockTrackingEnabled === true,
+      dailyStock: item.dailyStock || '',
+      isCombo: item.isCombo === true,
+      comboItems: Array.isArray(item.comboItems)
+        ? item.comboItems.map((c) => ({
+            menuItemId: c.menuItemId?._id?.toString?.() ?? c.menuItemId?.toString?.() ?? c.menuItemId,
+            quantity: c.quantity || 1,
+            variantId: c.variantId,
+          }))
+        : [],
+    });
+    setEditingId(null);
+    setShowForm(true);
+    setShowCustomization(true);
+    setShowVisibility(true);
+    setShowKitchen(true);
   };
 
   const startEdit = (item) => {
@@ -413,19 +527,35 @@ export default function MenuManager() {
             required: !!g.required,
             min: g.min ?? 0,
             max: g.max ?? 1,
-            options: (g.options || []).map((o) => ({ id: o.id || '', label: o.label || '', priceAdjust: Number(o.priceAdjust) || 0 })),
+            options: (g.options || []).map((o) => ({
+              id: o.id || '',
+              label: o.label || '',
+              priceAdjust: Number(o.priceAdjust) || 0,
+              preparationId: o.preparationId ? String(o.preparationId) : '',
+            })),
           }))
         : [],
       availableInSlots: Array.isArray(item.availableInSlots) ? [...item.availableInSlots] : [],
       stockTrackingEnabled: item.stockTrackingEnabled === true,
       dailyStock: item.dailyStock || '',
+      isCombo: item.isCombo === true,
+      comboItems: Array.isArray(item.comboItems)
+        ? item.comboItems.map((c) => ({
+            menuItemId: c.menuItemId?._id?.toString?.() ?? c.menuItemId?.toString?.() ?? c.menuItemId,
+            quantity: c.quantity || 1,
+            variantId: c.variantId,
+          }))
+        : [],
     });
     setEditingId(item._id);
     setShowForm(true);
+    setShowCustomization(true);
+    setShowVisibility(true);
+    setShowKitchen(true);
   };
 
   const handleBulkApplyVariants = async () => {
-    const t = VARIANT_TEMPLATES.find((x) => x.id === bulkTemplateId);
+    const t = orderedTemplates.find((x) => x.id === bulkTemplateId);
     if (!t || t.variants.length === 0 || !bulkCategory || !restaurantId) return;
     setBulkApplying(true);
     setError('');
@@ -485,9 +615,27 @@ export default function MenuManager() {
 
       {!showImport && (
         <div className="mb-6 rounded-xl border border-primary-100 bg-primary-50/50 p-4">
-          <h3 className="mb-1 text-sm font-semibold text-gray-900">Import / Zomato</h3>
+          <div
+            className="flex cursor-pointer items-center justify-between"
+            onClick={() => items.length > 0 && setShowImportCardExpanded((v) => !v)}
+            onKeyDown={(e) => { if (items.length > 0 && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setShowImportCardExpanded((v) => !v); } }}
+            role={items.length > 0 ? 'button' : undefined}
+            tabIndex={items.length > 0 ? 0 : undefined}
+          >
+            <h3 className="text-sm font-semibold text-gray-900">Import / Zomato</h3>
+            {items.length > 0 && (
+              <span className="text-xs text-gray-500">
+                {showImportCardExpanded ? 'Collapse' : 'Expand'}
+                <svg className={`ml-1 inline h-4 w-4 ${showImportCardExpanded ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                </svg>
+              </span>
+            )}
+          </div>
+          {(showImportCardExpanded || items.length === 0) && (
+            <>
           {restaurant?.settings?.previousSystem && restaurant.settings.previousSystem !== 'none' && (
-            <p className="mb-2 text-sm text-gray-700">
+                <p className="mb-2 mt-2 text-sm text-gray-700">
               You&apos;re switching from {restaurant.settings.previousSystem === 'petpooja' ? 'Petpooja' : restaurant.settings.previousSystem === 'posist' ? 'POSist' : restaurant.settings.previousSystem === 'zomato' ? 'Zomato' : restaurant.settings.previousSystem === 'dotpe' ? 'DotPe' : 'Excel/Sheets'} — download our template and follow the guide below.
             </p>
           )}
@@ -512,6 +660,8 @@ export default function MenuManager() {
             <Button variant="secondary" size="sm" onClick={handleSyncZomato}>Sync from Zomato</Button>
             {zomatoSyncMessage && <span className="text-sm text-gray-600">{zomatoSyncMessage}</span>}
           </div>
+            </>
+          )}
         </div>
       )}
 
@@ -615,7 +765,7 @@ export default function MenuManager() {
                 className="rounded border border-gray-300 px-3 py-2 text-sm"
               >
                 <option value="">Select template…</option>
-                {VARIANT_TEMPLATES.filter((t) => t.id !== 'custom' && t.variants.length > 0).map((t) => (
+                {orderedTemplates.filter((t) => t.id !== 'custom' && t.variants.length > 0).map((t) => (
                   <option key={t.id} value={t.id}>{t.label}</option>
                 ))}
               </select>
@@ -652,19 +802,34 @@ export default function MenuManager() {
       ) : showForm ? (
       <Card className="mb-6">
           <form onSubmit={handleSubmit} className="space-y-4">
-            {/* Primary fields — always visible */}
-            <Input
-              label="Category"
+            {/* Section 1 — Essentials */}
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700">Category</label>
+              <input
+                list="category-list"
               value={form.category}
               onChange={(e) => setForm((p) => ({ ...p, category: e.target.value }))}
-              placeholder={isCafe ? 'e.g. Coffee, Snacks, Drinks' : 'e.g. Starters, Mains'}
+                placeholder={isCafe ? 'Select or type e.g. Coffee, Snacks' : isCloudKitchen ? 'Select or type e.g. Combos, Sides' : 'Select or type e.g. Starters'}
               required
-            />
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+              />
+              <datalist id="category-list">
+                {[...new Set(categories)].filter(Boolean).sort().map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </div>
             <Input
               label="Name"
               value={form.name}
               onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
               required
+            />
+            <Input
+              label="Description"
+              value={form.description}
+              onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
+              placeholder="Brief description for customers and AI suggestions"
             />
             <div>
               <label className="mb-2 block text-sm font-medium text-gray-700">Pricing</label>
@@ -775,133 +940,166 @@ export default function MenuManager() {
               </div>
             </div>
 
-            <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
+            <div className="flex flex-wrap gap-4">
               <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={!!form.stockTrackingEnabled}
-                  onChange={(e) => setForm((p) => ({ ...p, stockTrackingEnabled: e.target.checked }))}
-                  className="rounded border-gray-300"
-                />
-                <span className="text-sm font-medium text-gray-700">Track daily stock</span>
+              <input
+                type="checkbox"
+                checked={form.isVeg}
+                onChange={(e) => setForm((p) => ({ ...p, isVeg: e.target.checked }))}
+                className="rounded border-gray-300"
+              />
+                <span className="text-sm font-medium text-gray-700">Vegetarian</span>
               </label>
-              {form.stockTrackingEnabled && (
-                <div className="mt-2">
-                  <label className="mb-1 block text-xs text-gray-600">Daily stock (portions)</label>
-                  <Input
-                    type="number"
-                    min={0}
-                    value={form.dailyStock}
-                    onChange={(e) => setForm((p) => ({ ...p, dailyStock: e.target.value }))}
-                    placeholder="e.g. 20"
-                    className="w-32"
-                  />
-                  <p className="mt-1 text-xs text-gray-500">Resets to this number every midnight. Item auto-disables when sold out.</p>
-                </div>
-              )}
+              <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.isJain}
+                onChange={(e) => setForm((p) => ({ ...p, isJain: e.target.checked }))}
+                className="rounded border-gray-300"
+              />
+                <span className="text-sm font-medium text-gray-700">Jain</span>
+                <span className="text-xs text-gray-500">(no onion, garlic)</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.isVegan}
+                onChange={(e) => setForm((p) => ({ ...p, isVegan: e.target.checked }))}
+                className="rounded border-gray-300"
+              />
+                <span className="text-sm font-medium text-gray-700">Vegan</span>
+                <span className="text-xs text-gray-500">(no dairy, eggs)</span>
+              </label>
             </div>
 
-            {/* Advanced fields — collapsed by default */}
-            <div className="border-t border-gray-200 pt-3">
+            {canFixedCombo && (
+              <div className="rounded-lg border border-indigo-100 bg-indigo-50/60 p-4 space-y-3">
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={!!form.isCombo}
+                    onChange={(e) =>
+                      setForm((p) => ({
+                        ...p,
+                        isCombo: e.target.checked,
+                        comboItems: e.target.checked
+                          ? p.comboItems?.length
+                            ? p.comboItems
+                            : [{ menuItemId: '', quantity: 1 }]
+                          : [],
+                      }))
+                    }
+                    className="rounded border-gray-300"
+                  />
+                  <span className="text-sm font-semibold text-gray-800">This is a fixed combo</span>
+                </label>
+                {form.isCombo && (
+                  <>
+                    <p className="text-xs text-gray-600">
+                      Set the combo price above. Pick component items below; savings vs à la carte are calculated when you save.
+                    </p>
+                    {(form.comboItems || []).map((row, idx) => (
+                      <div key={idx} className="flex flex-wrap items-end gap-2">
+                        <select
+                          className="min-w-[200px] flex-1 rounded border border-gray-300 px-2 py-2 text-sm"
+                          value={row.menuItemId || ''}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setForm((p) => ({
+                              ...p,
+                              comboItems: (p.comboItems || []).map((c, i) => (i === idx ? { ...c, menuItemId: v } : c)),
+                            }));
+                          }}
+                        >
+                          <option value="">Select component…</option>
+                          {items
+                            .filter(
+                              (it) =>
+                                String(it._id) !== String(editingId || '') &&
+                                it.isAvailable !== false &&
+                                !it.isCombo
+                            )
+                            .map((it) => (
+                              <option key={it._id} value={it._id}>
+                                {it.name} — ₹{it.price}
+                              </option>
+                            ))}
+                        </select>
+                        <input
+                          type="number"
+                          min={1}
+                          max={10}
+                          className="w-16 rounded border border-gray-300 px-2 py-2 text-sm"
+                          value={row.quantity || 1}
+                          onChange={(e) =>
+                            setForm((p) => ({
+                              ...p,
+                              comboItems: (p.comboItems || []).map((c, i) =>
+                                i === idx ? { ...c, quantity: Math.max(1, Number(e.target.value) || 1) } : c
+                              ),
+                            }))
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="text-xs text-red-600 hover:underline"
+                          onClick={() =>
+                            setForm((p) => ({
+                              ...p,
+                              comboItems: (p.comboItems || []).filter((_, i) => i !== idx),
+                            }))
+                          }
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() =>
+                        setForm((p) => ({
+                          ...p,
+                          comboItems: [...(p.comboItems || []), { menuItemId: '', quantity: 1 }],
+                        }))
+                      }
+                    >
+                      + Add component
+                    </Button>
+                    {editingId &&
+                      (() => {
+                        const cur = items.find((i) => String(i._id) === String(editingId));
+                        return cur?.comboSavings > 0 ? (
+                          <p className="text-sm font-medium text-green-700">Save ₹{cur.comboSavings} vs buying items separately</p>
+                        ) : null;
+                      })()}
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Section 2 — Customization */}
+            <div className="border-t border-gray-200 pt-4">
               <button
                 type="button"
-                onClick={() => setShowAdvanced((v) => !v)}
-                className="flex items-center gap-1 text-sm font-medium text-gray-500 hover:text-gray-700"
+                onClick={() => setShowCustomization((v) => !v)}
+                className="flex items-center gap-1 text-sm font-medium text-gray-600 hover:text-gray-800"
               >
-                <svg className={`h-4 w-4 transition-transform ${showAdvanced ? 'rotate-90' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <svg className={`h-4 w-4 transition-transform ${showCustomization ? 'rotate-90' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
                 </svg>
-                {showAdvanced ? 'Hide advanced' : 'Show advanced'}
+                Variants, modifiers, spice
               </button>
             </div>
-
-            {showAdvanced && (
+            {showCustomization && (
               <div className="space-y-4 rounded-lg border border-gray-100 bg-surface-50/50 p-4">
-                <Input
-                  label="Description"
-                  value={form.description}
-                  onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
-                />
-                <Input
-                  label="Ingredients (optional)"
-                  value={form.ingredients}
-                  onChange={(e) => setForm((p) => ({ ...p, ingredients: e.target.value }))}
-                  placeholder="e.g. Paneer, tomatoes, spices"
-                />
-                <Input
-                  label="Allergens (optional, comma-separated)"
-                  value={form.allergens}
-                  onChange={(e) => setForm((p) => ({ ...p, allergens: e.target.value }))}
-                  placeholder="e.g. Dairy, Nuts"
-                />
-                <Input
-                  label="Taste profile (optional)"
-                  value={form.tasteProfile}
-                  onChange={(e) => setForm((p) => ({ ...p, tasteProfile: e.target.value }))}
-                  placeholder="e.g. Creamy, mild, smoky"
-                />
-                {editingId && (
-                  <Input
-                    label="Unavailable reason (optional)"
-                    value={form.unavailableReason}
-                    onChange={(e) => setForm((p) => ({ ...p, unavailableReason: e.target.value }))}
-                    placeholder="e.g. Sold out, Not today"
-                    maxLength={100}
-                  />
-                )}
-                <div className="flex flex-wrap gap-4">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={!!form.isTodaysSpecial}
-                      onChange={(e) => setForm((p) => ({ ...p, isTodaysSpecial: e.target.checked }))}
-                      className="rounded border-gray-300"
-                    />
-                    <span className="text-sm font-medium text-gray-700">{labels.todaysSpecial}</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={!!form.isChefSpecial}
-                      onChange={(e) => setForm((p) => ({ ...p, isChefSpecial: e.target.checked }))}
-                      className="rounded border-gray-300"
-                    />
-                    <span className="text-sm font-medium text-gray-700">{labels.chefSpecial}</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={!!form.isLimitedTime}
-                      onChange={(e) => setForm((p) => ({ ...p, isLimitedTime: e.target.checked }))}
-                      className="rounded border-gray-300"
-                    />
-                    <span className="text-sm font-medium text-gray-700">Limited time</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={!!form.isManualBestseller}
-                      onChange={(e) => setForm((p) => ({ ...p, isManualBestseller: e.target.checked }))}
-                      className="rounded border-gray-300"
-                    />
-                    <span className="text-sm font-medium text-gray-700">Show as bestseller</span>
-                  </label>
-                </div>
-                {form.isLimitedTime && (
-                  <div>
-                    <label className="mb-1 block text-sm font-medium text-gray-700">Available until</label>
-                    <input
-                      type="date"
-                      value={form.limitedUntil || ''}
-                      onChange={(e) => setForm((p) => ({ ...p, limitedUntil: e.target.value }))}
-                      className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
-                    />
-                    <p className="mt-1 text-xs text-gray-500">Item will be hidden from menu after this date.</p>
-                  </div>
-                )}
-                <div>
+            <div>
                   <h4 className="mb-2 text-sm font-medium text-gray-700">Modifier groups (e.g. Milk, Syrup)</h4>
-                  <p className="mb-2 text-xs text-gray-500">Customers can add options like Oat milk +₹40 or Vanilla syrup +₹30 per item.</p>
+                  <p className="mb-2 text-xs text-gray-500">
+                    Customers can add options like Oat milk +₹40 or Vanilla syrup +₹30 per item.
+                    {canInventory && ' Link a preparation (Inventory → Preparations) to deduct ingredients when ordered.'}
+                  </p>
                   {(form.modifierGroups || []).map((grp, gi) => (
                     <div key={gi} className="mb-4 rounded-lg border border-gray-200 bg-gray-50 p-3">
                       <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -1007,6 +1205,44 @@ export default function MenuManager() {
                               className="w-16 rounded border border-gray-300 px-2 py-1 text-right text-sm"
                             />
                             <span className="text-xs text-gray-500">₹</span>
+                            {canInventory && (
+                              <select
+                                value={opt.preparationId || ''}
+                                onChange={(e) => {
+                                  const pid = e.target.value;
+                                  const prep = preparations.find((pr) => String(pr._id) === pid);
+                                  setForm((p) => ({
+                                    ...p,
+                                    modifierGroups: (p.modifierGroups || []).map((g, i) =>
+                                      i === gi
+                                        ? {
+                                            ...g,
+                                            options: (g.options || []).map((o, j) =>
+                                              j === oi
+                                                ? {
+                                                    ...o,
+                                                    preparationId: pid,
+                                                    ...(prep ? { label: prep.name, priceAdjust: Number(prep.price) || 0 } : {}),
+                                                  }
+                                                : o
+                                            ),
+                                          }
+                                        : g
+                                    ),
+                                  }));
+                                }}
+                                className="max-w-[140px] rounded border border-gray-300 px-1 py-1 text-xs"
+                                title="Inventory preparation (ingredient deduction)"
+                              >
+                                <option value="">No prep</option>
+                                {preparations.map((pr) => (
+                                  <option key={pr._id} value={pr._id}>
+                                    {pr.name}
+                                    {Number(pr.price) > 0 ? ` ₹${pr.price}` : ' (free)'}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
                             <button
                               type="button"
                               onClick={() =>
@@ -1029,7 +1265,7 @@ export default function MenuManager() {
                             setForm((p) => ({
                               ...p,
                               modifierGroups: (p.modifierGroups || []).map((g, i) =>
-                                i === gi ? { ...g, options: [...(g.options || []), { id: `opt_${Date.now()}`, label: '', priceAdjust: 0 }] } : g
+                                i === gi ? { ...g, options: [...(g.options || []), { id: `opt_${Date.now()}`, label: '', priceAdjust: 0, preparationId: '' }] } : g
                               ),
                             }))
                           }
@@ -1054,53 +1290,142 @@ export default function MenuManager() {
                   </button>
                 </div>
                 <div>
-                  <label className="mb-1 block text-sm font-medium text-gray-700">Veg</label>
-                  <input
-                    type="checkbox"
-                    checked={form.isVeg}
-                    onChange={(e) => setForm((p) => ({ ...p, isVeg: e.target.checked }))}
-                    className="rounded border-gray-300"
-                  />
+                  <label className="mb-1 block text-sm font-medium text-gray-700">Spice level</label>
+              <select
+                value={form.spiceLevel}
+                onChange={(e) => setForm((p) => ({ ...p, spiceLevel: e.target.value }))}
+                className="w-full rounded-lg border border-gray-300 px-3 py-2"
+              >
+                {SPICE_OPTIONS.map((o) => (
+                  <option key={o} value={o}>{o}</option>
+                ))}
+              </select>
+            </div>
+              </div>
+            )}
+
+            {/* Section 3 — Visibility and Promotion */}
+            <div className="border-t border-gray-200 pt-4">
+              <button
+                type="button"
+                onClick={() => setShowVisibility((v) => !v)}
+                className="flex items-center gap-1 text-sm font-medium text-gray-600 hover:text-gray-800"
+              >
+                <svg className={`h-4 w-4 transition-transform ${showVisibility ? 'rotate-90' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                </svg>
+                Specials, slots, sort order
+              </button>
+            </div>
+            {showVisibility && (
+              <div className="space-y-4 rounded-lg border border-gray-100 bg-surface-50/50 p-4">
+                <div className="flex flex-wrap gap-4">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={!!form.isTodaysSpecial}
+                      onChange={(e) => setForm((p) => ({ ...p, isTodaysSpecial: e.target.checked }))}
+                      className="rounded border-gray-300"
+                    />
+                    <span className="text-sm font-medium text-gray-700">{labels.todaysSpecial}</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={!!form.isChefSpecial}
+                      onChange={(e) => setForm((p) => ({ ...p, isChefSpecial: e.target.checked }))}
+                      className="rounded border-gray-300"
+                    />
+                    <span className="text-sm font-medium text-gray-700">{labels.chefSpecial}</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={!!form.isLimitedTime}
+                      onChange={(e) => setForm((p) => ({ ...p, isLimitedTime: e.target.checked }))}
+                      className="rounded border-gray-300"
+                    />
+                    <span className="text-sm font-medium text-gray-700">Limited time</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={!!form.isManualBestseller}
+                      onChange={(e) => setForm((p) => ({ ...p, isManualBestseller: e.target.checked }))}
+                      className="rounded border-gray-300"
+                    />
+                    <span className="text-sm font-medium text-gray-700">Show as bestseller</span>
+                  </label>
                 </div>
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-gray-700">Jain</label>
-                  <input
-                    type="checkbox"
-                    checked={form.isJain}
-                    onChange={(e) => setForm((p) => ({ ...p, isJain: e.target.checked }))}
-                    className="rounded border-gray-300"
-                  />
-                  <span className="ml-1 text-xs text-gray-500">No onion, no garlic</span>
-                </div>
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-gray-700">Vegan</label>
-                  <input
-                    type="checkbox"
-                    checked={form.isVegan}
-                    onChange={(e) => setForm((p) => ({ ...p, isVegan: e.target.checked }))}
-                    className="rounded border-gray-300"
-                  />
-                  <span className="ml-1 text-xs text-gray-500">No dairy, no eggs</span>
-                </div>
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-gray-700">Spice</label>
-                  <select
-                    value={form.spiceLevel}
-                    onChange={(e) => setForm((p) => ({ ...p, spiceLevel: e.target.value }))}
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2"
-                  >
-                    {SPICE_OPTIONS.map((o) => (
-                      <option key={o} value={o}>{o}</option>
-                    ))}
-                  </select>
-                </div>
+                {form.isLimitedTime && (
+                  <div>
+                    <label className="mb-1 block text-sm font-medium text-gray-700">Available until</label>
+                    <input
+                      type="date"
+                      value={form.limitedUntil || ''}
+                      onChange={(e) => setForm((p) => ({ ...p, limitedUntil: e.target.value }))}
+                      className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                    />
+                    <p className="mt-1 text-xs text-gray-500">Item will be hidden from menu after this date.</p>
+                  </div>
+                )}
+            <Input
+              type="number"
+                  label="Sort order"
+                  value={form.sortOrder}
+                  onChange={(e) => setForm((p) => ({ ...p, sortOrder: e.target.value }))}
+                />
+                {Array.isArray(restaurant?.settings?.serviceSlots) && restaurant.settings.serviceSlots.length > 0 && (
+                  <div>
+                    <p className="mb-2 text-sm font-medium text-gray-700">Available in ({labels.serviceSlots?.toLowerCase?.() || 'service slots'})</p>
+                    <p className="mb-2 text-xs text-gray-500">Leave all unchecked for &quot;All slots&quot;</p>
+                    <div className="flex flex-wrap gap-3">
+                      {restaurant.settings.serviceSlots.map((slot) => (
+                        <label key={slot.id} className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={(form.availableInSlots || []).includes(slot.id)}
+                            onChange={(e) => {
+                              const current = form.availableInSlots || [];
+                              if (e.target.checked) {
+                                setForm((p) => ({ ...p, availableInSlots: [...current, slot.id] }));
+                              } else {
+                                setForm((p) => ({ ...p, availableInSlots: current.filter((id) => id !== slot.id) }));
+                              }
+                            }}
+                            className="rounded border-gray-300"
+                          />
+                          <span className="text-sm text-gray-700">{slot.name} ({slot.startTime}–{slot.endTime})</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Section 4 — Kitchen and Stock */}
+            <div className="border-t border-gray-200 pt-4">
+              <button
+                type="button"
+                onClick={() => setShowKitchen((v) => !v)}
+                className="flex items-center gap-1 text-sm font-medium text-gray-600 hover:text-gray-800"
+              >
+                <svg className={`h-4 w-4 transition-transform ${showKitchen ? 'rotate-90' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                </svg>
+                Prep time, station, stock, ingredients
+              </button>
+            </div>
+            {showKitchen && (
+              <div className="space-y-4 rounded-lg border border-gray-100 bg-surface-50/50 p-4">
                 <div className="grid grid-cols-2 gap-3">
                   <Input
                     type="number"
                     label={labels.prepTime + ' (min)'}
-                    value={form.prepTime}
-                    onChange={(e) => setForm((p) => ({ ...p, prepTime: e.target.value }))}
-                  />
+              value={form.prepTime}
+              onChange={(e) => setForm((p) => ({ ...p, prepTime: e.target.value }))}
+            />
                   <div>
                     <label className="mb-1 block text-sm font-medium text-gray-700">{labels.course}</label>
                     <select
@@ -1131,37 +1456,57 @@ export default function MenuManager() {
                     </select>
                   </div>
                 )}
-                <Input
-                  type="number"
-                  label="Sort order"
-                  value={form.sortOrder}
-                  onChange={(e) => setForm((p) => ({ ...p, sortOrder: e.target.value }))}
-                />
-                {Array.isArray(restaurant?.settings?.serviceSlots) && restaurant.settings.serviceSlots.length > 0 && (
-                  <div>
-                    <p className="mb-2 text-sm font-medium text-gray-700">Available in ({labels.serviceSlots?.toLowerCase?.() || 'service slots'})</p>
-                    <p className="mb-2 text-xs text-gray-500">Leave all unchecked for &quot;All slots&quot;</p>
-                    <div className="flex flex-wrap gap-3">
-                      {restaurant.settings.serviceSlots.map((slot) => (
-                        <label key={slot.id} className="flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={(form.availableInSlots || []).includes(slot.id)}
-                            onChange={(e) => {
-                              const current = form.availableInSlots || [];
-                              if (e.target.checked) {
-                                setForm((p) => ({ ...p, availableInSlots: [...current, slot.id] }));
-                              } else {
-                                setForm((p) => ({ ...p, availableInSlots: current.filter((id) => id !== slot.id) }));
-                              }
-                            }}
-                            className="rounded border-gray-300"
-                          />
-                          <span className="text-sm text-gray-700">{slot.name} ({slot.startTime}–{slot.endTime})</span>
-                        </label>
-                      ))}
+                <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={!!form.stockTrackingEnabled}
+                      onChange={(e) => setForm((p) => ({ ...p, stockTrackingEnabled: e.target.checked }))}
+                      className="rounded border-gray-300"
+                    />
+                    <span className="text-sm font-medium text-gray-700">Track daily stock</span>
+                  </label>
+                  {form.stockTrackingEnabled && (
+                    <div className="mt-2">
+                      <label className="mb-1 block text-xs text-gray-600">Daily stock (portions)</label>
+                      <Input
+                        type="number"
+                        min={0}
+                        value={form.dailyStock}
+                        onChange={(e) => setForm((p) => ({ ...p, dailyStock: e.target.value }))}
+                        placeholder="e.g. 20"
+                        className="w-32"
+                      />
+                      <p className="mt-1 text-xs text-gray-500">Resets every midnight. Item auto-disables when sold out.</p>
                     </div>
-                  </div>
+                  )}
+                </div>
+                <Input
+                  label="Ingredients (optional)"
+                  value={form.ingredients}
+                  onChange={(e) => setForm((p) => ({ ...p, ingredients: e.target.value }))}
+                  placeholder="e.g. Paneer, tomatoes, spices"
+                />
+                <Input
+                  label="Allergens (optional, comma-separated)"
+                  value={form.allergens}
+                  onChange={(e) => setForm((p) => ({ ...p, allergens: e.target.value }))}
+                  placeholder="e.g. Dairy, Nuts"
+                />
+                <Input
+                  label="Taste profile (optional)"
+                  value={form.tasteProfile}
+                  onChange={(e) => setForm((p) => ({ ...p, tasteProfile: e.target.value }))}
+                  placeholder="e.g. Creamy, mild, smoky"
+                />
+                {editingId && (
+                  <Input
+                    label="Unavailable reason (optional)"
+                    value={form.unavailableReason}
+                    onChange={(e) => setForm((p) => ({ ...p, unavailableReason: e.target.value }))}
+                    placeholder="e.g. Sold out, Not today"
+                    maxLength={100}
+                  />
                 )}
               </div>
             )}
@@ -1228,13 +1573,11 @@ export default function MenuManager() {
                 <thead>
                   <tr className="border-b border-gray-200 bg-surface-50">
                     <th className="px-4 py-3 font-medium text-gray-600">Image</th>
-                    <th className="px-4 py-3 font-medium text-gray-600">Category</th>
-                    <th className="px-4 py-3 font-medium text-gray-600">Name</th>
-                    <th className="px-4 py-3 font-medium text-gray-600">Description</th>
+                    <th className="px-4 py-3 font-medium text-gray-600">Item</th>
                     <th className="px-4 py-3 font-medium text-gray-600">Price</th>
-                    <th className="px-4 py-3 font-medium text-gray-600">Veg</th>
-                    <th className="px-4 py-3 font-medium text-gray-600">Spice</th>
-                    <th className="px-4 py-3 font-medium text-gray-600">Availability</th>
+                    <th className="px-4 py-3 font-medium text-gray-600">Tags</th>
+                    <th className="px-4 py-3 font-medium text-gray-600">Stock</th>
+                    <th className="px-4 py-3 font-medium text-gray-600">Status</th>
                     <th className="px-4 py-3 font-medium text-gray-600">Actions</th>
                   </tr>
                 </thead>
@@ -1248,9 +1591,12 @@ export default function MenuManager() {
                           <div className="h-10 w-10 rounded bg-gray-200" />
                         )}
                       </td>
-                      <td className="px-4 py-3 text-gray-700">{item.category}</td>
-                      <td className="px-4 py-3 font-medium text-gray-900">{item.name}</td>
-                      <td className="px-4 py-3 max-w-[200px] truncate text-gray-600">{item.description || '—'}</td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-col">
+                          <span className="font-medium text-gray-900">{item.name}</span>
+                          <span className="text-xs text-gray-500">{item.category}</span>
+                        </div>
+                      </td>
                       <td className="px-4 py-3 font-medium text-gray-700">
                         {item.priceVariants?.length > 0
                           ? item.priceVariants.map((v) => `₹${v.price} (${v.label})`).join(' / ')
@@ -1266,28 +1612,34 @@ export default function MenuManager() {
                               LTO{item.limitedUntil ? ` until ${new Date(item.limitedUntil).toLocaleDateString()}` : ''}
                             </Badge>
                           )}
+                          {item.isManualBestseller && <Badge variant="neutral">Bestseller</Badge>}
+                          {item.spiceLevel && item.spiceLevel !== 'none' && <Badge variant="neutral">{item.spiceLevel}</Badge>}
                         </div>
                       </td>
                       <td className="px-4 py-3">
-                        {item.spiceLevel && item.spiceLevel !== 'none' ? <Badge variant="neutral">{item.spiceLevel}</Badge> : '—'}
-                      </td>
-                      <td className="px-4 py-3">
-                        <Badge variant={item.isAvailable ? 'success' : 'danger'}>{item.isAvailable ? 'Available' : 'Unavailable'}</Badge>
-                        {!item.isAvailable && item.unavailableReason && (
-                          <span className="ml-1 text-xs text-gray-500">({item.unavailableReason})</span>
-                        )}
-                        {item.stockTrackingEnabled && (
-                          <span className={`ml-1 text-xs font-medium ${item.stockRemaining <= 0 ? 'text-red-600' : item.stockRemaining < 5 ? 'text-amber-600' : 'text-gray-500'}`}>
-                            {item.stockRemaining <= 0 ? 'SOLD OUT' : `${item.stockRemaining}/${item.dailyStock} left`}
+                        {item.stockTrackingEnabled ? (
+                          <span className={`text-xs font-medium ${item.stockRemaining <= 0 ? 'text-red-600' : item.stockRemaining < 5 ? 'text-amber-600' : 'text-gray-600'}`}>
+                            {item.stockRemaining <= 0 ? 'SOLD OUT' : `${item.stockRemaining}/${item.dailyStock}`}
                           </span>
+                        ) : (
+                          '—'
                         )}
-                        <Button variant="ghost" size="sm" className="ml-1" onClick={() => handleToggleAvailable(item)}>
-                          {item.isAvailable ? 'Off' : 'On'}
-                        </Button>
                       </td>
                       <td className="px-4 py-3">
-                        <div className="flex gap-1">
+                        <div className="flex flex-col gap-0.5">
+                          <Badge variant={item.isAvailable ? 'success' : 'danger'}>{item.isAvailable ? 'Available' : 'Off'}</Badge>
+                        {!item.isAvailable && item.unavailableReason && (
+                            <span className="text-xs text-gray-500 truncate max-w-[120px]" title={item.unavailableReason}>{item.unavailableReason}</span>
+                        )}
+                          <Button variant="ghost" size="sm" className="h-6 w-auto self-start px-1 text-xs" onClick={() => handleToggleAvailable(item)}>
+                            {item.isAvailable ? 'Turn off' : 'Turn on'}
+                        </Button>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-1">
                           <Button variant="secondary" size="sm" onClick={() => startEdit(item)}>Edit</Button>
+                          <Button variant="ghost" size="sm" onClick={() => handleDuplicate(item)}>Duplicate</Button>
                           <Button variant="ghost" size="sm" className="text-danger-600 hover:bg-danger-50" onClick={() => handleDelete(item._id)}>Delete</Button>
                         </div>
                       </td>

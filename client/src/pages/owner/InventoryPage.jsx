@@ -17,6 +17,9 @@ const TABS = [
   { key: 'ingredients', label: 'Ingredients' },
   { key: 'suppliers', label: 'Suppliers' },
   { key: 'recipes', label: 'Recipes' },
+  { key: 'preparations', label: 'Preparations' },
+  { key: 'stock-report', label: 'Stock report' },
+  { key: 'stock-take', label: 'Stock take' },
   { key: 'purchase-orders', label: 'Purchase Orders' },
   { key: 'waste', label: 'Waste Log' },
 ];
@@ -65,6 +68,9 @@ export default function InventoryPage() {
       {tab === 'ingredients' && <IngredientsTab restaurantId={restaurantId} />}
       {tab === 'suppliers' && <SuppliersTab restaurantId={restaurantId} />}
       {tab === 'recipes' && <RecipesTab restaurantId={restaurantId} />}
+      {tab === 'preparations' && <PreparationsTab restaurantId={restaurantId} />}
+      {tab === 'stock-report' && <StockReportTab restaurantId={restaurantId} />}
+      {tab === 'stock-take' && <StockTakeTab restaurantId={restaurantId} />}
       {tab === 'purchase-orders' && <PurchaseOrdersTab restaurantId={restaurantId} />}
       {tab === 'waste' && <WasteTab restaurantId={restaurantId} />}
     </div>
@@ -144,6 +150,7 @@ function IngredientsTab({ restaurantId }) {
     e.preventDefault();
     setError('');
     const payload = { ...form, currentStock: Number(form.currentStock) || 0, minimumStock: Number(form.minimumStock) || 0, costPerUnit: Number(form.costPerUnit) || 0 };
+    if (!editingId && payload.supplierId === '') delete payload.supplierId;
     const req = editingId
       ? axios.patch(`/restaurants/${restaurantId}/inventory/ingredients/${editingId}`, payload)
       : axios.post(`/restaurants/${restaurantId}/inventory/ingredients`, payload);
@@ -382,6 +389,7 @@ function RecipesTab({ restaurantId }) {
   const [menuItems, setMenuItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
+  const [editingRecipeId, setEditingRecipeId] = useState(null);
   const [error, setError] = useState('');
   const [form, setForm] = useState({ menuItemId: '', yield: '1', ingredients: [] });
 
@@ -404,6 +412,7 @@ function RecipesTab({ restaurantId }) {
 
   const resetForm = () => {
     setForm({ menuItemId: '', yield: '1', ingredients: [] });
+    setEditingRecipeId(null);
     setShowForm(false);
   };
 
@@ -417,19 +426,40 @@ function RecipesTab({ restaurantId }) {
 
   const removeIngRow = (idx) => setForm((p) => ({ ...p, ingredients: p.ingredients.filter((_, i) => i !== idx) }));
 
+  const startEditRecipe = (r) => {
+    const mid = r.menuItemId?._id ?? r.menuItemId;
+    setForm({
+      menuItemId: mid ? String(mid) : '',
+      yield: String(r.yield ?? 1),
+      ingredients: (r.ingredients || []).map((ri) => ({
+        ingredientId: ri.ingredientId?._id ? String(ri.ingredientId._id) : String(ri.ingredientId || ''),
+        quantity: String(ri.quantity ?? ''),
+        unit: ri.unit || '',
+      })),
+    });
+    setEditingRecipeId(r._id);
+    setShowForm(true);
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
     setError('');
-    const payload = {
-      menuItemId: form.menuItemId,
-      yield: Number(form.yield) || 1,
-      ingredients: form.ingredients.filter((i) => i.ingredientId && i.quantity).map((i) => ({
-        ingredientId: i.ingredientId,
-        quantity: Number(i.quantity) || 0,
-      })),
-    };
-    axios.post(`/restaurants/${restaurantId}/inventory/recipes`, payload)
-      .then(() => { resetForm(); fetchAll(); })
+    const ingredientsPayload = form.ingredients.filter((i) => i.ingredientId && i.quantity).map((i) => ({
+      ingredientId: i.ingredientId,
+      quantity: Number(i.quantity) || 0,
+      ...(i.unit ? { unit: i.unit } : {}),
+    }));
+    const req = editingRecipeId
+      ? axios.put(`/restaurants/${restaurantId}/inventory/recipes/${editingRecipeId}`, {
+          yield: Number(form.yield) || 1,
+          ingredients: ingredientsPayload,
+        })
+      : axios.post(`/restaurants/${restaurantId}/inventory/recipes`, {
+          menuItemId: form.menuItemId,
+          yield: Number(form.yield) || 1,
+          ingredients: ingredientsPayload,
+        });
+    req.then(() => { resetForm(); fetchAll(); })
       .catch((err) => setError(err.response?.data?.error || 'Save failed'));
   };
 
@@ -444,15 +474,21 @@ function RecipesTab({ restaurantId }) {
     <div className="space-y-4">
       {error && <Alert variant="danger">{error}</Alert>}
       <div className="flex justify-end">
-        <Button onClick={() => { resetForm(); setShowForm(!showForm); }}>{showForm ? 'Cancel' : 'Add Recipe'}</Button>
+        <Button onClick={() => { if (showForm) resetForm(); else setShowForm(true); }}>{showForm ? 'Cancel' : 'Add Recipe'}</Button>
       </div>
       {showForm && (
-        <Card title="Recipe Card">
+        <Card title={editingRecipeId ? 'Edit Recipe' : 'Recipe Card'}>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-sm font-medium text-gray-700">Menu Item *</label>
-                <select value={form.menuItemId} onChange={(e) => setForm((p) => ({ ...p, menuItemId: e.target.value }))} className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" required>
+                <select
+                  value={form.menuItemId}
+                  onChange={(e) => setForm((p) => ({ ...p, menuItemId: e.target.value }))}
+                  disabled={!!editingRecipeId}
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm disabled:bg-gray-100 disabled:cursor-not-allowed"
+                  required={!editingRecipeId}
+                >
                   <option value="">Select menu item...</option>
                   {menuItems.map((m) => <option key={m._id} value={m._id}>{m.name} ({m.category})</option>)}
                 </select>
@@ -481,7 +517,7 @@ function RecipesTab({ restaurantId }) {
             </div>
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={resetForm} type="button">Cancel</Button>
-              <Button type="submit">Save Recipe</Button>
+              <Button type="submit">{editingRecipeId ? 'Update Recipe' : 'Save Recipe'}</Button>
             </div>
           </form>
         </Card>
@@ -489,12 +525,15 @@ function RecipesTab({ restaurantId }) {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {recipes.map((r) => (
           <Card key={r._id} className="relative">
-            <div className="mb-2 flex items-start justify-between">
+            <div className="mb-2 flex items-start justify-between gap-2">
               <div>
                 <h3 className="font-semibold text-gray-900">{r.menuItemId?.name || 'Unknown item'}</h3>
                 <p className="text-xs text-gray-500">{r.menuItemId?.category}</p>
               </div>
-              <Button variant="ghost" size="sm" className="text-red-600" onClick={() => handleDelete(r._id)}>Delete</Button>
+              <div className="flex shrink-0 gap-1">
+                <Button variant="secondary" size="sm" onClick={() => startEditRecipe(r)}>Edit</Button>
+                <Button variant="ghost" size="sm" className="text-red-600" onClick={() => handleDelete(r._id)}>Delete</Button>
+              </div>
             </div>
             <div className="mb-2 text-sm">
               <span className="text-gray-500">Cost: </span>
@@ -517,6 +556,339 @@ function RecipesTab({ restaurantId }) {
         ))}
         {recipes.length === 0 && <p className="col-span-full text-center text-gray-400 py-8">No recipes created yet. Link menu items to their ingredient recipes for automatic cost tracking.</p>}
       </div>
+    </div>
+  );
+}
+
+// ==================== Preparations Tab (add-ons: chutneys, sauces) ====================
+
+function PreparationsTab({ restaurantId }) {
+  const [list, setList] = useState([]);
+  const [ingredients, setIngredients] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [error, setError] = useState('');
+  const [form, setForm] = useState({ name: '', category: '', price: '0', yield: '1', ingredients: [] });
+
+  const fetchAll = useCallback(() => {
+    if (!restaurantId) return;
+    setLoading(true);
+    Promise.all([
+      axios.get(`/restaurants/${restaurantId}/inventory/preparations?active=false`),
+      axios.get(`/restaurants/${restaurantId}/inventory/ingredients`),
+    ])
+      .then(([p, i]) => {
+        setList(p.data);
+        setIngredients(i.data);
+      })
+      .catch(() => setError('Failed to load'))
+      .finally(() => setLoading(false));
+  }, [restaurantId]);
+
+  useEffect(() => { fetchAll(); }, [fetchAll]);
+
+  const resetForm = () => {
+    setForm({ name: '', category: '', price: '0', yield: '1', ingredients: [] });
+    setEditingId(null);
+    setShowForm(false);
+  };
+
+  const addIngRow = () => setForm((p) => ({ ...p, ingredients: [...p.ingredients, { ingredientId: '', quantity: '' }] }));
+  const updateIngRow = (idx, field, val) => setForm((p) => {
+    const updated = [...p.ingredients];
+    updated[idx] = { ...updated[idx], [field]: val };
+    return { ...p, ingredients: updated };
+  });
+  const removeIngRow = (idx) => setForm((p) => ({ ...p, ingredients: p.ingredients.filter((_, i) => i !== idx) }));
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    setError('');
+    const payload = {
+      name: form.name.trim(),
+      category: form.category.trim() || undefined,
+      price: Number(form.price) || 0,
+      yield: Number(form.yield) || 1,
+      ingredients: form.ingredients.filter((i) => i.ingredientId && i.quantity).map((i) => ({
+        ingredientId: i.ingredientId,
+        quantity: Number(i.quantity) || 0,
+      })),
+    };
+    const req = editingId
+      ? axios.patch(`/restaurants/${restaurantId}/inventory/preparations/${editingId}`, payload)
+      : axios.post(`/restaurants/${restaurantId}/inventory/preparations`, payload);
+    req.then(() => { resetForm(); fetchAll(); })
+      .catch((err) => setError(err.response?.data?.error || 'Save failed'));
+  };
+
+  const startEdit = (p) => {
+    setForm({
+      name: p.name || '',
+      category: p.category || '',
+      price: String(p.price ?? 0),
+      yield: String(p.yield ?? 1),
+      ingredients: (p.ingredients || []).map((ri) => ({
+        ingredientId: ri.ingredientId?._id ? String(ri.ingredientId._id) : String(ri.ingredientId || ''),
+        quantity: String(ri.quantity ?? ''),
+      })),
+    });
+    setEditingId(p._id);
+    setShowForm(true);
+  };
+
+  const handleDelete = (id) => {
+    if (!confirm('Deactivate this preparation? It will no longer deduct stock or appear in menu picks.')) return;
+    axios.delete(`/restaurants/${restaurantId}/inventory/preparations/${id}`).then(fetchAll);
+  };
+
+  if (loading) return <Skeleton className="h-40" />;
+
+  return (
+    <div className="space-y-4">
+      {error && <Alert variant="danger">{error}</Alert>}
+      <p className="text-sm text-gray-600">
+        Preparations are add-ons (chutneys, sauces) with optional price. Link them to menu modifier options in Menu Manager; ingredients deduct when customers order.
+      </p>
+      <div className="flex justify-end">
+        <Button onClick={() => { if (showForm) resetForm(); else setShowForm(true); }}>{showForm ? 'Cancel' : 'Add Preparation'}</Button>
+      </div>
+      {showForm && (
+        <Card title={editingId ? 'Edit preparation' : 'New preparation'}>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-sm font-medium text-gray-700">Name *</label>
+                <Input value={form.name} onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))} required placeholder="e.g. Green chutney" />
+              </div>
+              <div>
+                <label className="mb-1 block text-sm font-medium text-gray-700">Category</label>
+                <Input value={form.category} onChange={(e) => setForm((p) => ({ ...p, category: e.target.value }))} placeholder="Chutney, Sauce…" />
+              </div>
+              <div>
+                <label className="mb-1 block text-sm font-medium text-gray-700">Customer price (₹)</label>
+                <Input type="number" min={0} step="any" value={form.price} onChange={(e) => setForm((p) => ({ ...p, price: e.target.value }))} />
+                <p className="mt-0.5 text-xs text-gray-500">0 = complimentary</p>
+              </div>
+              <div>
+                <label className="mb-1 block text-sm font-medium text-gray-700">Yield (portions)</label>
+                <Input type="number" min={0.01} step="any" value={form.yield} onChange={(e) => setForm((p) => ({ ...p, yield: e.target.value }))} />
+              </div>
+            </div>
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-sm font-medium text-gray-700">Ingredients</span>
+                <Button variant="secondary" size="sm" type="button" onClick={addIngRow}>+ Add Row</Button>
+              </div>
+              {form.ingredients.map((row, idx) => (
+                <div key={idx} className="mb-2 flex items-center gap-2">
+                  <select value={row.ingredientId} onChange={(e) => updateIngRow(idx, 'ingredientId', e.target.value)} className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm">
+                    <option value="">Select ingredient...</option>
+                    {ingredients.map((ing) => <option key={ing._id} value={ing._id}>{ing.name} ({ing.unit})</option>)}
+                  </select>
+                  <Input type="number" min={0} step="any" value={row.quantity} onChange={(e) => updateIngRow(idx, 'quantity', e.target.value)} placeholder="Qty" className="w-24" />
+                  <Button variant="ghost" size="sm" className="text-red-600" type="button" onClick={() => removeIngRow(idx)}>×</Button>
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" type="button" onClick={resetForm}>Cancel</Button>
+              <Button type="submit">{editingId ? 'Update' : 'Create'}</Button>
+            </div>
+          </form>
+        </Card>
+      )}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {list.map((p) => (
+          <Card key={p._id} className={!p.isActive ? 'opacity-60' : ''}>
+            <div className="mb-2 flex items-start justify-between gap-2">
+              <div>
+                <h3 className="font-semibold text-gray-900">{p.name}</h3>
+                {p.category && <p className="text-xs text-gray-500">{p.category}</p>}
+              </div>
+              <div className="flex shrink-0 gap-1">
+                {p.isActive && <Button variant="secondary" size="sm" onClick={() => startEdit(p)}>Edit</Button>}
+                {p.isActive && <Button variant="ghost" size="sm" className="text-red-600" onClick={() => handleDelete(p._id)}>Deactivate</Button>}
+              </div>
+            </div>
+            <p className="text-sm text-gray-700">
+              {Number(p.price) > 0 ? `₹${p.price}` : <span className="text-green-700">Free</span>}
+              <span className="ml-2 text-xs text-gray-500">Cost ₹{(p.calculatedCost || 0).toFixed(2)}</span>
+            </p>
+            <p className="text-xs text-gray-500">{p.ingredients?.length || 0} ingredient(s) · yield {p.yield}</p>
+            {!p.isActive && <Badge variant="secondary" className="mt-2">Inactive</Badge>}
+          </Card>
+        ))}
+        {list.length === 0 && <p className="col-span-full py-8 text-center text-gray-400">No preparations yet.</p>}
+      </div>
+    </div>
+  );
+}
+
+// ==================== Stock report ====================
+
+function StockReportTab({ restaurantId }) {
+  const [period, setPeriod] = useState('daily');
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const fetchReport = useCallback(() => {
+    if (!restaurantId) return;
+    setLoading(true);
+    setError('');
+    const d = period === 'monthly' ? date.slice(0, 7) : period === 'yearly' ? date.slice(0, 4) : date;
+    axios
+      .get(`/restaurants/${restaurantId}/inventory/stock-report`, { params: { period, date: d } })
+      .then(({ data: res }) => setData(res))
+      .catch(() => setError('Failed to load report'))
+      .finally(() => setLoading(false));
+  }, [restaurantId, period, date]);
+
+  useEffect(() => { fetchReport(); }, [fetchReport]);
+
+  return (
+    <div className="space-y-4">
+      {error && <Alert variant="danger">{error}</Alert>}
+      <div className="flex flex-wrap items-end gap-3">
+        <div>
+          <label className="mb-1 block text-xs font-medium text-gray-600">Period</label>
+          <select value={period} onChange={(e) => setPeriod(e.target.value)} className="rounded-lg border border-gray-300 px-3 py-2 text-sm">
+            <option value="daily">Daily</option>
+            <option value="monthly">Monthly</option>
+            <option value="yearly">Yearly</option>
+          </select>
+        </div>
+        <div>
+          <label className="mb-1 block text-xs font-medium text-gray-600">{period === 'yearly' ? 'Year' : period === 'monthly' ? 'Month' : 'Date'}</label>
+          <Input
+            type={period === 'yearly' ? 'number' : period === 'monthly' ? 'month' : 'date'}
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            className="w-auto"
+          />
+        </div>
+        <Button variant="secondary" onClick={fetchReport} loading={loading}>Refresh</Button>
+      </div>
+      {loading && !data ? <Skeleton className="h-48" /> : data?.rows && (
+        <Card>
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-sm">
+              <thead>
+                <tr className="border-b text-left text-xs uppercase text-gray-500">
+                  <th className="px-2 py-2">Ingredient</th>
+                  <th className="px-2 py-2">Opening</th>
+                  <th className="px-2 py-2">Purchased</th>
+                  <th className="px-2 py-2">Consumed</th>
+                  <th className="px-2 py-2">Wasted</th>
+                  <th className="px-2 py-2">Produced*</th>
+                  <th className="px-2 py-2">Adjusted</th>
+                  <th className="px-2 py-2">Closing</th>
+                  <th className="px-2 py-2">Live stock</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.rows.map((r) => (
+                  <tr key={r.ingredientId} className="border-b border-gray-100">
+                    <td className="px-2 py-2 font-medium">{r.name}</td>
+                    <td className="px-2 py-2">{r.opening}</td>
+                    <td className="px-2 py-2">{r.purchased}</td>
+                    <td className="px-2 py-2">{r.consumed}</td>
+                    <td className="px-2 py-2">{r.wasted}</td>
+                    <td className="px-2 py-2">{r.produced}</td>
+                    <td className="px-2 py-2">{r.adjusted}</td>
+                    <td className="px-2 py-2">{r.closing}</td>
+                    <td className="px-2 py-2 text-gray-600">{r.currentStock}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-2 text-xs text-gray-500">* Produced column shows prep add-on ingredient usage (from orders). Logs start from when this feature shipped.</p>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function StockTakeTab({ restaurantId }) {
+  const [ingredients, setIngredients] = useState([]);
+  const [counts, setCounts] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+
+  const fetchIng = useCallback(() => {
+    if (!restaurantId) return;
+    setLoading(true);
+    axios
+      .get(`/restaurants/${restaurantId}/inventory/ingredients?active=true`)
+      .then(({ data }) => {
+        setIngredients(data);
+        const m = {};
+        data.forEach((i) => { m[i._id] = String(i.currentStock ?? ''); });
+        setCounts(m);
+      })
+      .catch(() => setError('Failed to load ingredients'))
+      .finally(() => setLoading(false));
+  }, [restaurantId]);
+
+  useEffect(() => { fetchIng(); }, [fetchIng]);
+
+  const submit = () => {
+    setError('');
+    setSubmitting(true);
+    const items = ingredients.map((i) => ({
+      ingredientId: i._id,
+      actualStock: counts[i._id] === '' ? i.currentStock : Number(counts[i._id]),
+    }));
+    axios
+      .post(`/restaurants/${restaurantId}/inventory/stock-take`, { items })
+      .then(({ data }) => { setResult(data.results); fetchIng(); })
+      .catch((err) => setError(err.response?.data?.error || 'Stock take failed'))
+      .finally(() => setSubmitting(false));
+  };
+
+  if (loading) return <Skeleton className="h-64" />;
+
+  return (
+    <div className="space-y-4">
+      {error && <Alert variant="danger">{error}</Alert>}
+      <p className="text-sm text-gray-600">Enter counted stock. Differences are logged as adjustments and inventory is updated.</p>
+      <Card>
+        <div className="max-h-[60vh] space-y-2 overflow-y-auto">
+          {ingredients.map((i) => (
+            <div key={i._id} className="flex flex-wrap items-center gap-2 border-b border-gray-100 py-2">
+              <span className="min-w-[140px] flex-1 font-medium text-gray-900">{i.name}</span>
+              <span className="text-xs text-gray-500">System: {i.currentStock} {i.unit}</span>
+              <Input
+                type="number"
+                step="any"
+                className="w-28"
+                value={counts[i._id] ?? ''}
+                onChange={(e) => setCounts((p) => ({ ...p, [i._id]: e.target.value }))}
+                placeholder="Count"
+              />
+              <span className="text-xs text-gray-500">{i.unit}</span>
+            </div>
+          ))}
+        </div>
+        <Button className="mt-4" onClick={submit} loading={submitting}>Submit stock take</Button>
+      </Card>
+      {result && (
+        <Card title="Last result">
+          <ul className="text-sm space-y-1">
+            {result.filter((r) => r.adjusted).map((r) => (
+              <li key={r.ingredientId} className="text-amber-800">
+                {r.name}: adjusted by {r.delta > 0 ? '+' : ''}{r.delta}
+              </li>
+            ))}
+            {result.every((r) => !r.adjusted) && <li className="text-gray-500">No discrepancies.</li>}
+          </ul>
+        </Card>
+      )}
     </div>
   );
 }

@@ -4,28 +4,30 @@ import axios from '../api/axiosInstance.js';
 import ProtectedOwner from '../components/ProtectedOwner.jsx';
 import AppLayout from '../components/ui/AppLayout.jsx';
 import BillRequestAlert from '../components/BillRequestAlert.jsx';
+import StaffCallListener from '../components/StaffCallListener.jsx';
+import PushNotificationPrompt from '../components/PushNotificationPrompt.jsx';
 import PlanExpiryBanner from '../components/PlanExpiryBanner.jsx';
 import { RestaurantProvider } from '../context/RestaurantContext.jsx';
 import { useAuthStore } from '../store/authStore.js';
-import { hasPlanFeature } from '../config/plans.js';
+import { hasPlanFeature, getSegmentPlanName } from '../config/plans.js';
 import { getLabels } from '../utils/labels.js';
 
 const NAV_GROUPS = [
   { section: 'Live', links: [
     { to: '/dashboard', label: 'Dashboard', roles: ['owner', 'manager'] },
-    { to: '/kitchen', label: 'Kitchen', cafeLabel: 'Pickup Board', cloudLabel: 'KDS', roles: ['owner', 'manager', 'supervisor', 'kitchen'] },
-    { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', hideForCloudKitchen: true, roles: ['owner', 'manager', 'supervisor', 'cashier'] },
-    { to: '/take-order', label: 'Take order', cafeLabel: 'New order', cloudLabel: 'New order', roles: ['owner', 'manager', 'supervisor'] },
+    { to: '/kitchen', label: 'Kitchen', cafeLabel: 'Pickup Board', cloudLabel: 'KDS', qsrLabel: 'Token Board', roles: ['owner', 'manager', 'supervisor', 'kitchen'] },
+    { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', hideForCloudKitchen: true, hideForQsr: true, roles: ['owner', 'manager', 'supervisor', 'cashier'] },
+    { to: '/take-order', label: 'Take order', cafeLabel: 'New order', cloudLabel: 'New order', hideForQsr: true, roles: ['owner', 'manager', 'supervisor'] },
     { to: '/orders', label: 'Orders', roles: ['owner', 'manager', 'supervisor'] },
   ]},
-  { section: 'Menu & Spots', cafeSection: 'Menu & Spots', cloudSection: 'Menu', links: [
+  { section: 'Menu & Spots', cafeSection: 'Menu & Spots', cloudSection: 'Menu', qsrSection: 'Menu & Counter', links: [
     { to: '/menu', label: 'Menu', roles: ['owner', 'manager'] },
-    { to: '/menu/upsell', label: 'Waiter upsell', cafeLabel: 'Counter upsell', feature: 'upsell', roles: ['owner', 'manager'] },
-    { to: '/upsell-settings', label: 'Upsell settings', feature: 'upsell', roles: ['owner', 'manager'] },
+    { to: '/menu/upsell', label: 'Waiter upsell', cafeLabel: 'Counter upsell', hideForQsr: true, feature: 'upsell', roles: ['owner', 'manager'] },
+    { to: '/upsell-settings', label: 'Upsell settings', hideForQsr: true, feature: 'upsell', roles: ['owner', 'manager'] },
     { to: '/menu/intelligence', label: 'Menu Intelligence', feature: 'analytics', roles: ['owner', 'manager'] },
     { to: '/menu/service-slots', label: 'Service slots', cafeLabel: 'Shift hours', roles: ['owner', 'manager'] },
     { to: '/offers', label: 'Offers', roles: ['owner', 'manager'] },
-    { to: '/tables', label: 'Tables', cafeLabel: 'Spots', hideForCloudKitchen: true, roles: ['owner', 'manager', 'cashier'] },
+    { to: '/tables', label: 'Tables', cafeLabel: 'Spots', qsrLabel: 'Counter', hideForCloudKitchen: true, roles: ['owner', 'manager', 'cashier'] },
   ]},
   { section: 'Business', links: [
     { to: '/analytics', label: 'Analytics', feature: 'analytics', roles: ['owner'] },
@@ -42,6 +44,11 @@ const NAV_GROUPS = [
     { to: '/complaints', label: 'Complaints', roles: ['owner', 'manager'] },
     { to: '/marketing', label: 'Marketing', feature: 'push', roles: ['owner', 'manager'] },
   ]},
+  { section: 'QSR', segment: 'qsr', links: [
+    { to: '/qsr-pos', label: 'Fast POS', feature: 'fastPos', roles: ['owner', 'manager', 'supervisor'] },
+    { to: '/ordering-flow', label: 'Ordering flow', feature: 'decisionTree', roles: ['owner', 'manager'] },
+    { to: '/combo-templates', label: 'Combo templates', feature: 'buildYourCombo', roles: ['owner', 'manager'] },
+  ]},
   { section: 'Settings', links: [
     { to: '/settings', label: 'General', roles: ['owner', 'manager'] },
     { to: '/onboarding', label: 'Setup', roles: ['owner', 'manager'] },
@@ -55,22 +62,25 @@ const NAV_GROUPS = [
 function buildSidebarGroups(restaurant, role) {
   const isCafe = restaurant?.segment === 'cafe';
   const isCloudKitchen = restaurant?.segment === 'cloud_kitchen';
+  const isQsr = restaurant?.segment === 'qsr';
 
   return NAV_GROUPS.map((group) => {
+    if (group.segment === 'qsr' && !isQsr) return null;
     const filteredLinks = group.links
       .filter((l) => l.roles.includes(role))
       .filter((l) => !l.feature || !restaurant || hasPlanFeature(restaurant, l.feature))
       .filter((l) => !(isCafe && l.hideForCafe))
       .filter((l) => !(isCloudKitchen && l.hideForCloudKitchen))
+      .filter((l) => !(isQsr && l.hideForQsr))
       .map((l) => ({
         ...l,
-        label: isCloudKitchen && l.cloudLabel ? l.cloudLabel : isCafe && l.cafeLabel ? l.cafeLabel : l.label,
+        label: isQsr && l.qsrLabel ? l.qsrLabel : isCloudKitchen && l.cloudLabel ? l.cloudLabel : isCafe && l.cafeLabel ? l.cafeLabel : l.label,
       }));
 
     if (filteredLinks.length === 0) return null;
 
     return {
-      section: isCloudKitchen && group.cloudSection ? group.cloudSection : isCafe && group.cafeSection ? group.cafeSection : group.section,
+      section: isQsr && group.qsrSection ? group.qsrSection : isCloudKitchen && group.cloudSection ? group.cloudSection : isCafe && group.cafeSection ? group.cafeSection : group.section,
       links: filteredLinks,
     };
   }).filter(Boolean);
@@ -99,8 +109,8 @@ export default function OwnerLayout() {
   }
 
   const sidebarGroups = buildSidebarGroups(restaurant, role);
-  const planLabel = role === 'owner' && restaurant?.plan?.tier
-    ? `${restaurant.plan.tier}${restaurant.plan.billingInterval === 'yearly' ? ' (yearly)' : ''}`
+  const planLabel = role === 'owner' && restaurant
+    ? `${getSegmentPlanName(restaurant)}${restaurant.plan?.billingInterval === 'yearly' ? ' (yearly)' : ''}`
     : null;
   const userEmail = role === 'owner' ? restaurant?.owner?.email : user?.email;
   const brandName = restaurant?.name || 'RestroBomb';
@@ -114,6 +124,7 @@ export default function OwnerLayout() {
         restaurantId={restaurant?._id}
         userRole={role}
       />
+      <StaffCallListener restaurantId={restaurant?._id} />
       {restaurant && isExpired ? (
         <div className="flex min-h-screen flex-col items-center justify-center bg-gray-50 p-4">
           <div className="max-w-md rounded-xl border border-red-200 bg-red-50 p-6 text-center">
@@ -132,6 +143,7 @@ export default function OwnerLayout() {
       ) : (
         <RestaurantProvider restaurant={restaurant} refetchRestaurant={refetchRestaurant}>
           {restaurant && <PlanExpiryBanner restaurant={restaurant} />}
+          <PushNotificationPrompt />
           <AppLayout
             sidebarGroups={sidebarGroups}
             brandName={brandName}

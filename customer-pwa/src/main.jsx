@@ -1,17 +1,15 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import { registerSW } from 'virtual:pwa-register';
 import './index.css';
 import App from './App.jsx';
 import { debug } from './debug.js';
 
 debug('Bootstrap', 'main.jsx running', { dev: import.meta.env.DEV });
 
-// Register SW in production always; in dev too when VAPID is set so push subscription can be created (localhost testing)
 const vapidSet = !!import.meta.env.VITE_VAPID_PUBLIC_KEY;
-if ('serviceWorker' in navigator && (import.meta.env.PROD || vapidSet)) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
-  });
+if (import.meta.env.PROD || vapidSet) {
+  registerSW({ immediate: true });
 }
 
 const root = document.getElementById('root');

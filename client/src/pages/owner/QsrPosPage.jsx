@@ -1,0 +1,397 @@
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import axios from '../../api/axiosInstance.js';
+import { useAuthStore } from '../../store/authStore.js';
+import PageHeader from '../../components/ui/PageHeader.jsx';
+import Card from '../../components/ui/Card.jsx';
+import { hasPlanFeature } from '../../config/plans.js';
+import TreeFlowBuilder from './TreeFlowBuilder.jsx';
+
+export default function QsrPosPage() {
+  const user = useAuthStore((s) => s.user);
+  const restaurantId = user?.restaurantId;
+
+  const [restaurant, setRestaurant] = useState(null);
+  const [gateLoading, setGateLoading] = useState(true);
+  const [menuItems, setMenuItems] = useState([]);
+  const [frequentItems, setFrequentItems] = useState([]);
+  const [activeCategory, setActiveCategory] = useState('All');
+  const [cart, setCart] = useState([]);
+  const [isTakeaway, setIsTakeaway] = useState(false);
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [placing, setPlacing] = useState(false);
+  const [tokenFlash, setTokenFlash] = useState(null);
+  const [variantModal, setVariantModal] = useState(null);
+  const [showFrequent, setShowFrequent] = useState(true);
+  const [activeTab, setActiveTab] = useState('pos');
+
+  useEffect(() => {
+    if (!restaurantId) return;
+    setGateLoading(true);
+    axios
+      .get('/restaurants/me')
+      .then(({ data }) => setRestaurant(data))
+      .catch(() => setRestaurant(null))
+      .finally(() => setGateLoading(false));
+  }, [restaurantId]);
+
+  useEffect(() => {
+    if (!restaurantId || !restaurant || !hasPlanFeature(restaurant, 'fastPos')) return;
+    axios.get(`/restaurants/${restaurantId}/menu/items`).then(({ data }) => {
+      setMenuItems(Array.isArray(data) ? data : data.items || []);
+    }).catch(() => {});
+    axios.get('/restaurants/me/frequent-items').then(({ data }) => {
+      setFrequentItems(data || []);
+    }).catch(() => {});
+  }, [restaurantId, restaurant]);
+
+  const categories = useMemo(() => {
+    const cats = [...new Set(menuItems.filter((i) => i.isAvailable !== false).map((i) => i.category))];
+    const hasCombos = menuItems.some((i) => i.isCombo);
+    return ['All', ...cats, ...(hasCombos ? ['Combos'] : [])];
+  }, [menuItems]);
+
+  const filteredItems = useMemo(() => {
+    const available = menuItems.filter((i) => i.isAvailable !== false);
+    if (activeCategory === 'All') return available;
+    if (activeCategory === 'Combos') return available.filter((i) => i.isCombo);
+    return available.filter((i) => i.category === activeCategory);
+  }, [menuItems, activeCategory]);
+
+  const addToCart = useCallback((item, variantKey, variantLabel, price) => {
+    setCart((prev) => {
+      const key = `${item._id}_${variantKey || ''}`;
+      const existing = prev.find((c) => c._cartKey === key);
+      if (existing) {
+        return prev.map((c) => c._cartKey === key ? { ...c, quantity: c.quantity + 1 } : c);
+      }
+      return [...prev, {
+        _cartKey: key,
+        menuItemId: item._id,
+        name: item.name,
+        price: price || item.price,
+        quantity: 1,
+        variantKey: variantKey || undefined,
+        variantLabel: variantLabel || undefined,
+      }];
+    });
+  }, []);
+
+  const handleItemClick = useCallback((item) => {
+    if (item.priceVariants?.length > 0) {
+      setVariantModal(item);
+    } else {
+      addToCart(item);
+    }
+  }, [addToCart]);
+
+  const updateQty = useCallback((cartKey, delta) => {
+    setCart((prev) => prev.map((c) => {
+      if (c._cartKey !== cartKey) return c;
+      const newQty = c.quantity + delta;
+      return newQty > 0 ? { ...c, quantity: newQty } : null;
+    }).filter(Boolean));
+  }, []);
+
+  const cartTotal = useMemo(() => cart.reduce((s, c) => s + c.price * c.quantity, 0), [cart]);
+
+  const placeOrder = useCallback(async () => {
+    if (placing || cart.length === 0) return;
+    setPlacing(true);
+    try {
+      const { data } = await axios.post(`/restaurants/${restaurantId}/orders/manual`, {
+        orderType: 'counter',
+        isTakeaway,
+        customerName: customerName.trim() || undefined,
+        customerPhone: customerPhone.trim() || undefined,
+        items: cart.map((c) => ({
+          menuItemId: c.menuItemId,
+          quantity: c.quantity,
+          variantKey: c.variantKey,
+          price: c.price,
+        })),
+      });
+      const token = data.tokenNumber || data.orderNumber;
+      setTokenFlash(token);
+      setCart([]);
+      setCustomerName('');
+      setCustomerPhone('');
+      setIsTakeaway(false);
+      setTimeout(() => setTokenFlash(null), 3000);
+    } catch (err) {
+      alert(err?.response?.data?.error || 'Failed to place order');
+    } finally {
+      setPlacing(false);
+    }
+  }, [placing, cart, restaurantId, isTakeaway, customerName, customerPhone]);
+
+  const catIdxRef = useRef(0);
+  useEffect(() => {
+    catIdxRef.current = categories.indexOf(activeCategory);
+  }, [activeCategory, categories]);
+
+  useEffect(() => {
+    const handler = (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      if (e.key >= '1' && e.key <= '9') {
+        e.preventDefault();
+        const idx = parseInt(e.key) - 1;
+        if (filteredItems[idx]) handleItemClick(filteredItems[idx]);
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        const dir = e.shiftKey ? -1 : 1;
+        const next = (catIdxRef.current + dir + categories.length) % categories.length;
+        setActiveCategory(categories[next]);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        placeOrder();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        setCart([]);
+      } else if (e.key === 'F1') {
+        e.preventDefault();
+        setIsTakeaway((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [filteredItems, categories, handleItemClick, placeOrder]);
+
+  if (gateLoading) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-gray-50 text-gray-500">
+        Loading…
+      </div>
+    );
+  }
+
+  if (restaurant && !hasPlanFeature(restaurant, 'fastPos')) {
+    return (
+      <div className="mx-auto max-w-4xl p-6">
+        <PageHeader title="Fast POS" description="Large-tile counter POS for QSR." />
+        <Card className="border-l-4 border-l-primary-500">
+          <p className="text-gray-700">Upgrade your plan to use Fast POS.</p>
+          <p className="mt-2 text-sm text-gray-500">Contact us for a demo or to upgrade.</p>
+        </Card>
+      </div>
+    );
+  }
+
+  if (tokenFlash) {
+    return (
+      <div className="flex h-screen flex-col items-center justify-center bg-green-50">
+        <p className="text-sm font-medium uppercase tracking-wider text-green-600">Order Placed</p>
+        <p className="mt-2 text-8xl font-black text-green-700">#{tokenFlash}</p>
+        <p className="mt-4 text-gray-500">{isTakeaway ? 'Takeaway' : 'Eat Here'}</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-screen flex-col bg-gray-50">
+      <div className="shrink-0 border-b bg-white px-4 py-3">
+        <div className="mb-3 flex gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('pos')}
+            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+              activeTab === 'pos' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'
+            }`}
+          >
+            Quick POS
+          </button>
+          {hasPlanFeature(restaurant, 'fastPos') && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('layout')}
+              className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+                activeTab === 'layout' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'
+              }`}
+            >
+              Configure Layout
+            </button>
+          )}
+        </div>
+      </div>
+
+      {activeTab === 'layout' ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto max-w-4xl p-6">
+            <TreeFlowBuilder
+              getUrl="/restaurants/me/fast-pos-flow"
+              putUrl="/restaurants/me/fast-pos-flow"
+              enableLabel="Enable fast POS layout"
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col">
+      <div className="shrink-0 border-b bg-white px-4 py-2">
+        <div className="flex items-center gap-4 overflow-x-auto">
+          {categories.map((cat) => (
+            <button
+              key={cat}
+              onClick={() => setActiveCategory(cat)}
+              className={`whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-medium transition ${
+                activeCategory === cat
+                  ? 'bg-primary-600 text-white'
+                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {showFrequent && frequentItems.length > 0 && (
+        <div className="shrink-0 border-b bg-yellow-50 px-4 py-2">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-yellow-700 uppercase">Frequent</span>
+            <div className="flex gap-2 overflow-x-auto">
+              {frequentItems.map((item) => (
+                <button
+                  key={item._id}
+                  onClick={() => handleItemClick(item)}
+                  className="whitespace-nowrap rounded-lg border border-yellow-200 bg-white px-3 py-1 text-sm font-medium text-gray-800 hover:bg-yellow-100"
+                >
+                  {item.name} · ₹{item.price}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="flex min-h-0 flex-1">
+        <div className="flex-1 overflow-y-auto p-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            {filteredItems.map((item, idx) => (
+              <button
+                key={item._id}
+                onClick={() => handleItemClick(item)}
+                className="relative flex flex-col items-center rounded-xl border bg-white p-4 text-center shadow-sm hover:shadow-md transition"
+              >
+                {item.priceVariants?.length > 0 && (
+                  <span className="absolute top-2 right-2 h-2 w-2 rounded-full bg-blue-500" />
+                )}
+                {item.isCombo && (
+                  <span className="absolute top-2 left-2 rounded bg-orange-500 px-1.5 py-0.5 text-[10px] font-bold text-white">COMBO</span>
+                )}
+                <span className={`mb-0.5 h-2.5 w-2.5 rounded-full ${item.isVeg ? 'bg-green-500' : 'bg-red-500'}`} />
+                <span className="text-sm font-semibold text-gray-800 line-clamp-2">{item.name}</span>
+                <span className="mt-1 text-base font-bold text-gray-900">₹{item.price}</span>
+                <span className="mt-1 text-xs text-gray-400">{idx + 1}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex w-80 shrink-0 flex-col border-l bg-white">
+          <div className="flex-1 overflow-y-auto p-4">
+            <h3 className="mb-3 text-sm font-semibold uppercase text-gray-500">Cart</h3>
+            {cart.length === 0 ? (
+              <p className="text-sm text-gray-400">No items yet</p>
+            ) : (
+              <ul className="space-y-2">
+                {cart.map((c) => (
+                  <li key={c._cartKey} className="flex items-center justify-between rounded-lg bg-gray-50 px-3 py-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-gray-800 truncate">{c.name}</p>
+                      {c.variantLabel && <p className="text-xs text-gray-500">{c.variantLabel}</p>}
+                      <p className="text-xs text-gray-500">₹{c.price * c.quantity}</p>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button onClick={() => updateQty(c._cartKey, -1)} className="h-7 w-7 rounded-full bg-gray-200 text-gray-600 font-bold">-</button>
+                      <span className="w-6 text-center text-sm font-semibold">{c.quantity}</span>
+                      <button onClick={() => updateQty(c._cartKey, 1)} className="h-7 w-7 rounded-full bg-primary-100 text-primary-700 font-bold">+</button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="shrink-0 border-t p-4 space-y-3">
+            <div className="flex justify-between text-lg font-bold">
+              <span>Total</span>
+              <span>₹{cartTotal}</span>
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => setIsTakeaway(false)}
+                className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${!isTakeaway ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'}`}
+              >
+                Eat Here
+              </button>
+              <button
+                onClick={() => setIsTakeaway(true)}
+                className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${isTakeaway ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-600'}`}
+              >
+                Takeaway
+              </button>
+            </div>
+            <button
+              onClick={placeOrder}
+              disabled={placing || cart.length === 0}
+              className="w-full rounded-xl bg-green-600 py-3 text-base font-bold text-white hover:bg-green-700 disabled:opacity-50 transition"
+            >
+              {placing ? 'Placing...' : 'Place Order'}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="shrink-0 border-t bg-white px-4 py-2">
+        <div className="flex gap-4">
+          <input
+            type="text"
+            placeholder="Customer name (optional)"
+            value={customerName}
+            onChange={(e) => setCustomerName(e.target.value)}
+            className="flex-1 rounded-lg border px-3 py-1.5 text-sm"
+          />
+          <input
+            type="tel"
+            placeholder="Phone (optional)"
+            value={customerPhone}
+            onChange={(e) => setCustomerPhone(e.target.value)}
+            className="w-40 rounded-lg border px-3 py-1.5 text-sm"
+          />
+        </div>
+      </div>
+
+      {variantModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setVariantModal(null)}>
+          <div className="w-80 rounded-2xl bg-white p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <h3 className="mb-4 text-lg font-semibold">{variantModal.name}</h3>
+            <div className="space-y-2">
+              <button
+                onClick={() => { addToCart(variantModal); setVariantModal(null); }}
+                className="w-full rounded-lg border px-4 py-2 text-left text-sm hover:bg-gray-50"
+              >
+                <span className="font-medium">Regular</span>
+                <span className="float-right font-bold">₹{variantModal.price}</span>
+              </button>
+              {variantModal.priceVariants?.map((v) => (
+                <button
+                  key={v.key}
+                  onClick={() => { addToCart(variantModal, v.key, v.label, v.price); setVariantModal(null); }}
+                  className="w-full rounded-lg border px-4 py-2 text-left text-sm hover:bg-gray-50"
+                >
+                  <span className="font-medium">{v.label}</span>
+                  <span className="float-right font-bold">₹{v.price}</span>
+                </button>
+              ))}
+            </div>
+            <button onClick={() => setVariantModal(null)} className="mt-4 w-full rounded-lg bg-gray-100 py-2 text-sm text-gray-600">
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+        </div>
+      )}
+    </div>
+  );
+}

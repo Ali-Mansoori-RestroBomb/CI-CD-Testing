@@ -10,8 +10,18 @@ import Offer from '../models/Offer.js';
 import Rider from '../models/Rider.js';
 import Customer from '../models/Customer.js';
 import { calculateETA } from '../services/eta.service.js';
-import { printOrderReceipt } from '../services/printer.service.js';
-import { sendPushForOrder, getOrderPushContext } from '../services/push.service.js';
+import { getNextToken } from '../services/token.service.js';
+import { validateBuildYourComboLine, isBuildYourComboRequestLine } from '../services/combo.service.js';
+import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
+import { validateDeliverability } from '../services/delivery.service.js';
+import {
+  printOrderReceipt,
+  buildEscPosOrderReceipt,
+  buildEscPosBillReceipt,
+  sendEscPosToLan,
+  sendToPrinter,
+} from '../services/printer.service.js';
+import { sendPushForOrder, getOrderPushContext, sendPushForNewOrder } from '../services/push.service.js';
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
@@ -86,14 +96,27 @@ function assertRestaurantMatch(req) {
 
 async function deductItemStock(orderItems, restaurantId, io) {
   try {
-    const ids = orderItems.map((i) => i.menuItemId);
-    const tracked = await MenuItem.find({ _id: { $in: ids }, restaurantId, stockTrackingEnabled: true }).select('_id stockRemaining dailyStock');
-    if (!tracked.length) return;
     const qtyMap = new Map();
     for (const line of orderItems) {
-      const key = line.menuItemId.toString();
-      qtyMap.set(key, (qtyMap.get(key) || 0) + line.quantity);
+      const q = line.quantity || 1;
+      if (line.menuItemId) {
+        const key = line.menuItemId.toString();
+        qtyMap.set(key, (qtyMap.get(key) || 0) + q);
+      }
+      for (const sel of line.comboSelections || []) {
+        if (sel.menuItemId) {
+          const key = sel.menuItemId.toString();
+          qtyMap.set(key, (qtyMap.get(key) || 0) + q);
+        }
+      }
     }
+    const ids = [...qtyMap.keys()];
+    const tracked = await MenuItem.find({
+      _id: { $in: ids },
+      restaurantId,
+      stockTrackingEnabled: true,
+    }).select('_id stockRemaining dailyStock');
+    if (!tracked.length) return;
     for (const item of tracked) {
       const deduct = qtyMap.get(item._id.toString()) || 0;
       if (!deduct) continue;
@@ -111,6 +134,18 @@ async function deductItemStock(orderItems, restaurantId, io) {
   } catch (err) {
     console.error('[stock] deductItemStock error:', err.message);
   }
+}
+
+/** Customer socket: include queuePosition for counter orders when Mongo supports $dateToString timezone. */
+async function emitOrderUpdatedWithQueuePosition(io, restaurantId, orderDoc) {
+  if (!io) return;
+  const payload = await enrichOrderPayloadWithQueuePosition(orderDoc);
+  io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+  const oid = orderDoc._id?.toString?.();
+  if (oid) {
+    io.of('/customer').to(`order:${oid}`).emit('order:updated', payload);
+  }
+  return payload;
 }
 
 export async function createOrder(req, res, next) {
@@ -144,6 +179,11 @@ export async function createOrder(req, res, next) {
       if (!Number.isInteger(q) || q < 1 || q > MAX_QTY) {
         return res.status(400).json({ error: `Each item quantity must be between 1 and ${MAX_QTY}` });
       }
+      if (line.comboTemplateId && line.menuItemId) {
+        return res.status(400).json({
+          error: 'Build-your-combo lines must not include menuItemId; use comboSelections only.',
+        });
+      }
     }
 
     const isDelivery = orderTypeBody === 'delivery';
@@ -159,7 +199,7 @@ export async function createOrder(req, res, next) {
       }
     }
     const isCounter = !isDelivery && table?.tableType === 'counter';
-    if (!isDelivery && table) {
+    if (!isDelivery && table && !isCounter) {
       const rateKey = `${restaurantId}:${table._id.toString()}`;
       if (!checkOrderRateLimit(rateKey)) {
         return res.status(429).json({ error: 'Too many orders from this table. Please try again in a minute.' });
@@ -168,6 +208,9 @@ export async function createOrder(req, res, next) {
     if (isDelivery) {
       if (!deliveryPayload?.address?.trim()) {
         return res.status(400).json({ error: 'Delivery address required for delivery orders' });
+      }
+      if (!deliveryPayload?.pinCode || String(deliveryPayload.pinCode).trim().length !== 6) {
+        return res.status(400).json({ error: '6-digit pin code required for delivery' });
       }
       const restaurant = await Restaurant.findById(restaurantId).select('settings plan.tier segment').lean();
       const deliveryAllowed = restaurant?.settings?.deliveryEnabled === true || restaurant?.segment === 'cloud_kitchen';
@@ -184,14 +227,16 @@ export async function createOrder(req, res, next) {
       }
     }
 
-    const menuItemIds = items.map((i) => i.menuItemId).filter(Boolean);
+    const menuItemIds = items.filter((i) => !isBuildYourComboRequestLine(i)).map((i) => i.menuItemId).filter(Boolean);
     const [restaurantForSlot, menuItems] = await Promise.all([
       Restaurant.findById(restaurantId).select('settings.timezone settings.serviceSlots').lean(),
-      MenuItem.find({
-        _id: { $in: menuItemIds },
-        restaurantId,
-        isAvailable: true,
-      }).lean(),
+      menuItemIds.length
+        ? MenuItem.find({
+            _id: { $in: menuItemIds },
+            restaurantId,
+            isAvailable: true,
+          }).lean()
+        : Promise.resolve([]),
     ]);
     const menuMap = new Map(menuItems.map((m) => [m._id.toString(), m]));
     const currentSlotIds = getCurrentSlotIds(restaurantForSlot || {});
@@ -199,7 +244,26 @@ export async function createOrder(req, res, next) {
     const orderItems = [];
     let subtotal = 0;
     const prepTimes = [];
+
+    if (items.some(isBuildYourComboRequestLine)) {
+      const rPlan = await Restaurant.findById(restaurantId).select('plan').lean();
+      if (!hasPlanFeature(rPlan, 'buildYourCombo')) {
+        return res.status(403).json({ error: 'Build-your-combo is not included in your plan' });
+      }
+    }
+
+    for (const line of items.filter(isBuildYourComboRequestLine)) {
+      const result = await validateBuildYourComboLine(restaurantId, { ...line, source: sourceBody });
+      if (!result.valid) {
+        return res.status(400).json({ error: result.error });
+      }
+      orderItems.push(result.orderItem);
+      subtotal += result.orderItem.price * result.orderItem.quantity;
+      prepTimes.push({ prepTime: result.prepTime });
+    }
+
     for (const line of items) {
+      if (isBuildYourComboRequestLine(line)) continue;
       const isServiceItem = !line.menuItemId && line.name && String(line.name).trim();
       if (isServiceItem) {
         const name = String(line.name).trim().slice(0, 120);
@@ -257,7 +321,7 @@ export async function createOrder(req, res, next) {
       const itemSource = ['manual', 'upsell', 'checkout_upsell', 'reorder', 'mood', 'waiter'].includes(line.source)
         ? line.source
         : 'manual';
-      orderItems.push({
+      const orderItem = {
         menuItemId: menuItem._id,
         name: menuItem.name,
         price,
@@ -268,7 +332,18 @@ export async function createOrder(req, res, next) {
         selectedModifiers: selectedModifiers.length ? selectedModifiers : undefined,
         courseOrder: menuItem.courseOrder ?? 3,
         source: itemSource,
-      });
+      };
+      if (line.isCombo || menuItem.isCombo) orderItem.isCombo = true;
+      if (line.comboTemplateId) orderItem.comboTemplateId = line.comboTemplateId;
+      if (Array.isArray(line.comboSelections) && line.comboSelections.length > 0) {
+        orderItem.comboSelections = line.comboSelections.map((s) => ({
+          step: s.step,
+          menuItemId: s.menuItemId,
+          name: s.name,
+          variantId: s.variantId,
+        }));
+      }
+      orderItems.push(orderItem);
       subtotal += price * qty;
       prepTimes.push({ prepTime: menuItem.prepTime ?? 10 });
     }
@@ -277,7 +352,7 @@ export async function createOrder(req, res, next) {
       return res.status(400).json({ error: 'No valid items' });
     }
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings name paymentConfig plan').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('settings name paymentConfig plan location').lean();
     const settings = restaurant?.settings || {};
     if (!isDelivery && !isCounter && table && settings.requireTableOccupancy === true && table.orderingEnabled !== true) {
       return res.status(403).json({
@@ -377,17 +452,29 @@ export async function createOrder(req, res, next) {
     const subtotalAfterDiscount = subtotal - discountAmount;
 
     let deliveryCharge = 0;
+    let deliveryValidation = null;
     if (isDelivery) {
-      deliveryCharge = Number(settings.deliveryCharge) || 0;
       const minOrderValue = Number(settings.minOrderValue) || 0;
       if (subtotalAfterDiscount < minOrderValue) {
         return res.status(400).json({
           error: `Minimum order value is ₹${minOrderValue}`,
         });
       }
+      const pinCode = deliveryPayload?.pinCode ? String(deliveryPayload.pinCode).trim() : null;
+      const customerCoords =
+        deliveryPayload?.lat != null && deliveryPayload?.lng != null ? [Number(deliveryPayload.lng), Number(deliveryPayload.lat)] : null;
+      deliveryValidation = await validateDeliverability(restaurant, pinCode, customerCoords, { prepMinutes: undefined });
+      if (!deliveryValidation.deliverable) {
+        return res.status(400).json({ error: deliveryValidation.message || 'We don\'t deliver to your area' });
+      }
+      deliveryCharge = (deliveryValidation.totalDeliveryFee ?? Number(settings.deliveryCharge)) || 0;
     }
 
-    const estimatedTime = await calculateETA(restaurantId, prepTimes);
+    const prepETA = await calculateETA(restaurantId, prepTimes);
+    const estimatedTime =
+      isDelivery && deliveryValidation
+        ? prepETA + (settings.deliveryBufferMinutes ?? 20)
+        : prepETA;
 
     let customerId = null;
     let customerNameFinal = customerName ? String(customerName).trim().slice(0, 100) : undefined;
@@ -489,7 +576,20 @@ export async function createOrder(req, res, next) {
         address: String(deliveryPayload.address).trim().slice(0, 300),
         landmark: deliveryPayload.landmark ? String(deliveryPayload.landmark).trim().slice(0, 100) : undefined,
         phone: deliveryPayload.phone ? String(deliveryPayload.phone).trim().slice(0, 20) : undefined,
+        pinCode: deliveryPayload.pinCode ? String(deliveryPayload.pinCode).trim().slice(0, 10) : undefined,
+        customerCoords:
+          deliveryPayload.lat != null && deliveryPayload.lng != null
+            ? [Number(deliveryPayload.lng), Number(deliveryPayload.lat)]
+            : undefined,
+        locationSource: deliveryValidation?.locationSource,
+        distanceKm: deliveryValidation?.distanceKm,
+        deliveryBufferMinutes: settings.deliveryBufferMinutes ?? 20,
+        estimatedDeliveryMinutes: estimatedTime,
       };
+    }
+    if (isCounter) {
+      const tz = settings.timezone || 'Asia/Kolkata';
+      orderData.tokenNumber = await getNextToken(restaurantId, tz);
     }
     const order = new Order(orderData);
     await order.save();
@@ -499,7 +599,7 @@ export async function createOrder(req, res, next) {
     }
 
     await deductItemStock(orderItems, restaurantId, req.app.get('io'));
-    await deductRecipeStock(orderItems, restaurantId);
+    await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
 
     if (order.customerId) {
       await Customer.updateOne(
@@ -520,7 +620,8 @@ export async function createOrder(req, res, next) {
       if (io) {
         io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
       }
-      await printOrderReceipt(order, restaurant?.name || 'Restaurant');
+      sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
+      await printOrderReceipt(order, restaurant);
     }
 
     res.status(201).json(order);
@@ -539,6 +640,14 @@ export async function createManualOrder(req, res, next) {
       return res.status(400).json({ error: 'items (array) required' });
     }
 
+    for (const line of items) {
+      if (line.comboTemplateId && line.menuItemId) {
+        return res.status(400).json({
+          error: 'Build-your-combo lines must not include menuItemId; use comboSelections only.',
+        });
+      }
+    }
+
     const isCounter = orderTypeBody === 'counter';
     let table;
     if (isCounter) {
@@ -553,14 +662,16 @@ export async function createManualOrder(req, res, next) {
       }
     }
 
-    const menuItemIds = items.map((i) => i.menuItemId).filter(Boolean);
+    const menuItemIds = items.filter((i) => !isBuildYourComboRequestLine(i)).map((i) => i.menuItemId).filter(Boolean);
     const [restaurantForSlot, menuItems] = await Promise.all([
       Restaurant.findById(restaurantId).select('settings.timezone settings.serviceSlots').lean(),
-      MenuItem.find({
-        _id: { $in: menuItemIds },
-        restaurantId,
-        isAvailable: true,
-      }).lean(),
+      menuItemIds.length
+        ? MenuItem.find({
+            _id: { $in: menuItemIds },
+            restaurantId,
+            isAvailable: true,
+          }).lean()
+        : Promise.resolve([]),
     ]);
     const menuMap = new Map(menuItems.map((m) => [m._id.toString(), m]));
     const currentSlotIds = getCurrentSlotIds(restaurantForSlot || {});
@@ -568,7 +679,26 @@ export async function createManualOrder(req, res, next) {
     const orderItems = [];
     let subtotal = 0;
     const prepTimes = [];
+
+    if (items.some(isBuildYourComboRequestLine)) {
+      const rPlan = await Restaurant.findById(restaurantId).select('plan').lean();
+      if (!hasPlanFeature(rPlan, 'buildYourCombo')) {
+        return res.status(403).json({ error: 'Build-your-combo is not included in your plan' });
+      }
+    }
+
+    for (const line of items.filter(isBuildYourComboRequestLine)) {
+      const result = await validateBuildYourComboLine(restaurantId, { ...line, source: 'manual' });
+      if (!result.valid) {
+        return res.status(400).json({ error: result.error });
+      }
+      orderItems.push(result.orderItem);
+      subtotal += result.orderItem.price * result.orderItem.quantity;
+      prepTimes.push({ prepTime: result.prepTime });
+    }
+
     for (const line of items) {
+      if (isBuildYourComboRequestLine(line)) continue;
       const menuItem = menuMap.get(line.menuItemId?.toString());
       if (!menuItem || !line.quantity || line.quantity < 1) continue;
       if (currentSlotIds.length > 0 && !currentSlotIds.some((sid) => isItemAvailableInSlot(menuItem, sid))) {
@@ -607,7 +737,7 @@ export async function createManualOrder(req, res, next) {
       }
       const modifierTotal = selectedModifiers.reduce((s, m) => s + (Number(m.priceAdjust) || 0), 0);
       price += modifierTotal;
-      orderItems.push({
+      const manualOi = {
         menuItemId: menuItem._id,
         name: menuItem.name,
         price,
@@ -618,7 +748,18 @@ export async function createManualOrder(req, res, next) {
         selectedModifiers: selectedModifiers.length ? selectedModifiers : undefined,
         courseOrder: menuItem.courseOrder ?? 3,
         source: 'manual',
-      });
+      };
+      if (line.isCombo || menuItem.isCombo) manualOi.isCombo = true;
+      if (line.comboTemplateId) manualOi.comboTemplateId = line.comboTemplateId;
+      if (Array.isArray(line.comboSelections) && line.comboSelections.length > 0) {
+        manualOi.comboSelections = line.comboSelections.map((s) => ({
+          step: s.step,
+          menuItemId: s.menuItemId,
+          name: s.name,
+          variantId: s.variantId,
+        }));
+      }
+      orderItems.push(manualOi);
       subtotal += price * qty;
       prepTimes.push({ prepTime: menuItem.prepTime ?? 10 });
     }
@@ -668,18 +809,23 @@ export async function createManualOrder(req, res, next) {
       const waves = buildWaveProgress(orderItems, restaurant.settings.kitchen);
       if (waves?.length) orderData.waveProgress = waves;
     }
+    if (isCounter) {
+      const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
+      orderData.tokenNumber = await getNextToken(restaurantId, tz);
+    }
     const order = new Order(orderData);
     await order.save();
 
     await deductItemStock(orderItems, restaurantId, req.app.get('io'));
-    await deductRecipeStock(orderItems, restaurantId);
+    await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
 
     const io = req.app.get('io');
     if (io) {
       io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
     }
+    sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
 
-    await printOrderReceipt(order, restaurant?.name || 'Restaurant');
+    await printOrderReceipt(order, restaurant);
 
     res.status(201).json(order);
   } catch (err) {
@@ -711,11 +857,7 @@ export async function markWaveDone(req, res, next) {
     await order.save();
 
     const io = req.app.get('io');
-    if (io) {
-      const payload = order.toObject();
-      io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
-      io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
-    }
+    await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
 
     const label = COURSE_LABELS[Number(courseOrder)] || 'food';
     const pushCtx = await getOrderPushContext(order);
@@ -749,11 +891,7 @@ export async function markWaveDoneBatch(req, res, next) {
       order.markModified('waveProgress');
       await order.save();
       results.push(order._id);
-      if (io) {
-        const payload = order.toObject();
-        io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
-        io.of('/customer').to(`order:${order._id}`).emit('order:updated', payload);
-      }
+      await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
       const label = COURSE_LABELS[Number(courseOrder)] || 'food';
       const pushCtx = await getOrderPushContext(order);
       sendPushForOrder(order._id, `${label} ready!`, `Your ${label.toLowerCase()} is almost at your table!`, pushCtx)
@@ -799,11 +937,7 @@ export async function markCafeItemsDone(req, res, next) {
         readyOrderIds.push(order._id);
       }
       await order.save();
-      if (io) {
-        const payload = order.toObject();
-        io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
-        io.of('/customer').to(`order:${order._id}`).emit('order:updated', payload);
-      }
+      await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
     }
 
     for (const orderId of readyOrderIds) {
@@ -994,7 +1128,10 @@ function buildCafeMakeNext(orders) {
 export async function listOrders(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { status, limit = 50, view, tableType, station } = req.query;
+    const { status, limit = 50, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate } =
+      req.query;
+    /** `scope` is canonical; `orderType` is accepted as an alias for API/doc parity. */
+    const scope = scopeFromQuery || orderType;
     const filter = { restaurantId };
     if (status) {
       const statuses = status.split(',').map((s) => s.trim()).filter(Boolean);
@@ -1006,6 +1143,22 @@ export async function listOrders(req, res, next) {
         : { $nin: ['pending_approval', 'rejected'] };
     }
     if (tableType === 'room') filter.tableType = 'room';
+    else if (scope === 'dine_in') {
+      filter.orderType = 'dine_in';
+      filter.tableType = { $ne: 'room' };
+    } else if (scope === 'delivery') {
+      filter.orderType = 'delivery';
+    } else if (scope === 'counter') {
+      filter.orderType = 'counter';
+    } else if (scope === 'room') {
+      filter.tableType = 'room';
+    }
+    if (startDate && endDate) {
+      filter.createdAt = {
+        $gte: new Date(String(startDate)),
+        $lte: new Date(`${String(endDate).slice(0, 10)}T23:59:59.999Z`),
+      };
+    }
     let orders = await Order.find(filter)
       .sort({ createdAt: -1 })
       .limit(Math.min(Number(limit) || 50, 100))
@@ -1027,13 +1180,74 @@ export async function listOrders(req, res, next) {
         .select('segment settings.kitchen.cafeMode')
         .lean();
       const isCafe =
-        restaurant?.segment === 'cafe' || restaurant?.settings?.kitchen?.cafeMode === true;
+        restaurant?.segment === 'cafe' || restaurant?.segment === 'qsr' || restaurant?.settings?.kitchen?.cafeMode === true;
       if (isCafe && !hasRail) {
         const cafeMakeNext = buildCafeMakeNext(orders);
         return res.json({ orders, ...cafeMakeNext });
       }
     }
     res.json(orders);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Aggregated stats for owner orders dashboard (date range). */
+export async function ordersSummary(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { startDate, endDate } = req.query;
+    const match = { restaurantId: new mongoose.Types.ObjectId(restaurantId) };
+    if (startDate && endDate) {
+      match.createdAt = {
+        $gte: new Date(String(startDate)),
+        $lte: new Date(`${String(endDate).slice(0, 10)}T23:59:59.999Z`),
+      };
+    }
+
+    const [totals, byKind, topItem] = await Promise.all([
+      Order.aggregate([
+        { $match: match },
+        { $group: { _id: null, count: { $sum: 1 }, revenue: { $sum: { $ifNull: ['$total', 0] } } } },
+      ]),
+      Order.aggregate([
+        { $match: match },
+        {
+          $project: {
+            kind: {
+              $cond: [{ $eq: ['$tableType', 'room'] }, 'room', '$orderType'],
+            },
+            total: { $ifNull: ['$total', 0] },
+          },
+        },
+        { $group: { _id: '$kind', count: { $sum: 1 }, revenue: { $sum: '$total' } } },
+      ]),
+      Order.aggregate([
+        { $match: match },
+        { $unwind: '$items' },
+        { $group: { _id: '$items.name', qty: { $sum: '$items.quantity' } } },
+        { $sort: { qty: -1 } },
+        { $limit: 1 },
+      ]),
+    ]);
+
+    const t = totals[0] || { count: 0, revenue: 0 };
+    const countsByTab = { all: t.count, dine_in: 0, delivery: 0, counter: 0, room: 0 };
+    const revenueByTab = { dine_in: 0, delivery: 0, counter: 0, room: 0 };
+    for (const b of byKind) {
+      const k = b._id;
+      if (k && countsByTab[k] !== undefined) countsByTab[k] = b.count;
+      if (k && revenueByTab[k] !== undefined) revenueByTab[k] = b.revenue;
+    }
+
+    res.json({
+      totalOrders: t.count,
+      totalRevenue: t.revenue,
+      avgOrderValue: t.count ? Math.round((t.revenue / t.count) * 100) / 100 : 0,
+      countsByTab,
+      revenueByTab,
+      topItem: topItem[0] ? { name: topItem[0]._id, quantity: topItem[0].qty } : null,
+    });
   } catch (err) {
     next(err);
   }
@@ -1121,7 +1335,7 @@ export async function getActiveOrdersByTable(req, res, next) {
     const [restaurant, tables, openSessions, waitlistEntries, learnedAvgDining, smartAvgDining] = await Promise.all([
       Restaurant.findById(restaurantId).select('settings').lean(),
       Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }).select('_id tableNumber label capacity orderingEnabled tableType floorOrWing').lean(),
-      TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt payment').lean(),
+      TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt payment manualDiscount').lean(),
       WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
       getLearnedAvgDiningMinutes(restaurantId),
       getSmartAvgDining(restaurantId),
@@ -1197,8 +1411,8 @@ export async function getActiveOrdersByTable(req, res, next) {
           tableId: table._id,
           sessionId: openSession._id,
           status: { $nin: ['cancelled'] },
-        }).select('totalAmount').lean();
-        const runningTotal = sessionOrders.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+        }).select('total').lean();
+        const runningTotal = sessionOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
         let status = activeOrder ? activeOrder.status : 'pending_bill';
         if (latestOrder?.status === 'pending_approval') status = 'pending_captain';
         const isRoom = table.tableType === 'room';
@@ -1220,6 +1434,8 @@ export async function getActiveOrdersByTable(req, res, next) {
           _customerId: latestOrder?.customerId,
           customerName: latestOrder?.customerName || null,
           runningTotal: Math.round(runningTotal * 100) / 100,
+          hasManualDiscount: !!openSession.manualDiscount,
+          manualDiscountAmount: openSession.manualDiscount?.amount ?? null,
         };
         if (!isRoom) {
           const startedAt = openSession.startedAt;
@@ -1319,6 +1535,13 @@ export async function updateOrderStatus(req, res, next) {
       }
     }
     if (status === 'ready') update.readyAt = new Date();
+    if (status === 'served' && req.body.paymentMethod) {
+      const validMethods = ['cash', 'upi', 'card', 'online', 'manual'];
+      if (validMethods.includes(req.body.paymentMethod)) {
+        update.paymentMethod = req.body.paymentMethod;
+      }
+    }
+    if (status === 'served') update.servedAt = new Date();
     const order = await Order.findOneAndUpdate(
       { _id: orderId, restaurantId },
       { $set: update },
@@ -1330,9 +1553,7 @@ export async function updateOrderStatus(req, res, next) {
 
     const io = req.app.get('io');
     if (io) {
-      const payload = order.toObject();
-      io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
-      io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
+      const payload = await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
       if (order.status === 'ready') {
         io.to(`restaurant:${restaurantId}`).emit('order:ready', payload);
         if (order.sessionId) {
@@ -1358,7 +1579,11 @@ export async function updateOrderStatus(req, res, next) {
     }
     if (order.status === 'ready') {
       const pushCtxReady = await getOrderPushContext(order);
-      sendPushForOrder(order._id, 'Order ready', 'Your order is ready and being prepared to serve.', pushCtxReady)
+      const readyTitle = order.tokenNumber ? `Token #${order.tokenNumber} ready!` : 'Order ready';
+      const readyBody = order.orderType === 'counter'
+        ? `Token #${order.tokenNumber || order.orderNumber} is ready! Pick up at counter.`
+        : 'Your order is ready and being prepared to serve.';
+      sendPushForOrder(order._id, readyTitle, readyBody, pushCtxReady)
         .catch((err) => console.error('[push]', err.message));
       const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
       if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
@@ -1451,6 +1676,7 @@ export async function assignRider(req, res, next) {
     order.delivery = order.delivery || {};
     order.delivery.riderId = rider._id;
     order.delivery.riderName = rider.name;
+    order.delivery.pickedUpAt = new Date();
     order.status = 'out_for_delivery';
     await order.save();
 
@@ -1534,6 +1760,51 @@ export async function splitBill(req, res, next) {
     }
 
     return res.json({ type: 'summary', grandTotal, items: allItems });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** POST body: { orderId, type: 'order' | 'bill' } — sends ESC/POS to LAN printer. */
+export async function printOrderEscpos(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { type, orderId } = req.body || {};
+    if (!orderId || !['order', 'bill'].includes(type)) {
+      return res.status(400).json({ error: 'orderId and type (order|bill) required' });
+    }
+    const order = await Order.findOne({ _id: orderId, restaurantId }).lean();
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
+    const settings = restaurant?.settings || {};
+    if (settings.printerType !== 'lan' || !settings.lanPrinterIp) {
+      return res.status(400).json({ error: 'LAN thermal printer not configured (Settings → Printer → LAN)' });
+    }
+    const buf =
+      type === 'bill'
+        ? buildEscPosBillReceipt(order, restaurant)
+        : buildEscPosOrderReceipt(order, restaurant);
+    await sendToPrinter(restaurantId, settings.lanPrinterIp, settings.lanPrinterPort, buf, `${type === 'bill' ? 'Bill' : 'Receipt'} #${order.orderNumber || orderId}`);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Raw ESC/POS bytes for Web Bluetooth printing from dashboard. Query: type=order|bill (default order). */
+export async function getOrderReceiptEscpos(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { orderId } = req.params;
+    const type = req.query?.type === 'bill' ? 'bill' : 'order';
+    const order = await Order.findOne({ _id: orderId, restaurantId }).lean();
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
+    const buf =
+      type === 'bill' ? buildEscPosBillReceipt(order, restaurant) : buildEscPosOrderReceipt(order, restaurant);
+    res.set('Content-Type', 'application/octet-stream');
+    res.set('Content-Disposition', `inline; filename="receipt-${order.orderNumber || orderId}.bin"`);
+    res.send(Buffer.from(buf));
   } catch (err) {
     next(err);
   }

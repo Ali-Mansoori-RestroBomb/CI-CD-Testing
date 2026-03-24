@@ -12,6 +12,16 @@ const SelectedModifierSchema = new Schema(
   { _id: false }
 );
 
+const ComboSelectionSchema = new Schema(
+  {
+    step: { type: String },
+    menuItemId: { type: Schema.Types.ObjectId },
+    name: { type: String },
+    variantId: { type: String },
+  },
+  { _id: false }
+);
+
 const OrderItemSchema = new Schema({
   menuItemId: { type: Schema.Types.ObjectId, ref: 'MenuItem' },
   name: { type: String },
@@ -25,12 +35,28 @@ const OrderItemSchema = new Schema({
   source: { type: String, enum: ['manual', 'upsell', 'checkout_upsell', 'reorder', 'mood', 'waiter'], default: 'manual' },
   /** Cafe KDS: prepared quantity so far (when === quantity, line is done). */
   preparedQty: { type: Number, default: 0 },
+  isCombo: { type: Boolean, default: false },
+  comboTemplateId: { type: Schema.Types.ObjectId },
+  comboSelections: { type: [ComboSelectionSchema], default: undefined },
+  billAdjustment: {
+    originalQty: { type: Number },
+    originalPrice: { type: Number },
+    adjustedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    adjustedAt: { type: Date },
+    reason: {
+      type: String,
+      enum: ['cancelled', 'wrong_qty', 'wrong_price', 'customer_complaint', 'other'],
+    },
+    reasonNote: { type: String },
+    voided: { type: Boolean, default: false },
+  },
 });
 
 const OrderSchema = new Schema(
   {
     restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
     orderNumber: { type: String },
+    tokenNumber: { type: Number },
     orderType: { type: String, enum: ['dine_in', 'delivery', 'counter'], required: true },
     tableId: { type: Schema.Types.ObjectId, ref: 'Table' },
     tableNumber: { type: Number },
@@ -46,6 +72,15 @@ const OrderSchema = new Schema(
       phone: { type: String },
       riderId: { type: Schema.Types.ObjectId, ref: 'Rider' },
       riderName: { type: String },
+      pinCode: { type: String },
+      customerCoords: [Number],
+      locationSource: { type: String, enum: ['gps', 'pincode'] },
+      distanceKm: { type: Number },
+      deliveryBufferMinutes: { type: Number },
+      estimatedDeliveryMinutes: { type: Number },
+      pickedUpAt: { type: Date },
+      deliveredAt: { type: Date },
+      actualDeliveryMinutes: { type: Number },
     },
     items: [OrderItemSchema],
     subtotal: { type: Number },
@@ -114,6 +149,7 @@ const OrderSchema = new Schema(
       }],
       default: undefined,
     },
+    paymentMethod: { type: String, enum: ['cash', 'upi', 'card', 'online', 'manual'], default: null },
     delayNotifiedAt: { type: Date },
     isReviewed: { type: Boolean, default: false },
     reviewPromptSentAt: { type: Date },

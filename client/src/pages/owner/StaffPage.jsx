@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
@@ -39,15 +39,22 @@ export default function StaffPage() {
     fetchStaff();
   }, [fetchStaff]);
 
-  const roleOptions = user?.role === 'owner'
-    ? [{ value: 'manager', label: 'Manager' }]
-    : [
-        { value: 'manager', label: 'Manager' },
-        ...(canAddSupervisor ? [{ value: 'supervisor', label: 'Supervisor' }] : []),
-        { value: 'kitchen', label: 'Kitchen' },
-        { value: 'cashier', label: 'Cashier' },
-        ...(canAddCaptain ? [{ value: 'captain', label: 'Captain', title: 'Manages room service approval queue' }] : []),
-      ];
+  const roleOptions = useMemo(() => {
+    const base = [
+      { value: 'manager', label: 'Manager' },
+      ...(canAddSupervisor ? [{ value: 'supervisor', label: 'Supervisor' }] : []),
+      { value: 'kitchen', label: 'Kitchen' },
+      { value: 'cashier', label: 'Cashier' },
+      ...(canAddCaptain ? [{ value: 'captain', label: 'Captain', title: 'Manages room service approval queue' }] : []),
+    ];
+    return user?.role === 'owner' ? base : base.filter((o) => o.value !== 'manager');
+  }, [user?.role, canAddSupervisor, canAddCaptain]);
+
+  useEffect(() => {
+    if (roleOptions.length && !roleOptions.some((o) => o.value === addRole)) {
+      setAddRole(roleOptions[0].value);
+    }
+  }, [roleOptions, addRole]);
 
   const handleAdd = (e) => {
     e.preventDefault();
@@ -89,7 +96,7 @@ export default function StaffPage() {
     <div className="mx-auto max-w-4xl">
       <PageHeader
         title="Team"
-        description="Manage managers, supervisors, kitchen, and cashiers. Owner can create managers; managers can create any role."
+        description="Manage managers, supervisors, kitchen, and cashiers. Owners can create any role; managers can create all roles except another manager."
       />
       {error && (
         <Alert variant="error" className="mb-4" onDismiss={() => setError('')}>

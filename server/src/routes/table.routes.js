@@ -107,6 +107,27 @@ router.post(
   requireActivePlan,
   tableController.markBillDone
 );
+router.post(
+  '/:restaurantId/tables/:tableId/manual-discount',
+  requireOwnerOrManager,
+  requireBilling,
+  requireActivePlan,
+  tableController.postManualDiscount
+);
+router.delete(
+  '/:restaurantId/tables/:tableId/manual-discount',
+  requireOwnerOrManager,
+  requireBilling,
+  requireActivePlan,
+  tableController.deleteManualDiscount
+);
+router.patch(
+  '/:restaurantId/tables/:tableId/bill-items',
+  requireOwnerOrManager,
+  requireBilling,
+  requireActivePlan,
+  tableController.patchBillItems
+);
 router.get(
   '/:restaurantId/bill-requests',
   requireBilling,

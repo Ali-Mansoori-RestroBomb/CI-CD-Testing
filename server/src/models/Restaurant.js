@@ -23,6 +23,11 @@ const RestaurantSchema = new Schema(
     state: { type: String },
     stateCode: { type: String },
     pincode: { type: String },
+    /** GeoJSON Point for radius-based delivery. [longitude, latitude]. Omit until coords exist — default type-only Point breaks 2dsphere index. */
+    location: {
+      type: { type: String, enum: ['Point'] },
+      coordinates: [Number],
+    },
     gstin: { type: String },
     legalName: { type: String },
     plan: {
@@ -48,6 +53,7 @@ const RestaurantSchema = new Schema(
       orderLimit: { type: Number, default: null },
       customMonthlyPrice: { type: Number },
       customLabel: { type: String },
+      planTemplateKey: { type: String },
     },
     segment: {
       type: String,
@@ -59,10 +65,27 @@ const RestaurantSchema = new Schema(
       deliveryCharge: { type: Number, default: 0 },
       deliveryRadius: { type: Number, default: 5 },
       minOrderValue: { type: Number, default: 0 },
+      deliveryAreaMode: { type: String, enum: ['radius', 'pincode'], default: 'radius' },
+      serviceablePinCodes: [{
+        pinCode: { type: String },
+        deliveryCharge: { type: Number },
+        label: { type: String },
+      }],
+      outsideRadiusPolicy: { type: String, enum: ['block', 'surcharge'], default: 'block' },
+      outsideRadiusSurcharge: { type: Number },
+      outsideRadiusMaxKm: { type: Number },
+      deliveryBufferMinutes: { type: Number, default: 20 },
+      minutesPerKm: { type: Number, default: 4 },
+      /** Area name from pincode when kitchen location was set via pin code (for display) */
+      kitchenLocationArea: { type: String },
+      distanceProvider: { type: String, enum: ['mongodb', 'haversine', 'google'], default: 'mongodb' },
       currency: { type: String, default: 'INR' },
       timezone: { type: String, default: 'Asia/Kolkata' },
-      printerType: { type: String, enum: ['none', 'local', 'network'], default: 'none' },
+      printerType: { type: String, enum: ['none', 'local', 'network', 'lan'], default: 'none' },
       printerUrl: { type: String },
+      /** Raw ESC/POS over TCP (thermal LAN, port usually 9100) */
+      lanPrinterIp: { type: String },
+      lanPrinterPort: { type: Number, default: 9100 },
       gstRatePercent: { type: Number },
       avgDiningDurationMinutes: { type: Number, default: 45 },
       turnoverBufferMinutes: { type: Number, default: 5 },
@@ -107,6 +130,50 @@ const RestaurantSchema = new Schema(
           default: undefined,
         },
       },
+      orderingFlow: {
+        mode: { type: String, enum: ['direct', 'guided'], default: 'direct' },
+        decisionTree: {
+          type: [{
+            id: { type: String, required: true },
+            question: { type: String, required: true },
+            options: [{
+              label: { type: String, required: true },
+              nextNodeId: { type: String, default: null },
+              categories: { type: [String], default: [] },
+            }],
+          }],
+          default: undefined,
+        },
+      },
+      guidedFlow: {
+        enabled: { type: Boolean, default: false },
+        rootChildren: { type: [String], default: undefined },
+        nodes: {
+          type: [{
+            id: { type: String, required: true },
+            label: { type: String, required: true },
+            imageUrl: { type: String },
+            children: { type: [String], default: undefined },
+            menuItemIds: { type: [Schema.Types.ObjectId], default: undefined },
+          }],
+          default: undefined,
+        },
+      },
+      fastPosFlow: {
+        enabled: { type: Boolean, default: false },
+        rootChildren: { type: [String], default: undefined },
+        nodes: {
+          type: [{
+            id: { type: String, required: true },
+            label: { type: String, required: true },
+            imageUrl: { type: String },
+            children: { type: [String], default: undefined },
+            menuItemIds: { type: [Schema.Types.ObjectId], default: undefined },
+          }],
+          default: undefined,
+        },
+      },
+      frequentItemIds: { type: [Schema.Types.ObjectId], default: undefined },
     },
     complaintScore: { type: Number, default: 0 },
     warningCount: { type: Number, default: 0 },
@@ -121,6 +188,8 @@ const RestaurantSchema = new Schema(
       action: { type: String },
       expectedLift: { type: String },
     },
+    /** YYYY-MM-DD (UTC calendar day) — last automated peak-prep WhatsApp (dedupe; see peakPrepAlert.service.js). */
+    peakPrepWhatsAppSentYmd: { type: String, default: null },
     moodPresets: {
       generatedAt: { type: Date },
       presets: { type: Schema.Types.Mixed, default: {} },
@@ -174,5 +243,24 @@ const RestaurantSchema = new Schema(
   },
   { timestamps: true }
 );
+
+/** Drop invalid / partial GeoJSON so inserts (e.g. superadmin create) do not fail on 2dsphere. */
+RestaurantSchema.pre('validate', function clearInvalidLocation(next) {
+  const loc = this.location;
+  if (loc == null || typeof loc !== 'object') return next();
+  const coords = loc.coordinates;
+  const ok =
+    Array.isArray(coords) &&
+    coords.length >= 2 &&
+    coords.slice(0, 2).every((n) => Number.isFinite(Number(n)));
+  if (!ok) {
+    this.set('location', undefined);
+    return next();
+  }
+  if (!loc.type) loc.type = 'Point';
+  next();
+});
+
+RestaurantSchema.index({ location: '2dsphere' }, { sparse: true });
 
 export default mongoose.model('Restaurant', RestaurantSchema);

@@ -4,7 +4,9 @@ const TABLE_SESSION_ID_PREFIX = 'tableos_table_session_id_';
 const OWNER_TOKEN_PREFIX = 'tableos_owner_token_';
 const WHO_DINING_DONE_PREFIX = 'tableos_who_dining_done_';
 const CUSTOMER_PREFIX = 'tableos_customer_';
+const ADDRESSES_PREFIX = 'tableos_addresses_';
 const LAST_SESSION_KEY = 'tableos_last_session';
+const MAX_SAVED_ADDRESSES = 3;
 
 function whoDiningDoneKey(restaurantId, tableToken) {
   const r = restaurantId != null ? String(restaurantId) : '';
@@ -206,11 +208,14 @@ export function saveCurrentOrder(restaurantId, tableToken, order, tableInfo) {
       restaurantName: tableInfo?.restaurantName ?? order.restaurantName,
       tableNumber: tableInfo?.tableNumber ?? order.tableNumber,
       orderType: order.orderType,
+      isCounter: order.isCounter,
       items: order.items ?? [],
       estimatedTime: order.estimatedTime,
       createdAt: order.createdAt ?? new Date().toISOString(),
       status: order.status,
       captainNote: order.captainNote,
+      tokenNumber: order.tokenNumber,
+      isTakeaway: order.isTakeaway,
     };
     localStorage.setItem(orderStorageKey(restaurantId, tableToken), JSON.stringify(payload));
   } catch (e) {
@@ -244,6 +249,26 @@ export function clearCurrentOrder(restaurantId, tableToken) {
     }
   } catch (e) {
     console.warn('orderStorage clear failed', e);
+  }
+}
+
+const COUNTER_SESSION_TTL_MS = 15 * 60 * 1000;
+
+/**
+ * Stored counter order still active: under 15 min and not served/delivered.
+ * Matches orderType 'counter' or isCounter from API.
+ */
+export function loadActiveCounterOrder(restaurantId, tableToken) {
+  try {
+    const stored = loadCurrentOrder(restaurantId, tableToken);
+    if (!stored) return null;
+    if (stored.orderType !== 'counter' && !stored.isCounter) return null;
+    const age = Date.now() - new Date(stored.createdAt).getTime();
+    if (age > COUNTER_SESSION_TTL_MS) return null;
+    if (stored.status === 'served' || stored.status === 'delivered') return null;
+    return stored;
+  } catch {
+    return null;
   }
 }
 
@@ -347,5 +372,66 @@ export function loadCustomerForRestaurant(restaurantId) {
     return data;
   } catch (e) {
     return null;
+  }
+}
+
+// --- Saved delivery addresses (max 3 per restaurant, LRU) ---
+
+function addressesKey(restaurantId) {
+  return `${ADDRESSES_PREFIX}${restaurantId}`;
+}
+
+/**
+ * @param {string} restaurantId
+ * @returns {Array<{ address: string, landmark?: string, pinCode: string, phone: string, coords?: [number, number], label?: string }>}
+ */
+export function getSavedAddresses(restaurantId) {
+  try {
+    if (!restaurantId) return [];
+    const raw = localStorage.getItem(addressesKey(restaurantId));
+    if (!raw) return [];
+    const data = JSON.parse(raw);
+    return Array.isArray(data) ? data : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+/**
+ * @param {string} restaurantId
+ * @param {{ address: string, landmark?: string, pinCode: string, phone: string, coords?: [number, number], label?: string }} addressObj
+ */
+export function saveAddress(restaurantId, addressObj) {
+  try {
+    if (!restaurantId || !addressObj?.address?.trim() || !addressObj?.pinCode?.trim() || !addressObj?.phone?.trim()) return;
+    const list = getSavedAddresses(restaurantId);
+    const entry = {
+      address: String(addressObj.address).trim().slice(0, 300),
+      landmark: addressObj.landmark ? String(addressObj.landmark).trim().slice(0, 100) : undefined,
+      pinCode: String(addressObj.pinCode).trim().slice(0, 10),
+      phone: String(addressObj.phone).trim().slice(0, 20),
+      coords: Array.isArray(addressObj.coords) && addressObj.coords.length >= 2
+        ? [Number(addressObj.coords[0]), Number(addressObj.coords[1])]
+        : undefined,
+      label: addressObj.label ? String(addressObj.label).trim().slice(0, 50) : undefined,
+      updatedAt: Date.now(),
+    };
+    const filtered = list.filter((a) => !(a.address === entry.address && a.pinCode === entry.pinCode && a.phone === entry.phone));
+    const updated = [entry, ...filtered].slice(0, MAX_SAVED_ADDRESSES).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    localStorage.setItem(addressesKey(restaurantId), JSON.stringify(updated));
+  } catch (e) {
+    console.warn('saveAddress failed', e);
+  }
+}
+
+export function deleteSavedAddress(restaurantId, index) {
+  try {
+    if (!restaurantId) return;
+    const list = getSavedAddresses(restaurantId);
+    if (index < 0 || index >= list.length) return;
+    const updated = list.filter((_, i) => i !== index);
+    localStorage.setItem(addressesKey(restaurantId), JSON.stringify(updated));
+  } catch (e) {
+    console.warn('deleteSavedAddress failed', e);
   }
 }

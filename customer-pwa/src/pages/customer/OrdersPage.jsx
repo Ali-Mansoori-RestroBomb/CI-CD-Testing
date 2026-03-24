@@ -45,6 +45,7 @@ export default function OrdersPage() {
     sessionPaymentStatus,
     payingOnline,
     menu,
+    customerBill,
     handlePayBillOnline,
     handleViewOrderStatus,
     handleRequestBill,
@@ -57,10 +58,10 @@ export default function OrdersPage() {
       ? loadSession(tableInfo.restaurantId, effectiveTableToken)
       : { orders: [], restaurantName: '', tableNumber: null };
 
-  const gstBreakdown = useMemo(
-    () => computeGstBreakdown(session.orders, menu?.gstRatePercent),
-    [session.orders, menu?.gstRatePercent]
-  );
+  const gstBreakdown = useMemo(() => {
+    if (customerBill?.gstBreakdown) return null;
+    return computeGstBreakdown(session.orders, menu?.gstRatePercent);
+  }, [session.orders, menu?.gstRatePercent, customerBill?.gstBreakdown]);
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-gray-50 to-white px-4 pb-6 pt-5">
@@ -136,6 +137,7 @@ export default function OrdersPage() {
             restaurantName: tableInfo?.restaurantName ?? session.restaurantName,
             tableNumber: tableInfo?.tableNumber ?? session.tableNumber,
           }}
+          customerBill={customerBill}
           gstBreakdown={gstBreakdown}
           onOrderMore={handleBillOrderMore}
           onRequestBill={handleRequestBill}

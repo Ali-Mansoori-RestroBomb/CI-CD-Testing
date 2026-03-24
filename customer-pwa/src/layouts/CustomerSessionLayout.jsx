@@ -1,10 +1,12 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useParams, useNavigate, useSearchParams, useLocation, Outlet } from 'react-router-dom';
+import { api } from '@/api.js';
 import {
   resolveTable,
   startTableSession,
   recoverSession,
   getPublicMenu,
+  checkDelivery,
   getBestsellers,
   getDishSummary,
   getMoodSuggestions,
@@ -26,11 +28,13 @@ import {
   getUpsellPairings,
   trackUpsell,
   getCustomerHistory,
+  callStaffFromTable,
 } from '@/api.js';
 import { usePaymentGateway } from '../hooks/usePaymentGateway.js';
 import {
   saveCurrentOrder,
   loadCurrentOrder,
+  loadActiveCounterOrder,
   clearCurrentOrder,
   loadSession,
   addOrderToSession,
@@ -42,6 +46,9 @@ import {
   saveCustomerForRestaurant,
   loadCustomerForRestaurant,
   saveLastSession,
+  getSavedAddresses,
+  saveAddress,
+  deleteSavedAddress,
 } from '../orderStorage.js';
 import { subscribeOrderStatus, subscribeTableSession, subscribeGroupCart, subscribeTableOrderReady } from '../orderSocket.js';
 import { tryRegisterPushForOrder, isPermissionDenied, getIOSFirstStandaloneKey } from '../utils/push.js';
@@ -61,12 +68,18 @@ import { useWaiterNudge, getCartCategories } from '../hooks/useWaiterNudge.js';
 import { notifyOrderReady } from '../utils/readyNotify.js';
 import GroupCodeInstructionCollapsible from '../components/menu/GroupCodeInstructionCollapsible.jsx';
 import UpsellCard from '../components/menu/UpsellCard.jsx';
+import GuidedFlowView from '../components/GuidedFlowView.jsx';
+import ComboBuilder from '../components/ComboBuilder.jsx';
+import UpsellPrompt from '../components/UpsellPrompt.jsx';
+import TokenScreen from '../components/TokenScreen.jsx';
+import { isKioskSession } from './KioskSessionLayout.jsx';
 import { getLabels } from '../utils/labels.js';
 
-export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp = false }) {
+export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp = false, counterOnly = false }) {
   const { restaurantId, tableToken } = useParams();
   const location = useLocation();
   const deliveryOnly = deliveryOnlyProp || location.pathname.includes('/delivery');
+  const isCounterRoute = counterOnly || location.pathname.includes('/counter/');
   const effectiveTableToken = deliveryOnly ? 'delivery' : tableToken;
   const navigate = useNavigate();
 
@@ -76,7 +89,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     restaurantId && effectiveTableToken
       ? deliveryOnly
         ? `/r/${restaurantId}/delivery`
-        : `/r/${restaurantId}/t/${effectiveTableToken}`
+        : isCounterRoute
+          ? `/r/${restaurantId}/counter/${effectiveTableToken}`
+          : `/r/${restaurantId}/t/${effectiveTableToken}`
       : '';
 
   useEffect(() => {
@@ -119,7 +134,17 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryLandmark, setDeliveryLandmark] = useState('');
   const [deliveryPhone, setDeliveryPhone] = useState('');
+  const [deliveryPinCode, setDeliveryPinCode] = useState('');
+  const [deliveryCoords, setDeliveryCoords] = useState(null);
+  const [deliveryFeeInfo, setDeliveryFeeInfo] = useState(null);
+  const [deliveryCheckLoading, setDeliveryCheckLoading] = useState(false);
+  const [saveAddressChecked, setSaveAddressChecked] = useState(false);
   const [isTakeaway, setIsTakeaway] = useState(false);
+  const [kioskMode, setKioskMode] = useState(false);
+  const [counterQsrPhase, setCounterQsrPhase] = useState('menu');
+  const [comboTemplates, setComboTemplates] = useState([]);
+  const [comboBuilderTemplate, setComboBuilderTemplate] = useState(null);
+  const [qsrUpsellPrompt, setQsrUpsellPrompt] = useState(null);
   const [moodSelected, setMoodSelected] = useState('');
   const [activeCategory, setActiveCategory] = useState('');
   const [vegFilter, setVegFilter] = useState('all');
@@ -159,11 +184,20 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [requestBillLoading, setRequestBillLoading] = useState(false);
   const [requestBillSent, setRequestBillSent] = useState(false);
   const [billRequestedAtFromServer, setBillRequestedAtFromServer] = useState(null);
+  const [customerBill, setCustomerBill] = useState(null);
   const [requestedAtFromResponse, setRequestedAtFromResponse] = useState(null);
   const [selectedVariantByItem, setSelectedVariantByItem] = useState({});
   const pollRef = useRef(null);
+  useEffect(() => {
+    try {
+      setKioskMode(isKioskSession());
+    } catch {
+      setKioskMode(false);
+    }
+  }, []);
   const sessionSuccessRef = useRef(false); // so we don't set tableOccupied when a parallel request already started
   const upsellShownCountRef = useRef(0);
+  const qsrUpsellCountRef = useRef(0);
   const pendingUpsellRef = useRef(null);
   const cartRef = useRef(cart);
   const menuRef = useRef(menu);
@@ -175,6 +209,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [currentOrderStatus, setCurrentOrderStatus] = useState(null);
   const [showReadyBanner, setShowReadyBanner] = useState(false);
   const [tableSessionId, setTableSessionId] = useState(null);
+  const [staffCallToast, setStaffCallToast] = useState('');
+  const [callCooldownUntil, setCallCooldownUntil] = useState({ waiter: 0, assistance: 0 });
+  const [, setCallCooldownTick] = useState(0);
   const [tableReadyBanner, setTableReadyBanner] = useState(null);
   const readyNotifiedRef = useRef(false);
   const lastOrderedCartNamesRef = useRef(null);
@@ -206,30 +243,73 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     }
   }, [tableOccupied, tableInfo?.restaurantId]);
 
-  // When on Orders/Bill view, fetch session status so "Waiting for bill" and payment status persist after refresh
+  // Check delivery when pin code is complete (6 digits) — debounced
+  const deliveryCheckTimeoutRef = useRef(null);
   useEffect(() => {
-    if (!location.pathname.endsWith('/orders') || !tableInfo?.restaurantId || !effectiveTableToken) return;
-    getSessionStatus(tableInfo.restaurantId, effectiveTableToken)
+    if (orderType !== 'delivery' && !deliveryOnly) return;
+    const pin = String(deliveryPinCode || '').trim();
+    if (pin.length !== 6 || !restaurantId) {
+      setDeliveryFeeInfo(null);
+      return;
+    }
+    if (deliveryCheckTimeoutRef.current) clearTimeout(deliveryCheckTimeoutRef.current);
+    deliveryCheckTimeoutRef.current = setTimeout(() => {
+      setDeliveryCheckLoading(true);
+      checkDelivery(restaurantId, {
+        pinCode: pin,
+        lat: deliveryCoords?.[1],
+        lng: deliveryCoords?.[0],
+      })
+        .then((data) => setDeliveryFeeInfo(data))
+        .catch(() => setDeliveryFeeInfo({ deliverable: false, message: 'Unable to check delivery area' }))
+        .finally(() => {
+          setDeliveryCheckLoading(false);
+          deliveryCheckTimeoutRef.current = null;
+        });
+    }, 400);
+    return () => {
+      if (deliveryCheckTimeoutRef.current) clearTimeout(deliveryCheckTimeoutRef.current);
+    };
+  }, [restaurantId, deliveryPinCode, deliveryCoords, orderType, deliveryOnly]);
+
+  const refreshCustomerBill = useCallback(() => {
+    if (!tableInfo?.restaurantId || !effectiveTableToken) return;
+    getSessionStatus(tableInfo.restaurantId, effectiveTableToken, { includeCustomerBill: true })
       .then((data) => {
         setBillRequestedAtFromServer(data?.billRequestedAt ?? null);
         if (data?.sessionPaymentStatus) setSessionPaymentStatus(data.sessionPaymentStatus);
+        setCustomerBill(data?.customerBill ?? null);
       })
       .catch(() => {});
-  }, [location.pathname, tableInfo?.restaurantId, effectiveTableToken]);
+  }, [tableInfo?.restaurantId, effectiveTableToken]);
+
+  // When on Orders/Bill view, fetch session status + authoritative bill (discounts / voids)
+  useEffect(() => {
+    if (!location.pathname.endsWith('/orders') || !tableInfo?.restaurantId || !effectiveTableToken) {
+      setCustomerBill(null);
+      return;
+    }
+    refreshCustomerBill();
+  }, [location.pathname, tableInfo?.restaurantId, effectiveTableToken, refreshCustomerBill]);
 
   const tablePriceZone =
     tableInfo?.isAc === true ? 'ac' : tableInfo?.isAc === false ? 'non_ac' : null;
   const showVariantSelector = tablePriceZone == null;
+  const getShowVariantSelectorForItem = (item) => {
+    if (deliveryOnly && item?.variantType === 'zone') return false;
+    return showVariantSelector;
+  };
 
   const getEffectivePrice = (item) => {
     if (!item) return 0;
     const pv = Array.isArray(item.priceVariants) ? item.priceVariants : [];
     if (!pv.length) return Number(item.price) || 0;
-    if (tablePriceZone === 'ac') {
+    const effectiveZone = tablePriceZone ?? (deliveryOnly && item.variantType === 'zone' ? 'non_ac' : null);
+    if (effectiveZone === 'ac') {
       const acVariant = pv.find((v) => v?.key === 'ac');
       return acVariant != null && acVariant.price != null ? Number(acVariant.price) : Number(item.price) || 0;
     }
-    if (tablePriceZone === 'non_ac') {
+    if (effectiveZone === 'non_ac') {
       const nonAc = pv.find((v) => v?.key === 'non_ac' || v?.key === 'default');
       return nonAc != null && nonAc.price != null ? Number(nonAc.price) : Number(item.price) || 0;
     }
@@ -239,14 +319,18 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     return first != null && first.price != null ? Number(first.price) : Number(item.price) || 0;
   };
 
+  const getEffectiveZoneForItem = (item) =>
+    tablePriceZone ?? (deliveryOnly && item?.variantType === 'zone' ? 'non_ac' : null);
+
   const addToCart = (item, qty = 1, explicitPrice, variantKey, variantLabel, source, selectedModifiers) => {
     let price = explicitPrice != null ? explicitPrice : getEffectivePrice(item);
     const mods = Array.isArray(selectedModifiers) ? selectedModifiers : [];
     const modifierTotal = mods.reduce((s, m) => s + (Number(m.priceAdjust) || 0), 0);
     price += modifierTotal;
     const id = item._id?.toString?.() ?? item._id;
-    const resolvedVariantKey = variantKey ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null) ?? selectedVariantByItem[id]?.key ?? null;
-    const resolvedVariantLabel = variantLabel ?? (tablePriceZone === 'ac' ? 'AC' : tablePriceZone === 'non_ac' ? 'Non-AC' : null) ?? selectedVariantByItem[id]?.label ?? null;
+    const effZone = getEffectiveZoneForItem(item);
+    const resolvedVariantKey = variantKey ?? (effZone === 'ac' ? 'ac' : effZone === 'non_ac' ? 'non_ac' : null) ?? selectedVariantByItem[id]?.key ?? null;
+    const resolvedVariantLabel = variantLabel ?? (effZone === 'ac' ? 'AC' : effZone === 'non_ac' ? 'Non-AC' : null) ?? selectedVariantByItem[id]?.label ?? null;
     const modsKey = mods.length ? JSON.stringify(mods.map((m) => ({ g: m.modifierGroupId, o: m.optionId }).sort((a, b) => (a.g || '').localeCompare(b.g || '')))) : '';
     const buildNextCart = (prev) => {
       const next = [...prev];
@@ -296,6 +380,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       const aggressiveness = menu?.upsell?.aggressiveness ?? 'moderate';
       const maxUpsellShows = aggressiveness === 'subtle' ? 0 : aggressiveness === 'active' ? 3 : 2;
       if (
+        !isCounterRoute &&
         !hadItem &&
         qty > 0 &&
         tableInfo?.restaurantId &&
@@ -345,9 +430,46 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           );
         }
       }
+      if (
+        isCounterRoute &&
+        !hadItem &&
+        qty > 0 &&
+        tableInfo?.restaurantId &&
+        qsrUpsellCountRef.current < 3
+      ) {
+        const cat = (item.category || '').toLowerCase();
+        const skipCat = /beverage|drink|juice|side|fries|extra|add-on|dessert|sweet/.test(cat);
+        const mainish = item.courseOrder == null || item.courseOrder >= 2;
+        if (!skipCat && mainish) {
+          getUpsellPairings(tableInfo.restaurantId, id)
+            .then((raw) => {
+              const suggestions = (raw || []).filter(Boolean).slice(0, 4);
+              if (suggestions.length) {
+                qsrUpsellCountRef.current += 1;
+                setQsrUpsellPrompt(suggestions);
+              }
+            })
+            .catch(() => {});
+        }
+      }
       return next;
     });
   };
+
+  const addComboTemplateToCart = useCallback((payload) => {
+    setCart((prev) => [
+      ...prev,
+      {
+        _cartKey: `combo_${payload.comboTemplateId}_${Date.now()}`,
+        comboTemplateId: payload.comboTemplateId,
+        name: payload.name,
+        price: payload.price,
+        quantity: 1,
+        comboSelections: payload.comboSelections,
+      },
+    ]);
+    setComboBuilderTemplate(null);
+  }, []);
 
   useEffect(() => {
     if (upsellSuggestion && tableInfo?.restaurantId && upsellSuggestion.triggerItemId) {
@@ -366,12 +488,18 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
 
   const subtotal = cart.reduce((sum, c) => sum + c.price * c.quantity, 0);
   const deliveryCharge =
-    orderType === 'delivery' && menu?.deliveryCharge ? Number(menu.deliveryCharge) : 0;
+    orderType === 'delivery'
+      ? deliveryFeeInfo?.totalDeliveryFee ?? (menu?.deliveryCharge ? Number(menu.deliveryCharge) : 0)
+      : 0;
   const minOrderValue =
     orderType === 'delivery' && menu?.minOrderValue ? Number(menu.minOrderValue) : 0;
   const total = subtotal + deliveryCharge;
   const canPlaceDelivery =
-    orderType !== 'delivery' || (deliveryAddress.trim() && subtotal >= minOrderValue);
+    orderType !== 'delivery' ||
+    (deliveryAddress.trim() &&
+      deliveryPinCode.trim().length === 6 &&
+      subtotal >= minOrderValue &&
+      (deliveryFeeInfo?.deliverable !== false));
 
   const restaurantName = menu?.restaurantName || tableInfo?.restaurantName;
   const restaurantRating = dishSummary.restaurantRating || { avgStars: 0, reviewCount: 0 };
@@ -644,10 +772,81 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   }, [tableInfo?.restaurantId, customer?.phone]);
 
   useEffect(() => {
+    if (!isCounterRoute) {
+      setCounterQsrPhase('menu');
+      setComboTemplates([]);
+    }
+  }, [isCounterRoute]);
+
+  useEffect(() => {
+    if (!isCounterRoute || !tableInfo?.restaurantId || !effectiveTableToken) return;
+    if (orderResult) return;
+    const activeOrder = loadActiveCounterOrder(tableInfo.restaurantId, effectiveTableToken);
+    if (!activeOrder) return;
+    setOrderResult(activeOrder);
+    setOrderStatus(activeOrder.status || 'received');
+  }, [isCounterRoute, tableInfo?.restaurantId, effectiveTableToken, orderResult]);
+
+  useEffect(() => {
+    const isQsrSegment = menu?.segment === 'qsr';
+    if ((!isCounterRoute && !isQsrSegment) || !tableInfo?.restaurantId || !menu || !effectiveTableToken) {
+      return;
+    }
+    if (orderResult) return;
+    if (loadActiveCounterOrder(tableInfo.restaurantId, effectiveTableToken)) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [flowRes, comboRes] = await Promise.all([
+          api.get(`/public/restaurants/${tableInfo.restaurantId}/ordering-flow`),
+          api.get(`/public/restaurants/${tableInfo.restaurantId}/combo-templates`),
+        ]);
+        if (cancelled) return;
+        setComboTemplates(Array.isArray(comboRes.data) ? comboRes.data : []);
+        const flow = flowRes.data;
+        const legacyGuided =
+          flow?.mode === 'guided' &&
+          Array.isArray(flow.decisionTree) &&
+          flow.decisionTree.length > 0;
+        const newGuided =
+          flow?.enabled === true &&
+          Array.isArray(flow.nodes) &&
+          flow.nodes.length > 0;
+        if (legacyGuided || newGuided) {
+          setCounterQsrPhase('tree');
+        } else {
+          setCounterQsrPhase('menu');
+        }
+      } catch {
+        if (!cancelled) setCounterQsrPhase('menu');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isCounterRoute, tableInfo?.restaurantId, menu, effectiveTableToken, orderResult]);
+
+  useEffect(() => {
+    if (!orderResult?._id || !tableInfo?.restaurantId || !effectiveTableToken) return;
+    if (orderResult.orderType !== 'counter' && !orderResult.isCounter) return;
+    saveCurrentOrder(
+      tableInfo.restaurantId,
+      effectiveTableToken,
+      { ...orderResult, status: orderStatus ?? orderResult.status },
+      tableInfo
+    );
+  }, [orderResult, orderStatus, tableInfo?.restaurantId, effectiveTableToken, tableInfo]);
+
+  useEffect(() => {
     if (!orderResult?._id) return;
-    const cleanup = subscribeOrderStatus(orderResult._id, (status, wp) => {
+    const cleanup = subscribeOrderStatus(orderResult._id, (status, wp, fullOrder) => {
       setOrderStatus(status);
       if (wp) setWaveProgress(wp);
+      if (fullOrder?.queuePosition) {
+        setOrderResult((prev) =>
+          prev && fullOrder ? { ...prev, queuePosition: fullOrder.queuePosition, estimatedTime: fullOrder.estimatedTime ?? prev.estimatedTime } : prev
+        );
+      }
       if (status === 'cancelled') {
         clearCurrentOrder(orderResult.restaurantId, orderResult.tableToken);
         setOrderResult(null);
@@ -719,11 +918,15 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     const apiBase = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
     const link = document.querySelector('link[rel="manifest"]');
     if (!link) return;
+    const originalHref = link.getAttribute('href');
     if (rid) {
       const manifestUrl = `${apiBase}/public/restaurants/${rid}/manifest`;
       link.setAttribute('href', manifestUrl);
-      return () => link.setAttribute('href', '/manifest.json');
+      return () => {
+        if (originalHref) link.setAttribute('href', originalHref);
+      };
     }
+    return undefined;
   }, [tableInfo?.restaurantId]);
 
   useEffect(() => {
@@ -743,6 +946,13 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   }, [tableReadyBanner]);
 
   useEffect(() => {
+    const maxEnd = Math.max(callCooldownUntil.waiter, callCooldownUntil.assistance);
+    if (Date.now() >= maxEnd) return;
+    const id = setInterval(() => setCallCooldownTick((n) => n + 1), 1000);
+    return () => clearInterval(id);
+  }, [callCooldownUntil]);
+
+  useEffect(() => {
     if (isIOS() && isStandalone() && typeof localStorage !== 'undefined' && !localStorage.getItem(getIOSFirstStandaloneKey())) {
       setShowIOSWelcomeStrip(true);
     }
@@ -760,10 +970,12 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           clearSession(tableInfo.restaurantId, effectiveTableToken);
         }
         setSessionOrders([]);
+        setCustomerBill(null);
         setGoodbyeRestaurantName(payload?.restaurantName ?? tableInfo?.restaurantName ?? '');
         setView('goodbye');
       },
-      () => setSessionPaymentStatus('paid')
+      () => setSessionPaymentStatus('paid'),
+      () => refreshCustomerBill()
     );
     return cleanup;
   }, [
@@ -773,6 +985,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     tableInfo?.isCounter,
     effectiveTableToken,
     deliveryOnly,
+    refreshCustomerBill,
   ]);
 
   useEffect(() => {
@@ -828,8 +1041,20 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         setError('Please enter delivery address');
         return;
       }
+      if (!deliveryPinCode.trim() || deliveryPinCode.trim().length !== 6) {
+        setError('Please enter a 6-digit pin code');
+        return;
+      }
+      if (deliveryFeeInfo?.deliverable === false) {
+        setError(deliveryFeeInfo?.message || 'We don\'t deliver to your area');
+        return;
+      }
       if (subtotal < minOrderValue) {
         setError(`Minimum order value is ₹${minOrderValue}`);
+        return;
+      }
+      if (!deliveryPhone.trim() && !customerPhone.trim()) {
+        setError('Please enter your phone number');
         return;
       }
     }
@@ -839,17 +1064,28 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     const payload = {
       restaurantId: tableInfo.restaurantId,
       orderType: effectiveOrderType,
-      items: cart.map((c) => ({
-        menuItemId: c.menuItemId,
-        quantity: c.quantity,
-        price: c.price,
-        instructions:
-          instructions[c.menuItemId?.toString?.() ?? c.menuItemId] ?? c.instructions ?? undefined,
-        variantKey: c.variantKey ?? undefined,
-        variantLabel: c.variantLabel ?? undefined,
-        selectedModifiers: c.selectedModifiers ?? undefined,
-        source: c.source || 'manual',
-      })),
+      items: cart.map((c) =>
+        c.comboTemplateId
+          ? {
+              comboTemplateId: c.comboTemplateId,
+              quantity: c.quantity,
+              price: c.price,
+              name: c.name,
+              comboSelections: c.comboSelections,
+              source: c.source || 'manual',
+            }
+          : {
+              menuItemId: c.menuItemId,
+              quantity: c.quantity,
+              price: c.price,
+              instructions:
+                instructions[c.menuItemId?.toString?.() ?? c.menuItemId] ?? c.instructions ?? undefined,
+              variantKey: c.variantKey ?? undefined,
+              variantLabel: c.variantLabel ?? undefined,
+              selectedModifiers: c.selectedModifiers ?? undefined,
+              source: c.source || 'manual',
+            }
+      ),
       customerName: customerName.trim() || undefined,
       customerPhone: customerPhone.trim() || undefined,
       moodSelected: moodSelected.trim() || undefined,
@@ -870,10 +1106,22 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         address: deliveryAddress.trim(),
         landmark: deliveryLandmark.trim() || undefined,
         phone: deliveryPhone.trim() || customerPhone.trim() || undefined,
+        pinCode: deliveryPinCode.trim() || undefined,
+        lat: deliveryCoords?.[1],
+        lng: deliveryCoords?.[0],
       };
     }
 
     const finishOrder = (data) => {
+      if (effectiveOrderType === 'delivery' && saveAddressChecked && tableInfo?.restaurantId) {
+        saveAddress(tableInfo.restaurantId, {
+          address: deliveryAddress.trim(),
+          landmark: deliveryLandmark.trim() || undefined,
+          pinCode: deliveryPinCode.trim(),
+          phone: deliveryPhone.trim() || customerPhone.trim() || '',
+          coords: deliveryCoords ? [deliveryCoords[0], deliveryCoords[1]] : undefined,
+        });
+      }
       lastOrderedCartNamesRef.current = cart.map((c) => c.name).filter(Boolean);
       const orderWithToken = { ...data, tableToken: data.tableToken ?? effectiveTableToken };
       setOrderResult(orderWithToken);
@@ -1119,6 +1367,33 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     setView('menu');
     navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu');
   };
+
+  const handleCounterReset = useCallback(() => {
+    if (tableInfo?.restaurantId && effectiveTableToken) {
+      clearCurrentOrder(tableInfo.restaurantId, effectiveTableToken);
+    }
+    setCurrentOrderFromStorage(null);
+    setCurrentOrderStatus(null);
+    setOrderResult(null);
+    setOrderStatus(null);
+    setWaveProgress(null);
+    setAiUpsellIds([]);
+    setReviewSubmitted(false);
+    setComplaintView(false);
+    setComplaintSubmitted(false);
+    setQsrUpsellPrompt(null);
+    setCart([]);
+    setInstructions({});
+    setCounterQsrPhase('tree');
+    setView('menu');
+    if (kioskMode) {
+      setCustomerName('');
+      setCustomerPhone('');
+      setCustomer(null);
+      setIsTakeaway(false);
+    }
+    navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu');
+  }, [tableInfo?.restaurantId, effectiveTableToken, sessionBasePath, navigate, kioskMode]);
 
   const handleViewBill = () => navigate(sessionBasePath ? `${sessionBasePath}/orders` : 'orders');
   const handleBillOrderMore = () => navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu');
@@ -1673,6 +1948,30 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     }
   };
 
+  const handleStaffCall = useCallback(
+    async (type) => {
+      const key = type === 'waiter' ? 'waiter' : 'assistance';
+      if (Date.now() < callCooldownUntil[key]) return;
+      if (!tableSessionId) return;
+      try {
+        await callStaffFromTable(tableSessionId, type);
+        setStaffCallToast(
+          type === 'waiter'
+            ? 'Staff has been notified — someone will be with you shortly.'
+            : 'A manager has been notified.'
+        );
+        window.setTimeout(() => setStaffCallToast(''), 3500);
+        setCallCooldownUntil((c) => ({ ...c, [key]: Date.now() + 30000 }));
+      } catch (err) {
+        const msg =
+          err?.response?.data?.error || err?.message || 'Could not reach staff. Try again in a moment.';
+        setStaffCallToast(msg);
+        window.setTimeout(() => setStaffCallToast(''), 4000);
+      }
+    },
+    [tableSessionId, callCooldownUntil]
+  );
+
   const contextValue = {
     deliveryOnly,
     effectiveTableToken,
@@ -1706,6 +2005,26 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     setDeliveryLandmark,
     deliveryPhone,
     setDeliveryPhone,
+    deliveryPinCode,
+    setDeliveryPinCode,
+    deliveryCoords,
+    setDeliveryCoords,
+    deliveryFeeInfo,
+    deliveryCheckLoading,
+    saveAddressChecked,
+    setSaveAddressChecked,
+    savedAddresses: restaurantId ? getSavedAddresses(restaurantId) : [],
+    saveAddress,
+    deleteSavedAddress: restaurantId ? (index) => deleteSavedAddress(restaurantId, index) : () => {},
+    selectSavedAddress: (addr) => {
+      if (addr) {
+        setDeliveryAddress(addr.address || '');
+        setDeliveryLandmark(addr.landmark || '');
+        setDeliveryPinCode(addr.pinCode || '');
+        setDeliveryPhone(addr.phone || '');
+        setDeliveryCoords(addr.coords || null);
+      }
+    },
     minOrderValue,
     deliveryCharge,
     subtotal,
@@ -1721,9 +2040,12 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     currentOrderStatus,
     currentOrderStatusLabel,
     handleClearCurrentOrderAndOrderAgain,
+    handleCounterReset,
     requestBillLoading,
     requestBillSent,
     billRequestedAt: billRequestedAtFromServer,
+    customerBill,
+    refreshCustomerBill,
     requestedAt: requestedAtFromResponse ?? billRequestedAtFromServer,
     rush: menu?.rush ?? false,
     groupId,
@@ -1755,6 +2077,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     quickAddItems,
     tablePriceZone,
     showVariantSelector,
+    getShowVariantSelectorForItem,
+    getEffectiveZoneForItem,
     selectedVariantByItem,
     selectedItemDetail,
     setSelectedItemDetail,
@@ -1804,6 +2128,10 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     takeawayEnabled: menu?.takeawayEnabled === true,
     isTakeaway,
     setIsTakeaway,
+    comboTemplates,
+    setComboBuilderTemplate,
+    addComboTemplateToCart,
+    counterQsrPhase,
   };
 
   // --- Render ---
@@ -1931,6 +2259,18 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const isOnOrdersRoute = location.pathname.endsWith('/orders');
   if (orderResult && !isOnOrdersRoute) {
     const served = orderStatus === 'served' || orderStatus === 'delivered';
+    if (tableInfo?.isCounter) {
+      return (
+        <div className="min-h-screen bg-white">
+          <TokenScreen
+            order={orderResult}
+            status={orderStatus || orderResult.status || 'received'}
+            kioskMode={kioskMode}
+            onReset={handleCounterReset}
+          />
+        </div>
+      );
+    }
     return (
       <>
         {showReadyBanner && (
@@ -2120,7 +2460,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             ? selectedVariantByItem[selectedItemDetail._id?.toString?.() ?? selectedItemDetail._id]
             : null
         }
-        showVariantSelector={showVariantSelector}
+        showVariantSelector={selectedItemDetail ? getShowVariantSelectorForItem(selectedItemDetail) : false}
         isSuggested={
           selectedItemDetail &&
           suggestionIds.has(selectedItemDetail._id?.toString?.() ?? selectedItemDetail._id)
@@ -2151,7 +2491,21 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             onDismiss={waiterDismiss}
           />
         )}
-        <Outlet />
+        {(isCounterRoute || menu?.segment === 'qsr') && counterQsrPhase === 'tree' && tableInfo?.restaurantId && !location.pathname.endsWith('/cart') && !location.pathname.endsWith('/orders') && !location.pathname.endsWith('/more') ? (
+          <GuidedFlowView
+            restaurantId={tableInfo.restaurantId}
+            onAddToCart={(item, qty) => addToCart(item, qty)}
+            onDetailOpen={(item) => setSelectedItemDetail(item)}
+            onSkip={() => setCounterQsrPhase('menu')}
+            showAiChat={menu?.planFeatures?.mood ? () => {
+              setCounterQsrPhase('menu');
+              setSmartBarExpanded(true);
+            } : null}
+            planFeatures={menu?.planFeatures}
+          />
+        ) : (
+          <Outlet />
+        )}
       </div>
       {tableInfo?.restaurantId && menu && (
         <>
@@ -2223,6 +2577,24 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             </div>
           )}
         </>
+      )}
+      {comboBuilderTemplate && tableInfo?.restaurantId && (
+        <ComboBuilder
+          template={comboBuilderTemplate}
+          restaurantId={tableInfo.restaurantId}
+          onAddToCart={addComboTemplateToCart}
+          onClose={() => setComboBuilderTemplate(null)}
+        />
+      )}
+      {qsrUpsellPrompt?.length > 0 && isCounterRoute && (
+        <UpsellPrompt
+          suggestions={qsrUpsellPrompt}
+          onAdd={(item) => {
+            addToCart(item, 1, item.price, undefined, undefined, 'upsell');
+            setQsrUpsellPrompt(null);
+          }}
+          onDismiss={() => setQsrUpsellPrompt(null)}
+        />
       )}
       {/* Cart strip fixed above bottom nav when cart has items; Order → cart page */}
       {cart.length > 0 && !location.pathname.endsWith('/cart') && (
@@ -2309,6 +2681,54 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             </button>
           </div>
         </div>
+      )}
+      {!deliveryOnly && tableSessionId && !location.pathname.endsWith('/cart') && !location.pathname.endsWith('/orders') && !location.pathname.endsWith('/more') && (
+        <>
+          {staffCallToast && (
+            <div
+              className="fixed inset-x-3 z-[42] rounded-xl bg-gray-900 px-3 py-2.5 text-center text-sm font-medium text-white shadow-lg"
+              style={{
+                bottom:
+                  cart.length > 0 && !location.pathname.endsWith('/cart')
+                    ? 'calc(10.75rem + env(safe-area-inset-bottom, 0px))'
+                    : 'calc(7.5rem + env(safe-area-inset-bottom, 0px))',
+              }}
+              role="status"
+            >
+              {staffCallToast}
+            </div>
+          )}
+          <div
+            className="fixed left-2 right-2 z-[38] flex gap-2"
+            style={{
+              bottom:
+                cart.length > 0 && !location.pathname.endsWith('/cart')
+                  ? 'calc(7.75rem + env(safe-area-inset-bottom, 0px))'
+                  : 'calc(4.5rem + env(safe-area-inset-bottom, 0px))',
+            }}
+          >
+            <button
+              type="button"
+              disabled={Date.now() < callCooldownUntil.waiter}
+              onClick={() => handleStaffCall('waiter')}
+              className="flex-1 rounded-xl border border-primary-200 bg-white py-2.5 text-xs font-semibold text-primary-800 shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {Date.now() < callCooldownUntil.waiter
+                ? `Call waiter (${Math.ceil((callCooldownUntil.waiter - Date.now()) / 1000)}s)`
+                : 'Call waiter'}
+            </button>
+            <button
+              type="button"
+              disabled={Date.now() < callCooldownUntil.assistance}
+              onClick={() => handleStaffCall('assistance')}
+              className="flex-1 rounded-xl border border-amber-200 bg-amber-50 py-2.5 text-xs font-semibold text-amber-900 shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {Date.now() < callCooldownUntil.assistance
+                ? `Assistance (${Math.ceil((callCooldownUntil.assistance - Date.now()) / 1000)}s)`
+                : 'Need assistance'}
+            </button>
+          </div>
+        </>
       )}
       <BottomNav cartCount={cart.length} sessionBasePath={sessionBasePath} />
     </CustomerSessionContext.Provider>

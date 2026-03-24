@@ -1,0 +1,180 @@
+/**
+ * Session-level bill math: item lines, offer discounts, manual discount, GST.
+ * Used by getTableBill, invoices, and public customer bill snapshot.
+ */
+
+export const MANUAL_DISCOUNT_REASONS = [
+  'complaint',
+  'regular_customer',
+  'staff_error',
+  'festival',
+  'manager_discretion',
+  'other',
+];
+
+export const ITEM_ADJUSTMENT_REASONS = [
+  'cancelled',
+  'wrong_qty',
+  'wrong_price',
+  'customer_complaint',
+  'other',
+];
+
+export function isManualDiscountReason(s) {
+  return typeof s === 'string' && MANUAL_DISCOUNT_REASONS.includes(s);
+}
+
+export function isItemAdjustmentReason(s) {
+  return typeof s === 'string' && ITEM_ADJUSTMENT_REASONS.includes(s);
+}
+
+/** True if line is excluded from bill totals and customer display. */
+export function isItemVoided(item) {
+  return item?.billAdjustment?.voided === true;
+}
+
+/** Line total using current quantity × price (0 if voided). */
+export function lineTotal(item) {
+  if (!item || isItemVoided(item)) return 0;
+  const q = Number(item.quantity) || 0;
+  const p = Number(item.price) || 0;
+  return q * p;
+}
+
+export function orderRawSubtotal(order) {
+  return (order.items || []).reduce((sum, it) => sum + lineTotal(it), 0);
+}
+
+export function ordersRawSubtotal(orders) {
+  return (orders || []).reduce((sum, o) => sum + orderRawSubtotal(o), 0);
+}
+
+/** Offer discount for one order, capped to that order's raw subtotal. */
+export function cappedOfferDiscountForOrder(order) {
+  const raw = orderRawSubtotal(order);
+  const amt = Number(order?.appliedOffer?.discountAmount) || 0;
+  return Math.min(Math.max(0, amt), raw);
+}
+
+/**
+ * Compute full session bill breakdown.
+ * @param {object|null} session - TableSession doc (needs manualDiscount if any)
+ * @param {object[]} orders - Order docs with items, appliedOffer
+ * @param {number|null|undefined} gstRatePercent - restaurant GST % (e.g. 5)
+ */
+export function computeSessionBill(session, orders, gstRatePercent) {
+  const rawSubtotal = ordersRawSubtotal(orders);
+  const replaced = session?.manualDiscount?.replacedOffer === true;
+
+  let offerDiscountTotal = 0;
+  if (!replaced) {
+    for (const o of orders || []) {
+      offerDiscountTotal += cappedOfferDiscountForOrder(o);
+    }
+  }
+
+  const subtotalAfterOffers = Math.max(0, rawSubtotal - offerDiscountTotal);
+
+  let manualDiscountAmount = 0;
+  const md = session?.manualDiscount;
+  if (md && subtotalAfterOffers > 0) {
+    const type = md.discountType || md.type;
+    const value = Number(md.value);
+    if (type === 'percentage' && Number.isFinite(value)) {
+      const v = Math.min(100, Math.max(0, value));
+      manualDiscountAmount = Math.round((subtotalAfterOffers * v) / 100);
+    } else if (type === 'fixed' && Number.isFinite(value)) {
+      manualDiscountAmount = Math.max(0, value);
+    } else if (Number.isFinite(Number(md.amount)) && Number(md.amount) > 0) {
+      // Fallback: trust persisted amount if type/value missing (e.g. legacy)
+      manualDiscountAmount = Math.max(0, Number(md.amount));
+    }
+    manualDiscountAmount = Math.min(manualDiscountAmount, subtotalAfterOffers);
+  }
+
+  const taxableValue = Math.max(0, subtotalAfterOffers - manualDiscountAmount);
+
+  const gstRate = gstRatePercent != null ? Number(gstRatePercent) : 0;
+  let gstBreakdown;
+  if (gstRate > 0 && taxableValue > 0) {
+    const halfRate = gstRate / 2;
+    const cgstAmount = (taxableValue * halfRate) / 100;
+    const sgstAmount = (taxableValue * halfRate) / 100;
+    const totalTax = cgstAmount + sgstAmount;
+    gstBreakdown = {
+      taxableValue,
+      cgstPercent: halfRate,
+      sgstPercent: halfRate,
+      cgstAmount,
+      sgstAmount,
+      totalTax,
+      grandTotal: taxableValue + totalTax,
+    };
+  } else {
+    gstBreakdown = {
+      taxableValue,
+      cgstPercent: 0,
+      sgstPercent: 0,
+      cgstAmount: 0,
+      sgstAmount: 0,
+      totalTax: 0,
+      grandTotal: taxableValue,
+    };
+  }
+
+  return {
+    rawSubtotal,
+    offerDiscountTotal,
+    subtotalAfterOffers,
+    manualDiscountAmount,
+    replacedOfferApplied: replaced,
+    ...gstBreakdown,
+  };
+}
+
+/** Single item safe for customer JSON (no voided, no billAdjustment). */
+export function sanitizeItemForCustomer(item) {
+  if (!item || isItemVoided(item)) return null;
+  return {
+    name: item.name,
+    quantity: item.quantity,
+    price: item.price,
+    variantLabel: item.variantLabel,
+    variantKey: item.variantKey,
+    instructions: item.instructions,
+    selectedModifiers: item.selectedModifiers,
+    isCombo: item.isCombo,
+    comboSelections: item.comboSelections,
+  };
+}
+
+/** Orders with customer-visible items only; strips internal fields. */
+export function sanitizeOrdersForCustomer(orders) {
+  return (orders || []).map((o) => {
+    const items = (o.items || []).map(sanitizeItemForCustomer).filter(Boolean);
+    const subtotal = items.reduce((s, it) => s + (Number(it.quantity) || 0) * (Number(it.price) || 0), 0);
+    return {
+      _id: o._id,
+      orderNumber: o.orderNumber,
+      createdAt: o.createdAt,
+      items,
+      subtotal,
+      total: o.total,
+    };
+  });
+}
+
+/**
+ * Recalculate order.subtotal and order.total after item edits (pre-GST; offers applied at order level).
+ */
+export function recomputeOrderMoneyFields(order, sessionReplacedOffer = false) {
+  const raw = orderRawSubtotal(order);
+  let discount = 0;
+  if (!sessionReplacedOffer && order.appliedOffer?.discountAmount != null) {
+    discount = Math.min(Number(order.appliedOffer.discountAmount) || 0, raw);
+  }
+  return {
+    subtotal: raw,
+    total: Math.max(0, raw - discount),
+  };
+}

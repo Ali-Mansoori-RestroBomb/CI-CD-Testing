@@ -4,6 +4,7 @@ import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
+import { getLabels } from '../../utils/labels.js';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Button from '../../components/ui/Button.jsx';
 import Input from '../../components/ui/Input.jsx';
@@ -12,8 +13,10 @@ import Skeleton from '../../components/ui/Skeleton.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import Badge from '../../components/ui/Badge.jsx';
 import { IconTable } from '../../components/icons/index.jsx';
+import BillManagementModal from '../../components/owner/BillManagementModal.jsx';
 
 const BILL_REQUESTS_POLL_MS = 20000;
+const COUNTER_ORDERS_POLL_MS = 15000;
 
 export default function TablesPage() {
   const navigate = useNavigate();
@@ -21,7 +24,10 @@ export default function TablesPage() {
   const restaurant = useRestaurant();
   const restaurantId = user?.restaurantId;
   const isCashier = user?.role === 'cashier';
-  const showMergedTables = !isCashier && restaurant && hasPlanFeature(restaurant, 'waitlist');
+  const canManageBill = user?.role === 'owner' || user?.role === 'manager';
+  const isQsr = restaurant?.segment === 'qsr';
+  const labels = getLabels(restaurant?.segment);
+  const showMergedTables = !isCashier && !isQsr && restaurant && hasPlanFeature(restaurant, 'waitlist');
   const [tables, setTables] = useState([]);
   const [mergedTables, setMergedTables] = useState([]);
   const [mergedTablesLoading, setMergedTablesLoading] = useState(false);
@@ -48,23 +54,40 @@ export default function TablesPage() {
   const [thermalPrintLoadingId, setThermalPrintLoadingId] = useState(null);
   const [successMessage, setSuccessMessage] = useState('');
   const [closeSessionLoadingId, setCloseSessionLoadingId] = useState(null);
+  const [billEditorTable, setBillEditorTable] = useState(null);
+  // QSR counter orders
+  const [counterOrders, setCounterOrders] = useState([]);
+  const [counterOrdersLoading, setCounterOrdersLoading] = useState(false);
+  const [markingPaidId, setMarkingPaidId] = useState(null);
 
   const fetchTables = useCallback(() => {
     if (!restaurantId) return;
     axios
       .get(`/restaurants/${restaurantId}/tables`)
       .then(({ data }) => setTables(data))
-      .catch(() => setError('Failed to load tables'))
+      .catch(() => setError('Failed to load'))
       .finally(() => setLoading(false));
   }, [restaurantId]);
 
   const fetchBillRequests = useCallback(() => {
-    if (!restaurantId) return;
+    if (!restaurantId || isQsr) return;
     axios
       .get(`/restaurants/${restaurantId}/bill-requests`)
       .then(({ data }) => setBillRequests(data.requests || []))
       .catch(() => setBillRequests([]));
-  }, [restaurantId]);
+  }, [restaurantId, isQsr]);
+
+  const fetchCounterOrders = useCallback(() => {
+    if (!restaurantId || !isQsr) return;
+    setCounterOrdersLoading((prev) => prev || counterOrders.length === 0);
+    axios
+      .get(`/restaurants/${restaurantId}/orders`, {
+        params: { scope: 'counter', limit: 30, status: 'received,preparing,ready' },
+      })
+      .then(({ data }) => setCounterOrders(Array.isArray(data) ? data : []))
+      .catch(() => setCounterOrders([]))
+      .finally(() => setCounterOrdersLoading(false));
+  }, [restaurantId, isQsr]);
 
   const fetchMergedTables = useCallback(() => {
     if (!restaurantId || !showMergedTables) return;
@@ -85,10 +108,20 @@ export default function TablesPage() {
   }, [showMergedTables, fetchMergedTables]);
 
   useEffect(() => {
-    fetchBillRequests();
-    const id = setInterval(fetchBillRequests, BILL_REQUESTS_POLL_MS);
-    return () => clearInterval(id);
-  }, [fetchBillRequests]);
+    if (!isQsr) {
+      fetchBillRequests();
+      const id = setInterval(fetchBillRequests, BILL_REQUESTS_POLL_MS);
+      return () => clearInterval(id);
+    }
+  }, [fetchBillRequests, isQsr]);
+
+  useEffect(() => {
+    if (isQsr) {
+      fetchCounterOrders();
+      const id = setInterval(fetchCounterOrders, COUNTER_ORDERS_POLL_MS);
+      return () => clearInterval(id);
+    }
+  }, [fetchCounterOrders, isQsr]);
 
   const handleSaveTable = (table) => {
     if (!restaurantId) return;
@@ -103,7 +136,7 @@ export default function TablesPage() {
         setTables((prev) => prev.map((t) => (t._id === data._id ? data : t)));
         setEditingId(null);
       })
-      .catch(() => setError('Failed to update table'))
+      .catch(() => setError('Failed to update'))
       .finally(() => setSavingId(null));
   };
 
@@ -116,7 +149,7 @@ export default function TablesPage() {
       .then(({ data }) => {
         setTables((prev) => prev.map((t) => (t._id === data._id ? data : t)));
       })
-      .catch(() => setError('Failed to update table'))
+      .catch(() => setError('Failed to update'))
       .finally(() => setSavingId(null));
   };
 
@@ -161,7 +194,7 @@ export default function TablesPage() {
       .then(({ data }) => {
         setTables((prev) => prev.map((t) => (t._id === data._id ? data : t)));
       })
-      .catch(() => setError('Failed to update table'))
+      .catch(() => setError('Failed to update'))
       .finally(() => setSavingId(null));
   };
 
@@ -174,7 +207,7 @@ export default function TablesPage() {
         const blob = new Blob([data], { type: 'application/pdf' });
         const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
-        link.download = `table-${table.tableNumber}-qr.pdf`;
+        link.download = isQsr ? 'counter-qr.pdf' : `table-${table.tableNumber}-qr.pdf`;
         link.click();
         URL.revokeObjectURL(link.href);
       })
@@ -184,6 +217,10 @@ export default function TablesPage() {
 
   const openBill = (table) => {
     if (!restaurantId) return;
+    if (canManageBill) {
+      setBillEditorTable(table);
+      return;
+    }
     setBillLoading(true);
     setBillData(null);
     axios
@@ -199,13 +236,27 @@ export default function TablesPage() {
     axios
       .post(`/restaurants/${restaurantId}/tables/${table._id}/close-session`)
       .then(() => {
-        setSuccessMessage('Session closed; table is free.');
+        setSuccessMessage('Session closed.');
         setTimeout(() => setSuccessMessage(''), 4000);
         setBillData(null);
         fetchBillRequests();
       })
       .catch((err) => setError(err.response?.data?.error || 'Failed to close session'))
       .finally(() => setCloseSessionLoadingId(null));
+  };
+
+  const handleMarkOrderPaid = (order, paymentMethod = 'cash') => {
+    if (!restaurantId) return;
+    setMarkingPaidId(order._id);
+    axios
+      .patch(`/restaurants/${restaurantId}/orders/${order._id}/status`, { status: 'served', paymentMethod })
+      .then(() => {
+        setSuccessMessage(`Token #${order.tokenNumber || order.orderNumber} marked as paid`);
+        setTimeout(() => setSuccessMessage(''), 4000);
+        fetchCounterOrders();
+      })
+      .catch((err) => setError(err.response?.data?.error || 'Failed to update order'))
+      .finally(() => setMarkingPaidId(null));
   };
 
   const handlePrintInvoice = (table) => {
@@ -286,20 +337,297 @@ export default function TablesPage() {
       .finally(() => setPrintingAll(false));
   };
 
+  // ─── QSR Counter View ───
+  if (isQsr) {
+    const counterTable = tables.find((t) => t.tableType === 'counter');
+    const counterQrUrl = counterTable?.qrUrl;
+
+    return (
+      <div className="mx-auto max-w-4xl">
+        <PageHeader
+          title="Counter"
+          description="Manage your counter QR code and view recent counter orders."
+          actions={
+            !isCashier && counterTable ? (
+              <Button
+                variant="primary"
+                loading={printingId === counterTable._id}
+                onClick={() => handlePrintSingleQr(counterTable)}
+              >
+                Download counter QR
+              </Button>
+            ) : undefined
+          }
+        />
+
+        {error && (
+          <Alert variant="error" onDismiss={() => setError('')} className="mb-4">
+            {error}
+          </Alert>
+        )}
+        {successMessage && (
+          <Alert variant="success" onDismiss={() => setSuccessMessage('')} className="mb-4">
+            {successMessage}
+          </Alert>
+        )}
+
+        {loading ? (
+          <Skeleton className="h-64 w-full rounded-xl" />
+        ) : !counterTable ? (
+          <EmptyState
+            icon={<IconTable className="h-12 w-12 text-gray-400" />}
+            title="No counter set up"
+            description="Go to Setup to create your counter. Customers will scan the counter QR to place orders."
+            action={
+              !isCashier ? (
+                <Button as={Link} to="/onboarding">
+                  Go to Setup
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <>
+            {/* Counter info card */}
+            <div className="mb-6 rounded-xl border border-gray-200 bg-white p-5 shadow-card">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-semibold text-gray-900">
+                    {counterTable.label || 'Counter Pickup'}
+                  </h2>
+                  <p className="mt-1 text-sm text-gray-500">
+                    Customers scan this QR to place counter orders and receive a token number.
+                  </p>
+                  {counterQrUrl && (
+                    <div className="mt-2 flex items-center gap-2">
+                      <code className="rounded bg-gray-100 px-2 py-1 text-xs text-gray-700 max-w-xs truncate">
+                        {counterQrUrl}
+                      </code>
+                      <button
+                        type="button"
+                        className="text-xs text-primary-600 hover:text-primary-700 font-medium"
+                        onClick={() => {
+                          navigator.clipboard.writeText(counterQrUrl);
+                          setSuccessMessage('Counter URL copied');
+                          setTimeout(() => setSuccessMessage(''), 3000);
+                        }}
+                      >
+                        Copy
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {!isCashier && (
+                  <div className="flex items-center gap-2">
+                    {editingId === counterTable._id ? (
+                      <div className="flex items-center gap-2">
+                        <Input
+                          value={editLabel}
+                          onChange={(e) => setEditLabel(e.target.value)}
+                          placeholder="Counter label"
+                          className="w-40"
+                        />
+                        <Button
+                          size="sm"
+                          loading={savingId === counterTable._id}
+                          onClick={() => handleSaveTable(counterTable)}
+                        >
+                          Save
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => { setEditingId(null); setEditLabel(''); }}>
+                          Cancel
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setEditingId(counterTable._id);
+                          setEditLabel(counterTable.label || '');
+                        }}
+                      >
+                        Edit label
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Recent counter orders */}
+            <div>
+              <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-500">
+                Recent counter orders
+              </h2>
+              {counterOrdersLoading && counterOrders.length === 0 ? (
+                <Skeleton className="h-32 w-full rounded-xl" />
+              ) : counterOrders.length === 0 ? (
+                <div className="rounded-xl border border-gray-200 bg-gray-50 p-6 text-center text-sm text-gray-500">
+                  No active counter orders. Orders will appear here when customers place them.
+                </div>
+              ) : (
+                <ul className="space-y-3">
+                  {counterOrders.map((order) => {
+                    const tokenLabel = order.tokenNumber ? `Token #${order.tokenNumber}` : `#${order.orderNumber}`;
+                    const isServed = order.status === 'served';
+                    const statusColors = {
+                      received: 'bg-blue-100 text-blue-800',
+                      preparing: 'bg-amber-100 text-amber-800',
+                      ready: 'bg-green-100 text-green-800',
+                      served: 'bg-gray-100 text-gray-600',
+                    };
+                    return (
+                      <li
+                        key={order._id}
+                        className={`rounded-xl border p-4 shadow-card ${
+                          order.status === 'ready'
+                            ? 'border-green-300 bg-green-50'
+                            : 'border-gray-200 bg-white'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-3">
+                            <span className="text-lg font-bold text-gray-900">{tokenLabel}</span>
+                            <Badge className={statusColors[order.status] || 'bg-gray-100 text-gray-700'}>
+                              {order.status === 'received' ? 'Received' : order.status === 'preparing' ? 'Making' : order.status === 'ready' ? 'Ready' : 'Served'}
+                            </Badge>
+                            {order.isTakeaway && (
+                              <Badge variant="warning">Takeaway</Badge>
+                            )}
+                          </div>
+                          <span className="text-sm text-gray-500">
+                            {order.createdAt
+                              ? new Date(order.createdAt).toLocaleTimeString(undefined, {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })
+                              : ''}
+                          </span>
+                        </div>
+                        {/* Bill breakdown */}
+                        <div className="mt-3 rounded-lg border border-gray-100 bg-gray-50 p-3">
+                          <table className="w-full text-sm">
+                            <tbody>
+                              {(order.items || []).map((item, idx) => (
+                                <tr key={idx} className="border-b border-gray-200 last:border-0">
+                                  <td className="py-1.5 pr-2">
+                                    <span className={`inline-block h-2.5 w-2.5 rounded-sm mr-1.5 ${item.isVeg !== false ? 'bg-green-600' : 'bg-red-600'}`} />
+                                    {item.name}
+                                  </td>
+                                  <td className="py-1.5 text-center text-gray-500 w-16">x{item.quantity}</td>
+                                  <td className="py-1.5 text-right font-medium w-20">₹{((item.price || 0) * (item.quantity || 1)).toFixed(0)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                          <div className="mt-2 border-t border-gray-300 pt-2 space-y-1">
+                            <div className="flex justify-between text-sm">
+                              <span className="text-gray-600">Subtotal</span>
+                              <span>₹{(order.subtotal ?? order.total ?? 0).toFixed(0)}</span>
+                            </div>
+                            {(order.gstAmount ?? 0) > 0 && (
+                              <div className="flex justify-between text-sm text-gray-600">
+                                <span>GST</span>
+                                <span>₹{(order.gstAmount ?? 0).toFixed(0)}</span>
+                              </div>
+                            )}
+                            {(order.discountAmount ?? 0) > 0 && (
+                              <div className="flex justify-between text-sm text-green-700">
+                                <span>Discount</span>
+                                <span>- ₹{(order.discountAmount ?? 0).toFixed(0)}</span>
+                              </div>
+                            )}
+                            <div className="flex justify-between text-base font-bold">
+                              <span>Total</span>
+                              <span>₹{(order.total ?? 0).toFixed(0)}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Actions */}
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                          {!isServed && (
+                            <>
+                              <span className="text-xs font-semibold text-gray-500 uppercase mr-1">Collect:</span>
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                loading={markingPaidId === order._id}
+                                onClick={() => handleMarkOrderPaid(order, 'cash')}
+                              >
+                                Cash
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                loading={markingPaidId === order._id}
+                                onClick={() => handleMarkOrderPaid(order, 'upi')}
+                              >
+                                UPI
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                loading={markingPaidId === order._id}
+                                onClick={() => handleMarkOrderPaid(order, 'card')}
+                              >
+                                Card
+                              </Button>
+                              <span className="mx-1 h-5 border-l border-gray-300" />
+                            </>
+                          )}
+                          {isServed && order.paymentMethod && (
+                            <Badge className="bg-green-100 text-green-800">
+                              Paid via {order.paymentMethod.toUpperCase()}
+                            </Badge>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            loading={thermalPrintLoadingId === order._id}
+                            onClick={() => {
+                              setThermalPrintLoadingId(order._id);
+                              axios
+                                .post(`/restaurants/${restaurantId}/orders/print`, { orderId: order._id })
+                                .then(() => {
+                                  setSuccessMessage('Receipt sent to printer');
+                                  setTimeout(() => setSuccessMessage(''), 4000);
+                                })
+                                .catch((err) => setError(err.response?.data?.error || 'Failed to print'))
+                                .finally(() => setThermalPrintLoadingId(null));
+                            }}
+                          >
+                            Print Bill
+                          </Button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  // ─── Standard Tables View (non-QSR) ───
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader
-        title="Tables"
+        title={labels.tables || 'Tables'}
         description={isCashier ? 'View bills and close sessions.' : 'Manage table labels, AC/Non-AC, and print QR codes for each table or all at once.'}
         actions={
           <>
             <Button variant="ghost" as={Link} to="/table-map">
-              View live table map
+              View live {labels.tableMap?.toLowerCase() || 'table map'}
             </Button>
             {!isCashier && (
               <>
                 <Button variant="secondary" as={Link} to="/onboarding">
-                  Add tables
+                  Add {labels.tables?.toLowerCase() || 'tables'}
                 </Button>
                 <Button
                   variant="primary"
@@ -331,8 +659,8 @@ export default function TablesPage() {
       ) : tables.length === 0 ? (
         <EmptyState
           icon={<IconTable className="h-12 w-12 text-gray-400" />}
-          title="No tables yet"
-          description={isCashier ? 'No tables in this restaurant. Contact the owner or manager.' : 'Add tables in Setup to get started. You can then print QR codes and manage labels here.'}
+          title={`No ${(labels.tables || 'tables').toLowerCase()} yet`}
+          description={isCashier ? 'No tables in this restaurant. Contact the owner or manager.' : `Add ${(labels.tables || 'tables').toLowerCase()} in Setup to get started. You can then print QR codes and manage labels here.`}
           action={!isCashier ? (
             <Button as={Link} to="/onboarding">
               Go to Setup
@@ -360,7 +688,7 @@ export default function TablesPage() {
                           className="flex flex-wrap items-center justify-between gap-3 rounded-lg border-2 border-amber-400 bg-amber-50 px-4 py-3 ring-1 ring-amber-300"
                         >
                           <span className="font-semibold text-gray-900">
-                            Table {table.tableNumber}
+                            {labels.table || 'Table'} {table.tableNumber}
                             {table.label ? ` — ${table.label}` : ''}
                           </span>
                           <div className="flex flex-wrap items-center gap-2">
@@ -386,7 +714,7 @@ export default function TablesPage() {
                   </div>
                 )}
                 <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-500">
-                  All tables
+                  All {(labels.tables || 'tables').toLowerCase()}
                 </h2>
                 <ul className="space-y-3">
                   {tables.map((table) => {
@@ -401,7 +729,7 @@ export default function TablesPage() {
                         }`}
                       >
               <div className="flex items-center gap-3">
-                <span className="text-lg font-semibold text-gray-900">Table {table.tableNumber}</span>
+                <span className="text-lg font-semibold text-gray-900">{labels.table || 'Table'} {table.tableNumber}</span>
                 {table.label && (
                   <span className="text-gray-600">{table.label}</span>
                 )}
@@ -652,13 +980,25 @@ export default function TablesPage() {
         </div>
       )}
 
-      {/* Bill modal */}
-      {(billData !== null || billLoading) && (
+      {billEditorTable && restaurantId && (
+        <BillManagementModal
+          restaurantId={restaurantId}
+          table={billEditorTable}
+          onClose={() => setBillEditorTable(null)}
+          onRefresh={() => {
+            fetchTables();
+            fetchBillRequests();
+          }}
+        />
+      )}
+
+      {/* Bill modal (cashier / read-only) */}
+      {(billData !== null || billLoading) && !canManageBill && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="max-h-[90vh] w-full max-w-lg overflow-hidden rounded-xl bg-white shadow-xl">
             <div className="border-b border-gray-200 px-4 py-3 flex items-center justify-between">
               <h2 className="text-lg font-semibold text-gray-900">
-                {billLoading ? 'Loading…' : `Table ${billData?.tableNumber ?? ''} — Bill`}
+                {billLoading ? 'Loading…' : `${labels.table || 'Table'} ${billData?.tableNumber ?? ''} — Bill`}
               </h2>
               <button
                 type="button"
@@ -677,7 +1017,7 @@ export default function TablesPage() {
                 <>
                   {billData.noSession || (billData.orders.length === 0 && billData.noSession) ? (
                     <p className="text-gray-500">
-                      No active session for this table. Orders will appear here once the guest places an order; close session after billing to start fresh.
+                      No active session for this {(labels.table || 'table').toLowerCase()}. Orders will appear here once the guest places an order; close session after billing to start fresh.
                     </p>
                   ) : billData.orders.length === 0 ? (
                     <p className="text-gray-500">No orders in this session.</p>
@@ -698,11 +1038,20 @@ export default function TablesPage() {
                           </div>
                           <ul className="mt-2 space-y-1 text-sm text-gray-600">
                             {(order.items || []).map((item, idx) => (
-                              <li key={idx} className="flex justify-between">
+                              <li
+                                key={idx}
+                                className={`flex justify-between ${item.billAdjustment?.voided ? 'line-through opacity-60' : ''}`}
+                              >
                                 <span>
                                   {item.name} × {item.quantity}
+                                  {item.billAdjustment?.voided ? ' (void)' : ''}
                                 </span>
-                                <span>₹{((item.price || 0) * (item.quantity || 0)).toFixed(2)}</span>
+                                <span>
+                                  ₹
+                                  {item.billAdjustment?.voided
+                                    ? '0.00'
+                                    : ((item.price || 0) * (item.quantity || 0)).toFixed(2)}
+                                </span>
                               </li>
                             ))}
                           </ul>
@@ -712,10 +1061,27 @@ export default function TablesPage() {
                         </div>
                       ))}
                       <div className="mt-4 border-t-2 border-gray-200 pt-3 space-y-1 text-right text-sm">
+                        {billData.billBreakdown && (
+                          <>
+                            <p className="text-gray-600">
+                              Items subtotal: ₹{(billData.billBreakdown.rawSubtotal ?? 0).toFixed(2)}
+                            </p>
+                            {(billData.billBreakdown.offerDiscountTotal ?? 0) > 0 && (
+                              <p className="text-emerald-700">
+                                Offer discount: -₹{(billData.billBreakdown.offerDiscountTotal ?? 0).toFixed(2)}
+                              </p>
+                            )}
+                            {(billData.billBreakdown.manualDiscountAmount ?? 0) > 0 && (
+                              <p className="text-gray-700">
+                                Manager discount: -₹{(billData.billBreakdown.manualDiscountAmount ?? 0).toFixed(2)}
+                              </p>
+                            )}
+                          </>
+                        )}
                         {billData.gstBreakdown ? (
                           <>
                             <p className="text-gray-600">
-                              Subtotal: ₹{(billData.gstBreakdown.taxableValue ?? 0).toFixed(2)}
+                              Taxable: ₹{(billData.gstBreakdown.taxableValue ?? 0).toFixed(2)}
                             </p>
                             <p className="text-gray-600">
                               CGST @ {(billData.gstBreakdown.cgstPercent ?? 0).toFixed(1)}%: ₹{(billData.gstBreakdown.cgstAmount ?? 0).toFixed(2)}
@@ -756,7 +1122,7 @@ export default function TablesPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="w-full max-w-sm rounded-xl bg-white shadow-xl p-4">
             <h2 className="text-lg font-semibold text-gray-900 mb-2">
-              Email invoice — Table {emailInvoiceTable.tableNumber}
+              Email invoice — {labels.table || 'Table'} {emailInvoiceTable.tableNumber}
             </h2>
             <p className="text-sm text-gray-500 mb-4">
               Send the invoice PDF to the customer&apos;s email.

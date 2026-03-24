@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit';
+import { isItemVoided } from './sessionBill.service.js';
 
 const SAC_CODE = '9963'; // Restaurant service
 
@@ -23,7 +24,10 @@ function rupeesInWords(num) {
   return words ? words + ' rupees only' : 'Zero rupees only';
 }
 
-export function generateInvoicePdf({ restaurant, table, orders, gstBreakdown, invoiceNumber, paymentInfo }) {
+/**
+ * @param {object} [billSummary] - When set, PDF shows offer + manager discount lines before GST.
+ */
+export function generateInvoicePdf({ restaurant, table, orders, gstBreakdown, invoiceNumber, paymentInfo, billSummary = null }) {
   const doc = new PDFDocument({ size: 'A4', margin: 40 });
   const chunks = [];
   doc.on('data', (chunk) => chunks.push(chunk));
@@ -68,13 +72,14 @@ export function generateInvoicePdf({ restaurant, table, orders, gstBreakdown, in
   doc.moveDown(0.5);
   y = doc.y;
 
-  let taxableValue = 0;
+  let itemsRunningTotal = 0;
   for (const order of orders) {
     for (const item of order.items || []) {
+      if (isItemVoided(item)) continue;
       const qty = item.quantity || 0;
       const rate = item.price || 0;
       const amount = qty * rate;
-      taxableValue += amount;
+      itemsRunningTotal += amount;
       const itemDisplayName = item.variantLabel ? `${item.name || 'Item'} (${item.variantLabel})` : (item.name || 'Item');
       doc.text(String(itemDisplayName.slice(0, 40)), col1, y);
       doc.text(String(qty), col2, y);
@@ -90,8 +95,26 @@ export function generateInvoicePdf({ restaurant, table, orders, gstBreakdown, in
 
   doc.moveDown(1);
   y = doc.y;
-  doc.text('Subtotal:', col3, y);
-  doc.text('₹' + (gstBreakdown?.taxableValue ?? taxableValue).toFixed(2), col4, y);
+  doc.font('Helvetica');
+  const subtotalLabel = billSummary ? 'Subtotal (items)' : 'Subtotal';
+  const subtotalShown = billSummary ? billSummary.rawSubtotal : (gstBreakdown?.taxableValue ?? itemsRunningTotal);
+  doc.text(`${subtotalLabel}:`, col3, y);
+  doc.text('₹' + Number(subtotalShown).toFixed(2), col4, y);
+  y += 18;
+
+  if (billSummary && !billSummary.replacedOfferApplied && billSummary.offerDiscountTotal > 0) {
+    doc.text('Offer discount:', col3, y);
+    doc.text('- ₹' + Number(billSummary.offerDiscountTotal).toFixed(2), col4, y);
+    y += 18;
+  }
+  if (billSummary && billSummary.manualDiscountAmount > 0) {
+    doc.text('Manager discount:', col3, y);
+    doc.text('- ₹' + Number(billSummary.manualDiscountAmount).toFixed(2), col4, y);
+    y += 18;
+  }
+
+  doc.text('Taxable value:', col3, y);
+  doc.text('₹' + Number(gstBreakdown?.taxableValue ?? subtotalShown).toFixed(2), col4, y);
   y += 20;
 
   if (gstBreakdown) {

@@ -14,6 +14,12 @@ router.get(
   orderController.pipelineCounts
 );
 router.get(
+  '/:restaurantId/orders/summary',
+  requireKitchen,
+  requireActivePlan,
+  orderController.ordersSummary
+);
+router.get(
   '/:restaurantId/orders',
   requireKitchen,
   requireActivePlan,
@@ -37,6 +43,18 @@ router.post(
   requireOrdersTableMap,
   requireActivePlan,
   orderController.createManualOrder
+);
+router.post(
+  '/:restaurantId/orders/print',
+  requireOrdersTableMap,
+  requireActivePlan,
+  orderController.printOrderEscpos
+);
+router.get(
+  '/:restaurantId/orders/:orderId/receipt-escpos',
+  requireOrdersTableMap,
+  requireActivePlan,
+  orderController.getOrderReceiptEscpos
 );
 router.patch(
   '/:restaurantId/orders/:orderId/status',

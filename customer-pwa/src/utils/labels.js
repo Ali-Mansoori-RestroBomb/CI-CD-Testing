@@ -24,6 +24,19 @@ const DEFAULT_LABELS = {
   course: 'Course',
 };
 
+const CLOUD_KITCHEN_LABELS = {
+  table: 'Order', tables: 'Orders', tableMap: 'Orders',
+  served: 'Delivered', preparing: 'Preparing', received: 'Received',
+  kitchen: 'Kitchen', takeOrder: 'New order',
+  starters: 'Starters', mainCourse: 'Main Course',
+  riceBread: 'Rice/Bread', desserts: 'Desserts',
+  beverages: 'Beverages', chefSpecial: "Chef's special",
+  todaysSpecial: "Today's special",
+  course: 'Course',
+};
+
 export function getLabels(segment) {
-  return segment === 'cafe' ? CAFE_LABELS : DEFAULT_LABELS;
+  if (segment === 'cafe') return CAFE_LABELS;
+  if (segment === 'cloud_kitchen') return CLOUD_KITCHEN_LABELS;
+  return DEFAULT_LABELS;
 }

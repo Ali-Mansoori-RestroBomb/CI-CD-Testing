@@ -72,6 +72,8 @@ export default function MenuTab() {
     suggestionIds,
     tablePriceZone,
     showVariantSelector,
+    getShowVariantSelectorForItem,
+    getEffectiveZoneForItem,
     selectedVariantByItem,
     setReviewModalDish,
     setSelectedItemDetail,
@@ -103,9 +105,24 @@ export default function MenuTab() {
     usualLoading,
     handleOrderUsual,
     customerName,
+    isCounter = false,
+    comboTemplates = [],
+    setComboBuilderTemplate = () => {},
   } = ctx;
 
   const allItems = menu?.items || [];
+  /** Merge partial suggestion objects with full menu row so ItemDetailSheet always gets modifierGroups / priceVariants. */
+  const resolveItemForDetail = useCallback(
+    (raw) => {
+      if (!raw) return raw;
+      const id = raw._id?.toString?.() ?? raw.menuItemId?.toString?.() ?? raw.menuItemId ?? raw._id;
+      if (id == null) return raw;
+      const full = allItems.find((m) => String(m._id) === String(id));
+      if (!full) return raw;
+      return { ...full, ...raw, _id: full._id };
+    },
+    [allItems]
+  );
   const searchLower = (menuSearchQuery || '').trim().toLowerCase();
   const itemsFilteredBySearch =
     searchLower === ''
@@ -372,6 +389,25 @@ export default function MenuTab() {
 
   return (
     <>
+      {isCounter && comboTemplates.length > 0 && (
+        <div className="border-b border-primary-100 bg-primary-50 px-4 py-3">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-primary-900">Meal deals</p>
+          <div className="flex gap-3 overflow-x-auto pb-1">
+            {comboTemplates.map((t) => (
+              <button
+                key={t._id}
+                type="button"
+                onClick={() => setComboBuilderTemplate(t)}
+                className="min-w-[148px] shrink-0 rounded-xl border-2 border-primary-200 bg-white p-3 text-left shadow-sm active:scale-[0.98]"
+              >
+                <span className="text-sm font-bold text-gray-900">{t.name}</span>
+                <p className="mt-1 text-lg font-black text-primary-700">₹{t.price}</p>
+                {t.savings > 0 && <p className="text-xs font-medium text-green-600">Save ₹{t.savings}</p>}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {/* Sticky bar: header + Smart Bar + category tabs */}
       <div className="sticky top-0 z-10 bg-white shadow-sm" data-sticky-header>
         {isScrolled ? (
@@ -523,7 +559,8 @@ export default function MenuTab() {
             <div className="space-y-5">
               {mustTryItems.map((item) => {
                 const itemId = item._id?.toString?.() ?? item._id;
-                const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null);
+                const effZone = getEffectiveZoneForItem ? getEffectiveZoneForItem(item) : tablePriceZone;
+                const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (effZone === 'ac' ? 'ac' : effZone === 'non_ac' ? 'non_ac' : null);
                 const qty =
                   cart.find(
                     (c) =>
@@ -538,19 +575,19 @@ export default function MenuTab() {
                     effectivePrice={getEffectivePrice(item)}
                     cartQty={qty}
                     instructions={instructions[item._id] || ''}
-                    showVariantSelector={showVariantSelector}
+                    showVariantSelector={getShowVariantSelectorForItem ? getShowVariantSelectorForItem(item) : showVariantSelector}
                     selectedVariant={selectedVariantByItem[itemId]}
                     dishSummary={dishSummaryMap[itemId]}
                     isSuggested={suggestionIds.has(itemId)}
                     isBestseller={!!b}
                     orderCount={b?.orderCount}
-                    tablePriceZone={tablePriceZone}
+                    tablePriceZone={getEffectiveZoneForItem ? (getEffectiveZoneForItem(item) ?? tablePriceZone) : tablePriceZone}
                     onAddToCart={addToCart}
                     onSetInstruction={(id, value) => setCartInstruction(id, value)}
                     onVariantSelect={handleVariantSelectLocal}
                     onSeeReviews={(_, summary) => setReviewModalDish({ item, summary })}
-                    onViewDetail={(item) => {
-                      setSelectedItemDetail(item);
+                    onViewDetail={(it) => {
+                      setSelectedItemDetail(resolveItemForDetail(it));
                       setDetailSheetQty(1);
                     }}
                   />
@@ -617,7 +654,8 @@ export default function MenuTab() {
               ) : (
                 recommendedFilteredBySearch.map((item) => {
                   const itemId = item._id?.toString?.() ?? item._id;
-                  const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null);
+                  const effZoneRec = getEffectiveZoneForItem ? getEffectiveZoneForItem(item) : tablePriceZone;
+                  const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (effZoneRec === 'ac' ? 'ac' : effZoneRec === 'non_ac' ? 'non_ac' : null);
                   const qty =
                     cart.find(
                       (c) =>
@@ -643,8 +681,8 @@ export default function MenuTab() {
                       onSetInstruction={(id, value) => setCartInstruction(id, value)}
                       onVariantSelect={handleVariantSelectLocal}
                       onSeeReviews={(_, summary) => setReviewModalDish({ item, summary })}
-                      onViewDetail={(item) => {
-                        setSelectedItemDetail(item);
+                      onViewDetail={(it) => {
+                        setSelectedItemDetail(resolveItemForDetail(it));
                         setDetailSheetQty(1);
                       }}
                     />
@@ -673,7 +711,8 @@ export default function MenuTab() {
                 <div className="space-y-5">
                   {visibleItems.map((item) => {
                     const itemId = item._id?.toString?.() ?? item._id;
-                    const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null);
+                    const effZoneCat = getEffectiveZoneForItem ? getEffectiveZoneForItem(item) : tablePriceZone;
+                    const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (effZoneCat === 'ac' ? 'ac' : effZoneCat === 'non_ac' ? 'non_ac' : null);
                     const qty =
                       cart.find(
                         (c) =>
@@ -688,19 +727,19 @@ export default function MenuTab() {
                         effectivePrice={getEffectivePrice(item)}
                         cartQty={qty}
                         instructions={instructions[item._id] || ''}
-                        showVariantSelector={showVariantSelector}
+                        showVariantSelector={getShowVariantSelectorForItem ? getShowVariantSelectorForItem(item) : showVariantSelector}
                         selectedVariant={selectedVariantByItem[itemId]}
                         dishSummary={dishSummaryMap[itemId]}
                         isSuggested={suggestionIds.has(itemId)}
                         isBestseller={!!b}
                         orderCount={b?.orderCount}
-                        tablePriceZone={tablePriceZone}
+                        tablePriceZone={getEffectiveZoneForItem ? (getEffectiveZoneForItem(item) ?? tablePriceZone) : tablePriceZone}
                         onAddToCart={addToCart}
                         onSetInstruction={(id, value) => setCartInstruction(id, value)}
                         onVariantSelect={handleVariantSelectLocal}
                         onSeeReviews={(_, summary) => setReviewModalDish({ item, summary })}
-                        onViewDetail={(item) => {
-                          setSelectedItemDetail(item);
+                        onViewDetail={(it) => {
+                          setSelectedItemDetail(resolveItemForDetail(it));
                           setDetailSheetQty(1);
                         }}
                       />
@@ -736,7 +775,8 @@ export default function MenuTab() {
                 <div className="space-y-5">
                   {visibleItems.map((item) => {
                     const itemId = item._id?.toString?.() ?? item._id;
-                    const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (tablePriceZone === 'ac' ? 'ac' : tablePriceZone === 'non_ac' ? 'non_ac' : null);
+                    const effZoneCat = getEffectiveZoneForItem ? getEffectiveZoneForItem(item) : tablePriceZone;
+                    const variantKeyForItem = selectedVariantByItem[itemId]?.key ?? (effZoneCat === 'ac' ? 'ac' : effZoneCat === 'non_ac' ? 'non_ac' : null);
                     const qty =
                       cart.find(
                         (c) =>
@@ -751,19 +791,19 @@ export default function MenuTab() {
                         effectivePrice={getEffectivePrice(item)}
                         cartQty={qty}
                         instructions={instructions[item._id] || ''}
-                        showVariantSelector={showVariantSelector}
+                        showVariantSelector={getShowVariantSelectorForItem ? getShowVariantSelectorForItem(item) : showVariantSelector}
                         selectedVariant={selectedVariantByItem[itemId]}
                         dishSummary={dishSummaryMap[itemId]}
                         isSuggested={suggestionIds.has(itemId)}
                         isBestseller={!!b}
                         orderCount={b?.orderCount}
-                        tablePriceZone={tablePriceZone}
+                        tablePriceZone={getEffectiveZoneForItem ? (getEffectiveZoneForItem(item) ?? tablePriceZone) : tablePriceZone}
                         onAddToCart={addToCart}
                         onSetInstruction={(id, value) => setCartInstruction(id, value)}
                         onVariantSelect={handleVariantSelectLocal}
                         onSeeReviews={(_, summary) => setReviewModalDish({ item, summary })}
-                        onViewDetail={(item) => {
-                          setSelectedItemDetail(item);
+                        onViewDetail={(it) => {
+                          setSelectedItemDetail(resolveItemForDetail(it));
                           setDetailSheetQty(1);
                         }}
                       />

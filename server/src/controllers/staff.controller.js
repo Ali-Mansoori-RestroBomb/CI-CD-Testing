@@ -2,6 +2,7 @@ import Staff from '../models/Staff.js';
 import Restaurant from '../models/Restaurant.js';
 import { hashPassword } from '../services/auth.service.js';
 import { getAllowedStaffRoles } from '../config/plans.js';
+import { saveOwnerPushSubscription, isPushConfigured, removeOwnerPushSubscriptionsForUser } from '../services/push.service.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -63,6 +64,31 @@ export async function create(req, res, next) {
     const out = staff.toObject();
     delete out.passwordHash;
     res.status(201).json(out);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function pushSubscribe(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const subscription = req.body?.subscription;
+    if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
+      return res.status(400).json({ error: 'subscription with endpoint and keys (p256dh, auth) required' });
+    }
+    if (!isPushConfigured()) return res.status(503).json({ error: 'Push notifications not configured' });
+    await saveOwnerPushSubscription(restaurantId, req.user.id, subscription, req.user.role || null);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function pushUnsubscribe(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    await removeOwnerPushSubscriptionsForUser(restaurantId, req.user.id);
+    res.json({ ok: true });
   } catch (err) {
     next(err);
   }

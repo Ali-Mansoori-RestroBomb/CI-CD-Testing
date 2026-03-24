@@ -2,6 +2,24 @@ import mongoose from 'mongoose';
 
 const { Schema } = mongoose;
 
+const ManualDiscountSchema = new Schema(
+  {
+    /** percentage | fixed (stored as discountType; API may send `type`) */
+    discountType: { type: String, enum: ['percentage', 'fixed'] },
+    value: { type: Number },
+    amount: { type: Number },
+    reason: {
+      type: String,
+      enum: ['complaint', 'regular_customer', 'staff_error', 'festival', 'manager_discretion', 'other'],
+    },
+    reasonNote: { type: String },
+    appliedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    appliedAt: { type: Date },
+    replacedOffer: { type: Boolean, default: false },
+  },
+  { _id: false }
+);
+
 const TableSessionSchema = new Schema(
   {
     restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
@@ -21,6 +39,7 @@ const TableSessionSchema = new Schema(
       paidAt: { type: Date },
       amount: { type: Number },
     },
+    manualDiscount: { type: ManualDiscountSchema, default: undefined },
   },
   { timestamps: true }
 );

@@ -34,6 +34,22 @@ const CLOUD_KITCHEN_LABELS = {
   kitchenSettings: 'Kitchen settings',
 };
 
+const QSR_LABELS = {
+  table: 'Counter', tables: 'Counters', tableMap: 'Counter',
+  served: 'Served', preparing: 'Making', received: 'Received',
+  kitchen: 'Token Board', takeOrder: 'New order',
+  waiterUpsell: 'Upsell', serviceSlots: 'Service slots',
+  aov: 'Avg. ticket', prepTime: 'Make time',
+  starters: 'Sides', mainCourse: 'Mains',
+  riceBread: 'Add-ons', desserts: 'Desserts',
+  beverages: 'Drinks', chefSpecial: 'Signature',
+  todaysSpecial: "Today's special",
+  breakfast: 'Morning', lunch: 'Afternoon',
+  dinner: 'Evening', lateNight: 'Late night',
+  course: 'Token', station: 'Station',
+  kitchenSettings: 'Board settings',
+};
+
 const DEFAULT_LABELS = {
   table: 'Table', tables: 'Tables', tableMap: 'Table map',
   served: 'Served', preparing: 'Preparing', received: 'Received',
@@ -52,6 +68,7 @@ const DEFAULT_LABELS = {
 
 export function getLabels(segment) {
   if (segment === 'cafe') return CAFE_LABELS;
+  if (segment === 'qsr') return QSR_LABELS;
   if (segment === 'cloud_kitchen') return CLOUD_KITCHEN_LABELS;
   return DEFAULT_LABELS;
 }

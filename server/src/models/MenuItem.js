@@ -8,7 +8,12 @@ const PriceVariantSchema = new Schema(
 );
 
 const ModifierOptionSchema = new Schema(
-  { id: { type: String, required: true }, label: { type: String, required: true }, priceAdjust: { type: Number, default: 0 } },
+  {
+    id: { type: String, required: true },
+    label: { type: String, required: true },
+    priceAdjust: { type: Number, default: 0 },
+    preparationId: { type: Schema.Types.ObjectId, ref: 'Preparation' },
+  },
   { _id: false }
 );
 
@@ -67,6 +72,16 @@ const MenuItemSchema = new Schema(
     dailyStock: { type: Number, default: 0 },
     stockRemaining: { type: Number, default: 0 },
     isManualBestseller: { type: Boolean, default: false },
+    isCombo: { type: Boolean, default: false },
+    comboItems: {
+      type: [{
+        menuItemId: { type: Schema.Types.ObjectId, ref: 'MenuItem' },
+        variantId: { type: String },
+        quantity: { type: Number, default: 1 },
+      }],
+      default: undefined,
+    },
+    comboSavings: { type: Number },
   },
   { timestamps: true }
 );

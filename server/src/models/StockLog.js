@@ -1,0 +1,30 @@
+import mongoose from 'mongoose';
+
+const { Schema } = mongoose;
+
+const StockLogSchema = new Schema(
+  {
+    restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
+    ingredientId: { type: Schema.Types.ObjectId, ref: 'Ingredient', required: true },
+    type: {
+      type: String,
+      enum: ['purchase', 'consumption', 'waste', 'adjustment', 'production'],
+      required: true,
+    },
+    quantity: { type: Number, required: true },
+    unit: { type: String },
+    referenceType: {
+      type: String,
+      enum: ['order', 'purchase_order', 'preparation', 'waste_log', 'stock_take', 'manual'],
+    },
+    referenceId: { type: Schema.Types.ObjectId },
+    note: { type: String, maxlength: 500 },
+    performedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+
+StockLogSchema.index({ restaurantId: 1, createdAt: -1 });
+StockLogSchema.index({ restaurantId: 1, ingredientId: 1, createdAt: -1 });
+
+export default mongoose.model('StockLog', StockLogSchema);

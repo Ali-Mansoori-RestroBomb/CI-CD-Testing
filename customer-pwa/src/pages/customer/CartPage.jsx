@@ -31,6 +31,11 @@ export default function CartPage() {
     setDeliveryLandmark,
     deliveryPhone,
     setDeliveryPhone,
+    deliveryPinCode,
+    setDeliveryPinCode,
+    deliveryCoords,
+    setDeliveryCoords,
+    deliveryFeeInfo,
     minOrderValue,
     deliveryCharge,
     subtotal,
@@ -306,6 +311,55 @@ export default function CartPage() {
               onChange={(e) => setDeliveryLandmark(e.target.value)}
               className="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
             />
+            <div className="mt-2 flex gap-2">
+              <input
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                maxLength={6}
+                placeholder="Pin code (6 digits) *"
+                value={deliveryPinCode}
+                onChange={(e) => setDeliveryPinCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (navigator?.geolocation) {
+                    navigator.geolocation.getCurrentPosition(
+                      (pos) => setDeliveryCoords([pos.coords.longitude, pos.coords.latitude]),
+                      () => {},
+                      { enableHighAccuracy: true }
+                    );
+                  }
+                }}
+                className="shrink-0 rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-medium text-gray-700"
+              >
+                Use location
+              </button>
+            </div>
+            <input
+              type="tel"
+              placeholder="Phone *"
+              value={deliveryPhone}
+              onChange={(e) => setDeliveryPhone(e.target.value)}
+              className="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+            />
+            {deliveryFeeInfo?.deliverable === true && deliveryFeeInfo?.totalDeliveryFee != null && deliveryFeeInfo.totalDeliveryFee > 0 && (
+              <p className="mt-2 text-sm text-gray-600">
+                {deliveryFeeInfo.surcharge > 0 ? (
+                  <>Delivery: ₹{deliveryFeeInfo.deliveryCharge ?? 0} + ₹{deliveryFeeInfo.surcharge} surcharge = ₹{deliveryFeeInfo.totalDeliveryFee}</>
+                ) : (
+                  <>Delivery: ₹{deliveryFeeInfo.totalDeliveryFee}</>
+                )}
+                {deliveryFeeInfo.estimatedMinutes != null && (
+                  <span className="ml-1">(~{deliveryFeeInfo.estimatedMinutes} min)</span>
+                )}
+              </p>
+            )}
+            {deliveryFeeInfo?.deliverable === false && (
+              <p className="mt-2 text-sm text-red-600">{deliveryFeeInfo?.message || 'We don\'t deliver to your area'}</p>
+            )}
             {minOrderValue > 0 && (
               <p className="mt-1 text-xs text-gray-500">Min. order ₹{minOrderValue}</p>
             )}
@@ -418,10 +472,23 @@ export default function CartPage() {
               </div>
             )}
             {orderType === 'delivery' && deliveryCharge > 0 && (
-              <div className="flex justify-between text-gray-600">
-                <span>Delivery</span>
-                <span>₹{deliveryCharge.toFixed(0)}</span>
-              </div>
+              deliveryFeeInfo?.surcharge > 0 ? (
+                <>
+                  <div className="flex justify-between text-gray-600">
+                    <span>Delivery (base)</span>
+                    <span>₹{(deliveryFeeInfo.deliveryCharge ?? 0).toFixed(0)}</span>
+                  </div>
+                  <div className="flex justify-between text-gray-600">
+                    <span>Distance surcharge</span>
+                    <span>₹{(deliveryFeeInfo.surcharge ?? 0).toFixed(0)}</span>
+                  </div>
+                </>
+              ) : (
+                <div className="flex justify-between text-gray-600">
+                  <span>Delivery</span>
+                  <span>₹{deliveryCharge.toFixed(0)}</span>
+                </div>
+              )
             )}
             <div className="border-t border-gray-200 pt-3">
               <div className="flex justify-between text-lg font-bold text-gray-900">

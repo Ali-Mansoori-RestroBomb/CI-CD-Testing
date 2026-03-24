@@ -34,6 +34,22 @@ const ALL_FALSE = {
   profitabilityAnalytics: false,
   menuMatrix: false,
   purchaseSuggestions: false,
+  counterFlow: false,
+  kioskMode: false,
+  decisionTree: false,
+  tokenBoard: false,
+  fixedCombos: false,
+  qsrKds: false,
+  fastPos: false,
+  buildYourCombo: false,
+  comboSuggester: false,
+  menuInsights: false,
+  peakHourAlerts: false,
+  dynamicPricingHints: false,
+  decisionTreeOptimizer: false,
+  reorderIntelligence: false,
+  comboAnalytics: false,
+  frequentItems: false,
 };
 
 export const PLAN_FEATURES = {
@@ -267,6 +283,62 @@ const CAFE_GROWTH_OVERRIDES = {
   purchaseSuggestions: false,
 };
 
+const QSR_STARTER_OVERRIDES = {
+  tableLimit: 0,
+  counterFlow: true,
+  kioskMode: true,
+  decisionTree: true,
+  tokenBoard: true,
+  fixedCombos: true,
+  qsrKds: true,
+  onlinePayments: true,
+  invoice: true,
+  push: false,
+  fastPos: false,
+  buildYourCombo: false,
+  analytics: false,
+  mood: false,
+  delivery: false,
+  comboSuggester: false,
+  menuInsights: false,
+  peakHourAlerts: false,
+  dynamicPricingHints: false,
+  decisionTreeOptimizer: false,
+  reorderIntelligence: false,
+  frequentItems: false,
+  comboAnalytics: false,
+};
+
+const QSR_GROWTH_OVERRIDES = {
+  ...QSR_STARTER_OVERRIDES,
+  fastPos: true,
+  buildYourCombo: true,
+  push: true,
+  analytics: true,
+  frequentItems: true,
+  csvImport: true,
+  whatsappKitchenAlerts: true,
+  menuInsights: true,
+  comboSuggester: true,
+  peakHourAlerts: true,
+  upsell: true,
+  repeatCustomer: true,
+};
+
+const QSR_PRO_OVERRIDES = {
+  ...QSR_GROWTH_OVERRIDES,
+  tableLimit: 20,
+  delivery: true,
+  mood: true,
+  kitchenNarrator: true,
+  profitabilityAnalytics: true,
+  menuMatrix: true,
+  dynamicPricingHints: true,
+  decisionTreeOptimizer: true,
+  reorderIntelligence: true,
+  comboAnalytics: true,
+};
+
 /** Template key → { tier, featureOverrides, label, monthlyPrice, yearlyPrice }. */
 export const SEGMENT_PLAN_TEMPLATES = {
   cafe_starter: {
@@ -325,10 +397,50 @@ export const SEGMENT_PLAN_TEMPLATES = {
     monthlyPrice: 5999,
     yearlyPrice: 59990,
   },
+  qsr_starter: {
+    tier: 'custom',
+    featureOverrides: QSR_STARTER_OVERRIDES,
+    label: 'QSR Starter',
+    monthlyPrice: 999,
+    yearlyPrice: 9990,
+  },
+  qsr_growth: {
+    tier: 'custom',
+    featureOverrides: QSR_GROWTH_OVERRIDES,
+    label: 'QSR Growth',
+    monthlyPrice: 2499,
+    yearlyPrice: 24990,
+  },
+  qsr_pro: {
+    tier: 'custom',
+    featureOverrides: QSR_PRO_OVERRIDES,
+    label: 'QSR Pro',
+    monthlyPrice: 4499,
+    yearlyPrice: 44990,
+  },
 };
 
 export function applySegmentTemplate(templateKey) {
   return SEGMENT_PLAN_TEMPLATES[templateKey] || null;
+}
+
+const RESTAURANT_SEGMENTS_FOR_PLAN_TEMPLATES = ['restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel'];
+
+/**
+ * Superadmin / API: segment must match bundle template family.
+ * @param {string} templateKey - e.g. qsr_growth
+ * @param {string|null|undefined} segment - restaurant.segment
+ */
+export function isPlanTemplateAllowedForSegment(templateKey, segment) {
+  if (!templateKey || templateKey === 'custom') return true;
+  if (!SEGMENT_PLAN_TEMPLATES[templateKey]) return false;
+  if (templateKey.startsWith('qsr_')) return segment === 'qsr';
+  if (templateKey.startsWith('cafe_')) return segment === 'cafe';
+  if (templateKey.startsWith('cloud_')) return segment === 'cloud_kitchen';
+  if (templateKey.startsWith('restaurant_')) {
+    return RESTAURANT_SEGMENTS_FOR_PLAN_TEMPLATES.includes(segment);
+  }
+  return false;
 }
 
 /** Starter: kitchen + manager + cashier. Growth+: kitchen, manager, supervisor, cashier, captain. */

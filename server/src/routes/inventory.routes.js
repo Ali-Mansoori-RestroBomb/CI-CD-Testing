@@ -11,6 +11,8 @@ const requireInventory = requirePlanFeature('inventory');
 
 // Stock dashboard
 router.get('/:restaurantId/inventory/dashboard', requireOwnerOrManager, requireActivePlan, requireInventory, inv.stockDashboard);
+router.get('/:restaurantId/inventory/stock-report', requireOwnerOrManager, requireActivePlan, requireInventory, inv.stockReport);
+router.post('/:restaurantId/inventory/stock-take', requireOwnerOrManager, requireActivePlan, requireInventory, inv.stockTake);
 
 // Ingredients
 router.get('/:restaurantId/inventory/ingredients', requireOwnerOrManager, requireActivePlan, requireInventory, inv.listIngredients);
@@ -28,7 +30,28 @@ router.delete('/:restaurantId/inventory/suppliers/:supplierId', requireOwnerOrMa
 router.get('/:restaurantId/inventory/recipes', requireOwnerOrManager, requireActivePlan, requireInventory, inv.listRecipes);
 router.post('/:restaurantId/inventory/recipes', requireOwnerOrManager, requireActivePlan, requireInventory, inv.upsertRecipe);
 router.get('/:restaurantId/inventory/recipes/:recipeId', requireOwnerOrManager, requireActivePlan, requireInventory, inv.getRecipe);
+router.put('/:restaurantId/inventory/recipes/:recipeId', requireOwnerOrManager, requireActivePlan, requireInventory, inv.updateRecipe);
 router.delete('/:restaurantId/inventory/recipes/:recipeId', requireOwnerOrManager, requireActivePlan, requireInventory, inv.deleteRecipe);
+
+// Preparations (modifier add-ons inventory)
+router.get('/:restaurantId/inventory/preparations', requireOwnerOrManager, requireActivePlan, requireInventory, inv.listPreparations);
+router.post('/:restaurantId/inventory/preparations', requireOwnerOrManager, requireActivePlan, requireInventory, inv.createPreparation);
+router.patch(
+  '/:restaurantId/inventory/preparations/:preparationId',
+  validateObjectId('preparationId'),
+  requireOwnerOrManager,
+  requireActivePlan,
+  requireInventory,
+  inv.updatePreparation
+);
+router.delete(
+  '/:restaurantId/inventory/preparations/:preparationId',
+  validateObjectId('preparationId'),
+  requireOwnerOrManager,
+  requireActivePlan,
+  requireInventory,
+  inv.deletePreparation
+);
 
 // Purchase Orders
 router.get('/:restaurantId/inventory/purchase-orders', requireOwnerOrManager, requireActivePlan, requireInventory, inv.listPurchaseOrders);

@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import MenuItem from '../models/MenuItem.js';
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
@@ -5,6 +6,7 @@ import { detectCategoryType, getFoodGraphPairings } from '../services/foodGraph.
 import { UNIVERSAL_PAIRINGS } from '../data/foodGraph.js';
 import { getAICache, setAICache, deleteAICacheByPattern } from '../services/aiCache.service.js';
 import { hasPlanFeature } from '../config/plans.js';
+import { validateComboItems, calculateComboSavings, recalculateComboSavingsForItem } from '../services/combo.service.js';
 import { checkAndIncrementBudget } from '../services/claudeBudget.js';
 import client, { AI_MODELS } from '../services/claudeClient.js';
 
@@ -139,6 +141,39 @@ function normalizePriceVariants(arr) {
   return out.length ? out : undefined;
 }
 
+function normalizeModifierGroups(arr) {
+  if (!Array.isArray(arr) || arr.length === 0) return undefined;
+  const out = [];
+  for (const g of arr) {
+    const id = String(g?.id ?? '').trim() || `grp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const name = String(g?.name ?? '').trim();
+    if (!name) continue;
+    const options = (Array.isArray(g?.options) ? g.options : [])
+      .filter((o) => o && String(o?.label ?? '').trim())
+      .map((o) => {
+        const opt = {
+          id: String(o?.id ?? '').trim() || `opt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          label: String(o?.label ?? '').trim(),
+          priceAdjust: Number(o?.priceAdjust) || 0,
+        };
+        const pid = o?.preparationId;
+        if (pid && mongoose.Types.ObjectId.isValid(String(pid))) {
+          opt.preparationId = pid;
+        }
+        return opt;
+      });
+    out.push({
+      id,
+      name,
+      required: g?.required === true,
+      min: Number(g?.min) || 0,
+      max: Math.max(1, Number(g?.max) || 1),
+      options,
+    });
+  }
+  return out.length ? out : undefined;
+}
+
 export async function createItem(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
@@ -162,6 +197,7 @@ export async function createItem(req, res, next) {
       return res.status(400).json({ error: 'category, name, and price required' });
     }
     const priceVariants = normalizePriceVariants(rawVariants);
+    const modifierGroups = normalizeModifierGroups(req.body.modifierGroups);
     const item = await MenuItem.create({
       restaurantId,
       category: String(category).trim(),
@@ -169,6 +205,7 @@ export async function createItem(req, res, next) {
       description: description ? String(description).trim() : undefined,
       price: Number(price),
       priceVariants: priceVariants || undefined,
+      modifierGroups: modifierGroups || undefined,
       variantType: ['portion', 'zone', 'serving', 'piece', 'custom'].includes(variantType) ? variantType : undefined,
       isVeg: isVeg !== false,
       isJain: req.body.isJain === true,
@@ -186,7 +223,20 @@ export async function createItem(req, res, next) {
       courseOrder: Number(req.body.courseOrder) || 3,
       stationName: req.body.stationName ? String(req.body.stationName).trim() : undefined,
       isManualBestseller: req.body.isManualBestseller === true,
+      isTodaysSpecial: req.body.isTodaysSpecial === true,
+      isChefSpecial: req.body.isChefSpecial === true,
+      isLimitedTime: req.body.isLimitedTime === true,
+      limitedUntil: req.body.limitedUntil ? new Date(req.body.limitedUntil) : undefined,
+      availableInSlots: Array.isArray(req.body.availableInSlots) && req.body.availableInSlots.length > 0 ? req.body.availableInSlots : undefined,
     });
+    if (req.body.isCombo === true && Array.isArray(req.body.comboItems)) {
+      const result = await validateComboItems(restaurantId, req.body.comboItems);
+      if (!result.valid) return res.status(400).json({ error: result.error });
+      item.isCombo = true;
+      item.comboItems = req.body.comboItems;
+      item.comboSavings = calculateComboSavings(item.price, result.items);
+      await item.save();
+    }
     deleteAICacheByPattern('menu-intelligence:' + restaurantId).catch(() => {});
     res.status(201).json(item);
   } catch (err) {
@@ -232,6 +282,9 @@ export async function updateItem(req, res, next) {
       'stockRemaining',
       'courseOrder',
       'stationName',
+      'isCombo',
+      'comboItems',
+      'comboSavings',
     ];
     const filtered = {};
     for (const k of allowed) {
@@ -251,6 +304,15 @@ export async function updateItem(req, res, next) {
     );
     if (!item) {
       return res.status(404).json({ error: 'Menu item not found' });
+    }
+    if (filtered.isCombo === true && Array.isArray(filtered.comboItems)) {
+      const result = await validateComboItems(restaurantId, filtered.comboItems);
+      if (!result.valid) return res.status(400).json({ error: result.error });
+      item.comboSavings = calculateComboSavings(item.price, result.items);
+      await item.save();
+    }
+    if (filtered.price != null) {
+      recalculateComboSavingsForItem(restaurantId, itemId).catch(() => {});
     }
     deleteAICacheByPattern('menu-intelligence:' + restaurantId).catch(() => {});
     res.json(item);
@@ -318,12 +380,28 @@ function parseCSV(csvString) {
   return { headers, rows };
 }
 
+function parseBool(val, defaultValue = false) {
+  if (val == null || val === '') return defaultValue;
+  const v = String(val).trim().toLowerCase();
+  if (v === 'yes' || v === 'true' || v === '1' || v === 'y') return true;
+  if (v === 'no' || v === 'false' || v === '0' || v === 'n') return false;
+  return defaultValue;
+}
+
 function parseIsVeg(val) {
   if (val == null || val === '') return true;
   const v = String(val).trim().toLowerCase();
   if (v === 'yes' || v === 'true' || v === '1' || v === 'veg') return true;
   if (v === 'no' || v === 'false' || v === '0' || v === 'non-veg' || v === 'nonveg') return false;
   return true;
+}
+
+function getRowVal(row, ...keys) {
+  for (const k of keys) {
+    const v = row[k];
+    if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
+  }
+  return '';
 }
 
 export async function importCsv(req, res, next) {
@@ -347,8 +425,8 @@ export async function importCsv(req, res, next) {
     for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
       const row = rows[rowIndex];
       const rowNum = rowIndex + 2;
-      const name = (row.name ?? row.item ?? '').trim();
-      const category = (row.category ?? '').trim();
+      const name = getRowVal(row, 'name', 'item') || (row.name ?? row.item ?? '').trim();
+      const category = getRowVal(row, 'category') || (row.category ?? '').trim();
       const priceVal = row.price ?? row.price_non_ac ?? '';
       const price = Number(priceVal);
       if (!name || !category) {
@@ -359,26 +437,54 @@ export async function importCsv(req, res, next) {
         errors.push({ row: rowNum, message: 'valid price required' });
         continue;
       }
-      const description = (row.description ?? '').trim() || undefined;
-      const isVeg = parseIsVeg(row.isveg ?? row.is_veg ?? row.veg);
-      const spiceLevel = spiceLevels.includes((row.spicelevel ?? row.spice_level ?? '').toLowerCase())
-        ? (row.spicelevel ?? row.spice_level).toLowerCase()
+      const description = getRowVal(row, 'description') || undefined;
+      const isVeg = parseIsVeg(row.isVeg ?? row.isveg ?? row.is_veg ?? row.veg);
+      const isJain = parseBool(row.isJain ?? row.is_jain ?? row.jain, false);
+      const isVegan = parseBool(row.isVegan ?? row.is_vegan ?? row.vegan, false);
+      const spiceLevel = spiceLevels.includes((row.spiceLevel ?? row.spicelevel ?? row.spice_level ?? '').toLowerCase())
+        ? (row.spiceLevel ?? row.spicelevel ?? row.spice_level).toLowerCase()
         : 'none';
-      const prepTime = Math.max(0, Number(row.preptime ?? row.prep_time ?? 10) || 10);
-      const sortOrder = Number(row.sortorder ?? row.sort_order ?? 0) || 0;
+      const prepTime = Math.max(0, Number(row.prepTime ?? row.preptime ?? row.prep_time ?? 10) || 10);
+      const sortOrder = Number(row.sortOrder ?? row.sortorder ?? row.sort_order ?? 0) || 0;
+      const courseOrder = Math.min(5, Math.max(1, Number(row.courseOrder ?? row.course_order ?? 3) || 3));
 
       let priceVariants = undefined;
       const priceAc = row.price_ac != null && row.price_ac !== '' ? Number(row.price_ac) : null;
       const priceNonAc = row.price_non_ac != null && row.price_non_ac !== '' ? Number(row.price_non_ac) : null;
+      const priceSmall = row.price_small != null && row.price_small !== '' ? Number(row.price_small) : null;
+      const priceMedium = row.price_medium != null && row.price_medium !== '' ? Number(row.price_medium) : null;
+      const priceLarge = row.price_large != null && row.price_large !== '' ? Number(row.price_large) : null;
+
       if (!Number.isNaN(priceAc) && priceAc >= 0 && !Number.isNaN(priceNonAc) && priceNonAc >= 0) {
         priceVariants = [
           { key: 'non_ac', label: 'Non-AC', price: priceNonAc },
           { key: 'ac', label: 'AC', price: priceAc },
         ];
+      } else if (!Number.isNaN(priceSmall) && priceSmall >= 0 && !Number.isNaN(priceMedium) && priceMedium >= 0 && !Number.isNaN(priceLarge) && priceLarge >= 0) {
+        priceVariants = [
+          { key: 'small', label: 'Small', price: priceSmall },
+          { key: 'medium', label: 'Medium', price: priceMedium },
+          { key: 'large', label: 'Large', price: priceLarge },
+        ];
       } else if (!Number.isNaN(priceAc) && priceAc >= 0) {
         priceVariants = [{ key: 'ac', label: 'AC', price: priceAc }];
         if (price !== priceAc) priceVariants.unshift({ key: 'default', label: 'Default', price });
       }
+
+      const ingredients = getRowVal(row, 'ingredients') || undefined;
+      const allergensRaw = getRowVal(row, 'allergens');
+      const allergens = allergensRaw ? allergensRaw.split(',').map((a) => a.trim()).filter(Boolean) : undefined;
+      const tasteProfile = getRowVal(row, 'tasteProfile', 'taste_profile') || undefined;
+      const isTodaysSpecial = parseBool(row.isTodaysSpecial ?? row.is_todays_special ?? row.todays_special, false);
+      const isChefSpecial = parseBool(row.isChefSpecial ?? row.is_chef_special ?? row.chef_special, false);
+      const isManualBestseller = parseBool(row.isManualBestseller ?? row.is_manual_bestseller ?? row.bestseller, false);
+      const isLimitedTime = parseBool(row.isLimitedTime ?? row.is_limited_time ?? row.limited_time, false);
+      const limitedUntilRaw = getRowVal(row, 'limitedUntil', 'limited_until');
+      const limitedUntil = limitedUntilRaw ? new Date(limitedUntilRaw) : undefined;
+      const stockTrackingEnabled = parseBool(row.stockTrackingEnabled ?? row.stock_tracking ?? row.track_stock, false);
+      const dailyStock = stockTrackingEnabled ? Math.max(0, Number(row.dailyStock ?? row.daily_stock ?? 0) || 0) : 0;
+      const stationName = getRowVal(row, 'stationName', 'station_name', 'station') || undefined;
+      const imageUrl = getRowVal(row, 'imageUrl', 'image_url', 'image') || undefined;
 
       const payload = {
         restaurantId,
@@ -387,29 +493,59 @@ export async function importCsv(req, res, next) {
         description,
         price: priceVariants?.length ? priceVariants[0].price : price,
         priceVariants: priceVariants || undefined,
+        variantType: priceVariants?.length === 3 ? 'portion' : priceVariants?.length === 2 && priceVariants.some((v) => v.key === 'ac') ? 'zone' : undefined,
         isVeg,
+        isJain,
+        isVegan,
         spiceLevel,
         prepTime,
         sortOrder,
+        courseOrder,
+        ingredients,
+        allergens,
+        tasteProfile,
+        isTodaysSpecial,
+        isChefSpecial,
+        isManualBestseller,
+        isLimitedTime,
+        limitedUntil,
+        stockTrackingEnabled,
+        dailyStock: stockTrackingEnabled ? dailyStock : 0,
+        stockRemaining: stockTrackingEnabled ? dailyStock : 0,
+        stationName,
+        imageUrl,
       };
 
       if (mode === 'merge') {
         const existing = await MenuItem.findOne({ restaurantId, name, category });
         if (existing) {
-          await MenuItem.updateOne(
-            { _id: existing._id },
-            {
-              $set: {
-                description: payload.description,
-                price: payload.price,
-                priceVariants: payload.priceVariants || [],
-                isVeg: payload.isVeg,
-                spiceLevel: payload.spiceLevel,
-                prepTime: payload.prepTime,
-                sortOrder: payload.sortOrder,
-              },
-            }
-          );
+          const update = {
+            description: payload.description,
+            price: payload.price,
+            priceVariants: payload.priceVariants ?? existing.priceVariants ?? [],
+            variantType: payload.variantType ?? existing.variantType,
+            isVeg: payload.isVeg,
+            isJain: payload.isJain,
+            isVegan: payload.isVegan,
+            spiceLevel: payload.spiceLevel,
+            prepTime: payload.prepTime,
+            sortOrder: payload.sortOrder,
+            courseOrder: payload.courseOrder,
+            ingredients: payload.ingredients,
+            allergens: payload.allergens,
+            tasteProfile: payload.tasteProfile,
+            isTodaysSpecial: payload.isTodaysSpecial,
+            isChefSpecial: payload.isChefSpecial,
+            isManualBestseller: payload.isManualBestseller,
+            isLimitedTime: payload.isLimitedTime,
+            limitedUntil: payload.limitedUntil,
+            stockTrackingEnabled: payload.stockTrackingEnabled,
+            dailyStock: payload.dailyStock,
+            stockRemaining: payload.stockTrackingEnabled ? payload.dailyStock : existing.stockRemaining ?? 0,
+            stationName: payload.stationName,
+            imageUrl: payload.imageUrl ?? existing.imageUrl,
+          };
+          await MenuItem.updateOne({ _id: existing._id }, { $set: update });
           updated++;
         } else {
           await MenuItem.create(payload);
@@ -427,13 +563,84 @@ export async function importCsv(req, res, next) {
   }
 }
 
-const CSV_TEMPLATE_HEADER = 'name,category,description,price,isVeg,spiceLevel,prepTime,sortOrder,price_non_ac,price_ac';
-const CSV_TEMPLATE_ROW = 'Paneer Tikka,Starters,Grilled cottage cheese,100,yes,mild,10,0,100,120';
+const CSV_TEMPLATE_HEADER = [
+  'name',
+  'category',
+  'description',
+  'price',
+  'isVeg',
+  'isJain',
+  'isVegan',
+  'spiceLevel',
+  'prepTime',
+  'sortOrder',
+  'courseOrder',
+  'price_non_ac',
+  'price_ac',
+  'price_small',
+  'price_medium',
+  'price_large',
+  'ingredients',
+  'allergens',
+  'tasteProfile',
+  'isTodaysSpecial',
+  'isChefSpecial',
+  'isManualBestseller',
+  'isLimitedTime',
+  'limitedUntil',
+  'stockTrackingEnabled',
+  'dailyStock',
+  'stationName',
+  'imageUrl',
+].join(',');
+
+const CSV_TEMPLATE_HEADER_CLOUD_KITCHEN = [
+  'name',
+  'category',
+  'description',
+  'price',
+  'isVeg',
+  'isJain',
+  'isVegan',
+  'spiceLevel',
+  'prepTime',
+  'sortOrder',
+  'courseOrder',
+  'price_small',
+  'price_medium',
+  'price_large',
+  'ingredients',
+  'allergens',
+  'tasteProfile',
+  'isTodaysSpecial',
+  'isChefSpecial',
+  'isManualBestseller',
+  'isLimitedTime',
+  'limitedUntil',
+  'stockTrackingEnabled',
+  'dailyStock',
+  'stationName',
+  'imageUrl',
+].join(',');
+
+const CSV_TEMPLATE_ROWS = [
+  'Paneer Tikka,Starters,Grilled cottage cheese,100,yes,no,no,mild,10,0,1,,,80,100,120,Paneer tomatoes spices,,Creamy smoky,yes,no,no,no,,no,0,,,',
+  'Cold Brew,Cold Coffee,Smooth slow-steeped coffee,180,yes,no,no,none,5,0,5,,,150,180,210,Coffee water,,Smooth bold,no,no,yes,no,,no,0,,,',
+];
+
+const CSV_TEMPLATE_ROWS_CLOUD_KITCHEN = [
+  'Paneer Tikka,Starters,Grilled cottage cheese,100,yes,no,no,mild,10,0,1,80,100,120,Paneer tomatoes spices,,Creamy smoky,yes,no,no,no,,no,0,,,',
+  'Cold Brew,Cold Coffee,Smooth slow-steeped coffee,180,yes,no,no,none,5,0,5,150,180,210,Coffee water,,Smooth bold,no,no,yes,no,,no,0,,,',
+];
 
 export async function getCsvTemplate(req, res, next) {
   try {
-    assertRestaurantMatch(req);
-    const csv = `${CSV_TEMPLATE_HEADER}\n${CSV_TEMPLATE_ROW}\n`;
+    const restaurantId = assertRestaurantMatch(req);
+    const restaurant = await Restaurant.findById(restaurantId).select('segment').lean();
+    const isCloudKitchen = restaurant?.segment === 'cloud_kitchen';
+    const header = isCloudKitchen ? CSV_TEMPLATE_HEADER_CLOUD_KITCHEN : CSV_TEMPLATE_HEADER;
+    const rows = isCloudKitchen ? CSV_TEMPLATE_ROWS_CLOUD_KITCHEN : CSV_TEMPLATE_ROWS;
+    const csv = `${header}\n${rows.join('\n')}\n`;
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', 'attachment; filename="menu-import-template.csv"');
     res.send(csv);

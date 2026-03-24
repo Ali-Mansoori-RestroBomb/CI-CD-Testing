@@ -1,14 +1,18 @@
 import { useState, useEffect } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
-import { useRestaurant } from '../../context/RestaurantContext.jsx';
+import { useRestaurant, useRefetchRestaurant } from '../../context/RestaurantContext.jsx';
 import Card from '../../components/ui/Card.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import Button from '../../components/ui/Button.jsx';
+import Input from '../../components/ui/Input.jsx';
 import PageHeader from '../../components/ui/PageHeader.jsx';
+import { subscribeForNewOrderNotifications, isPushSupported, getNotificationPermission } from '../../utils/ownerPush.js';
+import { getSegmentPlanName } from '../../config/plans.js';
 
 const SEGMENTS = [
   { value: 'cafe', label: 'Cafe', desc: 'Counter service, simple menu', emoji: '☕' },
+  { value: 'qsr', label: 'QSR / Fast food', desc: 'Counter, kiosk, tokens & combos', emoji: '🍔' },
   { value: 'cloud_kitchen', label: 'Cloud Kitchen', desc: 'Delivery only, no tables', emoji: '🏠' },
   { value: 'restro', label: 'Restaurant', desc: 'Full table service, multi-course', emoji: '🍽️' },
   { value: 'restro_hotel', label: 'Restaurant + Hotel', desc: 'Hotel dining + rooms', emoji: '🏨' },
@@ -18,14 +22,59 @@ const SEGMENTS = [
 
 export default function SettingsPage() {
   const restaurant = useRestaurant();
+  const refetch = useRefetchRestaurant();
   const [segment, setSegment] = useState(restaurant?.segment || '');
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
+  const [deliveryAreaMode, setDeliveryAreaMode] = useState(restaurant?.settings?.deliveryAreaMode || 'radius');
+  const [deliveryRadius, setDeliveryRadius] = useState(restaurant?.settings?.deliveryRadius ?? 5);
+  const [outsideRadiusPolicy, setOutsideRadiusPolicy] = useState(restaurant?.settings?.outsideRadiusPolicy || 'block');
+  const [outsideRadiusSurcharge, setOutsideRadiusSurcharge] = useState(restaurant?.settings?.outsideRadiusSurcharge ?? 0);
+  const [outsideRadiusMaxKm, setOutsideRadiusMaxKm] = useState(restaurant?.settings?.outsideRadiusMaxKm ?? 8);
+  const [deliveryCharge, setDeliveryCharge] = useState(restaurant?.settings?.deliveryCharge ?? 0);
+  const [deliveryBufferMinutes, setDeliveryBufferMinutes] = useState(restaurant?.settings?.deliveryBufferMinutes ?? 20);
+  const [minutesPerKm, setMinutesPerKm] = useState(restaurant?.settings?.minutesPerKm ?? 4);
+  const [serviceablePinCodes, setServiceablePinCodes] = useState(restaurant?.settings?.serviceablePinCodes || []);
+  const [pincodeInput, setPincodeInput] = useState('');
+  const [locationPinCode, setLocationPinCode] = useState('');
+  const [locationAddress, setLocationAddress] = useState('');
+  const [settingLocationFromPin, setSettingLocationFromPin] = useState(false);
+  const [locationSet, setLocationSet] = useState(!!restaurant?.location?.coordinates?.length);
+  const [pushSubscribing, setPushSubscribing] = useState(false);
+  const [pushError, setPushError] = useState('');
+  const [pushSuccess, setPushSuccess] = useState('');
+  const [printerType, setPrinterType] = useState(restaurant?.settings?.printerType || 'none');
+  const [printerUrl, setPrinterUrl] = useState(restaurant?.settings?.printerUrl || '');
+  const [lanPrinterIp, setLanPrinterIp] = useState(restaurant?.settings?.lanPrinterIp || '');
+  const [lanPrinterPort, setLanPrinterPort] = useState(restaurant?.settings?.lanPrinterPort ?? 9100);
+  const [printerSaving, setPrinterSaving] = useState(false);
 
   useEffect(() => {
     if (restaurant?.segment) setSegment(restaurant.segment);
   }, [restaurant?.segment]);
+
+  useEffect(() => {
+    if (restaurant?.settings) {
+      setDeliveryAreaMode(restaurant.settings.deliveryAreaMode || 'radius');
+      setDeliveryRadius(restaurant.settings.deliveryRadius ?? 5);
+      setOutsideRadiusPolicy(restaurant.settings.outsideRadiusPolicy || 'block');
+      setOutsideRadiusSurcharge(restaurant.settings.outsideRadiusSurcharge ?? 0);
+      setOutsideRadiusMaxKm(restaurant.settings.outsideRadiusMaxKm ?? 8);
+      setDeliveryCharge(restaurant.settings.deliveryCharge ?? 0);
+      setDeliveryBufferMinutes(restaurant.settings.deliveryBufferMinutes ?? 20);
+      setMinutesPerKm(restaurant.settings.minutesPerKm ?? 4);
+      setServiceablePinCodes(restaurant.settings.serviceablePinCodes || []);
+      setPrinterType(restaurant.settings.printerType || 'none');
+      setPrinterUrl(restaurant.settings.printerUrl || '');
+      setLanPrinterIp(restaurant.settings.lanPrinterIp || '');
+      setLanPrinterPort(restaurant.settings.lanPrinterPort ?? 9100);
+    }
+  }, [restaurant?.settings]);
+
+  useEffect(() => {
+    setLocationSet(!!restaurant?.location?.coordinates?.length);
+  }, [restaurant?.location]);
 
   const dirty = segment !== (restaurant?.segment || '');
 
@@ -34,7 +83,7 @@ export default function SettingsPage() {
     setSuccess('');
     setSaving(true);
     const payload = { segment };
-    if (segment === 'cafe') {
+    if (segment === 'cafe' || segment === 'qsr') {
       payload.settings = { takeawayEnabled: true };
     }
     if (segment === 'cloud_kitchen') {
@@ -95,10 +144,582 @@ export default function SettingsPage() {
         )}
       </Card>
 
+      {restaurant?.segment === 'qsr' && (
+        <Card className="mb-6">
+          <h2 className="mb-1 text-lg font-semibold text-gray-900">QSR / Counter settings</h2>
+          <p className="mb-4 text-sm text-gray-500">
+            Configure your counter ordering flow, kiosk, and token system.
+          </p>
+
+          <div className="space-y-4">
+            <div className="rounded-lg border border-gray-200 bg-gray-50 p-4">
+              <label className="mb-1 block text-sm font-medium text-gray-700">Ordering flow</label>
+              <p className="text-sm text-gray-600">
+                Mode: <span className="font-semibold">{restaurant?.settings?.orderingFlow?.mode === 'guided' ? 'Guided (decision tree)' : 'Direct (category tabs)'}</span>
+              </p>
+              <p className="mt-1 text-xs text-gray-500">
+                Configure your ordering flow and decision tree from the <a href="/ordering-flow" className="text-primary-600 underline">Ordering Flow</a> page.
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-gray-200 bg-gray-50 p-4">
+              <label className="mb-1 block text-sm font-medium text-gray-700">Counter QR link (for customers in line)</label>
+              <p className="mb-1 text-xs text-gray-500">Print this QR and place it at the counter. Customers scan to order from their phone.</p>
+              <p className="mb-2 break-all font-mono text-sm text-gray-800">
+                {(import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '')}/r/{restaurant?._id}/counter
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const url = (import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '') + '/r/' + restaurant?._id + '/counter';
+                  navigator.clipboard?.writeText(url).then(() => { setSuccess('Counter link copied'); setTimeout(() => setSuccess(''), 2000); }).catch(() => {});
+                }}
+              >
+                Copy counter link
+              </Button>
+            </div>
+
+            <div className="rounded-lg border border-primary-200 bg-primary-50 p-4">
+              <label className="mb-1 block text-sm font-medium text-gray-700">Kiosk mode (tablet at counter)</label>
+              <p className="mb-1 text-xs text-gray-500">Open this URL on a tablet and place it at the counter. Customers tap to order, get a token, and the screen auto-resets for the next person.</p>
+              <p className="mb-2 break-all font-mono text-sm text-gray-800">
+                {(import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '')}/r/{restaurant?._id}/kiosk
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const url = (import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '') + '/r/' + restaurant?._id + '/kiosk';
+                    navigator.clipboard?.writeText(url).then(() => { setSuccess('Kiosk link copied'); setTimeout(() => setSuccess(''), 2000); }).catch(() => {});
+                  }}
+                >
+                  Copy kiosk link
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    const url = (import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '') + '/r/' + restaurant?._id + '/kiosk';
+                    window.open(url, '_blank');
+                  }}
+                >
+                  Open kiosk
+                </Button>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-gray-200 bg-gray-50 p-4">
+              <label className="mb-1 block text-sm font-medium text-gray-700">Takeaway</label>
+              <p className="text-sm text-gray-600">
+                Takeaway is <span className="font-semibold">{restaurant?.settings?.takeawayEnabled ? 'enabled' : 'disabled'}</span> for counter orders.
+              </p>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {(restaurant?.settings?.deliveryEnabled || restaurant?.segment === 'cloud_kitchen') && (
+        <Card className="mb-6">
+          <h2 className="mb-1 text-lg font-semibold text-gray-900">Delivery area</h2>
+          <p className="mb-4 text-sm text-gray-500">
+            Configure how delivery areas and fees are determined. For radius mode, set your kitchen location for accurate distance checks.
+          </p>
+
+          <div className="mb-4">
+            <label className="mb-2 block text-sm font-medium text-gray-700">Kitchen location</label>
+            {locationSet ? (
+              <p className="text-sm text-green-700">
+                {restaurant?.settings?.kitchenLocationArea
+                  ? `Location set: ${restaurant.settings.kitchenLocationArea}`
+                  : 'Location set for radius checks'}
+              </p>
+            ) : (
+              <p className="mb-2 text-sm text-amber-700">Location not set — radius mode will accept all orders</p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  if (!navigator?.geolocation) return;
+                    navigator.geolocation.getCurrentPosition(
+                    (pos) => {
+                      axios.patch('/restaurants/me', {
+                        location: {
+                          type: 'Point',
+                          coordinates: [pos.coords.longitude, pos.coords.latitude],
+                        },
+                        settings: { kitchenLocationArea: null },
+                      }).then(() => { refetch(); setLocationSet(true); setSuccess('Location saved'); setTimeout(() => setSuccess(''), 2000); }).catch((e) => setError(e.response?.data?.error || 'Failed'));
+                  },
+                    () => setError('Could not get location'),
+                    { enableHighAccuracy: true }
+                  );
+                }}
+              >
+                Use my current location
+              </Button>
+              <div className="flex items-end gap-2 flex-1 min-w-[200px]">
+                <input
+                  type="text"
+                  placeholder="Address (optional)"
+                  value={locationAddress}
+                  onChange={(e) => setLocationAddress(e.target.value)}
+                  className="flex-1 rounded border border-gray-200 px-2 py-1.5 text-sm"
+                />
+                <input
+                  type="text"
+                  placeholder="Pin code (6 digits)"
+                  maxLength={6}
+                  value={locationPinCode}
+                  onChange={(e) => setLocationPinCode(e.target.value.replace(/\D/g, ''))}
+                  className="w-24 rounded border border-gray-200 px-2 py-1.5 text-sm font-mono"
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={locationPinCode.length !== 6 || settingLocationFromPin}
+                  loading={settingLocationFromPin}
+                  onClick={async () => {
+                    if (locationPinCode.length !== 6) return;
+                    setError('');
+                    setSettingLocationFromPin(true);
+                    try {
+                      const { data } = await axios.get(`/public/geocode-pincode/${locationPinCode.trim()}`);
+                      if (data?.lat == null || data?.lng == null) {
+                        setError('Could not geocode pin code');
+                        return;
+                      }
+                      const [lng, lat] = [Number(data.lng), Number(data.lat)];
+                      await axios.patch('/restaurants/me', {
+                        location: { type: 'Point', coordinates: [lng, lat] },
+                        settings: { kitchenLocationArea: data.area || '' },
+                      });
+                      refetch();
+                      setLocationSet(true);
+                      setSuccess(`Location set from pin code${data.area ? ` (${data.area})` : ''}`);
+                      setTimeout(() => setSuccess(''), 2000);
+                      setLocationPinCode('');
+                      setLocationAddress('');
+                    } catch (e) {
+                      setError(e.response?.data?.error || 'Pin code not found in our database');
+                    } finally {
+                      setSettingLocationFromPin(false);
+                    }
+                  }}
+                >
+                  Set from pin code
+                </Button>
+              </div>
+            </div>
+            <p className="mt-1 text-xs text-gray-500">Or enter address + pin code to set location via geocoding (fallback when GPS is unavailable)</p>
+          </div>
+
+          <div className="mb-4">
+            <Input
+              type="number"
+              min={0}
+              label="Default delivery charge (₹)"
+              value={deliveryCharge}
+              onChange={(e) => setDeliveryCharge(e.target.value)}
+            />
+          </div>
+
+          <div className="mb-4">
+            <label className="mb-2 block text-sm font-medium text-gray-700">Delivery area mode</label>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setDeliveryAreaMode('radius')}
+                className={`rounded-lg border px-4 py-2 text-sm font-medium ${deliveryAreaMode === 'radius' ? 'border-primary-500 bg-primary-50' : 'border-gray-200'}`}
+              >
+                Radius (km)
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeliveryAreaMode('pincode')}
+                className={`rounded-lg border px-4 py-2 text-sm font-medium ${deliveryAreaMode === 'pincode' ? 'border-primary-500 bg-primary-50' : 'border-gray-200'}`}
+              >
+                Pin codes
+              </button>
+            </div>
+          </div>
+
+          {deliveryAreaMode === 'radius' && (
+            <div className="mb-4 space-y-3">
+              <Input
+                type="number"
+                min={1}
+                max={50}
+                label="Delivery radius (km)"
+                value={deliveryRadius}
+                onChange={(e) => setDeliveryRadius(e.target.value)}
+              />
+              <div>
+                <label className="mb-2 block text-sm font-medium text-gray-700">Outside radius</label>
+                <div className="flex gap-4">
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      checked={outsideRadiusPolicy === 'block'}
+                      onChange={() => setOutsideRadiusPolicy('block')}
+                    />
+                    Block orders
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      checked={outsideRadiusPolicy === 'surcharge'}
+                      onChange={() => setOutsideRadiusPolicy('surcharge')}
+                    />
+                    Accept with surcharge
+                  </label>
+                </div>
+              </div>
+              {outsideRadiusPolicy === 'surcharge' && (
+                <div className="flex gap-3">
+                  <Input
+                    type="number"
+                    min={0}
+                    label="Surcharge (₹)"
+                    value={outsideRadiusSurcharge}
+                    onChange={(e) => setOutsideRadiusSurcharge(e.target.value)}
+                  />
+                  <Input
+                    type="number"
+                    min={1}
+                    max={30}
+                    label="Max extended (km)"
+                    value={outsideRadiusMaxKm}
+                    onChange={(e) => setOutsideRadiusMaxKm(e.target.value)}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {deliveryAreaMode === 'pincode' && (
+            <div className="mb-4">
+              <label className="mb-2 block text-sm font-medium text-gray-700">Serviceable pin codes</label>
+              <p className="mb-2 text-xs text-gray-500">Default delivery charge: ₹{deliveryCharge}</p>
+              <div className="flex gap-2 mb-2">
+                <input
+                  type="text"
+                  placeholder="560001 or 560001, 560002"
+                  value={pincodeInput}
+                  onChange={(e) => setPincodeInput(e.target.value)}
+                  className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                />
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    const pins = pincodeInput.split(/[,\s]+/).map((p) => p.trim().replace(/\D/g, '')).filter((p) => p.length === 6);
+                    if (pins.length === 0) return;
+                    const next = [...serviceablePinCodes];
+                    pins.forEach((pin) => {
+                      if (!next.some((x) => x.pinCode === pin)) next.push({ pinCode: pin, deliveryCharge: null, label: '' });
+                    });
+                    setServiceablePinCodes(next);
+                    setPincodeInput('');
+                  }}
+                >
+                  Add
+                </Button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-gray-200 text-left text-gray-600">
+                      <th className="py-2 pr-3">Pin Code</th>
+                      <th className="py-2 pr-3">Area Name</th>
+                      <th className="py-2 pr-3">Delivery Charge (₹)</th>
+                      <th className="py-2 pr-2">Use default</th>
+                      <th className="py-2">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {serviceablePinCodes.map((p, i) => {
+                      const useDefault = p.deliveryCharge == null;
+                      return (
+                        <tr key={i} className="border-b border-gray-100">
+                          <td className="py-2 pr-3 font-mono">{p.pinCode}</td>
+                          <td className="py-2 pr-3">
+                            <input
+                              type="text"
+                              placeholder="Area name"
+                              value={p.label || ''}
+                              onChange={(e) => setServiceablePinCodes((prev) => prev.map((x, j) => j === i ? { ...x, label: e.target.value } : x))}
+                              className="w-24 rounded border border-gray-200 px-2 py-1 text-xs"
+                            />
+                          </td>
+                          <td className="py-2 pr-3">
+                            <input
+                              type="number"
+                              min={0}
+                              placeholder="0"
+                              value={useDefault ? '' : (p.deliveryCharge ?? '')}
+                              onChange={(e) => setServiceablePinCodes((prev) => prev.map((x, j) => j === i ? { ...x, deliveryCharge: e.target.value === '' ? null : Number(e.target.value) } : x))}
+                              disabled={useDefault}
+                              className="w-16 rounded border border-gray-200 px-2 py-1 text-xs disabled:bg-gray-100 disabled:text-gray-400"
+                            />
+                          </td>
+                          <td className="py-2 pr-2">
+                            <label className="flex items-center gap-1">
+                              <input
+                                type="checkbox"
+                                checked={useDefault}
+                                onChange={(e) => setServiceablePinCodes((prev) => prev.map((x, j) => j === i ? { ...x, deliveryCharge: e.target.checked ? null : Number(deliveryCharge) || 0 } : x))}
+                              />
+                              <span className="text-xs">Default</span>
+                            </label>
+                          </td>
+                          <td className="py-2">
+                            <button type="button" onClick={() => setServiceablePinCodes((prev) => prev.filter((_, j) => j !== i))} className="text-red-600 text-xs hover:underline">Remove</button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {serviceablePinCodes.length === 0 && (
+                <p className="py-3 text-sm text-gray-400">No pin codes added yet</p>
+              )}
+            </div>
+          )}
+
+          <div className="mb-4 space-y-2">
+            <Input
+              type="number"
+              min={5}
+              max={60}
+              label="Delivery buffer (minutes) — added to prep time for ETA"
+              value={deliveryBufferMinutes}
+              onChange={(e) => setDeliveryBufferMinutes(e.target.value)}
+            />
+            <Input
+              type="number"
+              min={1}
+              max={10}
+              step={0.5}
+              label="Speed estimate (min/km) — for distance-based ETA"
+              value={minutesPerKm}
+              onChange={(e) => setMinutesPerKm(e.target.value)}
+            />
+          </div>
+
+          <div className="mb-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
+            <label className="mb-2 block text-sm font-medium text-gray-700">Your ordering link</label>
+            <p className="mb-2 break-all font-mono text-sm text-gray-800">
+              {(import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '')}/r/{restaurant?._id}/delivery
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const url = (import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '') + '/r/' + restaurant?._id + '/delivery';
+                navigator.clipboard.writeText(url).then(() => { setSuccess('Link copied'); setTimeout(() => setSuccess(''), 2000); }).catch(() => {});
+              }}
+            >
+              Copy link
+            </Button>
+          </div>
+
+          <div className="mb-4">
+            <label className="mb-2 block text-sm font-medium text-gray-700">Download QR code</label>
+            <div className="flex gap-2">
+              {['small', 'medium', 'large'].map((s) => (
+                <Button
+                  key={s}
+                  variant="outline"
+                  size="sm"
+                  onClick={async () => {
+                    try {
+                      const base = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
+                      const url = `${base.replace(/\/$/, '')}/restaurants/me/delivery-qr?size=${s}`;
+                      const token = useAuthStore.getState().token;
+                      const res = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+                      const blob = await res.blob();
+                      const a = document.createElement('a');
+                      a.href = URL.createObjectURL(blob);
+                      a.download = `delivery-qr-${s}.png`;
+                      a.click();
+                      URL.revokeObjectURL(a.href);
+                    } catch (e) {
+                      setError('Failed to download');
+                    }
+                  }}
+                >
+                  {s}
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          <Button
+            onClick={() => {
+              setError('');
+              setSaving(true);
+              axios
+                .patch('/restaurants/me', {
+                  settings: {
+                    ...restaurant?.settings,
+                    deliveryCharge: Number(deliveryCharge) || 0,
+                    deliveryAreaMode,
+                    deliveryRadius: Number(deliveryRadius) || 5,
+                    outsideRadiusPolicy,
+                    outsideRadiusSurcharge: outsideRadiusPolicy === 'surcharge' ? Number(outsideRadiusSurcharge) || 0 : undefined,
+                    outsideRadiusMaxKm: outsideRadiusPolicy === 'surcharge' ? Number(outsideRadiusMaxKm) || 8 : undefined,
+                    deliveryBufferMinutes: Number(deliveryBufferMinutes) || 20,
+                    minutesPerKm: Number(minutesPerKm) || 4,
+                    serviceablePinCodes: deliveryAreaMode === 'pincode' ? serviceablePinCodes : undefined,
+                  },
+                })
+                .then(() => {
+                  setSuccess('Delivery settings saved');
+                  refetch();
+                  setTimeout(() => setSuccess(''), 2000);
+                })
+                .catch((err) => setError(err.response?.data?.error || 'Failed'))
+                .finally(() => setSaving(false));
+            }}
+            disabled={saving}
+            loading={saving}
+          >
+            Save delivery settings
+          </Button>
+        </Card>
+      )}
+
+      <Card className="mb-6">
+        <h2 className="mb-1 text-lg font-semibold text-gray-900">Receipt printer</h2>
+        <p className="mb-4 text-sm text-gray-500">
+          <strong>LAN</strong> sends ESC/POS to a thermal printer on your network (raw TCP, usually port 9100).
+          <strong className="ml-1">Bluetooth</strong> prints from this browser via Web Bluetooth (Chrome/Edge only).
+          <strong className="ml-1">Network (URL)</strong> is for invoice PDF over HTTP — configure it when printing bills from the table map.
+        </p>
+        <div className="mb-4">
+          <label className="mb-1 block text-sm font-medium text-gray-700">Printer type</label>
+          <select
+            value={printerType}
+            onChange={(e) => setPrinterType(e.target.value)}
+            className="w-full max-w-md rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20"
+          >
+            <option value="none">None</option>
+            <option value="lan">LAN thermal (ESC/POS)</option>
+            <option value="local">Bluetooth (this device)</option>
+            <option value="network">Network URL (PDF invoices)</option>
+          </select>
+        </div>
+        {printerType === 'lan' && (
+          <div className="mb-4 grid max-w-md gap-3 sm:grid-cols-2">
+            <Input
+              label="Printer IP or hostname"
+              placeholder="192.168.1.50"
+              value={lanPrinterIp}
+              onChange={(e) => setLanPrinterIp(e.target.value)}
+            />
+            <Input
+              type="number"
+              min={1}
+              max={65535}
+              label="Port"
+              value={lanPrinterPort}
+              onChange={(e) => setLanPrinterPort(e.target.value)}
+            />
+          </div>
+        )}
+        {printerType === 'network' && (
+          <div className="mb-4 max-w-md">
+            <Input
+              label="Printer URL (HTTP POST PDF)"
+              placeholder="https://..."
+              value={printerUrl}
+              onChange={(e) => setPrinterUrl(e.target.value)}
+            />
+          </div>
+        )}
+        {printerType === 'local' && (
+          <p className="mb-4 text-sm text-amber-800">
+            Use <strong>Orders</strong> → Print receipt / Print bill. Your browser will ask to pair the printer.
+            Safari and Firefox do not support Web Bluetooth.
+          </p>
+        )}
+        <Button
+          onClick={() => {
+            setError('');
+            setPrinterSaving(true);
+            axios
+              .patch('/restaurants/me', {
+                settings: {
+                  ...restaurant?.settings,
+                  printerType,
+                  printerUrl: printerType === 'network' ? printerUrl.trim() : undefined,
+                  lanPrinterIp: printerType === 'lan' ? lanPrinterIp.trim() : undefined,
+                  lanPrinterPort: printerType === 'lan' ? Number(lanPrinterPort) || 9100 : undefined,
+                },
+              })
+              .then(() => {
+                setSuccess('Printer settings saved');
+                refetch();
+                setTimeout(() => setSuccess(''), 2500);
+              })
+              .catch((err) => setError(err.response?.data?.error || 'Failed to save printer'))
+              .finally(() => setPrinterSaving(false));
+          }}
+          disabled={printerSaving}
+          loading={printerSaving}
+        >
+          Save printer settings
+        </Button>
+      </Card>
+
+      <Card className="mb-6">
+        <h2 className="mb-1 text-lg font-semibold text-gray-900">Notifications</h2>
+        <p className="mb-4 text-sm text-gray-500">
+          Get notified when a new order arrives. Works best when the dashboard is added to your home screen.
+        </p>
+        {isPushSupported() ? (
+          <div className="space-y-3">
+            <p className="text-sm text-gray-600">
+              Permission: <span className="font-medium">{getNotificationPermission()}</span>
+            </p>
+            <Button
+              variant="outline"
+              onClick={async () => {
+                setPushSubscribing(true);
+                setError('');
+                const result = await subscribeForNewOrderNotifications((path, data) => axios.post(path, data));
+                if (result.ok) {
+                  setSuccess('Notifications enabled! You\'ll get a push when new orders arrive.');
+                  setTimeout(() => setSuccess(''), 4000);
+                } else {
+                  setError(result.error || 'Failed to enable');
+                }
+                setPushSubscribing(false);
+              }}
+              disabled={pushSubscribing || getNotificationPermission() === 'granted'}
+              loading={pushSubscribing}
+            >
+              {getNotificationPermission() === 'granted' ? 'Notifications enabled' : 'Enable new order notifications'}
+            </Button>
+            <p className="text-xs text-gray-500">
+              Add to home screen: Use your browser&apos;s &quot;Add to Home Screen&quot; or &quot;Install app&quot; option for reliable push when the app is in background.
+            </p>
+          </div>
+        ) : (
+          <p className="text-sm text-gray-500">
+            Push notifications require HTTPS, a supported browser, and VAPID configuration. Contact support if you need help.
+          </p>
+        )}
+      </Card>
+
       <Card>
         <h2 className="mb-1 text-lg font-semibold text-gray-900">Current plan</h2>
         <p className="text-sm text-gray-500">
-          {restaurant?.plan?.tier ? `${restaurant.plan.tier.charAt(0).toUpperCase()}${restaurant.plan.tier.slice(1)}` : 'Unknown'}
+          {restaurant ? getSegmentPlanName(restaurant) : 'Unknown'}
           {restaurant?.plan?.isActive === false && ' (inactive)'}
         </p>
       </Card>

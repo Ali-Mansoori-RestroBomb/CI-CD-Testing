@@ -14,6 +14,19 @@ export default function MorePage() {
     deliveryLandmark,
     setDeliveryAddress,
     setDeliveryLandmark,
+    deliveryPhone,
+    setDeliveryPhone,
+    deliveryPinCode,
+    setDeliveryPinCode,
+    deliveryCoords,
+    setDeliveryCoords,
+    deliveryFeeInfo,
+    deliveryCheckLoading,
+    saveAddressChecked,
+    setSaveAddressChecked,
+    savedAddresses,
+    selectSavedAddress,
+    deleteSavedAddress,
     minOrderValue,
     groupStarting,
     groupJoinCodeInput,
@@ -149,6 +162,19 @@ export default function MorePage() {
               deliveryLandmark={deliveryLandmark}
               onDeliveryAddressChange={setDeliveryAddress}
               onDeliveryLandmarkChange={setDeliveryLandmark}
+              deliveryPhone={deliveryPhone}
+              onDeliveryPhoneChange={setDeliveryPhone}
+              deliveryPinCode={deliveryPinCode}
+              onDeliveryPinCodeChange={setDeliveryPinCode}
+              deliveryCoords={deliveryCoords}
+              onDeliveryCoordsChange={setDeliveryCoords}
+              deliveryFeeInfo={deliveryFeeInfo}
+              deliveryCheckLoading={deliveryCheckLoading}
+              saveAddressChecked={saveAddressChecked}
+              onSaveAddressCheckedChange={setSaveAddressChecked}
+              savedAddresses={savedAddresses}
+              onSelectSavedAddress={selectSavedAddress}
+              onDeleteSavedAddress={deleteSavedAddress}
               minOrderValue={minOrderValue}
               deliveryOnly={deliveryOnly}
             />

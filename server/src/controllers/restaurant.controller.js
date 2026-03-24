@@ -1,8 +1,12 @@
 import Restaurant from '../models/Restaurant.js';
+import MenuItem from '../models/MenuItem.js';
+import PrintJob from '../models/PrintJob.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
+import { generateDeliveryQRPng } from '../services/qr.service.js';
 import { hasPlanFeature } from '../config/plans.js';
-import { sendPushForMarketing, isPushConfigured } from '../services/push.service.js';
+import { sendPushForMarketing, isPushConfigured, saveOwnerPushSubscription } from '../services/push.service.js';
 import { encryptSecret } from '../services/payment.service.js';
+import { validateTreeNodes } from '../utils/validateTreeNodes.js';
 
 export async function getMe(req, res, next) {
   try {
@@ -42,6 +46,14 @@ export async function patchMe(req, res, next) {
     if (req.body.state !== undefined) updates.state = req.body.state;
     if (req.body.stateCode !== undefined) updates.stateCode = req.body.stateCode;
     if (req.body.pincode !== undefined) updates.pincode = req.body.pincode;
+    if (req.body.location !== undefined) {
+      const loc = req.body.location;
+      if (loc && loc.type === 'Point' && Array.isArray(loc.coordinates) && loc.coordinates.length >= 2) {
+        updates.location = { type: 'Point', coordinates: [Number(loc.coordinates[0]), Number(loc.coordinates[1])] };
+      } else if (loc === null) {
+        updates.location = null;
+      }
+    }
     if (req.body.gstin !== undefined) updates.gstin = req.body.gstin;
     if (req.body.legalName !== undefined) updates.legalName = req.body.legalName;
     if (req.body.slug !== undefined) {
@@ -109,6 +121,26 @@ export async function patchMe(req, res, next) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
     res.json(restaurant);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getDeliveryQR(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    if (!restaurantId) {
+      return res.status(404).json({ error: 'Restaurant not found' });
+    }
+    const restaurant = await Restaurant.findById(restaurantId).select('slug').lean();
+    if (!restaurant) {
+      return res.status(404).json({ error: 'Restaurant not found' });
+    }
+    const size = ['small', 'medium', 'large'].includes(req.query.size) ? req.query.size : 'medium';
+    const png = await generateDeliveryQRPng(restaurantId, restaurant?.slug, size);
+    res.set('Content-Type', 'image/png');
+    res.set('Content-Disposition', `inline; filename="delivery-qr-${size}.png"`);
+    res.send(png);
   } catch (err) {
     next(err);
   }
@@ -277,6 +309,23 @@ export async function updatePaymentConfig(req, res, next) {
   }
 }
 
+/** POST /restaurants/me/push-subscription — save owner push for new-order notifications */
+export async function saveOwnerPushSubscriptionHandler(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+    const subscription = req.body?.subscription;
+    if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
+      return res.status(400).json({ error: 'subscription object with endpoint and keys (p256dh, auth) required' });
+    }
+    if (!isPushConfigured()) return res.status(503).json({ error: 'Push notifications not configured' });
+    await saveOwnerPushSubscription(restaurantId, req.user.id, subscription, req.user.role || null);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function sendMarketingPush(req, res, next) {
   try {
     const restaurantId = req.user.restaurantId;
@@ -299,3 +348,237 @@ export async function sendMarketingPush(req, res, next) {
     next(err);
   }
 }
+
+export async function getFrequentItems(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.frequentItemIds').lean();
+    const ids = restaurant?.settings?.frequentItemIds || [];
+    if (ids.length === 0) return res.json([]);
+    const items = await MenuItem.find({ _id: { $in: ids }, restaurantId })
+      .select('_id name price category imageUrl isVeg')
+      .lean();
+    res.json(items);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getOrderingFlow(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('settings.orderingFlow')
+      .lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    res.json(restaurant.settings?.orderingFlow || { mode: 'direct' });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateOrderingFlow(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const { mode, decisionTree } = req.body;
+
+    if (mode && !['direct', 'guided'].includes(mode)) {
+      return res.status(400).json({ error: 'mode must be "direct" or "guided"' });
+    }
+
+    if (mode === 'guided' && Array.isArray(decisionTree) && decisionTree.length > 0) {
+      const categories = await MenuItem.distinct('category', { restaurantId, isAvailable: true });
+      const catSet = new Set(categories);
+      const nodeMap = new Map(decisionTree.map((n) => [n.id, n]));
+
+      for (const node of decisionTree) {
+        if (!node.id || !node.question || !Array.isArray(node.options) || node.options.length < 2) {
+          return res.status(400).json({ error: `Question "${node.question || node.id}" must have at least 2 options` });
+        }
+        for (const opt of node.options) {
+          if (!opt.label) return res.status(400).json({ error: 'Each option must have a label' });
+          if (opt.nextNodeId && !nodeMap.has(opt.nextNodeId)) {
+            return res.status(400).json({ error: `Option "${opt.label}" points to non-existent question "${opt.nextNodeId}"` });
+          }
+          if (!opt.nextNodeId && (!opt.categories || opt.categories.length === 0)) {
+            return res.status(400).json({ error: `Option "${opt.label}" must lead to a question or show categories` });
+          }
+          if (opt.categories) {
+            for (const cat of opt.categories) {
+              if (!catSet.has(cat)) {
+                return res.status(400).json({ error: `Category "${cat}" not found in your menu` });
+              }
+            }
+          }
+        }
+      }
+
+      const reachable = new Set();
+      const stack = [decisionTree[0].id];
+      let depth = 0;
+      const depthMap = new Map([[decisionTree[0].id, 0]]);
+      while (stack.length > 0) {
+        const nodeId = stack.pop();
+        if (reachable.has(nodeId)) continue;
+        reachable.add(nodeId);
+        const node = nodeMap.get(nodeId);
+        if (!node) continue;
+        const d = depthMap.get(nodeId) || 0;
+        if (d > 5) return res.status(400).json({ error: 'Decision tree exceeds 5 levels deep' });
+        for (const opt of node.options) {
+          if (opt.nextNodeId && !reachable.has(opt.nextNodeId)) {
+            depthMap.set(opt.nextNodeId, d + 1);
+            stack.push(opt.nextNodeId);
+          }
+        }
+      }
+
+      const orphans = decisionTree.filter((n) => !reachable.has(n.id));
+      if (orphans.length > 0) {
+        return res.status(400).json({ error: `Unreachable questions: ${orphans.map((n) => n.question || n.id).join(', ')}` });
+      }
+    }
+
+    await Restaurant.findByIdAndUpdate(restaurantId, {
+      $set: {
+        'settings.orderingFlow.mode': mode || 'direct',
+        ...(decisionTree && { 'settings.orderingFlow.decisionTree': decisionTree }),
+      },
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getGuidedFlow(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('settings.guidedFlow')
+      .lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    res.json(restaurant.settings?.guidedFlow || { enabled: false });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateGuidedFlow(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const { enabled, rootChildren, nodes } = req.body;
+    const nodesArr = Array.isArray(nodes) ? nodes : [];
+    const rootsArr = Array.isArray(rootChildren) ? rootChildren : [];
+
+    if (enabled === true) {
+      if (nodesArr.length === 0 || rootsArr.length === 0) {
+        return res.status(400).json({
+          error: 'When enabling guided flow, provide a non-empty tree (rootChildren and nodes)',
+        });
+      }
+      const result = await validateTreeNodes(nodesArr, rootsArr, restaurantId);
+      if (!result.valid) return res.status(400).json({ error: result.error });
+    }
+
+    await Restaurant.findByIdAndUpdate(restaurantId, {
+      $set: {
+        'settings.guidedFlow.enabled': enabled === true,
+        'settings.guidedFlow.rootChildren': rootsArr,
+        'settings.guidedFlow.nodes': nodesArr,
+      },
+    });
+
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getFastPosFlow(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('settings.fastPosFlow')
+      .lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    res.json(restaurant.settings?.fastPosFlow || { enabled: false });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateFastPosFlow(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const { enabled, rootChildren, nodes } = req.body;
+    const nodesArr = Array.isArray(nodes) ? nodes : [];
+    const rootsArr = Array.isArray(rootChildren) ? rootChildren : [];
+
+    if (enabled === true) {
+      if (nodesArr.length === 0 || rootsArr.length === 0) {
+        return res.status(400).json({
+          error: 'When enabling fast POS flow, provide a non-empty tree (rootChildren and nodes)',
+        });
+      }
+      const result = await validateTreeNodes(nodesArr, rootsArr, restaurantId);
+      if (!result.valid) return res.status(400).json({ error: result.error });
+    }
+
+    await Restaurant.findByIdAndUpdate(restaurantId, {
+      $set: {
+        'settings.fastPosFlow.enabled': enabled === true,
+        'settings.fastPosFlow.rootChildren': rootsArr,
+        'settings.fastPosFlow.nodes': nodesArr,
+      },
+    });
+
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ── Print relay endpoints ───────────────────────────────────────────
+
+/** GET /restaurants/me/print-jobs — relay agent polls this */
+export async function getPendingPrintJobs(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const jobs = await PrintJob.find({
+      restaurantId,
+      status: 'pending',
+    })
+      .sort({ createdAt: 1 })
+      .limit(10)
+      .lean();
+    res.json(jobs);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** PATCH /restaurants/me/print-jobs/:jobId/done — relay marks job as printed or failed */
+export async function markPrintJobDone(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const { jobId } = req.params;
+    const { success, failReason } = req.body;
+    const update = {
+      status: success === false ? 'failed' : 'printed',
+      printedAt: new Date(),
+      $inc: { attempts: 1 },
+    };
+    if (failReason) update.failReason = String(failReason).slice(0, 200);
+    const job = await PrintJob.findOneAndUpdate(
+      { _id: jobId, restaurantId },
+      update,
+      { new: true }
+    );
+    if (!job) return res.status(404).json({ error: 'Print job not found' });
+    res.json({ ok: true, status: job.status });
+  } catch (err) {
+    next(err);
+  }
+}
+
