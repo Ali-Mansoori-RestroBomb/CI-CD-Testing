@@ -3,6 +3,8 @@
  * Uses VAPID key from VITE_VAPID_PUBLIC_KEY (same as server VAPID_PUBLIC_KEY).
  */
 
+export const OWNER_PUSH_DEVICE_OK_KEY = 'rb-dashboard-push-device-ok';
+
 const VAPID_PUBLIC = import.meta.env.VITE_VAPID_PUBLIC_KEY;
 
 function urlBase64ToUint8Array(base64String) {

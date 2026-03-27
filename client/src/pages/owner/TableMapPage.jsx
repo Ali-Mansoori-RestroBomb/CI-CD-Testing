@@ -13,6 +13,7 @@ import EmptyState from '../../components/ui/EmptyState.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import { IconTable } from '../../components/icons/index.jsx';
 import { getLabels } from '../../utils/labels.js';
+import { isSessionBillPrinterReady } from '../../utils/billPrinterReady.js';
 import BillManagementModal from '../../components/owner/BillManagementModal.jsx';
 
 const POLL_INTERVAL_MS = 20000;
@@ -265,8 +266,7 @@ export default function TableMapPage() {
     t.tableType === 'counter' ? (t.label || 'Counter') : t.tableType === 'room' ? `Room ${t.tableNumber}` : `${labels?.table ?? 'Table'} ${t.tableNumber}`;
 
   const billDoneShowInvoicePrint = restaurant && hasPlanFeature(restaurant, 'invoice');
-  const billDoneNetworkPrinterReady =
-    restaurant?.settings?.printerType === 'network' && String(restaurant?.settings?.printerUrl || '').trim().length > 0;
+  const billDonePrinterReady = isSessionBillPrinterReady(restaurant?.settings);
 
   const billDonePromptTable = useMemo(() => {
     if (!billDonePromptTableId) return null;
@@ -1041,7 +1041,8 @@ export default function TableMapPage() {
               Bill done — {billDonePromptTable ? tableDisplayName(billDonePromptTable) : 'Table'}
             </h2>
             <p className="text-sm text-gray-600 mb-4">
-              Print the bill to your network printer and close the spot, or close without printing.
+              Print the bill to your configured printer (LAN thermal or network PDF), then close the spot — or close
+              without printing.
             </p>
             {!billDoneShowInvoicePrint && (
               <p className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4">
@@ -1049,13 +1050,13 @@ export default function TableMapPage() {
                 <strong>Mark done only</strong> below, or upgrade billing so printing is available.
               </p>
             )}
-            {billDoneShowInvoicePrint && !billDoneNetworkPrinterReady && (
+            {billDoneShowInvoicePrint && !billDonePrinterReady && (
               <p className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4">
-                Network printer isn&apos;t configured.{' '}
+                Bill printer isn&apos;t configured.{' '}
                 <Link to="/settings" className="font-medium text-primary-600 underline hover:no-underline">
                   Set printer in Settings
                 </Link>{' '}
-                (type &quot;network&quot; and URL) to enable print.
+                — use <strong>LAN</strong> (printer IP) for thermal or <strong>Network</strong> (PDF URL).
               </p>
             )}
             <div className="flex flex-col gap-2">
@@ -1064,14 +1065,12 @@ export default function TableMapPage() {
                 className="w-full justify-center"
                 onClick={printBillThenMarkDone}
                 loading={billDoneFlow === 'print'}
-                disabled={
-                  !!billDoneFlow || !billDoneShowInvoicePrint || !billDoneNetworkPrinterReady
-                }
+                disabled={!!billDoneFlow || !billDoneShowInvoicePrint || !billDonePrinterReady}
                 title={
                   !billDoneShowInvoicePrint
                     ? 'Invoice / PDF feature required to print bills'
-                    : !billDoneNetworkPrinterReady
-                      ? 'Set printer type to network and printer URL in Settings'
+                    : !billDonePrinterReady
+                      ? 'Set LAN printer IP or Network PDF URL in Settings'
                       : undefined
                 }
               >
