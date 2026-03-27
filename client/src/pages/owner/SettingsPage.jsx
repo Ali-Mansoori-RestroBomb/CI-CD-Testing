@@ -7,7 +7,12 @@ import Alert from '../../components/ui/Alert.jsx';
 import Button from '../../components/ui/Button.jsx';
 import Input from '../../components/ui/Input.jsx';
 import PageHeader from '../../components/ui/PageHeader.jsx';
-import { subscribeForNewOrderNotifications, isPushSupported, getNotificationPermission } from '../../utils/ownerPush.js';
+import {
+  subscribeForNewOrderNotifications,
+  isPushSupported,
+  getNotificationPermission,
+  OWNER_PUSH_DEVICE_OK_KEY,
+} from '../../utils/ownerPush.js';
 import { getSegmentPlanName } from '../../config/plans.js';
 
 const SEGMENTS = [
@@ -598,7 +603,9 @@ export default function SettingsPage() {
         <p className="mb-4 text-sm text-gray-500">
           <strong>LAN</strong> sends ESC/POS to a thermal printer on your network (raw TCP, usually port 9100).
           <strong className="ml-1">Bluetooth</strong> prints from this browser via Web Bluetooth (Chrome/Edge only).
-          <strong className="ml-1">Network (URL)</strong> is for invoice PDF over HTTP — configure it when printing bills from the table map.
+          <strong className="ml-1">Network (URL)</strong> posts invoice PDFs over HTTP. <strong className="ml-1">Table map</strong> and{' '}
+          <strong>manage bill</strong> use whichever of <strong>LAN</strong> or <strong>Network</strong> you select here — same bill data,
+          different transport.
         </p>
         <div className="mb-4">
           <label className="mb-1 block text-sm font-medium text-gray-700">Printer type</label>
@@ -693,6 +700,11 @@ export default function SettingsPage() {
                 setError('');
                 const result = await subscribeForNewOrderNotifications((path, data) => axios.post(path, data));
                 if (result.ok) {
+                  try {
+                    localStorage.setItem(OWNER_PUSH_DEVICE_OK_KEY, '1');
+                  } catch (_) {
+                    /* ignore */
+                  }
                   setSuccess('Notifications enabled! You\'ll get a push when new orders arrive.');
                   setTimeout(() => setSuccess(''), 4000);
                 } else {

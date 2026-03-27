@@ -1,5 +1,6 @@
 import net from 'net';
 import PrintJob from '../models/PrintJob.js';
+import { isItemVoided } from './sessionBill.service.js';
 
 /**
  * Thermal receipt print: LAN ESC/POS (TCP 9100) when settings.printerType === 'lan'.
@@ -122,6 +123,136 @@ export function buildEscPosBillReceipt(order, restaurant) {
   return Buffer.concat([header, escPosOrderBody(order, restaurant), bufCut()]);
 }
 
+const SAC_CODE_INVOICE = '9963';
+
+/**
+ * Session/table tax invoice for thermal printers — aligns with generateInvoicePdf line items and totals.
+ */
+export function buildEscPosSessionInvoice({
+  restaurant,
+  table,
+  orders,
+  gstBreakdown,
+  invoiceNumber,
+  paymentInfo,
+  billSummary = null,
+}) {
+  const sym = currencyLabel(restaurant);
+  const supplierName = restaurant?.legalName || restaurant?.name || 'Restaurant';
+  const parts = [
+    bufInit(),
+    bufAlign(1),
+    bufBold(true),
+    bufLine('TAX INVOICE'),
+    bufBold(false),
+    bufLine(supplierName),
+    bufAlign(0),
+    bufLine('--------------------------------'),
+    bufLine(`Invoice: ${invoiceNumber}`),
+    bufLine(
+      `Date: ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}`
+    ),
+    bufLine(`Table: ${table?.tableNumber ?? '—'}`),
+    bufLine('--------------------------------'),
+    bufBold(true),
+    bufLine('Item / Qty / Rate / Amt'),
+    bufBold(false),
+    bufLine('--------------------------------'),
+  ];
+
+  let itemsRunningTotal = 0;
+  for (const order of orders || []) {
+    for (const item of order.items || []) {
+      if (isItemVoided(item)) continue;
+      const qty = item.quantity || 0;
+      const rate = Number(item.price) || 0;
+      const amount = qty * rate;
+      itemsRunningTotal += amount;
+      const itemDisplayName = item.variantLabel
+        ? `${item.name || 'Item'} (${item.variantLabel})`
+        : item.name || 'Item';
+      parts.push(bufLine(`${qty} x ${String(itemDisplayName).slice(0, 32)}`));
+      parts.push(bufLine(`  ${sym}${rate.toFixed(2)} x ${qty} = ${sym}${amount.toFixed(2)}`));
+      const mods = (item.selectedModifiers || []).map((m) => m.label).filter(Boolean);
+      if (mods.length) parts.push(bufLine(`  + ${mods.join(', ').slice(0, 40)}`));
+    }
+  }
+
+  parts.push(bufLine('--------------------------------'));
+  const subtotalLabel = billSummary ? 'Subtotal (items)' : 'Subtotal';
+  const subtotalShown = billSummary
+    ? billSummary.rawSubtotal
+    : gstBreakdown?.taxableValue ?? itemsRunningTotal;
+  parts.push(bufLine(`${subtotalLabel}: ${sym}${Number(subtotalShown).toFixed(2)}`));
+
+  if (billSummary && !billSummary.replacedOfferApplied && billSummary.offerDiscountTotal > 0) {
+    parts.push(
+      bufLine(`Offer discount: -${sym}${Number(billSummary.offerDiscountTotal).toFixed(2)}`)
+    );
+  }
+  if (billSummary && billSummary.manualDiscountAmount > 0) {
+    parts.push(
+      bufLine(`Manager discount: -${sym}${Number(billSummary.manualDiscountAmount).toFixed(2)}`)
+    );
+  }
+
+  parts.push(
+    bufLine(`Taxable: ${sym}${Number(gstBreakdown?.taxableValue ?? subtotalShown).toFixed(2)}`)
+  );
+  if (gstBreakdown) {
+    parts.push(
+      bufLine(
+        `CGST @ ${(gstBreakdown.cgstPercent ?? 0).toFixed(1)}%: ${sym}${(gstBreakdown.cgstAmount ?? 0).toFixed(2)}`
+      )
+    );
+    parts.push(
+      bufLine(
+        `SGST @ ${(gstBreakdown.sgstPercent ?? 0).toFixed(1)}%: ${sym}${(gstBreakdown.sgstAmount ?? 0).toFixed(2)}`
+      )
+    );
+  }
+
+  const grandTotal = gstBreakdown?.grandTotal ?? 0;
+  parts.push(bufBold(true));
+  parts.push(bufLine(`GRAND TOTAL: ${sym}${Number(grandTotal).toFixed(2)}`));
+  parts.push(bufBold(false));
+
+  if (paymentInfo) {
+    parts.push(bufLine('--------------------------------'));
+    const methodLabel = {
+      cash: 'Cash',
+      razorpay: 'Online (Razorpay)',
+      cashfree: 'Online (Cashfree)',
+      phonepe: 'Online (PhonePe)',
+      paytm: 'Online (Paytm)',
+      manual: 'Manual',
+      upi: 'UPI',
+      card: 'Card',
+      online: 'Online',
+    };
+    parts.push(
+      bufLine(`Payment: ${methodLabel[paymentInfo.method] || paymentInfo.method || '—'}`)
+    );
+    parts.push(bufLine(`Status: ${paymentInfo.status === 'paid' ? 'Paid' : 'Unpaid'}`));
+    if (paymentInfo.gatewayPaymentId) {
+      parts.push(bufLine(`Txn: ${String(paymentInfo.gatewayPaymentId).slice(0, 40)}`));
+    }
+    if (paymentInfo.paidAt) {
+      parts.push(
+        bufLine(
+          `Paid at: ${new Date(paymentInfo.paidAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`
+        )
+      );
+    }
+  }
+
+  parts.push(bufLine(''));
+  parts.push(bufLine(`SAC: ${SAC_CODE_INVOICE}`));
+  parts.push(bufLine('Thank you'));
+  parts.push(bufLine(''));
+  return Buffer.concat([...parts, bufCut()]);
+}
+
 /**
  * Send raw bytes to thermal printer (RAW TCP / port 9100).
  */
@@ -177,9 +308,9 @@ export async function queuePrintJob(restaurantId, buffer, opts = {}) {
 /**
  * Send ESC/POS to printer — direct TCP or relay queue depending on PRINT_MODE.
  */
-export async function sendToPrinter(restaurantId, host, port, buffer, label) {
+export async function sendToPrinter(restaurantId, host, port, buffer, label, opts = {}) {
   if (PRINT_MODE === 'relay') {
-    return queuePrintJob(restaurantId, buffer, { type: 'receipt', label });
+    return queuePrintJob(restaurantId, buffer, { type: opts.type || 'receipt', label });
   }
   return sendEscPosToLan(host, port, buffer);
 }

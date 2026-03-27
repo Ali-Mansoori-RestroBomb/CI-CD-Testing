@@ -6,7 +6,7 @@ import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { generateTableToken, getQrUrlForToken, generateQRPdf, generateSingleTableQRPdf, generateWaitlistCounterQRPdf } from '../services/qr.service.js';
 import { generateInvoicePdf } from '../services/invoice.service.js';
 import { sendInvoiceEmail } from '../services/email.service.js';
-import { printPdfToNetwork } from '../services/printer.service.js';
+import { printPdfToNetwork, buildEscPosSessionInvoice, sendToPrinter } from '../services/printer.service.js';
 import { getTableLimit, hasPlanFeature } from '../config/plans.js';
 import {
   computeSessionBill,
@@ -78,7 +78,9 @@ async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null, sessio
     .lean();
 
   const restaurant = await Restaurant.findById(restaurantId)
-    .select('name legalName address addressLine2 city state stateCode pincode gstin settings.gstRatePercent settings.printerType settings.printerUrl')
+    .select(
+      'name legalName address addressLine2 city state stateCode pincode gstin settings.gstRatePercent settings.printerType settings.printerUrl settings.lanPrinterIp settings.lanPrinterPort settings.currency'
+    )
     .lean();
   if (!restaurant) return null;
 
@@ -119,7 +121,16 @@ async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null, sessio
     billSummary,
   });
 
-  return { buffer, invoiceNumber, table, restaurant };
+  return {
+    buffer,
+    invoiceNumber,
+    table,
+    restaurant,
+    orders,
+    gstBreakdown,
+    paymentInfo,
+    billSummary,
+  };
 }
 
 function assertRestaurantMatch(req) {
@@ -607,16 +618,54 @@ export async function postPrintInvoice(req, res, next) {
     if (!result) {
       return res.status(404).json({ error: 'No active session for this table. Place an order or close session first.' });
     }
-    const { buffer, table, restaurant } = result;
-    const printerType = restaurant?.settings?.printerType;
-    const printerUrl = restaurant?.settings?.printerUrl;
-    if (printerType !== 'network' || !printerUrl) {
-      return res.status(400).json({
-        error: 'Network printer not configured. Set printer type to "network" and printer URL in Setup.',
-      });
+    const { buffer, restaurant, orders, gstBreakdown, invoiceNumber, paymentInfo, billSummary, table } = result;
+    const settings = restaurant?.settings || {};
+    const printerType = settings.printerType;
+    const printerUrl = settings.printerUrl;
+    const lanIp = settings.lanPrinterIp;
+
+    if (printerType === 'network') {
+      if (!String(printerUrl || '').trim()) {
+        return res.status(400).json({
+          error:
+            'Network printer URL not configured. In Settings, choose Network (PDF) and enter the HTTP URL that accepts the invoice PDF.',
+        });
+      }
+      await printPdfToNetwork(buffer, printerUrl);
+      return res.json({ success: true, message: 'Invoice sent to printer' });
     }
-    await printPdfToNetwork(buffer, printerUrl);
-    res.json({ success: true, message: 'Invoice sent to printer' });
+
+    if (printerType === 'lan') {
+      if (!String(lanIp || '').trim()) {
+        return res.status(400).json({
+          error:
+            'LAN printer IP not configured. In Settings, choose LAN thermal and enter the printer IP or hostname (usually port 9100).',
+        });
+      }
+      const escBuf = buildEscPosSessionInvoice({
+        restaurant,
+        table,
+        orders,
+        gstBreakdown,
+        invoiceNumber,
+        paymentInfo,
+        billSummary,
+      });
+      await sendToPrinter(
+        restaurantId,
+        settings.lanPrinterIp,
+        settings.lanPrinterPort,
+        escBuf,
+        `Invoice #${invoiceNumber}`,
+        { type: 'invoice' }
+      );
+      return res.json({ success: true, message: 'Invoice sent to printer' });
+    }
+
+    return res.status(400).json({
+      error:
+        'Bill printer not configured for server-side printing. In Settings, set LAN (thermal ESC/POS with printer IP) or Network (HTTP POST with PDF URL). Bluetooth printing from this device is available under Orders for individual receipts.',
+    });
   } catch (err) {
     next(err);
   }
