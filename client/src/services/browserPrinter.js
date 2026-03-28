@@ -1,6 +1,6 @@
 /**
- * Browser print: styled HTML receipt in a popup + window.print().
- * Works with any OS-configured printer (thermal, PDF, network).
+ * Browser print: hidden iframe + window.print().
+ * Works with any OS-configured printer. The browser always shows the print UI — silent “print to default” is not allowed on the web.
  */
 
 function escapeHtml(s) {
@@ -46,19 +46,36 @@ const RECEIPT_STYLES = `
 
 function openPrintWindow(bodyHtml) {
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8">${RECEIPT_STYLES}</head><body>${bodyHtml}</body></html>`;
-  // Blob URL: avoids blank popup when noopener blocks opener from using document.write (Chrome).
-  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  // Do not pass noopener — we need a real Window handle; omitting it is fine for first-party receipt HTML.
-  const w = window.open(url, '_blank', 'width=480,height=720');
-  if (!w) {
-    URL.revokeObjectURL(url);
-    throw new Error('Popup blocked. Allow pop-ups for this site to print.');
+
+  const iframe = document.createElement('iframe');
+  iframe.setAttribute('aria-hidden', 'true');
+  iframe.setAttribute('title', 'Print receipt');
+  Object.assign(iframe.style, {
+    position: 'fixed',
+    right: '0',
+    bottom: '0',
+    width: '1px',
+    height: '1px',
+    border: '0',
+    opacity: '0',
+    pointerEvents: 'none',
+  });
+  document.body.appendChild(iframe);
+
+  const win = iframe.contentWindow;
+  const doc = iframe.contentDocument;
+  if (!win || !doc) {
+    iframe.remove();
+    throw new Error('Print could not start. Try refreshing the page.');
   }
 
-  const revoke = () => {
+  doc.open();
+  doc.write(html);
+  doc.close();
+
+  const cleanup = () => {
     try {
-      URL.revokeObjectURL(url);
+      iframe.remove();
     } catch {
       /* ignore */
     }
@@ -66,40 +83,22 @@ function openPrintWindow(bodyHtml) {
 
   const runPrint = () => {
     try {
-      w.focus();
-      w.print();
+      win.focus();
+      win.print();
     } catch {
       /* ignore */
     }
   };
 
-  if (w.document?.readyState === 'complete') {
-    setTimeout(runPrint, 150);
+  if (doc.readyState === 'complete') {
+    requestAnimationFrame(() => runPrint());
   } else {
-    w.addEventListener('load', () => setTimeout(runPrint, 150), { once: true });
+    win.addEventListener('load', () => requestAnimationFrame(() => runPrint()), { once: true });
   }
-  setTimeout(runPrint, 600);
+  setTimeout(runPrint, 350);
 
-  w.addEventListener(
-    'afterprint',
-    () => {
-      revoke();
-      try {
-        w.close();
-      } catch {
-        /* ignore */
-      }
-    },
-    { once: true }
-  );
-  setTimeout(() => {
-    revoke();
-    try {
-      if (w && !w.closed) w.close();
-    } catch {
-      /* ignore */
-    }
-  }, 120_000);
+  win.addEventListener('afterprint', cleanup, { once: true });
+  setTimeout(cleanup, 120_000);
 }
 
 /**

@@ -679,7 +679,7 @@ export default function SettingsPage() {
         )}
         {printerType === 'browser' && (
           <p className="mb-4 text-sm text-gray-600">
-            Uses your device&apos;s built-in print dialog. Works with any printer your device can see (USB, network, PDF). You may need to allow pop-ups for this site.
+            Opens your device&apos;s print dialog (no extra browser tab). Works with any printer your device can see. You still confirm once in the system print dialog — browsers cannot send silently to the default printer.
           </p>
         )}
         {printerType === 'local' && (
