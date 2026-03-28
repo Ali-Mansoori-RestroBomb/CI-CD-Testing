@@ -31,11 +31,13 @@ You do **not** need the cloud server to reach the printer’s IP. The relay mach
 
 **Requirements:** Node.js 18+ (or 20+), same Wi‑Fi/LAN as the printer, outbound HTTPS to your API.
 
-1. Copy the **`tools`** folder from the RestroBomb repo (at least `print-relay.js` and you will add `.env` next to it), **or** copy only `tools/print-relay.js` into a folder of your choice.
-2. In that folder, create a file named **`.env`** (see `tools/.env.example` in the repo). Minimum:
+1. Copy the **`tools`** folder from the RestroBomb repo (at least `print-relay.js`), **or** copy only `tools/print-relay.js` into a folder of your choice.
+2. Create **`.env`** in **`tools/`** (next to `print-relay.js`) **or** in the **directory you run Node from** (e.g. repo root if you use `node tools/print-relay.js`). The script loads both, in that order; see `tools/.env.example`. Minimum:
+
+   Use the **same API host** as in the owner dashboard (check `VITE_API_BASE_URL`). On the stock nginx layout that is usually `https://app.yourdomain.com/api/v1`, not the customer/marketing subdomain.
 
    ```env
-   API_URL=https://YOUR_API_HOST/api/v1
+   API_URL=https://YOUR_APP_HOST/api/v1
    PRINT_RELAY_KEY=rbpr_paste_the_key_from_dashboard_here
    PRINTER_IP=192.168.x.x
    PRINTER_PORT=9100
@@ -77,5 +79,6 @@ You should see log lines when jobs are printed. If you see repeated auth errors,
 | Symptom | What to check |
 |--------|----------------|
 | `401` / invalid token | `PRINT_RELAY_KEY` typo, revoked key, or wrong `API_URL`. |
+| `Unexpected token '<'` / HTML | `API_URL` points at the **customer** or **marketing** site instead of the Node API. Use the app/dashboard host + `/api/v1`. |
 | No jobs | Server not on `relay` mode, or nothing triggering print. |
-| Jobs fail at printer | Wrong `PRINTER_IP` / port, printer offline, firewall blocking TCP 9100 from relay PC. |
+| Jobs fail at printer / “No response from printer…” | Relay PC must sit on the **same network** as the thermal printer (often Ethernet or venue Wi‑Fi — not a phone hotspot only on the PC). Confirm the printer’s IP (test print / router DHCP). From the relay machine run `nc -zv PRINTER_IP 9100` or `telnet PRINTER_IP 9100` — it must connect. Some printers use a different raw port; check the manual. |

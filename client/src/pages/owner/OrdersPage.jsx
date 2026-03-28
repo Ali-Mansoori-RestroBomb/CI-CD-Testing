@@ -13,6 +13,7 @@ import EmptyState from '../../components/ui/EmptyState.jsx';
 import { SkeletonCard } from '../../components/ui/Skeleton.jsx';
 import { IconOrders } from '../../components/icons/index.jsx';
 import { isBluetoothSupported, printEscPosViaBluetooth } from '../../services/bluetoothPrinter.js';
+import { isWebUsbSupported, printEscPosViaUsb } from '../../services/webUsbPrinter.js';
 
 function getStatusOptions(labels) {
   return [
@@ -203,6 +204,31 @@ export default function OrdersPage({
         err.message ||
         (err.name === 'NotFoundError' ? 'No Bluetooth device selected' : 'Bluetooth print failed');
       setError(typeof msg === 'string' ? msg : 'Bluetooth print failed');
+    } finally {
+      setPrintBusyKey('');
+    }
+  };
+
+  const printUsbEscpos = async (orderId, type) => {
+    if (!isWebUsbSupported()) {
+      setError('WebUSB is not supported in this browser. Use Chrome or Edge over HTTPS, or switch printer type in Settings.');
+      return;
+    }
+    const key = `${orderId}-usb-${type}`;
+    setPrintBusyKey(key);
+    setError('');
+    try {
+      const { data } = await axios.get(`/restaurants/${restaurantId}/orders/${orderId}/receipt-escpos`, {
+        params: { type },
+        responseType: 'arraybuffer',
+      });
+      await printEscPosViaUsb(data);
+    } catch (err) {
+      const msg =
+        err.response?.data?.error ||
+        err.message ||
+        (err.name === 'NotFoundError' ? 'No USB device selected' : 'USB print failed');
+      setError(typeof msg === 'string' ? msg : 'USB print failed');
     } finally {
       setPrintBusyKey('');
     }
@@ -416,6 +442,28 @@ export default function OrdersPage({
                       onClick={() => printLanEscpos(order._id, 'bill')}
                     >
                       Print bill
+                    </Button>
+                  </>
+                )}
+                {printerType === 'usb' && (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!!printBusyKey}
+                      loading={printBusyKey === `${order._id}-usb-order`}
+                      onClick={() => printUsbEscpos(order._id, 'order')}
+                    >
+                      Print receipt (USB)
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!!printBusyKey}
+                      loading={printBusyKey === `${order._id}-usb-bill`}
+                      onClick={() => printUsbEscpos(order._id, 'bill')}
+                    >
+                      Print bill (USB)
                     </Button>
                   </>
                 )}

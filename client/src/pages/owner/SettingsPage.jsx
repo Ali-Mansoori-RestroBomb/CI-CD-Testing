@@ -621,10 +621,11 @@ export default function SettingsPage() {
         <h2 className="mb-1 text-lg font-semibold text-gray-900">Receipt printer</h2>
         <p className="mb-4 text-sm text-gray-500">
           <strong>LAN</strong> sends ESC/POS to a thermal printer on your network (raw TCP, usually port 9100).
+          <strong className="ml-1">USB</strong> prints via WebUSB from this computer (Chrome/Edge, HTTPS or localhost — plug in the cable).
           <strong className="ml-1">Bluetooth</strong> prints from this browser via Web Bluetooth (Chrome/Edge only).
           <strong className="ml-1">Network (URL)</strong> posts invoice PDFs over HTTP. <strong className="ml-1">Table map</strong> and{' '}
-          <strong>manage bill</strong> use whichever of <strong>LAN</strong> or <strong>Network</strong> you select here — same bill data,
-          different transport.
+          <strong>manage bill</strong> use <strong>LAN</strong>, <strong>Network</strong>, <strong>USB</strong>, or <strong>Bluetooth</strong> depending on your choice — same bill
+          data, different transport.
         </p>
         <div className="mb-4">
           <label className="mb-1 block text-sm font-medium text-gray-700">Printer type</label>
@@ -635,6 +636,7 @@ export default function SettingsPage() {
           >
             <option value="none">None</option>
             <option value="lan">LAN thermal (ESC/POS)</option>
+            <option value="usb">USB (direct — plug &amp; print)</option>
             <option value="local">Bluetooth (this device)</option>
             <option value="network">Network URL (PDF invoices)</option>
           </select>
@@ -666,6 +668,13 @@ export default function SettingsPage() {
               onChange={(e) => setPrinterUrl(e.target.value)}
             />
           </div>
+        )}
+        {printerType === 'usb' && (
+          <p className="mb-4 text-sm text-amber-800">
+            Plug your thermal printer into USB on this machine. Use <strong>Orders</strong> or <strong>Table map</strong> to print;
+            Chrome or Edge will ask to connect to the device. macOS may block WebUSB if the system printer driver has claimed the
+            USB port — Windows often works more reliably. Requires HTTPS (production) or localhost (development).
+          </p>
         )}
         {printerType === 'local' && (
           <p className="mb-4 text-sm text-amber-800">

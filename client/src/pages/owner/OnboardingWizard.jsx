@@ -267,6 +267,8 @@ export default function OnboardingWizard() {
         settings: {
           printerType: printer.printerType,
           printerUrl: printer.printerType === 'network' ? printer.printerUrl : undefined,
+          lanPrinterIp: printer.printerType === 'lan' ? String(printer.lanPrinterIp || '').trim() : undefined,
+          lanPrinterPort: printer.printerType === 'lan' ? Number(printer.lanPrinterPort) || 9100 : undefined,
         },
       })
       .then(({ data }) => {
@@ -815,6 +817,7 @@ export default function OnboardingWizard() {
               >
                 <option value="none">None</option>
                 <option value="lan">LAN thermal (kitchen printer)</option>
+                <option value="usb">USB (plug-in thermal — Chrome/Edge)</option>
                 <option value="local">Bluetooth (Chrome/Edge on this device)</option>
                 <option value="network">Network URL (PDF invoices)</option>
               </select>
@@ -836,6 +839,11 @@ export default function OnboardingWizard() {
                   onChange={(e) => setPrinter((p) => ({ ...p, lanPrinterPort: e.target.value }))}
                 />
               </div>
+            )}
+            {printer.printerType === 'usb' && (
+              <p className="text-sm text-gray-600">
+                Plug your thermal printer into USB on this computer. Print from Orders or Table map; Chrome or Edge will prompt to connect. HTTPS required in production.
+              </p>
             )}
             {printer.printerType === 'local' && (
               <p className="text-sm text-gray-600">

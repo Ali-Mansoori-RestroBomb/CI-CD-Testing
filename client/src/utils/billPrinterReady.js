@@ -4,5 +4,6 @@ export function isSessionBillPrinterReady(settings) {
   const type = settings.printerType;
   if (type === 'network') return String(settings.printerUrl || '').trim().length > 0;
   if (type === 'lan') return String(settings.lanPrinterIp || '').trim().length > 0;
+  if (type === 'usb' || type === 'local') return true;
   return false;
 }

@@ -671,6 +671,35 @@ export async function postPrintInvoice(req, res, next) {
   }
 }
 
+/** Raw ESC/POS session invoice for WebUSB (dashboard). Query: orderIds, sessionId — same as print-invoice. */
+export async function getInvoiceEscpos(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { tableId } = req.params;
+    const orderIds = req.query.orderIds ? req.query.orderIds.split(',').map((id) => id.trim()).filter(Boolean) : null;
+    const sessionId = req.query.sessionId?.trim() || null;
+    const result = await buildInvoiceBuffer(restaurantId, tableId, orderIds, sessionId);
+    if (!result) {
+      return res.status(404).json({ error: 'No active session for this table. Place an order or close session first.' });
+    }
+    const { restaurant, table, orders, gstBreakdown, invoiceNumber, paymentInfo, billSummary } = result;
+    const escBuf = buildEscPosSessionInvoice({
+      restaurant,
+      table,
+      orders,
+      gstBreakdown,
+      invoiceNumber,
+      paymentInfo,
+      billSummary,
+    });
+    res.set('Content-Type', 'application/octet-stream');
+    res.set('Content-Disposition', `inline; filename="invoice-${invoiceNumber}.bin"`);
+    res.send(Buffer.from(escBuf));
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function closeSession(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);

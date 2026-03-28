@@ -81,7 +81,7 @@ const RestaurantSchema = new Schema(
       distanceProvider: { type: String, enum: ['mongodb', 'haversine', 'google'], default: 'mongodb' },
       currency: { type: String, default: 'INR' },
       timezone: { type: String, default: 'Asia/Kolkata' },
-      printerType: { type: String, enum: ['none', 'local', 'network', 'lan'], default: 'none' },
+      printerType: { type: String, enum: ['none', 'local', 'network', 'lan', 'usb'], default: 'none' },
       printerUrl: { type: String },
       /** Raw ESC/POS over TCP (thermal LAN, port usually 9100) */
       lanPrinterIp: { type: String },

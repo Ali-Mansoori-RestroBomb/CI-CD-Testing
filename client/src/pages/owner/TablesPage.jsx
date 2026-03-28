@@ -14,6 +14,8 @@ import Alert from '../../components/ui/Alert.jsx';
 import Badge from '../../components/ui/Badge.jsx';
 import { IconTable } from '../../components/icons/index.jsx';
 import BillManagementModal from '../../components/owner/BillManagementModal.jsx';
+import { isBluetoothSupported, printEscPosViaBluetooth } from '../../services/bluetoothPrinter.js';
+import { isWebUsbSupported, printEscPosViaUsb } from '../../services/webUsbPrinter.js';
 
 const BILL_REQUESTS_POLL_MS = 20000;
 const COUNTER_ORDERS_POLL_MS = 15000;
@@ -308,14 +310,44 @@ export default function TablesPage() {
 
   const handlePrintToThermal = (table) => {
     if (!restaurantId) return;
+    const printerType = restaurant?.settings?.printerType;
     setThermalPrintLoadingId(table._id);
     setError('');
+    const done = () => {
+      setSuccessMessage('Invoice sent to printer');
+      setTimeout(() => setSuccessMessage(''), 4000);
+    };
+    if (printerType === 'usb') {
+      if (!isWebUsbSupported()) {
+        setError('WebUSB is not supported in this browser. Use Chrome or Edge over HTTPS.');
+        setThermalPrintLoadingId(null);
+        return;
+      }
+      axios
+        .get(`/restaurants/${restaurantId}/tables/${table._id}/invoice-escpos`, { responseType: 'arraybuffer' })
+        .then(({ data }) => printEscPosViaUsb(data))
+        .then(done)
+        .catch((err) => setError(err.response?.data?.error || err.message || 'Failed to print'))
+        .finally(() => setThermalPrintLoadingId(null));
+      return;
+    }
+    if (printerType === 'local') {
+      if (!isBluetoothSupported()) {
+        setError('Web Bluetooth is not supported. Use Chrome or Edge.');
+        setThermalPrintLoadingId(null);
+        return;
+      }
+      axios
+        .get(`/restaurants/${restaurantId}/tables/${table._id}/invoice-escpos`, { responseType: 'arraybuffer' })
+        .then(({ data }) => printEscPosViaBluetooth(data))
+        .then(done)
+        .catch((err) => setError(err.response?.data?.error || err.message || 'Failed to print'))
+        .finally(() => setThermalPrintLoadingId(null));
+      return;
+    }
     axios
       .post(`/restaurants/${restaurantId}/tables/${table._id}/print-invoice`)
-      .then(() => {
-        setSuccessMessage('Invoice sent to printer');
-        setTimeout(() => setSuccessMessage(''), 4000);
-      })
+      .then(done)
       .catch((err) => setError(err.response?.data?.error || 'Failed to print'))
       .finally(() => setThermalPrintLoadingId(null));
   };
@@ -587,13 +619,50 @@ export default function TablesPage() {
                             variant="ghost"
                             loading={thermalPrintLoadingId === order._id}
                             onClick={() => {
+                              const printerType = restaurant?.settings?.printerType;
                               setThermalPrintLoadingId(order._id);
+                              setError('');
+                              const done = () => {
+                                setSuccessMessage('Receipt sent to printer');
+                                setTimeout(() => setSuccessMessage(''), 4000);
+                              };
+                              if (printerType === 'usb') {
+                                if (!isWebUsbSupported()) {
+                                  setError('WebUSB is not supported in this browser.');
+                                  setThermalPrintLoadingId(null);
+                                  return;
+                                }
+                                axios
+                                  .get(`/restaurants/${restaurantId}/orders/${order._id}/receipt-escpos`, {
+                                    params: { type: 'bill' },
+                                    responseType: 'arraybuffer',
+                                  })
+                                  .then(({ data }) => printEscPosViaUsb(data))
+                                  .then(done)
+                                  .catch((err) => setError(err.response?.data?.error || err.message || 'Failed to print'))
+                                  .finally(() => setThermalPrintLoadingId(null));
+                                return;
+                              }
+                              if (printerType === 'local') {
+                                if (!isBluetoothSupported()) {
+                                  setError('Web Bluetooth is not supported in this browser.');
+                                  setThermalPrintLoadingId(null);
+                                  return;
+                                }
+                                axios
+                                  .get(`/restaurants/${restaurantId}/orders/${order._id}/receipt-escpos`, {
+                                    params: { type: 'bill' },
+                                    responseType: 'arraybuffer',
+                                  })
+                                  .then(({ data }) => printEscPosViaBluetooth(data))
+                                  .then(done)
+                                  .catch((err) => setError(err.response?.data?.error || err.message || 'Failed to print'))
+                                  .finally(() => setThermalPrintLoadingId(null));
+                                return;
+                              }
                               axios
                                 .post(`/restaurants/${restaurantId}/orders/print`, { orderId: order._id })
-                                .then(() => {
-                                  setSuccessMessage('Receipt sent to printer');
-                                  setTimeout(() => setSuccessMessage(''), 4000);
-                                })
+                                .then(done)
                                 .catch((err) => setError(err.response?.data?.error || 'Failed to print'))
                                 .finally(() => setThermalPrintLoadingId(null));
                             }}
