@@ -15,14 +15,17 @@ self.addEventListener('push', (event) => {
     data.body = event.data.text();
   }
   const tag = data.tag || 'restrobomb-dashboard';
+  const url = typeof data.url === 'string' ? data.url : '';
   pushDataByTag[tag] = data;
   event.waitUntil(
     self.registration.showNotification(data.title || 'RestroBomb', {
       body: data.body || 'Update',
       icon: '/favicon.svg',
+      badge: '/favicon.svg',
       vibrate: [200, 100, 200],
       tag,
       requireInteraction: false,
+      data: { url, tag },
     })
   );
 });
@@ -30,7 +33,12 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const tag = event.notification.tag;
-  const data = pushDataByTag[tag] || {};
+  const fromPersisted = event.notification.data || {};
+  const cached = pushDataByTag[tag];
+  const data =
+    cached && typeof cached === 'object'
+      ? cached
+      : fromPersisted;
   delete pushDataByTag[tag];
   const origin = self.registration.scope.replace(/\/$/, '');
   const openUrl = data.url

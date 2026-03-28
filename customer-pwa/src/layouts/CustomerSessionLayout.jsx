@@ -2257,9 +2257,11 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
 
   // When user clicks "View bill", we navigate to /orders; then show Orders tab (bill) instead of confirmation
   const isOnOrdersRoute = location.pathname.endsWith('/orders');
+  const showQsrPickupTokenUi =
+    tableInfo?.isCounter === true && menu?.segment === 'qsr';
   if (orderResult && !isOnOrdersRoute) {
     const served = orderStatus === 'served' || orderStatus === 'delivered';
-    if (tableInfo?.isCounter) {
+    if (showQsrPickupTokenUi) {
       return (
         <div className="min-h-screen bg-white">
           <TokenScreen
@@ -2341,7 +2343,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         sessionOrderCount={sessionOrders.length}
         quickAddItems={quickAddItems}
         onQuickAdd={(item) => addToCart(item, 1)}
-        isCounter={tableInfo?.isCounter === true}
+        isCounter={showQsrPickupTokenUi}
         labels={getLabels(menu?.segment)}
         restaurantId={tableInfo?.restaurantId}
         restaurantName={restaurantName}
