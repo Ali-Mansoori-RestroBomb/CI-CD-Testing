@@ -639,6 +639,7 @@ export default function SettingsPage() {
             <option value="usb">USB (direct — plug &amp; print)</option>
             <option value="local">Bluetooth (this device)</option>
             <option value="network">Network URL (PDF invoices)</option>
+            <option value="browser">Browser print (any printer)</option>
           </select>
         </div>
         {printerType === 'lan' && (
