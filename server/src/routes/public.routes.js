@@ -12,6 +12,7 @@ router.get('/geocode-pincode/:pincode', publicController.geocodePincode);
 router.get('/resolve-slug/:slug', publicController.resolveSlug);
 router.get('/tables/resolve', publicController.resolveTable);
 router.post('/tables/start-session', publicController.startTableSession);
+router.post('/tables/session-ping', publicController.pingTableSession);
 router.get('/restaurants/:restaurantId/menu', publicController.getPublicMenu);
 router.get('/restaurants/:restaurantId/manifest', publicController.getRestaurantManifest);
 router.get('/restaurants/:restaurantId/bestsellers', publicController.getBestsellers);

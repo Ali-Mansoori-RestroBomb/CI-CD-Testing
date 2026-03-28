@@ -7,6 +7,7 @@ import Button from '../../components/ui/Button.jsx';
 import Input from '../../components/ui/Input.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import PageHeader from '../../components/ui/PageHeader.jsx';
+import { getBusinessSegmentMeta } from '../../config/businessSegments.js';
 
 const COURSE_OPTIONS = [
   { value: 1, label: 'Starters' },
@@ -14,15 +15,6 @@ const COURSE_OPTIONS = [
   { value: 3, label: 'Rice/Bread/Dal' },
   { value: 4, label: 'Desserts' },
   { value: 5, label: 'Beverages' },
-];
-
-const SEGMENT_OPTIONS = [
-  { value: 'cafe', label: 'Cafe', desc: 'Counter service, simple menu' },
-  { value: 'restro', label: 'Restaurant', desc: 'Full table service, multi-course' },
-  { value: 'restro_hotel', label: 'Restaurant + Hotel', desc: 'Hotel dining + rooms' },
-  { value: 'bar_restro', label: 'Bar + Restaurant', desc: 'Bar and table service' },
-  { value: 'bar_restro_hotel', label: 'Bar + Restaurant + Hotel', desc: 'Full service' },
-  { value: 'other', label: 'Other', desc: 'Other' },
 ];
 
 const PRESETS = [
@@ -56,7 +48,6 @@ export default function KitchenSettings() {
   const restaurant = useRestaurant();
   const restaurantId = user?.restaurantId;
 
-  const [segment, setSegment] = useState(restaurant?.segment || '');
   const [takeawayEnabled, setTakeawayEnabled] = useState(restaurant?.settings?.takeawayEnabled ?? false);
   const [railEnabled, setRailEnabled] = useState(false);
   const [autoFireBuffer, setAutoFireBuffer] = useState(3);
@@ -70,7 +61,6 @@ export default function KitchenSettings() {
 
   useEffect(() => {
     if (!restaurant) return;
-    setSegment(restaurant.segment || '');
     setTakeawayEnabled(restaurant.settings?.takeawayEnabled ?? false);
     const k = restaurant.settings?.kitchen;
     if (k) {
@@ -86,7 +76,6 @@ export default function KitchenSettings() {
     setSuccess('');
     try {
       const payload = {
-        ...(segment && SEGMENT_OPTIONS.some((o) => o.value === segment) && { segment }),
         settings: {
           takeawayEnabled,
           kitchen: {
@@ -150,6 +139,8 @@ export default function KitchenSettings() {
     }));
   };
 
+  const businessMeta = getBusinessSegmentMeta(restaurant?.segment);
+
   return (
     <div className="mx-auto max-w-3xl">
       <PageHeader title="Kitchen Settings" description="Configure Smart KOT Rail for your kitchen" />
@@ -159,21 +150,12 @@ export default function KitchenSettings() {
 
       <Card className="mb-6">
         <h3 className="text-lg font-semibold text-gray-900 mb-1">Business type</h3>
-        <p className="text-sm text-gray-500 mb-4">Affects labels and cafe features.</p>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {SEGMENT_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              onClick={() => setSegment(opt.value)}
-              className={`rounded-xl border-2 px-3 py-2.5 text-left text-sm transition-colors ${
-                segment === opt.value ? 'border-primary-500 bg-primary-50 text-primary-800' : 'border-gray-200 hover:border-gray-300'
-              }`}
-            >
-              <span className="font-medium">{opt.label}</span>
-              <p className="mt-0.5 text-xs opacity-80">{opt.desc}</p>
-            </button>
-          ))}
+        <p className="text-sm text-gray-500 mb-3">
+          Shown for context only. It cannot be changed on this page; contact platform support if you need a different type.
+        </p>
+        <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm">
+          <span className="font-medium text-gray-900">{businessMeta.label}</span>
+          {businessMeta.desc ? <span className="text-gray-600"> — {businessMeta.desc}</span> : null}
         </div>
       </Card>
 

@@ -33,10 +33,62 @@ export async function getMe(req, res, next) {
   }
 }
 
+export async function updateOnboarding(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+
+    const restaurant = await Restaurant.findById(restaurantId);
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+
+    const { phase, completedStep, growMissionCompleted } = req.body;
+
+    if (phase) {
+      const validPhases = ['identity', 'menu', 'launchpad', 'live'];
+      if (!validPhases.includes(phase)) {
+        return res.status(400).json({ error: 'Invalid phase' });
+      }
+      restaurant.onboarding = restaurant.onboarding || {};
+      restaurant.onboarding.phase = phase;
+      if (phase === 'live') {
+        restaurant.onboarding.goLiveAt = new Date();
+      }
+    }
+
+    if (completedStep) {
+      const validSteps = ['restaurant', 'menu', 'tables', 'qr', 'address', 'printer', 'testOrder'];
+      restaurant.onboarding = restaurant.onboarding || {};
+      const steps = restaurant.onboarding.completedSteps || [];
+      if (validSteps.includes(completedStep) && !steps.includes(completedStep)) {
+        steps.push(completedStep);
+        restaurant.onboarding.completedSteps = steps;
+      }
+    }
+
+    if (growMissionCompleted) {
+      restaurant.onboarding = restaurant.onboarding || {};
+      const done = restaurant.onboarding.growMissionsCompleted || [];
+      if (!done.includes(growMissionCompleted)) {
+        done.push(growMissionCompleted);
+        restaurant.onboarding.growMissionsCompleted = done;
+      }
+    }
+
+    await restaurant.save();
+    res.json({ onboarding: restaurant.onboarding });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function patchMe(req, res, next) {
   try {
     const restaurantId = req.user.restaurantId;
     if (!restaurantId) {
+      return res.status(404).json({ error: 'Restaurant not found' });
+    }
+    const current = await Restaurant.findById(restaurantId).select('segment settings plan.tier').lean();
+    if (!current) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
     const updates = {};
@@ -58,6 +110,15 @@ export async function patchMe(req, res, next) {
     }
     if (req.body.gstin !== undefined) updates.gstin = req.body.gstin;
     if (req.body.legalName !== undefined) updates.legalName = req.body.legalName;
+    if (req.body.owner && typeof req.body.owner === 'object') {
+      const o = req.body.owner;
+      if (o.email !== undefined) {
+        const em = String(o.email).trim();
+        if (em && !em.toLowerCase().includes('@placeholder.restrobomb.com')) {
+          updates['owner.email'] = em;
+        }
+      }
+    }
     if (req.body.slug !== undefined) {
       const raw = req.body.slug != null ? String(req.body.slug).trim() : '';
       const baseSlug = raw ? slugify(raw) : null;
@@ -66,18 +127,22 @@ export async function patchMe(req, res, next) {
       }
     }
     const validSegments = ['cafe', 'qsr', 'cloud_kitchen', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'];
-    if (req.body.segment !== undefined) {
+    const segmentUnset = current.segment == null || current.segment === '';
+    if (req.body.segment !== undefined && segmentUnset) {
       if (validSegments.includes(req.body.segment)) updates.segment = req.body.segment;
       else if (req.body.segment === null) updates.segment = null;
     }
     if (req.body.settings && typeof req.body.settings === 'object') {
-      const current = await Restaurant.findById(restaurantId).select('settings plan.tier').lean();
       updates.settings = { ...(current?.settings || {}), ...req.body.settings };
       if (updates.settings.deliveryEnabled === true && !hasPlanFeature(current, 'delivery')) {
         updates.settings.deliveryEnabled = false;
       }
       if (updates.settings.roomServiceEnabled === true && !hasPlanFeature(current, 'roomService')) {
         updates.settings.roomServiceEnabled = false;
+      }
+      if (updates.settings.tableSessionIdleTimeoutMinutes != null) {
+        const n = Math.floor(Number(updates.settings.tableSessionIdleTimeoutMinutes)) || 0;
+        updates.settings.tableSessionIdleTimeoutMinutes = Math.max(0, Math.min(1440, n));
       }
       if (updates.settings.kitchen && typeof updates.settings.kitchen === 'object') {
         const k = updates.settings.kitchen;
@@ -107,12 +172,10 @@ export async function patchMe(req, res, next) {
       }
     }
     if (updates.segment === 'cafe' && !updates.settings) {
-      const cur = await Restaurant.findById(restaurantId).select('settings').lean();
-      updates.settings = { ...(cur?.settings || {}), kitchen: { ...(cur?.settings?.kitchen || {}), cafeMode: true } };
+      updates.settings = { ...(current?.settings || {}), kitchen: { ...(current?.settings?.kitchen || {}), cafeMode: true } };
     }
     if (updates.segment === 'cloud_kitchen' && !updates.settings) {
-      const cur = await Restaurant.findById(restaurantId).select('settings').lean();
-      updates.settings = { ...(cur?.settings || {}), deliveryEnabled: true };
+      updates.settings = { ...(current?.settings || {}), deliveryEnabled: true };
     }
     const restaurant = await Restaurant.findByIdAndUpdate(
       restaurantId,

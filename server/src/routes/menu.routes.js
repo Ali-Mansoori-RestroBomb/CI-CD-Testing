@@ -1,4 +1,5 @@
 import express from 'express';
+import Restaurant from '../models/Restaurant.js';
 import { requireOwnerOrManager, requireOrdersTableMap } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
@@ -6,6 +7,27 @@ import * as menuController from '../controllers/menu.controller.js';
 
 const router = express.Router();
 router.use(validateObjectId('restaurantId', 'itemId'));
+
+async function allowOnboardingCsvImport(req, res, next) {
+  try {
+    const restaurant = await Restaurant.findById(req.user.restaurantId).select('onboarding.phase').lean();
+    if (!restaurant || restaurant.onboarding?.phase === 'live') {
+      return res.status(403).json({
+        error: 'Onboarding import only available before Go Live. Use the regular import endpoint.',
+      });
+    }
+    next();
+  } catch (err) {
+    next(err);
+  }
+}
+
+router.post(
+  '/:restaurantId/menu/onboarding-import-csv',
+  requireOwnerOrManager,
+  allowOnboardingCsvImport,
+  menuController.importCsv
+);
 
 router.get('/:restaurantId/menu/categories', requireOwnerOrManager, requireActivePlan, menuController.listCategories);
 router.get('/:restaurantId/menu/upsell-intelligence', requireOwnerOrManager, requireActivePlan, requirePlanFeature('upsell'), menuController.getUpsellIntelligence);

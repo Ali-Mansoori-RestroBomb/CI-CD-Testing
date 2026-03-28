@@ -12,6 +12,17 @@ import { useAuthStore } from '../store/authStore.js';
 import { hasPlanFeature, getSegmentPlanName } from '../config/plans.js';
 import { getLabels } from '../utils/labels.js';
 
+function pathAllowedDuringOnboarding(pathname, phase) {
+  if (phase === 'menu' || phase === 'identity') {
+    return pathname === '/onboarding/menu' || pathname.startsWith('/onboarding/menu/');
+  }
+  // Launchpad is a guide, not a cage — owners/managers can use the full app anytime.
+  if (phase === 'launchpad') {
+    return true;
+  }
+  return true;
+}
+
 const NAV_GROUPS = [
   { section: 'Live', links: [
     { to: '/dashboard', label: 'Dashboard', roles: ['owner', 'manager'] },
@@ -51,7 +62,7 @@ const NAV_GROUPS = [
   ]},
   { section: 'Settings', links: [
     { to: '/settings', label: 'General', roles: ['owner', 'manager'] },
-    { to: '/onboarding', label: 'Setup', roles: ['owner', 'manager'] },
+    { to: '/launchpad', label: 'Setup Guide', roles: ['owner', 'manager'] },
     { to: '/kitchen/settings', label: 'Kitchen settings', cafeLabel: 'Board settings', roles: ['owner', 'manager'] },
     { to: '/captain', label: 'Room service', feature: 'roomService', roles: ['owner', 'manager', 'captain'], hideForCafe: true, hideForCloudKitchen: true },
     { to: '/rooms', label: 'Rooms', feature: 'roomService', roles: ['owner', 'manager'], hideForCafe: true, hideForCloudKitchen: true },
@@ -95,9 +106,25 @@ export default function OwnerLayout() {
   }, []);
   useEffect(() => {
     refetchRestaurant();
-  }, [refetchRestaurant]);
+  }, [refetchRestaurant, location.pathname]);
 
   const role = user?.role || 'owner';
+  const onboardingPhase = restaurant?.onboarding?.phase;
+  const restrictOnboardingNav =
+    onboardingPhase &&
+    onboardingPhase !== 'live' &&
+    (role === 'owner' || role === 'manager') &&
+    !pathAllowedDuringOnboarding(location.pathname, onboardingPhase);
+
+  if (restrictOnboardingNav) {
+    if (onboardingPhase === 'menu' || onboardingPhase === 'identity') {
+      return <Navigate to="/onboarding/menu" replace />;
+    }
+    if (onboardingPhase === 'launchpad') {
+      return <Navigate to="/launchpad" replace />;
+    }
+  }
+
   if (role === 'kitchen' && location.pathname !== '/kitchen') {
     return <Navigate to="/kitchen" replace />;
   }

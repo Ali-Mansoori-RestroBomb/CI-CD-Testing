@@ -4,6 +4,7 @@ import { api } from '@/api.js';
 import {
   resolveTable,
   startTableSession,
+  pingTableSession,
   recoverSession,
   getPublicMenu,
   checkDelivery,
@@ -989,6 +990,39 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   ]);
 
   useEffect(() => {
+    if (
+      deliveryOnly ||
+      tableInfo?.isCounter ||
+      !tableInfo?.restaurantId ||
+      !effectiveTableToken ||
+      effectiveTableToken === 'delivery' ||
+      !tableSessionId
+    ) {
+      return undefined;
+    }
+    const PING_MS = 2.5 * 60 * 1000;
+    const ping = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      pingTableSession(effectiveTableToken).catch(() => {});
+    };
+    const id = setInterval(ping, PING_MS);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') ping();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [
+    deliveryOnly,
+    tableInfo?.isCounter,
+    tableInfo?.restaurantId,
+    effectiveTableToken,
+    tableSessionId,
+  ]);
+
+  useEffect(() => {
     if (!tableInfo?.restaurantId || !effectiveTableToken || orderResult) {
       setCurrentOrderFromStorage(null);
       setCurrentOrderStatus(null);
@@ -1399,7 +1433,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const handleBillOrderMore = () => navigate(sessionBasePath ? `${sessionBasePath}/menu` : 'menu');
 
   const handleOrderUsual = useCallback(
-    (items, _total) => {
+    (items, _total, options) => {
       if (!items?.length) return;
       items.forEach((i) =>
         addToCart(
@@ -1411,7 +1445,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           'reorder'
         )
       );
-      navigate(sessionBasePath ? `${sessionBasePath}/cart` : 'cart');
+      if (!options?.skipNavigate) {
+        navigate(sessionBasePath ? `${sessionBasePath}/cart` : 'cart');
+      }
     },
     [addToCart, navigate, sessionBasePath]
   );
@@ -2479,7 +2515,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         upsellConfig={menu?.upsell ?? null}
       />
       <div
-        className={`min-h-screen bg-gray-50 ${cart.length > 0 && !location.pathname.endsWith('/cart') ? 'pb-36' : 'pb-20'}`}
+        className={`min-h-screen bg-gray-50 ${isCounterRoute ? 'pb-24' : cart.length > 0 && !location.pathname.endsWith('/cart') ? 'pb-36' : 'pb-20'}`}
       >
         {menu?.rush && (
           <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-center text-sm text-amber-900">
@@ -2588,7 +2624,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           onClose={() => setComboBuilderTemplate(null)}
         />
       )}
-      {qsrUpsellPrompt?.length > 0 && isCounterRoute && (
+      {qsrUpsellPrompt?.length > 0 && !isCounterRoute && menu?.segment === 'qsr' && (
         <UpsellPrompt
           suggestions={qsrUpsellPrompt}
           onAdd={(item) => {
@@ -2599,7 +2635,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         />
       )}
       {/* Cart strip fixed above bottom nav when cart has items; Order → cart page */}
-      {cart.length > 0 && !location.pathname.endsWith('/cart') && (
+      {!isCounterRoute && cart.length > 0 && !location.pathname.endsWith('/cart') && (
         <div
           className="fixed left-0 right-0 z-30 flex items-center justify-between gap-3 border-t border-gray-200 bg-white px-4 py-3 shadow-[0_-4px_12px_rgba(0,0,0,0.08)]"
           style={{ bottom: 'calc(3.5rem + env(safe-area-inset-bottom, 0px))' }}
@@ -2684,7 +2720,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           </div>
         </div>
       )}
-      {!deliveryOnly && tableSessionId && !location.pathname.endsWith('/cart') && !location.pathname.endsWith('/orders') && !location.pathname.endsWith('/more') && (
+      {!isCounterRoute && !deliveryOnly && tableSessionId && !location.pathname.endsWith('/cart') && !location.pathname.endsWith('/orders') && !location.pathname.endsWith('/more') && (
         <>
           {staffCallToast && (
             <div
@@ -2732,7 +2768,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           </div>
         </>
       )}
-      <BottomNav cartCount={cart.length} sessionBasePath={sessionBasePath} />
+      {!isCounterRoute && (
+        <BottomNav cartCount={cart.length} sessionBasePath={sessionBasePath} />
+      )}
     </CustomerSessionContext.Provider>
   );
 }

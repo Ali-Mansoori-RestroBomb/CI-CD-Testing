@@ -14,21 +14,11 @@ import {
   OWNER_PUSH_DEVICE_OK_KEY,
 } from '../../utils/ownerPush.js';
 import { getSegmentPlanName } from '../../config/plans.js';
-
-const SEGMENTS = [
-  { value: 'cafe', label: 'Cafe', desc: 'Counter service, simple menu', emoji: '☕' },
-  { value: 'qsr', label: 'QSR / Fast food', desc: 'Counter, kiosk, tokens & combos', emoji: '🍔' },
-  { value: 'cloud_kitchen', label: 'Cloud Kitchen', desc: 'Delivery only, no tables', emoji: '🏠' },
-  { value: 'restro', label: 'Restaurant', desc: 'Full table service, multi-course', emoji: '🍽️' },
-  { value: 'restro_hotel', label: 'Restaurant + Hotel', desc: 'Hotel dining + rooms', emoji: '🏨' },
-  { value: 'bar_restro', label: 'Bar + Restaurant', desc: 'Bar and food', emoji: '🍺' },
-  { value: 'other', label: 'Other', desc: 'Custom setup', emoji: '📦' },
-];
+import { getBusinessSegmentMeta } from '../../config/businessSegments.js';
 
 export default function SettingsPage() {
   const restaurant = useRestaurant();
   const refetch = useRefetchRestaurant();
-  const [segment, setSegment] = useState(restaurant?.segment || '');
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
@@ -54,15 +44,15 @@ export default function SettingsPage() {
   const [lanPrinterIp, setLanPrinterIp] = useState(restaurant?.settings?.lanPrinterIp || '');
   const [lanPrinterPort, setLanPrinterPort] = useState(restaurant?.settings?.lanPrinterPort ?? 9100);
   const [printerSaving, setPrinterSaving] = useState(false);
+  const [tableSessionIdleTimeoutMinutes, setTableSessionIdleTimeoutMinutes] = useState(
+    restaurant?.settings?.tableSessionIdleTimeoutMinutes ?? 0
+  );
+  const [sessionIdleSaving, setSessionIdleSaving] = useState(false);
   const [relayKeys, setRelayKeys] = useState([]);
   const [relayKeysLoading, setRelayKeysLoading] = useState(false);
   const [relayKeyBusy, setRelayKeyBusy] = useState(false);
   const [newRelayLabel, setNewRelayLabel] = useState('');
   const [newRelayKeyOnce, setNewRelayKeyOnce] = useState('');
-
-  useEffect(() => {
-    if (restaurant?.segment) setSegment(restaurant.segment);
-  }, [restaurant?.segment]);
 
   useEffect(() => {
     if (restaurant?.settings) {
@@ -79,6 +69,7 @@ export default function SettingsPage() {
       setPrinterUrl(restaurant.settings.printerUrl || '');
       setLanPrinterIp(restaurant.settings.lanPrinterIp || '');
       setLanPrinterPort(restaurant.settings.lanPrinterPort ?? 9100);
+      setTableSessionIdleTimeoutMinutes(restaurant.settings.tableSessionIdleTimeoutMinutes ?? 0);
     }
   }, [restaurant?.settings]);
 
@@ -100,28 +91,7 @@ export default function SettingsPage() {
     loadPrintRelayKeys();
   }, [restaurant?._id]);
 
-  const dirty = segment !== (restaurant?.segment || '');
-
-  const handleSave = () => {
-    setError('');
-    setSuccess('');
-    setSaving(true);
-    const payload = { segment };
-    if (segment === 'cafe' || segment === 'qsr') {
-      payload.settings = { takeawayEnabled: true };
-    }
-    if (segment === 'cloud_kitchen') {
-      payload.settings = { ...(payload.settings || {}), deliveryEnabled: true };
-    }
-    axios
-      .patch('/restaurants/me', payload)
-      .then(() => {
-        setSuccess('Segment updated. Reload to see the updated navigation and labels.');
-        setTimeout(() => window.location.reload(), 1200);
-      })
-      .catch((err) => setError(err.response?.data?.error || 'Failed to update'))
-      .finally(() => setSaving(false));
-  };
+  const businessMeta = getBusinessSegmentMeta(restaurant?.segment);
 
   return (
     <div className="mx-auto max-w-2xl">
@@ -133,39 +103,18 @@ export default function SettingsPage() {
       <Card className="mb-6">
         <h2 className="mb-1 text-lg font-semibold text-gray-900">Business type</h2>
         <p className="mb-4 text-sm text-gray-500">
-          This controls the language, navigation, and features you see across your dashboard.
-          Switching type will rename pages, show or hide sections, and adjust the default workflow.
+          This controls the language, navigation, and features you see across your dashboard. It is set during initial
+          setup and cannot be changed here. Contact platform support if you need a different type.
         </p>
-
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          {SEGMENTS.map(({ value, label, desc, emoji }) => (
-            <button
-              key={value}
-              type="button"
-              onClick={() => { setSegment(value); setSuccess(''); }}
-              className={`rounded-xl border-2 p-4 text-left transition ${
-                segment === value
-                  ? 'border-primary-500 bg-primary-50 ring-2 ring-primary-200'
-                  : 'border-gray-200 hover:border-gray-300'
-              }`}
-            >
-              <span className="text-2xl">{emoji}</span>
-              <p className="mt-1.5 font-semibold text-gray-900">{label}</p>
-              <p className="text-xs text-gray-500">{desc}</p>
-            </button>
-          ))}
-        </div>
-
-        {dirty && (
-          <div className="mt-4 flex items-center gap-3">
-            <Button onClick={handleSave} disabled={saving} loading={saving}>
-              Save segment
-            </Button>
-            <Button variant="ghost" onClick={() => setSegment(restaurant?.segment || '')}>
-              Cancel
-            </Button>
+        <div className="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3">
+          <div className="flex items-start gap-3">
+            {businessMeta.emoji ? <span className="text-2xl leading-none">{businessMeta.emoji}</span> : null}
+            <div>
+              <p className="font-semibold text-gray-900">{businessMeta.label}</p>
+              {businessMeta.desc ? <p className="mt-0.5 text-sm text-gray-600">{businessMeta.desc}</p> : null}
+            </div>
           </div>
-        )}
+        </div>
       </Card>
 
       {restaurant?.segment === 'qsr' && (
@@ -613,6 +562,57 @@ export default function SettingsPage() {
             loading={saving}
           >
             Save delivery settings
+          </Button>
+        </Card>
+      )}
+
+      {restaurant?.segment !== 'cloud_kitchen' && (
+        <Card className="mb-6">
+          <h2 className="mb-1 text-lg font-semibold text-gray-900">Dine-in table sessions</h2>
+          <p className="mb-4 text-sm text-gray-500">
+            If customers scan a table QR but never place an order, you can automatically free the table after a period
+            with no activity. Sessions that already have orders or a bill request are never closed this way.
+          </p>
+          <div className="mb-4 max-w-md">
+            <label className="mb-1 block text-sm font-medium text-gray-700" htmlFor="idle-timeout">
+              Auto-close empty session after (minutes)
+            </label>
+            <Input
+              id="idle-timeout"
+              type="number"
+              min={0}
+              max={1440}
+              value={tableSessionIdleTimeoutMinutes}
+              onChange={(e) => setTableSessionIdleTimeoutMinutes(Math.max(0, parseInt(e.target.value, 10) || 0))}
+            />
+            <p className="mt-1 text-xs text-gray-500">0 = off. Typical values: 10–15. Checked every 2 minutes on the server.</p>
+          </div>
+          <Button
+            onClick={() => {
+              setError('');
+              setSessionIdleSaving(true);
+              axios
+                .patch('/restaurants/me', {
+                  settings: {
+                    ...restaurant?.settings,
+                    tableSessionIdleTimeoutMinutes: Math.min(
+                      1440,
+                      Math.max(0, Number(tableSessionIdleTimeoutMinutes) || 0)
+                    ),
+                  },
+                })
+                .then(() => {
+                  setSuccess('Table session timeout saved');
+                  refetch();
+                  setTimeout(() => setSuccess(''), 2000);
+                })
+                .catch((err) => setError(err.response?.data?.error || 'Failed to save'))
+                .finally(() => setSessionIdleSaving(false));
+            }}
+            disabled={sessionIdleSaving}
+            loading={sessionIdleSaving}
+          >
+            Save
           </Button>
         </Card>
       )}

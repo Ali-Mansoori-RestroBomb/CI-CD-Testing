@@ -27,6 +27,7 @@ import { hasPlanFeature } from '../config/plans.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
 import { deductRecipeStock } from '../services/inventory.service.js';
+import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -500,12 +501,16 @@ export async function createOrder(req, res, next) {
         tableId: table._id,
         endedAt: null,
       });
+      const now = new Date();
       if (!session) {
         session = await TableSession.create({
           restaurantId,
           tableId: table._id,
-          startedAt: new Date(),
+          startedAt: now,
+          lastActivityAt: now,
         });
+      } else {
+        await touchSessionActivityById(session._id);
       }
     }
       sessionId = session._id;
@@ -776,12 +781,16 @@ export async function createManualOrder(req, res, next) {
         tableId: table._id,
         endedAt: null,
       });
+      const now = new Date();
       if (!session) {
         session = await TableSession.create({
           restaurantId,
           tableId: table._id,
-          startedAt: new Date(),
+          startedAt: now,
+          lastActivityAt: now,
         });
+      } else {
+        await touchSessionActivityById(session._id);
       }
     }
 

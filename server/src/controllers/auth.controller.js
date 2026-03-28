@@ -6,6 +6,7 @@ import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { hashPassword, comparePassword, signToken, generateOtp } from '../services/auth.service.js';
 import { isEmailConfigured, sendPasswordResetOtp } from '../services/email.service.js';
 import { applySegmentTemplate } from '../config/plans.js';
+import { normalizePhoneForLookup } from '../models/Customer.js';
 
 function hashOtp(otp) {
   return crypto.createHash('sha256').update(otp + (process.env.JWT_SECRET || '')).digest('hex');
@@ -14,41 +15,88 @@ function hashOtp(otp) {
 /** Dummy bcrypt hash for constant-time comparison when user not found (mitigates timing attacks). */
 const DUMMY_HASH = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
 
+/** Case-insensitive exact match for owner email (stored casing may vary). */
+function ownerEmailRegexExact(emailRaw) {
+  const trimmed = String(emailRaw).trim();
+  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^${escaped}$`, 'i');
+}
+
+function ownerOnboardingPhaseDoc(doc) {
+  if (!doc?.onboarding?.phase) return 'live';
+  return doc.onboarding.phase;
+}
+
 export async function register(req, res, next) {
   try {
-    const { ownerName, email, phone, password, restaurantName, city, address, segment } = req.body;
-    if (!ownerName || !email || !phone || !password || !restaurantName) {
+    const { ownerName, phone, password, restaurantName, segment } = req.body;
+
+    if (!ownerName || !phone || !password || !restaurantName) {
       return res.status(400).json({
-        error: 'Missing required fields: ownerName, email, phone, password, restaurantName',
+        error: 'Missing required fields: ownerName, phone, password, restaurantName',
       });
     }
-    const existing = await Restaurant.findOne({ 'owner.email': email });
-    if (existing) {
-      return res.status(409).json({ error: 'Email already registered' });
+
+    const phoneNorm = normalizePhoneForLookup(phone);
+    if (!phoneNorm) {
+      return res.status(400).json({ error: 'Valid phone required' });
     }
+
+    const existingPhone = await Restaurant.findOne({
+      $or: [{ 'owner.phone': phone.trim() }, { 'owner.phone': phoneNorm }],
+    });
+    if (existingPhone) {
+      return res.status(409).json({ error: 'Phone number already registered' });
+    }
+
     const passwordHash = await hashPassword(password);
     const baseSlug = slugify(restaurantName) || 'restaurant';
     const slug = await ensureUniqueSlug(baseSlug);
 
     let plan = { tier: 'starter', isActive: false };
-    let segmentVal = null;
-    if (segment === 'cloud_kitchen') {
-      segmentVal = 'cloud_kitchen';
-      const template = applySegmentTemplate('cloud_starter');
-      if (template) {
-        plan = { tier: template.tier, isActive: false, featureOverrides: template.featureOverrides || {} };
+    const validSegments = ['cafe', 'qsr', 'cloud_kitchen', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel'];
+    const segmentVal = validSegments.includes(segment) ? segment : null;
+
+    if (segmentVal) {
+      const templateKey =
+        segmentVal === 'cloud_kitchen'
+          ? 'cloud_starter'
+          : segmentVal === 'qsr'
+            ? 'qsr_starter'
+            : segmentVal === 'cafe'
+              ? 'cafe_starter'
+              : null;
+      if (templateKey) {
+        const template = applySegmentTemplate(templateKey);
+        if (template) {
+          plan = { tier: template.tier, isActive: false, featureOverrides: template.featureOverrides || {} };
+        }
       }
+    }
+
+    const placeholderEmail = `u${phoneNorm}@placeholder.restrobomb.com`;
+    const emailDup = await Restaurant.findOne({ 'owner.email': ownerEmailRegexExact(placeholderEmail) });
+    if (emailDup) {
+      return res.status(409).json({ error: 'Phone number already registered' });
     }
 
     const restaurant = await Restaurant.create({
       name: restaurantName,
       slug,
-      owner: { name: ownerName, email, phone, passwordHash },
-      city: city || undefined,
-      address: address || undefined,
+      owner: {
+        name: ownerName,
+        email: placeholderEmail,
+        phone: phoneNorm,
+        passwordHash,
+      },
       segment: segmentVal,
       plan,
+      onboarding: {
+        phase: 'menu',
+        completedSteps: ['restaurant'],
+      },
     });
+
     const token = signToken({
       id: restaurant._id.toString(),
       restaurantId: restaurant._id.toString(),
@@ -63,13 +111,14 @@ export async function register(req, res, next) {
         email: restaurant.owner.email,
         role: 'owner',
       },
+      onboardingPhase: 'menu',
     });
   } catch (err) {
     next(err);
   }
 }
 
-const RESTAURANT_ROLES = ['owner', 'manager', 'supervisor', 'kitchen', 'cashier'];
+const RESTAURANT_ROLES = ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain'];
 
 export async function login(req, res, next) {
   try {
@@ -79,7 +128,15 @@ export async function login(req, res, next) {
     }
     const roleHint = requestedRole && RESTAURANT_ROLES.includes(requestedRole) ? requestedRole : 'owner';
 
-    const restaurant = await Restaurant.findOne({ 'owner.email': email });
+    let restaurant = await Restaurant.findOne({ 'owner.email': ownerEmailRegexExact(email) });
+    if (!restaurant && roleHint === 'owner') {
+      const phoneNorm = normalizePhoneForLookup(email);
+      if (phoneNorm) {
+        restaurant = await Restaurant.findOne({
+          $or: [{ 'owner.phone': phoneNorm }, { 'owner.phone': email.trim() }],
+        });
+      }
+    }
     const ownerHash = restaurant?.owner?.passwordHash || DUMMY_HASH;
     const ownerMatch = await comparePassword(password, ownerHash);
     if (restaurant && ownerMatch) {
@@ -98,6 +155,7 @@ export async function login(req, res, next) {
           email: restaurant.owner.email,
           role: 'owner',
         },
+        onboardingPhase: ownerOnboardingPhaseDoc(restaurant),
       });
     }
 
@@ -105,7 +163,7 @@ export async function login(req, res, next) {
     const staffHash = staff?.passwordHash || DUMMY_HASH;
     const staffMatch = await comparePassword(password, staffHash);
     if (!staff || !staffMatch) return res.status(401).json({ error: 'Invalid email or password' });
-    if (roleHint !== staff.role) return res.status(401).json({ error: 'Wrong role for this account' });
+    // Issuer token.role from DB — do not require the UI "Log in as" chip to match (managers often left it on Owner).
     const token = signToken({
       id: staff._id.toString(),
       restaurantId: staff.restaurantId.toString(),

@@ -1,0 +1,110 @@
+{
+  "id": "bar-restaurant",
+  "name": "Bar & Restaurant",
+  "emoji": "🍹",
+  "description": "Starters, mains, bar bites and mocktails",
+  "segments": ["bar_restro", "bar_restro_hotel"],
+  "categories": [
+    {
+      "name": "Starters",
+      "courseOrder": 1,
+      "items": [
+        { "name": "Chilli Paneer", "suggestedPrice": 240, "isVeg": true },
+        { "name": "Chicken 65", "suggestedPrice": 280, "isVeg": false },
+        { "name": "Fish Fingers", "suggestedPrice": 320, "isVeg": false },
+        { "name": "Mushroom Tikka", "suggestedPrice": 260, "isVeg": true },
+        { "name": "Tandoori Prawn", "suggestedPrice": 380, "isVeg": false },
+        { "name": "Nachos", "suggestedPrice": 220, "isVeg": true },
+        { "name": "Cheese Balls", "suggestedPrice": 200, "isVeg": true },
+        { "name": "Lamb Galouti", "suggestedPrice": 420, "isVeg": false }
+      ]
+    },
+    {
+      "name": "Mains",
+      "courseOrder": 3,
+      "items": [
+        { "name": "Dal Makhani", "suggestedPrice": 260, "isVeg": true },
+        { "name": "Butter Chicken", "suggestedPrice": 340, "isVeg": false },
+        { "name": "Grilled Fish", "suggestedPrice": 420, "isVeg": false },
+        { "name": "Paneer Lababdar", "suggestedPrice": 280, "isVeg": true },
+        { "name": "Mutton Curry", "suggestedPrice": 420, "isVeg": false },
+        { "name": "Veg Kolhapuri", "suggestedPrice": 240, "isVeg": true },
+        { "name": "Chicken Steak", "suggestedPrice": 380, "isVeg": false },
+        { "name": "Stir Fry Bowl", "suggestedPrice": 320, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Breads",
+      "courseOrder": 5,
+      "items": [
+        { "name": "Butter Naan", "suggestedPrice": 70, "isVeg": true },
+        { "name": "Garlic Naan", "suggestedPrice": 90, "isVeg": true },
+        { "name": "Lachha Paratha", "suggestedPrice": 80, "isVeg": true },
+        { "name": "Tandoori Roti", "suggestedPrice": 45, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Biryani",
+      "courseOrder": 4,
+      "items": [
+        { "name": "Chicken Biryani", "suggestedPrice": 320, "isVeg": false },
+        { "name": "Mutton Biryani", "suggestedPrice": 380, "isVeg": false },
+        { "name": "Veg Dum Biryani", "suggestedPrice": 240, "isVeg": true },
+        { "name": "Egg Biryani", "suggestedPrice": 220, "isVeg": false }
+      ]
+    },
+    {
+      "name": "Chinese",
+      "courseOrder": 3,
+      "items": [
+        { "name": "Hakka Noodles", "suggestedPrice": 220, "isVeg": true },
+        { "name": "Schezwan Chicken", "suggestedPrice": 280, "isVeg": false },
+        { "name": "Manchurian Dry", "suggestedPrice": 240, "isVeg": true },
+        { "name": "Fried Rice", "suggestedPrice": 200, "isVeg": true },
+        { "name": "Chilli Chicken", "suggestedPrice": 300, "isVeg": false },
+        { "name": "Dim Sum (4pc)", "suggestedPrice": 260, "isVeg": false }
+      ]
+    },
+    {
+      "name": "Desserts",
+      "courseOrder": 6,
+      "items": [
+        { "name": "Brownie with Ice Cream", "suggestedPrice": 180, "isVeg": true },
+        { "name": "Gulab Jamun", "suggestedPrice": 90, "isVeg": true },
+        { "name": "Cheesecake", "suggestedPrice": 220, "isVeg": true },
+        { "name": "Sizzling Brownie", "suggestedPrice": 240, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Mocktails",
+      "courseOrder": 7,
+      "items": [
+        { "name": "Virgin Mojito", "suggestedPrice": 160, "isVeg": true },
+        { "name": "Blue Lagoon", "suggestedPrice": 170, "isVeg": true },
+        { "name": "Pinacolada Mock", "suggestedPrice": 180, "isVeg": true },
+        { "name": "Orange Fizz", "suggestedPrice": 150, "isVeg": true },
+        { "name": "Watermelon Cooler", "suggestedPrice": 160, "isVeg": true },
+        { "name": "Kiwi Basil Smash", "suggestedPrice": 190, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Beverages",
+      "courseOrder": 7,
+      "items": [
+        { "name": "Bottled Beer", "suggestedPrice": 200, "isVeg": true },
+        { "name": "Fresh Lime", "suggestedPrice": 80, "isVeg": true },
+        { "name": "Soft Drink", "suggestedPrice": 70, "isVeg": true },
+        { "name": "Water", "suggestedPrice": 40, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Sides",
+      "courseOrder": 2,
+      "items": [
+        { "name": "Raita", "suggestedPrice": 60, "isVeg": true },
+        { "name": "Green Salad", "suggestedPrice": 120, "isVeg": true },
+        { "name": "Papad Basket", "suggestedPrice": 80, "isVeg": true }
+      ]
+    }
+  ]
+}

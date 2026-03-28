@@ -6,8 +6,9 @@ import * as restaurantController from '../controllers/restaurant.controller.js';
 const router = express.Router();
 
 router.get('/me', requireRestaurant, restaurantController.getMe);
+router.patch('/me/onboarding', requireOwnerOrManager, restaurantController.updateOnboarding);
 router.get('/me/delivery-qr', requireRestaurant, restaurantController.getDeliveryQR);
-router.patch('/me', requireOwner, requireActivePlan, restaurantController.patchMe);
+router.patch('/me', requireOwnerOrManager, requireActivePlan, restaurantController.patchMe);
 router.post('/me/settings/test-print', requireOwner, requireActivePlan, restaurantController.testPrint);
 router.post('/me/push-subscription', requireOwner, restaurantController.saveOwnerPushSubscriptionHandler);
 router.post('/me/send-marketing-push', requireOwner, requireActivePlan, requirePlanFeature('push'), restaurantController.sendMarketingPush);

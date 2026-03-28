@@ -23,6 +23,7 @@ import {
   isPushConfigured,
   sendPushToStaffByRole,
 } from '../services/push.service.js';
+import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
 import { getPlanFeatures, hasPlanFeature } from '../config/plans.js';
 import { getPublicPaymentConfig } from '../services/payment.service.js';
 import {
@@ -536,10 +537,12 @@ export async function startTableSession(req, res, next) {
     if (!session) {
       const ownerToken = crypto.randomBytes(32).toString('hex');
       const ownerTokenHash = await bcrypt.hash(ownerToken, 8);
+      const now = new Date();
       session = await TableSession.create({
         restaurantId,
         tableId,
-        startedAt: new Date(),
+        startedAt: now,
+        lastActivityAt: now,
         ownerTokenHash,
       });
       return res.status(201).json({
@@ -550,6 +553,7 @@ export async function startTableSession(req, res, next) {
         ownerToken,
       });
     }
+    await touchSessionActivityById(session._id);
     let isOwner = false;
     const providedToken = req.body?.ownerToken;
     if (providedToken && session.ownerTokenHash) {
@@ -583,6 +587,7 @@ export async function recoverSession(req, res, next) {
       endedAt: null,
     });
     if (!session) return res.status(404).json({ error: 'No active session' });
+    await touchSessionActivityById(session._id);
     const orders = await Order.find({
       restaurantId,
       sessionId: session._id,
@@ -606,6 +611,34 @@ export async function recoverSession(req, res, next) {
       ownerToken: newOwnerToken,
       recovered: true,
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Public: keep dine-in session alive while customer has PWA open (no order yet). */
+export async function pingTableSession(req, res, next) {
+  try {
+    const token = req.body?.token ?? req.query?.token;
+    if (!token) {
+      return res.status(400).json({ error: 'token required' });
+    }
+    const table = await Table.findOne({ qrToken: token, isActive: true }).lean();
+    if (!table) {
+      return res.status(404).json({ error: 'Table not found' });
+    }
+    const session = await TableSession.findOne({
+      restaurantId: table.restaurantId,
+      tableId: table._id,
+      endedAt: null,
+    })
+      .select('_id')
+      .lean();
+    if (!session) {
+      return res.status(404).json({ error: 'No active session' });
+    }
+    await touchSessionActivityById(session._id);
+    return res.json({ ok: true });
   } catch (err) {
     next(err);
   }
