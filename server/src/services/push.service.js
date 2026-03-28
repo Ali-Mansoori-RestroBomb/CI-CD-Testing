@@ -250,10 +250,12 @@ export async function removeOwnerPushSubscriptionsForUser(restaurantId, userId) 
 export async function sendPushForNewOrder(restaurantId, order) {
   if (!isPushConfigured()) return;
   const orderNumber = order?.orderNumber || order?._id?.toString?.() || '?';
+  const orderKey = order?._id?.toString?.() || order?.id?.toString?.() || String(orderNumber);
   const title = 'New order received';
   const body = `Order #${orderNumber} — tap to view`;
   const url = DASHBOARD_BASE_URL ? `${DASHBOARD_BASE_URL}/orders` : '';
-  const tag = `new-order-${restaurantId}`;
+  // Unique tag per order: Android replaces same-tag notifications without re-alert (sound/heads-up).
+  const tag = `new-order-${restaurantId}-${orderKey}`;
   const payload = JSON.stringify({ title, body, url, tag });
   const subs = await OwnerPushSubscriptionModel.find({ restaurantId }).lean();
   for (const doc of subs) {

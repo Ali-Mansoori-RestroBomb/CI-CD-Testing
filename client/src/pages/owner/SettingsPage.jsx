@@ -54,6 +54,11 @@ export default function SettingsPage() {
   const [lanPrinterIp, setLanPrinterIp] = useState(restaurant?.settings?.lanPrinterIp || '');
   const [lanPrinterPort, setLanPrinterPort] = useState(restaurant?.settings?.lanPrinterPort ?? 9100);
   const [printerSaving, setPrinterSaving] = useState(false);
+  const [relayKeys, setRelayKeys] = useState([]);
+  const [relayKeysLoading, setRelayKeysLoading] = useState(false);
+  const [relayKeyBusy, setRelayKeyBusy] = useState(false);
+  const [newRelayLabel, setNewRelayLabel] = useState('');
+  const [newRelayKeyOnce, setNewRelayKeyOnce] = useState('');
 
   useEffect(() => {
     if (restaurant?.segment) setSegment(restaurant.segment);
@@ -80,6 +85,20 @@ export default function SettingsPage() {
   useEffect(() => {
     setLocationSet(!!restaurant?.location?.coordinates?.length);
   }, [restaurant?.location]);
+
+  const loadPrintRelayKeys = () => {
+    if (!restaurant?._id) return;
+    setRelayKeysLoading(true);
+    axios
+      .get('/restaurants/me/print-relay-keys')
+      .then((res) => setRelayKeys(Array.isArray(res.data) ? res.data : []))
+      .catch(() => setRelayKeys([]))
+      .finally(() => setRelayKeysLoading(false));
+  };
+
+  useEffect(() => {
+    loadPrintRelayKeys();
+  }, [restaurant?._id]);
 
   const dirty = segment !== (restaurant?.segment || '');
 
@@ -681,6 +700,118 @@ export default function SettingsPage() {
         >
           Save printer settings
         </Button>
+
+        <div className="mt-8 border-t border-gray-200 pt-6">
+          <h3 className="mb-1 text-base font-semibold text-gray-900">Print relay (cloud)</h3>
+          <p className="mb-3 text-sm text-gray-600">
+            If your API runs in the cloud and the thermal printer is only on the restaurant LAN, set{' '}
+            <code className="rounded bg-gray-100 px-1 text-xs">PRINT_MODE=relay</code> on the server and run the{' '}
+            <code className="rounded bg-gray-100 px-1 text-xs">tools/print-relay.js</code> agent on any PC on that LAN.
+            The agent polls the cloud for jobs and sends ESC/POS to your printer. Use a relay key below (not your login
+            password); you can revoke a key if a device is lost.
+          </p>
+          {newRelayKeyOnce && (
+            <Alert variant="warning" className="mb-4">
+              <p className="mb-2 text-sm font-medium">Save this key in the relay machine&apos;s .env as PRINT_RELAY_KEY</p>
+              <p className="mb-2 break-all font-mono text-xs text-gray-800">{newRelayKeyOnce}</p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  navigator.clipboard?.writeText(newRelayKeyOnce).then(() => {
+                    setSuccess('Relay key copied');
+                    setTimeout(() => setSuccess(''), 2000);
+                  });
+                }}
+              >
+                Copy key
+              </Button>
+              <p className="mt-2 text-xs text-gray-600">It won&apos;t be shown again. Revoke and create a new key if you lose it.</p>
+            </Alert>
+          )}
+          <div className="mb-3 flex max-w-md flex-col gap-2 sm:flex-row sm:items-end">
+            <Input
+              label="Label (optional)"
+              placeholder="Front counter PC"
+              value={newRelayLabel}
+              onChange={(e) => setNewRelayLabel(e.target.value)}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              disabled={relayKeyBusy}
+              loading={relayKeyBusy}
+              onClick={() => {
+                setError('');
+                setRelayKeyBusy(true);
+                axios
+                  .post('/restaurants/me/print-relay-keys', {
+                    label: newRelayLabel.trim() || undefined,
+                  })
+                  .then((res) => {
+                    setNewRelayKeyOnce(res.data?.key || '');
+                    setNewRelayLabel('');
+                    loadPrintRelayKeys();
+                  })
+                  .catch((err) => setError(err.response?.data?.error || 'Could not create relay key'))
+                  .finally(() => setRelayKeyBusy(false));
+              }}
+            >
+              Generate relay key
+            </Button>
+          </div>
+          <p className="mb-2 text-xs font-medium text-gray-700">Active keys</p>
+          {relayKeysLoading ? (
+            <p className="text-sm text-gray-500">Loading…</p>
+          ) : relayKeys.length === 0 ? (
+            <p className="text-sm text-gray-500">No keys yet. Generate one for each relay device or VM.</p>
+          ) : (
+            <ul className="space-y-2">
+              {relayKeys.map((row) => (
+                <li
+                  key={row.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-100 bg-gray-50 px-3 py-2 text-sm"
+                >
+                  <div>
+                    <span className="font-mono text-xs text-gray-800">{row.keyPrefix}</span>
+                    {row.label ? <span className="ml-2 text-gray-600">{row.label}</span> : null}
+                    <p className="text-xs text-gray-500">
+                      Last used:{' '}
+                      {row.lastUsedAt ? new Date(row.lastUsedAt).toLocaleString() : '—'} · Created{' '}
+                      {row.createdAt ? new Date(row.createdAt).toLocaleDateString() : '—'}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="text-red-700 hover:bg-red-50"
+                    onClick={() => {
+                      if (
+                        !window.confirm(
+                          'Revoke this key? Relay agents using it will stop working until you set a new key.'
+                        )
+                      )
+                        return;
+                      setError('');
+                      axios
+                        .delete(`/restaurants/me/print-relay-keys/${row.id}`)
+                        .then(() => {
+                          loadPrintRelayKeys();
+                          setNewRelayKeyOnce('');
+                          setSuccess('Key revoked');
+                          setTimeout(() => setSuccess(''), 2000);
+                        })
+                        .catch((err) => setError(err.response?.data?.error || 'Could not revoke'));
+                    }}
+                  >
+                    Revoke
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </Card>
 
       <Card className="mb-6">

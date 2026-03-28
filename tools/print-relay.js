@@ -11,11 +11,12 @@
  *   node print-relay.js
  *
  * Environment variables (or .env file in same directory):
- *   API_URL       — Server API base URL (e.g. https://api.restrobomb.com/api/v1)
- *   AUTH_TOKEN     — Owner/staff JWT token (get from dashboard login)
- *   PRINTER_IP     — Local thermal printer IP (e.g. 192.168.1.50)
- *   PRINTER_PORT   — Printer port (default: 9100)
- *   POLL_INTERVAL  — Seconds between polls (default: 3)
+ *   API_URL           — Server API base URL (e.g. https://api.restrobomb.com/api/v1)
+ *   PRINT_RELAY_KEY   — Preferred: long-lived key from Dashboard → Settings → Print relay (shown once when created)
+ *   AUTH_TOKEN        — Fallback: JWT from dashboard login (expires; not ideal for unattended relay)
+ *   PRINTER_IP        — Local thermal printer IP (e.g. 192.168.1.50)
+ *   PRINTER_PORT      — Printer port (default: 9100)
+ *   POLL_INTERVAL     — Seconds between polls (default: 3)
  */
 
 import net from 'net';
@@ -45,15 +46,18 @@ try {
 }
 
 const API_URL = process.env.API_URL?.replace(/\/$/, '');
-const AUTH_TOKEN = process.env.AUTH_TOKEN;
+const BEARER_TOKEN = (process.env.PRINT_RELAY_KEY || process.env.AUTH_TOKEN || '').trim();
 const PRINTER_IP = process.env.PRINTER_IP;
 const PRINTER_PORT = Number(process.env.PRINTER_PORT) || 9100;
 const POLL_INTERVAL = (Number(process.env.POLL_INTERVAL) || 3) * 1000;
 
-if (!API_URL || !AUTH_TOKEN || !PRINTER_IP) {
+if (!API_URL || !BEARER_TOKEN || !PRINTER_IP) {
   console.error('Missing required environment variables:');
   if (!API_URL) console.error('  API_URL — e.g. https://api.restrobomb.com/api/v1');
-  if (!AUTH_TOKEN) console.error('  AUTH_TOKEN — JWT token from dashboard login');
+  if (!BEARER_TOKEN) {
+    console.error('  PRINT_RELAY_KEY — generate in Dashboard → Settings → Print relay (recommended)');
+    console.error('  AUTH_TOKEN — JWT fallback from dashboard login');
+  }
   if (!PRINTER_IP) console.error('  PRINTER_IP — e.g. 192.168.1.50');
   process.exit(1);
 }
@@ -62,7 +66,7 @@ if (!API_URL || !AUTH_TOKEN || !PRINTER_IP) {
 
 async function apiGet(path) {
   const res = await fetch(`${API_URL}${path}`, {
-    headers: { Authorization: `Bearer ${AUTH_TOKEN}` },
+    headers: { Authorization: `Bearer ${BEARER_TOKEN}` },
   });
   if (!res.ok) throw new Error(`API ${res.status}: ${await res.text()}`);
   return res.json();
@@ -72,7 +76,7 @@ async function apiPatch(path, body) {
   const res = await fetch(`${API_URL}${path}`, {
     method: 'PATCH',
     headers: {
-      Authorization: `Bearer ${AUTH_TOKEN}`,
+      Authorization: `Bearer ${BEARER_TOKEN}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),
@@ -156,6 +160,7 @@ console.log('');
 console.log(`  Server:  ${API_URL}`);
 console.log(`  Printer: ${PRINTER_IP}:${PRINTER_PORT}`);
 console.log(`  Poll:    every ${POLL_INTERVAL / 1000}s`);
+console.log(`  Auth:    ${process.env.PRINT_RELAY_KEY ? 'PRINT_RELAY_KEY' : 'AUTH_TOKEN (JWT)'}`);
 console.log('');
 console.log('  Waiting for print jobs...');
 console.log('');

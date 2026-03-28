@@ -1,4 +1,6 @@
+import { createHash } from 'crypto';
 import { verifyToken } from '../services/auth.service.js';
+import PrintRelayKey from '../models/PrintRelayKey.js';
 
 export function authenticate(req, res, next) {
   const authHeader = req.headers.authorization;
@@ -65,6 +67,55 @@ export function requireRestaurantAuth(req, res, next) {
   next();
 }
 export const requireRestaurant = [authenticate, requireRestaurantAuth];
+
+/**
+ * Same as JWT restaurant auth, or Bearer token = print relay key (rbpr_…) for GET/PATCH print-jobs.
+ */
+export async function authenticateRestaurantOrPrintRelay(req, res, next) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  const token = authHeader.slice(7).trim();
+  if (!token) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  try {
+    const decoded = verifyToken(token);
+    req.user = {
+      id: decoded.id,
+      email: decoded.email,
+      role: decoded.role,
+      restaurantId: decoded.restaurantId || null,
+    };
+    if (!req.user.restaurantId) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    return next();
+  } catch {
+    /* not a JWT */
+  }
+  try {
+    const hash = createHash('sha256').update(token, 'utf8').digest('hex');
+    const doc = await PrintRelayKey.findOne({ keyHash: hash });
+    if (!doc) {
+      return res.status(401).json({ error: 'Invalid or expired token' });
+    }
+    req.user = {
+      id: null,
+      email: null,
+      role: 'print_relay',
+      restaurantId: doc.restaurantId.toString(),
+    };
+    doc.lastUsedAt = new Date();
+    doc.save().catch(() => {});
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export const requireRestaurantOrPrintRelay = [authenticateRestaurantOrPrintRelay, requireRestaurantAuth];
 
 /** Call in controllers: ensure req.user can access this restaurant with one of the roles. Returns restaurantId or throws 403. */
 export function assertRestaurantAccess(req, allowedRoles) {

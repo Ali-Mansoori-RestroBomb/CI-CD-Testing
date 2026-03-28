@@ -1,6 +1,8 @@
+import { createHash, randomBytes } from 'crypto';
 import Restaurant from '../models/Restaurant.js';
 import MenuItem from '../models/MenuItem.js';
 import PrintJob from '../models/PrintJob.js';
+import PrintRelayKey from '../models/PrintRelayKey.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { generateDeliveryQRPng } from '../services/qr.service.js';
 import { hasPlanFeature } from '../config/plans.js';
@@ -533,6 +535,68 @@ export async function updateFastPosFlow(req, res, next) {
       },
     });
 
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ── Print relay API keys (owner only; long-lived, no JWT in .env) ─────
+
+const PRINT_RELAY_SECRET_PREFIX = 'rbpr_';
+
+/** POST /restaurants/me/print-relay-keys — create key; plain secret returned once */
+export async function createPrintRelayKey(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    if (!restaurantId) return res.status(403).json({ error: 'Forbidden' });
+    const label = String(req.body?.label || '').trim().slice(0, 80);
+    const randomPart = randomBytes(24).toString('base64url');
+    const plain = `${PRINT_RELAY_SECRET_PREFIX}${randomPart}`;
+    const keyHash = createHash('sha256').update(plain, 'utf8').digest('hex');
+    const keyPrefix = `${plain.slice(0, 12)}…`;
+    await PrintRelayKey.create({ restaurantId, keyHash, keyPrefix, label });
+    res.status(201).json({
+      key: plain,
+      keyPrefix,
+      label,
+      message:
+        'Save this key in the print relay .env as PRINT_RELAY_KEY. It cannot be shown again — revoke and create a new key if lost.',
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** GET /restaurants/me/print-relay-keys */
+export async function listPrintRelayKeys(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const rows = await PrintRelayKey.find({ restaurantId })
+      .select('keyPrefix label lastUsedAt createdAt')
+      .sort({ createdAt: -1 })
+      .lean();
+    res.json(
+      rows.map((r) => ({
+        id: r._id,
+        keyPrefix: r.keyPrefix,
+        label: r.label,
+        lastUsedAt: r.lastUsedAt,
+        createdAt: r.createdAt,
+      }))
+    );
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** DELETE /restaurants/me/print-relay-keys/:keyId */
+export async function revokePrintRelayKey(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const { keyId } = req.params;
+    const r = await PrintRelayKey.deleteOne({ _id: keyId, restaurantId });
+    if (r.deletedCount === 0) return res.status(404).json({ error: 'Key not found' });
     res.json({ ok: true });
   } catch (err) {
     next(err);

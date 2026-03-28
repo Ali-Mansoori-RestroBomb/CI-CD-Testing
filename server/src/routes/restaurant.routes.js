@@ -1,5 +1,5 @@
 import express from 'express';
-import { requireOwner, requireRestaurant } from '../middleware/auth.middleware.js';
+import { requireOwner, requireOwnerOrManager, requireRestaurant, requireRestaurantOrPrintRelay } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import * as restaurantController from '../controllers/restaurant.controller.js';
 
@@ -39,8 +39,11 @@ router.put(
   restaurantController.updateFastPosFlow
 );
 
-// ── Print relay endpoints (polled by local relay agent) ──
-router.get('/me/print-jobs', requireRestaurant, restaurantController.getPendingPrintJobs);
-router.patch('/me/print-jobs/:jobId/done', requireRestaurant, restaurantController.markPrintJobDone);
+// ── Print relay: JWT or long-lived key (Bearer rbpr_…) ──
+router.post('/me/print-relay-keys', requireOwnerOrManager, restaurantController.createPrintRelayKey);
+router.get('/me/print-relay-keys', requireOwnerOrManager, restaurantController.listPrintRelayKeys);
+router.delete('/me/print-relay-keys/:keyId', requireOwnerOrManager, restaurantController.revokePrintRelayKey);
+router.get('/me/print-jobs', requireRestaurantOrPrintRelay, restaurantController.getPendingPrintJobs);
+router.patch('/me/print-jobs/:jobId/done', requireRestaurantOrPrintRelay, restaurantController.markPrintJobDone);
 
 export default router;
