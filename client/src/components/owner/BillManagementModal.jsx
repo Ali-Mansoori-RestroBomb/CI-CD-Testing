@@ -30,6 +30,8 @@ function lineTotal(item) {
 }
 
 export default function BillManagementModal({ restaurantId, table, onClose, onRefresh }) {
+  const restaurant = useRestaurant();
+  const printerType = restaurant?.settings?.printerType || 'none';
   const tableId = table?._id;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
