@@ -46,24 +46,44 @@ const RECEIPT_STYLES = `
 
 function openPrintWindow(bodyHtml) {
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8">${RECEIPT_STYLES}</head><body>${bodyHtml}</body></html>`;
-  const w = window.open('', '_blank', 'noopener,noreferrer,width=420,height=720');
+  // Blob URL: avoids blank popup when noopener blocks opener from using document.write (Chrome).
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  // Do not pass noopener — we need a real Window handle; omitting it is fine for first-party receipt HTML.
+  const w = window.open(url, '_blank', 'width=480,height=720');
   if (!w) {
+    URL.revokeObjectURL(url);
     throw new Error('Popup blocked. Allow pop-ups for this site to print.');
   }
-  w.document.open();
-  w.document.write(html);
-  w.document.close();
-  w.focus();
-  setTimeout(() => {
+
+  const revoke = () => {
     try {
+      URL.revokeObjectURL(url);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const runPrint = () => {
+    try {
+      w.focus();
       w.print();
     } catch {
       /* ignore */
     }
-  }, 300);
+  };
+
+  if (w.document?.readyState === 'complete') {
+    setTimeout(runPrint, 150);
+  } else {
+    w.addEventListener('load', () => setTimeout(runPrint, 150), { once: true });
+  }
+  setTimeout(runPrint, 600);
+
   w.addEventListener(
     'afterprint',
     () => {
+      revoke();
       try {
         w.close();
       } catch {
@@ -73,12 +93,13 @@ function openPrintWindow(bodyHtml) {
     { once: true }
   );
   setTimeout(() => {
+    revoke();
     try {
       if (w && !w.closed) w.close();
     } catch {
       /* ignore */
     }
-  }, 60_000);
+  }, 120_000);
 }
 
 /**
