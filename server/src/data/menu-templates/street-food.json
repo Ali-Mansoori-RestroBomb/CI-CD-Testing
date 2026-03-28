@@ -1,0 +1,59 @@
+{
+  "id": "street-food",
+  "name": "Street Food / Chaat",
+  "emoji": "🌮",
+  "description": "Chaat, momos, rolls and quick street favourites",
+  "segments": ["qsr", "restro"],
+  "categories": [
+    {
+      "name": "Chaat",
+      "courseOrder": 1,
+      "items": [
+        { "name": "Pani Puri (6pc)", "suggestedPrice": 80, "isVeg": true },
+        { "name": "Dahi Puri", "suggestedPrice": 100, "isVeg": true },
+        { "name": "Bhel Puri", "suggestedPrice": 90, "isVeg": true },
+        { "name": "Pav Bhaji", "suggestedPrice": 120, "isVeg": true },
+        { "name": "Sev Puri", "suggestedPrice": 90, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Momos",
+      "courseOrder": 1,
+      "items": [
+        { "name": "Veg Momo (8pc)", "suggestedPrice": 100, "isVeg": true },
+        { "name": "Chicken Momo (8pc)", "suggestedPrice": 130, "isVeg": false },
+        { "name": "Fried Momo", "suggestedPrice": 120, "isVeg": true },
+        { "name": "Paneer Momo", "suggestedPrice": 120, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Rolls & Wraps",
+      "courseOrder": 2,
+      "items": [
+        { "name": "Egg Roll", "suggestedPrice": 70, "isVeg": false },
+        { "name": "Chicken Roll", "suggestedPrice": 100, "isVeg": false },
+        { "name": "Paneer Roll", "suggestedPrice": 99, "isVeg": true },
+        { "name": "Kathi Roll Veg", "suggestedPrice": 89, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Snacks",
+      "courseOrder": 2,
+      "items": [
+        { "name": "Samosa (2pc)", "suggestedPrice": 50, "isVeg": true },
+        { "name": "Bread Pakoda", "suggestedPrice": 60, "isVeg": true },
+        { "name": "Aloo Tikki Chaat", "suggestedPrice": 90, "isVeg": true },
+        { "name": "Chole Bhature", "suggestedPrice": 140, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Beverages",
+      "courseOrder": 7,
+      "items": [
+        { "name": "Masala Chai", "suggestedPrice": 30, "isVeg": true },
+        { "name": "Sweet Lassi", "suggestedPrice": 70, "isVeg": true },
+        { "name": "Buttermilk", "suggestedPrice": 40, "isVeg": true }
+      ]
+    }
+  ]
+}

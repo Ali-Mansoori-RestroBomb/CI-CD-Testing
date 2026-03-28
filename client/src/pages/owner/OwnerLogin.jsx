@@ -45,7 +45,14 @@ export default function OwnerLogin() {
       } else if (data.user.role === 'cashier') {
         navigate('/tables', { replace: true });
       } else if (data.user.role === 'owner') {
-        navigate('/onboarding', { replace: true });
+        const phase = data.onboardingPhase || 'live';
+        if (phase === 'menu' || phase === 'identity') {
+          navigate('/onboarding/menu', { replace: true });
+        } else if (phase === 'launchpad') {
+          navigate('/launchpad', { replace: true });
+        } else {
+          navigate('/dashboard', { replace: true });
+        }
       } else {
         navigate('/dashboard', { replace: true });
       }
@@ -67,6 +74,10 @@ export default function OwnerLogin() {
           <h2 className="mb-4 text-xl font-semibold text-gray-900">Log in</h2>
           <div className="mb-4">
             <label className="mb-2 block text-sm font-medium text-gray-700">Log in as</label>
+            <p className="mb-2 text-xs text-gray-500">
+              Owners can sign in with email or phone. Team accounts use email only. Wrong &ldquo;Log in as&rdquo; tab no
+              longer blocks sign-in.
+            </p>
             <div className="flex flex-wrap gap-2">
               {ROLE_OPTIONS.map((opt) => (
                 <button
@@ -117,6 +128,10 @@ export default function OwnerLogin() {
             <p className="mt-4 text-center text-sm text-gray-600">
               <Link to="/forgot-password" className="font-medium text-primary-600 hover:underline">
                 Forgot password?
+              </Link>
+              {' · '}
+              <Link to="/register" className="font-medium text-primary-600 hover:underline">
+                New restaurant
               </Link>
             </p>
           </form>

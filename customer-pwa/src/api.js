@@ -22,6 +22,11 @@ export function startTableSession(token, ownerToken = null) {
   return api.post('/public/tables/start-session', body).then((r) => r.data);
 }
 
+/** Keep dine-in session alive while customer browses (no order yet). */
+export function pingTableSession(token) {
+  return api.post('/public/tables/session-ping', { token }).then((r) => r.data);
+}
+
 export function recoverSession(restaurantId, { phone, tableToken }) {
   return api
     .post(`/public/restaurants/${restaurantId}/session-recover`, { phone: phone?.trim(), tableToken: tableToken?.trim() })

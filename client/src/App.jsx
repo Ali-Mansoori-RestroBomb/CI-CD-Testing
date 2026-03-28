@@ -3,6 +3,9 @@ import OwnerLogin from './pages/owner/OwnerLogin.jsx';
 import ForgotPasswordPage from './pages/owner/ForgotPasswordPage.jsx';
 import SuperadminLogin from './pages/superadmin/SuperadminLogin.jsx';
 import OnboardingWizard from './pages/owner/OnboardingWizard.jsx';
+import QuickIdentity from './pages/owner/onboarding/QuickIdentity.jsx';
+import MenuFirst from './pages/owner/onboarding/MenuFirst.jsx';
+import Launchpad from './pages/owner/Launchpad.jsx';
 import Dashboard from './pages/owner/Dashboard.jsx';
 import MenuManager from './pages/owner/MenuManager.jsx';
 import UpsellConfig from './pages/owner/UpsellConfig.jsx';
@@ -49,7 +52,7 @@ function App() {
         <Route path="/landing" element={<LandingPage />} />
         <Route path="/login" element={<OwnerLogin />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-        <Route path="/register" element={<Navigate to="/login" replace />} />
+        <Route path="/register" element={<QuickIdentity />} />
         <Route path="/superadmin/login" element={<SuperadminLogin />} />
         <Route path="/" element={<OwnerLayout />}>
           <Route index element={<Navigate to="/dashboard" replace />} />
@@ -75,6 +78,8 @@ function App() {
           <Route path="inventory" element={<InventoryPage />} />
           <Route path="shift-reports" element={<ShiftReportsPage />} />
           <Route path="onboarding" element={<OnboardingWizard />} />
+          <Route path="onboarding/menu" element={<MenuFirst />} />
+          <Route path="launchpad" element={<Launchpad />} />
           <Route path="staff" element={<StaffPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="kitchen" element={<KitchenDisplay />} />

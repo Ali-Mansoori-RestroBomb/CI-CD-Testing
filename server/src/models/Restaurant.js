@@ -81,7 +81,7 @@ const RestaurantSchema = new Schema(
       distanceProvider: { type: String, enum: ['mongodb', 'haversine', 'google'], default: 'mongodb' },
       currency: { type: String, default: 'INR' },
       timezone: { type: String, default: 'Asia/Kolkata' },
-      printerType: { type: String, enum: ['none', 'local', 'network', 'lan'], default: 'none' },
+      printerType: { type: String, enum: ['none', 'local', 'network', 'lan', 'usb', 'browser'], default: 'none' },
       printerUrl: { type: String },
       /** Raw ESC/POS over TCP (thermal LAN, port usually 9100) */
       lanPrinterIp: { type: String },
@@ -91,6 +91,8 @@ const RestaurantSchema = new Schema(
       turnoverBufferMinutes: { type: Number, default: 5 },
       previousSystem: { type: String, default: null },
       requireTableOccupancy: { type: Boolean, default: false },
+      /** 0 or unset = disabled. Minutes of no customer activity before auto-closing empty dine-in sessions */
+      tableSessionIdleTimeoutMinutes: { type: Number, default: 0, min: 0, max: 1440 },
       roomServiceEnabled: { type: Boolean, default: false },
       takeawayEnabled: { type: Boolean, default: false },
       avgPrepMinutes: { type: Number, default: 8 },
@@ -174,6 +176,20 @@ const RestaurantSchema = new Schema(
         },
       },
       frequentItemIds: { type: [Schema.Types.ObjectId], default: undefined },
+    },
+    onboarding: {
+      phase: {
+        type: String,
+        enum: ['identity', 'menu', 'launchpad', 'live'],
+        default: 'identity',
+      },
+      completedSteps: [{
+        type: String,
+        enum: ['restaurant', 'menu', 'tables', 'qr', 'address', 'printer', 'testOrder'],
+      }],
+      goLiveAt: { type: Date },
+      growMissionsUnlocked: [{ type: String }],
+      growMissionsCompleted: [{ type: String }],
     },
     complaintScore: { type: Number, default: 0 },
     warningCount: { type: Number, default: 0 },

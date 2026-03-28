@@ -24,6 +24,9 @@ export function isPushConfigured() {
   return !!(VAPID_PUBLIC && VAPID_PRIVATE);
 }
 
+/** Short TTL causes FCM/APNs to drop the message quickly when the device is idle—user sees nothing until the app opens (Socket). */
+const URGENT_PUSH_OPTIONS = { TTL: 86400, urgency: 'high' };
+
 /**
  * Get restaurantId + tableToken for an order so notification click opens PWA session.
  */
@@ -75,7 +78,7 @@ export async function sendPushForOrder(orderId, title, body, data = {}) {
           keys: doc.subscription.keys,
         },
         payload,
-        { TTL: 60 }
+        URGENT_PUSH_OPTIONS
       );
       await PushSubscriptionModel.updateOne({ _id: doc._id }, { $inc: { sentCount: 1 } });
     } catch (err) {
@@ -169,7 +172,7 @@ export async function sendPushForMarketing(restaurantId, title, body, options = 
           keys: doc.subscription.keys,
         },
         payload,
-        { TTL: 86400 }
+        { TTL: 86400, urgency: 'normal' }
       );
     } catch (err) {
       if (err.statusCode === 410 || err.statusCode === 404) {
@@ -223,7 +226,7 @@ export async function sendPushToStaffByRole(restaurantId, roles, { title, body, 
       await webpush.sendNotification(
         { endpoint: doc.subscription.endpoint, keys: doc.subscription.keys },
         payload,
-        { TTL: 120 }
+        URGENT_PUSH_OPTIONS
       );
     } catch (err) {
       if (err.statusCode === 410 || err.statusCode === 404) {
@@ -247,10 +250,12 @@ export async function removeOwnerPushSubscriptionsForUser(restaurantId, userId) 
 export async function sendPushForNewOrder(restaurantId, order) {
   if (!isPushConfigured()) return;
   const orderNumber = order?.orderNumber || order?._id?.toString?.() || '?';
+  const orderKey = order?._id?.toString?.() || order?.id?.toString?.() || String(orderNumber);
   const title = 'New order received';
   const body = `Order #${orderNumber} — tap to view`;
   const url = DASHBOARD_BASE_URL ? `${DASHBOARD_BASE_URL}/orders` : '';
-  const tag = `new-order-${restaurantId}`;
+  // Unique tag per order: Android replaces same-tag notifications without re-alert (sound/heads-up).
+  const tag = `new-order-${restaurantId}-${orderKey}`;
   const payload = JSON.stringify({ title, body, url, tag });
   const subs = await OwnerPushSubscriptionModel.find({ restaurantId }).lean();
   for (const doc of subs) {
@@ -258,7 +263,7 @@ export async function sendPushForNewOrder(restaurantId, order) {
       await webpush.sendNotification(
         { endpoint: doc.subscription.endpoint, keys: doc.subscription.keys },
         payload,
-        { TTL: 60 }
+        URGENT_PUSH_OPTIONS
       );
     } catch (err) {
       if (err.statusCode === 410 || err.statusCode === 404) {

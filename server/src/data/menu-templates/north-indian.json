@@ -1,0 +1,101 @@
+{
+  "id": "north-indian",
+  "name": "North Indian Restaurant",
+  "emoji": "🍛",
+  "description": "45 items across 8 categories — dal, paneer, biryani, breads and more",
+  "segments": ["restro", "restro_hotel"],
+  "categories": [
+    {
+      "name": "Starters",
+      "courseOrder": 1,
+      "items": [
+        { "name": "Paneer Tikka", "suggestedPrice": 220, "isVeg": true },
+        { "name": "Hara Bhara Kebab", "suggestedPrice": 180, "isVeg": true },
+        { "name": "Dahi Ke Sholay", "suggestedPrice": 200, "isVeg": true },
+        { "name": "Aloo Tikki", "suggestedPrice": 150, "isVeg": true },
+        { "name": "Chicken Tikka", "suggestedPrice": 260, "isVeg": false },
+        { "name": "Mutton Seekh Kebab", "suggestedPrice": 320, "isVeg": false },
+        { "name": "Tandoori Chicken Half", "suggestedPrice": 280, "isVeg": false },
+        { "name": "Fish Amritsari", "suggestedPrice": 300, "isVeg": false }
+      ]
+    },
+    {
+      "name": "Soups",
+      "courseOrder": 1,
+      "items": [
+        { "name": "Tomato Shorba", "suggestedPrice": 120, "isVeg": true },
+        { "name": "Sweet Corn Soup", "suggestedPrice": 130, "isVeg": true },
+        { "name": "Chicken Shorba", "suggestedPrice": 150, "isVeg": false }
+      ]
+    },
+    {
+      "name": "Main Course",
+      "courseOrder": 3,
+      "items": [
+        { "name": "Dal Makhani", "suggestedPrice": 280, "isVeg": true },
+        { "name": "Dal Tadka", "suggestedPrice": 220, "isVeg": true },
+        { "name": "Paneer Butter Masala", "suggestedPrice": 280, "isVeg": true },
+        { "name": "Shahi Paneer", "suggestedPrice": 260, "isVeg": true },
+        { "name": "Kadai Paneer", "suggestedPrice": 260, "isVeg": true },
+        { "name": "Malai Kofta", "suggestedPrice": 260, "isVeg": true },
+        { "name": "Mix Veg", "suggestedPrice": 220, "isVeg": true },
+        { "name": "Butter Chicken", "suggestedPrice": 320, "isVeg": false },
+        { "name": "Chicken Kadai", "suggestedPrice": 300, "isVeg": false },
+        { "name": "Mutton Rogan Josh", "suggestedPrice": 380, "isVeg": false },
+        { "name": "Egg Curry", "suggestedPrice": 200, "isVeg": false }
+      ]
+    },
+    {
+      "name": "Biryani",
+      "courseOrder": 4,
+      "items": [
+        { "name": "Veg Biryani", "suggestedPrice": 220, "isVeg": true },
+        { "name": "Paneer Biryani", "suggestedPrice": 260, "isVeg": true },
+        { "name": "Chicken Biryani", "suggestedPrice": 280, "isVeg": false },
+        { "name": "Mutton Biryani", "suggestedPrice": 350, "isVeg": false },
+        { "name": "Egg Biryani", "suggestedPrice": 220, "isVeg": false }
+      ]
+    },
+    {
+      "name": "Breads",
+      "courseOrder": 5,
+      "items": [
+        { "name": "Butter Naan", "suggestedPrice": 60, "isVeg": true },
+        { "name": "Garlic Naan", "suggestedPrice": 70, "isVeg": true },
+        { "name": "Tandoori Roti", "suggestedPrice": 40, "isVeg": true },
+        { "name": "Laccha Paratha", "suggestedPrice": 70, "isVeg": true },
+        { "name": "Missi Roti", "suggestedPrice": 50, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Rice",
+      "courseOrder": 4,
+      "items": [
+        { "name": "Steamed Rice", "suggestedPrice": 120, "isVeg": true },
+        { "name": "Jeera Rice", "suggestedPrice": 150, "isVeg": true },
+        { "name": "Veg Pulao", "suggestedPrice": 180, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Desserts",
+      "courseOrder": 6,
+      "items": [
+        { "name": "Gulab Jamun (2pc)", "suggestedPrice": 80, "isVeg": true },
+        { "name": "Rasmalai (2pc)", "suggestedPrice": 100, "isVeg": true },
+        { "name": "Kheer", "suggestedPrice": 100, "isVeg": true },
+        { "name": "Gajar Ka Halwa", "suggestedPrice": 120, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Beverages",
+      "courseOrder": 7,
+      "items": [
+        { "name": "Lassi Sweet", "suggestedPrice": 80, "isVeg": true },
+        { "name": "Lassi Salted", "suggestedPrice": 80, "isVeg": true },
+        { "name": "Chaas", "suggestedPrice": 60, "isVeg": true },
+        { "name": "Soft Drink", "suggestedPrice": 40, "isVeg": true },
+        { "name": "Water Bottle", "suggestedPrice": 20, "isVeg": true }
+      ]
+    }
+  ]
+}

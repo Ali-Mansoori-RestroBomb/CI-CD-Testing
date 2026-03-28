@@ -2,6 +2,7 @@ import cron from 'node-cron';
 import Complaint from '../models/Complaint.js';
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
+import TableSession from '../models/TableSession.js';
 import MenuItem from '../models/MenuItem.js';
 import { generateAndSaveDigest } from './digest.service.js';
 import { brain } from './brainClient.js';
@@ -296,6 +297,79 @@ export function startPaymentTimeoutCron() {
     }
   });
   console.log('[cron] Payment timeout cron started (every 10 min)');
+}
+
+/**
+ * Auto-close dine-in table sessions with no orders after settings.tableSessionIdleTimeoutMinutes of no activity.
+ */
+export function startTableSessionIdleCron(io) {
+  cron.schedule('*/2 * * * *', async () => {
+    try {
+      await TableSession.updateMany(
+        {
+          endedAt: null,
+          $or: [{ lastActivityAt: { $exists: false } }, { lastActivityAt: null }],
+        },
+        [{ $set: { lastActivityAt: { $ifNull: ['$lastActivityAt', '$startedAt'] } } }]
+      );
+
+      const restaurants = await Restaurant.find({
+        isSuspended: { $ne: true },
+        'settings.tableSessionIdleTimeoutMinutes': { $gt: 0 },
+      })
+        .select('_id name settings.tableSessionIdleTimeoutMinutes')
+        .lean();
+
+      for (const r of restaurants) {
+        const mins = Number(r.settings?.tableSessionIdleTimeoutMinutes) || 0;
+        if (mins <= 0) continue;
+        const cutoff = new Date(Date.now() - mins * 60 * 1000);
+
+        const candidates = await TableSession.find({
+          restaurantId: r._id,
+          endedAt: null,
+          $or: [{ billRequestedAt: { $exists: false } }, { billRequestedAt: null }],
+          $expr: { $lte: [{ $ifNull: ['$lastActivityAt', '$startedAt'] }, cutoff] },
+        })
+          .select('_id tableId')
+          .lean();
+
+        if (candidates.length === 0) continue;
+
+        const candidateIds = candidates.map((c) => c._id);
+        const busySessionIds = await Order.distinct('sessionId', {
+          restaurantId: r._id,
+          sessionId: { $in: candidateIds },
+          status: { $ne: 'cancelled' },
+        });
+        const busySet = new Set(busySessionIds.map((id) => String(id)));
+        const toClose = candidates.filter((c) => !busySet.has(String(c._id)));
+        if (toClose.length === 0) continue;
+
+        const restaurantName = r.name ?? '';
+
+        for (const s of toClose) {
+          const updated = await TableSession.findOneAndUpdate(
+            { _id: s._id, endedAt: null },
+            { $set: { endedAt: new Date(), closedBy: 'idle_timeout' } },
+            { new: true }
+          );
+          if (!updated) continue;
+          if (io) {
+            io.of('/customer')
+              .to(`table:${r._id}:${s.tableId}`)
+              .emit('session:closed', { restaurantName });
+          }
+        }
+        if (toClose.length > 0) {
+          console.log(`[cron] Idle-closed ${toClose.length} empty table session(s) for restaurant ${r._id}`);
+        }
+      }
+    } catch (err) {
+      console.error('[cron] Table session idle timeout error:', err);
+    }
+  });
+  console.log('[cron] Table session idle timeout started (every 2 min)');
 }
 
 /**

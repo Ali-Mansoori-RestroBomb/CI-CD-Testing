@@ -1,0 +1,73 @@
+{
+  "id": "chinese",
+  "name": "Chinese / Indo-Chinese",
+  "emoji": "🥡",
+  "description": "Soups, starters, noodles, fried rice and mains",
+  "segments": ["restro", "qsr"],
+  "categories": [
+    {
+      "name": "Soups",
+      "courseOrder": 1,
+      "items": [
+        { "name": "Manchow Soup", "suggestedPrice": 120, "isVeg": true },
+        { "name": "Hot & Sour Soup", "suggestedPrice": 120, "isVeg": true },
+        { "name": "Chicken Clear Soup", "suggestedPrice": 140, "isVeg": false },
+        { "name": "Lemon Coriander Soup", "suggestedPrice": 130, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Starters",
+      "courseOrder": 1,
+      "items": [
+        { "name": "Spring Roll", "suggestedPrice": 160, "isVeg": true },
+        { "name": "Honey Chilli Potato", "suggestedPrice": 180, "isVeg": true },
+        { "name": "Chilli Paneer Dry", "suggestedPrice": 240, "isVeg": true },
+        { "name": "Dragon Chicken", "suggestedPrice": 280, "isVeg": false },
+        { "name": "Crispy Corn", "suggestedPrice": 200, "isVeg": true },
+        { "name": "Salt & Pepper Prawn", "suggestedPrice": 380, "isVeg": false }
+      ]
+    },
+    {
+      "name": "Noodles",
+      "courseOrder": 3,
+      "items": [
+        { "name": "Hakka Noodles Veg", "suggestedPrice": 200, "isVeg": true },
+        { "name": "Schezwan Noodles", "suggestedPrice": 220, "isVeg": true },
+        { "name": "Chicken Hakka Noodles", "suggestedPrice": 260, "isVeg": false },
+        { "name": "Pad Thai Veg", "suggestedPrice": 280, "isVeg": true },
+        { "name": "Singapore Noodles", "suggestedPrice": 300, "isVeg": false }
+      ]
+    },
+    {
+      "name": "Fried Rice",
+      "courseOrder": 4,
+      "items": [
+        { "name": "Veg Fried Rice", "suggestedPrice": 190, "isVeg": true },
+        { "name": "Schezwan Fried Rice", "suggestedPrice": 210, "isVeg": true },
+        { "name": "Chicken Fried Rice", "suggestedPrice": 240, "isVeg": false },
+        { "name": "Egg Fried Rice", "suggestedPrice": 220, "isVeg": false }
+      ]
+    },
+    {
+      "name": "Main Course",
+      "courseOrder": 3,
+      "items": [
+        { "name": "Chilli Paneer Gravy", "suggestedPrice": 260, "isVeg": true },
+        { "name": "Kung Pao Chicken", "suggestedPrice": 320, "isVeg": false },
+        { "name": "Mushroom Manchurian", "suggestedPrice": 240, "isVeg": true },
+        { "name": "Fish in Hot Garlic", "suggestedPrice": 380, "isVeg": false },
+        { "name": "Exotic Veg in Black Bean", "suggestedPrice": 280, "isVeg": true },
+        { "name": "American Chop Suey", "suggestedPrice": 250, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Beverages",
+      "courseOrder": 7,
+      "items": [
+        { "name": "Soft Drink", "suggestedPrice": 60, "isVeg": true },
+        { "name": "Fresh Lime Soda", "suggestedPrice": 80, "isVeg": true },
+        { "name": "Ice Tea", "suggestedPrice": 90, "isVeg": true }
+      ]
+    }
+  ]
+}

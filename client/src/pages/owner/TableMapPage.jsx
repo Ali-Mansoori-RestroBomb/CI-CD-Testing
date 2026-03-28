@@ -14,6 +14,9 @@ import Skeleton from '../../components/ui/Skeleton.jsx';
 import { IconTable } from '../../components/icons/index.jsx';
 import { getLabels } from '../../utils/labels.js';
 import { isSessionBillPrinterReady } from '../../utils/billPrinterReady.js';
+import { isBluetoothSupported, printEscPosViaBluetooth } from '../../services/bluetoothPrinter.js';
+import { isWebUsbSupported, printEscPosViaUsb } from '../../services/webUsbPrinter.js';
+import { printInvoiceViaBrowser } from '../../services/browserPrinter.js';
 import BillManagementModal from '../../components/owner/BillManagementModal.jsx';
 
 const POLL_INTERVAL_MS = 20000;
@@ -403,23 +406,71 @@ export default function TableMapPage() {
   const printBillThenMarkDone = () => {
     if (!restaurantId || !billDonePromptTableId) return;
     const id = billDonePromptTableId;
+    const printerType = restaurant?.settings?.printerType;
     setBillDoneTableId(id);
     setBillDoneFlow('print');
     setError('');
-    axios
-      .post(`/restaurants/${restaurantId}/tables/${id}/print-invoice`)
-      .then(() => axios.post(`/restaurants/${restaurantId}/tables/${id}/bill-done`))
-      .then(() => {
+
+    const finishBillDone = () =>
+      axios.post(`/restaurants/${restaurantId}/tables/${id}/bill-done`).then(() => {
         setBillDonePromptTableId(null);
         setBillDoneSuccess('Invoice sent to printer; table closed.');
         setTimeout(() => setBillDoneSuccess(''), 4000);
         fetchTables();
-      })
-      .catch((err) => setError(err.response?.data?.error || 'Failed to print or close table'))
-      .finally(() => {
-        setBillDoneTableId(null);
-        setBillDoneFlow(null);
       });
+
+    const clearFlow = () => {
+      setBillDoneTableId(null);
+      setBillDoneFlow(null);
+    };
+
+    if (printerType === 'browser') {
+      axios
+        .get(`/restaurants/${restaurantId}/tables/${id}/bill`)
+        .then(({ data }) => {
+          printInvoiceViaBrowser(data, restaurant);
+          return finishBillDone();
+        })
+        .catch((err) => setError(err.response?.data?.error || err.message || 'Failed to print or close table'))
+        .finally(clearFlow);
+      return;
+    }
+
+    if (printerType === 'usb') {
+      if (!isWebUsbSupported()) {
+        setError('WebUSB is not supported in this browser. Use Chrome or Edge over HTTPS.');
+        clearFlow();
+        return;
+      }
+      axios
+        .get(`/restaurants/${restaurantId}/tables/${id}/invoice-escpos`, { responseType: 'arraybuffer' })
+        .then(({ data }) => printEscPosViaUsb(data))
+        .then(() => finishBillDone())
+        .catch((err) => setError(err.response?.data?.error || err.message || 'Failed to print or close table'))
+        .finally(clearFlow);
+      return;
+    }
+
+    if (printerType === 'local') {
+      if (!isBluetoothSupported()) {
+        setError('Web Bluetooth is not supported. Use Chrome or Edge.');
+        clearFlow();
+        return;
+      }
+      axios
+        .get(`/restaurants/${restaurantId}/tables/${id}/invoice-escpos`, { responseType: 'arraybuffer' })
+        .then(({ data }) => printEscPosViaBluetooth(data))
+        .then(() => finishBillDone())
+        .catch((err) => setError(err.response?.data?.error || err.message || 'Failed to print or close table'))
+        .finally(clearFlow);
+      return;
+    }
+
+    axios
+      .post(`/restaurants/${restaurantId}/tables/${id}/print-invoice`)
+      .then(() => finishBillDone())
+      .catch((err) => setError(err.response?.data?.error || 'Failed to print or close table'))
+      .finally(clearFlow);
   };
 
   const handleDownloadWaitlistQr = () => {
@@ -1041,8 +1092,8 @@ export default function TableMapPage() {
               Bill done — {billDonePromptTable ? tableDisplayName(billDonePromptTable) : 'Table'}
             </h2>
             <p className="text-sm text-gray-600 mb-4">
-              Print the bill to your configured printer (LAN thermal or network PDF), then close the spot — or close
-              without printing.
+              Print the bill to your configured printer (LAN, network PDF, USB, Bluetooth, or browser print dialog), then close
+              the spot — or close without printing.
             </p>
             {!billDoneShowInvoicePrint && (
               <p className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4">
@@ -1056,7 +1107,7 @@ export default function TableMapPage() {
                 <Link to="/settings" className="font-medium text-primary-600 underline hover:no-underline">
                   Set printer in Settings
                 </Link>{' '}
-                — use <strong>LAN</strong> (printer IP) for thermal or <strong>Network</strong> (PDF URL).
+                — use <strong>LAN</strong>, <strong>USB</strong>, <strong>Bluetooth</strong>, <strong>Browser</strong>, or <strong>Network</strong> (PDF URL).
               </p>
             )}
             <div className="flex flex-col gap-2">
@@ -1070,7 +1121,7 @@ export default function TableMapPage() {
                   !billDoneShowInvoicePrint
                     ? 'Invoice / PDF feature required to print bills'
                     : !billDonePrinterReady
-                      ? 'Set LAN printer IP or Network PDF URL in Settings'
+                      ? 'Set printer in Settings (LAN, USB, Bluetooth, Browser, or Network)'
                       : undefined
                 }
               >

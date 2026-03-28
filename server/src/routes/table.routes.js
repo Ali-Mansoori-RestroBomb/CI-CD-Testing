@@ -81,6 +81,13 @@ router.get(
   requirePlanFeature('invoice'),
   tableController.getInvoicePdf
 );
+router.get(
+  '/:restaurantId/tables/:tableId/invoice-escpos',
+  requireBilling,
+  requireActivePlan,
+  requirePlanFeature('invoice'),
+  tableController.getInvoiceEscpos
+);
 router.post(
   '/:restaurantId/tables/:tableId/invoice-email',
   requireBilling,

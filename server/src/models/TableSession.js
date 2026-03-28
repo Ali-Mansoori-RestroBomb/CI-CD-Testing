@@ -25,6 +25,8 @@ const TableSessionSchema = new Schema(
     restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
     tableId: { type: Schema.Types.ObjectId, ref: 'Table', required: true },
     startedAt: { type: Date, default: Date.now },
+    /** Last customer-side activity (scan, ping, order); drives idle session auto-close */
+    lastActivityAt: { type: Date },
     endedAt: { type: Date },
     closedBy: { type: String },
     billRequestedAt: { type: Date },
@@ -45,5 +47,6 @@ const TableSessionSchema = new Schema(
 );
 
 TableSessionSchema.index({ restaurantId: 1, tableId: 1, endedAt: 1 });
+TableSessionSchema.index({ endedAt: 1, lastActivityAt: 1 });
 
 export default mongoose.model('TableSession', TableSessionSchema);

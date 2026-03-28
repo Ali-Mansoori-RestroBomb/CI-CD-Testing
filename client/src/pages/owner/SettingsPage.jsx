@@ -14,21 +14,11 @@ import {
   OWNER_PUSH_DEVICE_OK_KEY,
 } from '../../utils/ownerPush.js';
 import { getSegmentPlanName } from '../../config/plans.js';
-
-const SEGMENTS = [
-  { value: 'cafe', label: 'Cafe', desc: 'Counter service, simple menu', emoji: '☕' },
-  { value: 'qsr', label: 'QSR / Fast food', desc: 'Counter, kiosk, tokens & combos', emoji: '🍔' },
-  { value: 'cloud_kitchen', label: 'Cloud Kitchen', desc: 'Delivery only, no tables', emoji: '🏠' },
-  { value: 'restro', label: 'Restaurant', desc: 'Full table service, multi-course', emoji: '🍽️' },
-  { value: 'restro_hotel', label: 'Restaurant + Hotel', desc: 'Hotel dining + rooms', emoji: '🏨' },
-  { value: 'bar_restro', label: 'Bar + Restaurant', desc: 'Bar and food', emoji: '🍺' },
-  { value: 'other', label: 'Other', desc: 'Custom setup', emoji: '📦' },
-];
+import { getBusinessSegmentMeta } from '../../config/businessSegments.js';
 
 export default function SettingsPage() {
   const restaurant = useRestaurant();
   const refetch = useRefetchRestaurant();
-  const [segment, setSegment] = useState(restaurant?.segment || '');
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
@@ -54,10 +44,15 @@ export default function SettingsPage() {
   const [lanPrinterIp, setLanPrinterIp] = useState(restaurant?.settings?.lanPrinterIp || '');
   const [lanPrinterPort, setLanPrinterPort] = useState(restaurant?.settings?.lanPrinterPort ?? 9100);
   const [printerSaving, setPrinterSaving] = useState(false);
-
-  useEffect(() => {
-    if (restaurant?.segment) setSegment(restaurant.segment);
-  }, [restaurant?.segment]);
+  const [tableSessionIdleTimeoutMinutes, setTableSessionIdleTimeoutMinutes] = useState(
+    restaurant?.settings?.tableSessionIdleTimeoutMinutes ?? 0
+  );
+  const [sessionIdleSaving, setSessionIdleSaving] = useState(false);
+  const [relayKeys, setRelayKeys] = useState([]);
+  const [relayKeysLoading, setRelayKeysLoading] = useState(false);
+  const [relayKeyBusy, setRelayKeyBusy] = useState(false);
+  const [newRelayLabel, setNewRelayLabel] = useState('');
+  const [newRelayKeyOnce, setNewRelayKeyOnce] = useState('');
 
   useEffect(() => {
     if (restaurant?.settings) {
@@ -74,6 +69,7 @@ export default function SettingsPage() {
       setPrinterUrl(restaurant.settings.printerUrl || '');
       setLanPrinterIp(restaurant.settings.lanPrinterIp || '');
       setLanPrinterPort(restaurant.settings.lanPrinterPort ?? 9100);
+      setTableSessionIdleTimeoutMinutes(restaurant.settings.tableSessionIdleTimeoutMinutes ?? 0);
     }
   }, [restaurant?.settings]);
 
@@ -81,28 +77,21 @@ export default function SettingsPage() {
     setLocationSet(!!restaurant?.location?.coordinates?.length);
   }, [restaurant?.location]);
 
-  const dirty = segment !== (restaurant?.segment || '');
-
-  const handleSave = () => {
-    setError('');
-    setSuccess('');
-    setSaving(true);
-    const payload = { segment };
-    if (segment === 'cafe' || segment === 'qsr') {
-      payload.settings = { takeawayEnabled: true };
-    }
-    if (segment === 'cloud_kitchen') {
-      payload.settings = { ...(payload.settings || {}), deliveryEnabled: true };
-    }
+  const loadPrintRelayKeys = () => {
+    if (!restaurant?._id) return;
+    setRelayKeysLoading(true);
     axios
-      .patch('/restaurants/me', payload)
-      .then(() => {
-        setSuccess('Segment updated. Reload to see the updated navigation and labels.');
-        setTimeout(() => window.location.reload(), 1200);
-      })
-      .catch((err) => setError(err.response?.data?.error || 'Failed to update'))
-      .finally(() => setSaving(false));
+      .get('/restaurants/me/print-relay-keys')
+      .then((res) => setRelayKeys(Array.isArray(res.data) ? res.data : []))
+      .catch(() => setRelayKeys([]))
+      .finally(() => setRelayKeysLoading(false));
   };
+
+  useEffect(() => {
+    loadPrintRelayKeys();
+  }, [restaurant?._id]);
+
+  const businessMeta = getBusinessSegmentMeta(restaurant?.segment);
 
   return (
     <div className="mx-auto max-w-2xl">
@@ -114,39 +103,18 @@ export default function SettingsPage() {
       <Card className="mb-6">
         <h2 className="mb-1 text-lg font-semibold text-gray-900">Business type</h2>
         <p className="mb-4 text-sm text-gray-500">
-          This controls the language, navigation, and features you see across your dashboard.
-          Switching type will rename pages, show or hide sections, and adjust the default workflow.
+          This controls the language, navigation, and features you see across your dashboard. It is set during initial
+          setup and cannot be changed here. Contact platform support if you need a different type.
         </p>
-
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          {SEGMENTS.map(({ value, label, desc, emoji }) => (
-            <button
-              key={value}
-              type="button"
-              onClick={() => { setSegment(value); setSuccess(''); }}
-              className={`rounded-xl border-2 p-4 text-left transition ${
-                segment === value
-                  ? 'border-primary-500 bg-primary-50 ring-2 ring-primary-200'
-                  : 'border-gray-200 hover:border-gray-300'
-              }`}
-            >
-              <span className="text-2xl">{emoji}</span>
-              <p className="mt-1.5 font-semibold text-gray-900">{label}</p>
-              <p className="text-xs text-gray-500">{desc}</p>
-            </button>
-          ))}
-        </div>
-
-        {dirty && (
-          <div className="mt-4 flex items-center gap-3">
-            <Button onClick={handleSave} disabled={saving} loading={saving}>
-              Save segment
-            </Button>
-            <Button variant="ghost" onClick={() => setSegment(restaurant?.segment || '')}>
-              Cancel
-            </Button>
+        <div className="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3">
+          <div className="flex items-start gap-3">
+            {businessMeta.emoji ? <span className="text-2xl leading-none">{businessMeta.emoji}</span> : null}
+            <div>
+              <p className="font-semibold text-gray-900">{businessMeta.label}</p>
+              {businessMeta.desc ? <p className="mt-0.5 text-sm text-gray-600">{businessMeta.desc}</p> : null}
+            </div>
           </div>
-        )}
+        </div>
       </Card>
 
       {restaurant?.segment === 'qsr' && (
@@ -598,14 +566,66 @@ export default function SettingsPage() {
         </Card>
       )}
 
+      {restaurant?.segment !== 'cloud_kitchen' && (
+        <Card className="mb-6">
+          <h2 className="mb-1 text-lg font-semibold text-gray-900">Dine-in table sessions</h2>
+          <p className="mb-4 text-sm text-gray-500">
+            If customers scan a table QR but never place an order, you can automatically free the table after a period
+            with no activity. Sessions that already have orders or a bill request are never closed this way.
+          </p>
+          <div className="mb-4 max-w-md">
+            <label className="mb-1 block text-sm font-medium text-gray-700" htmlFor="idle-timeout">
+              Auto-close empty session after (minutes)
+            </label>
+            <Input
+              id="idle-timeout"
+              type="number"
+              min={0}
+              max={1440}
+              value={tableSessionIdleTimeoutMinutes}
+              onChange={(e) => setTableSessionIdleTimeoutMinutes(Math.max(0, parseInt(e.target.value, 10) || 0))}
+            />
+            <p className="mt-1 text-xs text-gray-500">0 = off. Typical values: 10–15. Checked every 2 minutes on the server.</p>
+          </div>
+          <Button
+            onClick={() => {
+              setError('');
+              setSessionIdleSaving(true);
+              axios
+                .patch('/restaurants/me', {
+                  settings: {
+                    ...restaurant?.settings,
+                    tableSessionIdleTimeoutMinutes: Math.min(
+                      1440,
+                      Math.max(0, Number(tableSessionIdleTimeoutMinutes) || 0)
+                    ),
+                  },
+                })
+                .then(() => {
+                  setSuccess('Table session timeout saved');
+                  refetch();
+                  setTimeout(() => setSuccess(''), 2000);
+                })
+                .catch((err) => setError(err.response?.data?.error || 'Failed to save'))
+                .finally(() => setSessionIdleSaving(false));
+            }}
+            disabled={sessionIdleSaving}
+            loading={sessionIdleSaving}
+          >
+            Save
+          </Button>
+        </Card>
+      )}
+
       <Card className="mb-6">
         <h2 className="mb-1 text-lg font-semibold text-gray-900">Receipt printer</h2>
         <p className="mb-4 text-sm text-gray-500">
           <strong>LAN</strong> sends ESC/POS to a thermal printer on your network (raw TCP, usually port 9100).
+          <strong className="ml-1">USB</strong> prints via WebUSB from this computer (Chrome/Edge, HTTPS or localhost — plug in the cable).
           <strong className="ml-1">Bluetooth</strong> prints from this browser via Web Bluetooth (Chrome/Edge only).
+          <strong className="ml-1">Browser print</strong> opens your system print dialog (any printer the device already knows).
           <strong className="ml-1">Network (URL)</strong> posts invoice PDFs over HTTP. <strong className="ml-1">Table map</strong> and{' '}
-          <strong>manage bill</strong> use whichever of <strong>LAN</strong> or <strong>Network</strong> you select here — same bill data,
-          different transport.
+          <strong>manage bill</strong> use your selected mode — same bill data, different transport.
         </p>
         <div className="mb-4">
           <label className="mb-1 block text-sm font-medium text-gray-700">Printer type</label>
@@ -616,8 +636,10 @@ export default function SettingsPage() {
           >
             <option value="none">None</option>
             <option value="lan">LAN thermal (ESC/POS)</option>
+            <option value="usb">USB (direct — plug &amp; print)</option>
             <option value="local">Bluetooth (this device)</option>
             <option value="network">Network URL (PDF invoices)</option>
+            <option value="browser">Browser print (any printer)</option>
           </select>
         </div>
         {printerType === 'lan' && (
@@ -647,6 +669,18 @@ export default function SettingsPage() {
               onChange={(e) => setPrinterUrl(e.target.value)}
             />
           </div>
+        )}
+        {printerType === 'usb' && (
+          <p className="mb-4 text-sm text-amber-800">
+            Plug your thermal printer into USB on this machine. Use <strong>Orders</strong> or <strong>Table map</strong> to print;
+            Chrome or Edge will ask to connect to the device. macOS may block WebUSB if the system printer driver has claimed the
+            USB port — Windows often works more reliably. Requires HTTPS (production) or localhost (development).
+          </p>
+        )}
+        {printerType === 'browser' && (
+          <p className="mb-4 text-sm text-gray-600">
+            Opens your device&apos;s print dialog (no extra browser tab). Works with any printer your device can see. You still confirm once in the system print dialog — browsers cannot send silently to the default printer.
+          </p>
         )}
         {printerType === 'local' && (
           <p className="mb-4 text-sm text-amber-800">
@@ -681,6 +715,118 @@ export default function SettingsPage() {
         >
           Save printer settings
         </Button>
+
+        <div className="mt-8 border-t border-gray-200 pt-6">
+          <h3 className="mb-1 text-base font-semibold text-gray-900">Print relay (cloud)</h3>
+          <p className="mb-3 text-sm text-gray-600">
+            If your API runs in the cloud and the thermal printer is only on the restaurant LAN, set{' '}
+            <code className="rounded bg-gray-100 px-1 text-xs">PRINT_MODE=relay</code> on the server and run the{' '}
+            <code className="rounded bg-gray-100 px-1 text-xs">tools/print-relay.js</code> agent on any PC on that LAN.
+            The agent polls the cloud for jobs and sends ESC/POS to your printer. Use a relay key below (not your login
+            password); you can revoke a key if a device is lost.
+          </p>
+          {newRelayKeyOnce && (
+            <Alert variant="warning" className="mb-4">
+              <p className="mb-2 text-sm font-medium">Save this key in the relay machine&apos;s .env as PRINT_RELAY_KEY</p>
+              <p className="mb-2 break-all font-mono text-xs text-gray-800">{newRelayKeyOnce}</p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  navigator.clipboard?.writeText(newRelayKeyOnce).then(() => {
+                    setSuccess('Relay key copied');
+                    setTimeout(() => setSuccess(''), 2000);
+                  });
+                }}
+              >
+                Copy key
+              </Button>
+              <p className="mt-2 text-xs text-gray-600">It won&apos;t be shown again. Revoke and create a new key if you lose it.</p>
+            </Alert>
+          )}
+          <div className="mb-3 flex max-w-md flex-col gap-2 sm:flex-row sm:items-end">
+            <Input
+              label="Label (optional)"
+              placeholder="Front counter PC"
+              value={newRelayLabel}
+              onChange={(e) => setNewRelayLabel(e.target.value)}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              disabled={relayKeyBusy}
+              loading={relayKeyBusy}
+              onClick={() => {
+                setError('');
+                setRelayKeyBusy(true);
+                axios
+                  .post('/restaurants/me/print-relay-keys', {
+                    label: newRelayLabel.trim() || undefined,
+                  })
+                  .then((res) => {
+                    setNewRelayKeyOnce(res.data?.key || '');
+                    setNewRelayLabel('');
+                    loadPrintRelayKeys();
+                  })
+                  .catch((err) => setError(err.response?.data?.error || 'Could not create relay key'))
+                  .finally(() => setRelayKeyBusy(false));
+              }}
+            >
+              Generate relay key
+            </Button>
+          </div>
+          <p className="mb-2 text-xs font-medium text-gray-700">Active keys</p>
+          {relayKeysLoading ? (
+            <p className="text-sm text-gray-500">Loading…</p>
+          ) : relayKeys.length === 0 ? (
+            <p className="text-sm text-gray-500">No keys yet. Generate one for each relay device or VM.</p>
+          ) : (
+            <ul className="space-y-2">
+              {relayKeys.map((row) => (
+                <li
+                  key={row.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-100 bg-gray-50 px-3 py-2 text-sm"
+                >
+                  <div>
+                    <span className="font-mono text-xs text-gray-800">{row.keyPrefix}</span>
+                    {row.label ? <span className="ml-2 text-gray-600">{row.label}</span> : null}
+                    <p className="text-xs text-gray-500">
+                      Last used:{' '}
+                      {row.lastUsedAt ? new Date(row.lastUsedAt).toLocaleString() : '—'} · Created{' '}
+                      {row.createdAt ? new Date(row.createdAt).toLocaleDateString() : '—'}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="text-red-700 hover:bg-red-50"
+                    onClick={() => {
+                      if (
+                        !window.confirm(
+                          'Revoke this key? Relay agents using it will stop working until you set a new key.'
+                        )
+                      )
+                        return;
+                      setError('');
+                      axios
+                        .delete(`/restaurants/me/print-relay-keys/${row.id}`)
+                        .then(() => {
+                          loadPrintRelayKeys();
+                          setNewRelayKeyOnce('');
+                          setSuccess('Key revoked');
+                          setTimeout(() => setSuccess(''), 2000);
+                        })
+                        .catch((err) => setError(err.response?.data?.error || 'Could not revoke'));
+                    }}
+                  >
+                    Revoke
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </Card>
 
       <Card className="mb-6">
