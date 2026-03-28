@@ -623,9 +623,9 @@ export default function SettingsPage() {
           <strong>LAN</strong> sends ESC/POS to a thermal printer on your network (raw TCP, usually port 9100).
           <strong className="ml-1">USB</strong> prints via WebUSB from this computer (Chrome/Edge, HTTPS or localhost — plug in the cable).
           <strong className="ml-1">Bluetooth</strong> prints from this browser via Web Bluetooth (Chrome/Edge only).
+          <strong className="ml-1">Browser print</strong> opens your system print dialog (any printer the device already knows).
           <strong className="ml-1">Network (URL)</strong> posts invoice PDFs over HTTP. <strong className="ml-1">Table map</strong> and{' '}
-          <strong>manage bill</strong> use <strong>LAN</strong>, <strong>Network</strong>, <strong>USB</strong>, or <strong>Bluetooth</strong> depending on your choice — same bill
-          data, different transport.
+          <strong>manage bill</strong> use your selected mode — same bill data, different transport.
         </p>
         <div className="mb-4">
           <label className="mb-1 block text-sm font-medium text-gray-700">Printer type</label>
@@ -674,6 +674,11 @@ export default function SettingsPage() {
             Plug your thermal printer into USB on this machine. Use <strong>Orders</strong> or <strong>Table map</strong> to print;
             Chrome or Edge will ask to connect to the device. macOS may block WebUSB if the system printer driver has claimed the
             USB port — Windows often works more reliably. Requires HTTPS (production) or localhost (development).
+          </p>
+        )}
+        {printerType === 'browser' && (
+          <p className="mb-4 text-sm text-gray-600">
+            Uses your device&apos;s built-in print dialog. Works with any printer your device can see (USB, network, PDF). You may need to allow pop-ups for this site.
           </p>
         )}
         {printerType === 'local' && (

@@ -16,6 +16,7 @@ import { getLabels } from '../../utils/labels.js';
 import { isSessionBillPrinterReady } from '../../utils/billPrinterReady.js';
 import { isBluetoothSupported, printEscPosViaBluetooth } from '../../services/bluetoothPrinter.js';
 import { isWebUsbSupported, printEscPosViaUsb } from '../../services/webUsbPrinter.js';
+import { printInvoiceViaBrowser } from '../../services/browserPrinter.js';
 import BillManagementModal from '../../components/owner/BillManagementModal.jsx';
 
 const POLL_INTERVAL_MS = 20000;
@@ -422,6 +423,18 @@ export default function TableMapPage() {
       setBillDoneTableId(null);
       setBillDoneFlow(null);
     };
+
+    if (printerType === 'browser') {
+      axios
+        .get(`/restaurants/${restaurantId}/tables/${id}/bill`)
+        .then(({ data }) => {
+          printInvoiceViaBrowser(data, restaurant);
+          return finishBillDone();
+        })
+        .catch((err) => setError(err.response?.data?.error || err.message || 'Failed to print or close table'))
+        .finally(clearFlow);
+      return;
+    }
 
     if (printerType === 'usb') {
       if (!isWebUsbSupported()) {
@@ -1079,7 +1092,7 @@ export default function TableMapPage() {
               Bill done — {billDonePromptTable ? tableDisplayName(billDonePromptTable) : 'Table'}
             </h2>
             <p className="text-sm text-gray-600 mb-4">
-              Print the bill to your configured printer (LAN, network PDF, USB, or Bluetooth from this browser), then close
+              Print the bill to your configured printer (LAN, network PDF, USB, Bluetooth, or browser print dialog), then close
               the spot — or close without printing.
             </p>
             {!billDoneShowInvoicePrint && (
@@ -1094,7 +1107,7 @@ export default function TableMapPage() {
                 <Link to="/settings" className="font-medium text-primary-600 underline hover:no-underline">
                   Set printer in Settings
                 </Link>{' '}
-                — use <strong>LAN</strong>, <strong>USB</strong>, <strong>Bluetooth</strong>, or <strong>Network</strong> (PDF URL).
+                — use <strong>LAN</strong>, <strong>USB</strong>, <strong>Bluetooth</strong>, <strong>Browser</strong>, or <strong>Network</strong> (PDF URL).
               </p>
             )}
             <div className="flex flex-col gap-2">
@@ -1108,7 +1121,7 @@ export default function TableMapPage() {
                   !billDoneShowInvoicePrint
                     ? 'Invoice / PDF feature required to print bills'
                     : !billDonePrinterReady
-                      ? 'Set printer in Settings (LAN, USB, Bluetooth, or Network)'
+                      ? 'Set printer in Settings (LAN, USB, Bluetooth, Browser, or Network)'
                       : undefined
                 }
               >

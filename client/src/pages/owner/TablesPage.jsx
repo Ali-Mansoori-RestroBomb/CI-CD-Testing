@@ -16,6 +16,7 @@ import { IconTable } from '../../components/icons/index.jsx';
 import BillManagementModal from '../../components/owner/BillManagementModal.jsx';
 import { isBluetoothSupported, printEscPosViaBluetooth } from '../../services/bluetoothPrinter.js';
 import { isWebUsbSupported, printEscPosViaUsb } from '../../services/webUsbPrinter.js';
+import { printInvoiceViaBrowser, printOrderReceiptViaBrowser } from '../../services/browserPrinter.js';
 
 const BILL_REQUESTS_POLL_MS = 20000;
 const COUNTER_ORDERS_POLL_MS = 15000;
@@ -317,6 +318,17 @@ export default function TablesPage() {
       setSuccessMessage('Invoice sent to printer');
       setTimeout(() => setSuccessMessage(''), 4000);
     };
+    if (printerType === 'browser') {
+      axios
+        .get(`/restaurants/${restaurantId}/tables/${table._id}/bill`)
+        .then(({ data }) => {
+          printInvoiceViaBrowser(data, restaurant);
+          done();
+        })
+        .catch((err) => setError(err.response?.data?.error || err.message || 'Failed to print'))
+        .finally(() => setThermalPrintLoadingId(null));
+      return;
+    }
     if (printerType === 'usb') {
       if (!isWebUsbSupported()) {
         setError('WebUSB is not supported in this browser. Use Chrome or Edge over HTTPS.');
@@ -626,6 +638,17 @@ export default function TablesPage() {
                                 setSuccessMessage('Receipt sent to printer');
                                 setTimeout(() => setSuccessMessage(''), 4000);
                               };
+                              if (printerType === 'browser') {
+                                try {
+                                  printOrderReceiptViaBrowser(order, restaurant, 'bill');
+                                  done();
+                                } catch (err) {
+                                  setError(err.message || 'Failed to print');
+                                } finally {
+                                  setThermalPrintLoadingId(null);
+                                }
+                                return;
+                              }
                               if (printerType === 'usb') {
                                 if (!isWebUsbSupported()) {
                                   setError('WebUSB is not supported in this browser.');

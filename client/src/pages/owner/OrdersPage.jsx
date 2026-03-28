@@ -14,6 +14,7 @@ import { SkeletonCard } from '../../components/ui/Skeleton.jsx';
 import { IconOrders } from '../../components/icons/index.jsx';
 import { isBluetoothSupported, printEscPosViaBluetooth } from '../../services/bluetoothPrinter.js';
 import { isWebUsbSupported, printEscPosViaUsb } from '../../services/webUsbPrinter.js';
+import { printOrderReceiptViaBrowser } from '../../services/browserPrinter.js';
 
 function getStatusOptions(labels) {
   return [
@@ -206,6 +207,15 @@ export default function OrdersPage({
       setError(typeof msg === 'string' ? msg : 'Bluetooth print failed');
     } finally {
       setPrintBusyKey('');
+    }
+  };
+
+  const printBrowserReceipt = (order, type) => {
+    setError('');
+    try {
+      printOrderReceiptViaBrowser(order, restaurant, type);
+    } catch (err) {
+      setError(err.message || 'Print failed');
     }
   };
 
@@ -441,6 +451,16 @@ export default function OrdersPage({
                       loading={printBusyKey === `${order._id}-lan-bill`}
                       onClick={() => printLanEscpos(order._id, 'bill')}
                     >
+                      Print bill
+                    </Button>
+                  </>
+                )}
+                {printerType === 'browser' && (
+                  <>
+                    <Button variant="outline" size="sm" onClick={() => printBrowserReceipt(order, 'order')}>
+                      Print receipt
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => printBrowserReceipt(order, 'bill')}>
                       Print bill
                     </Button>
                   </>

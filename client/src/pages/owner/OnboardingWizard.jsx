@@ -820,6 +820,7 @@ export default function OnboardingWizard() {
                 <option value="usb">USB (plug-in thermal — Chrome/Edge)</option>
                 <option value="local">Bluetooth (Chrome/Edge on this device)</option>
                 <option value="network">Network URL (PDF invoices)</option>
+                <option value="browser">Browser print (any printer)</option>
               </select>
             </div>
             {printer.printerType === 'lan' && (
@@ -839,6 +840,11 @@ export default function OnboardingWizard() {
                   onChange={(e) => setPrinter((p) => ({ ...p, lanPrinterPort: e.target.value }))}
                 />
               </div>
+            )}
+            {printer.printerType === 'browser' && (
+              <p className="text-sm text-gray-600">
+                Opens the system print dialog from the Orders and Table map pages. Works with any printer your computer already has installed.
+              </p>
             )}
             {printer.printerType === 'usb' && (
               <p className="text-sm text-gray-600">

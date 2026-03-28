@@ -3,6 +3,7 @@ import axios from '../../api/axiosInstance.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { isBluetoothSupported, printEscPosViaBluetooth } from '../../services/bluetoothPrinter.js';
 import { isWebUsbSupported, printEscPosViaUsb } from '../../services/webUsbPrinter.js';
+import { printInvoiceViaBrowser } from '../../services/browserPrinter.js';
 import Button from '../ui/Button.jsx';
 import Input from '../ui/Input.jsx';
 import Alert from '../ui/Alert.jsx';
@@ -463,6 +464,17 @@ export default function BillManagementModal({ restaurantId, table, onClose, onRe
                       setSuccess('Sent to printer');
                       setTimeout(() => setSuccess(''), 3000);
                     };
+                    if (printerType === 'browser') {
+                      try {
+                        printInvoiceViaBrowser(bill, restaurant);
+                        done();
+                      } catch (err) {
+                        setError(err.message || 'Print failed');
+                      } finally {
+                        setPrintLoading(false);
+                      }
+                      return;
+                    }
                     if (printerType === 'usb') {
                       if (!isWebUsbSupported()) {
                         setError('WebUSB is not supported in this browser. Use Chrome or Edge over HTTPS.');
