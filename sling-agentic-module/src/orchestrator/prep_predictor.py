@@ -1,0 +1,201 @@
+"""Prep Quantity Predictor — forecast per-dish demand by time slot for today."""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+from math import ceil
+
+import structlog
+from bson import ObjectId
+
+from src.config.database import get_mongo_client
+from src.services.supabase_client import _get_pool
+
+log = structlog.get_logger()
+
+LOOKBACK_WEEKS = 4
+PREP_BUFFER_PCT = 15
+TIME_SLOTS = [
+    ("Breakfast", 7, 11),
+    ("Lunch", 11, 15),
+    ("Evening", 15, 18),
+    ("Dinner", 18, 22),
+    ("Late Night", 22, 24),
+]
+
+
+def _get_db():
+    client = get_mongo_client()
+    return client.get_default_database() if client else None
+
+
+def _parse_rid(r):
+    try:
+        return ObjectId(r) if len(str(r)) == 24 else r
+    except Exception:
+        return r
+
+
+def _get_slot(hour: int) -> str:
+    for name, start, end in TIME_SLOTS:
+        if start <= hour < end:
+            return name
+    return "Other"
+
+
+async def _get_historical_orders(restaurant_id: str, weekday: int) -> list[dict]:
+    """
+    Orders from the last LOOKBACK_WEEKS weeks on the same weekday.
+    weekday: 0=Monday ... 6=Sunday (Python).
+    Hour bucket uses UTC hour + 5 as a rough IST shift (see comment below).
+    """
+    db = _get_db()
+    if db is None:
+        return []
+    rid = _parse_rid(restaurant_id)
+    since = datetime.utcnow() - timedelta(weeks=LOOKBACK_WEEKS)
+
+    # MongoDB $dayOfWeek: 1=Sunday ... 7=Saturday
+    mongo_dow = (weekday + 2) % 7 + 1
+
+    pipeline = [
+        {
+            "$match": {
+                "restaurantId": rid,
+                "status": {"$in": ["served", "delivered"]},
+                "createdAt": {"$gte": since},
+                "$expr": {"$eq": [{"$dayOfWeek": "$createdAt"}, mongo_dow]},
+            }
+        },
+        {"$unwind": "$items"},
+        {
+            "$project": {
+                "name": "$items.name",
+                "menuItemId": "$items.menuItemId",
+                "qty": "$items.quantity",
+                # Rough IST: prefer timezone-aware aggregation in a follow-up
+                "hour": {"$add": [{"$hour": "$createdAt"}, 5]},
+            }
+        },
+    ]
+    coll = db["orders"]
+    return await coll.aggregate(pipeline).to_list(length=5000)
+
+
+def _build_predictions(orders: list[dict]) -> dict:
+    slot_item: dict[str, dict[str, dict]] = defaultdict(
+        lambda: defaultdict(lambda: {"name": "", "quantities": []})
+    )
+
+    for o in orders:
+        hour = int(o.get("hour") or 0) % 24
+        slot = _get_slot(hour)
+        iid = str(o.get("menuItemId") or o.get("name") or "unknown")
+        name = o.get("name") or "Unknown"
+        qty = int(o.get("qty") or 1)
+        slot_item[slot][iid]["name"] = name
+        slot_item[slot][iid]["quantities"].append(qty)
+
+    predictions: dict[str, list] = {}
+    for slot_name, _, _ in TIME_SLOTS:
+        items = slot_item.get(slot_name, {})
+        slot_preds = []
+        for iid, data in items.items():
+            qtys = data["quantities"]
+            if not qtys:
+                continue
+            avg = sum(qtys) / len(qtys)
+            occurrences = len(qtys)
+            confidence = (
+                "high"
+                if occurrences >= LOOKBACK_WEEKS * 3
+                else "medium"
+                if occurrences >= LOOKBACK_WEEKS
+                else "low"
+            )
+            predicted = ceil(avg * (1 + PREP_BUFFER_PCT / 100))
+            slot_preds.append(
+                {
+                    "id": iid,
+                    "name": data["name"],
+                    "predicted_qty": predicted,
+                    "avg_qty": round(avg, 1),
+                    "confidence": confidence,
+                }
+            )
+        slot_preds = [p for p in slot_preds if p["avg_qty"] >= 0.5]
+        slot_preds.sort(key=lambda x: x["predicted_qty"], reverse=True)
+        predictions[slot_name] = slot_preds[:15]
+
+    return predictions
+
+
+async def _store_prediction(restaurant_id: str, pred_date: date, content: dict) -> None:
+    pool = await _get_pool()
+    if not pool:
+        return
+    try:
+        async with pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    INSERT INTO prep_predictions (restaurant_id, pred_date, content)
+                    VALUES (%s, %s, %s::jsonb)
+                    ON CONFLICT (restaurant_id, pred_date) DO UPDATE SET
+                        content = EXCLUDED.content, generated_at = now()
+                    """,
+                    (restaurant_id, pred_date, json.dumps(content)),
+                )
+    except Exception as e:
+        log.warning("store_prep_prediction_failed", error=str(e))
+
+
+async def generate_prep_prediction(restaurant_id: str, for_date: date | None = None) -> dict:
+    """Generate and store prep prediction for the given calendar day (default: today)."""
+    if for_date is None:
+        for_date = date.today()
+
+    weekday = for_date.weekday()
+    orders = await _get_historical_orders(restaurant_id, weekday)
+
+    predictions = _build_predictions(orders)
+
+    total_items = sum(len(v) for v in predictions.values())
+    total_qty = sum(p["predicted_qty"] for slot_preds in predictions.values() for p in slot_preds)
+
+    content = {
+        "date": for_date.isoformat(),
+        "weekday": for_date.strftime("%A"),
+        "predictions": predictions,
+        "summary": {
+            "total_unique_items": total_items,
+            "total_predicted_qty": total_qty,
+            "data_weeks": LOOKBACK_WEEKS,
+            "buffer_pct": PREP_BUFFER_PCT,
+        },
+    }
+    await _store_prediction(restaurant_id, for_date, content)
+    return content
+
+
+async def get_prep_prediction(restaurant_id: str, for_date: date | None = None) -> dict | None:
+    """Fetch prep prediction JSON from Supabase (content column only)."""
+    if for_date is None:
+        for_date = date.today()
+    pool = await _get_pool()
+    if not pool:
+        return None
+    try:
+        async with pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "SELECT content FROM prep_predictions WHERE restaurant_id = %s AND pred_date = %s",
+                    (restaurant_id, for_date),
+                )
+                row = await cur.fetchone()
+                return row["content"] if row else None
+    except Exception as e:
+        log.warning("get_prep_prediction_failed", error=str(e))
+        return None

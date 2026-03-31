@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import structlog
 from anthropic import AsyncAnthropic
@@ -11,41 +12,59 @@ from bson import ObjectId
 
 from src.config.database import get_mongo_client
 from src.config.settings import settings
+from src.orchestrator.inventory_alerts import compute_inventory_alerts, format_inventory_warnings_for_pulse
 from src.services.supabase_client import _get_pool
 
 log = structlog.get_logger()
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def today_ist() -> date:
+    """Current calendar date in Asia/Kolkata."""
+    return datetime.now(IST).date()
+
+
+def _utc_naive_range_for_ist_calendar_day(d: date) -> tuple[datetime, datetime]:
+    """IST midnight..midnight for calendar day d, as naive UTC datetimes for Mongo."""
+    start_ist = datetime(d.year, d.month, d.day, tzinfo=IST)
+    end_ist = start_ist + timedelta(days=1)
+    start_utc = start_ist.astimezone(timezone.utc).replace(tzinfo=None)
+    end_utc = end_ist.astimezone(timezone.utc).replace(tzinfo=None)
+    return start_utc, end_utc
 
 
 def _get_db():
     """Get MongoDB default database."""
     client = get_mongo_client()
-    if not client:
+    if client is None:
         return None
     return client.get_default_database()
 
 
-async def _query_yesterday_orders(restaurant_id: str) -> tuple[list[dict], float, int]:
-    """Query yesterday's orders (served/delivered). Returns (orders, total_revenue, count)."""
-    db = _get_db()
-    if not db:
-        return [], 0.0, 0
+def _parse_rid(restaurant_id: str):
     try:
-        rid = ObjectId(restaurant_id) if len(restaurant_id) == 24 else restaurant_id
+        return ObjectId(restaurant_id) if len(restaurant_id) == 24 else restaurant_id
     except Exception:
+        return None
+
+
+async def _query_orders_for_day(restaurant_id: str, day: date) -> tuple[list[dict], float, int]:
+    """Orders served/delivered on IST calendar day `day`."""
+    db = _get_db()
+    if db is None:
+        return [], 0.0, 0
+    rid = _parse_rid(restaurant_id)
+    if rid is None:
         return [], 0.0, 0
 
-    tz_offset = 5.5 * 3600  # IST
-    now = datetime.utcnow()
-    today_start = datetime(now.year, now.month, now.day)
-    yesterday_start = today_start - timedelta(days=1)
-    yesterday_end = today_start
-
+    start_utc, end_utc = _utc_naive_range_for_ist_calendar_day(day)
     coll = db["orders"]
     cursor = coll.find(
         {
             "restaurantId": rid,
             "status": {"$in": ["served", "delivered"]},
-            "createdAt": {"$gte": yesterday_start, "$lt": yesterday_end},
+            "createdAt": {"$gte": start_utc, "$lt": end_utc},
         },
         {"items": 1, "total": 1},
     )
@@ -54,62 +73,125 @@ async def _query_yesterday_orders(restaurant_id: str) -> tuple[list[dict], float
     return orders, total, len(orders)
 
 
-async def _query_yesterday_reviews(restaurant_id: str) -> list[dict]:
-    """Query yesterday's approved reviews."""
+async def _query_reviews_for_day(restaurant_id: str, day: date) -> list[dict]:
+    """Approved reviews submitted on IST calendar day `day`."""
     db = _get_db()
-    if not db:
+    if db is None:
         return []
-    try:
-        rid = ObjectId(restaurant_id) if len(restaurant_id) == 24 else restaurant_id
-    except Exception:
+    rid = _parse_rid(restaurant_id)
+    if rid is None:
         return []
 
-    now = datetime.utcnow()
-    today_start = datetime(now.year, now.month, now.day)
-    yesterday_start = today_start - timedelta(days=1)
-    yesterday_end = today_start
-
+    start_utc, end_utc = _utc_naive_range_for_ist_calendar_day(day)
     coll = db["reviews"]
     cursor = coll.find(
         {
             "restaurantId": rid,
             "status": "approved",
-            "createdAt": {"$gte": yesterday_start, "$lt": yesterday_end},
+            "createdAt": {"$gte": start_utc, "$lt": end_utc},
         },
         {"dishRatings": 1, "deliveryRating": 1},
     )
     return await cursor.to_list(length=100)
 
 
-async def _query_yesterday_complaints(restaurant_id: str) -> list[dict]:
-    """Query yesterday's complaints."""
+async def _query_complaints_for_day(restaurant_id: str, day: date) -> list[dict]:
+    """Complaints created on IST calendar day `day`."""
     db = _get_db()
-    if not db:
+    if db is None:
         return []
-    try:
-        rid = ObjectId(restaurant_id) if len(restaurant_id) == 24 else restaurant_id
-    except Exception:
+    rid = _parse_rid(restaurant_id)
+    if rid is None:
         return []
 
-    now = datetime.utcnow()
-    today_start = datetime(now.year, now.month, now.day)
-    yesterday_start = today_start - timedelta(days=1)
-    yesterday_end = today_start
-
+    start_utc, end_utc = _utc_naive_range_for_ist_calendar_day(day)
     coll = db["complaints"]
     cursor = coll.find(
         {
             "restaurantId": rid,
-            "createdAt": {"$gte": yesterday_start, "$lt": yesterday_end},
+            "createdAt": {"$gte": start_utc, "$lt": end_utc},
         },
         {"description": 1, "status": 1},
     )
     return await cursor.to_list(length=50)
 
 
+async def _query_previous_period_revenue(restaurant_id: str, pulse_date: date) -> tuple[float, int]:
+    """Same weekday last week (IST full day) revenue and order count."""
+    db = _get_db()
+    if db is None:
+        return 0.0, 0
+    rid = _parse_rid(restaurant_id)
+    if rid is None:
+        return 0.0, 0
+
+    compare_day = pulse_date - timedelta(days=7)
+    start_utc, end_utc = _utc_naive_range_for_ist_calendar_day(compare_day)
+    coll = db["orders"]
+    cursor = coll.find(
+        {
+            "restaurantId": rid,
+            "status": {"$in": ["served", "delivered"]},
+            "createdAt": {"$gte": start_utc, "$lt": end_utc},
+        },
+        {"total": 1},
+    )
+    orders = await cursor.to_list(length=500)
+    total = sum(float(o.get("total") or 0) for o in orders)
+    return total, len(orders)
+
+
+async def _query_avg_star_rating(restaurant_id: str, day: date) -> float | None:
+    """Average star from dish ratings on approved reviews for IST day `day`."""
+    reviews = await _query_reviews_for_day(restaurant_id, day)
+    all_stars: list[float] = []
+    for r in reviews:
+        for dr in r.get("dishRatings") or []:
+            s = dr.get("stars")
+            if s is not None:
+                try:
+                    all_stars.append(float(s))
+                except (TypeError, ValueError):
+                    continue
+    return round(sum(all_stars) / len(all_stars), 1) if all_stars else None
+
+
+async def _query_dead_hours(restaurant_id: str, pulse_date: date) -> list[str]:
+    """Hours (UTC) with low order volume over the 7 days ending at end of pulse_date (IST)."""
+    db = _get_db()
+    if db is None:
+        return []
+    rid = _parse_rid(restaurant_id)
+    if rid is None:
+        return []
+
+    _, end_utc = _utc_naive_range_for_ist_calendar_day(pulse_date)
+    week_start = end_utc - timedelta(days=7)
+
+    coll = db["orders"]
+    pipeline = [
+        {
+            "$match": {
+                "restaurantId": rid,
+                "createdAt": {"$gte": week_start, "$lt": end_utc},
+                "status": {"$in": ["served", "delivered"]},
+            }
+        },
+        {"$group": {"_id": {"$hour": "$createdAt"}, "count": {"$sum": 1}}},
+    ]
+    result = await coll.aggregate(pipeline).to_list(length=24)
+    hour_map = {r["_id"]: r["count"] for r in result}
+    dead: list[str] = []
+    for h in range(8, 22):
+        avg = hour_map.get(h, 0) / 7.0
+        if avg < 3:
+            dead.append(f"{h:02d}:00-{(h + 1) % 24:02d}:00")
+    return dead[:3]
+
+
 def _build_dish_map(orders: list[dict]) -> dict[str, dict]:
     """Build dish_id -> { name, quantity, revenue }."""
-    out = {}
+    out: dict[str, dict] = {}
     for o in orders:
         for line in o.get("items") or []:
             name = line.get("name") or "Unknown"
@@ -150,15 +232,19 @@ async def _store_pulse(restaurant_id: str, pulse_date: date, content: dict) -> b
 
 async def generate_pulse(restaurant_id: str, pulse_date: date | None = None) -> dict:
     """
-    Generate daily pulse: query MongoDB, LLM summary, store in daily_pulses.
-    Returns { date, highlights[], predictions[], alerts[], actions[], inventory_warnings[], summary? }
+    Generate daily pulse for IST calendar day `pulse_date` (metrics = that day's business in IST).
+    Store in daily_pulses under that date key.
     """
     if pulse_date is None:
-        pulse_date = date.today()
+        pulse_date = today_ist()
 
-    orders, revenue, order_count = await _query_yesterday_orders(restaurant_id)
-    reviews = await _query_yesterday_reviews(restaurant_id)
-    complaints = await _query_yesterday_complaints(restaurant_id)
+    orders, revenue, order_count = await _query_orders_for_day(restaurant_id, pulse_date)
+    reviews = await _query_reviews_for_day(restaurant_id, pulse_date)
+    complaints = await _query_complaints_for_day(restaurant_id, pulse_date)
+
+    prev_revenue, prev_order_count = await _query_previous_period_revenue(restaurant_id, pulse_date)
+    avg_star = await _query_avg_star_rating(restaurant_id, pulse_date)
+    dead_hours = await _query_dead_hours(restaurant_id, pulse_date)
 
     dish_map = _build_dish_map(orders)
     top_items = (
@@ -179,9 +265,13 @@ async def generate_pulse(restaurant_id: str, pulse_date: date | None = None) -> 
     if complaints:
         complaint_preview = complaints[0].get("description", "")[:100]
 
+    revenue_delta_pct: float | None = None
+    if prev_revenue > 0:
+        revenue_delta_pct = round(((revenue - prev_revenue) / prev_revenue) * 100, 1)
+
     highlights = []
     if order_count > 0:
-        highlights.append(f"{order_count} orders, ₹{revenue:.0f} revenue yesterday")
+        highlights.append(f"{order_count} orders, ₹{revenue:.0f} revenue on {pulse_date.isoformat()}")
     if top_items:
         highlights.append(
             "Top items: " + ", ".join(f"{d['name']} ({d['quantity']} sold)" for d in top_items)
@@ -197,12 +287,23 @@ async def generate_pulse(restaurant_id: str, pulse_date: date | None = None) -> 
     if complaint_count > 0:
         actions.append("Review and resolve open complaints")
 
-    inventory_warnings = []  # Could query inventory_alerts from Supabase
+    try:
+        inv_result = await compute_inventory_alerts(restaurant_id, generate_actions=True)
+        inv_result.pop("_internal_for_persist", None)
+        inventory_warnings = format_inventory_warnings_for_pulse(inv_result)
+    except Exception as e:
+        log.warning("pulse_inventory_warnings_failed", error=str(e))
+        inventory_warnings = []
 
     summary_text = ""
     if settings.anthropic_api_key and (order_count > 0 or review_snippets or complaint_count > 0):
+        delta_note = f"{revenue_delta_pct}%" if revenue_delta_pct is not None else "n/a"
         data_blob = f"""
+Report date (IST): {pulse_date.isoformat()}
 Orders: {order_count}, Revenue: ₹{revenue:.0f}
+Vs same weekday prior week: ₹{prev_revenue:.0f} ({delta_note} delta) orders {prev_order_count}
+Avg star (dish ratings): {avg_star}
+Dead hours (UTC buckets): {dead_hours}
 Top items: {top_items}
 Low performers: {low_performers}
 Reviews: {review_snippets[:3]}
@@ -216,7 +317,10 @@ Complaints: {complaint_count} - {complaint_preview}
                 messages=[
                     {
                         "role": "user",
-                        "content": f"Summarize yesterday's restaurant performance in 2-3 sentences. Be specific.\n{data_blob}",
+                        "content": (
+                            "Summarize this restaurant day's performance in 2-3 sentences. Be specific.\n"
+                            + data_blob
+                        ),
                     }
                 ],
             )
@@ -225,6 +329,11 @@ Complaints: {complaint_count} - {complaint_preview}
                     summary_text += block.text
         except Exception as e:
             log.warning("pulse_llm_error", error=str(e))
+
+    # Serialize top_items for JSON (mongo-safe)
+    top_items_out = [
+        {"name": d["name"], "quantity": d["quantity"], "revenue": round(d["revenue"], 2)} for d in top_items
+    ]
 
     content = {
         "date": pulse_date.isoformat(),
@@ -236,6 +345,14 @@ Complaints: {complaint_count} - {complaint_preview}
         "summary": summary_text.strip() if summary_text else None,
         "order_count": order_count,
         "revenue": revenue,
+        "prev_revenue": prev_revenue,
+        "prev_order_count": prev_order_count,
+        "revenue_delta_pct": revenue_delta_pct,
+        "avg_star_rating": avg_star,
+        "dead_hours": dead_hours,
+        "complaint_count": complaint_count,
+        "top_items": top_items_out,
+        "low_performers": low_performers[:5],
     }
 
     await _store_pulse(restaurant_id, pulse_date, content)
@@ -245,7 +362,7 @@ Complaints: {complaint_count} - {complaint_preview}
 async def get_pulse(restaurant_id: str, pulse_date: date | None = None) -> dict | None:
     """Fetch pulse from daily_pulses. Returns content or None."""
     if pulse_date is None:
-        pulse_date = date.today()
+        pulse_date = today_ist()
     pool = await _get_pool()
     if not pool:
         return None

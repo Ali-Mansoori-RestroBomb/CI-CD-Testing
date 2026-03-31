@@ -707,7 +707,7 @@ export async function getPublicMenu(req, res, next) {
   try {
     const { restaurantId } = req.params;
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled banners paymentConfig')
+      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.customerAnnouncement banners paymentConfig')
       .lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
@@ -808,6 +808,8 @@ export async function getPublicMenu(req, res, next) {
         maxSuggestionsPerOrder: restaurant.settings?.upsell?.maxSuggestionsPerOrder ?? 2,
         enabled: restaurant.settings?.upsell?.enabled ?? false,
       } : undefined,
+      customerAnnouncement: (restaurant.settings?.customerAnnouncement || '').trim() || undefined,
+      repeatCustomer: planFeatures.repeatCustomer === true,
     });
   } catch (err) {
     next(err);
@@ -1977,7 +1979,13 @@ export async function identifyCustomer(req, res, next) {
         const brainBudget = await checkAndIncrementBrainBudget(restaurantId, restaurant.plan?.tier || 'growth', 'brain');
         if (brainBudget.allowed) {
           const phoneHash = crypto.createHash('sha256').update(`${restaurantId}:${normalized}`).digest('hex');
-          const brainResult = await brain.identify({ restaurant_id: restaurantId, phone_hash: phoneHash, name: nameStr || undefined });
+          const brainResult = await brain.identify({
+            restaurant_id: restaurantId,
+            phone_hash: phoneHash,
+            name: nameStr || undefined,
+            restaurant_name: restaurant.name || undefined,
+            plan_tier: restaurant.plan?.tier || 'starter',
+          });
           if (brainResult) {
             payload.brain = brainResult;
           }
@@ -2007,7 +2015,13 @@ export async function identifyCustomer(req, res, next) {
       const brainBudget = await checkAndIncrementBrainBudget(restaurantId, restaurant.plan?.tier || 'growth', 'brain');
       if (brainBudget.allowed) {
         const phoneHash = crypto.createHash('sha256').update(`${restaurantId}:${normalized}`).digest('hex');
-        const brainResult = await brain.identify({ restaurant_id: restaurantId, phone_hash: phoneHash, name: nameStr || undefined });
+        const brainResult = await brain.identify({
+          restaurant_id: restaurantId,
+          phone_hash: phoneHash,
+          name: nameStr || undefined,
+          restaurant_name: restaurant.name || undefined,
+          plan_tier: restaurant.plan?.tier || 'starter',
+        });
         if (brainResult) {
           payload.brain = brainResult;
         }

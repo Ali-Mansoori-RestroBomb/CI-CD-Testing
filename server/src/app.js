@@ -32,6 +32,7 @@ import paymentRoutes from './routes/payment.routes.js';
 import shiftRoutes from './routes/shift.routes.js';
 import inventoryRoutes from './routes/inventory.routes.js';
 import brainRoutes from './routes/brain.routes.js';
+import brainInternalRoutes from './routes/brain.internal.routes.js';
 import comboTemplateRoutes from './routes/comboTemplate.routes.js';
 import menuTemplateRoutes from './routes/menuTemplate.routes.js';
 import qsrAiRoutes from './routes/qsrAi.routes.js';
@@ -147,6 +148,7 @@ app.get('/api/v1/brain/health', async (req, res) => {
   res.json(data);
 });
 
+app.use('/api/v1/internal', brainInternalRoutes);
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/restaurants', restaurantRoutes);
 app.use('/api/v1/restaurants', tableRoutes);

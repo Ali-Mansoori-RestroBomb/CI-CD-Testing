@@ -10,7 +10,7 @@ from src.config.database import get_mongo_client
 def _get_db():
     """Get the RestroBomb MongoDB database from connection string (e.g. restrobomb, tableos)."""
     client = get_mongo_client()
-    if not client:
+    if client is None:
         return None
     return client.get_default_database()
 
@@ -30,7 +30,7 @@ async def query_menu_items(
     isVeg, isJain, isVegan, spiceLevel, avgRating, reviewCount, isTodaysSpecial, etc.
     """
     db = _get_db()
-    if not db:
+    if db is None:
         return []
 
     try:
@@ -77,7 +77,7 @@ async def query_menu_items(
 async def get_order_counts_by_item(restaurant_id: str, days: int = 30, top_n: int = 50) -> dict[str, int]:
     """Get order counts per menu item for served/delivered orders. Returns { item_id: count }."""
     db = _get_db()
-    if not db:
+    if db is None:
         return {}
     try:
         rid = ObjectId(restaurant_id) if len(restaurant_id) == 24 else restaurant_id

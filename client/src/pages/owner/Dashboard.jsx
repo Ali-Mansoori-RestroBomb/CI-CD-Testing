@@ -11,6 +11,8 @@ import { IconShoppingBag, IconCurrency, IconChart } from '../../components/icons
 import { hasPlanFeature, getSegmentPlanName, FEATURE_DESCRIPTIONS } from '../../config/plans.js';
 import { getLabels } from '../../utils/labels.js';
 import TokenDisplay from '../../components/TokenDisplay.jsx';
+import DailyPulseCard from '../../components/owner/DailyPulseCard.jsx';
+import ChurnPanel from '../../components/owner/ChurnPanel.jsx';
 
 const MAX_READY_ALERTS = 10;
 
@@ -124,6 +126,7 @@ export default function Dashboard() {
   const restaurantName = restaurant?.name || 'there';
   const canAnalytics = restaurant && hasPlanFeature(restaurant, 'analytics');
   const canDigest = restaurant && hasPlanFeature(restaurant, 'digest');
+  const canRepeatCustomer = restaurant && hasPlanFeature(restaurant, 'repeatCustomer');
 
   return (
     <div className="mx-auto max-w-4xl">
@@ -265,39 +268,15 @@ export default function Dashboard() {
         )}
       </div>
 
-      {/* Daily Pulse card */}
-      {canDigest && (pulse?.summary || (pulse?.highlights && pulse.highlights.length > 0) || (pulse?.actions && pulse.actions.length > 0)) && (
-        <Card title={`Daily Pulse — ${pulse?.date || 'Today'}`} className="mb-8 border-l-4 border-l-primary-500">
-          {pulse?.summary && (
-            <p className="mb-4 whitespace-pre-wrap text-gray-700">{pulse.summary}</p>
-          )}
-          {pulse?.highlights && pulse.highlights.length > 0 && (
-            <div className="mb-4">
-              <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Highlights</h4>
-              <ul className="mt-1 list-disc space-y-1 pl-4 text-gray-700">
-                {pulse.highlights.map((h, i) => (
-                  <li key={i}>{h}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {pulse?.actions && pulse.actions.length > 0 && (
-            <div className="rounded-lg bg-primary-50 p-3">
-              <h4 className="text-xs font-semibold uppercase tracking-wide text-primary-700">Suggested actions</h4>
-              <ul className="mt-1 list-disc space-y-1 pl-4 text-primary-900">
-                {pulse.actions.map((a, i) => (
-                  <li key={i}>{a}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {canAnalytics && (
-            <Link to="/analytics" className="mt-4 inline-block">
-              <Button variant="secondary" size="sm">View Analytics</Button>
-            </Link>
-          )}
-        </Card>
+      {canDigest && (
+        <DailyPulseCard
+          pulse={pulse}
+          canAnalytics={canAnalytics}
+          canInventory={restaurant && hasPlanFeature(restaurant, 'inventory')}
+        />
       )}
+
+      {canRepeatCustomer && restaurantId && <ChurnPanel restaurantId={restaurantId} />}
 
       {/* Staff alerts: order ready */}
       {readyAlerts.length > 0 && (

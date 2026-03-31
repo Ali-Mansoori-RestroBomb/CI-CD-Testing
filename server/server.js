@@ -11,7 +11,7 @@ import { Server } from 'socket.io';
 import connectDB from './src/config/db.js';
 import app from './src/app.js';
 import { attachOrderSocket } from './src/sockets/order.socket.js';
-import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron } from './src/services/cron.service.js';
+import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron } from './src/services/cron.service.js';
 
 const PORT = process.env.PORT || 5000;
 const ALLOWED_PORTS = [5173, 5174, 5175, 5176, 5177, 5178, 5179, 5180];
@@ -73,6 +73,10 @@ connectDB().then(() => {
     startStockResetCron();
     startFrequentItemsCron();
     startPeakHourPrepWhatsAppCron();
+    startDailyPulseCron();
+    startDeadHourOfferCron();
+    startChurnScanCron();
+    startPrepPredictorCron();
   }
   server.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);

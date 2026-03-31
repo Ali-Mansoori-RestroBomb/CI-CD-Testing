@@ -29,6 +29,7 @@ import LeadsPage from './pages/superadmin/LeadsPage.jsx';
 import CreateRestaurantPage from './pages/superadmin/CreateRestaurantPage.jsx';
 import RestaurantsPage from './pages/superadmin/RestaurantsPage.jsx';
 import AnalyticsPage from './pages/owner/AnalyticsPage.jsx';
+import MenuDoctor from './pages/owner/MenuDoctor.jsx';
 import TableMapPage from './pages/owner/TableMapPage.jsx';
 import TablesPage from './pages/owner/TablesPage.jsx';
 import TakeOrderPage from './pages/owner/TakeOrderPage.jsx';
@@ -38,6 +39,7 @@ import ServiceSlotsPage from './pages/owner/ServiceSlotsPage.jsx';
 import MarketingPage from './pages/owner/MarketingPage.jsx';
 import PaymentSettingsPage from './pages/owner/PaymentSettingsPage.jsx';
 import InventoryPage from './pages/owner/InventoryPage.jsx';
+import PrepToday from './pages/owner/PrepToday.jsx';
 import ShiftReportsPage from './pages/owner/ShiftReportsPage.jsx';
 import SettingsPage from './pages/owner/SettingsPage.jsx';
 import SwitchGuidePage from './pages/help/SwitchGuidePage.jsx';
@@ -58,6 +60,7 @@ function App() {
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="dashboard" element={<Dashboard />} />
           <Route path="analytics" element={<AnalyticsPage />} />
+          <Route path="menu-doctor" element={<MenuDoctor />} />
           <Route path="menu" element={<MenuManager />} />
           <Route path="menu/upsell" element={<UpsellConfig />} />
           <Route path="menu/intelligence" element={<MenuIntelligencePage />} />
@@ -76,6 +79,7 @@ function App() {
           <Route path="marketing" element={<MarketingPage />} />
           <Route path="payments" element={<PaymentSettingsPage />} />
           <Route path="inventory" element={<InventoryPage />} />
+          <Route path="prep-today" element={<PrepToday />} />
           <Route path="shift-reports" element={<ShiftReportsPage />} />
           <Route path="onboarding" element={<OnboardingWizard />} />
           <Route path="onboarding/menu" element={<MenuFirst />} />

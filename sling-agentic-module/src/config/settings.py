@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DEPRECATED_PRIMARY_MODELS = {
+    # Anthropic returns 404 for many accounts on this id; prefer Haiku 4.5
+    "claude-3-5-haiku-20241022": "claude-haiku-4-5-20251001",
+}
 
 
 class Settings(BaseSettings):
@@ -29,13 +35,23 @@ class Settings(BaseSettings):
 
     # Anthropic / Claude (primary LLM for RestroBomb)
     anthropic_api_key: str = ""
-    primary_model: str = "claude-3-5-haiku-20241022"
+    # Use a model id your Anthropic key supports (Haiku 4.5; older claude-3-5-haiku-20241022 may 404)
+    primary_model: str = "claude-haiku-4-5-20251001"
     smart_model: str = "claude-sonnet-4-20250514"
+
+    @field_validator("primary_model", mode="after")
+    @classmethod
+    def map_deprecated_primary_model(cls, v: str) -> str:
+        return _DEPRECATED_PRIMARY_MODELS.get(v, v)
 
     # Brain service
     brain_port: int = 8080
     brain_host: str = "127.0.0.1"
     llm_session_budget_usd: float = 0.50
+
+    # Node internal API — write tools (must match server BRAIN_INTERNAL_SECRET)
+    node_internal_url: str = "http://127.0.0.1:5000"
+    node_internal_secret: str = ""
 
     # Existing Sling agent settings (for LangGraph nodes)
     local_api_base: str = "http://localhost:11434"

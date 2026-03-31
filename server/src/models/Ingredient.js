@@ -10,6 +10,7 @@ const IngredientSchema = new Schema(
     currentStock: { type: Number, default: 0 },
     minimumStock: { type: Number, default: 0 },
     costPerUnit: { type: Number, default: 0 },
+    expiryDate: { type: Date, default: null },
     category: {
       type: String,
       enum: ['Dairy', 'Produce', 'Dry Goods', 'Beverages', 'Meat', 'Spices', 'Oils', 'Bakery', 'Other'],

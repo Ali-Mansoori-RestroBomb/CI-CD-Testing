@@ -1,0 +1,556 @@
+"""Owner query tools — read from MongoDB, write via Node.js internal API."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+import httpx
+import structlog
+from bson import ObjectId
+
+from src.config.database import get_mongo_client
+from src.config.settings import settings
+
+log = structlog.get_logger()
+
+TOOL_TIMEOUT_SECONDS = 5.0
+
+
+def _get_db():
+    client = get_mongo_client()
+    if client is None:
+        return None
+    return client.get_default_database()
+
+
+def _parse_rid(restaurant_id: str):
+    try:
+        return ObjectId(restaurant_id) if len(restaurant_id) == 24 else restaurant_id
+    except Exception:
+        return restaurant_id
+
+
+def _parse_iso(iso_str: str | None) -> datetime | None:
+    if not iso_str:
+        return None
+    try:
+        return datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _time_filter(time_start: str | None, time_end: str | None) -> dict:
+    filt: dict = {}
+    start = _parse_iso(time_start)
+    end = _parse_iso(time_end)
+    if start or end:
+        filt["createdAt"] = {}
+        if start:
+            filt["createdAt"]["$gte"] = start
+        if end:
+            filt["createdAt"]["$lt"] = end
+    return filt
+
+
+async def query_orders(
+    restaurant_id: str,
+    time_start: str | None = None,
+    time_end: str | None = None,
+    group_by: str | None = None,
+    dish_name: str | None = None,
+    category: str | None = None,
+    limit: int = 500,
+) -> dict:
+    """Query orders: total count, revenue, avg order value, grouped breakdown."""
+    db = _get_db()
+    if db is None:
+        return {"total_orders": 0, "total_revenue": 0, "avg_order_value": 0, "orders_by_group": []}
+
+    rid = _parse_rid(restaurant_id)
+    match: dict = {"restaurantId": rid, "status": {"$in": ["served", "delivered"]}}
+    match.update(_time_filter(time_start, time_end))
+
+    if dish_name:
+        match["items.name"] = {"$regex": dish_name, "$options": "i"}
+
+    coll = db["orders"]
+    cursor = coll.find(match, {"items": 1, "total": 1, "createdAt": 1}).limit(limit)
+    orders = await cursor.to_list(length=limit)
+
+    menu_coll = db["menuitems"]
+
+    async def line_category(line: dict) -> str:
+        if line.get("category"):
+            return str(line["category"])
+        mid = line.get("menuItemId")
+        if mid:
+            doc = await menu_coll.find_one({"_id": mid}, {"category": 1})
+            return (doc or {}).get("category") or "Uncategorized"
+        return "Uncategorized"
+
+    if category:
+        filtered = []
+        for o in orders:
+            keep = False
+            for item in o.get("items") or []:
+                cat_name = await line_category(item)
+                if category.lower() in cat_name.lower():
+                    keep = True
+                    break
+            if keep:
+                filtered.append(o)
+        orders = filtered
+
+    total_revenue = sum(float(o.get("total") or 0) for o in orders)
+    total_orders = len(orders)
+    avg_value = total_revenue / total_orders if total_orders else 0
+
+    groups = []
+    if group_by == "day":
+        by_day: dict = {}
+        for o in orders:
+            day = o["createdAt"].strftime("%Y-%m-%d") if o.get("createdAt") else "unknown"
+            by_day.setdefault(day, {"date": day, "orders": 0, "revenue": 0})
+            by_day[day]["orders"] += 1
+            by_day[day]["revenue"] += float(o.get("total") or 0)
+        groups = sorted(by_day.values(), key=lambda x: x["date"])
+    elif group_by == "weekday":
+        by_wd: dict = {}
+        for o in orders:
+            wd = o["createdAt"].strftime("%A") if o.get("createdAt") else "unknown"
+            by_wd.setdefault(wd, {"weekday": wd, "orders": 0, "revenue": 0})
+            by_wd[wd]["orders"] += 1
+            by_wd[wd]["revenue"] += float(o.get("total") or 0)
+        groups = list(by_wd.values())
+    elif group_by == "hour":
+        by_hr: dict = {}
+        for o in orders:
+            hr = o["createdAt"].hour if o.get("createdAt") else 0
+            label = f"{hr:02d}:00"
+            by_hr.setdefault(label, {"hour": label, "orders": 0, "revenue": 0})
+            by_hr[label]["orders"] += 1
+            by_hr[label]["revenue"] += float(o.get("total") or 0)
+        groups = sorted(by_hr.values(), key=lambda x: x["hour"])
+    elif group_by == "dish":
+        by_dish: dict = {}
+        for o in orders:
+            for item in o.get("items") or []:
+                name = item.get("name") or "Unknown"
+                by_dish.setdefault(name, {"name": name, "quantity": 0, "revenue": 0})
+                qty = int(item.get("quantity") or 0)
+                price = float(item.get("price") or 0)
+                by_dish[name]["quantity"] += qty
+                by_dish[name]["revenue"] += price * qty
+        groups = sorted(by_dish.values(), key=lambda x: x["revenue"], reverse=True)
+    elif group_by == "category":
+        by_cat: dict = {}
+        for o in orders:
+            for item in o.get("items") or []:
+                cat = await line_category(item)
+                by_cat.setdefault(cat, {"category": cat, "orders": 0, "revenue": 0})
+                by_cat[cat]["orders"] += 1
+                by_cat[cat]["revenue"] += float(item.get("price") or 0) * int(item.get("quantity") or 0)
+        groups = sorted(by_cat.values(), key=lambda x: x["revenue"], reverse=True)
+
+    return {
+        "total_orders": total_orders,
+        "total_revenue": round(total_revenue, 2),
+        "avg_order_value": round(avg_value, 2),
+        "orders_by_group": groups[:50],
+    }
+
+
+async def query_top_items(
+    restaurant_id: str,
+    time_start: str | None = None,
+    time_end: str | None = None,
+    sort_by: str = "quantity",
+    limit: int = 10,
+    category: str | None = None,
+) -> dict:
+    """Top-selling items by quantity or revenue."""
+    db = _get_db()
+    if db is None:
+        return {"items": []}
+
+    rid = _parse_rid(restaurant_id)
+    match: dict = {"restaurantId": rid, "status": {"$in": ["served", "delivered"]}}
+    match.update(_time_filter(time_start, time_end))
+
+    coll = db["orders"]
+    cursor = coll.find(match, {"items": 1}).limit(1000)
+    orders = await cursor.to_list(length=1000)
+
+    menu_coll = db["menuitems"]
+    items: dict = {}
+    for o in orders:
+        for line in o.get("items") or []:
+            name = line.get("name") or "Unknown"
+            cat = line.get("category")
+            if not cat and line.get("menuItemId"):
+                doc = await menu_coll.find_one({"_id": line["menuItemId"]}, {"category": 1})
+                cat = (doc or {}).get("category") or "Uncategorized"
+            else:
+                cat = cat or "Uncategorized"
+            if category and cat.lower() != category.lower():
+                continue
+            items.setdefault(name, {"name": name, "category": cat, "quantity": 0, "revenue": 0})
+            qty = int(line.get("quantity") or 0)
+            price = float(line.get("price") or 0)
+            items[name]["quantity"] += qty
+            items[name]["revenue"] += price * qty
+
+    sort_key = "quantity" if sort_by == "quantity" else "revenue"
+    sorted_items = sorted(items.values(), key=lambda x: x[sort_key], reverse=True)[:limit]
+
+    for item in sorted_items:
+        doc = await menu_coll.find_one(
+            {"restaurantId": rid, "name": {"$regex": f"^{item['name']}$", "$options": "i"}},
+            {"avgRating": 1},
+        )
+        item["avg_rating"] = doc.get("avgRating") if doc else None
+
+    return {"items": sorted_items}
+
+
+async def query_item_performance(
+    restaurant_id: str,
+    item_name_or_id: str,
+    time_start: str | None = None,
+    time_end: str | None = None,
+) -> dict:
+    """Detailed performance for a single item: orders, revenue, reviews, trend."""
+    db = _get_db()
+    if db is None:
+        return {
+            "name": item_name_or_id,
+            "orders": 0,
+            "revenue": 0,
+            "avg_rating": None,
+            "reviews": [],
+            "trend_vs_prev_period": None,
+        }
+
+    rid = _parse_rid(restaurant_id)
+    match: dict = {
+        "restaurantId": rid,
+        "status": {"$in": ["served", "delivered"]},
+        "items.name": {"$regex": item_name_or_id, "$options": "i"},
+    }
+    match.update(_time_filter(time_start, time_end))
+
+    coll = db["orders"]
+    cursor = coll.find(match, {"items": 1, "createdAt": 1}).limit(1000)
+    orders = await cursor.to_list(length=1000)
+
+    total_qty = 0
+    total_rev = 0.0
+    for o in orders:
+        for line in o.get("items") or []:
+            if item_name_or_id.lower() in (line.get("name") or "").lower():
+                qty = int(line.get("quantity") or 0)
+                price = float(line.get("price") or 0)
+                total_qty += qty
+                total_rev += price * qty
+
+    review_coll = db["reviews"]
+    review_match: dict = {
+        "restaurantId": rid,
+        "dishRatings.menuItemName": {"$regex": item_name_or_id, "$options": "i"},
+    }
+    review_match.update(_time_filter(time_start, time_end))
+    review_cursor = review_coll.find(review_match, {"dishRatings": 1, "createdAt": 1}).limit(20)
+    raw_reviews = await review_cursor.to_list(length=20)
+
+    reviews = []
+    ratings = []
+    for r in raw_reviews:
+        for dr in r.get("dishRatings") or []:
+            if item_name_or_id.lower() in (dr.get("menuItemName") or "").lower():
+                star = dr.get("stars")
+                reviews.append({
+                    "stars": star,
+                    "comment": (dr.get("comment") or "")[:100],
+                    "date": r["createdAt"].isoformat() if r.get("createdAt") else None,
+                })
+                if star is not None:
+                    ratings.append(star)
+
+    avg_rating = round(sum(ratings) / len(ratings), 1) if ratings else None
+
+    start_dt = _parse_iso(time_start)
+    end_dt = _parse_iso(time_end)
+    trend = None
+    if start_dt and end_dt:
+        period_len = end_dt - start_dt
+        prev_start = start_dt - period_len
+        prev_match: dict = {
+            "restaurantId": rid,
+            "status": {"$in": ["served", "delivered"]},
+            "items.name": {"$regex": item_name_or_id, "$options": "i"},
+            "createdAt": {"$gte": prev_start, "$lt": start_dt},
+        }
+        prev_cursor = coll.find(prev_match, {"items": 1}).limit(1000)
+        prev_orders = await prev_cursor.to_list(length=1000)
+        prev_qty = 0
+        for o in prev_orders:
+            for line in o.get("items") or []:
+                if item_name_or_id.lower() in (line.get("name") or "").lower():
+                    prev_qty += int(line.get("quantity") or 0)
+        if prev_qty > 0:
+            trend = round(((total_qty - prev_qty) / prev_qty) * 100, 1)
+        elif total_qty > 0:
+            trend = 100.0
+
+    return {
+        "name": item_name_or_id,
+        "orders": total_qty,
+        "revenue": round(total_rev, 2),
+        "avg_rating": avg_rating,
+        "reviews": reviews[:10],
+        "trend_vs_prev_period": trend,
+    }
+
+
+async def query_time_patterns(
+    restaurant_id: str,
+    time_start: str | None = None,
+    time_end: str | None = None,
+    granularity: str = "hour",
+) -> dict:
+    """Order patterns by hour, day, or weekday."""
+    db = _get_db()
+    if db is None:
+        return {"patterns": [], "peak": None, "slowest": None}
+
+    rid = _parse_rid(restaurant_id)
+    match: dict = {"restaurantId": rid, "status": {"$in": ["served", "delivered"]}}
+    match.update(_time_filter(time_start, time_end))
+
+    coll = db["orders"]
+    cursor = coll.find(match, {"total": 1, "createdAt": 1}).limit(2000)
+    orders = await cursor.to_list(length=2000)
+
+    buckets: dict = {}
+    for o in orders:
+        dt = o.get("createdAt")
+        if not dt:
+            continue
+        if granularity == "hour":
+            slot = f"{dt.hour:02d}:00"
+        elif granularity == "day":
+            slot = dt.strftime("%Y-%m-%d")
+        elif granularity == "weekday":
+            slot = dt.strftime("%A")
+        else:
+            slot = "all"
+        buckets.setdefault(slot, {"slot": slot, "order_count": 0, "revenue": 0})
+        buckets[slot]["order_count"] += 1
+        buckets[slot]["revenue"] += float(o.get("total") or 0)
+
+    patterns = sorted(buckets.values(), key=lambda x: x["slot"])
+    peak = max(patterns, key=lambda x: x["order_count"]) if patterns else None
+    slowest = min(patterns, key=lambda x: x["order_count"]) if patterns else None
+
+    return {"patterns": patterns, "peak": peak, "slowest": slowest}
+
+
+async def query_reviews(
+    restaurant_id: str,
+    time_start: str | None = None,
+    time_end: str | None = None,
+    min_stars: int | None = None,
+    max_stars: int | None = None,
+    dish_name: str | None = None,
+    limit: int = 20,
+) -> dict:
+    """Review summary: count, avg stars, individual reviews (approved only)."""
+    db = _get_db()
+    if db is None:
+        return {"total": 0, "avg_stars": None, "reviews": []}
+
+    rid = _parse_rid(restaurant_id)
+    match: dict = {"restaurantId": rid, "status": "approved"}
+    match.update(_time_filter(time_start, time_end))
+
+    if dish_name:
+        match["dishRatings.menuItemName"] = {"$regex": dish_name, "$options": "i"}
+
+    coll = db["reviews"]
+    cursor = (
+        coll.find(match, {"dishRatings": 1, "createdAt": 1, "customerName": 1})
+        .sort("createdAt", -1)
+        .limit(limit * 3)
+    )
+    raw = await cursor.to_list(length=limit * 3)
+
+    reviews = []
+    all_ratings = []
+    for r in raw:
+        for dr in r.get("dishRatings") or []:
+            if dish_name and dish_name.lower() not in (dr.get("menuItemName") or "").lower():
+                continue
+            rating = dr.get("stars")
+            if min_stars and rating is not None and rating < min_stars:
+                continue
+            if max_stars and rating is not None and rating > max_stars:
+                continue
+            if rating is not None:
+                all_ratings.append(rating)
+            reviews.append({
+                "dish": dr.get("menuItemName"),
+                "stars": rating,
+                "text": (dr.get("comment") or "")[:120],
+                "date": r["createdAt"].isoformat() if r.get("createdAt") else None,
+            })
+            if len(reviews) >= limit:
+                break
+        if len(reviews) >= limit:
+            break
+
+    avg_stars = round(sum(all_ratings) / len(all_ratings), 1) if all_ratings else None
+    return {"total": len(reviews), "avg_stars": avg_stars, "reviews": reviews[:limit]}
+
+
+async def query_category_breakdown(
+    restaurant_id: str,
+    time_start: str | None = None,
+    time_end: str | None = None,
+) -> dict:
+    """Revenue and order count by menu category."""
+    result = await query_orders(restaurant_id, time_start, time_end, group_by="category")
+    categories = result.get("orders_by_group", [])
+    total_rev = result.get("total_revenue", 0)
+    for cat in categories:
+        cat["pct_of_total"] = round((cat["revenue"] / total_rev * 100), 1) if total_rev else 0
+    return {"categories": categories}
+
+
+async def query_customers(
+    restaurant_id: str,
+    time_start: str | None = None,
+    time_end: str | None = None,
+    sort_by: str = "orders",
+    limit: int = 10,
+) -> dict:
+    """Customer stats from orders."""
+    db = _get_db()
+    if db is None:
+        return {"total_unique": 0, "new_vs_returning": {}, "top": []}
+
+    rid = _parse_rid(restaurant_id)
+    match: dict = {"restaurantId": rid, "status": {"$in": ["served", "delivered"]}}
+    match.update(_time_filter(time_start, time_end))
+
+    coll = db["orders"]
+    cursor = coll.find(match, {"customerName": 1, "customerPhone": 1, "total": 1}).limit(2000)
+    orders = await cursor.to_list(length=2000)
+
+    customers: dict = {}
+    for o in orders:
+        phone = o.get("customerPhone") or o.get("customerName") or "anonymous"
+        customers.setdefault(phone, {"name": o.get("customerName") or "Guest", "orders": 0, "spend": 0})
+        customers[phone]["orders"] += 1
+        customers[phone]["spend"] += float(o.get("total") or 0)
+
+    sort_key = "orders" if sort_by == "orders" else "spend"
+    top = sorted(customers.values(), key=lambda x: x[sort_key], reverse=True)[:limit]
+    new_count = sum(1 for c in customers.values() if c["orders"] == 1)
+    returning = len(customers) - new_count
+
+    return {
+        "total_unique": len(customers),
+        "new_vs_returning": {"new": new_count, "returning": returning},
+        "top": top,
+    }
+
+
+def _internal_headers() -> dict[str, str]:
+    return {
+        "Content-Type": "application/json",
+        "X-Brain-Secret": settings.node_internal_secret,
+    }
+
+
+async def update_item_availability(restaurant_id: str, item_id: str, available: bool) -> dict:
+    """Toggle menu item availability via Node.js internal API."""
+    base = settings.node_internal_url.rstrip("/")
+    url = f"{base}/api/v1/internal/restaurants/{restaurant_id}/menu-items/{item_id}/availability"
+    try:
+        async with httpx.AsyncClient(timeout=TOOL_TIMEOUT_SECONDS) as client:
+            resp = await client.patch(
+                url,
+                json={"available": available},
+                headers=_internal_headers(),
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                return {"success": True, "item_name": data.get("name", ""), "available": available}
+            return {"success": False, "error": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+    except Exception as e:
+        log.error("write_tool_failed", tool="update_item_availability", error=str(e))
+        return {"success": False, "error": str(e)}
+
+
+async def update_item_price(restaurant_id: str, item_id: str, new_price: float) -> dict:
+    """Update menu item price via Node.js internal API."""
+    base = settings.node_internal_url.rstrip("/")
+    url = f"{base}/api/v1/internal/restaurants/{restaurant_id}/menu-items/{item_id}/price"
+    try:
+        async with httpx.AsyncClient(timeout=TOOL_TIMEOUT_SECONDS) as client:
+            resp = await client.patch(
+                url,
+                json={"price": new_price},
+                headers=_internal_headers(),
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                return {
+                    "success": True,
+                    "item_name": data.get("name", ""),
+                    "old_price": data.get("oldPrice"),
+                    "new_price": new_price,
+                }
+            return {"success": False, "error": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+    except Exception as e:
+        log.error("write_tool_failed", tool="update_item_price", error=str(e))
+        return {"success": False, "error": str(e)}
+
+
+async def create_announcement(restaurant_id: str, text: str, target: str = "all") -> dict:
+    """Send announcement via Node.js internal API."""
+    base = settings.node_internal_url.rstrip("/")
+    url = f"{base}/api/v1/internal/restaurants/{restaurant_id}/announcements"
+    try:
+        async with httpx.AsyncClient(timeout=TOOL_TIMEOUT_SECONDS) as client:
+            resp = await client.post(
+                url,
+                json={"text": text, "target": target},
+                headers=_internal_headers(),
+            )
+            if resp.status_code in (200, 201):
+                data = resp.json()
+                return {"success": True, "announcement_id": data.get("id")}
+            return {"success": False, "error": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+    except Exception as e:
+        log.error("write_tool_failed", tool="create_announcement", error=str(e))
+        return {"success": False, "error": str(e)}
+
+
+OWNER_READ_TOOLS = {
+    "query_orders": query_orders,
+    "query_top_items": query_top_items,
+    "query_item_performance": query_item_performance,
+    "query_time_patterns": query_time_patterns,
+    "query_reviews": query_reviews,
+    "query_category_breakdown": query_category_breakdown,
+    "query_customers": query_customers,
+}
+
+OWNER_WRITE_TOOLS = {
+    "update_item_availability": update_item_availability,
+    "update_item_price": update_item_price,
+    "create_announcement": create_announcement,
+}
+
+OWNER_ALL_TOOLS = {**OWNER_READ_TOOLS, **OWNER_WRITE_TOOLS}

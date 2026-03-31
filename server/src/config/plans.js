@@ -50,6 +50,8 @@ const ALL_FALSE = {
   reorderIntelligence: false,
   comboAnalytics: false,
   frequentItems: false,
+  brainAsk: false,
+  deadHourOffers: false,
 };
 
 export const PLAN_FEATURES = {
@@ -90,6 +92,8 @@ export const PLAN_FEATURES = {
     profitabilityAnalytics: false,
     menuMatrix: false,
     purchaseSuggestions: false,
+    brainAsk: true,
+    deadHourOffers: true,
   },
   pro: {
     tableLimit: null,
@@ -121,6 +125,8 @@ export const PLAN_FEATURES = {
     profitabilityAnalytics: true,
     menuMatrix: true,
     purchaseSuggestions: true,
+    brainAsk: true,
+    deadHourOffers: true,
   },
   enterprise: {
     tableLimit: null,
@@ -152,6 +158,8 @@ export const PLAN_FEATURES = {
     profitabilityAnalytics: true,
     menuMatrix: true,
     purchaseSuggestions: true,
+    brainAsk: true,
+    deadHourOffers: true,
   },
   custom: {
     ...ALL_FALSE,
@@ -190,6 +198,7 @@ const CLOUD_STARTER_OVERRIDES = {
   profitabilityAnalytics: false,
   menuMatrix: false,
   purchaseSuggestions: false,
+  deadHourOffers: false,
 };
 
 const CLOUD_GROWTH_OVERRIDES = {
@@ -201,6 +210,7 @@ const CLOUD_GROWTH_OVERRIDES = {
   csvImport: true,
   adaptiveEta: true,
   whatsappKitchenAlerts: true,
+  brainAsk: true,
 };
 
 const CLOUD_PRO_OVERRIDES = {
@@ -210,6 +220,8 @@ const CLOUD_PRO_OVERRIDES = {
   profitabilityAnalytics: true,
   menuMatrix: true,
   purchaseSuggestions: true,
+  brainAsk: true,
+  deadHourOffers: true,
 };
 
 /** India prices: monthly (INR). Yearly = 10 × monthly (2 months free). */
@@ -281,6 +293,8 @@ const CAFE_GROWTH_OVERRIDES = {
   profitabilityAnalytics: false,
   menuMatrix: false,
   purchaseSuggestions: false,
+  brainAsk: true,
+  deadHourOffers: true,
 };
 
 const QSR_STARTER_OVERRIDES = {
@@ -323,6 +337,8 @@ const QSR_GROWTH_OVERRIDES = {
   peakHourAlerts: true,
   upsell: true,
   repeatCustomer: true,
+  brainAsk: true,
+  deadHourOffers: true,
 };
 
 const QSR_PRO_OVERRIDES = {
@@ -337,6 +353,8 @@ const QSR_PRO_OVERRIDES = {
   decisionTreeOptimizer: true,
   reorderIntelligence: true,
   comboAnalytics: true,
+  brainAsk: true,
+  deadHourOffers: true,
 };
 
 /** Template key → { tier, featureOverrides, label, monthlyPrice, yearlyPrice }. */

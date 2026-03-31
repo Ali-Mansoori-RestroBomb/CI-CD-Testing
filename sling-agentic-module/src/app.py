@@ -73,12 +73,55 @@ from src.routes.chat import router as chat_router
 from src.routes.customer import router as customer_router
 from src.routes.pulse import router as pulse_router
 from src.routes.search import router as search_router
+from src.routes.ask import router as ask_router
+from src.routes.menu_doctor import router as menu_doctor_router
+from src.routes.dead_hour import router as dead_hour_router
+from src.routes.inventory import router as inventory_router
+from src.routes.churn import router as churn_router
+from src.routes.offer_engine import router as offer_engine_router
+from src.routes.prep import router as prep_router
 
 app.include_router(mood_router, tags=["brain"])
 app.include_router(chat_router, tags=["brain"])
 app.include_router(customer_router, tags=["brain"])
 app.include_router(pulse_router, tags=["brain"])
 app.include_router(search_router, tags=["brain"])
+app.include_router(ask_router, tags=["brain"])
+app.include_router(menu_doctor_router, tags=["brain"])
+app.include_router(dead_hour_router, tags=["brain"])
+app.include_router(inventory_router, tags=["brain"])
+app.include_router(churn_router, tags=["brain"])
+app.include_router(offer_engine_router, tags=["brain"])
+app.include_router(prep_router, tags=["brain"])
+
+_ask_registered = sorted(
+    {getattr(r, "path", "") for r in app.routes if getattr(r, "path", "") in ("/brain/ask", "/brain/ask/confirm")}
+)
+log.info("brain_ask_routes_registered", paths=_ask_registered)
+_menu_doctor_registered = sorted(
+    {
+        getattr(r, "path", "")
+        for r in app.routes
+        if getattr(r, "path", "").startswith("/brain/menu-doctor")
+    }
+)
+log.info("brain_menu_doctor_routes_registered", paths=_menu_doctor_registered)
+_dead_hour_registered = sorted(
+    {getattr(r, "path", "") for r in app.routes if getattr(r, "path", "") == "/brain/dead-hour/check"}
+)
+log.info("brain_dead_hour_routes_registered", paths=_dead_hour_registered)
+_inventory_registered = sorted(
+    {getattr(r, "path", "") for r in app.routes if getattr(r, "path", "").startswith("/brain/inventory/")}
+)
+log.info("brain_inventory_routes_registered", paths=_inventory_registered)
+_churn_registered = sorted(
+    {getattr(r, "path", "") for r in app.routes if getattr(r, "path", "").startswith("/brain/churn")}
+)
+log.info("brain_churn_routes_registered", paths=_churn_registered)
+_offers_registered = sorted(
+    {getattr(r, "path", "") for r in app.routes if getattr(r, "path", "").startswith("/brain/offers/")}
+)
+log.info("brain_offers_routes_registered", paths=_offers_registered)
 
 
 @app.get("/brain/health")

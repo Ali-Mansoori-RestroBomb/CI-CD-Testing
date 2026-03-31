@@ -8,6 +8,8 @@ import Alert from '../../components/ui/Alert.jsx';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import EmptyState from '../../components/ui/EmptyState.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
+import { hasPlanFeature } from '../../config/plans.js';
+import AIOffersCard from '../../components/owner/AIOffersCard.jsx';
 
 const MAX_BANNERS = 10;
 const TITLE_MAX_LENGTH = 200;
@@ -58,6 +60,7 @@ export default function OffersPage() {
   const [offerSaving, setOfferSaving] = useState(false);
   const [offerFormError, setOfferFormError] = useState('');
   const [menuItems, setMenuItems] = useState([]);
+  const [meRestaurant, setMeRestaurant] = useState(null);
 
   const fetchBanners = () => {
     if (!restaurantId) return;
@@ -81,6 +84,10 @@ export default function OffersPage() {
 
   useEffect(() => {
     fetchBanners();
+    axios
+      .get('/restaurants/me')
+      .then((r) => setMeRestaurant(r.data))
+      .catch(() => setMeRestaurant(null));
   }, [restaurantId]);
 
   useEffect(() => {
@@ -374,6 +381,10 @@ export default function OffersPage() {
         <Alert variant="error" className="mb-6">
           {error}
         </Alert>
+      )}
+
+      {meRestaurant && hasPlanFeature(meRestaurant, 'deadHourOffers') && restaurantId && (
+        <AIOffersCard restaurantId={restaurantId} onActivated={fetchOffers} />
       )}
 
       {loading ? (

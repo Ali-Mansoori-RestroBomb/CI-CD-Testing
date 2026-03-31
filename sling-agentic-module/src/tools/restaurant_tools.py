@@ -10,7 +10,7 @@ from src.config.database import get_mongo_client
 def _get_db():
     """Get the RestroBomb MongoDB database."""
     client = get_mongo_client()
-    if not client:
+    if client is None:
         return None
     return client.get_default_database()
 
@@ -21,7 +21,7 @@ async def get_restaurant_info(restaurant_id: str) -> dict | None:
     Returns { name, segment, cuisine? } or None.
     """
     db = _get_db()
-    if not db:
+    if db is None:
         return None
     try:
         rid = ObjectId(restaurant_id) if len(restaurant_id) == 24 else restaurant_id
@@ -55,7 +55,7 @@ async def get_restaurant_info(restaurant_id: str) -> dict | None:
 async def get_restaurant_search_context(restaurant_id: str) -> dict:
     """Fetch restaurant context for search: priorityItemIds, timezone."""
     db = _get_db()
-    if not db:
+    if db is None:
         return {"priority_ids": [], "timezone": "Asia/Kolkata"}
     try:
         rid = ObjectId(restaurant_id) if len(restaurant_id) == 24 else restaurant_id

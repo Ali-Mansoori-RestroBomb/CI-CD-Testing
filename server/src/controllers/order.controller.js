@@ -28,6 +28,7 @@ import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestion
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
 import { deductRecipeStock } from '../services/inventory.service.js';
 import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
+import { scheduleBrainCustomerMemoryUpdate } from '../services/customerMemory.service.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -1655,6 +1656,10 @@ export async function updateOrderStatus(req, res, next) {
       const pushCtxOfd = await getOrderPushContext(order);
       sendPushForOrder(order._id, 'Out for delivery', 'Your order is on the way.', pushCtxOfd)
         .catch((err) => console.error('[push]', err.message));
+    }
+
+    if (order.status === 'served' || order.status === 'delivered') {
+      scheduleBrainCustomerMemoryUpdate(restaurantId, order);
     }
 
     res.json(order);

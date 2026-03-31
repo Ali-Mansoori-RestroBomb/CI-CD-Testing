@@ -1,8 +1,13 @@
 /**
- * Brain controller — pulse, etc. Proxies to FastAPI brain service.
+ * Brain controller — pulse, Ask Your Restaurant, etc. Proxies to FastAPI brain service.
  */
 
+import mongoose from 'mongoose';
+import MenuItem from '../models/MenuItem.js';
+import Offer from '../models/Offer.js';
+import Restaurant from '../models/Restaurant.js';
 import { brain } from '../services/brainClient.js';
+import { checkAndIncrementBrainBudget } from '../services/brainBudget.js';
 
 function assertOwnerAccess(req) {
   const restaurantId = req.params.restaurantId;
@@ -14,9 +19,210 @@ function assertOwnerAccess(req) {
   return restaurantId;
 }
 
+/** Owner or manager for the same restaurant (Ask Your Restaurant). Pulse stays owner-only. */
+function assertOwnerOrManagerAccess(req) {
+  const restaurantId = req.params.restaurantId;
+  const role = req.user.role;
+  if ((role !== 'owner' && role !== 'manager') || req.user.restaurantId !== restaurantId) {
+    const err = new Error('Forbidden');
+    err.status = 403;
+    throw err;
+  }
+  return restaurantId;
+}
+
+export async function askOwner(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const { question, sessionId, conversationHistory } = req.body ?? {};
+    if (!question || typeof question !== 'string') {
+      return res.status(400).json({ error: 'question required' });
+    }
+
+    const restaurant = await Restaurant.findById(restaurantId).select('name segment plan').lean();
+    if (!restaurant) {
+      return res.status(404).json({ error: 'Restaurant not found' });
+    }
+
+    const planTier = restaurant.plan?.tier || 'starter';
+    const brainBudget = await checkAndIncrementBrainBudget(restaurantId, planTier, 'llm');
+    if (!brainBudget.allowed) {
+      return res.status(429).json({
+        error: 'Daily AI limit reached. Try again tomorrow or upgrade your plan.',
+        code: 'BRAIN_BUDGET',
+      });
+    }
+
+    await brain.ask(
+      {
+        restaurant_id: restaurantId,
+        question: question.trim().slice(0, 500),
+        restaurant_name: restaurant.name || 'Restaurant',
+        segment: RESTAURANT_SEGMENT_LABEL(restaurant.segment),
+        session_id: typeof sessionId === 'string' && sessionId ? sessionId : 'default',
+        conversation_history: Array.isArray(conversationHistory) ? conversationHistory.slice(-12) : undefined,
+      },
+      req,
+      res
+    );
+  } catch (err) {
+    next(err);
+  }
+}
+
+function RESTAURANT_SEGMENT_LABEL(segment) {
+  if (!segment || typeof segment !== 'string') return 'restro';
+  return segment;
+}
+
+export async function confirmAskAction(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const { actionId, tool, params, sessionId } = req.body ?? {};
+    if (!actionId || typeof actionId !== 'string') {
+      return res.status(400).json({ error: 'actionId required' });
+    }
+    if (!tool || typeof tool !== 'string') {
+      return res.status(400).json({ error: 'tool required' });
+    }
+
+    const data = await brain.confirmAction({
+      restaurant_id: restaurantId,
+      action_id: actionId,
+      tool,
+      params: params && typeof params === 'object' ? params : {},
+      session_id: typeof sessionId === 'string' && sessionId ? sessionId : 'default',
+    });
+
+    if (!data) {
+      return res.status(502).json({ error: 'Brain temporarily unavailable' });
+    }
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getPrepToday(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const data = await brain.getPrepPrediction(restaurantId);
+    if (!data) {
+      return res.status(503).json({ error: 'Brain unavailable' });
+    }
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getInventoryAlerts(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const data = await brain.inventoryAlerts(restaurantId);
+    if (!data) {
+      return res.status(503).json({ error: 'Brain temporarily unavailable' });
+    }
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getChurnReport(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const refresh = req.query.refresh === 'true';
+    const report = await brain.churnReport(restaurantId, refresh);
+    if (!report) {
+      return res.status(503).json({ error: 'Brain temporarily unavailable' });
+    }
+    res.json(report);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getOfferSuggestions(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const data = await brain.offerSuggestions(restaurantId);
+    if (!data) {
+      return res.status(503).json({ error: 'Brain temporarily unavailable' });
+    }
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function activateOfferSuggestion(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const { label, type, value, item_ids, duration_minutes, trigger } = req.body ?? {};
+
+    if (trigger !== 'expiring_stock' && trigger !== 'slow_items') {
+      return res.status(400).json({ error: 'Invalid trigger' });
+    }
+
+    const safeLabel = String(label || '').trim().slice(0, 200);
+    if (!safeLabel) {
+      return res.status(400).json({ error: 'label required' });
+    }
+
+    const otype = type === 'fixed' ? 'fixed' : 'percentage';
+    let val = Number(value);
+    if (!Number.isFinite(val)) {
+      return res.status(400).json({ error: 'value required' });
+    }
+    if (otype === 'percentage') {
+      val = Math.max(0, Math.min(100, val));
+    } else {
+      val = Math.max(0, val);
+    }
+
+    const rawIds = Array.isArray(item_ids) ? item_ids : [];
+    const itemIds = rawIds
+      .map((id) => (mongoose.Types.ObjectId.isValid(String(id)) ? new mongoose.Types.ObjectId(String(id)) : null))
+      .filter(Boolean);
+    if (itemIds.length) {
+      const count = await MenuItem.countDocuments({ restaurantId, _id: { $in: itemIds } });
+      if (count !== itemIds.length) {
+        return res.status(400).json({ error: 'One or more item_ids are invalid for this restaurant' });
+      }
+    }
+
+    const duration = Math.min(24 * 60, Math.max(15, Number(duration_minutes) || 240));
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + duration * 60 * 1000);
+    const code = `RB_AI_${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+
+    const newOffer = await Offer.create({
+      restaurantId,
+      label: safeLabel,
+      type: otype,
+      value: val,
+      itemIds: itemIds.length ? itemIds : undefined,
+      code,
+      startAt: now,
+      endAt: expiresAt,
+      isActive: true,
+      maxUses: 100,
+      usageCount: 0,
+      autoSource: trigger,
+      autoGenerated: true,
+      autoApproved: false,
+    });
+
+    res.json({ offer_id: newOffer._id.toString(), code: newOffer.code });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function getPulse(req, res, next) {
   try {
-    const restaurantId = assertOwnerAccess(req);
+    const restaurantId = assertOwnerOrManagerAccess(req);
     const dateStr = req.query.date;
 
     const data = await brain.pulse(restaurantId, dateStr);
@@ -30,9 +236,46 @@ export async function getPulse(req, res, next) {
         actions: [],
         inventory_warnings: [],
         summary: null,
+        order_count: 0,
+        revenue: 0,
+        prev_revenue: 0,
+        prev_order_count: 0,
+        revenue_delta_pct: null,
+        avg_star_rating: null,
+        dead_hours: [],
+        complaint_count: 0,
+        top_items: [],
+        low_performers: [],
       });
     }
 
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getMenuDoctor(req, res, next) {
+  try {
+    const restaurantId = assertOwnerAccess(req);
+    const refresh = req.query.refresh === 'true';
+
+    if (refresh) {
+      const restaurant = await Restaurant.findById(restaurantId).select('plan').lean();
+      const planTier = restaurant?.plan?.tier || 'starter';
+      const brainBudget = await checkAndIncrementBrainBudget(restaurantId, planTier, 'llm');
+      if (!brainBudget.allowed) {
+        return res.status(429).json({
+          error: 'Daily AI limit reached. Try again tomorrow or upgrade your plan.',
+          code: 'BRAIN_BUDGET',
+        });
+      }
+    }
+
+    const data = await brain.menuDoctor(restaurantId, refresh);
+    if (!data) {
+      return res.status(503).json({ error: 'Brain service unavailable' });
+    }
     res.json(data);
   } catch (err) {
     next(err);

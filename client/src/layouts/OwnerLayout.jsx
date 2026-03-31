@@ -7,6 +7,8 @@ import BillRequestAlert from '../components/BillRequestAlert.jsx';
 import StaffCallListener from '../components/StaffCallListener.jsx';
 import PushNotificationPrompt from '../components/PushNotificationPrompt.jsx';
 import PlanExpiryBanner from '../components/PlanExpiryBanner.jsx';
+import AskSpotlight from '../components/owner/AskSpotlight.jsx';
+import AskPanel from '../components/owner/AskPanel.jsx';
 import { RestaurantProvider } from '../context/RestaurantContext.jsx';
 import { useAuthStore } from '../store/authStore.js';
 import { hasPlanFeature, getSegmentPlanName } from '../config/plans.js';
@@ -27,6 +29,7 @@ const NAV_GROUPS = [
   { section: 'Live', links: [
     { to: '/dashboard', label: 'Dashboard', roles: ['owner', 'manager'] },
     { to: '/kitchen', label: 'Kitchen', cafeLabel: 'Pickup Board', cloudLabel: 'KDS', qsrLabel: 'Token Board', roles: ['owner', 'manager', 'supervisor', 'kitchen'] },
+    { to: '/prep-today', label: "Today's prep", feature: 'inventory', roles: ['owner', 'manager'] },
     { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', hideForCloudKitchen: true, hideForQsr: true, roles: ['owner', 'manager', 'supervisor', 'cashier'] },
     { to: '/take-order', label: 'Take order', cafeLabel: 'New order', cloudLabel: 'New order', hideForQsr: true, roles: ['owner', 'manager', 'supervisor'] },
     { to: '/orders', label: 'Orders', roles: ['owner', 'manager', 'supervisor'] },
@@ -42,6 +45,7 @@ const NAV_GROUPS = [
   ]},
   { section: 'Business', links: [
     { to: '/analytics', label: 'Analytics', feature: 'analytics', roles: ['owner'] },
+    { to: '/menu-doctor', label: 'Menu Doctor', feature: 'menuMatrix', roles: ['owner'] },
     { to: '/inventory', label: 'Inventory', feature: 'inventory', roles: ['owner', 'manager'] },
     { to: '/shift-reports', label: 'Shift Reports', feature: 'shiftReports', roles: ['owner', 'manager'] },
     { to: '/payments', label: 'Payments', feature: 'onlinePayments', roles: ['owner', 'manager'] },
@@ -101,8 +105,20 @@ export default function OwnerLayout() {
   const location = useLocation();
   const user = useAuthStore((s) => s.user);
   const [restaurant, setRestaurant] = useState(null);
+  const [askOpen, setAskOpen] = useState(false);
+  const [askInitialQuestion, setAskInitialQuestion] = useState('');
   const refetchRestaurant = useCallback(() => {
     axios.get('/restaurants/me').then(({ data }) => setRestaurant(data)).catch(() => {});
+  }, []);
+
+  const handleAskFromSpotlight = useCallback((question) => {
+    setAskInitialQuestion(question);
+    setAskOpen(true);
+  }, []);
+
+  const closeAskPanel = useCallback(() => {
+    setAskOpen(false);
+    setAskInitialQuestion('');
   }, []);
   useEffect(() => {
     refetchRestaurant();
@@ -170,6 +186,19 @@ export default function OwnerLayout() {
       ) : (
         <RestaurantProvider restaurant={restaurant} refetchRestaurant={refetchRestaurant}>
           {restaurant && <PlanExpiryBanner restaurant={restaurant} />}
+          {restaurant &&
+            (role === 'owner' || role === 'manager') &&
+            hasPlanFeature(restaurant, 'brainAsk') && (
+              <>
+                <AskSpotlight onAsk={handleAskFromSpotlight} />
+                <AskPanel
+                  restaurantId={restaurant._id}
+                  isOpen={askOpen}
+                  onClose={closeAskPanel}
+                  initialQuestion={askInitialQuestion}
+                />
+              </>
+            )}
           <PushNotificationPrompt />
           <AppLayout
             sidebarGroups={sidebarGroups}

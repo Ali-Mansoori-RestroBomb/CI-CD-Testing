@@ -5,6 +5,7 @@ export default {
     extend: {
       fontFamily: {
         sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+        chat: ['"IBM Plex Sans"', 'system-ui', '-apple-system', 'sans-serif'],
       },
       colors: {
         primary: {

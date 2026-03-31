@@ -66,6 +66,7 @@ import {
   RecommendedStrip,
 } from './components/menu/index.js';
 import { getCartCategories } from './hooks/useWaiterNudge.js';
+import ReturningCustomerView from './components/returning/ReturningCustomerView.jsx';
 
 export default function MenuPage({ deliveryOnly = false } = {}) {
   const { restaurantId, tableToken } = useParams();
@@ -114,6 +115,7 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
   const [menuChatInput, setMenuChatInput] = useState('');
   const [moodSuggestions, setMoodSuggestions] = useState([]);
   const [moodDisplayText, setMoodDisplayText] = useState('');
+  const [returningBrain, setReturningBrain] = useState(null);
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
   const [groupId, setGroupId] = useState(null);
   const [joinCode, setJoinCode] = useState('');
@@ -568,6 +570,21 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
         setCustomerPhone(data.customer?.phone ?? customerPhone);
         if (data.isReturning && data.customer?.name) setWelcomeBackName(data.customer.name);
         else setWelcomeBackName('');
+        const b = data?.brain;
+        const showReturning =
+          menu?.repeatCustomer === true &&
+          b &&
+          Array.isArray(b.last_order_items) &&
+          b.last_order_items.length > 0 &&
+          (b.is_returning_customer === true || (b.visit_count ?? 0) > 1);
+        if (showReturning) {
+          setReturningBrain(b);
+          setShowWhoDiningModal(false);
+          saveWhoDiningDone(tableInfo.restaurantId, effectiveTableToken);
+          setView('returning');
+          return;
+        }
+        setReturningBrain(null);
         setShowWhoDiningModal(false);
         saveWhoDiningDone(tableInfo.restaurantId, effectiveTableToken);
         if (menu?.moodEnabled) {
@@ -1042,6 +1059,45 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
       .finally(() => setMenuChatLoading(false));
   };
 
+  if (view === 'returning' && returningBrain) {
+    const sessionBasePath = deliveryOnly ? `/r/${restaurantId}/delivery` : `/r/${restaurantId}/t/${tableToken}`;
+    return (
+      <ReturningCustomerView
+        greeting={returningBrain.greeting || returningBrain.welcome_message}
+        subtext={returningBrain.subtext}
+        lastOrderItems={returningBrain.last_order_items}
+        preferredMood={returningBrain.preferred_mood}
+        restaurantName={restaurantName}
+        showMoodShortcut={menu?.moodEnabled === true && !!(returningBrain.preferred_mood || '').trim()}
+        onReorderLast={() => {
+          for (const row of returningBrain.last_order_items || []) {
+            const id = row.id ?? row.menuItemId;
+            const full = menu?.items?.find((m) => String(m._id) === String(id));
+            if (!full || full.isAvailable === false) continue;
+            const qty = Number(row.qty ?? row.quantity ?? 1) || 1;
+            addToCart(full, qty, undefined, undefined, undefined, 'reorder');
+          }
+          setReturningBrain(null);
+          setView('menu');
+          navigate(sessionBasePath ? `${sessionBasePath}/cart` : 'cart');
+        }}
+        onContinueMenu={() => {
+          setReturningBrain(null);
+          setView('menu');
+        }}
+        onContinueWithMood={() => {
+          const mood = (returningBrain.preferred_mood || '').trim();
+          if (mood) {
+            setMoodSelected(mood);
+            setMoodDisplayText(mood);
+          }
+          setReturningBrain(null);
+          setView('mood');
+        }}
+      />
+    );
+  }
+
   if (view === 'whoDining') {
     const sessionBasePath = deliveryOnly ? `/r/${restaurantId}/delivery` : `/r/${restaurantId}/t/${tableToken}`;
     return (
@@ -1079,6 +1135,7 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
     return (
       <CinematicMoodView
         restaurantName={restaurantName}
+        initialCustomMood={moodDisplayText}
         onSelectMood={(value) => {
           setMoodSelected(value);
           setMoodDisplayText(MOOD_OPTIONS.find((o) => o.value === value)?.label ?? value);

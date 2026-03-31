@@ -1,0 +1,225 @@
+/**
+ * Internal routes for the FastAPI brain — write-backs only.
+ * Protected by X-Brain-Secret === BRAIN_INTERNAL_SECRET. Prefer localhost-only exposure in production.
+ */
+
+import mongoose from 'mongoose';
+import MenuItem from '../models/MenuItem.js';
+import Offer from '../models/Offer.js';
+import Restaurant from '../models/Restaurant.js';
+import { hasPlanFeature } from '../config/plans.js';
+import { deleteAICacheByPattern } from '../services/aiCache.service.js';
+import { sendPushToStaffByRole } from '../services/push.service.js';
+import { recalculateComboSavingsForItem } from '../services/combo.service.js';
+
+export function requireBrainInternal(req, res, next) {
+  const secret = process.env.BRAIN_INTERNAL_SECRET;
+  if (!secret) {
+    return res.status(503).json({ error: 'Internal brain API not configured' });
+  }
+  if (req.get('x-brain-secret') !== secret && req.get('X-Brain-Secret') !== secret) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
+  next();
+}
+
+export async function patchMenuItemAvailability(req, res, next) {
+  try {
+    const { restaurantId, itemId } = req.params;
+    const { available } = req.body ?? {};
+    if (typeof available !== 'boolean') {
+      return res.status(400).json({ error: 'available (boolean) required' });
+    }
+    if (!mongoose.Types.ObjectId.isValid(restaurantId) || !mongoose.Types.ObjectId.isValid(itemId)) {
+      return res.status(400).json({ error: 'Invalid id' });
+    }
+    const setDoc = { isAvailable: available };
+    if (available) {
+      setDoc.unavailableReason = null;
+    }
+    const item = await MenuItem.findOneAndUpdate(
+      { _id: itemId, restaurantId },
+      { $set: setDoc },
+      { new: true, runValidators: true }
+    )
+      .select('name isAvailable')
+      .lean();
+    if (!item) {
+      return res.status(404).json({ error: 'Menu item not found' });
+    }
+    deleteAICacheByPattern(`menu-intelligence:${restaurantId}`).catch(() => {});
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`restaurant:${restaurantId}`).emit('menu:item_updated', {
+        menuItemId: itemId,
+        isAvailable: item.isAvailable,
+      });
+    }
+    res.json({ name: item.name, available: item.isAvailable });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function patchMenuItemPrice(req, res, next) {
+  try {
+    const { restaurantId, itemId } = req.params;
+    const priceRaw = req.body?.price;
+    const newPrice = Number(priceRaw);
+    if (!Number.isFinite(newPrice) || newPrice < 0) {
+      return res.status(400).json({ error: 'price (non-negative number) required' });
+    }
+    if (!mongoose.Types.ObjectId.isValid(restaurantId) || !mongoose.Types.ObjectId.isValid(itemId)) {
+      return res.status(400).json({ error: 'Invalid id' });
+    }
+    const existing = await MenuItem.findOne({ _id: itemId, restaurantId }).select('price name').lean();
+    if (!existing) {
+      return res.status(404).json({ error: 'Menu item not found' });
+    }
+    const oldPrice = existing.price;
+    const item = await MenuItem.findOneAndUpdate(
+      { _id: itemId, restaurantId },
+      { $set: { price: newPrice } },
+      { new: true, runValidators: true }
+    )
+      .select('name price')
+      .lean();
+    recalculateComboSavingsForItem(restaurantId, itemId).catch(() => {});
+    deleteAICacheByPattern(`menu-intelligence:${restaurantId}`).catch(() => {});
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`restaurant:${restaurantId}`).emit('menu:item_updated', {
+        menuItemId: itemId,
+        price: item.price,
+      });
+    }
+    res.json({ name: item.name, oldPrice, newPrice: item.price });
+  } catch (err) {
+    next(err);
+  }
+}
+
+const ANNOUNCE_MAX = 500;
+
+export async function createAnnouncement(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const textRaw = req.body?.text;
+    const text = typeof textRaw === 'string' ? textRaw.trim() : '';
+    if (!text) {
+      return res.status(400).json({ error: 'text required' });
+    }
+    if (!mongoose.Types.ObjectId.isValid(restaurantId)) {
+      return res.status(400).json({ error: 'Invalid restaurant id' });
+    }
+    const safe = text.slice(0, ANNOUNCE_MAX);
+    const updated = await Restaurant.findByIdAndUpdate(
+      restaurantId,
+      { $set: { 'settings.customerAnnouncement': safe } },
+      { new: true, runValidators: true }
+    )
+      .select('settings.customerAnnouncement')
+      .lean();
+    if (!updated) {
+      return res.status(404).json({ error: 'Restaurant not found' });
+    }
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`restaurant:${restaurantId}`).emit('restaurant:announcement', { text: safe });
+    }
+    res.status(201).json({
+      id: `ann_${Date.now()}`,
+      text: safe,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+const DASHBOARD_BASE = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
+
+export async function createAutoOffer(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const { offer, duration_minutes } = req.body ?? {};
+    if (!offer || typeof offer !== 'object') {
+      return res.status(400).json({ error: 'offer object required' });
+    }
+    if (!mongoose.Types.ObjectId.isValid(restaurantId)) {
+      return res.status(400).json({ error: 'Invalid restaurant id' });
+    }
+
+    const restaurant = await Restaurant.findById(restaurantId).select('name plan isSuspended').lean();
+    if (!restaurant || restaurant.isSuspended) {
+      return res.status(404).json({ error: 'Restaurant not found' });
+    }
+    if (!restaurant.plan?.isActive) {
+      return res.status(400).json({ error: 'Plan inactive' });
+    }
+    if (!hasPlanFeature(restaurant, 'deadHourOffers')) {
+      return res.status(403).json({ error: 'deadHourOffers not enabled for this plan' });
+    }
+
+    const label = String(offer.label || '').trim().slice(0, 200);
+    const type = offer.type === 'fixed' ? 'fixed' : 'percentage';
+    let value = Number(offer.value);
+    if (!Number.isFinite(value)) {
+      return res.status(400).json({ error: 'offer.value required' });
+    }
+    if (type === 'percentage') {
+      value = Math.max(0, Math.min(100, value));
+    } else {
+      value = Math.max(0, value);
+    }
+
+    const rawIds = Array.isArray(offer.item_ids) ? offer.item_ids : [];
+    const itemIds = rawIds
+      .map((id) => (mongoose.Types.ObjectId.isValid(String(id)) ? new mongoose.Types.ObjectId(String(id)) : null))
+      .filter(Boolean);
+    if (itemIds.length) {
+      const count = await MenuItem.countDocuments({ restaurantId, _id: { $in: itemIds } });
+      if (count !== itemIds.length) {
+        return res.status(400).json({ error: 'One or more item_ids are invalid for this restaurant' });
+      }
+    }
+
+    const duration = Math.min(24 * 60, Math.max(15, Number(duration_minutes) || 90));
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + duration * 60 * 1000);
+    const code = `RB_DH_${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+
+    const newOffer = await Offer.create({
+      restaurantId,
+      label: label || 'Dead hour special',
+      type,
+      value,
+      itemIds: itemIds.length ? itemIds : undefined,
+      code,
+      startAt: now,
+      endAt: expiresAt,
+      isActive: true,
+      maxUses: 50,
+      usageCount: 0,
+      autoSource: 'dead_hour',
+    });
+
+    try {
+      await sendPushToStaffByRole(
+        restaurantId,
+        ['owner', 'manager'],
+        {
+          title: 'Dead hour offer is live',
+          body: `"${newOffer.label}" — ${duration} min`,
+          url: `${DASHBOARD_BASE}/offers`,
+          tag: 'dead-hour-offer',
+        }
+      );
+    } catch (_) {
+      // non-fatal
+    }
+
+    return res.json({ success: true, offer_id: newOffer._id.toString() });
+  } catch (err) {
+    next(err);
+  }
+}

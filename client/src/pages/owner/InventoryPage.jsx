@@ -11,6 +11,7 @@ import Badge from '../../components/ui/Badge.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import StatCard from '../../components/ui/StatCard.jsx';
+import InventoryAlertBanner from '../../components/owner/InventoryAlertBanner.jsx';
 
 const TABS = [
   { key: 'dashboard', label: 'Stock Overview' },
@@ -53,6 +54,7 @@ export default function InventoryPage() {
   return (
     <div>
       <PageHeader title="Inventory" subtitle="Manage stock, ingredients, suppliers, recipes, and purchase orders" />
+      <InventoryAlertBanner restaurantId={restaurantId} />
       <div className="mb-6 flex gap-1 overflow-x-auto border-b border-gray-200">
         {TABS.map((t) => (
           <button
@@ -127,7 +129,16 @@ function IngredientsTab({ restaurantId }) {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [error, setError] = useState('');
-  const [form, setForm] = useState({ name: '', unit: 'kg', currentStock: '', minimumStock: '', costPerUnit: '', category: 'Other', supplierId: '' });
+  const [form, setForm] = useState({
+    name: '',
+    unit: 'kg',
+    currentStock: '',
+    minimumStock: '',
+    costPerUnit: '',
+    expiryDate: '',
+    category: 'Other',
+    supplierId: '',
+  });
 
   const fetch = useCallback(() => {
     if (!restaurantId) return;
@@ -140,8 +151,24 @@ function IngredientsTab({ restaurantId }) {
 
   useEffect(() => { fetch(); }, [fetch]);
 
+  const toDateInputValue = (iso) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toISOString().slice(0, 10);
+  };
+
   const resetForm = () => {
-    setForm({ name: '', unit: 'kg', currentStock: '', minimumStock: '', costPerUnit: '', category: 'Other', supplierId: '' });
+    setForm({
+      name: '',
+      unit: 'kg',
+      currentStock: '',
+      minimumStock: '',
+      costPerUnit: '',
+      expiryDate: '',
+      category: 'Other',
+      supplierId: '',
+    });
     setEditingId(null);
     setShowForm(false);
   };
@@ -149,7 +176,17 @@ function IngredientsTab({ restaurantId }) {
   const handleSubmit = (e) => {
     e.preventDefault();
     setError('');
-    const payload = { ...form, currentStock: Number(form.currentStock) || 0, minimumStock: Number(form.minimumStock) || 0, costPerUnit: Number(form.costPerUnit) || 0 };
+    const payload = {
+      ...form,
+      currentStock: Number(form.currentStock) || 0,
+      minimumStock: Number(form.minimumStock) || 0,
+      costPerUnit: Number(form.costPerUnit) || 0,
+    };
+    if (form.expiryDate && String(form.expiryDate).trim()) {
+      payload.expiryDate = String(form.expiryDate).trim();
+    } else {
+      payload.expiryDate = null;
+    }
     if (!editingId && payload.supplierId === '') delete payload.supplierId;
     const req = editingId
       ? axios.patch(`/restaurants/${restaurantId}/inventory/ingredients/${editingId}`, payload)
@@ -158,7 +195,16 @@ function IngredientsTab({ restaurantId }) {
   };
 
   const startEdit = (item) => {
-    setForm({ name: item.name, unit: item.unit, currentStock: item.currentStock, minimumStock: item.minimumStock, costPerUnit: item.costPerUnit, category: item.category || 'Other', supplierId: item.supplierId?._id || '' });
+    setForm({
+      name: item.name,
+      unit: item.unit,
+      currentStock: item.currentStock,
+      minimumStock: item.minimumStock,
+      costPerUnit: item.costPerUnit,
+      expiryDate: toDateInputValue(item.expiryDate),
+      category: item.category || 'Other',
+      supplierId: item.supplierId?._id || '',
+    });
     setEditingId(item._id);
     setShowForm(true);
   };
@@ -207,6 +253,14 @@ function IngredientsTab({ restaurantId }) {
               <label className="mb-1 block text-sm font-medium text-gray-700">Cost per Unit (₹)</label>
               <Input type="number" min={0} step="any" value={form.costPerUnit} onChange={(e) => setForm((p) => ({ ...p, costPerUnit: e.target.value }))} />
             </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700">Expiry date</label>
+              <Input
+                type="date"
+                value={form.expiryDate}
+                onChange={(e) => setForm((p) => ({ ...p, expiryDate: e.target.value }))}
+              />
+            </div>
             <div className="sm:col-span-2 lg:col-span-3 flex justify-end gap-2">
               <Button variant="secondary" onClick={resetForm}>Cancel</Button>
               <Button type="submit">{editingId ? 'Update' : 'Add'}</Button>
@@ -223,6 +277,7 @@ function IngredientsTab({ restaurantId }) {
               <th className="px-4 py-3 text-left font-medium text-gray-600">Stock</th>
               <th className="px-4 py-3 text-left font-medium text-gray-600">Min</th>
               <th className="px-4 py-3 text-left font-medium text-gray-600">Cost/Unit</th>
+              <th className="px-4 py-3 text-left font-medium text-gray-600">Expiry</th>
               <th className="px-4 py-3 text-left font-medium text-gray-600">Actions</th>
             </tr></thead>
             <tbody>
@@ -237,6 +292,9 @@ function IngredientsTab({ restaurantId }) {
                   </td>
                   <td className="px-4 py-3 text-gray-500">{item.minimumStock} {item.unit}</td>
                   <td className="px-4 py-3">₹{item.costPerUnit}</td>
+                  <td className="px-4 py-3 text-gray-600">
+                    {item.expiryDate ? toDateInputValue(item.expiryDate) : '—'}
+                  </td>
                   <td className="px-4 py-3">
                     <div className="flex gap-1">
                       <Button variant="secondary" size="sm" onClick={() => startEdit(item)}>Edit</Button>
@@ -245,7 +303,7 @@ function IngredientsTab({ restaurantId }) {
                   </td>
                 </tr>
               ))}
-              {items.length === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center text-gray-400">No ingredients added yet</td></tr>}
+              {items.length === 0 && <tr><td colSpan={7} className="px-4 py-8 text-center text-gray-400">No ingredients added yet</td></tr>}
             </tbody>
           </table>
         </div>

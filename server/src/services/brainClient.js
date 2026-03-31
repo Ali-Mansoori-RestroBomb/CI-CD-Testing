@@ -8,17 +8,31 @@
 const BRAIN_URL = process.env.BRAIN_URL || 'http://127.0.0.1:8080';
 const BRAIN_TIMEOUT_MS = 5000;
 const BRAIN_STREAM_TIMEOUT_MS = 30000;
+/** Pulse generation runs LLM + DB; allow longer than default API calls. */
+const BRAIN_PULSE_GENERATE_TIMEOUT_MS = 120000;
+/** Dead hour check may run LLM + Mongo aggregations. */
+const BRAIN_DEAD_HOUR_TIMEOUT_MS = 60000;
+/** Inventory alerts may run LLM action lines per item. */
+const BRAIN_INVENTORY_ALERTS_TIMEOUT_MS = 60000;
+/** Churn scan: Mongo aggregate + PG replace. */
+const BRAIN_CHURN_TIMEOUT_MS = 120000;
+/** Offer suggestions (LLM + Mongo aggregations). */
+const BRAIN_OFFER_ENGINE_TIMEOUT_MS = 120000;
+/** Prep predictions (Mongo aggregate + Supabase upsert). */
+const BRAIN_PREP_TIMEOUT_MS = 120000;
+/** Profile memory update — fire-and-forget from order completion; allow extra time for DB merge. */
+const BRAIN_CUSTOMER_MEMORY_TIMEOUT_MS = 8000;
 
 /**
  * POST to brain (non-streaming). Returns parsed JSON or null on failure.
  */
-async function post(path, data) {
+async function post(path, data, timeoutMs = BRAIN_TIMEOUT_MS) {
   try {
     const res = await fetch(`${BRAIN_URL}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
-      signal: AbortSignal.timeout(BRAIN_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) throw new Error(`Brain ${res.status}`);
     return await res.json();
@@ -31,12 +45,12 @@ async function post(path, data) {
 /**
  * GET from brain. Returns parsed JSON or null on failure.
  */
-async function get(path) {
+async function get(path, timeoutMs = BRAIN_TIMEOUT_MS) {
   try {
     const res = await fetch(`${BRAIN_URL}${path}`, {
       method: 'GET',
       headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(BRAIN_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) throw new Error(`Brain ${res.status}`);
     return await res.json();
@@ -96,17 +110,54 @@ export const brain = {
   mood: (data) => post('/brain/mood', data),
   search: (data) => post('/brain/search', data),
   identify: (data) => post('/brain/customer/identify', data),
+  /** POST body snake_case: restaurant_id, phone_hash, name?, order_items, preferred_mood? */
+  updateCustomerMemory: (data) =>
+    post('/brain/customer/update-memory', data, BRAIN_CUSTOMER_MEMORY_TIMEOUT_MS),
   nudge: (data) => post('/brain/nudge', data),
   reorder: (data) => post('/brain/reorder', data),
   ask: (data, req, res) => streamPost('/brain/ask', data, req, res),
+  confirmAction: (data) => post('/brain/ask/confirm', data),
   pulse: (restaurantId, dateStr) =>
     get(dateStr ? `/brain/pulse/${restaurantId}?date=${encodeURIComponent(dateStr)}` : `/brain/pulse/${restaurantId}`),
-  menuDoctor: (restaurantId) => get(`/brain/menu-doctor/${restaurantId}`),
+  /** Daily pulse generation (cron). pulse_date YYYY-MM-DD IST report day. */
+  generatePulse: (body) => post('/brain/pulse/generate', body, BRAIN_PULSE_GENERATE_TIMEOUT_MS),
+  checkDeadHour: (body) => post('/brain/dead-hour/check', body, BRAIN_DEAD_HOUR_TIMEOUT_MS),
+  menuDoctor: (restaurantId, refresh = false) =>
+    get(
+      `/brain/menu-doctor/${restaurantId}${refresh ? '?refresh=true' : ''}`,
+      BRAIN_PULSE_GENERATE_TIMEOUT_MS
+    ),
   reviewResponse: (data) => post('/brain/review-response', data),
-  inventoryAlerts: (restaurantId) => get(`/brain/inventory/alerts/${restaurantId}`),
-  generateOffer: (data) => post('/brain/offer/generate', data),
+  inventoryAlerts: (restaurantId) =>
+    get(`/brain/inventory/alerts/${restaurantId}`, BRAIN_INVENTORY_ALERTS_TIMEOUT_MS),
+  churnReport: (restaurantId, refresh = false) =>
+    get(
+      `/brain/churn/${restaurantId}${refresh ? '?refresh=true' : ''}`,
+      BRAIN_CHURN_TIMEOUT_MS
+    ),
+  churnScan: (body) => post('/brain/churn/scan', body, BRAIN_CHURN_TIMEOUT_MS),
+  /** POST body: { restaurant_id } — same suggestions as GET. */
+  generateOffer: (data) => post('/brain/offers/generate', data, BRAIN_OFFER_ENGINE_TIMEOUT_MS),
+  offerSuggestions: (restaurantId) =>
+    get(`/brain/offers/suggestions/${restaurantId}`, BRAIN_OFFER_ENGINE_TIMEOUT_MS),
   pricingSuggestions: (restaurantId) => get(`/brain/pricing/suggestions/${restaurantId}`),
-  prepGuide: (restaurantId, date) => get(`/brain/kitchen/prep/${restaurantId}?date=${date}`),
+  /** Cached or on-the-fly prep sheet for a calendar day (dateStr YYYY-MM-DD optional). */
+  getPrepPrediction: (restaurantId, dateStr) =>
+    get(
+      dateStr
+        ? `/brain/prep/${restaurantId}?date_str=${encodeURIComponent(dateStr)}`
+        : `/brain/prep/${restaurantId}`,
+      BRAIN_PREP_TIMEOUT_MS
+    ),
+  generatePrepPrediction: (body) =>
+    post('/brain/prep/generate', body, BRAIN_PREP_TIMEOUT_MS),
+  prepGuide: (restaurantId, date) =>
+    get(
+      date
+        ? `/brain/prep/${restaurantId}?date_str=${encodeURIComponent(date)}`
+        : `/brain/prep/${restaurantId}`,
+      BRAIN_PREP_TIMEOUT_MS
+    ),
   bottlenecks: (restaurantId) => get(`/brain/kitchen/bottlenecks/${restaurantId}`),
   sequenceOrders: (data) => post('/brain/kitchen/sequence', data),
   staffInsights: (restaurantId) => get(`/brain/staff/insights/${restaurantId}`),

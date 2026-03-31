@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 
 /** Static Hinglish/regional suggestion chips – tap to fill the input (like other AI ordering UIs) */
 const SUGGESTION_CHIPS = [
@@ -16,8 +16,14 @@ export default function CinematicMoodView({
   onCustomMood,
   onSkip,
   suggestionsLoading,
+  initialCustomMood = '',
 }) {
-  const [inputText, setInputText] = useState('');
+  const [inputText, setInputText] = useState(initialCustomMood || '');
+
+  useEffect(() => {
+    const hint = (initialCustomMood || '').trim();
+    if (hint) setInputText(hint);
+  }, [initialCustomMood]);
 
   const handleOrder = () => {
     const trimmed = inputText.trim();

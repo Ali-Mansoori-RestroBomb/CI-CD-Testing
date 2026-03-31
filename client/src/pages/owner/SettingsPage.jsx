@@ -310,8 +310,8 @@ export default function SettingsPage() {
               >
                 Radius (km)
               </button>
-              <button
-                type="button"
+            <button
+              type="button"
                 onClick={() => setDeliveryAreaMode('pincode')}
                 className={`rounded-lg border px-4 py-2 text-sm font-medium ${deliveryAreaMode === 'pincode' ? 'border-primary-500 bg-primary-50' : 'border-gray-200'}`}
               >

@@ -176,6 +176,8 @@ const RestaurantSchema = new Schema(
         },
       },
       frequentItemIds: { type: [Schema.Types.ObjectId], default: undefined },
+      /** Short notice on customer menu (e.g. Ask Your Restaurant broadcast). Max 500 chars. */
+      customerAnnouncement: { type: String, maxlength: 500, default: '' },
     },
     onboarding: {
       phase: {

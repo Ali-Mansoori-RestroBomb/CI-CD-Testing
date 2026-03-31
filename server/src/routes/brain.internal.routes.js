@@ -1,0 +1,30 @@
+import express from 'express';
+import { validateObjectId } from '../middleware/validateObjectId.js';
+import * as brainInternal from '../controllers/brain.internal.controller.js';
+
+const router = express.Router();
+
+router.use(brainInternal.requireBrainInternal);
+
+router.patch(
+  '/restaurants/:restaurantId/menu-items/:itemId/availability',
+  validateObjectId('restaurantId', 'itemId'),
+  brainInternal.patchMenuItemAvailability
+);
+router.patch(
+  '/restaurants/:restaurantId/menu-items/:itemId/price',
+  validateObjectId('restaurantId', 'itemId'),
+  brainInternal.patchMenuItemPrice
+);
+router.post(
+  '/restaurants/:restaurantId/announcements',
+  validateObjectId('restaurantId'),
+  brainInternal.createAnnouncement
+);
+router.post(
+  '/restaurants/:restaurantId/offers/auto-create',
+  validateObjectId('restaurantId'),
+  brainInternal.createAutoOffer
+);
+
+export default router;

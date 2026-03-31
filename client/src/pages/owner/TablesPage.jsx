@@ -112,9 +112,9 @@ export default function TablesPage() {
 
   useEffect(() => {
     if (!isQsr) {
-      fetchBillRequests();
-      const id = setInterval(fetchBillRequests, BILL_REQUESTS_POLL_MS);
-      return () => clearInterval(id);
+    fetchBillRequests();
+    const id = setInterval(fetchBillRequests, BILL_REQUESTS_POLL_MS);
+    return () => clearInterval(id);
     }
   }, [fetchBillRequests, isQsr]);
 
@@ -315,8 +315,8 @@ export default function TablesPage() {
     setThermalPrintLoadingId(table._id);
     setError('');
     const done = () => {
-      setSuccessMessage('Invoice sent to printer');
-      setTimeout(() => setSuccessMessage(''), 4000);
+        setSuccessMessage('Invoice sent to printer');
+        setTimeout(() => setSuccessMessage(''), 4000);
     };
     if (printerType === 'browser') {
       axios
@@ -386,9 +386,9 @@ export default function TablesPage() {
     const counterTable = tables.find((t) => t.tableType === 'counter');
     const counterQrUrl = counterTable?.qrUrl;
 
-    return (
-      <div className="mx-auto max-w-4xl">
-        <PageHeader
+  return (
+    <div className="mx-auto max-w-4xl">
+      <PageHeader
           title="Counter"
           description="Manage your counter QR code and view recent counter orders."
           actions={

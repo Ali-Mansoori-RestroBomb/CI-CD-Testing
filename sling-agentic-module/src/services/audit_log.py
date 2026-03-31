@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import structlog
 from psycopg_pool import AsyncConnectionPool
 
@@ -49,12 +50,13 @@ async def log_brain_action(
     if not pool:
         return
     try:
+        meta_param = json.dumps(metadata, default=str) if metadata is not None else None
         async with pool.connection() as conn:
             await conn.execute(
                 """
                 INSERT INTO brain_audit_log (restaurant_id, action_type, pipeline, model_used,
                     tokens_in, tokens_out, cost_usd, latency_ms, deterministic, metadata)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
                 """,
                 (
                     restaurant_id,
@@ -66,7 +68,7 @@ async def log_brain_action(
                     cost_usd,
                     latency_ms,
                     deterministic,
-                    metadata,
+                    meta_param,
                 ),
             )
     except Exception as e:

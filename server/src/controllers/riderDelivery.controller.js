@@ -1,5 +1,6 @@
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
+import { scheduleBrainCustomerMemoryUpdate } from '../services/customerMemory.service.js';
 
 export async function listMyDeliveries(req, res, next) {
   try {
@@ -78,6 +79,8 @@ export async function markDelivered(req, res, next) {
       );
     }
     await order.save();
+
+    scheduleBrainCustomerMemoryUpdate(restaurantId, order);
 
     const io = req.app.get('io');
     if (io) {

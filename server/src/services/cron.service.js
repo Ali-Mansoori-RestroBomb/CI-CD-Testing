@@ -455,6 +455,280 @@ export function startStockResetCron() {
   console.log('[cron] Stock reset midnight cron started (midnight Asia/Kolkata)');
 }
 
+/** Calendar yesterday YYYY-MM-DD in Asia/Kolkata (pulse report date). */
+function getYesterdayYmdIST() {
+  const parts = new Intl.DateTimeFormat('en', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const day = +parts.find((p) => p.type === 'day').value;
+  const month = +parts.find((p) => p.type === 'month').value;
+  const year = +parts.find((p) => p.type === 'year').value;
+  const ref = new Date(Date.UTC(year, month - 1, day));
+  ref.setUTCDate(ref.getUTCDate() - 1);
+  return ref.toISOString().slice(0, 10);
+}
+
+function formatPulseWhatsApp(restaurantName, pulse) {
+  if (!pulse) return '';
+  const {
+    date: pulseDate,
+    order_count: orderCount = 0,
+    revenue = 0,
+    revenue_delta_pct: revenueDeltaPct,
+    avg_star_rating: avgStar,
+    complaint_count: complaintCount = 0,
+    top_items: topItems = [],
+    actions = [],
+    dead_hours: deadHours = [],
+  } = pulse;
+  const lines = [`*🧠 ${restaurantName} — Daily Pulse*`, `_${pulseDate}_`, ''];
+  let deltaStr = '';
+  if (revenueDeltaPct != null) {
+    const arrow = revenueDeltaPct >= 0 ? '📈' : '📉';
+    const sign = revenueDeltaPct > 0 ? '+' : '';
+    deltaStr = ` (${arrow} ${sign}${revenueDeltaPct}% vs last week)`;
+  }
+  lines.push(`💰 Revenue: ₹${Math.round(revenue)}${deltaStr}`);
+  lines.push(`🧾 Orders: ${orderCount}`);
+  if (avgStar != null) lines.push(`⭐ Avg rating: ${avgStar}/5`);
+  if (complaintCount > 0) lines.push(`⚠️ Complaints: ${complaintCount}`);
+  if (topItems.length) {
+    lines.push('', '*Top dishes:*');
+    topItems.slice(0, 3).forEach((d) => {
+      const rev = d.revenue != null ? ` (₹${Math.round(d.revenue)})` : '';
+      lines.push(`  • ${d.name} — ${d.quantity} sold${rev}`);
+    });
+  }
+  if (deadHours.length) {
+    lines.push('', `💤 Slow slots: ${deadHours.slice(0, 2).join(', ')}`);
+  }
+  if (actions.length) {
+    lines.push('', '*Action for today:*', `  → ${actions[0]}`);
+  }
+  lines.push('', '_powered by RestroBomb_');
+  return lines.join('\n');
+}
+
+/** 6 AM IST: generate yesterday’s pulse; 7 AM IST: WhatsApp owners (digest plan, active). */
+export function startDailyPulseCron() {
+  cron.schedule(
+    '0 6 * * *',
+    async () => {
+      const ymd = getYesterdayYmdIST();
+      try {
+        const restaurants = await Restaurant.find({
+          isSuspended: { $ne: true },
+          'plan.isActive': true,
+        })
+          .select('_id plan')
+          .lean();
+        for (const r of restaurants) {
+          if (!hasPlanFeature(r, 'digest')) continue;
+          try {
+            const result = await brain.generatePulse({
+              restaurant_id: r._id.toString(),
+              pulse_date: ymd,
+            });
+            if (!result) {
+              console.error(`[pulse] generate returned empty for ${r._id}`);
+            }
+          } catch (e) {
+            console.error(`[pulse] generate failed for ${r._id}:`, e.message);
+          }
+        }
+      } catch (e) {
+        console.error('[pulse] generate cron error:', e.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+
+  cron.schedule(
+    '0 7 * * *',
+    async () => {
+      const ymd = getYesterdayYmdIST();
+      try {
+        const restaurants = await Restaurant.find({
+          isSuspended: { $ne: true },
+          'plan.isActive': true,
+          'owner.phone': { $exists: true, $ne: '' },
+        })
+          .select('_id name owner.phone plan')
+          .lean();
+        for (const r of restaurants) {
+          if (!hasPlanFeature(r, 'digest')) continue;
+          try {
+            const pulse = await brain.pulse(r._id.toString(), ymd);
+            if (!pulse || !pulse.order_count) continue;
+            const msg = formatPulseWhatsApp(r.name, pulse);
+            await sendWhatsApp(r.owner.phone, msg);
+          } catch (e) {
+            console.error(`[pulse] whatsapp failed for ${r._id}:`, e.message);
+          }
+        }
+      } catch (e) {
+        console.error('[pulse] whatsapp cron error:', e.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+
+  console.log('[cron] Daily pulse cron started (6:00 + 7:00 Asia/Kolkata)');
+}
+
+/** Hourly at :05 IST: Brain detects dead hour and may create a time-limited offer via internal API. */
+export function startDeadHourOfferCron() {
+  cron.schedule(
+    '5 * * * *',
+    async () => {
+      try {
+        const restaurants = await Restaurant.find({
+          isSuspended: { $ne: true },
+          'plan.isActive': true,
+        })
+          .select('_id plan')
+          .lean();
+        let checked = 0;
+        let fired = 0;
+        for (const r of restaurants) {
+          if (!hasPlanFeature(r, 'deadHourOffers')) continue;
+          checked += 1;
+          try {
+            const result = await brain.checkDeadHour({ restaurant_id: r._id.toString() });
+            if (result?.fired) fired += 1;
+          } catch (e) {
+            console.error(`[dead-hour] check failed for ${r._id}:`, e.message);
+          }
+        }
+        if (fired > 0) {
+          console.log(`[cron] Dead hour: fired ${fired} offer(s), checked ${checked} restaurant(s) with feature`);
+        }
+      } catch (e) {
+        console.error('[cron] Dead hour cron error:', e.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Dead hour offer cron started (:05 each hour Asia/Kolkata)');
+}
+
+/** Daily 2:00 Asia/Kolkata: refresh customer churn scores in Brain (Supabase). */
+export function startChurnScanCron() {
+  cron.schedule(
+    '0 2 * * *',
+    async () => {
+      try {
+        const restaurants = await Restaurant.find({
+          isSuspended: { $ne: true },
+          'plan.isActive': true,
+        })
+          .select('_id plan')
+          .lean();
+        for (const r of restaurants) {
+          if (!hasPlanFeature(r, 'repeatCustomer')) continue;
+          try {
+            await brain.churnScan({ restaurant_id: r._id.toString() });
+          } catch (e) {
+            /* non-fatal */
+          }
+        }
+      } catch (e) {
+        console.error('[churn] cron error:', e.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Churn scan started (02:00 Asia/Kolkata)');
+}
+
+function formatPrepWhatsApp(restaurantName, prediction) {
+  const lines = [
+    `*${restaurantName} — Today's Prep Sheet*`,
+    `_${prediction.weekday}, ${prediction.date}_`,
+    '',
+  ];
+  const slots = ['Lunch', 'Dinner'];
+  for (const slot of slots) {
+    const items = prediction.predictions?.[slot];
+    if (!items?.length) continue;
+    lines.push(`*${slot}:*`);
+    items.slice(0, 5).forEach((i) => {
+      lines.push(`  • ${i.name} — ${i.predicted_qty} portions`);
+    });
+    lines.push('');
+  }
+  lines.push('_powered by RestroBomb_');
+  return lines.join('\n');
+}
+
+/** 05:00 Asia/Kolkata: generate today's prep predictions; 08:00: WhatsApp Growth+ owners with prep summary. */
+export function startPrepPredictorCron() {
+  cron.schedule(
+    '0 5 * * *',
+    async () => {
+      try {
+        const restaurants = await Restaurant.find({
+          isSuspended: { $ne: true },
+          'plan.isActive': true,
+        })
+          .select('_id plan')
+          .lean();
+        for (const r of restaurants) {
+          if (!hasPlanFeature(r, 'inventory')) continue;
+          try {
+            await brain.generatePrepPrediction({ restaurant_id: r._id.toString() });
+          } catch (e) {
+            /* non-fatal */
+          }
+        }
+      } catch (e) {
+        console.error('[prep] generate cron error:', e.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+
+  cron.schedule(
+    '0 8 * * *',
+    async () => {
+      try {
+        const restaurants = await Restaurant.find({
+          isSuspended: { $ne: true },
+          'plan.isActive': true,
+          'owner.phone': { $exists: true, $ne: '' },
+        })
+          .select('_id name owner.phone plan')
+          .lean();
+        for (const r of restaurants) {
+          if (!hasPlanFeature(r, 'inventory')) continue;
+          const tier = r.plan?.tier || 'starter';
+          if (!['growth', 'pro', 'enterprise', 'custom'].includes(tier)) continue;
+          try {
+            const prediction = await brain.getPrepPrediction(r._id.toString());
+            if (!prediction?.predictions) continue;
+            const hasAny = Object.values(prediction.predictions).some(
+              (arr) => Array.isArray(arr) && arr.length
+            );
+            if (!hasAny) continue;
+            const msg = formatPrepWhatsApp(r.name || 'Restaurant', prediction);
+            await sendWhatsApp(r.owner.phone, msg);
+          } catch (e) {
+            /* non-fatal */
+          }
+        }
+      } catch (e) {
+        console.error('[prep] whatsapp cron error:', e.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+
+  console.log('[cron] Prep predictor cron started (05:00 generate, 08:00 WhatsApp Asia/Kolkata)');
+}
+
 /** QSR: WhatsApp owner ~1h before predicted peak in UTC (see peakPrepAlert.service.js). */
 export function startPeakHourPrepWhatsAppCron() {
   cron.schedule('10 * * * *', async () => {

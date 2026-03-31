@@ -49,6 +49,8 @@ const ALL_FALSE = {
   reorderIntelligence: false,
   comboAnalytics: false,
   frequentItems: false,
+  brainAsk: false,
+  deadHourOffers: false,
 };
 
 const QSR_STARTER_OVERRIDES = {
@@ -91,6 +93,7 @@ const QSR_GROWTH_OVERRIDES = {
   peakHourAlerts: true,
   upsell: true,
   repeatCustomer: true,
+  brainAsk: true,
 };
 
 const QSR_PRO_OVERRIDES = {
@@ -105,6 +108,8 @@ const QSR_PRO_OVERRIDES = {
   decisionTreeOptimizer: true,
   reorderIntelligence: true,
   comboAnalytics: true,
+  brainAsk: true,
+  deadHourOffers: true,
 };
 
 export const PLAN_FEATURES = {
@@ -143,6 +148,8 @@ export const PLAN_FEATURES = {
     profitabilityAnalytics: false,
     menuMatrix: false,
     purchaseSuggestions: false,
+    brainAsk: true,
+    deadHourOffers: true,
   },
   pro: {
     tableLimit: null,
@@ -173,6 +180,7 @@ export const PLAN_FEATURES = {
     profitabilityAnalytics: true,
     menuMatrix: true,
     purchaseSuggestions: true,
+    brainAsk: true,
   },
   enterprise: {
     tableLimit: null,
@@ -203,6 +211,7 @@ export const PLAN_FEATURES = {
     profitabilityAnalytics: true,
     menuMatrix: true,
     purchaseSuggestions: true,
+    brainAsk: true,
   },
   custom: {
     ...ALL_FALSE,
@@ -283,6 +292,8 @@ export const SEGMENT_PLAN_TEMPLATES = {
       inventory: true,
       shiftReports: true,
       splitBill: true,
+      brainAsk: true,
+      deadHourOffers: true,
     },
   },
   restaurant_starter: {
@@ -341,6 +352,8 @@ export const SEGMENT_PLAN_TEMPLATES = {
       csvImport: true,
       adaptiveEta: true,
       whatsappKitchenAlerts: true,
+      brainAsk: true,
+      deadHourOffers: true,
     },
   },
   cloud_pro: {
@@ -368,6 +381,8 @@ export const SEGMENT_PLAN_TEMPLATES = {
       profitabilityAnalytics: true,
       menuMatrix: true,
       purchaseSuggestions: true,
+      brainAsk: true,
+      deadHourOffers: true,
     },
   },
   qsr_starter: {
@@ -460,7 +475,7 @@ export const FEATURE_KEYS_ORDERING = [
 ];
 export const FEATURE_KEYS_CAFE = ['cafeMode', 'sizeNudge', 'upsell', 'repeatCustomer'];
 export const FEATURE_KEYS_RESTAURANT = ['waveKds', 'customerCourseTracking', 'adaptiveEta'];
-export const FEATURE_KEYS_AI = ['kitchenNarrator', 'captainApp', 'whatsappKitchenAlerts'];
+export const FEATURE_KEYS_AI = ['kitchenNarrator', 'captainApp', 'whatsappKitchenAlerts', 'brainAsk', 'deadHourOffers'];
 export const FEATURE_KEYS_ANALYTICS = ['analytics', 'csvImport', 'digest', 'push', 'mood'];
 export const FEATURE_KEYS_POS_INVENTORY = ['inventory', 'shiftReports', 'splitBill', 'profitabilityAnalytics', 'menuMatrix', 'purchaseSuggestions'];
 
@@ -522,6 +537,8 @@ export const FEATURE_LABELS = {
   waveKds: 'Wave KDS (Rail Mode, stations)',
   customerCourseTracking: 'Customer course tracking (PWA progress bar)',
   kitchenNarrator: 'Kitchen Narrator (Claude on KDS)',
+  brainAsk: 'Ask your restaurant (owner AI Q&A)',
+  deadHourOffers: 'Auto dead-hour offers (Brain)',
   adaptiveEta: 'Adaptive ETA learning',
   captainApp: 'Captain App',
   whatsappKitchenAlerts: 'WhatsApp kitchen alerts',
@@ -569,6 +586,8 @@ export const FEATURE_DESCRIPTIONS = {
   waveKds: 'Course-based cooking stages (Starters → Mains → Drinks).',
   customerCourseTracking: 'PWA shows progress bar for course completion.',
   kitchenNarrator: 'Claude AI reads order aloud on KDS for hands-free.',
+  brainAsk: 'Natural-language questions in the dashboard: sales, menu, reviews; optional confirmable actions.',
+  deadHourOffers: 'During slow weekday hours, the Brain may create a short-lived discount offer and notify staff.',
   adaptiveEta: 'ETA learns from your kitchen’s actual prep times.',
   captainApp: 'Approve or reject room service orders before kitchen.',
   whatsappKitchenAlerts: 'WhatsApp alerts to kitchen on new orders.',
@@ -619,6 +638,8 @@ export const FEATURE_PRICES_INR = {
   waveKds: 300,
   customerCourseTracking: 50,
   kitchenNarrator: 300,
+  brainAsk: 150,
+  deadHourOffers: 100,
   adaptiveEta: 50,
   captainApp: 100,
   whatsappKitchenAlerts: 50,

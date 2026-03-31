@@ -36,13 +36,19 @@ export async function listIngredients(req, res, next) {
 export async function createIngredient(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { name, unit, currentStock, minimumStock, costPerUnit, category, supplierId } = req.body;
+    const { name, unit, currentStock, minimumStock, costPerUnit, category, supplierId, expiryDate } = req.body;
     if (!name || !unit) return res.status(400).json({ error: 'Name and unit are required' });
+    let expiry = null;
+    if (expiryDate != null && expiryDate !== '') {
+      const d = new Date(expiryDate);
+      if (!Number.isNaN(d.getTime())) expiry = d;
+    }
     const item = await Ingredient.create({
       restaurantId, name, unit,
       currentStock: Number(currentStock) || 0,
       minimumStock: Number(minimumStock) || 0,
       costPerUnit: Number(costPerUnit) || 0,
+      expiryDate: expiry,
       category: category || 'Other',
       supplierId: supplierId || undefined,
     });
@@ -55,13 +61,23 @@ export async function createIngredient(req, res, next) {
 export async function updateIngredient(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const allowed = ['name', 'unit', 'currentStock', 'minimumStock', 'costPerUnit', 'category', 'supplierId', 'isActive'];
+    const allowed = ['name', 'unit', 'currentStock', 'minimumStock', 'costPerUnit', 'category', 'supplierId', 'isActive', 'expiryDate'];
     const update = {};
     const unset = {};
     for (const key of allowed) {
       if (req.body[key] === undefined) continue;
       if (key === 'supplierId' && (req.body.supplierId === '' || req.body.supplierId === null)) {
         unset.supplierId = '';
+        continue;
+      }
+      if (key === 'expiryDate') {
+        const v = req.body.expiryDate;
+        if (v === '' || v === null) {
+          update.expiryDate = null;
+        } else {
+          const d = new Date(v);
+          update.expiryDate = Number.isNaN(d.getTime()) ? null : d;
+        }
         continue;
       }
       update[key] = req.body[key];

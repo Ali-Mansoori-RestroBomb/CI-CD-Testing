@@ -54,7 +54,7 @@ import {
 import { subscribeOrderStatus, subscribeTableSession, subscribeGroupCart, subscribeTableOrderReady } from '../orderSocket.js';
 import { tryRegisterPushForOrder, isPermissionDenied, getIOSFirstStandaloneKey } from '../utils/push.js';
 import { isIOS, isStandalone } from '../utils/device.js';
-import WhoDiningModal from '../components/menu/WhoDiningModal.jsx';
+import ReturningCustomerView from '../components/returning/ReturningCustomerView.jsx';
 import GoodbyeView from '../components/menu/GoodbyeView.jsx';
 import OrderConfirmation from '../components/menu/OrderConfirmation.jsx';
 import WaterNudgeBanner from '../components/menu/WaterNudgeBanner.jsx';
@@ -117,7 +117,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [complaintView, setComplaintView] = useState(false);
   const [complaintSubmitted, setComplaintSubmitted] = useState(false);
   const [view, setView] = useState('menu');
-  const [showWhoDiningModal, setShowWhoDiningModal] = useState(false);
+  const [returningBrain, setReturningBrain] = useState(null);
+  const [showReturningCustomer, setShowReturningCustomer] = useState(false);
   const [customer, setCustomer] = useState(null);
   const [welcomeBackName, setWelcomeBackName] = useState('');
   const [customerSuggestions, setCustomerSuggestions] = useState([]);
@@ -715,6 +716,74 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     if (stored?.name) setCustomerName(stored.name);
     if (stored?.phone) setCustomerPhone(stored.phone);
   }, [tableInfo?.restaurantId]);
+
+  useEffect(() => {
+    if (isCounterRoute) return;
+    const rid = tableInfo?.restaurantId;
+    if (!rid || !menu?.repeatCustomer) return;
+    const phone = (customerPhone || '').trim();
+    if (!phone) return;
+    const sessKey = `rb_brain_ident_${rid}_${phone}`;
+    try {
+      if (typeof sessionStorage === 'undefined') return;
+      const prev = sessionStorage.getItem(sessKey);
+      if (prev === '1' || prev === 'pending') return;
+      sessionStorage.setItem(sessKey, 'pending');
+    } catch {
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await identifyCustomer(rid, { phone, name: (customerName || '').trim() });
+        if (cancelled) {
+          try {
+            sessionStorage.removeItem(sessKey);
+          } catch {
+            /* ignore */
+          }
+          return;
+        }
+        try {
+          sessionStorage.setItem(sessKey, '1');
+        } catch {
+          /* ignore */
+        }
+        if (data?.isReturning && data?.customer?.name) {
+          setWelcomeBackName(data.customer.name);
+        }
+        const b = data?.brain;
+        const hasLast = Array.isArray(b?.last_order_items) && b.last_order_items.length > 0;
+        const visits = b?.visit_count ?? 0;
+        const returning = b?.is_returning_customer === true || visits > 1;
+        if (!b || !returning || !hasLast) return;
+
+        let dismissed = false;
+        try {
+          dismissed =
+            typeof sessionStorage !== 'undefined' &&
+            sessionStorage.getItem(`rb_ret_dismiss_${rid}_${phone}`) === '1';
+        } catch {
+          dismissed = false;
+        }
+        if (dismissed) return;
+
+        setReturningBrain(b);
+        setShowReturningCustomer(true);
+      } catch {
+        try {
+          sessionStorage.removeItem(sessKey);
+        } catch {
+          /* ignore */
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isCounterRoute, tableInfo?.restaurantId, menu?.repeatCustomer, customerPhone, customerName]);
 
   useEffect(() => {
     const rid = tableInfo?.restaurantId || restaurantId;
@@ -1451,6 +1520,48 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     },
     [addToCart, navigate, sessionBasePath]
   );
+
+  const dismissReturningCustomer = useCallback(() => {
+    const rid = tableInfo?.restaurantId;
+    const phone = (customerPhone || '').trim();
+    try {
+      if (rid && phone && typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem(`rb_ret_dismiss_${rid}_${phone}`, '1');
+      }
+    } catch {
+      /* ignore */
+    }
+    setShowReturningCustomer(false);
+    setReturningBrain(null);
+  }, [tableInfo?.restaurantId, customerPhone]);
+
+  const handleBrainReorderLast = useCallback(() => {
+    const items = returningBrain?.last_order_items;
+    if (!items?.length || !menu?.items) return;
+    for (const row of items) {
+      const id = row.id ?? row.menuItemId;
+      const full = menu.items.find((m) => String(m._id) === String(id));
+      if (!full || full.isAvailable === false || full.availableNow === false) continue;
+      const qty = Number(row.qty ?? row.quantity ?? 1) || 1;
+      addToCart(full, qty, undefined, undefined, undefined, 'reorder');
+    }
+    dismissReturningCustomer();
+    navigate(sessionBasePath ? `${sessionBasePath}/cart` : 'cart');
+  }, [returningBrain, menu?.items, addToCart, dismissReturningCustomer, navigate, sessionBasePath]);
+
+  const handleReturningContinueMenu = useCallback(() => {
+    dismissReturningCustomer();
+  }, [dismissReturningCustomer]);
+
+  const handleReturningContinueMood = useCallback(() => {
+    const mood = (returningBrain?.preferred_mood || '').trim();
+    if (mood) {
+      setMoodSelected(mood);
+      setMoodDisplayText(mood);
+      setSmartBarExpanded(true);
+    }
+    dismissReturningCustomer();
+  }, [returningBrain?.preferred_mood, dismissReturningCustomer]);
 
   const handleRequestBill = () => {
     if (
@@ -2432,6 +2543,19 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   // Tabbed layout: navbar + outlet
   return (
     <CustomerSessionContext.Provider value={contextValue}>
+      {showReturningCustomer && returningBrain && (
+        <ReturningCustomerView
+          greeting={returningBrain.greeting || returningBrain.welcome_message}
+          subtext={returningBrain.subtext}
+          lastOrderItems={returningBrain.last_order_items}
+          preferredMood={returningBrain.preferred_mood}
+          restaurantName={restaurantName}
+          showMoodShortcut={menu?.aiEnabled === true && !!(returningBrain.preferred_mood || '').trim()}
+          onReorderLast={handleBrainReorderLast}
+          onContinueMenu={handleReturningContinueMenu}
+          onContinueWithMood={handleReturningContinueMood}
+        />
+      )}
       {/* ── Order-ready banner ── */}
       {showReadyBanner && (
         <div
