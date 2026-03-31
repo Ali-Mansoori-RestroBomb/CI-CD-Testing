@@ -2,6 +2,14 @@ import mongoose from 'mongoose';
 
 const { Schema } = mongoose;
 
+const PaymentSplitLineSchema = new Schema(
+  {
+    method: { type: String, enum: ['cash', 'upi', 'card', 'online', 'manual'], required: true },
+    amount: { type: Number, required: true },
+  },
+  { _id: false }
+);
+
 const ManualDiscountSchema = new Schema(
   {
     /** percentage | fixed (stored as discountType; API may send `type`) */
@@ -33,6 +41,9 @@ const TableSessionSchema = new Schema(
     /** bcrypt hash of ownerToken issued at creation; used to prove session ownership on resume */
     ownerTokenHash: { type: String },
     partySize: { type: Number },
+    /** Bill / invoice: walk-in guest for this session (owner-entered). */
+    customerName: { type: String, trim: true, maxlength: 120 },
+    customerPhone: { type: String, trim: true, maxlength: 20 },
     payment: {
       status: { type: String, enum: ['unpaid', 'paid', 'partial'], default: 'unpaid' },
       gatewayOrderId: { type: String },
@@ -40,6 +51,8 @@ const TableSessionSchema = new Schema(
       method: { type: String },
       paidAt: { type: Date },
       amount: { type: Number },
+      /** One-close split tender: multiple methods summing to grand total. */
+      split: { type: [PaymentSplitLineSchema], default: undefined },
     },
     manualDiscount: { type: ManualDiscountSchema, default: undefined },
   },

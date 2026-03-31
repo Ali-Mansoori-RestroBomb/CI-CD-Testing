@@ -35,6 +35,43 @@ const WASTE_REASONS = [
   { value: 'other', label: 'Other' },
 ];
 
+/** Hide native number spinners; keeps type="number" for mobile keyboards and parsing. */
+const INVENTORY_NUM_INPUT_CLASS =
+  '[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [-moz-appearance:textfield]';
+
+function InventoryFormDrawer({ open, onClose, title, subtitle, children }) {
+  if (!open) return null;
+  return (
+    <>
+      <div className="fixed inset-0 z-40 bg-black/30" aria-hidden onClick={onClose} />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="inventory-form-drawer-title"
+        className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-gray-200 bg-white shadow-xl"
+      >
+        <div className="flex shrink-0 items-start justify-between gap-2 border-b border-gray-200 px-4 py-3">
+          <div className="min-w-0 pr-2">
+            <h2 id="inventory-form-drawer-title" className="text-base font-semibold text-gray-900">
+              {title}
+            </h2>
+            {subtitle ? <p className="mt-0.5 text-sm text-gray-600">{subtitle}</p> : null}
+          </div>
+          <button
+            type="button"
+            className="shrink-0 rounded-lg p-1 text-gray-500 hover:bg-gray-100"
+            aria-label="Close"
+            onClick={onClose}
+          >
+            ×
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto p-4">{children}</div>
+      </div>
+    </>
+  );
+}
+
 export default function InventoryPage() {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
@@ -123,17 +160,34 @@ function StockDashboard({ restaurantId }) {
 
 function IngredientsTab({ restaurantId }) {
   const [items, setItems] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [error, setError] = useState('');
   const [form, setForm] = useState({ name: '', unit: 'kg', currentStock: '', minimumStock: '', costPerUnit: '', category: 'Other', supplierId: '' });
 
+  const emptyIngredientForm = () => ({
+    name: '',
+    unit: 'kg',
+    currentStock: '',
+    minimumStock: '',
+    costPerUnit: '',
+    category: 'Other',
+    supplierId: '',
+  });
+
   const fetch = useCallback(() => {
     if (!restaurantId) return;
     setLoading(true);
-    axios.get(`/restaurants/${restaurantId}/inventory/ingredients`)
-      .then(({ data }) => setItems(data))
+    Promise.all([
+      axios.get(`/restaurants/${restaurantId}/inventory/ingredients`),
+      axios.get(`/restaurants/${restaurantId}/inventory/suppliers`),
+    ])
+      .then(([ingRes, supRes]) => {
+        setItems(ingRes.data);
+        setSuppliers(supRes.data);
+      })
       .catch(() => setError('Failed to load ingredients'))
       .finally(() => setLoading(false));
   }, [restaurantId]);
@@ -141,9 +195,15 @@ function IngredientsTab({ restaurantId }) {
   useEffect(() => { fetch(); }, [fetch]);
 
   const resetForm = () => {
-    setForm({ name: '', unit: 'kg', currentStock: '', minimumStock: '', costPerUnit: '', category: 'Other', supplierId: '' });
+    setForm(emptyIngredientForm());
     setEditingId(null);
     setShowForm(false);
+  };
+
+  const openAdd = () => {
+    setForm(emptyIngredientForm());
+    setEditingId(null);
+    setShowForm(true);
   };
 
   const handleSubmit = (e) => {
@@ -174,46 +234,83 @@ function IngredientsTab({ restaurantId }) {
     <div className="space-y-4">
       {error && <Alert variant="danger">{error}</Alert>}
       <div className="flex justify-end">
-        <Button onClick={() => { resetForm(); setShowForm(!showForm); }}>{showForm ? 'Cancel' : 'Add Ingredient'}</Button>
+        <Button onClick={() => (showForm ? resetForm() : openAdd())}>{showForm ? 'Cancel' : 'Add Ingredient'}</Button>
       </div>
-      {showForm && (
-        <Card>
-          <form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Name *</label>
-              <Input value={form.name} onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))} required />
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Unit *</label>
-              <select value={form.unit} onChange={(e) => setForm((p) => ({ ...p, unit: e.target.value }))} className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
-                {UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Category</label>
-              <select value={form.category} onChange={(e) => setForm((p) => ({ ...p, category: e.target.value }))} className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
-                {INGREDIENT_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Current Stock</label>
-              <Input type="number" min={0} step="any" value={form.currentStock} onChange={(e) => setForm((p) => ({ ...p, currentStock: e.target.value }))} />
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Minimum Stock</label>
-              <Input type="number" min={0} step="any" value={form.minimumStock} onChange={(e) => setForm((p) => ({ ...p, minimumStock: e.target.value }))} />
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Cost per Unit (₹)</label>
-              <Input type="number" min={0} step="any" value={form.costPerUnit} onChange={(e) => setForm((p) => ({ ...p, costPerUnit: e.target.value }))} />
-            </div>
-            <div className="sm:col-span-2 lg:col-span-3 flex justify-end gap-2">
-              <Button variant="secondary" onClick={resetForm}>Cancel</Button>
-              <Button type="submit">{editingId ? 'Update' : 'Add'}</Button>
-            </div>
-          </form>
-        </Card>
-      )}
+      <InventoryFormDrawer
+        open={showForm}
+        onClose={resetForm}
+        title={editingId ? `Editing: ${form.name || 'Ingredient'}` : 'Add ingredient'}
+        subtitle={editingId ? 'Update details below, then save.' : 'Enter details for the new ingredient.'}
+      >
+        <form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-1">
+          <div>
+            <label className="mb-1 block text-sm font-medium text-gray-700">Name *</label>
+            <Input value={form.name} onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))} required />
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-gray-700">Unit *</label>
+            <select value={form.unit} onChange={(e) => setForm((p) => ({ ...p, unit: e.target.value }))} className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+              {UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-gray-700">Category</label>
+            <select value={form.category} onChange={(e) => setForm((p) => ({ ...p, category: e.target.value }))} className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+              {INGREDIENT_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-gray-700">Supplier (optional)</label>
+            <select
+              value={form.supplierId}
+              onChange={(e) => setForm((p) => ({ ...p, supplierId: e.target.value }))}
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+            >
+              <option value="">None</option>
+              {suppliers.map((s) => (
+                <option key={s._id} value={s._id}>{s.name}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-gray-700">Current Stock</label>
+            <Input
+              type="number"
+              min={0}
+              step="any"
+              className={INVENTORY_NUM_INPUT_CLASS}
+              value={form.currentStock}
+              onChange={(e) => setForm((p) => ({ ...p, currentStock: e.target.value }))}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-gray-700">Minimum Stock</label>
+            <Input
+              type="number"
+              min={0}
+              step="any"
+              className={INVENTORY_NUM_INPUT_CLASS}
+              value={form.minimumStock}
+              onChange={(e) => setForm((p) => ({ ...p, minimumStock: e.target.value }))}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-gray-700">Cost per Unit (₹)</label>
+            <Input
+              type="number"
+              min={0}
+              step="any"
+              className={INVENTORY_NUM_INPUT_CLASS}
+              value={form.costPerUnit}
+              onChange={(e) => setForm((p) => ({ ...p, costPerUnit: e.target.value }))}
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
+            <Button variant="secondary" type="button" onClick={resetForm}>Cancel</Button>
+            <Button type="submit">{editingId ? 'Update' : 'Add'}</Button>
+          </div>
+        </form>
+      </InventoryFormDrawer>
       <Card padding="none">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -227,7 +324,10 @@ function IngredientsTab({ restaurantId }) {
             </tr></thead>
             <tbody>
               {items.map((item) => (
-                <tr key={item._id} className="border-b border-gray-100 hover:bg-gray-50/50">
+                <tr
+                  key={item._id}
+                  className={`border-b border-gray-100 hover:bg-gray-50/50 ${editingId && item._id === editingId ? 'bg-primary-50/60 ring-2 ring-inset ring-primary-500' : ''}`}
+                >
                   <td className="px-4 py-3 font-medium text-gray-900">{item.name}</td>
                   <td className="px-4 py-3 text-gray-600">{item.category}</td>
                   <td className="px-4 py-3">
@@ -275,10 +375,18 @@ function SuppliersTab({ restaurantId }) {
 
   useEffect(() => { fetch(); }, [fetch]);
 
+  const emptySupplierForm = () => ({ name: '', contactName: '', phone: '', email: '', paymentTerms: '', leadTimeDays: '1', notes: '' });
+
   const resetForm = () => {
-    setForm({ name: '', contactName: '', phone: '', email: '', paymentTerms: '', leadTimeDays: '1', notes: '' });
+    setForm(emptySupplierForm());
     setEditingId(null);
     setShowForm(false);
+  };
+
+  const openAdd = () => {
+    setForm(emptySupplierForm());
+    setEditingId(null);
+    setShowForm(true);
   };
 
   const handleSubmit = (e) => {
@@ -291,7 +399,15 @@ function SuppliersTab({ restaurantId }) {
   };
 
   const startEdit = (item) => {
-    setForm({ name: item.name, contactName: item.contactName || '', phone: item.phone || '', email: item.email || '', paymentTerms: item.paymentTerms || '', leadTimeDays: item.leadTimeDays || 1, notes: item.notes || '' });
+    setForm({
+      name: item.name,
+      contactName: item.contactName || '',
+      phone: item.phone || '',
+      email: item.email || '',
+      paymentTerms: item.paymentTerms || '',
+      leadTimeDays: String(item.leadTimeDays ?? 1),
+      notes: item.notes || '',
+    });
     setEditingId(item._id);
     setShowForm(true);
   };
@@ -307,46 +423,56 @@ function SuppliersTab({ restaurantId }) {
     <div className="space-y-4">
       {error && <Alert variant="danger">{error}</Alert>}
       <div className="flex justify-end">
-        <Button onClick={() => { resetForm(); setShowForm(!showForm); }}>{showForm ? 'Cancel' : 'Add Supplier'}</Button>
+        <Button onClick={() => (showForm ? resetForm() : openAdd())}>{showForm ? 'Cancel' : 'Add Supplier'}</Button>
       </div>
-      {showForm && (
-        <Card>
-          <form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Supplier Name *</label>
-              <Input value={form.name} onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))} required />
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Contact Name</label>
-              <Input value={form.contactName} onChange={(e) => setForm((p) => ({ ...p, contactName: e.target.value }))} />
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Phone</label>
-              <Input value={form.phone} onChange={(e) => setForm((p) => ({ ...p, phone: e.target.value }))} />
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Email</label>
-              <Input type="email" value={form.email} onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))} />
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Payment Terms</label>
-              <Input value={form.paymentTerms} onChange={(e) => setForm((p) => ({ ...p, paymentTerms: e.target.value }))} placeholder="e.g. Net 30" />
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Lead Time (days)</label>
-              <Input type="number" min={0} value={form.leadTimeDays} onChange={(e) => setForm((p) => ({ ...p, leadTimeDays: e.target.value }))} />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="mb-1 block text-sm font-medium text-gray-700">Notes</label>
-              <textarea value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" rows={2} />
-            </div>
-            <div className="sm:col-span-2 flex justify-end gap-2">
-              <Button variant="secondary" onClick={resetForm}>Cancel</Button>
-              <Button type="submit">{editingId ? 'Update' : 'Add'}</Button>
-            </div>
-          </form>
-        </Card>
-      )}
+      <InventoryFormDrawer
+        open={showForm}
+        onClose={resetForm}
+        title={editingId ? `Editing: ${form.name || 'Supplier'}` : 'Add supplier'}
+        subtitle={editingId ? 'Update supplier details below.' : 'Enter supplier contact and lead time.'}
+      >
+        <form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-1">
+          <div>
+            <label className="mb-1 block text-sm font-medium text-gray-700">Supplier Name *</label>
+            <Input value={form.name} onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))} required />
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-gray-700">Contact Name</label>
+            <Input value={form.contactName} onChange={(e) => setForm((p) => ({ ...p, contactName: e.target.value }))} />
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-gray-700">Phone</label>
+            <Input value={form.phone} onChange={(e) => setForm((p) => ({ ...p, phone: e.target.value }))} />
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-gray-700">Email</label>
+            <Input type="email" value={form.email} onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))} />
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-gray-700">Payment Terms</label>
+            <Input value={form.paymentTerms} onChange={(e) => setForm((p) => ({ ...p, paymentTerms: e.target.value }))} placeholder="e.g. Net 30" />
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-gray-700">Lead Time (days)</label>
+            <Input
+              type="number"
+              min={0}
+              step="any"
+              className={INVENTORY_NUM_INPUT_CLASS}
+              value={form.leadTimeDays}
+              onChange={(e) => setForm((p) => ({ ...p, leadTimeDays: e.target.value }))}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-gray-700">Notes</label>
+            <textarea value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" rows={2} />
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
+            <Button variant="secondary" type="button" onClick={resetForm}>Cancel</Button>
+            <Button type="submit">{editingId ? 'Update' : 'Add'}</Button>
+          </div>
+        </form>
+      </InventoryFormDrawer>
       <Card padding="none">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -359,7 +485,10 @@ function SuppliersTab({ restaurantId }) {
             </tr></thead>
             <tbody>
               {items.map((item) => (
-                <tr key={item._id} className="border-b border-gray-100 hover:bg-gray-50/50">
+                <tr
+                  key={item._id}
+                  className={`border-b border-gray-100 hover:bg-gray-50/50 ${editingId && item._id === editingId ? 'bg-primary-50/60 ring-2 ring-inset ring-primary-500' : ''}`}
+                >
                   <td className="px-4 py-3 font-medium text-gray-900">{item.name}</td>
                   <td className="px-4 py-3 text-gray-600">{item.contactName || '—'}</td>
                   <td className="px-4 py-3 text-gray-600">{item.phone || '—'}</td>
@@ -416,6 +545,12 @@ function RecipesTab({ restaurantId }) {
     setShowForm(false);
   };
 
+  const openAdd = () => {
+    setForm({ menuItemId: '', yield: '1', ingredients: [] });
+    setEditingRecipeId(null);
+    setShowForm(true);
+  };
+
   const addIngRow = () => setForm((p) => ({ ...p, ingredients: [...p.ingredients, { ingredientId: '', quantity: '' }] }));
 
   const updateIngRow = (idx, field, val) => setForm((p) => {
@@ -470,61 +605,85 @@ function RecipesTab({ restaurantId }) {
 
   if (loading) return <Skeleton className="h-40" />;
 
+  const editingRecipeMenuName =
+    editingRecipeId && recipes.find((x) => x._id === editingRecipeId)?.menuItemId?.name;
+
   return (
     <div className="space-y-4">
       {error && <Alert variant="danger">{error}</Alert>}
       <div className="flex justify-end">
-        <Button onClick={() => { if (showForm) resetForm(); else setShowForm(true); }}>{showForm ? 'Cancel' : 'Add Recipe'}</Button>
+        <Button onClick={() => (showForm ? resetForm() : openAdd())}>{showForm ? 'Cancel' : 'Add Recipe'}</Button>
       </div>
-      {showForm && (
-        <Card title={editingRecipeId ? 'Edit Recipe' : 'Recipe Card'}>
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-sm font-medium text-gray-700">Menu Item *</label>
-                <select
-                  value={form.menuItemId}
-                  onChange={(e) => setForm((p) => ({ ...p, menuItemId: e.target.value }))}
-                  disabled={!!editingRecipeId}
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm disabled:bg-gray-100 disabled:cursor-not-allowed"
-                  required={!editingRecipeId}
-                >
-                  <option value="">Select menu item...</option>
-                  {menuItems.map((m) => <option key={m._id} value={m._id}>{m.name} ({m.category})</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-sm font-medium text-gray-700">Yield (portions)</label>
-                <Input type="number" min={0.01} step="any" value={form.yield} onChange={(e) => setForm((p) => ({ ...p, yield: e.target.value }))} />
-              </div>
+      <InventoryFormDrawer
+        open={showForm}
+        onClose={resetForm}
+        title={editingRecipeId ? `Editing: ${editingRecipeMenuName || 'Recipe'}` : 'Add recipe'}
+        subtitle={editingRecipeId ? 'Adjust yield and ingredient lines, then update.' : 'Link a menu item to its ingredient recipe.'}
+      >
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-1">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700">Menu Item *</label>
+              <select
+                value={form.menuItemId}
+                onChange={(e) => setForm((p) => ({ ...p, menuItemId: e.target.value }))}
+                disabled={!!editingRecipeId}
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm disabled:bg-gray-100 disabled:cursor-not-allowed"
+                required={!editingRecipeId}
+              >
+                <option value="">Select menu item...</option>
+                {menuItems.map((m) => <option key={m._id} value={m._id}>{m.name} ({m.category})</option>)}
+              </select>
             </div>
             <div>
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-sm font-medium text-gray-700">Ingredients</span>
-                <Button variant="secondary" size="sm" onClick={addIngRow} type="button">+ Add Row</Button>
+              <label className="mb-1 block text-sm font-medium text-gray-700">Yield (portions)</label>
+              <Input
+                type="number"
+                min={0.01}
+                step="any"
+                className={INVENTORY_NUM_INPUT_CLASS}
+                value={form.yield}
+                onChange={(e) => setForm((p) => ({ ...p, yield: e.target.value }))}
+              />
+            </div>
+          </div>
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-sm font-medium text-gray-700">Ingredients</span>
+              <Button variant="secondary" size="sm" onClick={addIngRow} type="button">+ Add Row</Button>
+            </div>
+            {form.ingredients.length === 0 && <p className="text-sm text-gray-400">No ingredients added. Click &quot;+ Add Row&quot;.</p>}
+            {form.ingredients.map((row, idx) => (
+              <div key={idx} className="mb-2 flex flex-wrap items-center gap-2">
+                <select value={row.ingredientId} onChange={(e) => updateIngRow(idx, 'ingredientId', e.target.value)} className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm">
+                  <option value="">Select ingredient...</option>
+                  {ingredients.map((ing) => <option key={ing._id} value={ing._id}>{ing.name} ({ing.unit})</option>)}
+                </select>
+                <Input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={row.quantity}
+                  onChange={(e) => updateIngRow(idx, 'quantity', e.target.value)}
+                  placeholder="Qty"
+                  className={`w-24 ${INVENTORY_NUM_INPUT_CLASS}`}
+                />
+                <Button variant="ghost" size="sm" className="text-red-600" onClick={() => removeIngRow(idx)} type="button">×</Button>
               </div>
-              {form.ingredients.length === 0 && <p className="text-sm text-gray-400">No ingredients added. Click &quot;+ Add Row&quot;.</p>}
-              {form.ingredients.map((row, idx) => (
-                <div key={idx} className="mb-2 flex items-center gap-2">
-                  <select value={row.ingredientId} onChange={(e) => updateIngRow(idx, 'ingredientId', e.target.value)} className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm">
-                    <option value="">Select ingredient...</option>
-                    {ingredients.map((ing) => <option key={ing._id} value={ing._id}>{ing.name} ({ing.unit})</option>)}
-                  </select>
-                  <Input type="number" min={0} step="any" value={row.quantity} onChange={(e) => updateIngRow(idx, 'quantity', e.target.value)} placeholder="Qty" className="w-24" />
-                  <Button variant="ghost" size="sm" className="text-red-600" onClick={() => removeIngRow(idx)} type="button">×</Button>
-                </div>
-              ))}
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button variant="secondary" onClick={resetForm} type="button">Cancel</Button>
-              <Button type="submit">{editingRecipeId ? 'Update Recipe' : 'Save Recipe'}</Button>
-            </div>
-          </form>
-        </Card>
-      )}
+            ))}
+          </div>
+          <div className="flex justify-end gap-2 border-t border-gray-100 pt-4">
+            <Button variant="secondary" onClick={resetForm} type="button">Cancel</Button>
+            <Button type="submit">{editingRecipeId ? 'Update Recipe' : 'Save Recipe'}</Button>
+          </div>
+        </form>
+      </InventoryFormDrawer>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {recipes.map((r) => (
-          <Card key={r._id} className="relative">
+          <Card
+            key={r._id}
+            className={`relative ${r._id === editingRecipeId ? 'ring-2 ring-primary-500 ring-offset-2' : ''}`}
+          >
             <div className="mb-2 flex items-start justify-between gap-2">
               <div>
                 <h3 className="font-semibold text-gray-900">{r.menuItemId?.name || 'Unknown item'}</h3>
@@ -594,6 +753,12 @@ function PreparationsTab({ restaurantId }) {
     setShowForm(false);
   };
 
+  const openAdd = () => {
+    setForm({ name: '', category: '', price: '0', yield: '1', ingredients: [] });
+    setEditingId(null);
+    setShowForm(true);
+  };
+
   const addIngRow = () => setForm((p) => ({ ...p, ingredients: [...p.ingredients, { ingredientId: '', quantity: '' }] }));
   const updateIngRow = (idx, field, val) => setForm((p) => {
     const updated = [...p.ingredients];
@@ -651,56 +816,84 @@ function PreparationsTab({ restaurantId }) {
         Preparations are add-ons (chutneys, sauces) with optional price. Link them to menu modifier options in Menu Manager; ingredients deduct when customers order.
       </p>
       <div className="flex justify-end">
-        <Button onClick={() => { if (showForm) resetForm(); else setShowForm(true); }}>{showForm ? 'Cancel' : 'Add Preparation'}</Button>
+        <Button onClick={() => (showForm ? resetForm() : openAdd())}>{showForm ? 'Cancel' : 'Add Preparation'}</Button>
       </div>
-      {showForm && (
-        <Card title={editingId ? 'Edit preparation' : 'New preparation'}>
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-sm font-medium text-gray-700">Name *</label>
-                <Input value={form.name} onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))} required placeholder="e.g. Green chutney" />
-              </div>
-              <div>
-                <label className="mb-1 block text-sm font-medium text-gray-700">Category</label>
-                <Input value={form.category} onChange={(e) => setForm((p) => ({ ...p, category: e.target.value }))} placeholder="Chutney, Sauce…" />
-              </div>
-              <div>
-                <label className="mb-1 block text-sm font-medium text-gray-700">Customer price (₹)</label>
-                <Input type="number" min={0} step="any" value={form.price} onChange={(e) => setForm((p) => ({ ...p, price: e.target.value }))} />
-                <p className="mt-0.5 text-xs text-gray-500">0 = complimentary</p>
-              </div>
-              <div>
-                <label className="mb-1 block text-sm font-medium text-gray-700">Yield (portions)</label>
-                <Input type="number" min={0.01} step="any" value={form.yield} onChange={(e) => setForm((p) => ({ ...p, yield: e.target.value }))} />
-              </div>
+      <InventoryFormDrawer
+        open={showForm}
+        onClose={resetForm}
+        title={editingId ? `Editing: ${form.name || 'Preparation'}` : 'Add preparation'}
+        subtitle={editingId ? 'Update pricing, yield, or ingredient lines.' : 'Create a prep add-on (chutney, sauce, etc.).'}
+      >
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-1">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700">Name *</label>
+              <Input value={form.name} onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))} required placeholder="e.g. Green chutney" />
             </div>
             <div>
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-sm font-medium text-gray-700">Ingredients</span>
-                <Button variant="secondary" size="sm" type="button" onClick={addIngRow}>+ Add Row</Button>
+              <label className="mb-1 block text-sm font-medium text-gray-700">Category</label>
+              <Input value={form.category} onChange={(e) => setForm((p) => ({ ...p, category: e.target.value }))} placeholder="Chutney, Sauce…" />
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700">Customer price (₹)</label>
+              <Input
+                type="number"
+                min={0}
+                step="any"
+                className={INVENTORY_NUM_INPUT_CLASS}
+                value={form.price}
+                onChange={(e) => setForm((p) => ({ ...p, price: e.target.value }))}
+              />
+              <p className="mt-0.5 text-xs text-gray-500">0 = complimentary</p>
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700">Yield (portions)</label>
+              <Input
+                type="number"
+                min={0.01}
+                step="any"
+                className={INVENTORY_NUM_INPUT_CLASS}
+                value={form.yield}
+                onChange={(e) => setForm((p) => ({ ...p, yield: e.target.value }))}
+              />
+            </div>
+          </div>
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-sm font-medium text-gray-700">Ingredients</span>
+              <Button variant="secondary" size="sm" type="button" onClick={addIngRow}>+ Add Row</Button>
+            </div>
+            {form.ingredients.map((row, idx) => (
+              <div key={idx} className="mb-2 flex flex-wrap items-center gap-2">
+                <select value={row.ingredientId} onChange={(e) => updateIngRow(idx, 'ingredientId', e.target.value)} className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm">
+                  <option value="">Select ingredient...</option>
+                  {ingredients.map((ing) => <option key={ing._id} value={ing._id}>{ing.name} ({ing.unit})</option>)}
+                </select>
+                <Input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={row.quantity}
+                  onChange={(e) => updateIngRow(idx, 'quantity', e.target.value)}
+                  placeholder="Qty"
+                  className={`w-24 ${INVENTORY_NUM_INPUT_CLASS}`}
+                />
+                <Button variant="ghost" size="sm" className="text-red-600" type="button" onClick={() => removeIngRow(idx)}>×</Button>
               </div>
-              {form.ingredients.map((row, idx) => (
-                <div key={idx} className="mb-2 flex items-center gap-2">
-                  <select value={row.ingredientId} onChange={(e) => updateIngRow(idx, 'ingredientId', e.target.value)} className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm">
-                    <option value="">Select ingredient...</option>
-                    {ingredients.map((ing) => <option key={ing._id} value={ing._id}>{ing.name} ({ing.unit})</option>)}
-                  </select>
-                  <Input type="number" min={0} step="any" value={row.quantity} onChange={(e) => updateIngRow(idx, 'quantity', e.target.value)} placeholder="Qty" className="w-24" />
-                  <Button variant="ghost" size="sm" className="text-red-600" type="button" onClick={() => removeIngRow(idx)}>×</Button>
-                </div>
-              ))}
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button variant="secondary" type="button" onClick={resetForm}>Cancel</Button>
-              <Button type="submit">{editingId ? 'Update' : 'Create'}</Button>
-            </div>
-          </form>
-        </Card>
-      )}
+            ))}
+          </div>
+          <div className="flex justify-end gap-2 border-t border-gray-100 pt-4">
+            <Button variant="secondary" type="button" onClick={resetForm}>Cancel</Button>
+            <Button type="submit">{editingId ? 'Update' : 'Create'}</Button>
+          </div>
+        </form>
+      </InventoryFormDrawer>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {list.map((p) => (
-          <Card key={p._id} className={!p.isActive ? 'opacity-60' : ''}>
+          <Card
+            key={p._id}
+            className={`${!p.isActive ? 'opacity-60 ' : ''}${editingId && p._id === editingId ? 'ring-2 ring-primary-500 ring-offset-2' : ''}`}
+          >
             <div className="mb-2 flex items-start justify-between gap-2">
               <div>
                 <h3 className="font-semibold text-gray-900">{p.name}</h3>
@@ -866,7 +1059,7 @@ function StockTakeTab({ restaurantId }) {
               <Input
                 type="number"
                 step="any"
-                className="w-28"
+                className={`${INVENTORY_NUM_INPUT_CLASS} w-28`}
                 value={counts[i._id] ?? ''}
                 onChange={(e) => setCounts((p) => ({ ...p, [i._id]: e.target.value }))}
                 placeholder="Count"
@@ -966,11 +1159,22 @@ function PurchaseOrdersTab({ restaurantId }) {
 
   const startReceive = (po) => {
     setReceiveId(po._id);
-    setReceiveItems(po.items.map((i) => ({ ingredientId: i.ingredientId, receivedQty: i.orderedQty })));
+    setReceiveItems(
+      po.items.map((i) => ({
+        ingredientId: i.ingredientId?._id ?? i.ingredientId,
+        receivedQty: String(i.orderedQty ?? ''),
+      }))
+    );
   };
 
   const handleReceive = () => {
-    axios.post(`/restaurants/${restaurantId}/inventory/purchase-orders/${receiveId}/receive`, { items: receiveItems })
+    axios
+      .post(`/restaurants/${restaurantId}/inventory/purchase-orders/${receiveId}/receive`, {
+        items: receiveItems.map((ri) => ({
+          ingredientId: ri.ingredientId,
+          receivedQty: Number(ri.receivedQty) || 0,
+        })),
+      })
       .then(() => { setReceiveId(null); fetchAll(); })
       .catch((err) => setError(err.response?.data?.error || 'Receive failed'));
   };
@@ -1012,8 +1216,8 @@ function PurchaseOrdersTab({ restaurantId }) {
                     <option value="">Ingredient...</option>
                     {ingredients.map((ing) => <option key={ing._id} value={ing._id}>{ing.name} ({ing.unit})</option>)}
                   </select>
-                  <Input type="number" min={0} step="any" value={row.orderedQty} onChange={(e) => updateItem(idx, 'orderedQty', e.target.value)} placeholder="Qty" className="w-20" />
-                  <Input type="number" min={0} step="any" value={row.unitCost} onChange={(e) => updateItem(idx, 'unitCost', e.target.value)} placeholder="₹/unit" className="w-24" />
+                  <Input type="number" min={0} step="any" value={row.orderedQty} onChange={(e) => updateItem(idx, 'orderedQty', e.target.value)} placeholder="Qty" className={`w-20 ${INVENTORY_NUM_INPUT_CLASS}`} />
+                  <Input type="number" min={0} step="any" value={row.unitCost} onChange={(e) => updateItem(idx, 'unitCost', e.target.value)} placeholder="₹/unit" className={`w-24 ${INVENTORY_NUM_INPUT_CLASS}`} />
                   <Button variant="ghost" size="sm" className="text-red-600" onClick={() => removeItem(idx)} type="button">×</Button>
                 </div>
               ))}
@@ -1034,11 +1238,18 @@ function PurchaseOrdersTab({ restaurantId }) {
               return (
                 <div key={idx} className="flex items-center gap-2 text-sm">
                   <span className="flex-1 text-gray-700">{ing?.name || ri.ingredientId}</span>
-                  <Input type="number" min={0} step="any" value={ri.receivedQty} onChange={(e) => {
-                    const updated = [...receiveItems];
-                    updated[idx] = { ...updated[idx], receivedQty: Number(e.target.value) || 0 };
-                    setReceiveItems(updated);
-                  }} className="w-24" />
+                  <Input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={ri.receivedQty}
+                    onChange={(e) => {
+                      const updated = [...receiveItems];
+                      updated[idx] = { ...updated[idx], receivedQty: e.target.value };
+                      setReceiveItems(updated);
+                    }}
+                    className={`w-24 ${INVENTORY_NUM_INPUT_CLASS}`}
+                  />
                 </div>
               );
             })}
@@ -1112,11 +1323,16 @@ function WasteTab({ restaurantId }) {
 
   useEffect(() => { fetchAll(); }, [fetchAll]);
 
+  const closeForm = () => {
+    setShowForm(false);
+    setForm({ ingredientId: '', quantity: '', reason: 'spoilage', notes: '' });
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
     setError('');
     axios.post(`/restaurants/${restaurantId}/inventory/waste`, form)
-      .then(() => { setForm({ ingredientId: '', quantity: '', reason: 'spoilage', notes: '' }); setShowForm(false); fetchAll(); })
+      .then(() => { closeForm(); fetchAll(); })
       .catch((err) => setError(err.response?.data?.error || 'Failed to log waste'));
   };
 
@@ -1126,39 +1342,50 @@ function WasteTab({ restaurantId }) {
     <div className="space-y-4">
       {error && <Alert variant="danger">{error}</Alert>}
       <div className="flex justify-end">
-        <Button onClick={() => setShowForm(!showForm)}>{showForm ? 'Cancel' : 'Log Waste'}</Button>
+        <Button onClick={() => (showForm ? closeForm() : setShowForm(true))}>{showForm ? 'Cancel' : 'Log Waste'}</Button>
       </div>
-      {showForm && (
-        <Card>
-          <form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Ingredient *</label>
-              <select value={form.ingredientId} onChange={(e) => setForm((p) => ({ ...p, ingredientId: e.target.value }))} className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" required>
-                <option value="">Select ingredient...</option>
-                {ingredients.map((i) => <option key={i._id} value={i._id}>{i.name} ({i.unit})</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Quantity *</label>
-              <Input type="number" min={0} step="any" value={form.quantity} onChange={(e) => setForm((p) => ({ ...p, quantity: e.target.value }))} required />
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Reason</label>
-              <select value={form.reason} onChange={(e) => setForm((p) => ({ ...p, reason: e.target.value }))} className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
-                {WASTE_REASONS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Notes</label>
-              <Input value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} />
-            </div>
-            <div className="sm:col-span-2 flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setShowForm(false)} type="button">Cancel</Button>
-              <Button type="submit">Log Waste</Button>
-            </div>
-          </form>
-        </Card>
-      )}
+      <InventoryFormDrawer
+        open={showForm}
+        onClose={closeForm}
+        title="Log waste"
+        subtitle="Record spoilage or other inventory loss. Stock is reduced after save."
+      >
+        <form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-1">
+          <div>
+            <label className="mb-1 block text-sm font-medium text-gray-700">Ingredient *</label>
+            <select value={form.ingredientId} onChange={(e) => setForm((p) => ({ ...p, ingredientId: e.target.value }))} className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" required>
+              <option value="">Select ingredient...</option>
+              {ingredients.map((i) => <option key={i._id} value={i._id}>{i.name} ({i.unit})</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-gray-700">Quantity *</label>
+            <Input
+              type="number"
+              min={0}
+              step="any"
+              className={INVENTORY_NUM_INPUT_CLASS}
+              value={form.quantity}
+              onChange={(e) => setForm((p) => ({ ...p, quantity: e.target.value }))}
+              required
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-gray-700">Reason</label>
+            <select value={form.reason} onChange={(e) => setForm((p) => ({ ...p, reason: e.target.value }))} className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+              {WASTE_REASONS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-gray-700">Notes</label>
+            <Input value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} />
+          </div>
+          <div className="flex justify-end gap-2 border-t border-gray-100 pt-4">
+            <Button variant="secondary" onClick={closeForm} type="button">Cancel</Button>
+            <Button type="submit">Log Waste</Button>
+          </div>
+        </form>
+      </InventoryFormDrawer>
       <Card padding="none">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">

@@ -18,6 +18,50 @@ import {
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
 
 const SESSION_ORDER_TYPES = ['dine_in', 'counter'];
+const SPLIT_PAYMENT_METHODS = ['cash', 'upi', 'card', 'online', 'manual'];
+
+function normalizeBillPaymentSplits(body, grandTotal) {
+  const TOL = 0.02;
+  const gt = Math.round(Number(grandTotal) * 100) / 100;
+  if (!Number.isFinite(gt) || gt < 0) {
+    const err = new Error('Invalid bill total');
+    err.status = 400;
+    throw err;
+  }
+  if (gt < TOL) {
+    const paymentMethod = SPLIT_PAYMENT_METHODS.includes(body?.paymentMethod) ? body.paymentMethod : 'cash';
+    return [{ method: paymentMethod, amount: 0 }];
+  }
+  if (Array.isArray(body?.paymentSplits) && body.paymentSplits.length > 0) {
+    const rows = [];
+    for (const row of body.paymentSplits) {
+      const method = row?.method;
+      const amount = Math.round(Number(row?.amount) * 100) / 100;
+      if (!SPLIT_PAYMENT_METHODS.includes(method)) {
+        const err = new Error(`Invalid payment method: ${method || 'missing'}`);
+        err.status = 400;
+        throw err;
+      }
+      if (!Number.isFinite(amount) || amount <= 0) {
+        const err = new Error('Each split amount must be a positive number');
+        err.status = 400;
+        throw err;
+      }
+      rows.push({ method, amount });
+    }
+    const sum = Math.round(rows.reduce((a, r) => a + r.amount, 0) * 100) / 100;
+    if (Math.abs(sum - gt) > TOL) {
+      const err = new Error(
+        `Split amounts (₹${sum.toFixed(2)}) must equal bill total (₹${gt.toFixed(2)})`
+      );
+      err.status = 400;
+      throw err;
+    }
+    return rows;
+  }
+  const paymentMethod = SPLIT_PAYMENT_METHODS.includes(body?.paymentMethod) ? body.paymentMethod : 'manual';
+  return [{ method: paymentMethod, amount: gt }];
+}
 
 async function emitBillOrderUpdated(io, restaurantId, orderDoc) {
   if (!io || !orderDoc) return;
@@ -47,8 +91,15 @@ async function getRestaurantWithSlug(restaurantId, select = 'name slug') {
   return { ...restaurant, slug };
 }
 
-/** Build invoice PDF and return buffer + meta. Uses current open session for table (or optional sessionId). */
-async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null, sessionIdParam = null) {
+/**
+ * Build invoice / bill PDF and return buffer + meta. Uses current open session for table (or optional sessionId).
+ * @param {{ allocateInvoiceNumber?: boolean, documentTitle?: string, invoiceNumberLabel?: string }} [options]
+ */
+async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null, sessionIdParam = null, options = {}) {
+  const allocateInvoiceNumber = options.allocateInvoiceNumber !== false;
+  const documentTitle = options.documentTitle || 'TAX INVOICE';
+  const invoiceNumberLabel = options.invoiceNumberLabel || (allocateInvoiceNumber ? 'Invoice No' : 'Bill ref');
+
   const table = await Table.findOne({ _id: tableId, restaurantId }).lean();
   if (!table) return null;
 
@@ -94,12 +145,17 @@ async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null, sessio
     replacedOfferApplied: gstBreakdown.replacedOfferApplied,
   };
 
-  const updated = await Restaurant.findByIdAndUpdate(
-    restaurantId,
-    { $inc: { lastInvoiceNumber: 1 } },
-    { new: true }
-  ).select('lastInvoiceNumber').lean();
-  const invoiceNumber = (updated?.lastInvoiceNumber ?? 0).toString().padStart(6, '0');
+  let invoiceNumber;
+  if (allocateInvoiceNumber) {
+    const updated = await Restaurant.findByIdAndUpdate(
+      restaurantId,
+      { $inc: { lastInvoiceNumber: 1 } },
+      { new: true }
+    ).select('lastInvoiceNumber').lean();
+    invoiceNumber = (updated?.lastInvoiceNumber ?? 0).toString().padStart(6, '0');
+  } else {
+    invoiceNumber = `PRO-${Date.now().toString(36).toUpperCase()}`;
+  }
 
   // Aggregate payment info from session or orders
   let paymentInfo = null;
@@ -119,6 +175,11 @@ async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null, sessio
     invoiceNumber,
     paymentInfo,
     billSummary,
+    customerName: session.customerName || null,
+    customerPhone: session.customerPhone || null,
+    documentTitle,
+    invoiceNumberLabel,
+    isProforma: !allocateInvoiceNumber,
   });
 
   return {
@@ -497,7 +558,7 @@ export async function getTableBill(req, res, next) {
       tableId: table._id,
       endedAt: null,
     })
-      .select('manualDiscount payment billRequestedAt')
+      .select('manualDiscount payment billRequestedAt customerName customerPhone')
       .lean();
 
     if (!openSession) {
@@ -510,6 +571,16 @@ export async function getTableBill(req, res, next) {
         noSession: true,
       });
     }
+
+    const latestForGuest = await Order.findOne({
+      restaurantId,
+      tableId: table._id,
+      sessionId: openSession._id,
+      status: { $ne: 'cancelled' },
+    })
+      .sort({ createdAt: -1 })
+      .select('customerName customerPhone')
+      .lean();
 
     const orders = await Order.find({
       restaurantId,
@@ -536,6 +607,16 @@ export async function getTableBill(req, res, next) {
       orders,
       subtotalSum,
       totalSum,
+      grandTotal: billBreakdown.grandTotal,
+      customerName: openSession.customerName || '',
+      customerPhone: openSession.customerPhone || '',
+      orderCustomerHint:
+        latestForGuest?.customerName || latestForGuest?.customerPhone
+          ? {
+              customerName: latestForGuest.customerName || '',
+              customerPhone: latestForGuest.customerPhone || '',
+            }
+          : null,
       manualDiscount: openSession.manualDiscount || null,
       billBreakdown,
       gstBreakdown: {
@@ -561,7 +642,7 @@ export async function getInvoicePdf(req, res, next) {
     const { tableId } = req.params;
     const orderIds = req.query.orderIds ? req.query.orderIds.split(',').map((id) => id.trim()).filter(Boolean) : null;
     const sessionId = req.query.sessionId?.trim() || null;
-    const result = await buildInvoiceBuffer(restaurantId, tableId, orderIds, sessionId);
+    const result = await buildInvoiceBuffer(restaurantId, tableId, orderIds, sessionId, {});
     if (!result) {
       return res.status(404).json({ error: 'No active session for this table. Place an order or close session first.' });
     }
@@ -570,6 +651,33 @@ export async function getInvoicePdf(req, res, next) {
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="invoice-table-${table.tableNumber}-${invoiceNumber}.pdf"`
+    );
+    res.send(buffer);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Proforma bill PDF — does not consume tax invoice number sequence. */
+export async function getBillPdf(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { tableId } = req.params;
+    const orderIds = req.query.orderIds ? req.query.orderIds.split(',').map((id) => id.trim()).filter(Boolean) : null;
+    const sessionId = req.query.sessionId?.trim() || null;
+    const result = await buildInvoiceBuffer(restaurantId, tableId, orderIds, sessionId, {
+      allocateInvoiceNumber: false,
+      documentTitle: 'BILL',
+      invoiceNumberLabel: 'Bill ref',
+    });
+    if (!result) {
+      return res.status(404).json({ error: 'No active session for this table. Place an order or close session first.' });
+    }
+    const { buffer, invoiceNumber, table } = result;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="bill-table-${table.tableNumber}-${invoiceNumber}.pdf"`
     );
     res.send(buffer);
   } catch (err) {
@@ -587,7 +695,7 @@ export async function postInvoiceEmail(req, res, next) {
     }
     const orderIds = req.body?.orderIds ? (Array.isArray(req.body.orderIds) ? req.body.orderIds : [req.body.orderIds]).map((id) => String(id).trim()).filter(Boolean) : null;
     const sessionId = req.body?.sessionId?.trim() || null;
-    const result = await buildInvoiceBuffer(restaurantId, tableId, orderIds, sessionId);
+    const result = await buildInvoiceBuffer(restaurantId, tableId, orderIds, sessionId, {});
     if (!result) {
       return res.status(404).json({ error: 'No active session for this table. Place an order or close session first.' });
     }
@@ -614,7 +722,7 @@ export async function postPrintInvoice(req, res, next) {
     const { tableId } = req.params;
     const orderIds = req.query.orderIds ? req.query.orderIds.split(',').map((id) => id.trim()).filter(Boolean) : null;
     const sessionId = req.query.sessionId?.trim() || null;
-    const result = await buildInvoiceBuffer(restaurantId, tableId, orderIds, sessionId);
+    const result = await buildInvoiceBuffer(restaurantId, tableId, orderIds, sessionId, {});
     if (!result) {
       return res.status(404).json({ error: 'No active session for this table. Place an order or close session first.' });
     }
@@ -678,7 +786,7 @@ export async function getInvoiceEscpos(req, res, next) {
     const { tableId } = req.params;
     const orderIds = req.query.orderIds ? req.query.orderIds.split(',').map((id) => id.trim()).filter(Boolean) : null;
     const sessionId = req.query.sessionId?.trim() || null;
-    const result = await buildInvoiceBuffer(restaurantId, tableId, orderIds, sessionId);
+    const result = await buildInvoiceBuffer(restaurantId, tableId, orderIds, sessionId, {});
     if (!result) {
       return res.status(404).json({ error: 'No active session for this table. Place an order or close session first.' });
     }
@@ -737,33 +845,100 @@ export async function markBillDone(req, res, next) {
     if (!table) {
       return res.status(404).json({ error: 'Table not found' });
     }
-    const now = new Date();
-    const closedBy = req.user?.id?.toString() || req.user?._id?.toString() || 'owner';
-    const VALID_METHODS = ['cash', 'upi', 'card', 'online', 'manual'];
-    const paymentMethod = VALID_METHODS.includes(req.body?.paymentMethod) ? req.body.paymentMethod : 'manual';
-    const session = await TableSession.findOneAndUpdate(
-      { restaurantId, tableId: table._id, endedAt: null },
-      {
-        $set: {
-          'payment.status': 'paid',
-          'payment.method': paymentMethod,
-          'payment.paidAt': now,
-          endedAt: now,
-          closedBy,
-        },
-      },
-      { new: true }
-    );
-    if (!session) {
+
+    const sessionDoc = await TableSession.findOne({
+      restaurantId,
+      tableId: table._id,
+      endedAt: null,
+    });
+    if (!sessionDoc) {
       return res.status(404).json({ error: 'No open session for this table' });
     }
+
+    const orders = await Order.find({
+      restaurantId,
+      tableId: table._id,
+      sessionId: sessionDoc._id,
+      orderType: { $in: SESSION_ORDER_TYPES },
+      status: { $ne: 'cancelled' },
+    })
+      .select('items appliedOffer')
+      .lean();
+
+    const restaurantRow = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
+    const gstRate = restaurantRow?.settings?.gstRatePercent;
+    const { grandTotal } = computeSessionBill(sessionDoc.toObject ? sessionDoc.toObject() : sessionDoc, orders, gstRate);
+
+    let splits;
+    try {
+      splits = normalizeBillPaymentSplits(req.body || {}, grandTotal);
+    } catch (e) {
+      if (e.status) return res.status(e.status).json({ error: e.message });
+      throw e;
+    }
+
+    const now = new Date();
+    const closedBy = req.user?.id?.toString() || req.user?._id?.toString() || 'owner';
+    const primaryMethod = splits.length > 1 ? 'manual' : splits[0].method;
+
+    sessionDoc.payment = sessionDoc.payment || {};
+    sessionDoc.payment.status = 'paid';
+    sessionDoc.payment.method = primaryMethod;
+    sessionDoc.payment.paidAt = now;
+    sessionDoc.payment.amount = grandTotal;
+    sessionDoc.payment.split = splits;
+    sessionDoc.markModified('payment');
+    sessionDoc.endedAt = now;
+    sessionDoc.closedBy = closedBy;
+    await sessionDoc.save();
+
     const restaurant = await Restaurant.findById(restaurantId).select('name').lean();
     const restaurantName = restaurant?.name ?? '';
     const io = req.app.get('io');
     if (io) {
       io.of('/customer').to(`table:${restaurantId}:${table._id}`).emit('session:closed', { restaurantName });
     }
-    res.json({ success: true, session, message: 'Bill marked paid; table is free.' });
+    res.json({ success: true, session: sessionDoc, message: 'Bill marked paid; table is free.' });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function patchSessionGuest(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { tableId } = req.params;
+    const body = req.body || {};
+
+    const table = await Table.findOne({ _id: tableId, restaurantId }).lean();
+    if (!table) return res.status(404).json({ error: 'Table not found' });
+
+    const $set = {};
+    if (body.customerName !== undefined) {
+      $set.customerName = String(body.customerName).trim().slice(0, 120);
+    }
+    if (body.customerPhone !== undefined) {
+      $set.customerPhone = String(body.customerPhone).trim().slice(0, 20);
+    }
+
+    if (Object.keys($set).length === 0) {
+      return res.status(400).json({ error: 'Provide customerName and/or customerPhone' });
+    }
+
+    const session = await TableSession.findOneAndUpdate(
+      { restaurantId, tableId: table._id, endedAt: null },
+      { $set },
+      { new: true }
+    )
+      .select('customerName customerPhone')
+      .lean();
+
+    if (!session) return res.status(404).json({ error: 'No open session for this table' });
+
+    const io = req.app.get('io');
+    emitSessionBillUpdated(io, restaurantId, table._id);
+
+    res.json({ success: true, customerName: session.customerName || '', customerPhone: session.customerPhone || '' });
   } catch (err) {
     next(err);
   }
