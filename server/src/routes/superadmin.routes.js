@@ -6,10 +6,13 @@ import * as superadminController from '../controllers/superadmin.controller.js';
 import { changeAdminPassword } from '../controllers/auth.controller.js';
 import adminManagementRouter from './adminManagement.routes.js';
 import restaurantDetailRouter from './restaurantDetail.routes.js';
+import { getDashboard } from '../controllers/superadminDashboard.controller.js';
 
 const router = express.Router();
 router.use(validateObjectId('id'));
 router.use(injectAuditHelper);
+
+router.get('/dashboard', requireAnyAdmin, getDashboard);
 
 router.get('/complaints', requireAnyAdmin, superadminController.listComplaints);
 router.patch('/complaints/:id', requireAnyAdmin, superadminController.updateComplaint);
