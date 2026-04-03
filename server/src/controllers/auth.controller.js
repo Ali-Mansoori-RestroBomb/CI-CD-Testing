@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import Restaurant from '../models/Restaurant.js';
 import Admin from '../models/Admin.js';
 import Staff from '../models/Staff.js';
+import AuditLog from '../models/AuditLog.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { hashPassword, comparePassword, signToken, generateOtp } from '../services/auth.service.js';
 import { isEmailConfigured, sendPasswordResetOtp } from '../services/email.service.js';
@@ -227,6 +228,18 @@ export async function superadminLogin(req, res, next) {
       { _id: admin._id },
       { $set: { failedLoginAttempts: 0, lockedUntil: null, lastLoginAt: new Date() } }
     );
+
+    // Fire-and-forget audit log
+    AuditLog.create({
+      adminId: admin._id,
+      adminName: admin.displayName || admin.username,
+      role: admin.role,
+      action: 'admin.login',
+      category: 'auth',
+      ip: req.ip || '',
+      userAgent: req.headers['user-agent'] || '',
+      timestamp: new Date(),
+    }).catch(() => {});
 
     const token = signToken(
       { id: admin._id.toString(), email: admin.email || admin.username, role: admin.role },

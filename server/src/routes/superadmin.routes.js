@@ -1,11 +1,13 @@
 import express from 'express';
 import { requireAnyAdmin, requireRootAdmin, requireRootOrSupport, requireRootOrSales } from '../middleware/auth.middleware.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
+import { injectAuditHelper } from '../middleware/adminAudit.middleware.js';
 import * as superadminController from '../controllers/superadmin.controller.js';
 import { changeAdminPassword } from '../controllers/auth.controller.js';
 
 const router = express.Router();
 router.use(validateObjectId('id'));
+router.use(injectAuditHelper);
 
 router.get('/complaints', requireAnyAdmin, superadminController.listComplaints);
 router.patch('/complaints/:id', requireAnyAdmin, superadminController.updateComplaint);
