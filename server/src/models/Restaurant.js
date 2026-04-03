@@ -260,6 +260,33 @@ const RestaurantSchema = new Schema(
     },
     /** Long-lived token for WebSocket print agent; owner regenerates from Settings. */
     printAgentToken: { type: String, default: null },
+    isTestStore: { type: Boolean, default: false },
+    healthScore: { type: Number, default: null },
+    healthScoreHistory: [{
+      score: Number,
+      date: String,
+    }],
+    activityTimeline: [{
+      type: { type: String },
+      description: { type: String },
+      adminId: { type: Schema.Types.ObjectId },
+      adminName: { type: String },
+      timestamp: { type: Date, default: Date.now },
+      details: { type: Schema.Types.Mixed },
+    }],
+    internalNotes: [{
+      body: { type: String },
+      addedBy: { type: Schema.Types.ObjectId, ref: 'Admin' },
+      addedByName: { type: String },
+      timestamp: { type: Date, default: Date.now },
+    }],
+    paymentStatus: {
+      type: String,
+      enum: ['current', 'overdue', 'grace'],
+      default: 'current',
+    },
+    scheduledSuspensionAt: { type: Date },
+    ownerLastLoginAt: { type: Date },
   },
   { timestamps: true }
 );
