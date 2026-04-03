@@ -6,7 +6,7 @@ import HealthBadge from '../../components/superadmin/HealthBadge.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import Button from '../../components/ui/Button.jsx';
 
-const TABS = ['Overview', 'Timeline', 'Dashboard', 'Plan', 'Notes'];
+const TABS = ['Overview', 'Timeline', 'Dashboard', 'Notes'];
 
 function formatDate(d) {
   if (!d) return '—';
@@ -317,8 +317,7 @@ export default function RestaurantDetailPage() {
       {tab === 0 && <OverviewTab detail={detail} />}
       {tab === 1 && <TimelineTab restaurantId={id} />}
       {tab === 2 && <DashboardTab detail={detail} />}
-      {tab === 3 && <OverviewTab detail={detail} />}
-      {tab === 4 && <NotesTab restaurantId={id} />}
+      {tab === 3 && <NotesTab restaurantId={id} />}
     </div>
   );
 }

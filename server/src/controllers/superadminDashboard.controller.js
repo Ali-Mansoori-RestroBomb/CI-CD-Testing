@@ -58,8 +58,11 @@ export async function getDashboard(req, res, next) {
 
     // Trials expiring in 7 days
     const expiringTrials = trials
-      .filter((r) => r.plan?.trialEndsAt && new Date(r.plan.trialEndsAt) <= sevenDaysAgo === false &&
-        new Date(r.plan.trialEndsAt) <= new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000))
+      .filter((r) => {
+        if (!r.plan?.trialEndsAt) return false;
+        const trialEnd = new Date(r.plan.trialEndsAt);
+        return trialEnd > now && trialEnd <= new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+      })
       .map((r) => ({
         _id: r._id,
         name: r.name,

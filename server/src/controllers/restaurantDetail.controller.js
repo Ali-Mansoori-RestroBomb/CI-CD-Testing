@@ -12,7 +12,7 @@ export async function getRestaurantDetail(req, res, next) {
   try {
     const { id } = req.params;
     const restaurant = await Restaurant.findById(id)
-      .select('-owner.passwordHash -owner.otp -owner.resetOtp')
+      .select('-owner.passwordHash -owner.otp -owner.resetOtp -owner.otpCode -owner.otpExpiresAt -owner.otpAttempts -owner.otpLockedUntil')
       .lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
 
