@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import axios from '../../api/axiosInstance.js';
 import Alert from '../../components/ui/Alert.jsx';
+import HealthBadge from '../../components/superadmin/HealthBadge.jsx';
 import {
   PLAN_FEATURES,
   getPlanDisplayName,
@@ -59,9 +61,19 @@ export default function RestaurantsPage() {
   const [planModal, setPlanModal] = useState(null); // { restaurant, activate: true|false }
   const [planModalError, setPlanModalError] = useState('');
 
+  const navigate = useNavigate();
+  const [filters, setFilters] = useState({ segment: '', status: '', tier: '', healthRange: '', search: '', includeTestStores: false });
+
   const fetchRestaurants = () => {
+    const params = {};
+    if (filters.segment) params.segment = filters.segment;
+    if (filters.status) params.status = filters.status;
+    if (filters.tier) params.tier = filters.tier;
+    if (filters.healthRange) params.healthRange = filters.healthRange;
+    if (filters.search) params.search = filters.search;
+    if (filters.includeTestStores) params.includeTestStores = 'true';
     axios
-      .get('/superadmin/restaurants')
+      .get('/superadmin/restaurants', { params })
       .then(({ data }) => setRestaurants(data))
       .catch(() => setError('Failed to load restaurants'))
       .finally(() => setLoading(false));
@@ -69,7 +81,7 @@ export default function RestaurantsPage() {
 
   useEffect(() => {
     fetchRestaurants();
-  }, []);
+  }, [filters]);
 
   const formatDateForInput = (d) => {
     if (!d) return '';
@@ -192,9 +204,11 @@ export default function RestaurantsPage() {
   };
 
   const handleIssueWarning = (restaurant) => {
+    const reason = window.prompt('Warning reason:');
+    if (!reason || !reason.trim()) return;
     setUpdatingId(restaurant._id);
     axios
-      .post(`/superadmin/restaurants/${restaurant._id}/warn`)
+      .post(`/superadmin/restaurants/${restaurant._id}/warn`, { reason: reason.trim() })
       .then(() => fetchRestaurants())
       .catch((err) => setError(err.response?.data?.error || 'Update failed'))
       .finally(() => setUpdatingId(null));
@@ -210,6 +224,88 @@ export default function RestaurantsPage() {
           {error}
         </Alert>
       )}
+
+      {/* Filters */}
+      <div className="mb-4 flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
+        <div>
+          <label className="mb-1 block text-xs text-gray-500">Search</label>
+          <input
+            type="text"
+            placeholder="Name, email, phone…"
+            value={filters.search}
+            onChange={(e) => setFilters((f) => ({ ...f, search: e.target.value }))}
+            className="w-44 rounded border border-gray-300 px-2 py-1.5 text-sm"
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-xs text-gray-500">Status</label>
+          <select
+            value={filters.status}
+            onChange={(e) => setFilters((f) => ({ ...f, status: e.target.value }))}
+            className="rounded border border-gray-300 px-2 py-1.5 text-sm"
+          >
+            <option value="">All</option>
+            <option value="active">Active</option>
+            <option value="trial">Trial</option>
+            <option value="overdue">Overdue</option>
+            <option value="suspended">Suspended</option>
+            <option value="test">Test Stores</option>
+          </select>
+        </div>
+        <div>
+          <label className="mb-1 block text-xs text-gray-500">Segment</label>
+          <select
+            value={filters.segment}
+            onChange={(e) => setFilters((f) => ({ ...f, segment: e.target.value }))}
+            className="rounded border border-gray-300 px-2 py-1.5 text-sm"
+          >
+            <option value="">All</option>
+            <option value="cafe">Cafe</option>
+            <option value="qsr">QSR</option>
+            <option value="cloud_kitchen">Cloud Kitchen</option>
+            <option value="restro">Restaurant</option>
+            <option value="restro_hotel">Restro + Hotel</option>
+            <option value="bar_restro">Bar + Restro</option>
+            <option value="bar_restro_hotel">Bar + Restro + Hotel</option>
+          </select>
+        </div>
+        <div>
+          <label className="mb-1 block text-xs text-gray-500">Health</label>
+          <select
+            value={filters.healthRange}
+            onChange={(e) => setFilters((f) => ({ ...f, healthRange: e.target.value }))}
+            className="rounded border border-gray-300 px-2 py-1.5 text-sm"
+          >
+            <option value="">All</option>
+            <option value="green">Healthy (70+)</option>
+            <option value="yellow">At Risk (40-69)</option>
+            <option value="red">Critical (&lt;40)</option>
+          </select>
+        </div>
+        <div>
+          <label className="mb-1 block text-xs text-gray-500">Tier</label>
+          <select
+            value={filters.tier}
+            onChange={(e) => setFilters((f) => ({ ...f, tier: e.target.value }))}
+            className="rounded border border-gray-300 px-2 py-1.5 text-sm"
+          >
+            <option value="">All</option>
+            <option value="starter">Starter</option>
+            <option value="growth">Growth</option>
+            <option value="pro">Pro</option>
+            <option value="enterprise">Enterprise</option>
+            <option value="custom">Custom</option>
+          </select>
+        </div>
+        <label className="flex items-center gap-1.5 text-xs text-gray-500">
+          <input
+            type="checkbox"
+            checked={filters.includeTestStores}
+            onChange={(e) => setFilters((f) => ({ ...f, includeTestStores: e.target.checked }))}
+          />
+          Include test stores
+        </label>
+      </div>
 
       {loading ? (
         <p className="text-gray-500">Loading…</p>
@@ -242,6 +338,7 @@ export default function RestaurantsPage() {
                 <th className="px-4 py-2 text-left text-xs font-medium uppercase text-gray-500">
                   Compl. score
                 </th>
+                <th className="px-4 py-2 text-left text-xs font-medium uppercase text-gray-500">Health</th>
                 <th className="px-4 py-2 text-left text-xs font-medium uppercase text-gray-500">
                   Warnings
                 </th>
@@ -253,7 +350,12 @@ export default function RestaurantsPage() {
             <tbody className="divide-y divide-gray-200 bg-white">
               {restaurants.map((r) => (
                 <tr key={r._id}>
-                  <td className="whitespace-nowrap px-4 py-3 text-sm text-gray-900">{r.name}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-sm">
+                    <button onClick={() => navigate(`/superadmin/restaurants/${r._id}`)} className="font-medium text-primary-600 hover:underline">
+                      {r.name}
+                    </button>
+                    {r.isTestStore && <span className="ml-1.5 rounded bg-gray-100 px-1 py-0.5 text-[10px] text-gray-500">TEST</span>}
+                  </td>
                   <td className="whitespace-nowrap px-4 py-3 text-sm text-gray-600">
                     {r.owner?.email ?? '—'}
                   </td>
@@ -305,6 +407,9 @@ export default function RestaurantsPage() {
                     ) : (
                       <span className="text-gray-600">{r.complaintScore ?? 0}%</span>
                     )}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 text-sm">
+                    <HealthBadge score={r.healthScore} />
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-sm text-gray-600">
                     {r.warningCount ?? 0}
