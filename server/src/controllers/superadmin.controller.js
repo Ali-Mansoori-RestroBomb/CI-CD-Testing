@@ -93,12 +93,59 @@ export async function updateLead(req, res, next) {
 
 export async function listRestaurants(req, res, next) {
   try {
-    const restaurants = await Restaurant.find()
-      .select('name owner.email owner.phone city segment plan.tier plan.billingInterval plan.isActive plan.activatedAt plan.currentPeriodEndsAt plan.trialEndsAt plan.trialTableLimit plan.featureOverrides plan.customLabel plan.customMonthlyPrice isSuspended warningCount lastWarningAt createdAt')
+    const { segment, status, tier, healthRange, search, includeTestStores } = req.query;
+    const filter = {};
+
+    // Exclude test stores by default
+    if (includeTestStores !== 'true') {
+      filter.isTestStore = { $ne: true };
+    }
+
+    if (segment && segment !== 'all') filter.segment = segment;
+
+    if (tier && tier !== 'all') filter['plan.tier'] = tier;
+
+    if (status && status !== 'all') {
+      switch (status) {
+        case 'trial':
+          filter['plan.isActive'] = { $ne: true };
+          filter['plan.trialEndsAt'] = { $ne: null };
+          filter.isSuspended = { $ne: true };
+          break;
+        case 'active':
+          filter['plan.isActive'] = true;
+          filter.isSuspended = { $ne: true };
+          break;
+        case 'overdue':
+          filter.paymentStatus = 'overdue';
+          break;
+        case 'suspended':
+          filter.isSuspended = true;
+          break;
+        case 'test':
+          filter.isTestStore = true;
+          break;
+      }
+    }
+
+    if (search) {
+      const re = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [
+        { name: re },
+        { 'owner.email': re },
+        { 'owner.phone': re },
+        { slug: re },
+      ];
+    }
+
+    const restaurants = await Restaurant.find(filter)
+      .select('name slug owner.name owner.email owner.phone city segment plan isTestStore isSuspended suspendedAt warningCount lastWarningAt healthScore paymentStatus ownerLastLoginAt createdAt')
       .sort({ createdAt: -1 })
       .lean();
+
+    // Complaint + order counts for complaint score
     const ids = restaurants.map((r) => r._id);
-    const [complaintCounts, orderCounts] = await Promise.all([
+    const [complaintCounts, orderCounts, lastOrderDates] = await Promise.all([
       Complaint.aggregate([
         { $match: { restaurantId: { $in: ids } } },
         { $group: { _id: '$restaurantId', count: { $sum: 1 } } },
@@ -107,10 +154,18 @@ export async function listRestaurants(req, res, next) {
         { $match: { restaurantId: { $in: ids }, status: { $in: ['served', 'delivered'] } } },
         { $group: { _id: '$restaurantId', count: { $sum: 1 } } },
       ]),
+      Order.aggregate([
+        { $match: { restaurantId: { $in: ids } } },
+        { $sort: { createdAt: -1 } },
+        { $group: { _id: '$restaurantId', lastOrder: { $first: '$createdAt' } } },
+      ]),
     ]);
+
     const complaintByRest = Object.fromEntries(complaintCounts.map((c) => [c._id.toString(), c.count]));
     const orderByRest = Object.fromEntries(orderCounts.map((o) => [o._id.toString(), o.count]));
-    const out = restaurants.map((r) => {
+    const lastOrderByRest = Object.fromEntries(lastOrderDates.map((o) => [o._id.toString(), o.lastOrder]));
+
+    let out = restaurants.map((r) => {
       const rid = r._id.toString();
       const orders = orderByRest[rid] || 0;
       const complaints = complaintByRest[rid] || 0;
@@ -119,8 +174,16 @@ export async function listRestaurants(req, res, next) {
         ...r,
         complaintScore,
         complaintScoreFlag: complaintScore > 5,
+        totalOrders: orders,
+        lastOrderAt: lastOrderByRest[rid] || null,
       };
     });
+
+    // Health range filter (applied post-query since healthScore can be null)
+    if (healthRange === 'red') out = out.filter((r) => r.healthScore != null && r.healthScore < 40);
+    else if (healthRange === 'yellow') out = out.filter((r) => r.healthScore != null && r.healthScore >= 40 && r.healthScore < 70);
+    else if (healthRange === 'green') out = out.filter((r) => r.healthScore != null && r.healthScore >= 70);
+
     res.json(out);
   } catch (err) {
     next(err);
@@ -241,21 +304,63 @@ export async function updateRestaurant(req, res, next) {
 export async function issueWarning(req, res, next) {
   try {
     const { id } = req.params;
-    const restaurant = await Restaurant.findById(id).lean();
-    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
-    const newCount = (restaurant.warningCount || 0) + 1;
-    const update = {
-      warningCount: newCount,
-      lastWarningAt: new Date(),
-    };
-    if (newCount >= 3) {
-      update.isSuspended = true;
-      update.suspendedAt = new Date();
+    const { reason, graceDays } = req.body;
+    if (!reason || !String(reason).trim()) {
+      return res.status(400).json({ error: 'Warning reason is required' });
     }
-    const updated = await Restaurant.findByIdAndUpdate(id, { $set: update }, { new: true })
-      .select('name owner.email owner.phone city plan.tier plan.billingInterval plan.isActive plan.activatedAt plan.currentPeriodEndsAt plan.trialEndsAt plan.trialTableLimit isSuspended warningCount lastWarningAt')
-      .lean();
-    res.json(updated);
+
+    const restaurant = await Restaurant.findById(id);
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+
+    restaurant.warningCount = (restaurant.warningCount || 0) + 1;
+    restaurant.lastWarningAt = new Date();
+
+    // Push to activity timeline (capped at 50)
+    const timelineEntry = {
+      type: 'warning',
+      description: `Warning #${restaurant.warningCount}: ${String(reason).trim().slice(0, 200)}`,
+      adminId: req.user?.id,
+      adminName: req.user?.displayName || req.user?.email || 'Admin',
+      timestamp: new Date(),
+      details: { reason: String(reason).trim(), warningNumber: restaurant.warningCount },
+    };
+
+    // Auto-suspend on 3rd warning
+    if (restaurant.warningCount >= 3) {
+      restaurant.isSuspended = true;
+      restaurant.suspendedAt = new Date();
+      timelineEntry.description += ' — AUTO-SUSPENDED';
+    } else if (graceDays && Number(graceDays) > 0) {
+      // Grace period: schedule suspension
+      restaurant.scheduledSuspensionAt = new Date(Date.now() + Number(graceDays) * 24 * 60 * 60 * 1000);
+      timelineEntry.description += ` (grace: ${graceDays} days)`;
+    }
+
+    await Restaurant.updateOne(
+      { _id: restaurant._id },
+      {
+        $set: {
+          warningCount: restaurant.warningCount,
+          lastWarningAt: restaurant.lastWarningAt,
+          isSuspended: restaurant.isSuspended,
+          suspendedAt: restaurant.suspendedAt,
+          scheduledSuspensionAt: restaurant.scheduledSuspensionAt,
+        },
+        $push: {
+          activityTimeline: { $each: [timelineEntry], $slice: -50 },
+        },
+      }
+    );
+
+    await req.audit('restaurant.warn', 'restaurant', 'restaurant', restaurant._id, restaurant.name, {
+      after: { reason, warningCount: restaurant.warningCount, suspended: restaurant.isSuspended },
+    });
+
+    res.json({
+      warningCount: restaurant.warningCount,
+      isSuspended: restaurant.isSuspended,
+      scheduledSuspensionAt: restaurant.scheduledSuspensionAt,
+    });
   } catch (err) {
     next(err);
   }
@@ -409,6 +514,26 @@ export async function createRestaurant(req, res, next) {
       payload.temporaryPassword = plainPassword;
     }
     res.status(201).json(payload);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function toggleTestStore(req, res, next) {
+  try {
+    const { id } = req.params;
+    const restaurant = await Restaurant.findById(id).select('name isTestStore').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+
+    const newValue = !restaurant.isTestStore;
+    await Restaurant.updateOne({ _id: id }, { $set: { isTestStore: newValue, healthScore: newValue ? null : restaurant.healthScore } });
+
+    await req.audit('restaurant.toggle_test', 'restaurant', 'restaurant', restaurant._id, restaurant.name, {
+      before: { isTestStore: restaurant.isTestStore },
+      after: { isTestStore: newValue },
+    });
+
+    res.json({ isTestStore: newValue });
   } catch (err) {
     next(err);
   }

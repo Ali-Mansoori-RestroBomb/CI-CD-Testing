@@ -18,6 +18,7 @@ router.get('/restaurants', requireAnyAdmin, superadminController.listRestaurants
 router.patch('/restaurants/:id', requireAnyAdmin, superadminController.updateRestaurant);
 router.post('/restaurants/:id/warn', requireAnyAdmin, superadminController.issueWarning);
 router.post('/restaurants', requireAnyAdmin, superadminController.createRestaurant);
+router.patch('/restaurants/:id/test-store', requireRootAdmin, superadminController.toggleTestStore);
 
 router.patch('/admins/me/password', requireAnyAdmin, changeAdminPassword);
 router.use('/admins', adminManagementRouter);
