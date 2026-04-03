@@ -48,6 +48,7 @@ import ComboTemplateManager from './pages/owner/ComboTemplateManager.jsx';
 import DecisionTreeBuilder from './pages/owner/DecisionTreeBuilder.jsx';
 import ChangePasswordPage from './pages/superadmin/ChangePasswordPage.jsx';
 import AdminManagementPage from './pages/superadmin/AdminManagementPage.jsx';
+import RestaurantDetailPage from './pages/superadmin/RestaurantDetailPage.jsx';
 
 function App() {
   return (
@@ -101,6 +102,7 @@ function App() {
           <Route index element={<SuperadminDashboard />} />
           <Route path="restaurants/new" element={<CreateRestaurantPage />} />
           <Route path="restaurants" element={<RestaurantsPage />} />
+          <Route path="restaurants/:id" element={<RestaurantDetailPage />} />
           <Route path="complaints" element={<ComplaintsQueue />} />
           <Route path="leads" element={<LeadsPage />} />
           <Route path="admins" element={<AdminManagementPage />} />
