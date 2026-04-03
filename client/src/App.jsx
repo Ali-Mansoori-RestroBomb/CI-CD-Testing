@@ -47,6 +47,7 @@ import QsrPosPage from './pages/owner/QsrPosPage.jsx';
 import ComboTemplateManager from './pages/owner/ComboTemplateManager.jsx';
 import DecisionTreeBuilder from './pages/owner/DecisionTreeBuilder.jsx';
 import ChangePasswordPage from './pages/superadmin/ChangePasswordPage.jsx';
+import AdminManagementPage from './pages/superadmin/AdminManagementPage.jsx';
 
 function App() {
   return (
@@ -102,6 +103,7 @@ function App() {
           <Route path="restaurants" element={<RestaurantsPage />} />
           <Route path="complaints" element={<ComplaintsQueue />} />
           <Route path="leads" element={<LeadsPage />} />
+          <Route path="admins" element={<AdminManagementPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>

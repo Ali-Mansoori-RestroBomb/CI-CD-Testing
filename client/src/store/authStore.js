@@ -36,7 +36,7 @@ export const useAuthStore = create(
       },
       isSuperadmin: () => {
         const state = useAuthStore.getState();
-        return state.user?.role === 'superadmin';
+        return ['root', 'support', 'sales'].includes(state.user?.role);
       },
     }),
     {

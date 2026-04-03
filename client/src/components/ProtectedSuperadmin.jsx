@@ -25,6 +25,6 @@ export default function ProtectedSuperadmin({ children }) {
 
   if (!rehydrated) return null;
   if (!token || !user) return <Navigate to="/superadmin/login" replace />;
-  if (user.role !== 'superadmin') return <Navigate to="/superadmin/login" replace />;
+  if (!['root', 'support', 'sales'].includes(user.role)) return <Navigate to="/superadmin/login" replace />;
   return children;
 }
