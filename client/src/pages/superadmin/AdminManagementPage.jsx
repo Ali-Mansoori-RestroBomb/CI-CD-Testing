@@ -19,6 +19,7 @@ export default function AdminManagementPage() {
   const fetchAdmins = () => {
     api.get('/superadmin/admins')
       .then(r => setAdmins(r.data))
+      .catch(() => setError('Failed to load admins'))
       .finally(() => setLoading(false));
   };
 
@@ -42,14 +43,22 @@ export default function AdminManagementPage() {
 
   const handleDeactivate = async (admin) => {
     if (!window.confirm(`Deactivate ${admin.displayName}? They will lose dashboard access.`)) return;
-    await api.patch(`/superadmin/admins/${admin._id}/deactivate`);
-    fetchAdmins();
+    try {
+      await api.patch(`/superadmin/admins/${admin._id}/deactivate`);
+      fetchAdmins();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to deactivate admin');
+    }
   };
 
   const handleResetPassword = async (admin) => {
     if (!window.confirm(`Reset password for ${admin.displayName}? A new temp password will be emailed.`)) return;
-    const res = await api.patch(`/superadmin/admins/${admin._id}/reset-password`);
-    alert(`New temp password: ${res.data.tempPassword}\n(Also emailed to ${admin.email})`);
+    try {
+      const res = await api.patch(`/superadmin/admins/${admin._id}/reset-password`);
+      alert(`New temp password: ${res.data.tempPassword}\n(Also emailed to ${admin.email})`);
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to reset password');
+    }
   };
 
   if (loading) return <div className="p-8 text-gray-400">Loading...</div>;
