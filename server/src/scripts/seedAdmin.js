@@ -12,15 +12,26 @@ async function seed() {
     process.exit(1);
   }
   await mongoose.connect(process.env.MONGODB_URI);
-  const existing = await Admin.findOne({ username });
-  if (existing) {
-    console.log('Superadmin already exists:', username);
-    await mongoose.disconnect();
-    process.exit(0);
-  }
   const passwordHash = await bcrypt.hash(password, 10);
-  await Admin.create({ username, passwordHash, role: 'superadmin' });
-  console.log('Superadmin created:', username);
+  const doc = await Admin.findOneAndUpdate(
+    { username },
+    {
+      $set: {
+        username,
+        email: process.env.SUPERADMIN_EMAIL || `${username}@restrobomb.com`,
+        displayName: 'Root Admin',
+        role: 'root',
+        mustChangePassword: false,
+        isActive: true,
+      },
+      $setOnInsert: {
+        passwordHash,
+      },
+    },
+    { upsert: true, new: true }
+  );
+  const action = doc.createdAt?.getTime() === doc.updatedAt?.getTime() ? 'created' : 'updated';
+  console.log(`Root admin ${action}: ${username}`);
   await mongoose.disconnect();
   process.exit(0);
 }
