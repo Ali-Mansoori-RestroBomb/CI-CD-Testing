@@ -31,6 +31,26 @@ function getTransporter() {
 }
 
 /**
+ * Generic send-email helper.
+ * @param {{ to: string, subject: string, text: string, html?: string }} opts
+ * @returns {Promise<boolean>} true if sent, false if SMTP not configured
+ */
+export async function sendEmail({ to, subject, text, html }) {
+  if (!isEmailConfigured()) {
+    console.warn('[email] SMTP not configured, skipping email to', to);
+    return false;
+  }
+  await getTransporter().sendMail({
+    from: SMTP_FROM,
+    to,
+    subject,
+    text,
+    html: html || undefined,
+  });
+  return true;
+}
+
+/**
  * Build professional HTML email template for login credentials.
  */
 function buildCredentialsEmailHtml(opts) {
