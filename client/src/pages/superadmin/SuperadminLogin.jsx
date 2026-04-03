@@ -26,7 +26,12 @@ export default function SuperadminLogin() {
         password,
       });
       setAuth(data.token, data.user);
-      navigate('/superadmin', { replace: true });
+
+      if (data.mustChangePassword) {
+        navigate('/superadmin/change-password', { replace: true });
+      } else {
+        navigate('/superadmin', { replace: true });
+      }
     } catch (err) {
       setError(err.response?.data?.error || 'Login failed');
     } finally {

@@ -46,6 +46,7 @@ import SwitchGuidePage from './pages/help/SwitchGuidePage.jsx';
 import QsrPosPage from './pages/owner/QsrPosPage.jsx';
 import ComboTemplateManager from './pages/owner/ComboTemplateManager.jsx';
 import DecisionTreeBuilder from './pages/owner/DecisionTreeBuilder.jsx';
+import ChangePasswordPage from './pages/superadmin/ChangePasswordPage.jsx';
 
 function App() {
   return (
@@ -56,6 +57,7 @@ function App() {
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/register" element={<QuickIdentity />} />
         <Route path="/superadmin/login" element={<SuperadminLogin />} />
+        <Route path="/superadmin/change-password" element={<ChangePasswordPage />} />
         <Route path="/" element={<OwnerLayout />}>
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="dashboard" element={<Dashboard />} />
