@@ -148,6 +148,13 @@ export async function login(req, res, next) {
         email: restaurant.owner.email,
         role: 'owner',
       });
+      // Track last owner login
+      if (restaurant) {
+        Restaurant.updateOne(
+          { _id: restaurant._id },
+          { $set: { ownerLastLoginAt: new Date() } }
+        ).catch(() => {});
+      }
       return res.json({
         token,
         user: {
