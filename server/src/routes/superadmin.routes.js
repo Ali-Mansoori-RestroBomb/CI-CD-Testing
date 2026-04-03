@@ -1,5 +1,5 @@
 import express from 'express';
-import { requireAnyAdmin, requireAnyAdmin, requireRootAdmin, requireRootOrSupport, requireRootOrSales } from '../middleware/auth.middleware.js';
+import { requireAnyAdmin, requireRootAdmin, requireRootOrSupport, requireRootOrSales } from '../middleware/auth.middleware.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as superadminController from '../controllers/superadmin.controller.js';
 
