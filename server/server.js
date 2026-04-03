@@ -11,6 +11,7 @@ import { Server } from 'socket.io';
 import connectDB from './src/config/db.js';
 import app from './src/app.js';
 import { attachOrderSocket } from './src/sockets/order.socket.js';
+import { setPrinterIo } from './src/services/printer.service.js';
 import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron } from './src/services/cron.service.js';
 
 const PORT = process.env.PORT || 5000;
@@ -57,6 +58,7 @@ async function setupRedisAdapter() {
 
 await setupRedisAdapter();
 attachOrderSocket(io);
+setPrinterIo(io);
 
 connectDB().then(() => {
   const runCrons = !cluster.isWorker || cluster.worker.id === 1;

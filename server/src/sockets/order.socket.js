@@ -1,27 +1,106 @@
 import { verifyToken } from '../services/auth.service.js';
 import WaitlistEntry from '../models/WaitlistEntry.js';
+import Restaurant from '../models/Restaurant.js';
+import PrintJob from '../models/PrintJob.js';
 
 export function attachOrderSocket(io) {
-  // Authenticated restaurant/owner/kitchen connections
-  io.on('connection', (socket) => {
+  // Authenticated restaurant/owner/kitchen connections, or WebSocket print agent (agentToken)
+  io.on('connection', async (socket) => {
     const token = socket.handshake.auth?.token;
-    if (!token) {
-      socket.disconnect(true);
+    const agentToken = socket.handshake.auth?.agentToken;
+
+    if (token) {
+      let payload;
+      try {
+        payload = verifyToken(token);
+      } catch {
+        socket.disconnect(true);
+        return;
+      }
+      const restaurantId = payload.restaurantId;
+      if (!restaurantId) {
+        socket.disconnect(true);
+        return;
+      }
+      const rid = String(restaurantId);
+      socket.join(`restaurant:${rid}`);
+      socket.data.restaurantId = rid;
+      socket.data.role = 'staff';
       return;
     }
-    let payload;
-    try {
-      payload = verifyToken(token);
-    } catch {
-      socket.disconnect(true);
+
+    if (agentToken) {
+      const restaurant = await Restaurant.findOne({ printAgentToken: agentToken }, '_id').lean();
+      if (!restaurant) {
+        socket.disconnect(true);
+        return;
+      }
+      const restaurantId = restaurant._id.toString();
+      socket.join(`restaurant:${restaurantId}`);
+      socket.data.restaurantId = restaurantId;
+      socket.data.role = 'print_agent';
+
+      socket.on('print:ack', async (payload) => {
+        if (socket.data.role !== 'print_agent') return;
+        const rid = socket.data.restaurantId;
+        const { jobId, status, error: errMsg } = payload || {};
+        if (!jobId || !rid) return;
+        try {
+          if (status === 'ok') {
+            await PrintJob.findOneAndUpdate(
+              { _id: jobId, restaurantId: restaurant._id },
+              {
+                status: 'printed',
+                printedAt: new Date(),
+                $inc: { attempts: 1 },
+              }
+            );
+            console.log(`[print] WebSocket agent acknowledged job ${jobId}`);
+          } else {
+            const fr = errMsg ? String(errMsg).slice(0, 200) : 'print error';
+            await PrintJob.findOneAndUpdate(
+              { _id: jobId, restaurantId: restaurant._id },
+              {
+                status: 'failed',
+                printedAt: new Date(),
+                failReason: fr,
+                $inc: { attempts: 1 },
+              }
+            );
+            console.error(`[print] WebSocket agent failed job ${jobId}: ${fr}`);
+          }
+        } catch (e) {
+          console.error('[print] print:ack handler error:', e.message);
+        }
+      });
+
+      try {
+        const since = new Date(Date.now() - 30 * 60 * 1000);
+        const pendingJobs = await PrintJob.find({
+          restaurantId: restaurant._id,
+          status: 'pending',
+          createdAt: { $gte: since },
+        })
+          .sort({ createdAt: 1 })
+          .lean();
+        for (const job of pendingJobs) {
+          socket.emit('print:job', {
+            jobId: job._id.toString(),
+            payload: job.payload,
+            label: job.label,
+            type: job.type,
+          });
+        }
+        if (pendingJobs.length > 0) {
+          console.log(`[print] Replayed ${pendingJobs.length} pending job(s) to WebSocket print agent`);
+        }
+      } catch (e) {
+        console.error('[print] Replay error:', e.message);
+      }
       return;
     }
-    const restaurantId = payload.restaurantId;
-    if (!restaurantId) {
-      socket.disconnect(true);
-      return;
-    }
-    socket.join(`restaurant:${restaurantId}`);
+
+    socket.disconnect(true);
   });
 
   // Customer namespace: no auth; join by orderId or table for status/session updates

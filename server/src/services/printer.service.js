@@ -2,6 +2,12 @@ import net from 'net';
 import PrintJob from '../models/PrintJob.js';
 import { isItemVoided } from './sessionBill.service.js';
 
+let _io = null;
+/** Injected from server.js — used to push print jobs to WebSocket print agents (PRINT_MODE=relay). */
+export function setPrinterIo(io) {
+  _io = io;
+}
+
 /**
  * Thermal receipt print: LAN ESC/POS (TCP 9100) when settings.printerType === 'lan'.
  * Invoice PDF over HTTP remains in printPdfToNetwork (settings.printerType === 'network').
@@ -307,11 +313,26 @@ export async function queuePrintJob(restaurantId, buffer, opts = {}) {
 
 /**
  * Send ESC/POS to printer — direct TCP or relay queue depending on PRINT_MODE.
+ * Relay: queue in Mongo, then emit print:job to restaurant room for WebSocket print agent.
+ * Direct: LAN TCP only (no socket emit — avoids double print if an agent were connected).
  */
 export async function sendToPrinter(restaurantId, host, port, buffer, label, opts = {}) {
+  const rid = restaurantId?.toString?.() ?? restaurantId;
+  const type = opts.type || 'receipt';
+
   if (PRINT_MODE === 'relay') {
-    return queuePrintJob(restaurantId, buffer, { type: opts.type || 'receipt', label });
+    const job = await queuePrintJob(rid, buffer, { type, label });
+    if (_io && rid) {
+      _io.to(`restaurant:${rid}`).emit('print:job', {
+        jobId: job._id.toString(),
+        payload: job.payload,
+        label: job.label || label || 'Print job',
+        type: job.type || type,
+      });
+    }
+    return job;
   }
+
   return sendEscPosToLan(host, port, buffer);
 }
 

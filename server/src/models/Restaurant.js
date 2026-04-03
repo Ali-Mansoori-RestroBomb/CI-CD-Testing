@@ -258,6 +258,8 @@ const RestaurantSchema = new Schema(
       ],
       default: [],
     },
+    /** Long-lived token for WebSocket print agent; owner regenerates from Settings. */
+    printAgentToken: { type: String, default: null },
   },
   { timestamps: true }
 );

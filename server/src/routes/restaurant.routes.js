@@ -41,6 +41,7 @@ router.put(
 );
 
 // ── Print relay: JWT or long-lived key (Bearer rbpr_…) ──
+router.post('/me/print-agent-token', requireOwner, restaurantController.generatePrintAgentToken);
 router.post('/me/print-relay-keys', requireOwnerOrManager, restaurantController.createPrintRelayKey);
 router.get('/me/print-relay-keys', requireOwnerOrManager, restaurantController.listPrintRelayKeys);
 router.delete('/me/print-relay-keys/:keyId', requireOwnerOrManager, restaurantController.revokePrintRelayKey);

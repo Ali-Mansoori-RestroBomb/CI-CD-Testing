@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'crypto';
+import { createHash, randomBytes, randomUUID } from 'crypto';
 import Restaurant from '../models/Restaurant.js';
 import MenuItem from '../models/MenuItem.js';
 import PrintJob from '../models/PrintJob.js';
@@ -27,7 +27,10 @@ export async function getMe(req, res, next) {
       });
       restaurant = await Restaurant.findById(restaurantId).select('-owner.passwordHash');
     }
-    res.json(restaurant);
+    const out = restaurant.toObject();
+    out.hasPrintAgentToken = !!out.printAgentToken;
+    delete out.printAgentToken;
+    res.json(out);
   } catch (err) {
     next(err);
   }
@@ -599,6 +602,21 @@ export async function updateFastPosFlow(req, res, next) {
     });
 
     res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** POST /restaurants/me/print-agent-token — UUID for Socket.IO print agent (regenerate invalidates old). */
+export async function generatePrintAgentToken(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    if (!restaurantId) return res.status(403).json({ error: 'Forbidden' });
+    const restaurant = await Restaurant.findById(restaurantId);
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    restaurant.printAgentToken = randomUUID();
+    await restaurant.save();
+    res.json({ token: restaurant.printAgentToken });
   } catch (err) {
     next(err);
   }

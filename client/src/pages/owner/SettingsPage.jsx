@@ -53,6 +53,8 @@ export default function SettingsPage() {
   const [relayKeyBusy, setRelayKeyBusy] = useState(false);
   const [newRelayLabel, setNewRelayLabel] = useState('');
   const [newRelayKeyOnce, setNewRelayKeyOnce] = useState('');
+  const [printAgentTokenOnce, setPrintAgentTokenOnce] = useState('');
+  const [printAgentBusy, setPrintAgentBusy] = useState(false);
 
   useEffect(() => {
     if (restaurant?.settings) {
@@ -720,10 +722,97 @@ export default function SettingsPage() {
           <h3 className="mb-1 text-base font-semibold text-gray-900">Print relay (cloud)</h3>
           <p className="mb-3 text-sm text-gray-600">
             If your API runs in the cloud and the thermal printer is only on the restaurant LAN, set{' '}
-            <code className="rounded bg-gray-100 px-1 text-xs">PRINT_MODE=relay</code> on the server and run the{' '}
-            <code className="rounded bg-gray-100 px-1 text-xs">tools/print-relay.js</code> agent on any PC on that LAN.
-            The agent polls the cloud for jobs and sends ESC/POS to your printer. Use a relay key below (not your login
-            password); you can revoke a key if a device is lost.
+            <code className="rounded bg-gray-100 px-1 text-xs">PRINT_MODE=relay</code> on the server. Use{' '}
+            <strong>either</strong> the WebSocket print agent below <strong>or</strong> the polling relay (
+            <code className="rounded bg-gray-100 px-1 text-xs">tools/print-relay.js</code>
+            ) — not both on the same restaurant, or duplicate receipts are possible. Keep{' '}
+            <strong className="font-medium">Printer type = LAN</strong> with your printer IP/port so receipts queue
+            correctly; the on-site agent sends ESC/POS to that printer.
+          </p>
+
+          <div className="mb-6 rounded-lg border border-gray-200 bg-white p-4">
+            <h4 className="mb-1 text-sm font-semibold text-gray-900">WebSocket print agent (recommended)</h4>
+            <p className="mb-3 text-xs text-gray-600">
+              Run the <code className="rounded bg-gray-50 px-1">print-agent/</code> Node app on your billing PC. It
+              connects to the cloud with a long-lived token and prints silently (USB or network printer from .env).
+            </p>
+            {printAgentTokenOnce && (
+              <Alert variant="warning" className="mb-3">
+                <p className="mb-2 text-sm font-medium">Copy into the agent&apos;s .env as AGENT_TOKEN</p>
+                <p className="mb-2 break-all font-mono text-xs text-gray-800">{printAgentTokenOnce}</p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(printAgentTokenOnce).then(() => {
+                      setSuccess('Agent token copied');
+                      setTimeout(() => setSuccess(''), 2000);
+                    });
+                  }}
+                >
+                  Copy token
+                </Button>
+                <p className="mt-2 text-xs text-gray-600">
+                  This token is only shown once here after generate. Regenerating invalidates the previous agent.
+                </p>
+              </Alert>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={printAgentBusy}
+                loading={printAgentBusy}
+                onClick={() => {
+                  if (
+                    restaurant?.hasPrintAgentToken &&
+                    !window.confirm('Regenerate token? Any running print agent must update its .env and restart.')
+                  )
+                    return;
+                  setError('');
+                  setPrintAgentBusy(true);
+                  setPrintAgentTokenOnce('');
+                  axios
+                    .post('/restaurants/me/print-agent-token')
+                    .then((res) => {
+                      setPrintAgentTokenOnce(res.data?.token || '');
+                      refetch();
+                      setSuccess(restaurant?.hasPrintAgentToken ? 'New token issued' : 'Token created');
+                      setTimeout(() => setSuccess(''), 2500);
+                    })
+                    .catch((err) => setError(err.response?.data?.error || 'Could not create agent token'))
+                    .finally(() => setPrintAgentBusy(false));
+                }}
+              >
+                {restaurant?.hasPrintAgentToken ? 'Regenerate agent token' : 'Generate agent token'}
+              </Button>
+              {restaurant?.hasPrintAgentToken && !printAgentTokenOnce && (
+                <span className="text-xs text-gray-500">A token is active on this restaurant.</span>
+              )}
+            </div>
+            <ol className="mt-3 list-decimal space-y-1 pl-4 text-xs text-gray-600">
+              <li>
+                From the repo, open <code className="rounded bg-gray-50 px-1">print-agent/</code>, run{' '}
+                <code className="rounded bg-gray-50 px-1">npm install</code>, copy{' '}
+                <code className="rounded bg-gray-50 px-1">.env.example</code> to <code className="rounded bg-gray-50 px-1">.env</code>.
+              </li>
+              <li>
+                Set <code className="rounded bg-gray-50 px-1">SERVER_URL</code> to your socket base (same as dashboard
+                socket URL, no path), <code className="rounded bg-gray-50 px-1">AGENT_TOKEN</code> from above, and USB path
+                or <code className="rounded bg-gray-50 px-1">PRINTER_IP</code>.
+              </li>
+              <li>
+                Run <code className="rounded bg-gray-50 px-1">node index.js</code> or use{' '}
+                <code className="rounded bg-gray-50 px-1">install-linux.sh</code> for systemd.
+              </li>
+            </ol>
+          </div>
+
+          <p className="mb-3 text-sm text-gray-600">
+            <strong className="font-medium">Polling relay (legacy):</strong> optional{' '}
+            <code className="rounded bg-gray-100 px-1 text-xs">tools/print-relay.js</code> uses relay keys below. Do not
+            run it at the same time as the WebSocket agent.
           </p>
           {newRelayKeyOnce && (
             <Alert variant="warning" className="mb-4">
