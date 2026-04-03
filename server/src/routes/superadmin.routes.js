@@ -2,6 +2,7 @@ import express from 'express';
 import { requireAnyAdmin, requireRootAdmin, requireRootOrSupport, requireRootOrSales } from '../middleware/auth.middleware.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as superadminController from '../controllers/superadmin.controller.js';
+import { changeAdminPassword } from '../controllers/auth.controller.js';
 
 const router = express.Router();
 router.use(validateObjectId('id'));
@@ -14,5 +15,7 @@ router.get('/restaurants', requireAnyAdmin, superadminController.listRestaurants
 router.patch('/restaurants/:id', requireAnyAdmin, superadminController.updateRestaurant);
 router.post('/restaurants/:id/warn', requireAnyAdmin, superadminController.issueWarning);
 router.post('/restaurants', requireAnyAdmin, superadminController.createRestaurant);
+
+router.patch('/admins/me/password', requireAnyAdmin, changeAdminPassword);
 
 export default router;

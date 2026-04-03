@@ -190,27 +190,86 @@ export async function superadminLogin(req, res, next) {
     if (!username || !password) {
       return res.status(400).json({ error: 'Username and password required' });
     }
-    const admin = await Admin.findOne({ username });
+
+    const admin = await Admin.findOne({
+      $or: [{ username }, { email: username }],
+    });
+
+    // Lockout check
+    if (admin?.lockedUntil && new Date() < new Date(admin.lockedUntil)) {
+      const minutesLeft = Math.ceil((new Date(admin.lockedUntil) - new Date()) / 60000);
+      return res.status(429).json({
+        error: `Account locked. Try again in ${minutesLeft} minute(s).`,
+      });
+    }
+
     if (!admin) {
       return res.status(401).json({ error: 'Invalid credentials' });
     }
+
     const match = await comparePassword(password, admin.passwordHash);
     if (!match) {
+      const attempts = (admin.failedLoginAttempts || 0) + 1;
+      const update =
+        attempts >= 5
+          ? { failedLoginAttempts: 0, lockedUntil: new Date(Date.now() + 15 * 60 * 1000) }
+          : { failedLoginAttempts: attempts };
+      await Admin.updateOne({ _id: admin._id }, { $set: update });
       return res.status(401).json({ error: 'Invalid credentials' });
     }
-    const token = signToken({
-      id: admin._id.toString(),
-      email: username,
-      role: 'superadmin',
-    });
-    res.json({
+
+    if (!admin.isActive) {
+      return res.status(403).json({ error: 'Account deactivated. Contact root admin.' });
+    }
+
+    // Reset lockout on success
+    await Admin.updateOne(
+      { _id: admin._id },
+      { $set: { failedLoginAttempts: 0, lockedUntil: null, lastLoginAt: new Date() } }
+    );
+
+    const token = signToken(
+      { id: admin._id.toString(), email: admin.email || admin.username, role: admin.role },
+      '8h'
+    );
+
+    return res.json({
       token,
       user: {
         id: admin._id,
-        email: username,
-        role: 'superadmin',
+        username: admin.username,
+        email: admin.email,
+        displayName: admin.displayName,
+        role: admin.role,
       },
+      mustChangePassword: admin.mustChangePassword === true,
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function changeAdminPassword(req, res, next) {
+  try {
+    const { currentPassword, newPassword } = req.body;
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({ error: 'currentPassword and newPassword required' });
+    }
+    if (String(newPassword).length < 12) {
+      return res.status(400).json({ error: 'Password must be at least 12 characters' });
+    }
+
+    const admin = await Admin.findById(req.user.id);
+    if (!admin) return res.status(404).json({ error: 'Admin not found' });
+
+    const match = await comparePassword(currentPassword, admin.passwordHash);
+    if (!match) return res.status(401).json({ error: 'Current password incorrect' });
+
+    admin.passwordHash = await hashPassword(newPassword);
+    admin.mustChangePassword = false;
+    await admin.save();
+
+    res.json({ success: true });
   } catch (err) {
     next(err);
   }
