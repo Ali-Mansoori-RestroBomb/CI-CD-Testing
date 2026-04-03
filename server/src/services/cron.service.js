@@ -17,6 +17,7 @@ import { sendPushForOrder, getOrderPushContext } from './push.service.js';
 import { buildCooccurrenceMap, shouldBuildForRestaurant } from './cooccurrence.service.js';
 import { enrichOrderPayloadWithQueuePosition } from './queuePosition.service.js';
 import { runPeakPrepWhatsAppTick } from './peakPrepAlert.service.js';
+import { runHealthScoreCron } from './healthScore.service.js';
 
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
 const THIRTY_MIN_MS = 30 * 60 * 1000;
@@ -739,4 +740,20 @@ export function startPeakHourPrepWhatsAppCron() {
     }
   });
   console.log('[cron] Peak hour prep WhatsApp cron started (hourly at :10 UTC server time)');
+}
+
+export function startHealthScoreCron() {
+  // Run daily at 2 AM IST (20:30 UTC previous day)
+  const now = new Date();
+  const target = new Date(now);
+  target.setUTCHours(20, 30, 0, 0);
+  if (target <= now) target.setDate(target.getDate() + 1);
+  const delay = target - now;
+
+  setTimeout(() => {
+    runHealthScoreCron();
+    setInterval(runHealthScoreCron, 24 * 60 * 60 * 1000);
+  }, delay);
+
+  console.log(`[cron] Health score scheduled, first run in ${Math.round(delay / 60000)} min`);
 }
