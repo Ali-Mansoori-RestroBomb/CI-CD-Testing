@@ -8,9 +8,10 @@ export default function SuperadminLayout() {
   const links = [
     { to: '/superadmin', label: 'Dashboard' },
     { to: '/superadmin/restaurants', label: 'Restaurants' },
+    { to: '/superadmin/support', label: 'Support' },
+    { to: '/superadmin/alerts', label: 'Alerts' },
     { to: '/superadmin/leads', label: 'Leads' },
     { to: '/superadmin/restaurants/new', label: 'Create restaurant' },
-    { to: '/superadmin/complaints', label: 'Complaints' },
   ];
 
   if (user?.role === 'root') {

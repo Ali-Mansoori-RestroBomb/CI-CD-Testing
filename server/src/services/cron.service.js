@@ -18,6 +18,7 @@ import { buildCooccurrenceMap, shouldBuildForRestaurant } from './cooccurrence.s
 import { enrichOrderPayloadWithQueuePosition } from './queuePosition.service.js';
 import { runPeakPrepWhatsAppTick } from './peakPrepAlert.service.js';
 import { runHealthScoreCron } from './healthScore.service.js';
+import { runAlertCron } from './alertCron.service.js';
 
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
 const THIRTY_MIN_MS = 30 * 60 * 1000;
@@ -756,4 +757,22 @@ export function startHealthScoreCron() {
   }, delay);
 
   console.log(`[cron] Health score scheduled, first run in ${Math.round(delay / 60000)} min`);
+}
+
+export function startAlertCron() {
+  // Run daily at 6 AM IST (00:30 UTC)
+  const now = new Date();
+  const target = new Date(now);
+  target.setUTCHours(0, 30, 0, 0);
+  if (target <= now) target.setDate(target.getDate() + 1);
+  const delay = target - now;
+
+  setTimeout(() => {
+    runAlertCron().catch((err) => console.error('[AlertCron] Error:', err));
+    setInterval(() => {
+      runAlertCron().catch((err) => console.error('[AlertCron] Error:', err));
+    }, 24 * 60 * 60 * 1000);
+  }, delay);
+
+  console.log(`[cron] Alert cron scheduled, first run in ${Math.round(delay / 60000)} min`);
 }

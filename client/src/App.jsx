@@ -21,9 +21,12 @@ import RoomsPage from './pages/owner/RoomsPage.jsx';
 import RoomOrdersPage from './pages/owner/RoomOrdersPage.jsx';
 import ReviewsPage from './pages/owner/ReviewsPage.jsx';
 import ComplaintsPage from './pages/owner/ComplaintsPage.jsx';
+import SupportPage from './pages/owner/SupportPage.jsx';
 import RidersPage from './pages/owner/RidersPage.jsx';
 import OrdersPage from './pages/owner/OrdersPage.jsx';
 import ComplaintsQueue from './pages/superadmin/ComplaintsQueue.jsx';
+import SupportQueuePage from './pages/superadmin/SupportQueuePage.jsx';
+import AlertsPage from './pages/superadmin/AlertsPage.jsx';
 import LandingPage from './pages/LandingPage.jsx';
 import LeadsPage from './pages/superadmin/LeadsPage.jsx';
 import CreateRestaurantPage from './pages/superadmin/CreateRestaurantPage.jsx';
@@ -80,6 +83,8 @@ function App() {
           <Route path="riders" element={<RidersPage />} />
           <Route path="reviews" element={<ReviewsPage />} />
           <Route path="complaints" element={<ComplaintsPage />} />
+          <Route path="support" element={<SupportPage />} />
+          <Route path="support/:ticketId" element={<SupportPage />} />
           <Route path="marketing" element={<MarketingPage />} />
           <Route path="payments" element={<PaymentSettingsPage />} />
           <Route path="inventory" element={<InventoryPage />} />
@@ -104,6 +109,8 @@ function App() {
           <Route path="restaurants" element={<RestaurantsPage />} />
           <Route path="restaurants/:id" element={<RestaurantDetailPage />} />
           <Route path="complaints" element={<ComplaintsQueue />} />
+          <Route path="support" element={<SupportQueuePage />} />
+          <Route path="alerts" element={<AlertsPage />} />
           <Route path="leads" element={<LeadsPage />} />
           <Route path="admins" element={<AdminManagementPage />} />
         </Route>

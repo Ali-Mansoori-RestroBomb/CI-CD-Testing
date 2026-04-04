@@ -57,6 +57,7 @@ const NAV_GROUPS = [
   { section: 'Guests', links: [
     { to: '/reviews', label: 'Reviews', roles: ['owner', 'manager'] },
     { to: '/complaints', label: 'Complaints', roles: ['owner', 'manager'] },
+    { to: '/support', label: 'Help & Support', roles: ['owner', 'manager'] },
     { to: '/marketing', label: 'Marketing', feature: 'push', roles: ['owner', 'manager'] },
   ]},
   { section: 'QSR', segment: 'qsr', links: [

@@ -1,7 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from '../../api/axiosInstance.js';
-import Alert from '../../components/ui/Alert.jsx';
 import HealthBadge from '../../components/superadmin/HealthBadge.jsx';
 import {
   PLAN_FEATURES,
@@ -14,6 +13,8 @@ import {
   isPlanTemplateKeyValidForSegment,
 } from '../../config/plans.js';
 import PlanPriceBreakdown from '../../components/superadmin/PlanPriceBreakdown.jsx';
+
+/* ─── Constants ───────────────────────────────────────────────────────── */
 
 const ALL_FEATURE_KEYS = Object.keys(PLAN_FEATURES.starter).filter((k) => k !== 'tableLimit');
 const PLAN_OPTIONS = [
@@ -32,17 +33,32 @@ const TRIAL_OPTIONS = [
   { value: 7, label: '7 days (2 tables max)' },
   { value: 14, label: '14 days (2 tables max)' },
 ];
+
+const SEGMENT_META = {
+  cafe: { label: 'Cafe', bg: 'bg-orange-500/10', text: 'text-orange-600' },
+  qsr: { label: 'QSR', bg: 'bg-blue-500/10', text: 'text-blue-600' },
+  cloud_kitchen: { label: 'Cloud', bg: 'bg-violet-500/10', text: 'text-violet-600' },
+  restro: { label: 'Restro', bg: 'bg-emerald-500/10', text: 'text-emerald-600' },
+  restro_hotel: { label: 'R+Hotel', bg: 'bg-cyan-500/10', text: 'text-cyan-600' },
+  bar_restro: { label: 'Bar+R', bg: 'bg-pink-500/10', text: 'text-pink-600' },
+  bar_restro_hotel: { label: 'B+R+H', bg: 'bg-rose-500/10', text: 'text-rose-600' },
+  other: { label: 'Other', bg: 'bg-gray-500/10', text: 'text-gray-500' },
+};
+
 const SEGMENT_OPTIONS = [
-  { value: '', label: '— Not set —' },
-  { value: 'cafe', label: 'Cafe' },
-  { value: 'qsr', label: 'QSR' },
-  { value: 'cloud_kitchen', label: 'Cloud Kitchen' },
-  { value: 'restro', label: 'Restaurant' },
-  { value: 'restro_hotel', label: 'Restro + Hotel' },
-  { value: 'bar_restro', label: 'Bar + Restro' },
-  { value: 'bar_restro_hotel', label: 'Bar + Restro + Hotel' },
-  { value: 'other', label: 'Other' },
+  { value: '', label: '-- Not set --' },
+  ...Object.entries(SEGMENT_META).map(([value, { label }]) => ({ value, label })),
 ];
+
+const TIER_COLORS = {
+  starter: 'text-gray-500',
+  growth: 'text-blue-600',
+  pro: 'text-violet-600',
+  enterprise: 'text-amber-600',
+  custom: 'text-primary-600',
+};
+
+/* ─── Helpers ─────────────────────────────────────────────────────────── */
 
 function getDefaultFeatureChecks(tier, overrides = {}) {
   const base = PLAN_FEATURES[tier] || PLAN_FEATURES.starter;
@@ -53,16 +69,198 @@ function getDefaultFeatureChecks(tier, overrides = {}) {
   return out;
 }
 
+function timeSince(d) {
+  if (!d) return null;
+  const now = Date.now();
+  const then = new Date(d).getTime();
+  const days = Math.floor((now - then) / 86400000);
+  if (days === 0) return 'today';
+  if (days === 1) return '1d ago';
+  if (days < 30) return `${days}d ago`;
+  if (days < 365) return `${Math.floor(days / 30)}mo ago`;
+  return `${Math.floor(days / 365)}y ago`;
+}
+
+/* ─── Sub-components ──────────────────────────────────────────────────── */
+
+function RestaurantInitial({ name, segment }) {
+  const letter = (name || '?')[0].toUpperCase();
+  const meta = SEGMENT_META[segment] || SEGMENT_META.other;
+  return (
+    <div className={`flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl text-xs font-bold ${meta.bg} ${meta.text}`}>
+      {letter}
+    </div>
+  );
+}
+
+function StatusPill({ restaurant }) {
+  const r = restaurant;
+  const base = 'inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium';
+  if (r.isTestStore) return <span className={`${base} bg-gray-100 text-gray-500`}>Test</span>;
+  if (r.isSuspended) return <span className={`${base} bg-red-50 text-red-600`}>Suspended</span>;
+  if (r.paymentStatus === 'overdue') return <span className={`${base} bg-amber-50 text-amber-600`}>Overdue</span>;
+  if (r.plan?.isActive) return <span className={`${base} bg-emerald-50 text-emerald-600`}>Active</span>;
+  if (r.plan?.trialEndsAt && new Date(r.plan.trialEndsAt) > new Date()) return <span className={`${base} bg-blue-50 text-blue-600`}>Trial</span>;
+  return <span className={`${base} bg-gray-50 text-gray-400`}>Inactive</span>;
+}
+
+function SegmentChip({ segment }) {
+  const meta = SEGMENT_META[segment];
+  if (!meta) return <span className="text-gray-300">--</span>;
+  return (
+    <span className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${meta.bg} ${meta.text}`}>
+      {meta.label}
+    </span>
+  );
+}
+
+function WarningDots({ count }) {
+  if (!count) return <span className="text-gray-300">--</span>;
+  return (
+    <div className="flex items-center gap-0.5">
+      {Array.from({ length: Math.min(count, 3) }).map((_, i) => (
+        <span
+          key={i}
+          className={`h-2 w-2 rounded-full ${
+            count >= 3 ? 'bg-red-500' : count >= 2 ? 'bg-amber-500' : 'bg-amber-400'
+          }`}
+        />
+      ))}
+      {count > 3 && <span className="ml-0.5 text-[10px] font-bold text-red-500">+{count - 3}</span>}
+    </div>
+  );
+}
+
+function ActionMenu({ restaurant, updatingId, onWarning, onPlan, onSuspend, onNavigate }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  const r = restaurant;
+  const busy = updatingId === r._id;
+
+  useEffect(() => {
+    if (!open) return;
+    const handleClick = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener('mousedown', handleClick);
+    return () => document.removeEventListener('mousedown', handleClick);
+  }, [open]);
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        onClick={() => setOpen(!open)}
+        disabled={busy}
+        className="flex h-7 w-7 items-center justify-center rounded-lg text-gray-400 transition hover:bg-black/5 hover:text-gray-600 disabled:opacity-40"
+      >
+        <svg width="15" height="15" fill="currentColor" viewBox="0 0 16 16">
+          <circle cx="8" cy="3" r="1.5" />
+          <circle cx="8" cy="8" r="1.5" />
+          <circle cx="8" cy="13" r="1.5" />
+        </svg>
+      </button>
+      {open && (
+        <div className="absolute right-0 top-full z-30 mt-1.5 w-48 rounded-2xl bg-white/95 py-1.5 shadow-xl backdrop-blur-xl">
+          <button
+            onClick={() => { setOpen(false); onNavigate(r._id); }}
+            className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-[13px] text-gray-700 transition hover:bg-black/[0.04]"
+          >
+            <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178Z" /><path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" /></svg>
+            View details
+          </button>
+          <div className="mx-3 my-1 h-px bg-black/5" />
+          {!r.plan?.isActive && (
+            <button
+              onClick={() => { setOpen(false); onPlan(r, true); }}
+              disabled={busy}
+              className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-[13px] text-emerald-600 transition hover:bg-emerald-500/[0.06] disabled:opacity-40"
+            >
+              <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" /></svg>
+              Activate plan
+            </button>
+          )}
+          {(r.plan?.isActive || (r.plan?.trialEndsAt && new Date(r.plan.trialEndsAt) > new Date())) && (
+            <button
+              onClick={() => { setOpen(false); onPlan(r, false); }}
+              disabled={busy}
+              className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-[13px] text-gray-700 transition hover:bg-black/[0.04] disabled:opacity-40"
+            >
+              <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L6.832 19.82a4.5 4.5 0 0 1-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 0 1 1.13-1.897L16.863 4.487Z" /></svg>
+              Edit plan
+            </button>
+          )}
+          {!r.isSuspended && (
+            <button
+              onClick={() => { setOpen(false); onWarning(r); }}
+              disabled={busy}
+              className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-[13px] text-amber-600 transition hover:bg-amber-500/[0.06] disabled:opacity-40"
+            >
+              <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z" /></svg>
+              Issue warning
+            </button>
+          )}
+          <div className="mx-3 my-1 h-px bg-black/5" />
+          {r.isSuspended ? (
+            <button
+              onClick={() => { setOpen(false); onSuspend(r, false); }}
+              disabled={busy}
+              className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-[13px] text-gray-700 transition hover:bg-black/[0.04] disabled:opacity-40"
+            >
+              <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13.5 10.5V6.75a4.5 4.5 0 1 1 9 0v3.75M3.75 21.75h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H3.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" /></svg>
+              Unsuspend
+            </button>
+          ) : (
+            <button
+              onClick={() => { setOpen(false); onSuspend(r, true); }}
+              disabled={busy}
+              className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-[13px] text-red-500 transition hover:bg-red-500/[0.06] disabled:opacity-40"
+            >
+              <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M18.364 18.364A9 9 0 0 0 5.636 5.636m12.728 12.728A9 9 0 0 1 5.636 5.636m12.728 12.728L5.636 5.636" /></svg>
+              Suspend
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FilterPill({ label, value, options, onChange }) {
+  const active = !!value;
+  return (
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className={`h-8 cursor-pointer appearance-none rounded-full px-3 pr-7 text-[13px] font-medium transition-all focus:outline-none ${
+        active
+          ? 'bg-primary-500/10 text-primary-600'
+          : 'bg-black/[0.04] text-gray-500 hover:bg-black/[0.06]'
+      }`}
+      style={{
+        backgroundImage: `url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1L5 5L9 1' stroke='%239CA3AF' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")`,
+        backgroundRepeat: 'no-repeat',
+        backgroundPosition: 'right 10px center',
+      }}
+    >
+      <option value="">{label}</option>
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>{o.label}</option>
+      ))}
+    </select>
+  );
+}
+
+/* ─── Main Page ────────────────────────────────────────────────────────── */
+
 export default function RestaurantsPage() {
   const [restaurants, setRestaurants] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [updatingId, setUpdatingId] = useState(null);
-  const [planModal, setPlanModal] = useState(null); // { restaurant, activate: true|false }
+  const [planModal, setPlanModal] = useState(null);
   const [planModalError, setPlanModalError] = useState('');
-
   const navigate = useNavigate();
   const [filters, setFilters] = useState({ segment: '', status: '', tier: '', healthRange: '', search: '', includeTestStores: false });
+  const searchTimeout = useRef(null);
+  const [searchInput, setSearchInput] = useState('');
 
   const fetchRestaurants = () => {
     const params = {};
@@ -83,12 +281,24 @@ export default function RestaurantsPage() {
     fetchRestaurants();
   }, [filters]);
 
+  const handleSearchChange = (val) => {
+    setSearchInput(val);
+    clearTimeout(searchTimeout.current);
+    searchTimeout.current = setTimeout(() => {
+      setFilters((f) => ({ ...f, search: val }));
+    }, 350);
+  };
+
+  const activeFilterCount = [filters.segment, filters.status, filters.tier, filters.healthRange].filter(Boolean).length + (filters.includeTestStores ? 1 : 0);
+
   const formatDateForInput = (d) => {
     if (!d) return '';
     const date = new Date(d);
     if (Number.isNaN(date.getTime())) return '';
     return date.toISOString().slice(0, 10);
   };
+
+  /* ─── Plan modal logic (preserved) ────────────────────────────── */
 
   const openPlanModal = (restaurant, activate) => {
     setPlanModalError('');
@@ -214,296 +424,255 @@ export default function RestaurantsPage() {
       .finally(() => setUpdatingId(null));
   };
 
-  return (
-    <div className="mx-auto max-w-5xl">
-      <h1 className="mb-2 text-2xl font-semibold text-gray-900">Restaurants</h1>
-      <p className="mb-6 text-sm text-gray-500">List all restaurants. Activate plan or suspend.</p>
+  /* ─── Render ──────────────────────────────────────────────────── */
 
+  return (
+    <div className="min-h-screen space-y-6 px-8 py-8 lg:px-12 lg:py-10">
+      {/* Header */}
+      <div className="flex items-end justify-between">
+        <div>
+          <h1 className="text-[28px] font-semibold tracking-tight text-gray-900">Restaurants</h1>
+          <p className="mt-1 text-[15px] text-gray-400">
+            {loading ? 'Loading...' : `${restaurants.length} restaurant${restaurants.length !== 1 ? 's' : ''}`}
+            {activeFilterCount > 0 && <span className="ml-1.5 text-primary-500">{activeFilterCount} filter{activeFilterCount > 1 ? 's' : ''}</span>}
+          </p>
+        </div>
+        <button
+          onClick={() => navigate('/superadmin/restaurants/new')}
+          className="flex h-9 items-center gap-2 rounded-full bg-gray-900 px-5 text-[13px] font-medium text-white transition-all hover:bg-gray-800 hover:shadow-lg hover:shadow-gray-900/20 active:scale-[0.97]"
+        >
+          <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
+          Add Restaurant
+        </button>
+      </div>
+
+      {/* Error */}
       {error && (
-        <Alert variant="error" className="mb-4">
-          {error}
-        </Alert>
+        <div className="flex items-center gap-3 rounded-2xl bg-red-50 px-5 py-3.5">
+          <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24" className="flex-shrink-0 text-red-400"><path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9 3.75h.008v.008H12v-.008Z" /></svg>
+          <p className="flex-1 text-[13px] text-red-600">{error}</p>
+          <button onClick={() => setError('')} className="text-red-300 transition hover:text-red-500">
+            <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" d="M6 18 18 6M6 6l12 12" /></svg>
+          </button>
+        </div>
       )}
 
-      {/* Filters */}
-      <div className="mb-4 flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
-        <div>
-          <label className="mb-1 block text-xs text-gray-500">Search</label>
+      {/* Filter Bar */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative">
+          <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"><circle cx="11" cy="11" r="8" /><path strokeLinecap="round" d="m21 21-4.35-4.35" /></svg>
           <input
             type="text"
-            placeholder="Name, email, phone…"
-            value={filters.search}
-            onChange={(e) => setFilters((f) => ({ ...f, search: e.target.value }))}
-            className="w-44 rounded border border-gray-300 px-2 py-1.5 text-sm"
+            placeholder="Search restaurants..."
+            value={searchInput}
+            onChange={(e) => handleSearchChange(e.target.value)}
+            className="h-8 w-56 rounded-full bg-black/[0.04] pl-9 pr-3 text-[13px] text-gray-700 placeholder:text-gray-400 transition-all focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10"
           />
         </div>
-        <div>
-          <label className="mb-1 block text-xs text-gray-500">Status</label>
-          <select
-            value={filters.status}
-            onChange={(e) => setFilters((f) => ({ ...f, status: e.target.value }))}
-            className="rounded border border-gray-300 px-2 py-1.5 text-sm"
-          >
-            <option value="">All</option>
-            <option value="active">Active</option>
-            <option value="trial">Trial</option>
-            <option value="overdue">Overdue</option>
-            <option value="suspended">Suspended</option>
-            <option value="test">Test Stores</option>
-          </select>
-        </div>
-        <div>
-          <label className="mb-1 block text-xs text-gray-500">Segment</label>
-          <select
-            value={filters.segment}
-            onChange={(e) => setFilters((f) => ({ ...f, segment: e.target.value }))}
-            className="rounded border border-gray-300 px-2 py-1.5 text-sm"
-          >
-            <option value="">All</option>
-            <option value="cafe">Cafe</option>
-            <option value="qsr">QSR</option>
-            <option value="cloud_kitchen">Cloud Kitchen</option>
-            <option value="restro">Restaurant</option>
-            <option value="restro_hotel">Restro + Hotel</option>
-            <option value="bar_restro">Bar + Restro</option>
-            <option value="bar_restro_hotel">Bar + Restro + Hotel</option>
-          </select>
-        </div>
-        <div>
-          <label className="mb-1 block text-xs text-gray-500">Health</label>
-          <select
-            value={filters.healthRange}
-            onChange={(e) => setFilters((f) => ({ ...f, healthRange: e.target.value }))}
-            className="rounded border border-gray-300 px-2 py-1.5 text-sm"
-          >
-            <option value="">All</option>
-            <option value="green">Healthy (70+)</option>
-            <option value="yellow">At Risk (40-69)</option>
-            <option value="red">Critical (&lt;40)</option>
-          </select>
-        </div>
-        <div>
-          <label className="mb-1 block text-xs text-gray-500">Tier</label>
-          <select
-            value={filters.tier}
-            onChange={(e) => setFilters((f) => ({ ...f, tier: e.target.value }))}
-            className="rounded border border-gray-300 px-2 py-1.5 text-sm"
-          >
-            <option value="">All</option>
-            <option value="starter">Starter</option>
-            <option value="growth">Growth</option>
-            <option value="pro">Pro</option>
-            <option value="enterprise">Enterprise</option>
-            <option value="custom">Custom</option>
-          </select>
-        </div>
-        <label className="flex items-center gap-1.5 text-xs text-gray-500">
+
+        <FilterPill
+          label="Status"
+          value={filters.status}
+          onChange={(v) => setFilters((f) => ({ ...f, status: v }))}
+          options={[
+            { value: 'active', label: 'Active' },
+            { value: 'trial', label: 'Trial' },
+            { value: 'overdue', label: 'Overdue' },
+            { value: 'suspended', label: 'Suspended' },
+            { value: 'test', label: 'Test Stores' },
+          ]}
+        />
+        <FilterPill
+          label="Segment"
+          value={filters.segment}
+          onChange={(v) => setFilters((f) => ({ ...f, segment: v }))}
+          options={Object.entries(SEGMENT_META).map(([v, { label }]) => ({ value: v, label }))}
+        />
+        <FilterPill
+          label="Health"
+          value={filters.healthRange}
+          onChange={(v) => setFilters((f) => ({ ...f, healthRange: v }))}
+          options={[
+            { value: 'green', label: 'Healthy (70+)' },
+            { value: 'yellow', label: 'At Risk (40-69)' },
+            { value: 'red', label: 'Critical (<40)' },
+          ]}
+        />
+        <FilterPill
+          label="Tier"
+          value={filters.tier}
+          onChange={(v) => setFilters((f) => ({ ...f, tier: v }))}
+          options={PLAN_OPTIONS}
+        />
+
+        <label className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-black/[0.04] px-3 text-[13px] text-gray-500 transition hover:bg-black/[0.06]">
           <input
             type="checkbox"
             checked={filters.includeTestStores}
             onChange={(e) => setFilters((f) => ({ ...f, includeTestStores: e.target.checked }))}
+            className="h-3.5 w-3.5 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
           />
-          Include test stores
+          Test stores
         </label>
+
+        {activeFilterCount > 0 && (
+          <button
+            onClick={() => { setFilters({ segment: '', status: '', tier: '', healthRange: '', search: '', includeTestStores: false }); setSearchInput(''); }}
+            className="flex h-8 items-center gap-1 rounded-full px-3 text-[13px] text-gray-400 transition hover:bg-black/[0.04] hover:text-gray-600"
+          >
+            <svg width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" d="M6 18 18 6M6 6l12 12" /></svg>
+            Clear
+          </button>
+        )}
       </div>
 
+      {/* Table */}
       {loading ? (
-        <p className="text-gray-500">Loading…</p>
+        <div className="flex h-64 items-center justify-center">
+          <div className="h-7 w-7 animate-spin rounded-full border-2 border-gray-200 border-t-gray-800" />
+        </div>
+      ) : restaurants.length === 0 ? (
+        <div className="flex h-52 flex-col items-center justify-center rounded-3xl bg-black/[0.02]">
+          <p className="text-[15px] font-medium text-gray-400">No restaurants found</p>
+          <p className="mt-1 text-[13px] text-gray-300">Try adjusting your filters</p>
+        </div>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-gray-200">
-          <table className="min-w-full divide-y divide-gray-200">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="px-4 py-2 text-left text-xs font-medium uppercase text-gray-500">
-                  Name
-                </th>
-                <th className="px-4 py-2 text-left text-xs font-medium uppercase text-gray-500">
-                  Owner email
-                </th>
-                <th className="px-4 py-2 text-left text-xs font-medium uppercase text-gray-500">
-                  City
-                </th>
-                <th className="px-4 py-2 text-left text-xs font-medium uppercase text-gray-500">
-                  Segment
-                </th>
-                <th className="px-4 py-2 text-left text-xs font-medium uppercase text-gray-500">
-                  Plan
-                </th>
-                <th className="px-4 py-2 text-left text-xs font-medium uppercase text-gray-500">
-                  Active
-                </th>
-                <th className="px-4 py-2 text-left text-xs font-medium uppercase text-gray-500">
-                  Status
-                </th>
-                <th className="px-4 py-2 text-left text-xs font-medium uppercase text-gray-500">
-                  Compl. score
-                </th>
-                <th className="px-4 py-2 text-left text-xs font-medium uppercase text-gray-500">Health</th>
-                <th className="px-4 py-2 text-left text-xs font-medium uppercase text-gray-500">
-                  Warnings
-                </th>
-                <th className="px-4 py-2 text-left text-xs font-medium uppercase text-gray-500">
-                  Actions
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-200 bg-white">
-              {restaurants.map((r) => (
-                <tr key={r._id}>
-                  <td className="whitespace-nowrap px-4 py-3 text-sm">
-                    <button onClick={() => navigate(`/superadmin/restaurants/${r._id}`)} className="font-medium text-primary-600 hover:underline">
-                      {r.name}
-                    </button>
-                    {r.isTestStore && <span className="ml-1.5 rounded bg-gray-100 px-1 py-0.5 text-[10px] text-gray-500">TEST</span>}
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-sm text-gray-600">
-                    {r.owner?.email ?? '—'}
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-sm text-gray-600">
-                    {r.city ?? '—'}
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-sm text-gray-600">
-                    {SEGMENT_OPTIONS.find((o) => o.value === (r.segment || ''))?.label ?? (r.segment || '—')}
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-sm text-gray-600">
-                    {r.plan?.tier
-                      ? (() => {
-                          const label = r.plan.customLabel || getPlanDisplayName(r.plan.tier);
-                          const interval = r.plan.billingInterval === 'yearly' ? 'yearly' : 'monthly';
-                          const trialEndsAt = r.plan?.trialEndsAt;
-                          const onTrial = trialEndsAt && new Date(trialEndsAt) > new Date();
-                          if (onTrial) {
-                            const d = new Date(trialEndsAt);
-                            return `${label} (trial until ${d.toLocaleDateString()})`;
-                          }
-                          const periodEnd = r.plan?.currentPeriodEndsAt;
-                          if (periodEnd) {
-                            const endDate = new Date(periodEnd);
-                            return `${label} (${interval}, until ${endDate.toLocaleDateString()})`;
-                          }
-                          return `${label} (${interval})`;
-                        })()
-                      : '—'}
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-sm">
-                    {r.plan?.isActive ? (
-                      <span className="text-green-600">Yes</span>
-                    ) : (
-                      <span className="text-gray-500">No</span>
-                    )}
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-sm">
-                    {r.isSuspended ? (
-                      <span className="text-red-600">Suspended</span>
-                    ) : (
-                      <span className="text-gray-600">Active</span>
-                    )}
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-sm">
-                    {r.complaintScoreFlag ? (
-                      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">
-                        {r.complaintScore ?? 0}%
-                      </span>
-                    ) : (
-                      <span className="text-gray-600">{r.complaintScore ?? 0}%</span>
-                    )}
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-sm">
-                    <HealthBadge score={r.healthScore} />
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-sm text-gray-600">
-                    {r.warningCount ?? 0}
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-sm">
-                    <div className="flex flex-wrap gap-2">
-                      {!r.isSuspended && (
-                        <button
-                          type="button"
-                          onClick={() => handleIssueWarning(r)}
-                          disabled={updatingId === r._id}
-                          className="rounded border border-amber-500 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800 disabled:opacity-50"
-                        >
-                          Issue warning
-                        </button>
-                      )}
-                      {!r.plan?.isActive && (
-                        <button
-                          type="button"
-                          onClick={() => openPlanModal(r, true)}
-                          disabled={updatingId === r._id}
-                          className="rounded border border-green-600 bg-green-50 px-2 py-1 text-xs font-medium text-green-700 disabled:opacity-50"
-                        >
-                          Activate plan
-                        </button>
-                      )}
-                      {(r.plan?.isActive || (r.plan?.trialEndsAt && new Date(r.plan.trialEndsAt) > new Date())) && (
-                        <button
-                          type="button"
-                          onClick={() => openPlanModal(r, false)}
-                          disabled={updatingId === r._id}
-                          className="rounded border border-gray-400 bg-gray-50 px-2 py-1 text-xs font-medium text-gray-700 disabled:opacity-50"
-                        >
-                          Edit plan
-                        </button>
-                      )}
-                      {r.isSuspended ? (
-                        <button
-                          type="button"
-                          onClick={() => handleSuspend(r, false)}
-                          disabled={updatingId === r._id}
-                          className="rounded border border-gray-400 bg-gray-50 px-2 py-1 text-xs font-medium text-gray-700 disabled:opacity-50"
-                        >
-                          Unsuspend
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleSuspend(r, true)}
-                          disabled={updatingId === r._id}
-                          className="rounded border border-red-300 bg-red-50 px-2 py-1 text-xs font-medium text-red-700 disabled:opacity-50"
-                        >
-                          Suspend
-                        </button>
-                      )}
-                    </div>
-                  </td>
+        <div className="overflow-hidden rounded-3xl bg-white shadow-sm">
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="bg-black/[0.02]">
+                  <th className="px-5 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">Restaurant</th>
+                  <th className="px-4 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">Status</th>
+                  <th className="px-4 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">Plan</th>
+                  <th className="px-4 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">Health</th>
+                  <th className="px-4 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">Orders</th>
+                  <th className="px-4 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">Complaints</th>
+                  <th className="px-4 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">Warnings</th>
+                  <th className="px-4 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">Last Order</th>
+                  <th className="w-10 px-2 py-3" />
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {restaurants.map((r) => {
+                  const planLabel = r.plan?.tier ? (r.plan.customLabel || getPlanDisplayName(r.plan.tier)) : '--';
+                  const tierColor = TIER_COLORS[r.plan?.tier] || 'text-gray-400';
+                  return (
+                    <tr
+                      key={r._id}
+                      className={`transition-colors hover:bg-black/[0.015] ${r.isTestStore ? 'opacity-55' : ''} ${r.isSuspended ? 'bg-red-500/[0.03]' : ''}`}
+                    >
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center gap-3">
+                          <RestaurantInitial name={r.name} segment={r.segment} />
+                          <div className="min-w-0">
+                            <button
+                              onClick={() => navigate(`/superadmin/restaurants/${r._id}`)}
+                              className="block truncate text-[14px] font-medium text-gray-900 transition hover:text-primary-600"
+                            >
+                              {r.name}
+                            </button>
+                            <div className="mt-0.5 flex items-center gap-2 text-[12px] text-gray-400">
+                              {r.owner?.email && <span className="truncate max-w-[180px]">{r.owner.email}</span>}
+                              {r.city && <><span className="text-gray-200">·</span><span>{r.city}</span></>}
+                              {r.segment && <SegmentChip segment={r.segment} />}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5"><StatusPill restaurant={r} /></td>
+                      <td className="px-4 py-3.5">
+                        <span className={`text-[13px] font-medium ${tierColor}`}>{planLabel}</span>
+                        {r.plan?.billingInterval && (
+                          <span className="ml-1 text-[11px] text-gray-300">{r.plan.billingInterval === 'yearly' ? '/yr' : '/mo'}</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5"><HealthBadge score={r.healthScore} /></td>
+                      <td className="px-4 py-3.5">
+                        <span className="text-[13px] tabular-nums text-gray-700">{(r.totalOrders ?? 0).toLocaleString('en-IN')}</span>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        {r.complaintScoreFlag ? (
+                          <span className="inline-flex items-center rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700">{r.complaintScore ?? 0}%</span>
+                        ) : (
+                          <span className="text-[13px] text-gray-400">{r.complaintScore ?? 0}%</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5"><WarningDots count={r.warningCount} /></td>
+                      <td className="px-4 py-3.5">
+                        <span className="text-[12px] text-gray-400">{timeSince(r.lastOrderAt) || '--'}</span>
+                      </td>
+                      <td className="px-2 py-3.5">
+                        <ActionMenu
+                          restaurant={r}
+                          updatingId={updatingId}
+                          onWarning={handleIssueWarning}
+                          onPlan={openPlanModal}
+                          onSuspend={handleSuspend}
+                          onNavigate={(id) => navigate(`/superadmin/restaurants/${id}`)}
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
+      {/* ─── Plan Modal ───────────────────────────────────────────── */}
       {planModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-lg bg-white p-4 shadow-lg">
-            <h3 className="mb-4 font-semibold text-gray-900">
-              {planModal.activate ? 'Activate plan' : 'Edit plan'} — {planModal.restaurant?.name}
-            </h3>
-            {planModalError && (
-              <div className="mb-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
-                {planModalError}
-              </div>
-            )}
-            <div className="space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-xl p-4" onClick={() => setPlanModal(null)}>
+          <div
+            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white/95 shadow-2xl backdrop-blur-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal header */}
+            <div className="sticky top-0 z-10 flex items-center justify-between bg-white/80 px-7 py-5 backdrop-blur-xl rounded-t-3xl">
               <div>
-                <label className="mb-1 block text-sm text-gray-600">Segment</label>
+                <h3 className="text-lg font-semibold text-gray-900">
+                  {planModal.activate ? 'Activate Plan' : 'Edit Plan'}
+                </h3>
+                <p className="mt-0.5 text-[13px] text-gray-400">{planModal.restaurant?.name}</p>
+              </div>
+              <button
+                onClick={() => setPlanModal(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-black/[0.04] text-gray-400 transition hover:bg-black/[0.08] hover:text-gray-600"
+              >
+                <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" d="M6 18 18 6M6 6l12 12" /></svg>
+              </button>
+            </div>
+
+            {/* Modal body */}
+            <div className="space-y-6 px-7 pb-5">
+              {planModalError && (
+                <div className="rounded-2xl bg-red-50 px-4 py-3 text-[13px] text-red-600">
+                  {planModalError}
+                </div>
+              )}
+
+              {/* Segment */}
+              <div>
+                <label className="mb-2 block text-[12px] font-medium uppercase tracking-wider text-gray-400">Segment</label>
                 <select
                   value={planModal.segment}
                   onChange={(e) => {
                     setPlanModalError('');
                     setPlanModal((p) => ({ ...p, segment: e.target.value, planTemplateKey: '' }));
                   }}
-                  className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
+                  className="w-full rounded-xl bg-black/[0.03] px-4 py-3 text-[14px] text-gray-700 transition focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10"
                 >
                   {SEGMENT_OPTIONS.map((o) => (
                     <option key={o.value || 'none'} value={o.value}>{o.label}</option>
                   ))}
                 </select>
               </div>
+
+              {/* Template */}
               <div>
-                <label className="mb-2 block text-sm text-gray-600">Template</label>
-                <div className="flex flex-wrap gap-2">
+                <label className="mb-2.5 block text-[12px] font-medium uppercase tracking-wider text-gray-400">Template</label>
+                <div className="flex flex-wrap gap-2.5">
                   {getValidTemplateKeysForSegment(planModal.segment).map((key) => {
                     const t = key === 'custom' ? { label: 'Custom' } : SEGMENT_PLAN_TEMPLATES[key];
                     if (!t) return null;
@@ -516,11 +685,15 @@ export default function RestaurantsPage() {
                           setPlanModalError('');
                           applyTemplateInModal(key);
                         }}
-                        className={`flex flex-col items-start rounded-lg border px-3 py-1.5 text-left text-sm ${isSelected ? 'border-primary-600 bg-primary-50' : 'border-gray-300'}`}
+                        className={`flex flex-col items-start rounded-2xl px-4 py-3 text-left transition-all ${
+                          isSelected
+                            ? 'bg-primary-500/10 shadow-sm'
+                            : 'bg-black/[0.03] hover:bg-black/[0.05]'
+                        }`}
                       >
-                        <span className="font-medium">{t.label}</span>
+                        <span className={`text-[14px] font-medium ${isSelected ? 'text-primary-700' : 'text-gray-700'}`}>{t.label}</span>
                         {key !== 'custom' && t.monthlyPrice != null && (
-                          <span className="text-xs text-gray-600">
+                          <span className="text-[12px] text-gray-400">
                             ₹{t.monthlyPrice}/mo · ₹{t.yearlyPrice ?? t.monthlyPrice * 10}/yr
                           </span>
                         )}
@@ -529,9 +702,11 @@ export default function RestaurantsPage() {
                   })}
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+
+              {/* Plan + Billing */}
+              <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="mb-1 block text-sm text-gray-600">Plan tier</label>
+                  <label className="mb-2 block text-[12px] font-medium uppercase tracking-wider text-gray-400">Plan tier</label>
                   <select
                     value={planModal.planTier}
                     onChange={(e) => {
@@ -543,7 +718,7 @@ export default function RestaurantsPage() {
                         featureChecks: getDefaultFeatureChecks(e.target.value),
                       }));
                     }}
-                    className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
+                    className="w-full rounded-xl bg-black/[0.03] px-4 py-3 text-[14px] text-gray-700 transition focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10"
                   >
                     {PLAN_OPTIONS.map((o) => (
                       <option key={o.value} value={o.value}>{o.label}</option>
@@ -551,11 +726,11 @@ export default function RestaurantsPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-sm text-gray-600">Billing</label>
+                  <label className="mb-2 block text-[12px] font-medium uppercase tracking-wider text-gray-400">Billing</label>
                   <select
                     value={planModal.planBillingInterval}
                     onChange={(e) => setPlanModal((p) => ({ ...p, planBillingInterval: e.target.value }))}
-                    className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
+                    className="w-full rounded-xl bg-black/[0.03] px-4 py-3 text-[14px] text-gray-700 transition focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10"
                   >
                     {BILLING_OPTIONS.map((o) => (
                       <option key={o.value} value={o.value}>{o.label}</option>
@@ -563,13 +738,15 @@ export default function RestaurantsPage() {
                   </select>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+
+              {/* Trial + Valid until */}
+              <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="mb-1 block text-sm text-gray-600">Trial</label>
+                  <label className="mb-2 block text-[12px] font-medium uppercase tracking-wider text-gray-400">Trial</label>
                   <select
                     value={planModal.trialDays ?? 0}
                     onChange={(e) => setPlanModal((p) => ({ ...p, trialDays: Number(e.target.value) }))}
-                    className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
+                    className="w-full rounded-xl bg-black/[0.03] px-4 py-3 text-[14px] text-gray-700 transition focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10"
                   >
                     {TRIAL_OPTIONS.map((o) => (
                       <option key={o.value} value={o.value}>{o.label}</option>
@@ -577,66 +754,72 @@ export default function RestaurantsPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-sm text-gray-600">Valid until</label>
+                  <label className="mb-2 block text-[12px] font-medium uppercase tracking-wider text-gray-400">Valid until</label>
                   <input
                     type="date"
                     value={planModal.currentPeriodEndsAt ?? ''}
                     onChange={(e) => setPlanModal((p) => ({ ...p, currentPeriodEndsAt: e.target.value }))}
-                    className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
+                    className="w-full rounded-xl bg-black/[0.03] px-4 py-3 text-[14px] text-gray-700 transition focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10"
                   />
                 </div>
               </div>
+
+              {/* Features */}
               <div>
-                <p className="mb-2 text-sm font-medium text-gray-700">Features</p>
-                {getSuperadminFeatureGroups(planModal.segment).map(([title, keys]) => (
-                  <div key={title} className="mb-2">
-                    <p className="text-xs text-gray-500">{title}</p>
-                    <div className="flex flex-wrap gap-x-4 gap-y-1">
-                      {keys.filter((k) => ALL_FEATURE_KEYS.includes(k)).map((key) => (
-                        <label key={key} className="flex cursor-pointer items-center gap-1.5 text-sm" title={FEATURE_DESCRIPTIONS[key]}>
-                          <input
-                            type="checkbox"
-                            checked={planModal.featureChecks[key] === true}
-                            onChange={() => {
-                              setPlanModalError('');
-                              setPlanModal((p) => ({
-                                ...p,
-                                featureChecks: { ...p.featureChecks, [key]: !p.featureChecks[key] },
-                              }));
-                            }}
-                            className="rounded border-gray-300"
-                          />
-                          {FEATURE_LABELS[key] || key}
-                        </label>
-                      ))}
+                <p className="mb-3 text-[12px] font-medium uppercase tracking-wider text-gray-400">Features</p>
+                <div className="space-y-4 rounded-2xl bg-black/[0.02] p-5">
+                  {getSuperadminFeatureGroups(planModal.segment).map(([title, keys]) => (
+                    <div key={title}>
+                      <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-gray-400">{title}</p>
+                      <div className="flex flex-wrap gap-x-5 gap-y-2">
+                        {keys.filter((k) => ALL_FEATURE_KEYS.includes(k)).map((key) => (
+                          <label key={key} className="flex cursor-pointer items-center gap-2 text-[14px] text-gray-700" title={FEATURE_DESCRIPTIONS[key]}>
+                            <input
+                              type="checkbox"
+                              checked={planModal.featureChecks[key] === true}
+                              onChange={() => {
+                                setPlanModalError('');
+                                setPlanModal((p) => ({
+                                  ...p,
+                                  featureChecks: { ...p.featureChecks, [key]: !p.featureChecks[key] },
+                                }));
+                              }}
+                              className="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                            />
+                            {FEATURE_LABELS[key] || key}
+                          </label>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
+
+              {/* Custom plan fields */}
               {planModal.planTier === 'custom' && (
-                <>
+                <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="mb-1 block text-sm text-gray-600">Custom plan label</label>
+                    <label className="mb-2 block text-[12px] font-medium uppercase tracking-wider text-gray-400">Custom label</label>
                     <input
                       type="text"
                       value={planModal.customLabel}
                       onChange={(e) => setPlanModal((p) => ({ ...p, customLabel: e.target.value }))}
-                      className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
+                      className="w-full rounded-xl bg-black/[0.03] px-4 py-3 text-[14px] text-gray-700 transition focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10"
                       placeholder="e.g. Special Cafe Deal"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-sm text-gray-600">Monthly price (₹)</label>
+                    <label className="mb-2 block text-[12px] font-medium uppercase tracking-wider text-gray-400">Monthly price</label>
                     <input
                       type="number"
                       min={0}
                       value={planModal.customMonthlyPrice}
                       onChange={(e) => setPlanModal((p) => ({ ...p, customMonthlyPrice: e.target.value }))}
-                      className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
+                      className="w-full rounded-xl bg-black/[0.03] px-4 py-3 text-[14px] text-gray-700 transition focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10"
                       placeholder="For billing records"
                     />
                   </div>
-                </>
+                </div>
               )}
 
               <PlanPriceBreakdown
@@ -645,11 +828,13 @@ export default function RestaurantsPage() {
                 planTier={planModal.planTier}
               />
             </div>
-            <div className="mt-4 flex justify-end gap-2">
+
+            {/* Modal footer */}
+            <div className="sticky bottom-0 flex justify-end gap-3 bg-white/80 px-7 py-5 backdrop-blur-xl rounded-b-3xl">
               <button
                 type="button"
                 onClick={() => setPlanModal(null)}
-                className="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700"
+                className="rounded-full bg-black/[0.04] px-5 py-2.5 text-[14px] font-medium text-gray-600 transition hover:bg-black/[0.08]"
               >
                 Cancel
               </button>
@@ -657,9 +842,13 @@ export default function RestaurantsPage() {
                 type="button"
                 onClick={handleSavePlan}
                 disabled={updatingId === planModal.restaurant._id}
-                className="rounded bg-green-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+                className={`rounded-full px-6 py-2.5 text-[14px] font-medium text-white shadow-lg transition-all active:scale-[0.97] disabled:opacity-50 ${
+                  planModal.activate
+                    ? 'bg-emerald-500 shadow-emerald-500/25 hover:bg-emerald-600'
+                    : 'bg-gray-900 shadow-gray-900/20 hover:bg-gray-800'
+                }`}
               >
-                {planModal.activate ? 'Activate' : 'Save'}
+                {planModal.activate ? 'Activate' : 'Save Changes'}
               </button>
             </div>
           </div>
