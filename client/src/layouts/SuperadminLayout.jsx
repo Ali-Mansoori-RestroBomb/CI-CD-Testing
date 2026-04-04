@@ -10,11 +10,13 @@ export default function SuperadminLayout() {
     { to: '/superadmin/restaurants', label: 'Restaurants' },
     { to: '/superadmin/support', label: 'Support' },
     { to: '/superadmin/alerts', label: 'Alerts' },
-    { to: '/superadmin/leads', label: 'Leads' },
+    { to: '/superadmin/payments', label: 'Payments' },
+    { to: '/superadmin/pipeline', label: 'Pipeline' },
     { to: '/superadmin/restaurants/new', label: 'Create restaurant' },
   ];
 
   if (user?.role === 'root') {
+    links.push({ to: '/superadmin/revenue', label: 'Revenue' });
     links.push({ to: '/superadmin/admins', label: 'Admins' });
   }
 

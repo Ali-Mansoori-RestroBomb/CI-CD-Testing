@@ -52,6 +52,9 @@ import DecisionTreeBuilder from './pages/owner/DecisionTreeBuilder.jsx';
 import ChangePasswordPage from './pages/superadmin/ChangePasswordPage.jsx';
 import AdminManagementPage from './pages/superadmin/AdminManagementPage.jsx';
 import RestaurantDetailPage from './pages/superadmin/RestaurantDetailPage.jsx';
+import PaymentsPage from './pages/superadmin/PaymentsPage.jsx';
+import RevenuePage from './pages/superadmin/RevenuePage.jsx';
+import PipelinePage from './pages/superadmin/PipelinePage.jsx';
 
 function App() {
   return (
@@ -111,7 +114,10 @@ function App() {
           <Route path="complaints" element={<ComplaintsQueue />} />
           <Route path="support" element={<SupportQueuePage />} />
           <Route path="alerts" element={<AlertsPage />} />
+          <Route path="pipeline" element={<PipelinePage />} />
           <Route path="leads" element={<LeadsPage />} />
+          <Route path="payments" element={<PaymentsPage />} />
+          <Route path="revenue" element={<RevenuePage />} />
           <Route path="admins" element={<AdminManagementPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/login" replace />} />

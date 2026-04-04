@@ -61,7 +61,9 @@ export function buildPublicUrlForKey(key, storage = getObjectStorage()) {
     const base = (R2_PUBLIC_URL || '').replace(/\/$/, '');
     if (!base) {
       const ep = R2_ENDPOINT.startsWith('http') ? R2_ENDPOINT : `https://${R2_ENDPOINT}`;
-      return `${ep.replace(/\/$/, '')}/${storage.bucket}/${key}`;
+      // Strip trailing slash and any accidentally-included bucket name from endpoint
+      const cleanEp = ep.replace(/\/$/, '').replace(new RegExp(`/${storage.bucket}(/.*)?$`), '');
+      return `${cleanEp}/${storage.bucket}/${key}`;
     }
     return `${base}/${key}`;
   }

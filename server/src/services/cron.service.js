@@ -19,6 +19,7 @@ import { enrichOrderPayloadWithQueuePosition } from './queuePosition.service.js'
 import { runPeakPrepWhatsAppTick } from './peakPrepAlert.service.js';
 import { runHealthScoreCron } from './healthScore.service.js';
 import { runAlertCron } from './alertCron.service.js';
+import { runOverdueCron, runMrrSnapshotCron } from './overdueCron.service.js';
 
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
 const THIRTY_MIN_MS = 30 * 60 * 1000;
@@ -775,4 +776,28 @@ export function startAlertCron() {
   }, delay);
 
   console.log(`[cron] Alert cron scheduled, first run in ${Math.round(delay / 60000)} min`);
+}
+
+export function startOverdueCron() {
+  // Daily at 3 AM IST (21:30 UTC)
+  cron.schedule('30 21 * * *', async () => {
+    try {
+      await runOverdueCron();
+    } catch (err) {
+      console.error('[cron] Overdue detection error:', err);
+    }
+  });
+  console.log('[cron] Overdue detection cron started (daily 3 AM IST)');
+}
+
+export function startMrrSnapshotCron() {
+  // 1st of each month at 1 AM IST (19:30 UTC on last day of prev month)
+  cron.schedule('30 19 1 * *', async () => {
+    try {
+      await runMrrSnapshotCron();
+    } catch (err) {
+      console.error('[cron] MRR snapshot error:', err);
+    }
+  });
+  console.log('[cron] MRR snapshot cron started (1st of month, 1 AM IST)');
 }
