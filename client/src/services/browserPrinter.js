@@ -203,6 +203,11 @@ export function printInvoiceViaBrowser(bill, restaurant) {
     <div class="line"></div>
     <div class="center bold">INVOICE</div>
     <div>Table: ${escapeHtml(String(bill.tableNumber ?? ''))}</div>
+    ${
+      bill.customerName || bill.customerPhone
+        ? `<div>${escapeHtml([bill.customerName, bill.customerPhone].filter(Boolean).join(' · '))}</div>`
+        : ''
+    }
     <div class="muted">${formatDate(new Date())}</div>
     <div class="line"></div>
     ${itemBlocks || '<div class="muted">No items</div>'}

@@ -236,9 +236,17 @@ export function buildEscPosSessionInvoice({
       card: 'Card',
       online: 'Online',
     };
-    parts.push(
-      bufLine(`Payment: ${methodLabel[paymentInfo.method] || paymentInfo.method || '—'}`)
-    );
+    const split = Array.isArray(paymentInfo.split) ? paymentInfo.split.filter((r) => r && Number(r.amount) > 0) : [];
+    if (split.length > 0) {
+      for (const row of split) {
+        const label = methodLabel[row.method] || row.method || 'Pay';
+        parts.push(bufLine(`${label}: ${sym}${Number(row.amount).toFixed(2)}`));
+      }
+    } else {
+      parts.push(
+        bufLine(`Payment: ${methodLabel[paymentInfo.method] || paymentInfo.method || '—'}`)
+      );
+    }
     parts.push(bufLine(`Status: ${paymentInfo.status === 'paid' ? 'Paid' : 'Unpaid'}`));
     if (paymentInfo.gatewayPaymentId) {
       parts.push(bufLine(`Txn: ${String(paymentInfo.gatewayPaymentId).slice(0, 40)}`));

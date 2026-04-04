@@ -75,6 +75,19 @@ router.get(
   tableController.getTableBill
 );
 router.get(
+  '/:restaurantId/tables/:tableId/bill-pdf',
+  requireBilling,
+  requireActivePlan,
+  tableController.getBillPdf
+);
+router.patch(
+  '/:restaurantId/tables/:tableId/session-guest',
+  requireOwnerOrManager,
+  requireBilling,
+  requireActivePlan,
+  tableController.patchSessionGuest
+);
+router.get(
   '/:restaurantId/tables/:tableId/invoice-pdf',
   requireBilling,
   requireActivePlan,

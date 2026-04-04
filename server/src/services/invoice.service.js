@@ -24,10 +24,43 @@ function rupeesInWords(num) {
   return words ? words + ' rupees only' : 'Zero rupees only';
 }
 
+const STAFF_PAYMENT_LABEL = {
+  cash: 'Cash',
+  upi: 'UPI',
+  card: 'Card',
+  online: 'Online',
+  manual: 'Manual',
+  razorpay: 'Online (Razorpay)',
+  cashfree: 'Online (Cashfree)',
+  phonepe: 'Online (PhonePe)',
+  paytm: 'Online (Paytm)',
+};
+
+function formatCustomerLine(customerName, customerPhone, tableNumber) {
+  const parts = [];
+  if (customerName) parts.push(customerName);
+  if (customerPhone) parts.push(customerPhone);
+  if (parts.length) return parts.join(' · ');
+  return `Walk-in / Table ${tableNumber}`;
+}
+
 /**
  * @param {object} [billSummary] - When set, PDF shows offer + manager discount lines before GST.
  */
-export function generateInvoicePdf({ restaurant, table, orders, gstBreakdown, invoiceNumber, paymentInfo, billSummary = null }) {
+export function generateInvoicePdf({
+  restaurant,
+  table,
+  orders,
+  gstBreakdown,
+  invoiceNumber,
+  paymentInfo,
+  billSummary = null,
+  customerName = null,
+  customerPhone = null,
+  documentTitle = 'TAX INVOICE',
+  invoiceNumberLabel = 'Invoice No',
+  isProforma = false,
+}) {
   const doc = new PDFDocument({ size: 'A4', margin: 40 });
   const chunks = [];
   doc.on('data', (chunk) => chunks.push(chunk));
@@ -39,8 +72,9 @@ export function generateInvoicePdf({ restaurant, table, orders, gstBreakdown, in
   const supplierName = restaurant.legalName || restaurant.name;
   const addressParts = [restaurant.address, restaurant.addressLine2, restaurant.city, restaurant.state, restaurant.pincode].filter(Boolean);
   const supplierAddress = addressParts.join(', ');
+  const grandNum = Number(gstBreakdown?.grandTotal ?? 0);
 
-  doc.fontSize(16).font('Helvetica-Bold').text('TAX INVOICE', { align: 'center' });
+  doc.fontSize(16).font('Helvetica-Bold').text(documentTitle, { align: 'center' });
   doc.moveDown(0.5);
   doc.font('Helvetica').fontSize(10);
 
@@ -51,10 +85,17 @@ export function generateInvoicePdf({ restaurant, table, orders, gstBreakdown, in
   if (restaurant.state) doc.text(`State: ${restaurant.state}${restaurant.stateCode ? ` (Code: ${restaurant.stateCode})` : ''}`);
   doc.moveDown(0.5);
 
-  doc.text(`Invoice No: ${invoiceNumber}`);
+  if (isProforma) {
+    doc.fontSize(9).fillColor('#666666').text('Proforma — not a serial tax invoice', { align: 'center' });
+    doc.fillColor('#000000');
+    doc.moveDown(0.25);
+    doc.fontSize(10);
+  }
+
+  doc.text(`${invoiceNumberLabel}: ${invoiceNumber}`);
   doc.text(`Date: ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}`);
   doc.text(`Table: ${table.tableNumber}`);
-  doc.text('Customer: Walk-in / Table ' + table.tableNumber);
+  doc.text(`Customer: ${formatCustomerLine(customerName, customerPhone, table.tableNumber)}`);
   doc.text(`Place of supply: ${restaurant.state || '—'}`);
   doc.moveDown(0.5);
 
@@ -128,10 +169,10 @@ export function generateInvoicePdf({ restaurant, table, orders, gstBreakdown, in
 
   doc.font('Helvetica-Bold');
   doc.text('Grand Total:', col3, y);
-  doc.text('₹' + (gstBreakdown?.grandTotal ?? taxableValue).toFixed(2), col4, y);
+  doc.text('₹' + grandNum.toFixed(2), col4, y);
   doc.font('Helvetica');
   doc.moveDown(0.5);
-  doc.fontSize(9).text(rupeesInWords(gstBreakdown?.grandTotal ?? taxableValue), { align: 'left' });
+  doc.fontSize(9).text(rupeesInWords(grandNum), { align: 'left' });
   doc.moveDown(0.5);
   doc.fontSize(8).text(`SAC: ${SAC_CODE} (Restaurant service)`, { align: 'right' });
 
@@ -140,12 +181,18 @@ export function generateInvoicePdf({ restaurant, table, orders, gstBreakdown, in
     doc.moveDown(0.5);
     doc.fontSize(9).font('Helvetica-Bold').text('Payment Details', { underline: true });
     doc.font('Helvetica').fontSize(9);
-    const methodLabel = {
-      cash: 'Cash', razorpay: 'Online (Razorpay)', cashfree: 'Online (Cashfree)',
-      phonepe: 'Online (PhonePe)', paytm: 'Online (Paytm)', manual: 'Manual',
-    };
-    doc.text(`Method: ${methodLabel[paymentInfo.method] || paymentInfo.method || 'Cash'}`);
-    doc.text(`Status: ${paymentInfo.status === 'paid' ? 'Paid' : 'Unpaid'}`);
+    const split = Array.isArray(paymentInfo.split) ? paymentInfo.split.filter((r) => r && Number(r.amount) > 0) : [];
+    if (split.length > 0) {
+      for (const row of split) {
+        const label = STAFF_PAYMENT_LABEL[row.method] || row.method || 'Payment';
+        doc.text(`${label}: ₹${Number(row.amount).toFixed(2)}`);
+      }
+      doc.text(`Status: ${paymentInfo.status === 'paid' ? 'Paid' : 'Unpaid'}`);
+    } else {
+      const methodLabel = { ...STAFF_PAYMENT_LABEL };
+      doc.text(`Method: ${methodLabel[paymentInfo.method] || paymentInfo.method || 'Cash'}`);
+      doc.text(`Status: ${paymentInfo.status === 'paid' ? 'Paid' : 'Unpaid'}`);
+    }
     if (paymentInfo.gatewayPaymentId) {
       doc.text(`Transaction ID: ${paymentInfo.gatewayPaymentId}`);
     }

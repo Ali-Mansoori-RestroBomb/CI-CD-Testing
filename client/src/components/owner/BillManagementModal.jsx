@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
+import { hasPlanFeature } from '../../config/plans.js';
 import { isBluetoothSupported, printEscPosViaBluetooth } from '../../services/bluetoothPrinter.js';
 import { isWebUsbSupported, printEscPosViaUsb } from '../../services/webUsbPrinter.js';
 import { printInvoiceViaBrowser } from '../../services/browserPrinter.js';
@@ -23,6 +24,13 @@ const ITEM_REASONS = [
   { value: 'wrong_price', label: 'Wrong price' },
   { value: 'customer_complaint', label: 'Customer complaint' },
   { value: 'other', label: 'Other' },
+];
+
+const PAYMENT_METHOD_OPTIONS = [
+  { value: 'cash', label: 'Cash' },
+  { value: 'upi', label: 'UPI' },
+  { value: 'card', label: 'Card' },
+  { value: 'online', label: 'Online' },
 ];
 
 function lineTotal(item) {
@@ -55,7 +63,18 @@ export default function BillManagementModal({ restaurantId, table, onClose, onRe
 
   const [printLoading, setPrintLoading] = useState(false);
   const [billDoneLoading, setBillDoneLoading] = useState(false);
-  const [paymentMethod, setPaymentMethod] = useState('cash');
+  /** Default: one payment method for the full bill. Split mode adds rows with amounts. */
+  const [singlePaymentMethod, setSinglePaymentMethod] = useState('cash');
+  const [splitPaymentMode, setSplitPaymentMode] = useState(false);
+  const splitPaymentModeRef = useRef(false);
+  const [paymentSplits, setPaymentSplits] = useState([{ method: 'cash', amount: '0' }]);
+
+  const [guestName, setGuestName] = useState('');
+  const [guestPhone, setGuestPhone] = useState('');
+  const [guestSaving, setGuestSaving] = useState(false);
+
+  const [downloadBillLoading, setDownloadBillLoading] = useState(false);
+  const [downloadInvoiceLoading, setDownloadInvoiceLoading] = useState(false);
 
   const fetchBill = useCallback(() => {
     if (!restaurantId || !tableId) return;
@@ -65,6 +84,21 @@ export default function BillManagementModal({ restaurantId, table, onClose, onRe
       .get(`/restaurants/${restaurantId}/tables/${tableId}/bill`)
       .then(({ data }) => {
         setBill(data);
+        const gt = Number(data.grandTotal ?? data.gstBreakdown?.grandTotal ?? 0);
+        setPaymentSplits((prev) => {
+          if (!splitPaymentModeRef.current) return prev;
+          if (prev.length === 1) {
+            return [{ ...prev[0], amount: gt.toFixed(2) }];
+          }
+          return prev;
+        });
+        if (!data.customerName && !data.customerPhone && data.orderCustomerHint) {
+          setGuestName(data.orderCustomerHint.customerName || '');
+          setGuestPhone(data.orderCustomerHint.customerPhone || '');
+        } else {
+          setGuestName(data.customerName || '');
+          setGuestPhone(data.customerPhone || '');
+        }
         const md = data.manualDiscount;
         if (md) {
           setDiscountType(md.discountType === 'percentage' ? 'percentage' : 'fixed');
@@ -87,6 +121,16 @@ export default function BillManagementModal({ restaurantId, table, onClose, onRe
   useEffect(() => {
     fetchBill();
   }, [fetchBill]);
+
+  useEffect(() => {
+    splitPaymentModeRef.current = splitPaymentMode;
+  }, [splitPaymentMode]);
+
+  useEffect(() => {
+    setSplitPaymentMode(false);
+    setSinglePaymentMethod('cash');
+    setPaymentSplits([{ method: 'cash', amount: '0' }]);
+  }, [tableId]);
 
   const applyDiscount = (e) => {
     e.preventDefault();
@@ -145,6 +189,26 @@ export default function BillManagementModal({ restaurantId, table, onClose, onRe
       .finally(() => setDiscountSaving(false));
   };
 
+  const saveGuest = (e) => {
+    e?.preventDefault?.();
+    if (!restaurantId || !tableId) return;
+    setGuestSaving(true);
+    setError('');
+    axios
+      .patch(`/restaurants/${restaurantId}/tables/${tableId}/session-guest`, {
+        customerName: guestName.trim(),
+        customerPhone: guestPhone.trim(),
+      })
+      .then(() => {
+        setSuccess('Customer details saved');
+        setTimeout(() => setSuccess(''), 2500);
+        fetchBill();
+        onRefresh?.();
+      })
+      .catch((err) => setError(err.response?.data?.error || 'Failed to save customer'))
+      .finally(() => setGuestSaving(false));
+  };
+
   const saveItemPatch = (orderId, itemIndex, action, extra = {}, opts = {}) => {
     if (!restaurantId || !tableId) return;
     const reason = opts.reason ?? itemReason;
@@ -178,6 +242,13 @@ export default function BillManagementModal({ restaurantId, table, onClose, onRe
 
   const bd = bill?.billBreakdown;
   const offerOnSession = (bd?.offerDiscountTotal ?? 0) > 0 && !bill?.manualDiscount?.replacedOffer;
+  const grandTotalNum = Number(bill?.grandTotal ?? bill?.gstBreakdown?.grandTotal ?? 0);
+  const allocatedSplits = paymentSplits.reduce((s, r) => s + (parseFloat(r.amount, 10) || 0), 0);
+  const splitsMatchTotal =
+    !splitPaymentMode ||
+    Math.abs(allocatedSplits - grandTotalNum) <= 0.021 ||
+    (grandTotalNum < 0.02 && allocatedSplits < 0.02);
+  const canInvoicePdf = restaurant && hasPlanFeature(restaurant, 'invoice');
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4">
@@ -428,32 +499,195 @@ export default function BillManagementModal({ restaurantId, table, onClose, onRe
                 )}
               </div>
 
-              <div className="rounded-lg border border-gray-200 p-3 space-y-2">
-                <h3 className="text-sm font-semibold text-gray-800">Payment method</h3>
-                <div className="flex flex-wrap gap-2">
-                  {[
-                    { value: 'cash', label: 'Cash' },
-                    { value: 'upi', label: 'UPI' },
-                    { value: 'card', label: 'Card' },
-                    { value: 'online', label: 'Online' },
-                  ].map((m) => (
-                    <button
-                      key={m.value}
-                      type="button"
-                      onClick={() => setPaymentMethod(m.value)}
-                      className={`rounded-lg border-2 px-4 py-2 text-sm font-medium transition ${
-                        paymentMethod === m.value
-                          ? 'border-primary-500 bg-primary-50 text-primary-700'
-                          : 'border-gray-200 text-gray-600 hover:border-gray-300'
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
+              <form onSubmit={saveGuest} className="rounded-lg border border-gray-200 p-3 space-y-3">
+                <h3 className="text-sm font-semibold text-gray-800">Customer (on bill)</h3>
+                <div className="flex flex-wrap gap-3">
+                  <Input
+                    label="Name"
+                    value={guestName}
+                    onChange={(e) => setGuestName(e.target.value)}
+                    className="flex-1 min-w-[140px]"
+                  />
+                  <Input
+                    label="Phone"
+                    value={guestPhone}
+                    onChange={(e) => setGuestPhone(e.target.value)}
+                    className="flex-1 min-w-[140px]"
+                  />
                 </div>
+                <Button type="submit" variant="secondary" size="sm" loading={guestSaving}>
+                  Save customer
+                </Button>
+              </form>
+
+              <div className="rounded-lg border border-gray-200 p-3 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-gray-800">
+                    {splitPaymentMode ? 'Split payment' : 'Payment'}
+                  </h3>
+                  {splitPaymentMode && (
+                    <button
+                      type="button"
+                      className="text-xs text-gray-600 hover:text-gray-900 underline shrink-0"
+                      onClick={() => {
+                        const first = paymentSplits[0]?.method;
+                        if (first && PAYMENT_METHOD_OPTIONS.some((o) => o.value === first)) {
+                          setSinglePaymentMethod(first);
+                        }
+                        setSplitPaymentMode(false);
+                      }}
+                    >
+                      Single payment only
+                    </button>
+                  )}
+                </div>
+
+                {!splitPaymentMode ? (
+                  <>
+                    <p className="text-xs text-gray-600">Bill total: ₹{grandTotalNum.toFixed(2)}</p>
+                    <div className="flex flex-wrap gap-2">
+                      {PAYMENT_METHOD_OPTIONS.map((m) => (
+                        <button
+                          key={m.value}
+                          type="button"
+                          onClick={() => setSinglePaymentMethod(m.value)}
+                          className={`rounded-lg border-2 px-4 py-2 text-sm font-medium transition ${
+                            singlePaymentMethod === m.value
+                              ? 'border-primary-500 bg-primary-50 text-primary-700'
+                              : 'border-gray-200 text-gray-600 hover:border-gray-300'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      className="text-sm font-medium text-primary-600 hover:text-primary-800"
+                      onClick={() => {
+                        setSplitPaymentMode(true);
+                        setPaymentSplits([
+                          { method: singlePaymentMethod, amount: grandTotalNum.toFixed(2) },
+                        ]);
+                      }}
+                    >
+                      Split across multiple methods...
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-xs text-gray-600">
+                      Allocated: ₹{allocatedSplits.toFixed(2)} · Bill total: ₹{grandTotalNum.toFixed(2)}
+                      {!splitsMatchTotal && (
+                        <span className="ml-1 text-amber-700 font-medium">— must equal bill total</span>
+                      )}
+                    </p>
+                    {paymentSplits.map((row, idx) => (
+                      <div key={idx} className="flex flex-wrap gap-2 items-end">
+                        <select
+                          className="rounded border border-gray-300 px-2 py-2 text-sm h-[42px]"
+                          value={row.method}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setPaymentSplits((rows) => rows.map((r, i) => (i === idx ? { ...r, method: v } : r)));
+                          }}
+                        >
+                          {PAYMENT_METHOD_OPTIONS.map((m) => (
+                            <option key={m.value} value={m.value}>
+                              {m.label}
+                            </option>
+                          ))}
+                        </select>
+                        <Input
+                          label="Amount ₹"
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          className="w-36"
+                          value={row.amount}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setPaymentSplits((rows) => rows.map((r, i) => (i === idx ? { ...r, amount: v } : r)));
+                          }}
+                        />
+                        {paymentSplits.length > 1 && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="mb-0.5"
+                            onClick={() => setPaymentSplits((rows) => rows.filter((_, i) => i !== idx))}
+                          >
+                            Remove
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setPaymentSplits((rows) => [...rows, { method: 'upi', amount: '' }])}
+                    >
+                      Add tender
+                    </Button>
+                  </>
+                )}
               </div>
 
               <div className="flex flex-wrap gap-2 pt-2">
+                <Button
+                  variant="secondary"
+                  loading={downloadBillLoading}
+                  onClick={() => {
+                    if (!restaurantId || !tableId) return;
+                    setDownloadBillLoading(true);
+                    setError('');
+                    axios
+                      .get(`/restaurants/${restaurantId}/tables/${tableId}/bill-pdf`, { responseType: 'blob' })
+                      .then(({ data }) => {
+                        const blob = new Blob([data], { type: 'application/pdf' });
+                        const link = document.createElement('a');
+                        link.href = URL.createObjectURL(blob);
+                        link.download = `bill-table-${table?.tableNumber ?? tableId}.pdf`;
+                        link.click();
+                        URL.revokeObjectURL(link.href);
+                        setSuccess('Bill downloaded');
+                        setTimeout(() => setSuccess(''), 2500);
+                      })
+                      .catch(() => setError('Failed to download bill'))
+                      .finally(() => setDownloadBillLoading(false));
+                  }}
+                >
+                  Download bill PDF
+                </Button>
+                {canInvoicePdf && (
+                  <Button
+                    variant="secondary"
+                    loading={downloadInvoiceLoading}
+                    onClick={() => {
+                      if (!restaurantId || !tableId) return;
+                      setDownloadInvoiceLoading(true);
+                      setError('');
+                      axios
+                        .get(`/restaurants/${restaurantId}/tables/${tableId}/invoice-pdf`, { responseType: 'blob' })
+                        .then(({ data }) => {
+                          const blob = new Blob([data], { type: 'application/pdf' });
+                          const link = document.createElement('a');
+                          link.href = URL.createObjectURL(blob);
+                          link.download = `invoice-table-${table?.tableNumber ?? tableId}.pdf`;
+                          link.click();
+                          URL.revokeObjectURL(link.href);
+                          setSuccess('Tax invoice downloaded');
+                          setTimeout(() => setSuccess(''), 2500);
+                        })
+                        .catch(() => setError('Failed to download tax invoice'))
+                        .finally(() => setDownloadInvoiceLoading(false));
+                    }}
+                  >
+                    Download tax invoice
+                  </Button>
+                )}
                 <Button
                   variant="secondary"
                   loading={printLoading}
@@ -464,9 +698,14 @@ export default function BillManagementModal({ restaurantId, table, onClose, onRe
                       setSuccess('Sent to printer');
                       setTimeout(() => setSuccess(''), 3000);
                     };
+                    const billForPrint = {
+                      ...bill,
+                      customerName: guestName.trim() || bill.customerName,
+                      customerPhone: guestPhone.trim() || bill.customerPhone,
+                    };
                     if (printerType === 'browser') {
                       try {
-                        printInvoiceViaBrowser(bill, restaurant);
+                        printInvoiceViaBrowser(billForPrint, restaurant);
                         done();
                       } catch (err) {
                         setError(err.message || 'Print failed');
@@ -519,10 +758,19 @@ export default function BillManagementModal({ restaurantId, table, onClose, onRe
                 <Button
                   variant="primary"
                   loading={billDoneLoading}
+                  disabled={!splitsMatchTotal}
                   onClick={() => {
+                    if (!splitsMatchTotal) return;
                     setBillDoneLoading(true);
                     axios
-                      .post(`/restaurants/${restaurantId}/tables/${tableId}/bill-done`, { paymentMethod })
+                      .post(`/restaurants/${restaurantId}/tables/${tableId}/bill-done`, {
+                        paymentSplits: splitPaymentMode
+                          ? paymentSplits.map((r) => ({
+                              method: r.method,
+                              amount: parseFloat(r.amount, 10) || 0,
+                            }))
+                          : [{ method: singlePaymentMethod, amount: grandTotalNum }],
+                      })
                       .then(() => {
                         onRefresh?.();
                         onClose();
