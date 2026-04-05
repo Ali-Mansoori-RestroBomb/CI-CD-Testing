@@ -62,7 +62,7 @@ export default function CTAForm() {
           <br />
           15 minutes.
         </h2>
-        <p className="text-base text-white/30 mb-13">
+        <p className="text-base text-white/30 mb-12">
           No commitment. No card. Just a demo at your restaurant.
         </p>
 
