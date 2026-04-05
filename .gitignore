@@ -12,3 +12,4 @@ server/uploads/
 .venv/
 __pycache__/
 *.pyc
+.worktrees/
