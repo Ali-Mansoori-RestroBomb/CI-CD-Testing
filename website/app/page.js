@@ -1,31 +1,23 @@
-import Navbar from '../components/Navbar';
-import Hero from '../components/Hero';
-import Problem from '../components/Problem';
-import Solution from '../components/Solution';
-import Differentiation from '../components/Differentiation';
-import FeatureGrid from '../components/FeatureGrid';
-import DemoSection from '../components/DemoSection';
-import QSRSpotlight from '../components/QSRSpotlight';
-import RestaurantSpotlight from '../components/RestaurantSpotlight';
-import WaitlistSection from '../components/WaitlistSection';
-import Comparison from '../components/Comparison';
-import HowItWorks from '../components/HowItWorks';
-import Testimonials from '../components/Testimonials';
-import Pricing from '../components/Pricing';
-import LeadForm from '../components/LeadForm';
-import Footer from '../components/Footer';
+import NavbarV2 from '../components/NavbarV2';
+import HeroV2 from '../components/HeroV2';
+import PhoneShowcase from '../components/PhoneShowcase';
+import PainSection from '../components/PainSection';
+import BrainSection from '../components/BrainSection';
+import FeatureRows from '../components/FeatureRows';
+import StatsBar from '../components/StatsBar';
+import PricingMinimal from '../components/PricingMinimal';
 import FaqSection from '../components/FaqSection';
+import CTAForm from '../components/CTAForm';
+import FooterV2 from '../components/FooterV2';
 import StructuredData from '../components/StructuredData';
 
 const HOME_FAQS = [
-  { q: 'What is QR code ordering for restaurants?', a: 'QR code ordering lets your customers scan a code on their table, browse your digital menu on their phone, and place orders directly — no app download needed. Orders appear instantly on your Kitchen Display System, eliminating wrong orders and reducing wait times by up to 70%.' },
-  { q: 'How much does restaurant management software cost in India?', a: 'RestroBomb starts at ₹999/month for cafes and ₹1,799/month for restaurants. There are no setup fees, no per-order commissions, and no annual lock-in. You can cancel anytime.' },
-  { q: 'Do my customers need to download an app?', a: 'No. RestroBomb works as a Progressive Web App (PWA) that opens in any smartphone browser. Customers scan the QR code and the menu loads instantly — no app store, no download, no friction.' },
-  { q: 'How is RestroBomb different from Petpooja?', a: 'RestroBomb offers flat monthly pricing (no custom enterprise quotes), AI-powered upselling and menu chat, three KDS modes (Wave, Rail, Cafe), and setup in minutes with no hardware required. Many restaurants switch from Petpooja for better reliability and transparent pricing.' },
-  { q: 'Does RestroBomb work for cafes?', a: 'Yes. RestroBomb has a dedicated Cafe mode with batch-by-item KDS display, counter ordering flow, and QSR-optimized features. Plans start at ₹999/month for cafes.' },
-  { q: 'Can I use RestroBomb without a POS terminal?', a: 'Yes. RestroBomb runs on any phone, tablet, or laptop with a browser. No special POS hardware or terminals needed. Your existing devices are all you need.' },
-  { q: 'What happens if the internet goes down?', a: 'The Kitchen Display continues showing existing orders during brief outages and syncs automatically when connectivity returns. Staff can also take manual orders using the dashboard.' },
-  { q: 'How long does it take to set up RestroBomb?', a: 'Most restaurants go live in under 5 minutes. Sign up, add your menu, print QR codes, and you\'re ready. No technician visits, no hardware installation, no training required.' },
+  { q: 'Do my customers need to download an app?', a: 'No. RestroBomb works as a Progressive Web App that opens in any smartphone browser. Customers scan the QR code and the menu loads instantly — no app store, no download, no friction.' },
+  { q: 'How long does it take to set up?', a: 'Most restaurants go live in under 5 minutes. Add your menu, print QR codes, and you\'re ready. No technician visits, no hardware needed.' },
+  { q: 'What happens if the internet goes down?', a: 'The Kitchen Display continues showing existing orders during brief outages and syncs automatically when connectivity returns.' },
+  { q: 'How much does it cost?', a: 'Plans start at \u20B9999/month for cafes. No setup fees, no per-order commissions, no annual lock-in. Cancel anytime.' },
+  { q: 'What is the Daily Pulse?', a: 'Every morning at 6 AM, you get a WhatsApp message with 3 lines: yesterday\'s revenue, your best seller, and one alert. No app to open, no dashboard to check.' },
+  { q: 'Can I use this with my existing POS?', a: 'RestroBomb is a complete platform — QR ordering, kitchen display, analytics, inventory, and AI brain. It replaces your existing tools, not adds on top of them.' },
 ];
 
 const ORG_SCHEMA = {
@@ -34,9 +26,8 @@ const ORG_SCHEMA = {
   name: 'RestroBomb',
   url: 'https://restrobomb.com',
   logo: 'https://restrobomb.com/logo-light.png',
-  description: 'Restaurant management software India with QR ordering, kitchen display system, AI analytics, and inventory management. Plans from ₹999/mo.',
+  description: 'Restaurant management platform with QR ordering, kitchen display, and AI brain. Plans from \u20B9999/mo.',
   areaServed: 'IN',
-  sameAs: [],
 };
 
 const APP_SCHEMA = {
@@ -45,7 +36,7 @@ const APP_SCHEMA = {
   name: 'RestroBomb',
   applicationCategory: 'BusinessApplication',
   operatingSystem: 'Web',
-  description: 'QR code ordering system for restaurants India. No app download. Kitchen Display System with Wave, Rail, and Cafe modes. AI-powered upselling and analytics.',
+  description: 'Restaurant management platform with QR ordering, kitchen display system, AI-powered daily pulse, customer memory, and churn recovery.',
   offers: {
     '@type': 'AggregateOffer',
     priceCurrency: 'INR',
@@ -60,27 +51,23 @@ export default function Home() {
     <main>
       <StructuredData data={ORG_SCHEMA} />
       <StructuredData data={APP_SCHEMA} />
-      <Navbar />
-      <Hero />
-      <HowItWorks />
-      <Problem />
-      <Solution />
-      <QSRSpotlight />
-      <Differentiation />
-      <FeatureGrid />
-      <Testimonials />
-      <DemoSection />
-      <RestaurantSpotlight />
-      <WaitlistSection />
-      <Comparison />
-      <Pricing />
+      <NavbarV2 />
+      <HeroV2 />
+      <PhoneShowcase />
+      <PainSection />
+      {/* Dark to light transition */}
+      <div className="h-[200px] bg-gradient-to-b from-black to-[#fafafa]" />
+      <BrainSection />
+      <FeatureRows />
+      <StatsBar />
+      <PricingMinimal />
       <FaqSection
         questions={HOME_FAQS}
-        title="Frequently Asked Questions"
-        subtitle="Everything you need to know about RestroBomb"
+        title="Questions?"
+        subtitle=""
       />
-      <LeadForm />
-      <Footer />
+      <CTAForm />
+      <FooterV2 />
     </main>
   );
 }
