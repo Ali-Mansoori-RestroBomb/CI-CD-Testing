@@ -15,19 +15,43 @@ const dmSans = DM_Sans({
 });
 
 export const metadata = {
-  title: "RestroBomb — Restaurant Management Software India | QR Ordering, KDS & AI",
-  description: "India's smartest restaurant management platform. QR scan-to-order, real-time kitchen display, AI-powered upselling & analytics. Cafe plans from ₹999/month. Free trial.",
+  metadataBase: new URL("https://restrobomb.com"),
+  title: {
+    default: "RestroBomb — Restaurant Management Software India | QR Ordering, KDS & AI Brain",
+    template: "%s | RestroBomb",
+  },
+  description: "India's smartest restaurant management platform. QR scan-to-order, real-time kitchen display, AI-powered daily pulse & analytics. Cafe plans from ₹999/month. No app download needed.",
+  keywords: [
+    "restaurant billing software India",
+    "QR code ordering system for restaurants",
+    "restaurant POS software India",
+    "restaurant management software India",
+    "kitchen display system software",
+    "cloud kitchen management software",
+    "digital menu for restaurant",
+    "contactless ordering system restaurant",
+    "restaurant analytics software India",
+    "restaurant inventory management software",
+    "best POS for small restaurant India",
+    "cafe billing software India",
+  ],
   openGraph: {
-    title: "RestroBomb — Restaurant Management Software India",
-    description: "QR scan-to-order, real-time kitchen display, AI-powered upselling & analytics. Cafe plans from ₹999/month.",
-    images: ["/logo-dark.png"],
+    title: "RestroBomb — Restaurant Management Software India | QR Ordering, KDS & AI",
+    description: "QR scan-to-order, real-time kitchen display, AI-powered daily pulse & analytics. Cafe plans from ₹999/month. No app download.",
+    images: [{ url: "/logo-dark.png", width: 1200, height: 630, alt: "RestroBomb — Restaurant Management Software" }],
     type: "website",
+    siteName: "RestroBomb",
+    locale: "en_IN",
   },
   twitter: {
     card: "summary_large_image",
     title: "RestroBomb — Restaurant Management Software India | QR Ordering, KDS & AI",
-    description: "QR scan-to-order, real-time kitchen display, AI-powered upselling & analytics. Cafe plans from ₹999/month.",
+    description: "QR scan-to-order, real-time kitchen display, AI-powered daily pulse & analytics. Cafe plans from ₹999/month.",
   },
+  alternates: {
+    canonical: "/",
+  },
+  verification: {},
 };
 
 export default function RootLayout({ children }) {
