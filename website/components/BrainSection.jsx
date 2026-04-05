@@ -108,7 +108,7 @@ export default function BrainSection() {
         </div>
 
         {/* Right: sticky phone */}
-        <div className="hidden lg:flex sticky top-1/2 -translate-y-1/2 h-fit justify-center items-center py-10">
+        <div className="hidden lg:flex sticky top-1/2 -translate-y-1/2 justify-center items-center py-10">
           <div className="w-[260px] rounded-[32px] border-[6px] border-[#e0e0e0] overflow-hidden shadow-[0_40px_80px_rgba(0,0,0,0.1)] bg-white relative aspect-[9/19.5]">
             {STEPS.map((step, i) => (
               <Image

@@ -24,9 +24,7 @@ export default function FeatureRows() {
       {FEATURES.map((feat) => (
         <div
           key={feat.alt}
-          className={`max-w-[1100px] mx-auto px-6 py-24 lg:py-32 grid grid-cols-1 lg:grid-cols-2 gap-16 lg:gap-20 items-center ${
-            feat.reverse ? 'lg:direction-rtl' : ''
-          }`}
+          className="max-w-[1100px] mx-auto px-6 py-24 lg:py-32 grid grid-cols-1 lg:grid-cols-2 gap-16 lg:gap-20 items-center"
         >
           <ScrollReveal
             direction={feat.reverse ? 'right' : 'left'}

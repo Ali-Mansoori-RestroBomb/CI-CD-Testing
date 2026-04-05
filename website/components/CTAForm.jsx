@@ -24,6 +24,10 @@ export default function CTAForm() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!phone.trim()) {
+      setError('Please enter your phone number.');
+      return;
+    }
     setError('');
     setLoading(true);
     try {
