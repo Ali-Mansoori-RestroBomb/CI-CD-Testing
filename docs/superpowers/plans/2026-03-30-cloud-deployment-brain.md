@@ -461,7 +461,7 @@ Should return JSON with `order_count`, `revenue`, `highlights`, `summary`.
 - [ ] **Step 1: Verify webhook endpoint is live**
 
 ```bash
-curl "https://app.restrobomb.com/api/v1/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=rb-wh-2026-secret&hub.challenge=test123"
+curl "https://app.restrobomb.com/api/v1/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=073fb5e9-4636-47cf-b41a-adcf7a88a58f&hub.challenge=test123"
 # Should return: test123
 ```
 
@@ -483,11 +483,11 @@ Click **Verify and Save**.
 # Quick test from server — sends to your own number
 node -e "
 import('./src/services/whatsapp.service.js').then(m => {
-  m.sendWhatsApp('YOUR_PHONE_NUMBER', 'Test from RestroBomb Brain 🧠').then(ok => console.log('sent:', ok));
+  m.sendWhatsApp('919702686521', 'Test from RestroBomb Brain 🧠').then(ok => console.log('sent:', ok));
 });
 " 2>/dev/null || node --input-type=module <<'EOF'
 import { sendWhatsApp } from '/var/www/restrobomb/server/src/services/whatsapp.service.js';
-sendWhatsApp('YOUR_PHONE_NUMBER', 'Test from RestroBomb Brain 🧠').then(ok => console.log('sent:', ok));
+sendWhatsApp('919702686521', 'Test from RestroBomb Brain 🧠').then(ok => console.log('sent:', ok));
 EOF
 ```
 
