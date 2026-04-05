@@ -26,6 +26,11 @@ import {
   IconBolt,
   IconRoute,
   IconLayers,
+  IconShoppingBag,
+  IconPrepToday,
+  IconMenuDoctor,
+  IconSupport,
+  IconLaunchpad,
 } from '../icons/index.jsx';
 
 const ICON_MAP = {
@@ -59,6 +64,20 @@ const ICON_MAP = {
   '/qsr-pos': IconBolt,
   '/ordering-flow': IconRoute,
   '/combo-templates': IconLayers,
+  '/prep-today': IconPrepToday,
+  '/menu-doctor': IconMenuDoctor,
+  '/support': IconSupport,
+  '/launchpad': IconLaunchpad,
+  // Superadmin
+  '/superadmin': IconDashboard,
+  '/superadmin/restaurants': IconShoppingBag,
+  '/superadmin/support': IconComplaints,
+  '/superadmin/alerts': IconNotifications,
+  '/superadmin/payments': IconCreditCard,
+  '/superadmin/pipeline': IconRoute,
+  '/superadmin/restaurants/new': IconSetup,
+  '/superadmin/revenue': IconChart,
+  '/superadmin/admins': IconTeam,
 };
 
 function renderNavLink(link, onClose) {

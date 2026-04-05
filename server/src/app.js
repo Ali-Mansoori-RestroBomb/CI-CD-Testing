@@ -110,6 +110,24 @@ app.use(
     optionsSuccessStatus: 200,
   })
 );
+// WhatsApp webhook verification (Meta sends GET with hub.challenge)
+app.get('/api/v1/webhooks/whatsapp', (req, res) => {
+  const mode = req.query['hub.mode'];
+  const token = req.query['hub.verify_token'];
+  const challenge = req.query['hub.challenge'];
+  if (mode === 'subscribe' && token === process.env.META_WA_VERIFY_TOKEN) {
+    return res.status(200).send(challenge);
+  }
+  res.sendStatus(403);
+});
+
+// WhatsApp incoming messages (Meta sends POST with JSON)
+app.post('/api/v1/webhooks/whatsapp', express.json(), (req, res) => {
+  // Acknowledge immediately — Meta requires 200 within 5s
+  res.sendStatus(200);
+  // TODO: process incoming messages (req.body) if needed
+});
+
 // Webhook route must receive raw body for signature verification; mount before express.json()
 app.post(
   '/api/v1/webhooks/:gateway/:restaurantId',

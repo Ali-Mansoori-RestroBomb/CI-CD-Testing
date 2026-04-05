@@ -360,7 +360,7 @@ Wants=mongod.service
 
 [Service]
 Type=simple
-User=www-data
+User=root
 WorkingDirectory=/var/www/restrobomb/sling-agentic-module
 Environment="PATH=/var/www/restrobomb/sling-agentic-module/.venv-prod/bin"
 ExecStart=/var/www/restrobomb/sling-agentic-module/.venv-prod/bin/uvicorn \
@@ -449,7 +449,7 @@ mongosh tableos --eval "db.restaurants.findOne({}, {_id:1, name:1})"
 # Call pulse generate
 curl -X POST http://127.0.0.1:8080/brain/pulse/generate \
   -H 'Content-Type: application/json' \
-  -d '{"restaurant_id": "<YOUR_RESTAURANT_ID>"}'
+  -d '{"restaurant_id": "69a9a9afd8c7faa0e4f76bf3"}'
 ```
 
 Should return JSON with `order_count`, `revenue`, `highlights`, `summary`.
