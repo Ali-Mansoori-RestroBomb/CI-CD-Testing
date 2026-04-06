@@ -4,6 +4,7 @@ import { requireActivePlan, requirePlanFeature } from '../middleware/planFeature
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as inv from '../controllers/inventory.controller.js';
 import * as dailyStock from '../controllers/dailyStock.controller.js';
+import * as inventoryAlert from '../controllers/inventoryAlert.controller.js';
 
 const router = express.Router();
 router.use(validateObjectId('restaurantId'));
@@ -75,5 +76,13 @@ router.get('/:restaurantId/inventory/daily-stock/:date', requireOwnerOrManager, 
 router.patch('/:restaurantId/inventory/daily-stock/:date', requireOwnerOrManager, requireActivePlan, requireInventory, dailyStock.patchDailyStock);
 router.post('/:restaurantId/inventory/daily-stock/:date/submit', requireOwnerOrManager, requireActivePlan, requireInventory, dailyStock.submitDailyStock);
 router.post('/:restaurantId/inventory/daily-stock/:date/reopen', requireOwner, requireActivePlan, requireInventory, dailyStock.reopenDailyStock);
+
+// Inventory Alerts
+router.get('/:restaurantId/inventory/alerts', requireOwnerOrManager, requireActivePlan, requireInventory, inventoryAlert.listAlerts);
+router.post('/:restaurantId/inventory/alerts/:alertId/create-deal', requireOwnerOrManager, requireActivePlan, requireInventory, inventoryAlert.createDeal);
+router.post('/:restaurantId/inventory/alerts/:alertId/send-whatsapp', requireOwner, requireActivePlan, requireInventory, inventoryAlert.sendWhatsAppOffer);
+router.post('/:restaurantId/inventory/alerts/:alertId/create-deal-and-whatsapp', requireOwner, requireActivePlan, requireInventory, inventoryAlert.createDealAndWhatsApp);
+router.patch('/:restaurantId/inventory/alerts/:alertId/dismiss', requireOwnerOrManager, requireActivePlan, requireInventory, inventoryAlert.dismissAlert);
+router.patch('/:restaurantId/inventory/alerts/:alertId/mark-acted', requireOwnerOrManager, requireActivePlan, requireInventory, inventoryAlert.markActed);
 
 export default router;
