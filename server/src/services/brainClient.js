@@ -14,6 +14,8 @@ const BRAIN_PULSE_GENERATE_TIMEOUT_MS = 120000;
 const BRAIN_DEAD_HOUR_TIMEOUT_MS = 60000;
 /** Inventory alerts may run LLM action lines per item. */
 const BRAIN_INVENTORY_ALERTS_TIMEOUT_MS = 60000;
+/** Inventory scan triggers full alert recomputation. */
+const BRAIN_INVENTORY_SCAN_TIMEOUT_MS = 120000;
 /** Churn scan: Mongo aggregate + PG replace. */
 const BRAIN_CHURN_TIMEOUT_MS = 120000;
 /** Offer suggestions (LLM + Mongo aggregations). */
@@ -130,6 +132,8 @@ export const brain = {
   reviewResponse: (data) => post('/brain/review-response', data),
   inventoryAlerts: (restaurantId) =>
     get(`/brain/inventory/alerts/${restaurantId}`, BRAIN_INVENTORY_ALERTS_TIMEOUT_MS),
+  scanInventory: (data) => post('/brain/inventory/scan', data, BRAIN_INVENTORY_SCAN_TIMEOUT_MS),
+  inventoryAction: (data) => post('/brain/inventory/action', data),
   churnReport: (restaurantId, refresh = false) =>
     get(
       `/brain/churn/${restaurantId}${refresh ? '?refresh=true' : ''}`,
