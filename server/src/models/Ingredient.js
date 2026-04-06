@@ -17,6 +17,7 @@ const IngredientSchema = new Schema(
       default: 'Other',
     },
     categoryId: { type: Schema.Types.ObjectId, ref: 'IngredientCategory', default: null },
+    offerEligible: { type: Boolean, default: null },
     supplierId: { type: Schema.Types.ObjectId, ref: 'Supplier' },
     isActive: { type: Boolean, default: true },
   },

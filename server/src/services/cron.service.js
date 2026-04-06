@@ -841,3 +841,27 @@ export function startDailyStockReminderCron() {
   });
   console.log('[cron] Daily stock reminder cron started (10:30 PM IST / 17:00 UTC daily)');
 }
+
+export function startInventoryAlertScanCron() {
+  // 8:00 AM IST = 2:30 UTC
+  cron.schedule('30 2 * * *', async () => {
+    try {
+      const restaurants = await Restaurant.find({
+        'plan.isActive': true,
+        'plan.tier': { $in: ['growth', 'pro', 'enterprise', 'custom'] },
+      }).select('_id').lean();
+
+      for (const rest of restaurants) {
+        try {
+          await brain.scanInventory({ restaurant_id: rest._id.toString() });
+        } catch {
+          // Brain unavailable — skip silently
+        }
+      }
+      console.log(`[cron] Inventory alert scan complete (${restaurants.length} restaurants)`);
+    } catch (err) {
+      console.error('[cron] Inventory alert scan error:', err);
+    }
+  });
+  console.log('[cron] Inventory alert scan cron started (8:00 AM IST / 2:30 UTC daily)');
+}

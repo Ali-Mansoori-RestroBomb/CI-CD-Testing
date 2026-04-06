@@ -4,6 +4,7 @@ import Ingredient from '../models/Ingredient.js';
 import IngredientCategory from '../models/IngredientCategory.js';
 import DailyStock from '../models/DailyStock.js';
 import StockLog from '../models/StockLog.js';
+import { brain } from '../services/brainClient.js';
 
 const DEFAULT_CATEGORIES = ['Dairy', 'Produce', 'Dry Goods', 'Beverages', 'Meat', 'Spices', 'Oils', 'Bakery', 'Other'];
 
@@ -315,6 +316,9 @@ export async function submitDailyStock(req, res, next) {
     await doc.save();
 
     res.json({ success: true, variances: stockLogs.length });
+
+    // Trigger Brain inventory alert scan (fire-and-forget)
+    brain.scanInventory({ restaurant_id: restaurantId }).catch(() => {});
   } catch (err) {
     next(err);
   }

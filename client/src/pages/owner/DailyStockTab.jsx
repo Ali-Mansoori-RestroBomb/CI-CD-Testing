@@ -343,6 +343,133 @@ function CategorySection({ category, entries, submitted, onClosingBlur, onReason
   );
 }
 
+/* ─── AlertCard ──────────────────────────────────────────────────────────── */
+
+const SEVERITY_STYLES = {
+  critical: 'border-red-200 bg-red-50',
+  warning: 'border-amber-200 bg-amber-50',
+  info: 'border-blue-200 bg-blue-50',
+};
+
+const SEVERITY_BAR = {
+  critical: 'bg-red-500',
+  warning: 'bg-amber-500',
+  info: 'bg-blue-500',
+};
+
+const ALERT_TYPE_LABELS = {
+  expiring: 'Expiring',
+  low_stock: 'Low Stock',
+  overstock: 'Overstock',
+  waste_pattern: 'Waste Pattern',
+};
+
+function AlertCard({ alert, isOwner, onAction, actionLoading }) {
+  const [showOffer, setShowOffer] = useState(false);
+  const hasOffer = alert.offer?.menuItems?.length > 0;
+  const busy = actionLoading === alert._id;
+
+  return (
+    <div className={`rounded-xl border overflow-hidden ${SEVERITY_STYLES[alert.severity] || SEVERITY_STYLES.info}`}>
+      <div className="flex">
+        <div className={`w-1.5 shrink-0 ${SEVERITY_BAR[alert.severity] || SEVERITY_BAR.info}`} />
+        <div className="flex-1 px-4 py-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-sm font-semibold text-gray-900">{alert.ingredientName}</span>
+                <span className="rounded-full bg-white/80 border border-gray-200 px-2 py-0.5 text-[11px] font-medium text-gray-600">
+                  {ALERT_TYPE_LABELS[alert.alertType] || alert.alertType}
+                </span>
+              </div>
+              {alert.suggestedAction && (
+                <p className="mt-1 text-xs text-gray-600">{alert.suggestedAction}</p>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                onClick={() => onAction(alert._id, { method: 'patch', path: 'mark-acted' })}
+                disabled={busy}
+                className="rounded-md px-2 py-1 text-xs text-gray-500 hover:bg-white/60 disabled:opacity-50"
+              >
+                Done
+              </button>
+              <button
+                onClick={() => onAction(alert._id, { method: 'patch', path: 'dismiss' })}
+                disabled={busy}
+                className="rounded-md px-2 py-1 text-xs text-gray-400 hover:bg-white/60 disabled:opacity-50"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+
+          {hasOffer && (
+            <div className="mt-2">
+              <button
+                type="button"
+                onClick={() => setShowOffer((o) => !o)}
+                className="text-xs font-medium text-primary-600 hover:underline"
+              >
+                {showOffer ? 'Hide offer suggestion' : 'View offer suggestion'}
+              </button>
+
+              {showOffer && (
+                <div className="mt-2 rounded-lg border border-gray-200 bg-white p-3">
+                  <p className="text-sm font-semibold text-gray-900">{alert.offer.title}</p>
+                  {alert.offer.description && (
+                    <p className="mt-0.5 text-xs text-gray-500">{alert.offer.description}</p>
+                  )}
+                  <div className="mt-2 space-y-1">
+                    {alert.offer.menuItems.map((item) => (
+                      <div key={item.menuItemId} className="flex items-center justify-between text-xs">
+                        <span className="text-gray-700">{item.name}</span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-gray-400 line-through">₹{item.originalPrice}</span>
+                          <span className="font-medium text-emerald-600">
+                            ₹{Math.round(item.originalPrice * (1 - (alert.offer.discountPercent || 15) / 100))}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      onClick={() => onAction(alert._id, { method: 'post', path: 'create-deal' })}
+                      disabled={busy}
+                      className="rounded-lg bg-primary-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-primary-700 disabled:opacity-50"
+                    >
+                      Create Deal
+                    </button>
+                    {isOwner && (
+                      <>
+                        <button
+                          onClick={() => onAction(alert._id, { method: 'post', path: 'send-whatsapp' })}
+                          disabled={busy}
+                          className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+                        >
+                          Send WhatsApp
+                        </button>
+                        <button
+                          onClick={() => onAction(alert._id, { method: 'post', path: 'create-deal-and-whatsapp' })}
+                          disabled={busy}
+                          className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                        >
+                          Both
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /* ─── Main component ─────────────────────────────────────────────────────── */
 export default function DailyStockTab({ restaurantId }) {
   const user = useAuthStore((s) => s.user);
@@ -356,6 +483,10 @@ export default function DailyStockTab({ restaurantId }) {
   const [saveError, setSaveError] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
   const [actionError, setActionError] = useState('');
+  const [alerts, setAlerts] = useState([]);
+  const [alertsLoading, setAlertsLoading] = useState(false);
+  const [alertActionLoading, setAlertActionLoading] = useState(null);
+  const [showAllAlerts, setShowAllAlerts] = useState(false);
 
   /* fetch record for selected date */
   const fetchRecord = useCallback(async () => {
@@ -378,6 +509,37 @@ export default function DailyStockTab({ restaurantId }) {
   useEffect(() => {
     fetchRecord();
   }, [fetchRecord]);
+
+  const fetchAlerts = useCallback(async () => {
+    if (!restaurantId) return;
+    setAlertsLoading(true);
+    try {
+      const { data } = await axios.get(`/restaurants/${restaurantId}/inventory/alerts`);
+      setAlerts(data.alerts || []);
+    } catch {
+      setAlerts([]);
+    } finally {
+      setAlertsLoading(false);
+    }
+  }, [restaurantId]);
+
+  useEffect(() => {
+    fetchAlerts();
+  }, [fetchAlerts]);
+
+  async function handleAlertAction(alertId, action) {
+    setAlertActionLoading(alertId);
+    try {
+      await axios[action.method](
+        `/restaurants/${restaurantId}/inventory/alerts/${alertId}/${action.path}`
+      );
+      await fetchAlerts();
+    } catch {
+      // Silently fail — alert stays visible
+    } finally {
+      setAlertActionLoading(null);
+    }
+  }
 
   /* group entries by category */
   const grouped = (() => {
@@ -508,6 +670,30 @@ export default function DailyStockTab({ restaurantId }) {
   /* ── render ── */
   return (
     <div className="space-y-4">
+      {alerts.length > 0 && (
+        <div className="space-y-2">
+          <h3 className="text-sm font-semibold text-gray-700">Inventory Alerts</h3>
+          {alerts.slice(0, showAllAlerts ? alerts.length : 5).map((alert) => (
+            <AlertCard
+              key={alert._id}
+              alert={alert}
+              isOwner={isOwner}
+              onAction={handleAlertAction}
+              actionLoading={alertActionLoading}
+            />
+          ))}
+          {alerts.length > 5 && !showAllAlerts && (
+            <button
+              type="button"
+              onClick={() => setShowAllAlerts(true)}
+              className="text-xs font-medium text-primary-600 hover:underline"
+            >
+              Show all ({alerts.length})
+            </button>
+          )}
+        </div>
+      )}
+
       {/* ── Toolbar ── */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         {/* Date picker */}
