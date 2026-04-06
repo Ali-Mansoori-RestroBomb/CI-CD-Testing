@@ -236,6 +236,16 @@ export async function superadminLogin(req, res, next) {
       { $set: { failedLoginAttempts: 0, lockedUntil: null, lastLoginAt: new Date() } }
     );
 
+    // Backfill permissions for existing admins that were created before the permissions feature
+    if (admin.role !== 'root' && (!admin.permissions || admin.permissions.length === 0)) {
+      const defaults = {
+        support: ['dashboard', 'restaurants', 'complaints', 'alerts', 'support_queue'],
+        sales: ['dashboard', 'leads', 'restaurants'],
+      };
+      admin.permissions = defaults[admin.role] || ['dashboard'];
+      await admin.save();
+    }
+
     // Fire-and-forget audit log
     AuditLog.create({
       adminId: admin._id,

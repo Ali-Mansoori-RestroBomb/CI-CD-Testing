@@ -1,6 +1,6 @@
 // server/src/routes/restaurantDetail.routes.js
 import { Router } from 'express';
-import { requireAnyAdmin, requireRootOrSupport } from '../middleware/auth.middleware.js';
+import { requirePermission } from '../middleware/auth.middleware.js';
 import {
   getRestaurantDetail,
   getRestaurantTimeline,
@@ -10,9 +10,9 @@ import {
 
 const router = Router({ mergeParams: true });
 
-router.get('/detail', requireAnyAdmin, getRestaurantDetail);
-router.get('/timeline', requireAnyAdmin, getRestaurantTimeline);
-router.get('/notes', requireRootOrSupport, getInternalNotes);
-router.post('/notes', requireRootOrSupport, addInternalNote);
+router.get('/detail', ...requirePermission('restaurants'), getRestaurantDetail);
+router.get('/timeline', ...requirePermission('restaurants'), getRestaurantTimeline);
+router.get('/notes', ...requirePermission('restaurants'), getInternalNotes);
+router.post('/notes', ...requirePermission('restaurants'), addInternalNote);
 
 export default router;
