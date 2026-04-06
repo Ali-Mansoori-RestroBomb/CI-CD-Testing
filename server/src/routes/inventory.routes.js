@@ -79,10 +79,10 @@ router.post('/:restaurantId/inventory/daily-stock/:date/reopen', requireOwner, r
 
 // Inventory Alerts
 router.get('/:restaurantId/inventory/alerts', requireOwnerOrManager, requireActivePlan, requireInventory, inventoryAlert.listAlerts);
-router.post('/:restaurantId/inventory/alerts/:alertId/create-deal', requireOwnerOrManager, requireActivePlan, requireInventory, inventoryAlert.createDeal);
-router.post('/:restaurantId/inventory/alerts/:alertId/send-whatsapp', requireOwner, requireActivePlan, requireInventory, inventoryAlert.sendWhatsAppOffer);
-router.post('/:restaurantId/inventory/alerts/:alertId/create-deal-and-whatsapp', requireOwner, requireActivePlan, requireInventory, inventoryAlert.createDealAndWhatsApp);
-router.patch('/:restaurantId/inventory/alerts/:alertId/dismiss', requireOwnerOrManager, requireActivePlan, requireInventory, inventoryAlert.dismissAlert);
-router.patch('/:restaurantId/inventory/alerts/:alertId/mark-acted', requireOwnerOrManager, requireActivePlan, requireInventory, inventoryAlert.markActed);
+router.post('/:restaurantId/inventory/alerts/:alertId/create-deal', validateObjectId('alertId'), requireOwnerOrManager, requireActivePlan, requireInventory, inventoryAlert.createDeal);
+router.post('/:restaurantId/inventory/alerts/:alertId/send-whatsapp', validateObjectId('alertId'), requireOwner, requireActivePlan, requireInventory, inventoryAlert.sendWhatsAppOffer);
+router.post('/:restaurantId/inventory/alerts/:alertId/create-deal-and-whatsapp', validateObjectId('alertId'), requireOwner, requireActivePlan, requireInventory, inventoryAlert.createDealAndWhatsApp);
+router.patch('/:restaurantId/inventory/alerts/:alertId/dismiss', validateObjectId('alertId'), requireOwnerOrManager, requireActivePlan, requireInventory, inventoryAlert.dismissAlert);
+router.patch('/:restaurantId/inventory/alerts/:alertId/mark-acted', validateObjectId('alertId'), requireOwnerOrManager, requireActivePlan, requireInventory, inventoryAlert.markActed);
 
 export default router;

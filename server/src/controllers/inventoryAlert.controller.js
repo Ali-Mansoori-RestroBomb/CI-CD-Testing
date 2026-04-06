@@ -40,7 +40,7 @@ export async function listAlerts(req, res, next) {
       await Promise.all(
         brainResult.alerts.map((ba) => {
           const brainAlertId = ba.id || ba.alert_id;
-          if (!brainAlertId) return null;
+          if (!brainAlertId || !ba.mongo_ingredient_id) return null;
 
           return InventoryAlert.findOneAndUpdate(
             { brainAlertId },
@@ -51,7 +51,7 @@ export async function listAlerts(req, res, next) {
                 createdAt: now,
               },
               $set: {
-                ingredientId: ba.mongo_ingredient_id || undefined,
+                ingredientId: new mongoose.Types.ObjectId(ba.mongo_ingredient_id),
                 ingredientName: ba.ingredient_name,
                 alertType: ba.alert_type,
                 severity: ba.severity,
@@ -101,6 +101,9 @@ export async function createDeal(req, res, next) {
       restaurantId,
     });
     if (!alert) return res.status(404).json({ error: 'Alert not found' });
+    if (alert.status === 'acted' || alert.status === 'dismissed') {
+      return res.status(409).json({ error: 'Alert already acted upon' });
+    }
     if (!alert.offer?.menuItems?.length) {
       return res.status(400).json({ error: 'Alert has no offer menu items' });
     }
@@ -175,6 +178,9 @@ export async function sendWhatsAppOffer(req, res, next) {
       restaurantId,
     });
     if (!alert) return res.status(404).json({ error: 'Alert not found' });
+    if (alert.status === 'acted' || alert.status === 'dismissed') {
+      return res.status(409).json({ error: 'Alert already acted upon' });
+    }
     if (!alert.offer?.title) {
       return res.status(400).json({ error: 'Alert has no offer title' });
     }
@@ -241,6 +247,9 @@ export async function createDealAndWhatsApp(req, res, next) {
       restaurantId,
     });
     if (!alert) return res.status(404).json({ error: 'Alert not found' });
+    if (alert.status === 'acted' || alert.status === 'dismissed') {
+      return res.status(409).json({ error: 'Alert already acted upon' });
+    }
     if (!alert.offer?.menuItems?.length) {
       return res.status(400).json({ error: 'Alert has no offer menu items' });
     }
