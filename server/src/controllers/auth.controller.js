@@ -8,6 +8,8 @@ import { hashPassword, comparePassword, signToken, generateOtp } from '../servic
 import { isEmailConfigured, sendPasswordResetOtp } from '../services/email.service.js';
 import { applySegmentTemplate } from '../config/plans.js';
 import { normalizePhoneForLookup } from '../models/Customer.js';
+import { UAParser } from 'ua-parser-js';
+import Session from '../models/Session.js';
 
 function hashOtp(otp) {
   return crypto.createHash('sha256').update(otp + (process.env.JWT_SECRET || '')).digest('hex');
@@ -26,6 +28,27 @@ function ownerEmailRegexExact(emailRaw) {
 function ownerOnboardingPhaseDoc(doc) {
   if (!doc?.onboarding?.phase) return 'live';
   return doc.onboarding.phase;
+}
+
+function parseDevice(userAgent) {
+  const parser = new UAParser(userAgent || '');
+  const browser = parser.getBrowser();
+  const os = parser.getOS();
+  const device = parser.getDevice();
+  const deviceType =
+    device.type === 'mobile' ? 'Mobile'
+    : device.type === 'tablet' ? 'Tablet'
+    : 'Desktop';
+  const browserName = [browser.name, browser.version?.split('.')[0]].filter(Boolean).join(' ') || 'Unknown';
+  const osName = [os.name, os.version].filter(Boolean).join(' ') || 'Unknown';
+  return { browser: browserName, os: osName, deviceType };
+}
+
+async function createSession(token, userId, userModel, restaurantId, req) {
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+  const { browser, os, deviceType } = parseDevice(req.headers['user-agent']);
+  const ip = req.ip || req.headers['x-forwarded-for']?.split(',')[0]?.trim() || '';
+  await Session.create({ userId, userModel, restaurantId, tokenHash, browser, os, deviceType, ip });
 }
 
 export async function register(req, res, next) {
@@ -104,6 +127,7 @@ export async function register(req, res, next) {
       email: restaurant.owner.email,
       role: 'owner',
     });
+    await createSession(token, restaurant._id, 'Restaurant', restaurant._id, req);
     res.status(201).json({
       token,
       user: {
@@ -155,6 +179,7 @@ export async function login(req, res, next) {
           { $set: { ownerLastLoginAt: new Date() } }
         ).catch(() => {});
       }
+      await createSession(token, restaurant._id, 'Restaurant', restaurant._id, req);
       return res.json({
         token,
         user: {
@@ -171,6 +196,9 @@ export async function login(req, res, next) {
     const staffHash = staff?.passwordHash || DUMMY_HASH;
     const staffMatch = await comparePassword(password, staffHash);
     if (!staff || !staffMatch) return res.status(401).json({ error: 'Invalid email or password' });
+    if (staff.isActive === false) {
+      return res.status(403).json({ error: 'Account deactivated. Contact your manager.' });
+    }
     // Issuer token.role from DB — do not require the UI "Log in as" chip to match (managers often left it on Owner).
     const token = signToken({
       id: staff._id.toString(),
@@ -178,6 +206,7 @@ export async function login(req, res, next) {
       email: staff.email,
       role: staff.role,
     });
+    await createSession(token, staff._id, 'Staff', staff.restaurantId, req);
     return res.json({
       token,
       user: {
