@@ -3,6 +3,7 @@ import Restaurant from '../models/Restaurant.js';
 import { hashPassword } from '../services/auth.service.js';
 import { getAllowedStaffRoles } from '../config/plans.js';
 import { saveOwnerPushSubscription, isPushConfigured, removeOwnerPushSubscriptionsForUser } from '../services/push.service.js';
+import Session from '../models/Session.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -107,6 +108,54 @@ export async function remove(req, res, next) {
     }
     await Staff.deleteOne({ _id: staffId, restaurantId });
     res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deactivateStaff(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { staffId } = req.params;
+
+    const staff = await Staff.findOne({ _id: staffId, restaurantId });
+    if (!staff) return res.status(404).json({ error: 'Staff not found' });
+    if (!staff.isActive) return res.status(400).json({ error: 'Staff already deactivated' });
+
+    staff.isActive = false;
+    staff.deactivatedAt = new Date();
+    await staff.save();
+
+    // Revoke all active sessions for this staff member
+    await Session.updateMany(
+      { userId: staff._id, isRevoked: false },
+      { isRevoked: true, revokedAt: new Date() }
+    );
+
+    const out = staff.toObject();
+    delete out.passwordHash;
+    res.json(out);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function reactivateStaff(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { staffId } = req.params;
+
+    const staff = await Staff.findOne({ _id: staffId, restaurantId });
+    if (!staff) return res.status(404).json({ error: 'Staff not found' });
+    if (staff.isActive !== false) return res.status(400).json({ error: 'Staff is already active' });
+
+    staff.isActive = true;
+    staff.deactivatedAt = null;
+    await staff.save();
+
+    const out = staff.toObject();
+    delete out.passwordHash;
+    res.json(out);
   } catch (err) {
     next(err);
   }

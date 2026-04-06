@@ -1,5 +1,5 @@
 import express from 'express';
-import { requireOwnerOrManager, requireStaffPushSubscribe } from '../middleware/auth.middleware.js';
+import { requireOwner, requireOwnerOrManager, requireStaffPushSubscribe } from '../middleware/auth.middleware.js';
 import { requireActivePlan } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as staffController from '../controllers/staff.controller.js';
@@ -22,5 +22,7 @@ router.delete(
   staffController.pushUnsubscribe
 );
 router.delete('/:restaurantId/staff/:staffId', requireOwnerOrManager, requireActivePlan, staffController.remove);
+router.patch('/:restaurantId/staff/:staffId/deactivate', requireOwner, staffController.deactivateStaff);
+router.patch('/:restaurantId/staff/:staffId/reactivate', requireOwner, staffController.reactivateStaff);
 
 export default router;
