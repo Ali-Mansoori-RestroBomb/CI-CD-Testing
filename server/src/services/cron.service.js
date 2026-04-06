@@ -869,8 +869,8 @@ export function startInventoryAlertScanCron() {
 
 /** Weekly: delete revoked + expired sessions older than 7 days */
 export function startSessionCleanupCron() {
-  // Runs every Sunday at 3 AM IST (21:30 UTC Saturday)
-  cron.schedule('30 21 * * 0', async () => {
+  // Runs every Sunday 3 AM IST = Saturday 21:30 UTC
+  cron.schedule('30 21 * * 6', async () => {
     try {
       const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
       const result = await Session.deleteMany({

@@ -65,6 +65,20 @@ export async function revokeSession(req, res, next) {
   }
 }
 
+/** POST /api/v1/restaurants/sessions/logout — revoke own current session */
+export async function logoutSession(req, res, next) {
+  try {
+    if (!req.tokenHash) return res.json({ success: true });
+    await Session.updateOne(
+      { tokenHash: req.tokenHash },
+      { isRevoked: true, revokedAt: new Date() }
+    );
+    res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
 /** DELETE /api/v1/restaurants/sessions — bulk revoke all sessions for a userId */
 export async function revokeAllSessionsForUser(req, res, next) {
   try {
@@ -72,8 +86,9 @@ export async function revokeAllSessionsForUser(req, res, next) {
     if (!userId) return res.status(400).json({ error: 'userId required' });
 
     const now = new Date();
+    const restaurantId = req.user.restaurantId;
     const result = await Session.updateMany(
-      { userId, isRevoked: false },
+      { userId, restaurantId, isRevoked: false },
       { isRevoked: true, revokedAt: now }
     );
 

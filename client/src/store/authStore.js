@@ -29,7 +29,18 @@ export const useAuthStore = create(
           : null;
         set({ token, user });
       },
-      logout: () => set({ token: null, user: null }),
+      logout: () => {
+        // Fire-and-forget: revoke the session server-side
+        const { token } = useAuthStore.getState();
+        if (token) {
+          const base = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
+          fetch(`${base}/restaurants/sessions/logout`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          }).catch(() => {});
+        }
+        set({ token: null, user: null });
+      },
       isOwner: () => {
         const state = useAuthStore.getState();
         return state.user?.role === 'owner';
