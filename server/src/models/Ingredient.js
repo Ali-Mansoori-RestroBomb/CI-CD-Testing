@@ -16,6 +16,7 @@ const IngredientSchema = new Schema(
       enum: ['Dairy', 'Produce', 'Dry Goods', 'Beverages', 'Meat', 'Spices', 'Oils', 'Bakery', 'Other'],
       default: 'Other',
     },
+    categoryId: { type: Schema.Types.ObjectId, ref: 'IngredientCategory', default: null },
     supplierId: { type: Schema.Types.ObjectId, ref: 'Supplier' },
     isActive: { type: Boolean, default: true },
   },
