@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import api from '../../api/axiosInstance.js';
+import { useAuthStore } from '../../store/authStore.js';
 import LeadDetailDrawer from './LeadDetailDrawer.jsx';
 
 const STAGES = [
@@ -170,6 +171,7 @@ function CreateLeadModal({ onSubmit, onCancel, saving }) {
 }
 
 export default function PipelinePage() {
+  const userId = useAuthStore((s) => s.user?.id);
   const [leads, setLeads] = useState([]);
   const [metrics, setMetrics] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -189,19 +191,9 @@ export default function PipelinePage() {
     const params = {};
     if (filters.segment) params.segment = filters.segment;
     if (filters.source) params.source = filters.source;
-    if (assigneeFilter === 'me') {
-      try {
-        const stored = localStorage.getItem('tableos-auth');
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          const token = parsed?.state?.token;
-          if (token) {
-            const payload = JSON.parse(atob(token.split('.')[1]));
-            params.assignedTo = payload.id;
-          }
-        }
-      } catch { /* ignore */ }
-    } else if (assigneeFilter) {
+    if (assigneeFilter === 'me' && userId) {
+      params.assignedTo = userId;
+    } else if (assigneeFilter && assigneeFilter !== 'me') {
       params.assignedTo = assigneeFilter;
     }
     Promise.all([
@@ -211,7 +203,7 @@ export default function PipelinePage() {
       setLeads(l);
       setMetrics(m);
     }).catch(() => {}).finally(() => setLoading(false));
-  }, [filters, assigneeFilter]);
+  }, [filters, assigneeFilter, userId]);
 
   useEffect(() => { fetchLeads(); }, [fetchLeads]);
 

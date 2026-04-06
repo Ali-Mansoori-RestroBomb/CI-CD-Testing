@@ -195,6 +195,11 @@ export const requireRootOrSales = [authenticate, requireRole('root', 'sales')];
 export function requirePermission(...perms) {
   return [authenticate, (req, res, next) => {
     if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
+    // Only admin roles can access permission-gated routes
+    const ADMIN_ROLES = ['root', 'support', 'sales'];
+    if (!ADMIN_ROLES.includes(req.user.role)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     // Root bypasses all permission checks
     if (req.user.role === 'root') return next();
     // Check if user has at least one of the required permissions
