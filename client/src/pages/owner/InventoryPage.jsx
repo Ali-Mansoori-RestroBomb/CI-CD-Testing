@@ -12,8 +12,10 @@ import Alert from '../../components/ui/Alert.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import StatCard from '../../components/ui/StatCard.jsx';
 import InventoryAlertBanner from '../../components/owner/InventoryAlertBanner.jsx';
+import DailyStockTab from './DailyStockTab.jsx';
 
 const TABS = [
+  { key: 'daily-stock', label: 'Daily Stock' },
   { key: 'dashboard', label: 'Stock Overview' },
   { key: 'ingredients', label: 'Ingredients' },
   { key: 'suppliers', label: 'Suppliers' },
@@ -77,7 +79,7 @@ export default function InventoryPage() {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
   const restaurantId = user?.restaurantId;
-  const [tab, setTab] = useState('dashboard');
+  const [tab, setTab] = useState('daily-stock');
 
   if (restaurant && !hasPlanFeature(restaurant, 'inventory')) {
     return (
@@ -103,6 +105,7 @@ export default function InventoryPage() {
           </button>
         ))}
       </div>
+      {tab === 'daily-stock' && <DailyStockTab restaurantId={restaurantId} />}
       {tab === 'dashboard' && <StockDashboard restaurantId={restaurantId} />}
       {tab === 'ingredients' && <IngredientsTab restaurantId={restaurantId} />}
       {tab === 'suppliers' && <SuppliersTab restaurantId={restaurantId} />}
