@@ -13,6 +13,14 @@ const AdminSchema = new Schema(
       enum: ['root', 'support', 'sales'],
       required: true,
     },
+    permissions: {
+      type: [String],
+      enum: [
+        'dashboard', 'leads', 'restaurants', 'complaints',
+        'alerts', 'support_queue', 'payments', 'revenue', 'admin_management',
+      ],
+      default: [],
+    },
     isActive: { type: Boolean, default: true },
     lastLoginAt: { type: Date, default: null },
     failedLoginAttempts: { type: Number, default: 0 },
