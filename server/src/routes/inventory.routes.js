@@ -1,8 +1,9 @@
 import express from 'express';
-import { requireOwnerOrManager } from '../middleware/auth.middleware.js';
+import { requireOwnerOrManager, requireOwner } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as inv from '../controllers/inventory.controller.js';
+import * as dailyStock from '../controllers/dailyStock.controller.js';
 
 const router = express.Router();
 router.use(validateObjectId('restaurantId'));
@@ -62,5 +63,17 @@ router.patch('/:restaurantId/inventory/purchase-orders/:poId/status', requireOwn
 // Waste Logs
 router.get('/:restaurantId/inventory/waste', requireOwnerOrManager, requireActivePlan, requireInventory, inv.listWasteLogs);
 router.post('/:restaurantId/inventory/waste', requireOwnerOrManager, requireActivePlan, requireInventory, inv.createWasteLog);
+
+// Ingredient Categories
+router.get('/:restaurantId/inventory/categories', requireOwnerOrManager, requireActivePlan, requireInventory, dailyStock.listCategories);
+router.post('/:restaurantId/inventory/categories', requireOwnerOrManager, requireActivePlan, requireInventory, dailyStock.createCategory);
+router.patch('/:restaurantId/inventory/categories/:categoryId', requireOwnerOrManager, requireActivePlan, requireInventory, dailyStock.updateCategory);
+router.delete('/:restaurantId/inventory/categories/:categoryId', requireOwnerOrManager, requireActivePlan, requireInventory, dailyStock.deleteCategory);
+
+// Daily Stock
+router.get('/:restaurantId/inventory/daily-stock/:date', requireOwnerOrManager, requireActivePlan, requireInventory, dailyStock.getDailyStock);
+router.patch('/:restaurantId/inventory/daily-stock/:date', requireOwnerOrManager, requireActivePlan, requireInventory, dailyStock.patchDailyStock);
+router.post('/:restaurantId/inventory/daily-stock/:date/submit', requireOwnerOrManager, requireActivePlan, requireInventory, dailyStock.submitDailyStock);
+router.post('/:restaurantId/inventory/daily-stock/:date/reopen', requireOwner, requireActivePlan, requireInventory, dailyStock.reopenDailyStock);
 
 export default router;
