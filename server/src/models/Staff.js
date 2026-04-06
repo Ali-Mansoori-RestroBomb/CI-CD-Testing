@@ -15,6 +15,8 @@ const StaffSchema = new Schema(
     },
     createdBy: { type: Schema.Types.ObjectId, refPath: 'createdByModel' },
     createdByModel: { type: String, enum: ['Restaurant', 'Staff'] },
+    isActive: { type: Boolean, default: true },
+    deactivatedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );

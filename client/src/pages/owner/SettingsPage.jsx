@@ -15,6 +15,82 @@ import {
 } from '../../utils/ownerPush.js';
 import { getSegmentPlanName } from '../../config/plans.js';
 import { getBusinessSegmentMeta } from '../../config/businessSegments.js';
+import { getSessions, revokeSession } from '../../api/sessions.js';
+
+function ActiveSessions() {
+  const [sessions, setSessions] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [revoking, setRevoking] = useState(null);
+
+  useEffect(() => {
+    getSessions()
+      .then(setSessions)
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
+
+  const handleRevoke = async (sessionId) => {
+    if (!window.confirm('Remove this device? They will be signed out on their next action.')) return;
+    setRevoking(sessionId);
+    try {
+      await revokeSession(sessionId);
+      setSessions(prev => prev.filter(s => s.sessionId !== sessionId));
+    } catch {
+      alert('Failed to remove session. Try again.');
+    } finally {
+      setRevoking(null);
+    }
+  };
+
+  if (loading) return <p className="text-sm text-gray-400">Loading sessions...</p>;
+  if (!sessions.length) return <p className="text-sm text-gray-400">No active sessions found.</p>;
+
+  const grouped = sessions.reduce((acc, s) => {
+    const key = s.userId;
+    if (!acc[key]) acc[key] = { userName: s.userName, userRole: s.userRole, sessions: [] };
+    acc[key].sessions.push(s);
+    return acc;
+  }, {});
+
+  return (
+    <div className="space-y-4">
+      {Object.values(grouped).map((group) => (
+        <div key={group.sessions[0].userId} className="border border-gray-200 rounded-lg p-4">
+          <div className="flex items-center gap-2 mb-3">
+            <span className="font-medium text-gray-800">{group.userName}</span>
+            <span className="text-xs text-gray-400 capitalize">({group.userRole})</span>
+          </div>
+          <div className="space-y-2">
+            {group.sessions.map((s) => (
+              <div key={s.sessionId} className="flex items-center justify-between text-sm">
+                <div className="text-gray-600">
+                  <span>{s.browser}</span>
+                  <span className="mx-1">·</span>
+                  <span>{s.deviceType}</span>
+                  <span className="mx-1">·</span>
+                  <span>{s.ip}</span>
+                  <span className="mx-1">·</span>
+                  <span>{new Date(s.lastActive).toLocaleString()}</span>
+                </div>
+                {s.isCurrentSession ? (
+                  <span className="text-xs text-green-600 font-medium ml-2 shrink-0">You</span>
+                ) : (
+                  <button
+                    onClick={() => handleRevoke(s.sessionId)}
+                    disabled={revoking === s.sessionId}
+                    className="text-xs text-red-500 hover:underline disabled:opacity-40 ml-2 shrink-0"
+                  >
+                    {revoking === s.sessionId ? 'Removing...' : 'Remove'}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export default function SettingsPage() {
   const restaurant = useRestaurant();
@@ -961,6 +1037,14 @@ export default function SettingsPage() {
             Push notifications require HTTPS, a supported browser, and VAPID configuration. Contact support if you need help.
           </p>
         )}
+      </Card>
+
+      <Card>
+        <h2 className="mb-1 text-lg font-semibold text-gray-900">Active Sessions</h2>
+        <p className="text-sm text-gray-500 mb-4">
+          Devices currently logged into your restaurant dashboard. Remove any device you don't recognise.
+        </p>
+        <ActiveSessions />
       </Card>
 
       <Card>

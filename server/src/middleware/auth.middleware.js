@@ -1,15 +1,35 @@
 import { createHash } from 'crypto';
 import { verifyToken } from '../services/auth.service.js';
 import PrintRelayKey from '../models/PrintRelayKey.js';
+import Session from '../models/Session.js';
 
-export function authenticate(req, res, next) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
-  const token = authHeader.slice(7);
+export async function authenticate(req, res, next) {
   try {
-    const decoded = verifyToken(token);
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+    const token = authHeader.slice(7);
+    let decoded;
+    try {
+      decoded = verifyToken(token);
+    } catch {
+      return res.status(401).json({ error: 'Invalid or expired token' });
+    }
+
+    // Session check — skip for superadmin/admin roles (they don't use Session model)
+    const isAdmin = ['superadmin', 'root', 'support', 'sales'].includes(decoded.role);
+    if (!isAdmin) {
+      const tokenHash = createHash('sha256').update(token).digest('hex');
+      const session = await Session.findOne({ tokenHash }).lean();
+      if (!session || session.isRevoked) {
+        return res.status(401).json({ error: 'Session revoked' });
+      }
+      // Fire-and-forget lastActive update
+      Session.updateOne({ tokenHash }, { lastActive: new Date() }).catch(() => {});
+      req.tokenHash = tokenHash;
+    }
+
     req.user = {
       id: decoded.id,
       email: decoded.email,
@@ -19,7 +39,7 @@ export function authenticate(req, res, next) {
     };
     next();
   } catch (err) {
-    return res.status(401).json({ error: 'Invalid or expired token' });
+    next(err);
   }
 }
 

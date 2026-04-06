@@ -8,6 +8,7 @@ import Button from '../../components/ui/Button.jsx';
 import Input from '../../components/ui/Input.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
+import { deactivateStaff, reactivateStaff } from '../../api/sessions.js';
 
 export default function StaffPage() {
   const user = useAuthStore((s) => s.user);
@@ -25,6 +26,7 @@ export default function StaffPage() {
   const [addRole, setAddRole] = useState('manager');
   const [addLoading, setAddLoading] = useState(false);
   const [deleteId, setDeleteId] = useState(null);
+  const [togglingId, setTogglingId] = useState(null);
 
   const fetchStaff = useCallback(() => {
     if (!restaurantId) return;
@@ -88,6 +90,27 @@ export default function StaffPage() {
       .then(() => fetchStaff())
       .catch((err) => setError(err.response?.data?.error || 'Failed to remove'))
       .finally(() => setDeleteId(null));
+  };
+
+  const handleToggleActive = async (s) => {
+    const action = s.isActive !== false ? 'deactivate' : 'reactivate';
+    const confirmMsg = s.isActive !== false
+      ? `Deactivate ${s.name || s.email}? They will be signed out of all devices and cannot log in until reactivated.`
+      : `Reactivate ${s.name || s.email}? They will be able to log in again.`;
+    if (!window.confirm(confirmMsg)) return;
+    setTogglingId(s._id);
+    try {
+      if (s.isActive !== false) {
+        await deactivateStaff(s._id, restaurantId);
+      } else {
+        await reactivateStaff(s._id, restaurantId);
+      }
+      fetchStaff();
+    } catch {
+      setError(`Failed to ${action} staff. Try again.`);
+    } finally {
+      setTogglingId(null);
+    }
   };
 
   const roleLabel = (r) => (r === 'manager' ? 'Manager' : r === 'supervisor' ? 'Supervisor' : r === 'cashier' ? 'Cashier' : r === 'captain' ? 'Captain' : 'Kitchen');
@@ -170,6 +193,7 @@ export default function StaffPage() {
                 <th className="px-4 py-3 text-left text-sm font-semibold text-gray-900">Name</th>
                 <th className="px-4 py-3 text-left text-sm font-semibold text-gray-900">Email</th>
                 <th className="px-4 py-3 text-left text-sm font-semibold text-gray-900">Role</th>
+                <th className="px-4 py-3 text-left text-sm font-semibold text-gray-900">Status</th>
                 <th className="px-4 py-3 text-right text-sm font-semibold text-gray-900">Actions</th>
               </tr>
             </thead>
@@ -179,7 +203,28 @@ export default function StaffPage() {
                   <td className="px-4 py-3 text-sm text-gray-900">{s.name || '—'}</td>
                   <td className="px-4 py-3 text-sm text-gray-600">{s.email}</td>
                   <td className="px-4 py-3 text-sm text-gray-600">{roleLabel(s.role)}</td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3">
+                    <span className={`inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full font-medium ${
+                      s.isActive !== false
+                        ? 'bg-green-50 text-green-700'
+                        : 'bg-gray-100 text-gray-500'
+                    }`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${s.isActive !== false ? 'bg-green-500' : 'bg-gray-400'}`} />
+                      {s.isActive !== false ? 'Active' : 'Deactivated'}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-right space-x-2">
+                    <button
+                      onClick={() => handleToggleActive(s)}
+                      disabled={togglingId === s._id}
+                      className={`text-xs ${
+                        s.isActive !== false ? 'text-orange-500' : 'text-blue-500'
+                      } hover:underline disabled:opacity-40`}
+                    >
+                      {togglingId === s._id
+                        ? 'Updating...'
+                        : s.isActive !== false ? 'Deactivate' : 'Reactivate'}
+                    </button>
                     <Button
                       variant="ghost"
                       size="sm"
