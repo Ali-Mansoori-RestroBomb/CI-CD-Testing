@@ -25,6 +25,23 @@ const ROLE_META = {
   },
 };
 
+const PERMISSIONS = [
+  { key: 'dashboard', label: 'Dashboard', desc: 'View superadmin dashboard' },
+  { key: 'leads', label: 'Leads & Pipeline', desc: 'Manage leads, pipeline, follow-ups' },
+  { key: 'restaurants', label: 'Restaurants', desc: 'View and manage restaurants' },
+  { key: 'complaints', label: 'Complaints', desc: 'View and manage complaints' },
+  { key: 'alerts', label: 'Alerts', desc: 'View and dismiss alerts' },
+  { key: 'support_queue', label: 'Support Queue', desc: 'Access support tickets' },
+  { key: 'payments', label: 'Payments', desc: 'Record and manage payments' },
+  { key: 'revenue', label: 'Revenue', desc: 'View revenue reports' },
+  { key: 'admin_management', label: 'Admin Management', desc: 'Create and manage admins' },
+];
+
+const ROLE_PRESETS = {
+  support: ['dashboard', 'restaurants', 'complaints', 'alerts', 'support_queue'],
+  sales: ['dashboard', 'leads', 'restaurants'],
+};
+
 function AdminAvatar({ name, role, isActive }) {
   const initials = (name || '?')
     .split(' ')
@@ -169,7 +186,7 @@ export default function AdminManagementPage() {
   const [admins, setAdmins] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
-  const [form, setForm] = useState({ username: '', email: '', displayName: '', role: 'support' });
+  const [form, setForm] = useState({ username: '', email: '', displayName: '', role: 'support', permissions: [...ROLE_PRESETS.support] });
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
   const [confirm, setConfirm] = useState(null);
@@ -194,7 +211,7 @@ export default function AdminManagementPage() {
     try {
       await api.post('/superadmin/admins', form);
       setShowCreate(false);
-      setForm({ username: '', email: '', displayName: '', role: 'support' });
+      setForm({ username: '', email: '', displayName: '', role: 'support', permissions: [...ROLE_PRESETS.support] });
       fetchAdmins();
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to create admin');
@@ -360,7 +377,7 @@ export default function AdminManagementPage() {
                       <button
                         key={r}
                         type="button"
-                        onClick={() => setForm((f) => ({ ...f, role: r }))}
+                        onClick={() => setForm((f) => ({ ...f, role: r, permissions: [...ROLE_PRESETS[r]] }))}
                         className={`flex-1 rounded-lg border-2 px-3 py-2 text-left transition ${
                           selected
                             ? 'border-gray-900 bg-gray-50'
@@ -370,6 +387,43 @@ export default function AdminManagementPage() {
                         <span className="block text-sm font-semibold text-gray-900">{meta.label}</span>
                         <span className="block text-[11px] text-gray-400">{meta.desc}</span>
                       </button>
+                    );
+                  })}
+                </div>
+              </div>
+              {/* Permissions grid */}
+              <div className="sm:col-span-2">
+                <label className="mb-2 block text-sm font-medium text-gray-700">Permissions</label>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {PERMISSIONS.map((perm) => {
+                    const checked = form.permissions.includes(perm.key);
+                    return (
+                      <label
+                        key={perm.key}
+                        className={`flex cursor-pointer items-start gap-2.5 rounded-xl border-2 px-3 py-2.5 transition ${
+                          checked
+                            ? 'border-gray-900 bg-gray-50'
+                            : 'border-gray-200 bg-white hover:border-gray-300'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            setForm((f) => ({
+                              ...f,
+                              permissions: checked
+                                ? f.permissions.filter((p) => p !== perm.key)
+                                : [...f.permissions, perm.key],
+                            }));
+                          }}
+                          className="mt-0.5 h-4 w-4 rounded border-gray-300 text-gray-900 focus:ring-gray-900"
+                        />
+                        <div>
+                          <span className="block text-sm font-medium text-gray-900">{perm.label}</span>
+                          <span className="block text-[11px] text-gray-400">{perm.desc}</span>
+                        </div>
+                      </label>
                     );
                   })}
                 </div>
@@ -430,9 +484,12 @@ export default function AdminManagementPage() {
                     </div>
                   </div>
 
-                  {/* Role */}
+                  {/* Role + Permissions */}
                   <div className="col-span-2">
                     <RoleBadge role={admin.role} />
+                    {admin.role !== 'root' && admin.permissions?.length > 0 && (
+                      <p className="mt-1 text-[11px] text-gray-400">{admin.permissions.length} permission{admin.permissions.length !== 1 ? 's' : ''}</p>
+                    )}
                   </div>
 
                   {/* Last login */}
