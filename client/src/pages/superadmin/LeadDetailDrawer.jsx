@@ -23,7 +23,7 @@ function elapsed(d) {
   return `${Math.floor(hours / 24)}d ago`;
 }
 
-export default function LeadDetailDrawer({ leadId, onClose, onUpdated }) {
+export default function LeadDetailDrawer({ leadId, onClose, onUpdated, admins }) {
   const [lead, setLead] = useState(null);
   const [loading, setLoading] = useState(true);
   const [noteBody, setNoteBody] = useState('');
@@ -113,6 +113,31 @@ export default function LeadDetailDrawer({ leadId, onClose, onUpdated }) {
                 {lead.segment && <div><span className="text-gray-400">Segment:</span> <span className="text-gray-700">{SEGMENT_LABELS[lead.segment] || lead.segment}</span></div>}
                 {lead.source && <div><span className="text-gray-400">Source:</span> <span className="text-gray-700 capitalize">{lead.source}</span></div>}
               </div>
+            </div>
+
+            {/* Assignee */}
+            <div className="rounded-2xl bg-black/[0.02] p-4">
+              <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-gray-400">Assigned To</p>
+              <select
+                value={lead.assignedTo || ''}
+                onChange={async (e) => {
+                  const adminId = e.target.value;
+                  const admin = (admins || []).find((a) => a._id === adminId);
+                  try {
+                    await api.patch(`/superadmin/leads/${leadId}`, {
+                      assignedTo: adminId || null,
+                      assignedToName: admin?.displayName || null,
+                    });
+                    fetchLead();
+                  } catch { /* ignore */ }
+                }}
+                className="w-full rounded-xl bg-black/[0.03] px-4 py-2.5 text-sm text-gray-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+              >
+                <option value="">Unassigned</option>
+                {(admins || []).map((a) => (
+                  <option key={a._id} value={a._id}>{a.displayName}</option>
+                ))}
+              </select>
             </div>
 
             {/* Lost info */}

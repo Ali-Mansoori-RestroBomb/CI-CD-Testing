@@ -358,6 +358,7 @@ export default function PipelinePage() {
           leadId={selectedLead._id}
           onClose={() => setSelectedLead(null)}
           onUpdated={() => { setSelectedLead(null); fetchLeads(); }}
+          admins={admins}
         />
       )}
       {lostTarget && <LostReasonModal onSubmit={handleLost} onCancel={() => setLostTarget(null)} />}
