@@ -21,6 +21,7 @@ import { runPeakPrepWhatsAppTick } from './peakPrepAlert.service.js';
 import { runHealthScoreCron } from './healthScore.service.js';
 import { runAlertCron } from './alertCron.service.js';
 import { runOverdueCron, runMrrSnapshotCron } from './overdueCron.service.js';
+import Session from '../models/Session.js';
 
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
 const THIRTY_MIN_MS = 30 * 60 * 1000;
@@ -864,4 +865,24 @@ export function startInventoryAlertScanCron() {
     }
   });
   console.log('[cron] Inventory alert scan cron started (8:00 AM IST / 2:30 UTC daily)');
+}
+
+/** Weekly: delete revoked + expired sessions older than 7 days */
+export function startSessionCleanupCron() {
+  // Runs every Sunday at 3 AM IST (21:30 UTC Saturday)
+  cron.schedule('30 21 * * 0', async () => {
+    try {
+      const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+      const result = await Session.deleteMany({
+        $or: [
+          { isRevoked: true, revokedAt: { $lt: cutoff } },
+          { lastActive: { $lt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } },
+        ],
+      });
+      console.log(`[cron] Session cleanup: deleted ${result.deletedCount} old sessions`);
+    } catch (err) {
+      console.error('[cron] Session cleanup error:', err);
+    }
+  });
+  console.log('[cron] Session cleanup cron started (3:00 AM IST / 21:30 UTC Sunday)');
 }
