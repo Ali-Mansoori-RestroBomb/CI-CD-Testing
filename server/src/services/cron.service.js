@@ -1,5 +1,6 @@
 import cron from 'node-cron';
 import Complaint from '../models/Complaint.js';
+import DailyStock from '../models/DailyStock.js';
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
 import TableSession from '../models/TableSession.js';
@@ -800,4 +801,43 @@ export function startMrrSnapshotCron() {
     }
   });
   console.log('[cron] MRR snapshot cron started (1st of month, 1 AM IST)');
+}
+
+export function startDailyStockReminderCron() {
+  // 10:30 PM IST = 17:00 UTC
+  cron.schedule('0 17 * * *', async () => {
+    try {
+      const today = new Date();
+      today.setUTCHours(0, 0, 0, 0);
+
+      const restaurants = await Restaurant.find({
+        'plan.isActive': true,
+        'plan.tier': { $in: ['growth', 'pro', 'enterprise', 'custom'] },
+        'owner.phone': { $exists: true, $ne: '' },
+      }).select('_id owner.phone owner.name').lean();
+
+      for (const rest of restaurants) {
+        const existing = await DailyStock.findOne({
+          restaurantId: rest._id,
+          date: today,
+          status: 'submitted',
+        }).lean();
+
+        if (!existing && rest.owner?.phone) {
+          try {
+            await sendWhatsApp(
+              rest.owner.phone,
+              `Hi ${rest.owner.name || 'there'}, your daily stock register for today is pending. Log your closing stock to keep inventory accurate.`
+            );
+          } catch {
+            // WhatsApp not configured or failed — skip silently
+          }
+        }
+      }
+      console.log('[cron] Daily stock reminder check complete');
+    } catch (err) {
+      console.error('[cron] Daily stock reminder error:', err);
+    }
+  });
+  console.log('[cron] Daily stock reminder cron started (10:30 PM IST / 17:00 UTC daily)');
 }
