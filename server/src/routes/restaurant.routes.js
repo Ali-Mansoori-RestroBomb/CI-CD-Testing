@@ -2,6 +2,7 @@ import express from 'express';
 import { requireOwner, requireOwnerOrManager, requireRestaurant, requireRestaurantOrPrintRelay } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import * as restaurantController from '../controllers/restaurant.controller.js';
+import sessionsRouter from './sessions.routes.js';
 
 const router = express.Router();
 
@@ -47,5 +48,7 @@ router.get('/me/print-relay-keys', requireOwnerOrManager, restaurantController.l
 router.delete('/me/print-relay-keys/:keyId', requireOwnerOrManager, restaurantController.revokePrintRelayKey);
 router.get('/me/print-jobs', requireRestaurantOrPrintRelay, restaurantController.getPendingPrintJobs);
 router.patch('/me/print-jobs/:jobId/done', requireRestaurantOrPrintRelay, restaurantController.markPrintJobDone);
+
+router.use('/sessions', sessionsRouter);
 
 export default router;
