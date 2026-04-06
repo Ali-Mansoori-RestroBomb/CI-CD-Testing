@@ -1,0 +1,356 @@
+// server/src/controllers/dailyStock.controller.js
+import mongoose from 'mongoose';
+import Ingredient from '../models/Ingredient.js';
+import IngredientCategory from '../models/IngredientCategory.js';
+import DailyStock from '../models/DailyStock.js';
+import StockLog from '../models/StockLog.js';
+
+const DEFAULT_CATEGORIES = ['Dairy', 'Produce', 'Dry Goods', 'Beverages', 'Meat', 'Spices', 'Oils', 'Bakery', 'Other'];
+
+function assertRestaurantMatch(req) {
+  const restaurantId = req.params.restaurantId;
+  if (!restaurantId || req.user.restaurantId?.toString() !== restaurantId) {
+    const err = new Error('Forbidden');
+    err.status = 403;
+    throw err;
+  }
+  return restaurantId;
+}
+
+// ---------- Lazy migration ----------
+
+async function ensureCategories(restaurantId) {
+  const existing = await IngredientCategory.countDocuments({ restaurantId });
+  if (existing > 0) return;
+
+  const docs = DEFAULT_CATEGORIES.map((name, i) => ({
+    restaurantId,
+    name,
+    sortOrder: i,
+    isDefault: true,
+  }));
+  await IngredientCategory.insertMany(docs, { ordered: false }).catch(() =>
+    IngredientCategory.find({ restaurantId })
+  );
+
+  const catMap = {};
+  const cats = await IngredientCategory.find({ restaurantId }).lean();
+  for (const c of cats) catMap[c.name] = c._id;
+
+  const ingredients = await Ingredient.find({ restaurantId, categoryId: null }).lean();
+  const bulkOps = ingredients
+    .filter((ing) => catMap[ing.category])
+    .map((ing) => ({
+      updateOne: {
+        filter: { _id: ing._id },
+        update: { $set: { categoryId: catMap[ing.category] } },
+      },
+    }));
+  if (bulkOps.length > 0) await Ingredient.bulkWrite(bulkOps);
+}
+
+// ---------- Category CRUD ----------
+
+export async function listCategories(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    await ensureCategories(restaurantId);
+    const cats = await IngredientCategory.find({ restaurantId }).sort({ sortOrder: 1, name: 1 }).lean();
+    res.json(cats);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function createCategory(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { name, sortOrder } = req.body;
+    if (!name || !name.trim()) return res.status(400).json({ error: 'Category name is required' });
+    await ensureCategories(restaurantId);
+    const cat = await IngredientCategory.create({
+      restaurantId,
+      name: name.trim(),
+      sortOrder: sortOrder ?? 99,
+      isDefault: false,
+    });
+    res.status(201).json(cat);
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Category already exists' });
+    next(err);
+  }
+}
+
+export async function updateCategory(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const cat = await IngredientCategory.findOne({ _id: req.params.categoryId, restaurantId });
+    if (!cat) return res.status(404).json({ error: 'Category not found' });
+    if (cat.isDefault && req.body.name) {
+      return res.status(400).json({ error: 'Cannot rename default categories' });
+    }
+    if (req.body.name) cat.name = req.body.name.trim();
+    if (req.body.sortOrder !== undefined) cat.sortOrder = req.body.sortOrder;
+    await cat.save();
+    res.json(cat);
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Category already exists' });
+    next(err);
+  }
+}
+
+export async function deleteCategory(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const cat = await IngredientCategory.findOne({ _id: req.params.categoryId, restaurantId });
+    if (!cat) return res.status(404).json({ error: 'Category not found' });
+    if (cat.isDefault) return res.status(400).json({ error: 'Cannot delete default categories' });
+
+    const other = await IngredientCategory.findOne({ restaurantId, name: 'Other', isDefault: true });
+    if (other) {
+      await Ingredient.updateMany(
+        { restaurantId, categoryId: cat._id },
+        { $set: { categoryId: other._id, category: 'Other' } }
+      );
+    }
+
+    await cat.deleteOne();
+    res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ---------- Daily Stock helpers ----------
+
+function toDateOnly(dateStr) {
+  const raw = dateStr && String(dateStr).trim() ? String(dateStr).trim().slice(0, 10) : new Date().toISOString().slice(0, 10);
+  return new Date(`${raw}T00:00:00.000Z`);
+}
+
+function prevDay(date) {
+  const d = new Date(date);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d;
+}
+
+async function calcOpeningStock(restaurantId, ingredientId, date) {
+  const yesterday = await DailyStock.findOne({
+    restaurantId,
+    date: prevDay(date),
+  }).lean();
+  if (yesterday) {
+    const entry = yesterday.entries.find((e) => e.ingredientId.toString() === ingredientId.toString());
+    if (entry && entry.closingStock !== null) return entry.closingStock;
+  }
+
+  const rid = new mongoose.Types.ObjectId(restaurantId);
+  const iid = new mongoose.Types.ObjectId(ingredientId);
+  const agg = await StockLog.aggregate([
+    { $match: { restaurantId: rid, ingredientId: iid, createdAt: { $lt: date } } },
+    { $group: { _id: null, total: { $sum: '$quantity' } } },
+  ]);
+  return agg.length > 0 ? (agg[0].total || 0) : 0;
+}
+
+async function calcSystemExpected(restaurantId, ingredientId, openingStock, date) {
+  const rid = new mongoose.Types.ObjectId(restaurantId);
+  const iid = new mongoose.Types.ObjectId(ingredientId);
+  const endOfDay = new Date(date);
+  endOfDay.setUTCDate(endOfDay.getUTCDate() + 1);
+
+  const agg = await StockLog.aggregate([
+    { $match: { restaurantId: rid, ingredientId: iid, createdAt: { $gte: date, $lt: endOfDay } } },
+    { $group: { _id: null, total: { $sum: '$quantity' } } },
+  ]);
+  const dayDelta = agg.length > 0 ? (agg[0].total || 0) : 0;
+  return Math.round((openingStock + dayDelta) * 1000) / 1000;
+}
+
+// ---------- Daily Stock CRUD ----------
+
+export async function getDailyStock(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const date = toDateOnly(req.params.date);
+    await ensureCategories(restaurantId);
+
+    let doc = await DailyStock.findOne({ restaurantId, date });
+
+    if (!doc) {
+      const ingredients = await Ingredient.find({ restaurantId, isActive: true }).lean();
+      const entries = [];
+      for (const ing of ingredients) {
+        const opening = await calcOpeningStock(restaurantId, ing._id, date);
+        const systemExpected = await calcSystemExpected(restaurantId, ing._id, opening, date);
+        entries.push({
+          ingredientId: ing._id,
+          openingStock: Math.round(opening * 1000) / 1000,
+          systemExpected: Math.round(systemExpected * 1000) / 1000,
+        });
+      }
+      doc = await DailyStock.create({ restaurantId, date, entries });
+    } else {
+      let changed = false;
+      for (const entry of doc.entries) {
+        const newExpected = await calcSystemExpected(restaurantId, entry.ingredientId, entry.openingStock, date);
+        if (Math.abs((entry.systemExpected || 0) - newExpected) > 0.001) {
+          entry.systemExpected = newExpected;
+          changed = true;
+        }
+      }
+      if (changed && doc.status === 'draft') await doc.save();
+    }
+
+    const ingredients = await Ingredient.find({ restaurantId, isActive: true })
+      .select('name unit category categoryId')
+      .lean();
+    const ingMap = Object.fromEntries(ingredients.map((i) => [i._id.toString(), i]));
+
+    const categories = await IngredientCategory.find({ restaurantId }).sort({ sortOrder: 1, name: 1 }).lean();
+
+    const entriesWithDetails = doc.entries.map((e) => {
+      const ing = ingMap[e.ingredientId.toString()];
+      return {
+        ...e.toObject ? e.toObject() : e,
+        ingredientName: ing?.name || 'Unknown',
+        ingredientUnit: ing?.unit || '',
+        categoryId: ing?.categoryId || null,
+      };
+    });
+
+    res.json({
+      _id: doc._id,
+      restaurantId: doc.restaurantId,
+      date: doc.date,
+      status: doc.status,
+      submittedBy: doc.submittedBy,
+      submittedAt: doc.submittedAt,
+      entries: entriesWithDetails,
+      categories,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function patchDailyStock(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const date = toDateOnly(req.params.date);
+    const doc = await DailyStock.findOne({ restaurantId, date });
+    if (!doc) return res.status(404).json({ error: 'Daily stock not found for this date' });
+    if (doc.status === 'submitted') return res.status(400).json({ error: 'Cannot edit a submitted register. Reopen first.' });
+
+    const { entries } = req.body;
+    if (!Array.isArray(entries)) return res.status(400).json({ error: 'entries array required' });
+
+    for (const update of entries) {
+      const entry = doc.entries.find((e) => e.ingredientId.toString() === update.ingredientId);
+      if (!entry) continue;
+      if (update.closingStock !== undefined) entry.closingStock = update.closingStock;
+      if (update.varianceReason !== undefined) entry.varianceReason = update.varianceReason;
+      if (update.varianceNote !== undefined) entry.varianceNote = update.varianceNote;
+    }
+
+    await doc.save();
+    res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function submitDailyStock(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const date = toDateOnly(req.params.date);
+    const doc = await DailyStock.findOne({ restaurantId, date });
+    if (!doc) return res.status(404).json({ error: 'Daily stock not found for this date' });
+    if (doc.status === 'submitted') return res.status(400).json({ error: 'Already submitted' });
+
+    const TOLERANCE = 0.01;
+    const errors = [];
+    for (const entry of doc.entries) {
+      if (entry.closingStock === null || entry.closingStock === undefined) {
+        errors.push(`Missing closing stock for ingredient ${entry.ingredientId}`);
+        continue;
+      }
+      const variance = entry.closingStock - (entry.systemExpected || 0);
+      entry.variance = Math.round(variance * 1000) / 1000;
+      if (Math.abs(variance) > TOLERANCE && !entry.varianceReason) {
+        errors.push(`Variance reason required for ingredient ${entry.ingredientId}`);
+      }
+    }
+    if (errors.length > 0) return res.status(400).json({ error: 'Validation failed', details: errors });
+
+    const bulkIngUpdates = [];
+    const stockLogs = [];
+    for (const entry of doc.entries) {
+      if (Math.abs(entry.variance) > TOLERANCE) {
+        stockLogs.push({
+          restaurantId,
+          ingredientId: entry.ingredientId,
+          type: 'adjustment',
+          quantity: entry.variance,
+          referenceType: 'daily_stock',
+          referenceId: doc._id,
+          note: [entry.varianceReason, entry.varianceNote].filter(Boolean).join(': '),
+          performedBy: req.user.id,
+        });
+      }
+      bulkIngUpdates.push({
+        updateOne: {
+          filter: { _id: entry.ingredientId },
+          update: { $set: { currentStock: entry.closingStock } },
+        },
+      });
+    }
+
+    if (stockLogs.length > 0) await StockLog.insertMany(stockLogs);
+    if (bulkIngUpdates.length > 0) await Ingredient.bulkWrite(bulkIngUpdates);
+
+    doc.status = 'submitted';
+    doc.submittedBy = req.user.id;
+    doc.submittedAt = new Date();
+    await doc.save();
+
+    res.json({ success: true, variances: stockLogs.length });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function reopenDailyStock(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    if (req.user.role !== 'owner') {
+      return res.status(403).json({ error: 'Only owner can reopen a submitted register' });
+    }
+    const date = toDateOnly(req.params.date);
+    const doc = await DailyStock.findOne({ restaurantId, date });
+    if (!doc) return res.status(404).json({ error: 'Daily stock not found for this date' });
+    if (doc.status !== 'submitted') return res.status(400).json({ error: 'Register is not submitted' });
+
+    await StockLog.deleteMany({ referenceType: 'daily_stock', referenceId: doc._id });
+
+    const rid = new mongoose.Types.ObjectId(restaurantId);
+    for (const entry of doc.entries) {
+      const iid = new mongoose.Types.ObjectId(entry.ingredientId);
+      const agg = await StockLog.aggregate([
+        { $match: { restaurantId: rid, ingredientId: iid } },
+        { $group: { _id: null, total: { $sum: '$quantity' } } },
+      ]);
+      const recalculated = agg.length > 0 ? agg[0].total : 0;
+      await Ingredient.updateOne({ _id: entry.ingredientId }, { $set: { currentStock: recalculated } });
+    }
+
+    doc.status = 'draft';
+    doc.submittedBy = null;
+    doc.submittedAt = null;
+    await doc.save();
+
+    res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+}
