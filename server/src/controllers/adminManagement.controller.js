@@ -15,13 +15,17 @@ export async function listAdmins(req, res, next) {
 /** POST /superadmin/admins — root only */
 export async function createAdmin(req, res, next) {
   try {
-    const { username, email, displayName, role } = req.body;
+    const { username, email, displayName, role, permissions } = req.body;
     if (!username || !email || !displayName || !role) {
       return res.status(400).json({ error: 'username, email, displayName, role required' });
     }
     if (!['support', 'sales'].includes(role)) {
       return res.status(400).json({ error: 'role must be support or sales' });
     }
+    const VALID_PERMISSIONS = ['dashboard', 'leads', 'restaurants', 'complaints', 'alerts', 'support_queue', 'payments', 'revenue', 'admin_management'];
+    const validatedPermissions = Array.isArray(permissions)
+      ? permissions.filter((p) => VALID_PERMISSIONS.includes(p))
+      : [];
 
     const tempPassword = generateSecurePassword(14);
     const passwordHash = await hashPassword(tempPassword);
@@ -31,6 +35,7 @@ export async function createAdmin(req, res, next) {
       email,
       displayName,
       role,
+      permissions: validatedPermissions,
       passwordHash,
       mustChangePassword: true,
       isActive: true,
@@ -58,6 +63,7 @@ export async function createAdmin(req, res, next) {
       email: admin.email,
       displayName: admin.displayName,
       role: admin.role,
+      permissions: admin.permissions,
       isActive: admin.isActive,
       mustChangePassword: admin.mustChangePassword,
       createdAt: admin.createdAt,
@@ -86,6 +92,16 @@ export async function deactivateAdmin(req, res, next) {
     await req.audit('admin.deactivate', 'admin', 'admin', admin._id, admin.displayName);
 
     res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** GET /superadmin/admins/active — any admin with leads permission */
+export async function listActiveAdmins(req, res, next) {
+  try {
+    const admins = await Admin.find({ isActive: true }, '_id displayName role').sort({ displayName: 1 }).lean();
+    res.json(admins);
   } catch (err) {
     next(err);
   }

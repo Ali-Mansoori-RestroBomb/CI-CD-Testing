@@ -249,7 +249,14 @@ export async function superadminLogin(req, res, next) {
     }).catch(() => {});
 
     const token = signToken(
-      { id: admin._id.toString(), email: admin.email || admin.username, role: admin.role },
+      {
+        id: admin._id.toString(),
+        email: admin.email || admin.username,
+        role: admin.role,
+        permissions: admin.role === 'root'
+          ? ['dashboard', 'leads', 'restaurants', 'complaints', 'alerts', 'support_queue', 'payments', 'revenue', 'admin_management']
+          : (admin.permissions || []),
+      },
       '8h'
     );
 
