@@ -54,29 +54,46 @@ function FunnelBar({ metrics }) {
   );
 }
 
-function LeadCard({ lead, onClick }) {
+function LeadCard({ lead, onClick, admins, onAssign }) {
   const isOverdue = lead.nextFollowUp && !lead.nextFollowUp.completed && new Date(lead.nextFollowUp.scheduledAt) < new Date();
   return (
-    <button onClick={() => onClick(lead)} className="w-full rounded-2xl bg-white p-4 text-left shadow-sm transition hover:shadow-md">
-      <p className="truncate text-sm font-medium text-gray-900">{lead.restaurantName || lead.name}</p>
-      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-        {lead.segment && (
-          <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${SEGMENT_COLORS[lead.segment] || SEGMENT_COLORS.other}`}>
-            {SEGMENT_LABELS[lead.segment] || lead.segment}
-          </span>
-        )}
-        {lead.city && <span className="text-[11px] text-gray-400">{lead.city}</span>}
-      </div>
-      <div className="mt-2 flex items-center justify-between text-[11px] text-gray-400">
-        <span>{lead.daysInStage != null ? `${lead.daysInStage}d in stage` : ''}</span>
-        {lead.nextFollowUp && (
-          <span className={isOverdue ? 'font-medium text-red-500' : ''}>
-            {lead.nextFollowUp.type} {isOverdue ? 'overdue' : new Date(lead.nextFollowUp.scheduledAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
-          </span>
-        )}
-      </div>
-      {lead.assignedToName && <p className="mt-1 text-[11px] text-gray-300">{lead.assignedToName}</p>}
-    </button>
+    <div className="w-full rounded-2xl bg-white p-4 text-left shadow-sm transition hover:shadow-md">
+      <button onClick={() => onClick(lead)} className="w-full text-left">
+        <p className="truncate text-sm font-medium text-gray-900">{lead.restaurantName || lead.name}</p>
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          {lead.segment && (
+            <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${SEGMENT_COLORS[lead.segment] || SEGMENT_COLORS.other}`}>
+              {SEGMENT_LABELS[lead.segment] || lead.segment}
+            </span>
+          )}
+          {lead.city && <span className="text-[11px] text-gray-400">{lead.city}</span>}
+        </div>
+        <div className="mt-2 flex items-center justify-between text-[11px] text-gray-400">
+          <span>{lead.daysInStage != null ? `${lead.daysInStage}d in stage` : ''}</span>
+          {lead.nextFollowUp && (
+            <span className={isOverdue ? 'font-medium text-red-500' : ''}>
+              {lead.nextFollowUp.type} {isOverdue ? 'overdue' : new Date(lead.nextFollowUp.scheduledAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+            </span>
+          )}
+        </div>
+      </button>
+      <select
+        value={lead.assignedTo || ''}
+        onChange={(e) => {
+          e.stopPropagation();
+          const adminId = e.target.value;
+          const admin = admins.find((a) => a._id === adminId);
+          onAssign(lead._id, adminId || null, admin?.displayName || null);
+        }}
+        onClick={(e) => e.stopPropagation()}
+        className="mt-2 w-full rounded-lg bg-black/[0.03] px-2 py-1 text-[11px] text-gray-500 focus:outline-none focus:ring-1 focus:ring-gray-900/10"
+      >
+        <option value="">Unassigned</option>
+        {admins.map((a) => (
+          <option key={a._id} value={a._id}>{a.displayName}</option>
+        ))}
+      </select>
+    </div>
   );
 }
 
@@ -161,11 +178,32 @@ export default function PipelinePage() {
   const [showCreate, setShowCreate] = useState(false);
   const [saving, setSaving] = useState(false);
   const [filters, setFilters] = useState({ segment: '', source: '' });
+  const [admins, setAdmins] = useState([]);
+  const [assigneeFilter, setAssigneeFilter] = useState(''); // '' = all, 'me' = my leads, or admin._id
+
+  useEffect(() => {
+    api.get('/superadmin/admins/active').then(({ data }) => setAdmins(data)).catch(() => {});
+  }, []);
 
   const fetchLeads = useCallback(() => {
     const params = {};
     if (filters.segment) params.segment = filters.segment;
     if (filters.source) params.source = filters.source;
+    if (assigneeFilter === 'me') {
+      try {
+        const stored = localStorage.getItem('tableos-auth');
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          const token = parsed?.state?.token;
+          if (token) {
+            const payload = JSON.parse(atob(token.split('.')[1]));
+            params.assignedTo = payload.id;
+          }
+        }
+      } catch { /* ignore */ }
+    } else if (assigneeFilter) {
+      params.assignedTo = assigneeFilter;
+    }
     Promise.all([
       api.get('/superadmin/leads', { params }),
       api.get('/superadmin/leads/funnel'),
@@ -173,7 +211,7 @@ export default function PipelinePage() {
       setLeads(l);
       setMetrics(m);
     }).catch(() => {}).finally(() => setLoading(false));
-  }, [filters]);
+  }, [filters, assigneeFilter]);
 
   useEffect(() => { fetchLeads(); }, [fetchLeads]);
 
@@ -207,6 +245,13 @@ export default function PipelinePage() {
     finally { setSaving(false); }
   };
 
+  const handleAssign = async (leadId, assignedTo, assignedToName) => {
+    try {
+      await api.patch(`/superadmin/leads/${leadId}`, { assignedTo, assignedToName });
+      fetchLeads();
+    } catch { /* ignore */ }
+  };
+
   return (
     <div className="min-h-screen space-y-6 px-8 py-8 lg:px-12 lg:py-10">
       <div className="flex items-end justify-between">
@@ -237,6 +282,32 @@ export default function PipelinePage() {
             {f.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         ))}
+        {/* Assignee filter */}
+        <button
+          onClick={() => setAssigneeFilter((prev) => (prev === 'me' ? '' : 'me'))}
+          className={`h-8 rounded-full px-3 text-[13px] font-medium transition ${
+            assigneeFilter === 'me'
+              ? 'bg-gray-900 text-white'
+              : 'bg-black/[0.04] text-gray-500 hover:bg-black/[0.06]'
+          }`}
+        >
+          My Leads
+        </button>
+        <select
+          value={assigneeFilter === 'me' ? '' : assigneeFilter}
+          onChange={(e) => setAssigneeFilter(e.target.value)}
+          className={`h-8 cursor-pointer appearance-none rounded-full px-3 pr-7 text-[13px] font-medium transition focus:outline-none ${
+            assigneeFilter && assigneeFilter !== 'me'
+              ? 'bg-primary-500/10 text-primary-600'
+              : 'bg-black/[0.04] text-gray-500 hover:bg-black/[0.06]'
+          }`}
+          style={{ backgroundImage: `url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1L5 5L9 1' stroke='%239CA3AF' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")`, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 10px center' }}
+        >
+          <option value="">Assignee</option>
+          {admins.map((a) => (
+            <option key={a._id} value={a._id}>{a.displayName}</option>
+          ))}
+        </select>
       </div>
 
       {/* Kanban Board */}
@@ -258,7 +329,7 @@ export default function PipelinePage() {
                 <div className="space-y-2">
                   {stageLeads.map((lead) => (
                     <div key={lead._id}>
-                      <LeadCard lead={lead} onClick={setSelectedLead} />
+                      <LeadCard lead={lead} onClick={setSelectedLead} admins={admins} onAssign={handleAssign} />
                       {/* Quick stage buttons */}
                       {stage.key !== 'converted' && stage.key !== 'lost' && (
                         <div className="mt-1 flex gap-1">
