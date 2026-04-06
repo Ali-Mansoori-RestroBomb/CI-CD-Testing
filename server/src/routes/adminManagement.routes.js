@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { requireRootAdmin } from '../middleware/auth.middleware.js';
+import { requirePermission } from '../middleware/auth.middleware.js';
 import {
   listAdmins,
   createAdmin,
@@ -9,9 +9,9 @@ import {
 
 const router = Router();
 
-router.get('/', requireRootAdmin, listAdmins);
-router.post('/', requireRootAdmin, createAdmin);
-router.patch('/:id/deactivate', requireRootAdmin, deactivateAdmin);
-router.patch('/:id/reset-password', requireRootAdmin, resetAdminPassword);
+router.get('/', ...requirePermission('admin_management'), listAdmins);
+router.post('/', ...requirePermission('admin_management'), createAdmin);
+router.patch('/:id/deactivate', ...requirePermission('admin_management'), deactivateAdmin);
+router.patch('/:id/reset-password', ...requirePermission('admin_management'), resetAdminPassword);
 
 export default router;

@@ -15,6 +15,7 @@ export function authenticate(req, res, next) {
       email: decoded.email,
       role: decoded.role,
       restaurantId: decoded.restaurantId || null,
+      permissions: decoded.permissions || [],
     };
     next();
   } catch (err) {
@@ -185,3 +186,23 @@ export const requireAnyAdmin = [authenticate, requireRole('root', 'support', 'sa
 export const requireRootAdmin = [authenticate, requireRole('root')];
 export const requireRootOrSupport = [authenticate, requireRole('root', 'support')];
 export const requireRootOrSales = [authenticate, requireRole('root', 'sales')];
+
+/**
+ * Permission-based access for admin routes.
+ * Root role bypasses all permission checks.
+ * Other admins need the specific permission in their JWT permissions array.
+ */
+export function requirePermission(...perms) {
+  return [authenticate, (req, res, next) => {
+    if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
+    // Root bypasses all permission checks
+    if (req.user.role === 'root') return next();
+    // Check if user has at least one of the required permissions
+    const userPerms = req.user.permissions || [];
+    const hasPermission = perms.some((p) => userPerms.includes(p));
+    if (!hasPermission) {
+      return res.status(403).json({ error: 'Insufficient permissions' });
+    }
+    next();
+  }];
+}
