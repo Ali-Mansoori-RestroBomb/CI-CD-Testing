@@ -427,8 +427,14 @@ export default function DailyStockTab({ restaurantId }) {
   /* auto-save closing stock on blur */
   async function handleClosingBlur(ingredientId, rawValue) {
     const parsed = rawValue === '' ? null : parseFloat(rawValue);
+    // Compute variance locally so the UI shows it immediately
+    const entry = (record?.entries || []).find((e) => e.ingredientId === ingredientId);
+    const variance =
+      parsed !== null && entry?.systemExpected != null
+        ? Math.round((parsed - entry.systemExpected) * 1000) / 1000
+        : null;
     // Optimistic update
-    updateEntryLocal(ingredientId, { closingStock: parsed });
+    updateEntryLocal(ingredientId, { closingStock: parsed, variance });
     setSaveError('');
     setSaving(true);
     try {
@@ -472,10 +478,10 @@ export default function DailyStockTab({ restaurantId }) {
     setActionLoading(true);
     setActionError('');
     try {
-      const { data } = await axios.post(
+      await axios.post(
         `/restaurants/${restaurantId}/inventory/daily-stock/${date}/submit`
       );
-      setRecord(data);
+      await fetchRecord();
     } catch (err) {
       setActionError(err?.response?.data?.error || 'Submit failed.');
     } finally {
@@ -488,10 +494,10 @@ export default function DailyStockTab({ restaurantId }) {
     setActionLoading(true);
     setActionError('');
     try {
-      const { data } = await axios.post(
+      await axios.post(
         `/restaurants/${restaurantId}/inventory/daily-stock/${date}/reopen`
       );
-      setRecord(data);
+      await fetchRecord();
     } catch (err) {
       setActionError(err?.response?.data?.error || 'Reopen failed.');
     } finally {
