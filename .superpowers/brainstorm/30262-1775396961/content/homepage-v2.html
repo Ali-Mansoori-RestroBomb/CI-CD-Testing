@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RestroBomb — Homepage Redesign v2</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif; background:#000; color:#fff; overflow-x:hidden; }
+
+  /* ── NAV ── */
+  .nav { position:fixed; top:0; left:0; right:0; z-index:100; padding:20px 40px; display:flex; align-items:center; justify-content:space-between; background:rgba(0,0,0,0.6); backdrop-filter:blur(20px); border-bottom:1px solid rgba(255,255,255,0.06); }
+  .nav-logo { display:flex; align-items:center; gap:10px; }
+  .nav-logo-icon { width:28px; height:28px; border-radius:7px; background:linear-gradient(135deg,#ea580c,#f97316); }
+  .nav-logo span { font-size:16px; font-weight:600; letter-spacing:-0.3px; }
+  .nav-links { display:flex; align-items:center; gap:32px; }
+  .nav-links a { font-size:13px; color:rgba(255,255,255,0.5); text-decoration:none; }
+  .nav-links a:hover { color:#fff; }
+  .nav-cta { background:#ea580c; color:#fff; padding:8px 20px; border-radius:999px; font-size:12px; font-weight:600; text-decoration:none; border:none; }
+
+  /* ── HERO ── */
+  .hero { min-height:100vh; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:120px 40px 80px; position:relative; overflow:hidden; }
+  .hero::before { content:''; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); width:600px; height:600px; background:radial-gradient(circle, rgba(234,88,12,0.08) 0%, transparent 70%); pointer-events:none; }
+  .hero-badge { display:inline-flex; align-items:center; gap:6px; padding:6px 16px; border-radius:999px; border:1px solid rgba(234,88,12,0.3); background:rgba(234,88,12,0.06); margin-bottom:32px; }
+  .hero-badge span { font-size:11px; font-weight:600; color:#ea580c; letter-spacing:0.5px; }
+  .hero-badge .dot { width:6px; height:6px; border-radius:50%; background:#ea580c; animation:pulse 2s infinite; }
+  @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.4; } }
+  .hero h1 { font-size:clamp(40px,7vw,80px); font-weight:700; letter-spacing:-2px; line-height:1.05; margin-bottom:24px; max-width:700px; }
+  .hero h1 em { font-style:normal; color:#ea580c; }
+  .hero p { font-size:18px; color:rgba(255,255,255,0.4); max-width:420px; line-height:1.6; margin-bottom:40px; }
+  .hero-ctas { display:flex; gap:12px; }
+  .btn-primary { background:#ea580c; color:#fff; padding:14px 32px; border-radius:999px; font-size:14px; font-weight:600; text-decoration:none; border:none; cursor:pointer; transition:transform 0.2s; }
+  .btn-primary:hover { transform:scale(1.03); }
+  .btn-ghost { border:1px solid rgba(255,255,255,0.15); color:#fff; padding:14px 32px; border-radius:999px; font-size:14px; font-weight:500; text-decoration:none; background:transparent; cursor:pointer; }
+
+  /* ── PHONE MOCKUP ── */
+  .phone-showcase { padding:0 40px 120px; display:flex; justify-content:center; gap:24px; position:relative; }
+  .phone-showcase::before { content:''; position:absolute; bottom:0; left:0; right:0; height:300px; background:linear-gradient(180deg, transparent, rgba(234,88,12,0.03)); pointer-events:none; }
+  .phone { width:220px; border-radius:28px; border:6px solid #1a1a1a; overflow:hidden; box-shadow:0 40px 80px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.05); }
+  .phone img { width:100%; display:block; }
+  .phone:nth-child(2) { transform:translateY(-30px); }
+
+  /* ── SECTION COMMON ── */
+  .section { padding:140px 40px; max-width:1100px; margin:0 auto; }
+  .section-label { font-size:12px; font-weight:700; letter-spacing:2px; text-transform:uppercase; color:#ea580c; margin-bottom:16px; }
+  .section h2 { font-size:clamp(32px,5vw,56px); font-weight:700; letter-spacing:-1.5px; line-height:1.1; margin-bottom:20px; }
+  .section h2 em { font-style:normal; color:rgba(255,255,255,0.3); }
+
+  /* ── PAIN (dark) ── */
+  .pain { text-align:center; }
+  .pain-grid { display:grid; grid-template-columns:1fr 1fr; gap:2px; margin-top:60px; max-width:800px; margin-left:auto; margin-right:auto; }
+  .pain-card { padding:48px 36px; background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.04); text-align:left; }
+  .pain-card h3 { font-size:18px; font-weight:600; margin-bottom:8px; letter-spacing:-0.3px; }
+  .pain-card p { font-size:14px; color:rgba(255,255,255,0.35); line-height:1.5; font-style:italic; }
+
+  /* ── TRANSITION ── */
+  .dark-to-light { height:200px; background:linear-gradient(180deg, #000 0%, #fafafa 100%); }
+
+  /* ── LIGHT SECTIONS ── */
+  .light { background:#fafafa; color:#111; }
+  .light .section-label { color:#ea580c; }
+  .light .section h2 em { color:rgba(0,0,0,0.2); }
+
+  /* ── BRAIN ── */
+  .brain-layout { display:grid; grid-template-columns:1fr 1fr; gap:80px; align-items:center; margin-top:60px; }
+  .brain-list { display:flex; flex-direction:column; gap:32px; }
+  .brain-item { display:flex; gap:16px; }
+  .brain-dot { width:8px; height:8px; border-radius:50%; background:#ea580c; margin-top:6px; flex-shrink:0; }
+  .brain-item h3 { font-size:16px; font-weight:600; color:#111; margin-bottom:4px; }
+  .brain-item p { font-size:14px; color:#888; line-height:1.5; }
+  .brain-visual { position:relative; }
+  .brain-visual .phone { box-shadow:0 40px 80px rgba(0,0,0,0.12), 0 0 0 1px rgba(0,0,0,0.06); border-color:#e5e5e5; }
+
+  /* ── FEATURES (full-width image sections) ── */
+  .feature-row { display:grid; grid-template-columns:1fr 1fr; gap:80px; align-items:center; padding:100px 40px; max-width:1100px; margin:0 auto; }
+  .feature-row.reverse { direction:rtl; }
+  .feature-row.reverse > * { direction:ltr; }
+  .feature-text h3 { font-size:clamp(24px,3vw,40px); font-weight:700; letter-spacing:-1px; line-height:1.15; margin-bottom:12px; color:#111; }
+  .feature-text p { font-size:15px; color:#888; line-height:1.6; }
+  .feature-img { border-radius:16px; overflow:hidden; box-shadow:0 20px 60px rgba(0,0,0,0.08); border:1px solid rgba(0,0,0,0.06); }
+  .feature-img img { width:100%; display:block; }
+
+  /* ── STATS BAR ── */
+  .stats { display:flex; justify-content:center; gap:80px; padding:80px 40px; border-top:1px solid rgba(0,0,0,0.06); border-bottom:1px solid rgba(0,0,0,0.06); }
+  .stat { text-align:center; }
+  .stat .num { font-size:48px; font-weight:700; letter-spacing:-2px; color:#111; }
+  .stat .label { font-size:13px; color:#888; margin-top:4px; }
+
+  /* ── PRICING ── */
+  .pricing-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:2px; margin-top:60px; }
+  .price-card { padding:48px 32px; background:#fff; border:1px solid rgba(0,0,0,0.06); text-align:center; border-radius:0; }
+  .price-card.featured { background:#111; color:#fff; }
+  .price-card .tier { font-size:13px; font-weight:600; color:#888; text-transform:uppercase; letter-spacing:1px; margin-bottom:16px; }
+  .price-card.featured .tier { color:#ea580c; }
+  .price-card .amount { font-size:40px; font-weight:700; letter-spacing:-2px; }
+  .price-card .per { font-size:13px; color:#888; }
+  .price-card.featured .per { color:rgba(255,255,255,0.4); }
+
+  /* ── CTA / LEAD FORM (dark) ── */
+  .cta-section { background:#0a0a0a; padding:140px 40px; text-align:center; }
+  .cta-section h2 { font-size:clamp(32px,5vw,56px); font-weight:700; letter-spacing:-1.5px; color:#fff; margin-bottom:12px; }
+  .cta-section p { font-size:16px; color:rgba(255,255,255,0.35); margin-bottom:48px; }
+  .form-row { display:flex; gap:8px; max-width:500px; margin:0 auto; }
+  .form-row input { flex:1; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.1); border-radius:12px; padding:14px 18px; color:#fff; font-size:14px; outline:none; }
+  .form-row input::placeholder { color:rgba(255,255,255,0.25); }
+
+  /* ── FOOTER ── */
+  .footer { background:#000; padding:40px; display:flex; justify-content:space-between; align-items:center; border-top:1px solid rgba(255,255,255,0.05); }
+  .footer-brand { font-size:14px; font-weight:600; }
+  .footer-sub { font-size:12px; color:rgba(255,255,255,0.3); margin-top:2px; }
+  .footer-links { display:flex; gap:24px; }
+  .footer-links a { font-size:12px; color:rgba(255,255,255,0.3); text-decoration:none; }
+</style>
+</head>
+<body>
+
+<!-- NAV -->
+<nav class="nav">
+  <div class="nav-logo">
+    <div class="nav-logo-icon"></div>
+    <span>RestroBomb</span>
+  </div>
+  <div class="nav-links">
+    <a href="#">Features</a>
+    <a href="#">Pricing</a>
+    <a href="#">Blog</a>
+    <a href="#" class="nav-cta">Book Demo</a>
+  </div>
+</nav>
+
+<!-- S1: HERO -->
+<section class="hero">
+  <div class="hero-badge">
+    <div class="dot"></div>
+    <span>Powered by Sling AI</span>
+  </div>
+  <h1>Your Restaurant.<br/>Now Has a <em>Brain.</em></h1>
+  <p>One QR. Zero app downloads. It thinks, so you don't have to.</p>
+  <div class="hero-ctas">
+    <a href="#" class="btn-primary">Book a 15-min Demo</a>
+    <a href="#" class="btn-ghost">See How It Works</a>
+  </div>
+</section>
+
+<!-- PHONE SHOWCASE (floating below hero) -->
+<div class="phone-showcase">
+  <div class="phone">
+    <img src="/screenshots/menu.png" alt="Menu" />
+  </div>
+  <div class="phone">
+    <img src="/screenshots/waiter.png" alt="AI Waiter" />
+  </div>
+  <div class="phone">
+    <img src="/screenshots/order.png" alt="Order tracking" />
+  </div>
+</div>
+
+<!-- S2: PAIN -->
+<section class="section pain">
+  <div class="section-label">Sound familiar?</div>
+  <h2>Every restaurant owner<br/>knows <em>this feeling.</em></h2>
+  <div class="pain-grid">
+    <div class="pain-card">
+      <h3>Dead hours</h3>
+      <p>"3 PM — cafe is empty. No plan. No offer. Just loss."</p>
+    </div>
+    <div class="pain-card">
+      <h3>Order chaos</h3>
+      <p>"Paper orders, wrong items, angry customers. Every day."</p>
+    </div>
+    <div class="pain-card">
+      <h3>Regulars vanish</h3>
+      <p>"Staff changed. Customer memory gone. Regulars feel like strangers."</p>
+    </div>
+    <div class="pain-card">
+      <h3>Kitchen panic</h3>
+      <p>"Rush hour — nobody knows what to make first."</p>
+    </div>
+  </div>
+</section>
+
+<!-- TRANSITION -->
+<div class="dark-to-light"></div>
+
+<!-- S3: BRAIN -->
+<div class="light">
+  <section class="section">
+    <div class="brain-layout">
+      <div>
+        <div class="section-label">Meet the Brain</div>
+        <h2 style="color:#111;">It detects.<br/>It decides.<br/><em>It acts.</em></h2>
+        <div class="brain-list" style="margin-top:40px;">
+          <div class="brain-item">
+            <div class="brain-dot"></div>
+            <div>
+              <h3>Daily Pulse</h3>
+              <p>3 lines on WhatsApp every morning. Revenue, best seller, one alert.</p>
+            </div>
+          </div>
+          <div class="brain-item">
+            <div class="brain-dot"></div>
+            <div>
+              <h3>Dead Hour Rescue</h3>
+              <p>Detects empty hours. Generates offer. Sends WhatsApp. You do nothing.</p>
+            </div>
+          </div>
+          <div class="brain-item">
+            <div class="brain-dot"></div>
+            <div>
+              <h3>Customer Memory</h3>
+              <p>Staff changes. Memory doesn't. Every regular remembered forever.</p>
+            </div>
+          </div>
+          <div class="brain-item">
+            <div class="brain-dot"></div>
+            <div>
+              <h3>Churn Recovery</h3>
+              <p>Regular stopped coming? Brain detects. Win-back sent automatically.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="brain-visual" style="display:flex;justify-content:center;">
+        <div class="phone" style="width:240px;">
+          <img src="/screenshots/dashboard.png" alt="Dashboard" />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- S4: FEATURE ROWS (alternating image + text) -->
+  <div class="feature-row">
+    <div class="feature-img">
+      <img src="/screenshots/menu.png" alt="QR Menu" />
+    </div>
+    <div class="feature-text">
+      <h3>Scan. Order. Done.</h3>
+      <p>Customer scans QR, browses your menu, orders from their phone. No app download. No waiter needed. Zero wrong orders.</p>
+    </div>
+  </div>
+
+  <div class="feature-row reverse">
+    <div class="feature-img">
+      <img src="/screenshots/kds.png" alt="Kitchen Display" />
+    </div>
+    <div class="feature-text">
+      <h3>Kitchen knows what's first.</h3>
+      <p>Smart order sequencing on KDS. AI priority tags. No confusion at peak. Every dish in the right order.</p>
+    </div>
+  </div>
+
+  <div class="feature-row">
+    <div class="feature-img">
+      <img src="/screenshots/waiter.png" alt="AI Waiter" />
+    </div>
+    <div class="feature-text">
+      <h3>Every table gets a waiter that never forgets.</h3>
+      <p>AI suggests combos, remembers preferences, upsells naturally. Revenue goes up without training anyone.</p>
+    </div>
+  </div>
+
+  <!-- S5: STATS -->
+  <div class="stats">
+    <div class="stat">
+      <div class="num">5 min</div>
+      <div class="label">to go live</div>
+    </div>
+    <div class="stat">
+      <div class="num">0</div>
+      <div class="label">app downloads needed</div>
+    </div>
+    <div class="stat">
+      <div class="num">30%</div>
+      <div class="label">higher AOV</div>
+    </div>
+  </div>
+
+  <!-- S6: PRICING -->
+  <section class="section" style="text-align:center;">
+    <div class="section-label">Pricing</div>
+    <h2 style="color:#111;">Simple. <em>No surprises.</em></h2>
+    <p style="color:#888;font-size:15px;margin-bottom:0;">No setup fees. No commissions. Cancel anytime.</p>
+    <div class="pricing-grid">
+      <div class="price-card">
+        <div class="tier">Starter</div>
+        <div class="amount" style="color:#111;">&#8377;999</div>
+        <div class="per">/month</div>
+      </div>
+      <div class="price-card featured">
+        <div class="tier">Growth</div>
+        <div class="amount">&#8377;2,499</div>
+        <div class="per">/month</div>
+      </div>
+      <div class="price-card">
+        <div class="tier">Pro</div>
+        <div class="amount" style="color:#111;">&#8377;4,999</div>
+        <div class="per">/month</div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- S7: CTA / FORM (dark) -->
+<section class="cta-section">
+  <h2>See it live.<br/>15 minutes.</h2>
+  <p>No commitment. No card. Just a demo at your restaurant.</p>
+  <div class="form-row">
+    <input type="text" placeholder="Your name" />
+    <input type="text" placeholder="Phone number" />
+    <button class="btn-primary" style="white-space:nowrap;">Book Demo</button>
+  </div>
+</section>
+
+<!-- FOOTER -->
+<footer class="footer">
+  <div>
+    <div class="footer-brand">RestroBomb</div>
+    <div class="footer-sub">Your restaurant's brain.</div>
+  </div>
+  <div class="footer-links">
+    <a href="#">Privacy</a>
+    <a href="#">Terms</a>
+    <a href="#">Blog</a>
+  </div>
+</footer>
+
+</body>
+</html>
