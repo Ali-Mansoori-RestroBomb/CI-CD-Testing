@@ -94,8 +94,10 @@ async function streamPost(path, data, req, res) {
     }
     res.end();
   } catch (err) {
-    if (!res.writableEnded) {
+    if (!res.headersSent) {
       res.status(502).json({ error: 'Brain temporarily unavailable' });
+    } else if (!res.writableEnded) {
+      res.end();
     }
     console.error('[brainClient] streamPost error:', err.message);
   }
