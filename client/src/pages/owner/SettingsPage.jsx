@@ -867,22 +867,41 @@ export default function SettingsPage() {
                 <span className="text-xs text-gray-500">A token is active on this restaurant.</span>
               )}
             </div>
-            <ol className="mt-3 list-decimal space-y-1 pl-4 text-xs text-gray-600">
-              <li>
-                From the repo, open <code className="rounded bg-gray-50 px-1">print-agent/</code>, run{' '}
-                <code className="rounded bg-gray-50 px-1">npm install</code>, copy{' '}
-                <code className="rounded bg-gray-50 px-1">.env.example</code> to <code className="rounded bg-gray-50 px-1">.env</code>.
-              </li>
-              <li>
-                Set <code className="rounded bg-gray-50 px-1">SERVER_URL</code> to your socket base (same as dashboard
-                socket URL, no path), <code className="rounded bg-gray-50 px-1">AGENT_TOKEN</code> from above, and USB path
-                or <code className="rounded bg-gray-50 px-1">PRINTER_IP</code>.
-              </li>
-              <li>
-                Run <code className="rounded bg-gray-50 px-1">node index.js</code> or use{' '}
-                <code className="rounded bg-gray-50 px-1">install-linux.sh</code> for systemd.
-              </li>
-            </ol>
+            <div className="mt-3 space-y-3">
+              <a
+                href="/downloads/RestroBombPrintAgent-Setup.exe"
+                className="inline-flex items-center gap-2 rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-gray-800"
+              >
+                <svg className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V3" />
+                </svg>
+                Download Print Agent for Windows
+              </a>
+              <ol className="list-decimal space-y-1 pl-4 text-xs text-gray-600">
+                <li>Download and install the Print Agent on your restaurant PC</li>
+                <li>Paste this token when the setup wizard opens</li>
+                <li>Select your printer and click Test Print</li>
+              </ol>
+              <details className="text-xs text-gray-400">
+                <summary className="cursor-pointer hover:text-gray-600">Advanced: Linux / Raspberry Pi setup</summary>
+                <ol className="mt-2 list-decimal space-y-1 pl-4 text-gray-500">
+                  <li>
+                    From the repo, open <code className="rounded bg-gray-50 px-1">print-agent/</code>, run{' '}
+                    <code className="rounded bg-gray-50 px-1">npm install</code>, copy{' '}
+                    <code className="rounded bg-gray-50 px-1">.env.example</code> to <code className="rounded bg-gray-50 px-1">.env</code>.
+                  </li>
+                  <li>
+                    Set <code className="rounded bg-gray-50 px-1">SERVER_URL</code>,{' '}
+                    <code className="rounded bg-gray-50 px-1">AGENT_TOKEN</code>, and{' '}
+                    <code className="rounded bg-gray-50 px-1">PRINTER_IP</code>.
+                  </li>
+                  <li>
+                    Run <code className="rounded bg-gray-50 px-1">node index.js</code> or use{' '}
+                    <code className="rounded bg-gray-50 px-1">install-linux.sh</code> for systemd.
+                  </li>
+                </ol>
+              </details>
+            </div>
           </div>
 
           <p className="mb-3 text-sm text-gray-600">
