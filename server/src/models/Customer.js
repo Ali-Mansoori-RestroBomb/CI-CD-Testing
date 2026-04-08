@@ -17,6 +17,16 @@ const CustomerSchema = new Schema(
     orderCount: { type: Number, default: 0 },
     lastOrderAt: { type: Date },
     lastOrderId: { type: Schema.Types.ObjectId, ref: 'Order' },
+    totalSpend: { type: Number, default: 0 },
+    tags: { type: [String], default: [] },
+    notes: [
+      {
+        body: { type: String, required: true },
+        addedBy: { type: Schema.Types.ObjectId, ref: 'Staff' },
+        addedByName: { type: String },
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
   },
   { timestamps: true }
 );
