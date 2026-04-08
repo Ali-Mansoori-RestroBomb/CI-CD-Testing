@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RestroBomb Print Agent Setup</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #f3f4f6;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      color: #111827;
+    }
+
+    .card {
+      background: #ffffff;
+      border-radius: 16px;
+      box-shadow: 0 4px 6px -1px rgba(0,0,0,.08), 0 10px 30px -4px rgba(0,0,0,.1);
+      width: 100%;
+      max-width: 540px;
+      overflow: hidden;
+    }
+
+    .card-header {
+      background: #ea580c;
+      padding: 28px 32px 24px;
+      color: #fff;
+    }
+    .card-header h1 {
+      font-size: 1.35rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .card-header p {
+      margin-top: 4px;
+      font-size: 0.85rem;
+      opacity: 0.88;
+    }
+
+    .card-body {
+      padding: 28px 32px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+    }
+
+    .section { display: flex; flex-direction: column; gap: 14px; }
+    .section-title {
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: #6b7280;
+      padding-bottom: 6px;
+      border-bottom: 1px solid #e5e7eb;
+    }
+
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    label {
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: #374151;
+    }
+    input[type="text"],
+    input[type="number"],
+    textarea,
+    select {
+      width: 100%;
+      padding: 9px 12px;
+      border: 1.5px solid #d1d5db;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      font-family: inherit;
+      color: #111827;
+      background: #fff;
+      transition: border-color .15s, box-shadow .15s;
+      outline: none;
+      appearance: none;
+      -webkit-appearance: none;
+    }
+    input[type="text"]:focus,
+    input[type="number"]:focus,
+    textarea:focus,
+    select:focus {
+      border-color: #ea580c;
+      box-shadow: 0 0 0 3px rgba(234,88,12,.14);
+    }
+    textarea { resize: vertical; min-height: 80px; line-height: 1.5; }
+    select {
+      cursor: pointer;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.5'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 10px center;
+      padding-right: 32px;
+    }
+
+    .hint {
+      font-size: 0.78rem;
+      color: #9ca3af;
+      margin-top: -4px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 10px 18px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      border: none;
+      transition: background .15s, opacity .15s, transform .1s;
+      user-select: none;
+    }
+    .btn:active { transform: scale(.97); }
+    .btn:disabled { opacity: .5; cursor: not-allowed; transform: none; }
+    .btn-primary { background: #ea580c; color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: #c2410c; }
+    .btn-secondary { background: #f9fafb; color: #374151; border: 1.5px solid #d1d5db; }
+    .btn-secondary:hover:not(:disabled) { background: #f3f4f6; }
+    .btn-full { width: 100%; }
+
+    .printer-row {
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+    }
+    .printer-row .field { flex: 1; }
+    .printer-row .btn { flex-shrink: 0; white-space: nowrap; align-self: flex-end; height: 40px; }
+
+    .manual-toggle {
+      font-size: 0.8rem;
+      color: #ea580c;
+      cursor: pointer;
+      font-weight: 600;
+      background: none;
+      border: none;
+      font-family: inherit;
+      padding: 0;
+      text-align: left;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+    .manual-toggle:hover { color: #c2410c; }
+
+    #manualFields {
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+    }
+    #manualFields.visible { display: flex; }
+
+    .ip-row { display: flex; gap: 10px; }
+    .ip-row .field:first-child { flex: 1; }
+    .ip-row .field:last-child { width: 100px; }
+
+    .spinner {
+      display: inline-block;
+      width: 14px;
+      height: 14px;
+      border: 2px solid rgba(255,255,255,.4);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin .6s linear infinite;
+      flex-shrink: 0;
+    }
+    .spinner-dark {
+      border-color: rgba(0,0,0,.15);
+      border-top-color: #374151;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .status-msg {
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 0.84rem;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .status-msg.success { background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; }
+    .status-msg.error   { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+    .status-msg.info    { background: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe; }
+
+    #successScreen {
+      display: none;
+      padding: 56px 32px;
+      text-align: center;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+    }
+    #successScreen.visible { display: flex; }
+
+    .success-icon {
+      width: 72px;
+      height: 72px;
+      background: #dcfce7;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #16a34a;
+    }
+
+    #successScreen h2 {
+      font-size: 1.3rem;
+      font-weight: 700;
+      color: #111827;
+    }
+    #successScreen p {
+      font-size: 0.9rem;
+      color: #6b7280;
+      max-width: 320px;
+      line-height: 1.6;
+    }
+
+    hr.divider {
+      border: none;
+      border-top: 1px solid #e5e7eb;
+    }
+  </style>
+</head>
+<body>
+
+<div class="card">
+  <div class="card-header">
+    <h1>RestroBomb Print Agent Setup</h1>
+    <p>Connect your printer to start receiving automatic print jobs.</p>
+  </div>
+
+  <div class="card-body" id="setupForm">
+
+    <!-- 1 · Server & Token -->
+    <div class="section">
+      <div class="section-title">1 · Server &amp; Token</div>
+
+      <div class="field">
+        <label for="serverUrl">Server URL</label>
+        <input type="text" id="serverUrl" value="https://api.restrobomb.com" autocomplete="off" spellcheck="false" />
+        <span class="hint">Leave unchanged unless you are self-hosting.</span>
+      </div>
+
+      <div class="field">
+        <label for="agentToken">Agent Token</label>
+        <textarea id="agentToken" placeholder="Paste the token from your Dashboard › Settings › Print Agent page" spellcheck="false"></textarea>
+      </div>
+    </div>
+
+    <hr class="divider" />
+
+    <!-- 2 · Printer -->
+    <div class="section">
+      <div class="section-title">2 · Printer</div>
+
+      <div class="printer-row">
+        <div class="field">
+          <label for="printerSelect">Select Printer</label>
+          <select id="printerSelect">
+            <option value="">— detect printers first —</option>
+          </select>
+        </div>
+        <button class="btn btn-secondary" id="detectBtn" type="button">Detect Printers</button>
+      </div>
+
+      <div id="detectStatus"></div>
+
+      <button class="manual-toggle" id="manualToggle" type="button">Enter IP manually</button>
+
+      <div id="manualFields">
+        <div class="ip-row">
+          <div class="field">
+            <label for="printerIp">Printer IP Address</label>
+            <input type="text" id="printerIp" placeholder="192.168.1.100" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="field">
+            <label for="printerPort">Port</label>
+            <input type="number" id="printerPort" value="9100" min="1" max="65535" />
+          </div>
+        </div>
+        <span class="hint">Standard LAN printer port is 9100.</span>
+      </div>
+    </div>
+
+    <hr class="divider" />
+
+    <!-- 3 · Test -->
+    <div class="section">
+      <div class="section-title">3 · Test Print</div>
+      <button class="btn btn-secondary btn-full" id="testBtn" type="button">Test Print</button>
+      <div id="testStatus"></div>
+    </div>
+
+    <hr class="divider" />
+
+    <!-- 4 · Save -->
+    <div class="section">
+      <div class="section-title">4 · Save &amp; Start</div>
+      <button class="btn btn-primary btn-full" id="saveBtn" type="button">Save &amp; Start</button>
+      <div id="saveStatus"></div>
+    </div>
+
+  </div>
+
+  <!-- Success screen -->
+  <div id="successScreen">
+    <div class="success-icon">
+      <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="20 6 9 17 4 12"></polyline>
+      </svg>
+    </div>
+    <h2>Connected!</h2>
+    <p>The print agent is running in the background. You can close this tab.</p>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ── Safe DOM helpers ─────────────────────────────────────────── */
+
+  /**
+   * Remove all child nodes from an element — safe replacement for container.innerHTML = ''
+   */
+  function clearChildren(el) {
+    while (el.firstChild) el.removeChild(el.firstChild);
+  }
+
+  /**
+   * Build a status message element using only safe DOM methods.
+   * Dynamic content (text) is always set via textContent, never innerHTML.
+   * @param {string} text
+   * @param {'success'|'error'|'info'} type
+   * @returns {HTMLDivElement}
+   */
+  function makeStatus(text, type) {
+    var div = document.createElement('div');
+    div.className = 'status-msg ' + type;
+
+    var icon = document.createElement('span');
+    if (type === 'success') icon.textContent = '\u2713';
+    else if (type === 'error') icon.textContent = '\u2715';
+    else icon.textContent = '\u2139';
+    icon.setAttribute('aria-hidden', 'true');
+
+    var msg = document.createElement('span');
+    msg.textContent = text; // dynamic content — safe via textContent
+
+    div.appendChild(icon);
+    div.appendChild(msg);
+    return div;
+  }
+
+  function setStatus(container, text, type) {
+    clearChildren(container);
+    container.appendChild(makeStatus(text, type));
+  }
+
+  function clearStatus(container) {
+    clearChildren(container);
+  }
+
+  function makeSpinner(dark) {
+    var s = document.createElement('span');
+    s.className = dark ? 'spinner spinner-dark' : 'spinner';
+    s.setAttribute('aria-hidden', 'true');
+    return s;
+  }
+
+  /**
+   * Set button to loading state.
+   * All child nodes replaced with spinner + label — no dynamic user data involved.
+   */
+  function setBtnLoading(btn, labelText) {
+    btn.disabled = true;
+    clearChildren(btn);
+    btn.appendChild(makeSpinner(btn.classList.contains('btn-secondary')));
+    var lbl = document.createElement('span');
+    lbl.textContent = labelText; // static string, not user data
+    btn.appendChild(lbl);
+  }
+
+  /**
+   * Restore button to its resting label.
+   * labelText is always a static string from our own code, not user/API data.
+   */
+  function resetBtn(btn, labelText) {
+    btn.disabled = false;
+    clearChildren(btn);
+    btn.textContent = labelText; // static string only
+  }
+
+  /* ── DOM refs ─────────────────────────────────────────────────── */
+  var serverUrlEl   = document.getElementById('serverUrl');
+  var agentTokenEl  = document.getElementById('agentToken');
+  var printerSelect = document.getElementById('printerSelect');
+  var detectBtn     = document.getElementById('detectBtn');
+  var detectStatus  = document.getElementById('detectStatus');
+  var manualToggle  = document.getElementById('manualToggle');
+  var manualFields  = document.getElementById('manualFields');
+  var printerIpEl   = document.getElementById('printerIp');
+  var printerPortEl = document.getElementById('printerPort');
+  var testBtn       = document.getElementById('testBtn');
+  var testStatus    = document.getElementById('testStatus');
+  var saveBtn       = document.getElementById('saveBtn');
+  var saveStatus    = document.getElementById('saveStatus');
+  var setupForm     = document.getElementById('setupForm');
+  var successScreen = document.getElementById('successScreen');
+
+  /* ── State ────────────────────────────────────────────────────── */
+  var manualMode = false;
+  var detectedPrinters = [];
+
+  /* ── Manual IP toggle ─────────────────────────────────────────── */
+  manualToggle.addEventListener('click', function () {
+    manualMode = !manualMode;
+    if (manualMode) {
+      manualFields.classList.add('visible');
+      manualToggle.textContent = 'Use detected printer instead';
+      printerSelect.disabled = true;
+    } else {
+      manualFields.classList.remove('visible');
+      manualToggle.textContent = 'Enter IP manually';
+      printerSelect.disabled = false;
+    }
+  });
+
+  /* ── Detect printers ──────────────────────────────────────────── */
+  detectBtn.addEventListener('click', function () {
+    clearStatus(detectStatus);
+    setBtnLoading(detectBtn, 'Detecting\u2026');
+
+    fetch('/api/printers')
+      .then(function (res) {
+        return res.json().then(function (data) { return { ok: res.ok, data: data }; });
+      })
+      .then(function (result) {
+        var data = result.data;
+
+        if (!result.ok) {
+          var errMsg = (data && typeof data.error === 'string') ? data.error : 'Failed to detect printers.';
+          setStatus(detectStatus, errMsg, 'error');
+          resetBtn(detectBtn, 'Detect Printers');
+          return;
+        }
+
+        detectedPrinters = Array.isArray(data.printers) ? data.printers : [];
+
+        // Rebuild <select> safely using DOM methods — printer names are dynamic
+        clearChildren(printerSelect);
+
+        if (detectedPrinters.length === 0) {
+          var emptyOpt = document.createElement('option');
+          emptyOpt.value = '';
+          emptyOpt.textContent = '\u2014 no printers found \u2014';
+          printerSelect.appendChild(emptyOpt);
+          setStatus(detectStatus, 'No printers found. Try entering the IP manually.', 'info');
+        } else {
+          var placeholder = document.createElement('option');
+          placeholder.value = '';
+          placeholder.textContent = '\u2014 select a printer \u2014';
+          printerSelect.appendChild(placeholder);
+
+          detectedPrinters.forEach(function (p, idx) {
+            var opt = document.createElement('option');
+            opt.value = String(idx);
+            // Dynamic printer name and type — set via textContent only
+            var typeLabel = (p.type && typeof p.type === 'string') ? '  (' + p.type + ')' : '';
+            var printerName = (p.name && typeof p.name === 'string') ? p.name : 'Printer ' + (idx + 1);
+            opt.textContent = printerName + typeLabel;
+            printerSelect.appendChild(opt);
+          });
+
+          var countMsg = detectedPrinters.length === 1
+            ? '1 printer detected.'
+            : detectedPrinters.length + ' printers detected.';
+          setStatus(detectStatus, countMsg, 'success');
+        }
+        resetBtn(detectBtn, 'Detect Printers');
+      })
+      .catch(function () {
+        setStatus(detectStatus, 'Could not reach the local agent. Is it running?', 'error');
+        resetBtn(detectBtn, 'Detect Printers');
+      });
+  });
+
+  /* ── Get current printer config ───────────────────────────────── */
+  function getPrinterConfig() {
+    if (manualMode) {
+      var ip = printerIpEl.value.trim();
+      var port = parseInt(printerPortEl.value, 10) || 9100;
+      return { type: 'lan', name: ip || 'Manual LAN Printer', ip: ip, port: port };
+    }
+    var idx = parseInt(printerSelect.value, 10);
+    if (Number.isNaN(idx) || !detectedPrinters[idx]) return null;
+    return detectedPrinters[idx];
+  }
+
+  /* ── Test print ───────────────────────────────────────────────── */
+  testBtn.addEventListener('click', function () {
+    clearStatus(testStatus);
+    var printer = getPrinterConfig();
+
+    if (!printer) {
+      setStatus(testStatus, 'Select a printer or enter an IP first.', 'error');
+      return;
+    }
+
+    setBtnLoading(testBtn, 'Sending test print\u2026');
+
+    var body = {
+      type: printer.type,
+      name: printer.name,
+      ip: printer.address || printer.ip || null,
+      port: printer.port || null,
+    };
+
+    fetch('/api/test-print', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+      .then(function (res) {
+        return res.json().then(function (data) { return { ok: res.ok, data: data }; });
+      })
+      .then(function (result) {
+        var data = result.data;
+        if (result.ok && data.success) {
+          setStatus(testStatus, 'Test print sent successfully!', 'success');
+        } else {
+          var errMsg = (data && typeof data.error === 'string') ? data.error : 'Test print failed.';
+          setStatus(testStatus, errMsg, 'error');
+        }
+        resetBtn(testBtn, 'Test Print');
+      })
+      .catch(function () {
+        setStatus(testStatus, 'Could not reach the local agent. Is it running?', 'error');
+        resetBtn(testBtn, 'Test Print');
+      });
+  });
+
+  /* ── Save & Start ─────────────────────────────────────────────── */
+  saveBtn.addEventListener('click', function () {
+    clearStatus(saveStatus);
+
+    var serverUrl = serverUrlEl.value.trim();
+    var agentToken = agentTokenEl.value.trim();
+    var printer = getPrinterConfig();
+
+    if (!serverUrl) {
+      setStatus(saveStatus, 'Server URL is required.', 'error');
+      return;
+    }
+    if (!agentToken) {
+      setStatus(saveStatus, 'Agent token is required. Paste it from your Dashboard Settings.', 'error');
+      return;
+    }
+    if (!printer) {
+      setStatus(saveStatus, 'Select or configure a printer before saving.', 'error');
+      return;
+    }
+    if (printer.type === 'lan' && !printer.ip) {
+      setStatus(saveStatus, 'Enter the printer IP address.', 'error');
+      return;
+    }
+
+    setBtnLoading(saveBtn, 'Saving\u2026');
+
+    var body = {
+      serverUrl: serverUrl,
+      agentToken: agentToken,
+      printer: {
+        type: printer.type,
+        name: printer.name,
+        ip: printer.address || printer.ip || null,
+        port: printer.port || null,
+      },
+    };
+
+    fetch('/api/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+      .then(function (res) {
+        return res.json().then(function (data) { return { ok: res.ok, data: data }; });
+      })
+      .then(function (result) {
+        var data = result.data;
+        if (result.ok && data.success) {
+          setupForm.style.display = 'none';
+          successScreen.classList.add('visible');
+        } else {
+          var errMsg = (data && typeof data.error === 'string') ? data.error : 'Failed to save configuration.';
+          setStatus(saveStatus, errMsg, 'error');
+          resetBtn(saveBtn, 'Save & Start');
+        }
+      })
+      .catch(function () {
+        setStatus(saveStatus, 'Could not reach the local agent. Is it running?', 'error');
+        resetBtn(saveBtn, 'Save & Start');
+      });
+  });
+
+})();
+</script>
+
+</body>
+</html>
