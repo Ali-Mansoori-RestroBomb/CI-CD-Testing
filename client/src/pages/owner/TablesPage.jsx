@@ -87,7 +87,7 @@ export default function TablesPage() {
       .get(`/restaurants/${restaurantId}/orders`, {
         params: { scope: 'counter', limit: 30, status: 'received,preparing,ready' },
       })
-      .then(({ data }) => setCounterOrders(Array.isArray(data) ? data : []))
+      .then(({ data }) => setCounterOrders(Array.isArray(data) ? data : data.orders || []))
       .catch(() => setCounterOrders([]))
       .finally(() => setCounterOrdersLoading(false));
   }, [restaurantId, isQsr]);
