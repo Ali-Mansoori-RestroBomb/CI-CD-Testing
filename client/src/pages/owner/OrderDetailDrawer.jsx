@@ -1,0 +1,247 @@
+import Badge from '../../components/ui/Badge.jsx';
+
+const STATUS_COLORS = {
+  pending_approval: 'warning',
+  rejected: 'danger',
+  payment_pending: 'warning',
+  received: 'info',
+  preparing: 'warning',
+  ready: 'success',
+  served: 'neutral',
+  out_for_delivery: 'info',
+  delivered: 'success',
+  cancelled: 'danger',
+};
+
+function Timeline({ order }) {
+  const events = [
+    { label: 'Created', time: order.createdAt },
+    order.status !== 'cancelled' && { label: 'Preparing', time: order.preparingAt },
+    order.status !== 'cancelled' && { label: 'Ready', time: order.readyAt },
+  ].filter(Boolean);
+
+  return (
+    <div className="space-y-2">
+      {events.map((e, i) => (
+        <div key={i} className="flex items-center gap-3 text-sm">
+          <div className={`h-2 w-2 rounded-full ${e.time ? 'bg-emerald-500' : 'bg-gray-200'}`} />
+          <span className="text-gray-500">{e.label}</span>
+          <span className="text-gray-400">
+            {e.time ? new Date(e.time).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function OrderDetailDrawer({ order, onClose, onStatusUpdate, onAssignRider, riders, printerActions }) {
+  if (!order) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end" onClick={onClose}>
+      <div className="absolute inset-0 bg-black/20 backdrop-blur-sm" />
+      <div
+        className="relative h-full w-full max-w-xl overflow-y-auto bg-white/95 shadow-2xl backdrop-blur-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="sticky top-0 z-10 flex items-center justify-between bg-white/80 px-6 py-5 backdrop-blur-xl border-b border-gray-100">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-3">
+              <h2 className="text-lg font-semibold text-gray-900">
+                {order.orderType === 'counter' && order.tokenNumber
+                  ? `Token #${order.tokenNumber}`
+                  : `#${order.orderNumber}`}
+              </h2>
+              <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
+                {order.status?.replace(/_/g, ' ')}
+              </Badge>
+            </div>
+            <p className="mt-0.5 text-[13px] text-gray-400">
+              {new Date(order.createdAt).toLocaleString('en-IN', {
+                day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+              })}
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-black/[0.04] text-gray-400 transition hover:bg-black/[0.08] hover:text-gray-600"
+          >
+            <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+              <path strokeLinecap="round" d="M6 18 18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <div className="space-y-5 px-6 pb-6 pt-4">
+          {/* Customer & context info */}
+          <div className="rounded-2xl bg-black/[0.02] p-4">
+            <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-gray-400">
+              {order.orderType === 'delivery' ? 'Delivery Details' : order.tableType === 'room' ? 'Room Details' : 'Table Details'}
+            </p>
+            <div className="grid grid-cols-2 gap-2 text-sm">
+              {order.customerName && (
+                <div><span className="text-gray-400">Customer:</span> <span className="text-gray-700">{order.customerName}</span></div>
+              )}
+              {order.customerPhone && (
+                <div><span className="text-gray-400">Phone:</span> <span className="text-gray-700">{order.customerPhone}</span></div>
+              )}
+              {order.orderType === 'dine_in' && (
+                <div><span className="text-gray-400">Table:</span> <span className="text-gray-700">{order.tableNumber}</span></div>
+              )}
+              {order.tableType === 'room' && (
+                <div><span className="text-gray-400">Room:</span> <span className="text-gray-700">{order.tableNumber}</span></div>
+              )}
+              {order.orderType === 'delivery' && order.delivery?.address && (
+                <div className="col-span-2"><span className="text-gray-400">Address:</span> <span className="text-gray-700">{order.delivery.address}</span></div>
+              )}
+              {order.delivery?.riderName && (
+                <div><span className="text-gray-400">Rider:</span> <span className="text-gray-700">{order.delivery.riderName}</span></div>
+              )}
+              <div><span className="text-gray-400">Type:</span> <span className="text-gray-700 capitalize">{order.orderType?.replace(/_/g, ' ')}</span></div>
+              {order.isTakeaway && <div><span className="text-gray-400">Takeaway:</span> <span className="text-gray-700">Yes</span></div>}
+              {order.source && order.source !== 'direct' && (
+                <div><span className="text-gray-400">Source:</span> <span className="text-gray-700 capitalize">{order.source}</span></div>
+              )}
+            </div>
+          </div>
+
+          {/* Items */}
+          <div>
+            <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-gray-400">Items</p>
+            <div className="rounded-2xl bg-black/[0.02] divide-y divide-gray-100">
+              {order.items?.map((item, i) => (
+                <div key={i} className="flex items-start justify-between px-4 py-3">
+                  <div className="flex-1">
+                    <p className="text-sm font-medium text-gray-900">{item.quantity}x {item.name}</p>
+                    {item.variant && <p className="text-[12px] text-gray-400">{item.variant}</p>}
+                    {item.modifiers?.length > 0 && (
+                      <p className="text-[12px] text-gray-400">
+                        {item.modifiers.map((m) => m.name || m).join(', ')}
+                      </p>
+                    )}
+                    {item.specialInstructions && (
+                      <p className="text-[12px] italic text-amber-600">"{item.specialInstructions}"</p>
+                    )}
+                  </div>
+                  <span className="text-sm font-medium text-gray-700">₹{item.price * item.quantity}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Payment & totals */}
+          <div className="rounded-2xl bg-black/[0.02] p-4">
+            <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-gray-400">Payment</p>
+            <div className="space-y-1 text-sm">
+              <div className="flex justify-between">
+                <span className="text-gray-400">Subtotal</span>
+                <span className="text-gray-700">₹{order.subtotal || order.total}</span>
+              </div>
+              {order.deliveryCharge > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-gray-400">Delivery</span>
+                  <span className="text-gray-700">₹{order.deliveryCharge}</span>
+                </div>
+              )}
+              {order.appliedOffer && (
+                <div className="flex justify-between text-emerald-600">
+                  <span>Discount ({order.appliedOffer.label || order.appliedOffer.code})</span>
+                  <span>-₹{order.appliedOffer.discountAmount}</span>
+                </div>
+              )}
+              <div className="flex justify-between border-t border-gray-200 pt-1 font-semibold">
+                <span className="text-gray-900">Total</span>
+                <span className="text-gray-900">₹{order.total}</span>
+              </div>
+              {order.paymentMethod && (
+                <div className="flex justify-between pt-1">
+                  <span className="text-gray-400">Method</span>
+                  <span className="text-gray-700 capitalize">{order.paymentMethod}</span>
+                </div>
+              )}
+              {order.payment?.status && (
+                <div className="flex justify-between">
+                  <span className="text-gray-400">Payment status</span>
+                  <Badge variant={order.payment.status === 'paid' ? 'success' : order.payment.status === 'failed' ? 'danger' : 'warning'}>
+                    {order.payment.status}
+                  </Badge>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Timeline */}
+          <div>
+            <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-gray-400">Timeline</p>
+            <Timeline order={order} />
+          </div>
+
+          {/* Rejection note */}
+          {order.status === 'rejected' && order.captainNote && (
+            <div className="rounded-2xl bg-amber-50 px-4 py-3">
+              <p className="text-[13px] font-medium text-amber-700">Rejection reason: {order.captainNote}</p>
+            </div>
+          )}
+
+          {/* Actions */}
+          <div className="flex flex-wrap gap-2 border-t border-gray-100 pt-4">
+            {order.status === 'received' && (
+              <button
+                onClick={() => { onStatusUpdate(order._id, 'preparing'); onClose(); }}
+                className="rounded-full bg-gray-900 px-5 py-2 text-[13px] font-medium text-white transition hover:bg-gray-800"
+              >
+                Start preparing
+              </button>
+            )}
+            {order.status === 'preparing' && (
+              <button
+                onClick={() => { onStatusUpdate(order._id, 'ready'); onClose(); }}
+                className="rounded-full bg-gray-900 px-5 py-2 text-[13px] font-medium text-white transition hover:bg-gray-800"
+              >
+                Mark ready
+              </button>
+            )}
+            {order.status === 'ready' && (order.orderType === 'dine_in' || order.orderType === 'counter') && (
+              <button
+                onClick={() => { onStatusUpdate(order._id, 'served'); onClose(); }}
+                className="rounded-full bg-gray-900 px-5 py-2 text-[13px] font-medium text-white transition hover:bg-gray-800"
+              >
+                Mark served
+              </button>
+            )}
+            {order.status === 'ready' && order.orderType === 'delivery' && order.delivery?.riderId && (
+              <button
+                onClick={() => { onStatusUpdate(order._id, 'out_for_delivery'); onClose(); }}
+                className="rounded-full bg-gray-900 px-5 py-2 text-[13px] font-medium text-white transition hover:bg-gray-800"
+              >
+                Out for delivery
+              </button>
+            )}
+            {order.status === 'out_for_delivery' && (
+              <button
+                onClick={() => { onStatusUpdate(order._id, 'delivered'); onClose(); }}
+                className="rounded-full bg-gray-900 px-5 py-2 text-[13px] font-medium text-white transition hover:bg-gray-800"
+              >
+                Mark delivered
+              </button>
+            )}
+            {order.orderType === 'delivery' && !order.delivery?.riderId &&
+              ['received', 'preparing', 'ready'].includes(order.status) && riders?.length > 0 && (
+              <select
+                className="rounded-full bg-black/[0.04] px-4 py-2 text-[13px] text-gray-600"
+                onChange={(e) => { if (e.target.value) { onAssignRider(order._id, e.target.value); onClose(); } }}
+                defaultValue=""
+              >
+                <option value="">Assign rider...</option>
+                {riders.map((r) => <option key={r._id} value={r._id}>{r.name}</option>)}
+              </select>
+            )}
+            {printerActions?.(order)}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
