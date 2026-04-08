@@ -1138,7 +1138,7 @@ function buildCafeMakeNext(orders) {
 export async function listOrders(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { status, limit = 50, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate } =
+    const { status, limit = 25, skip = 0, search, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate } =
       req.query;
     /** `scope` is canonical; `orderType` is accepted as an alias for API/doc parity. */
     const scope = scopeFromQuery || orderType;
@@ -1169,10 +1169,28 @@ export async function listOrders(req, res, next) {
         $lte: new Date(`${String(endDate).slice(0, 10)}T23:59:59.999Z`),
       };
     }
-    let orders = await Order.find(filter)
-      .sort({ createdAt: -1 })
-      .limit(Math.min(Number(limit) || 50, 100))
-      .lean();
+    if (search) {
+      const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(escaped, 'i');
+      filter.$or = [
+        { customerName: re },
+        { customerPhone: re },
+        { orderNumber: re },
+      ];
+    }
+
+    const parsedLimit = Math.min(Number(limit) || 25, 100);
+    const parsedSkip = Math.max(Number(skip) || 0, 0);
+
+    const [orders_raw, total] = await Promise.all([
+      Order.find(filter)
+        .sort({ createdAt: -1 })
+        .skip(parsedSkip)
+        .limit(parsedLimit)
+        .lean(),
+      Order.countDocuments(filter),
+    ]);
+    let orders = orders_raw;
 
     if (station && view === 'kitchen') {
       orders = orders.filter((o) => {
@@ -1193,10 +1211,10 @@ export async function listOrders(req, res, next) {
         restaurant?.segment === 'cafe' || restaurant?.segment === 'qsr' || restaurant?.settings?.kitchen?.cafeMode === true;
       if (isCafe && !hasRail) {
         const cafeMakeNext = buildCafeMakeNext(orders);
-        return res.json({ orders, ...cafeMakeNext });
+        return res.json({ orders, total, ...cafeMakeNext });
       }
     }
-    res.json(orders);
+    res.json({ orders, total });
   } catch (err) {
     next(err);
   }
