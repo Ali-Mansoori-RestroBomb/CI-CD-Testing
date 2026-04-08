@@ -1,0 +1,31 @@
+{
+  "name": "restrobomb-print-agent-desktop",
+  "version": "1.0.0",
+  "description": "RestroBomb Print Agent — standalone Windows installer with setup wizard",
+  "type": "module",
+  "main": "src/main.js",
+  "bin": "src/main.js",
+  "pkg": {
+    "assets": [
+      "setup-ui/**/*",
+      "assets/**/*"
+    ],
+    "targets": [
+      "node18-win-x64"
+    ],
+    "outputPath": "dist"
+  },
+  "scripts": {
+    "start": "node src/main.js",
+    "build:exe": "pkg . --compress GZip",
+    "build:setup": "node installer/build.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "open": "^10.1.0",
+    "socket.io-client": "^4.7.5"
+  },
+  "devDependencies": {
+    "pkg": "^5.8.1"
+  }
+}
