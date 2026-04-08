@@ -21,6 +21,7 @@ import RoomsPage from './pages/owner/RoomsPage.jsx';
 import RoomOrdersPage from './pages/owner/RoomOrdersPage.jsx';
 import ReviewsPage from './pages/owner/ReviewsPage.jsx';
 import ComplaintsPage from './pages/owner/ComplaintsPage.jsx';
+import CustomersPage from './pages/owner/CustomersPage.jsx';
 import SupportPage from './pages/owner/SupportPage.jsx';
 import RidersPage from './pages/owner/RidersPage.jsx';
 import OrdersPage from './pages/owner/OrdersPage.jsx';
@@ -86,6 +87,7 @@ function App() {
           <Route path="riders" element={<RidersPage />} />
           <Route path="reviews" element={<ReviewsPage />} />
           <Route path="complaints" element={<ComplaintsPage />} />
+          <Route path="customers" element={<CustomersPage />} />
           <Route path="support" element={<SupportPage />} />
           <Route path="support/:ticketId" element={<SupportPage />} />
           <Route path="marketing" element={<MarketingPage />} />
