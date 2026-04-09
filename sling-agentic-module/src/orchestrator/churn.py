@@ -72,22 +72,10 @@ async def _get_customer_order_history(restaurant_id: str) -> list[dict]:
                 "createdAt": {"$gte": since},
             }
         },
-        {
-            "$addFields": {
-                "phoneNorm": {
-                    "$regexReplace": {
-                        "input": {"$ifNull": ["$customerPhone", ""]},
-                        "regex": "[^0-9]",
-                        "replacement": "",
-                    }
-                }
-            }
-        },
-        {"$match": {"phoneNorm": {"$ne": ""}}},
         {"$sort": {"createdAt": 1}},
         {
             "$group": {
-                "_id": "$phoneNorm",
+                "_id": "$customerPhone",
                 "name": {"$last": "$customerName"},
                 "order_count": {"$sum": 1},
                 "timestamps": {"$push": "$createdAt"},

@@ -109,9 +109,14 @@ async def generate_reorder(restaurant_id: str, customer_phone_hash: str) -> dict
     rid = _parse_rid(restaurant_id)
     orders_col = db["orders"]
 
-    # Find customer's past orders
+    # Find customer's past orders — try phone hash first, fall back to raw phone
+    query = {"restaurantId": rid, "status": {"$in": ["served", "delivered"]}}
+    if len(customer_phone_hash) > 20:
+        query["customerPhoneHash"] = customer_phone_hash
+    else:
+        query["customerPhone"] = customer_phone_hash
     past_orders = await orders_col.find(
-        {"restaurantId": rid, "customerPhoneHash": customer_phone_hash, "status": {"$in": ["served", "delivered"]}},
+        query,
         {"items": 1, "createdAt": 1},
     ).sort("createdAt", -1).to_list(length=10)
 

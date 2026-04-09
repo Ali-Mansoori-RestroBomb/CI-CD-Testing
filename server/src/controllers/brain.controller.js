@@ -385,13 +385,14 @@ export async function getNudge(req, res, next) {
 export async function getReorder(req, res, next) {
   try {
     const restaurantId = assertOwnerOrManagerAccess(req);
-    const { customer_phone_hash } = req.body ?? {};
-    if (!customer_phone_hash) {
-      return res.status(400).json({ error: 'customer_phone_hash required' });
+    const { customer_phone_hash, customer_phone } = req.body ?? {};
+    const phoneIdentifier = customer_phone_hash || customer_phone;
+    if (!phoneIdentifier) {
+      return res.status(400).json({ error: 'customer_phone_hash or customer_phone required' });
     }
     const data = await brain.reorder({
       restaurant_id: restaurantId,
-      customer_phone_hash,
+      customer_phone_hash: phoneIdentifier,
     });
     if (!data) {
       return res.status(503).json({ error: 'Brain temporarily unavailable' });
