@@ -200,7 +200,6 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const sessionSuccessRef = useRef(false); // so we don't set tableOccupied when a parallel request already started
   const upsellShownCountRef = useRef(0);
   const qsrUpsellCountRef = useRef(0);
-  const pendingUpsellRef = useRef(null);
   const cartRef = useRef(cart);
   const menuRef = useRef(menu);
   const waiterNudgeRef = useRef(null);
@@ -413,24 +412,13 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           }
         };
 
-        if (waiterNudge !== null) {
-          pendingUpsellRef.current = { triggerItemName: item.name, triggerItemId: id };
-          setTimeout(() => {
-            if (pendingUpsellRef.current && !waiterNudgeRef.current) {
-              const { triggerItemId } = pendingUpsellRef.current;
-              pendingUpsellRef.current = null;
-              getUpsellPairings(tableInfo.restaurantId, triggerItemId)
-                .then((suggestions) => applySuggestions(suggestions))
-                .catch(() => {});
-            } else {
-              pendingUpsellRef.current = null;
-            }
-          }, 14000);
-        } else {
-          Promise.resolve().then(() =>
-            getUpsellPairings(tableInfo.restaurantId, id).then((suggestions) => applySuggestions(suggestions, next)).catch(() => {})
-          );
-        }
+        Promise.resolve().then(() =>
+          getUpsellPairings(tableInfo.restaurantId, id).then((suggestions) => {
+            applySuggestions(suggestions, next);
+            // Dismiss waiter nudge so upsell card is visible
+            if (waiterNudgeRef.current) waiterDismiss();
+          }).catch(() => {})
+        );
       }
       if (
         isCounterRoute &&

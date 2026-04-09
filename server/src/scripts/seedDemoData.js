@@ -62,6 +62,12 @@ await db.collection('restaurants').updateOne(
       'settings.deliveryEnabled': true,
       'settings.roomServiceEnabled': true,
       'settings.takeawayEnabled': true,
+      'settings.upsell': {
+        enabled: true,
+        aggressiveness: 'active',
+        maxSuggestionsPerOrder: 3,
+      },
+      segment: 'cafe',
       isTestStore: true,
       printAgentToken: crypto.randomUUID(),
     },
