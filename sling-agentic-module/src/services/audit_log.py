@@ -47,7 +47,7 @@ async def log_brain_action(
 ) -> None:
     """Log a brain action to brain_audit_log. Fire-and-forget; swallows errors."""
     pool = await _get_audit_pool()
-    if not pool:
+    if pool is None:
         return
     try:
         meta_param = json.dumps(metadata, default=str) if metadata is not None else None

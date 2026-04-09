@@ -134,7 +134,7 @@ def _build_predictions(orders: list[dict]) -> dict:
 
 async def _store_prediction(restaurant_id: str, pred_date: date, content: dict) -> None:
     pool = await _get_pool()
-    if not pool:
+    if pool is None:
         return
     try:
         async with pool.connection() as conn:
@@ -185,7 +185,7 @@ async def get_prep_prediction(restaurant_id: str, for_date: date | None = None) 
     if for_date is None:
         for_date = date.today()
     pool = await _get_pool()
-    if not pool:
+    if pool is None:
         return None
     try:
         async with pool.connection() as conn:

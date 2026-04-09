@@ -209,7 +209,7 @@ def _build_dish_map(orders: list[dict]) -> dict[str, dict]:
 async def _store_pulse(restaurant_id: str, pulse_date: date, content: dict) -> bool:
     """Upsert pulse into daily_pulses."""
     pool = await _get_pool()
-    if not pool:
+    if pool is None:
         return False
     try:
         async with pool.connection() as conn:
@@ -364,7 +364,7 @@ async def get_pulse(restaurant_id: str, pulse_date: date | None = None) -> dict 
     if pulse_date is None:
         pulse_date = today_ist()
     pool = await _get_pool()
-    if not pool:
+    if pool is None:
         return None
     try:
         async with pool.connection() as conn:

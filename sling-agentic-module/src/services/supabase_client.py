@@ -54,7 +54,7 @@ async def upsert_customer_profile(
 ) -> dict | None:
     """Upsert customer_profiles. Returns profile row or None."""
     pool = await _get_pool()
-    if not pool:
+    if pool is None:
         return None
     try:
         async with pool.connection() as conn:
@@ -83,7 +83,7 @@ async def upsert_customer_profile(
 async def get_customer_profile(restaurant_id: str, phone_hash: str) -> dict | None:
     """Fetch customer_profile by restaurant_id and phone_hash."""
     pool = await _get_pool()
-    if not pool:
+    if pool is None:
         return None
     try:
         async with pool.connection() as conn:
@@ -112,7 +112,7 @@ async def get_customer_memories(
 ) -> list[dict]:
     """Fetch customer_memories, optionally filtered by type."""
     pool = await _get_pool()
-    if not pool:
+    if pool is None:
         return []
     try:
         async with pool.connection() as conn:
@@ -184,7 +184,7 @@ async def update_customer_profile_memory(
 ) -> bool:
     """Update last order, merged favorites, and optional mood. Does not change visit_count."""
     pool = await _get_pool()
-    if not pool:
+    if pool is None:
         return False
     row = await get_customer_profile(restaurant_id, phone_hash)
     if not row:
@@ -258,7 +258,7 @@ async def insert_training_data(row: dict) -> bool:
     """Insert one training example. Fire-and-forget safe; returns False on error."""
     try:
         pool = await _get_pool()
-        if not pool:
+        if pool is None:
             return False
         keys = tuple(row.keys())
         cols = _training_sql_columns(keys)

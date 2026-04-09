@@ -40,7 +40,7 @@ async def execute_inventory_action(restaurant_id: str, action_type: str, item_id
     from src.services.supabase_client import _get_pool
 
     pool = await _get_pool()
-    if not pool:
+    if pool is None:
         return {"success": False, "error": "Database unavailable"}
 
     try:
@@ -49,13 +49,13 @@ async def execute_inventory_action(restaurant_id: str, action_type: str, item_id
                 if action_type == "dismiss":
                     await cur.execute(
                         "UPDATE inventory_alerts SET status = 'dismissed' "
-                        "WHERE restaurant_id = %s AND item_id = %s AND status = 'pending'",
+                        "WHERE restaurant_id = %s AND mongo_ingredient_id = %s AND status = 'pending'",
                         (restaurant_id, item_id),
                     )
                 elif action_type == "acknowledge":
                     await cur.execute(
                         "UPDATE inventory_alerts SET status = 'acknowledged' "
-                        "WHERE restaurant_id = %s AND item_id = %s AND status = 'pending'",
+                        "WHERE restaurant_id = %s AND mongo_ingredient_id = %s AND status = 'pending'",
                         (restaurant_id, item_id),
                     )
                 else:

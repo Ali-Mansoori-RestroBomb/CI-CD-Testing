@@ -110,6 +110,6 @@ async def shutdown_agent(agent_state: dict) -> None:
         log.warning("tracing_flush_error", error=str(e))
 
     pool = agent_state.get("pool")
-    if pool:
+    if pool is not None:
         await pool.close()
         log.info("langgraph_pool_closed")

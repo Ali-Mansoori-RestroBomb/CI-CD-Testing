@@ -183,7 +183,7 @@ async def _generate_action(alert: dict, restaurant_name: str) -> str:
 
 async def _persist_alerts(restaurant_id: str, alerts: list[dict]) -> None:
     pool = await _get_pool()
-    if not pool:
+    if pool is None:
         return
     try:
         async with pool.connection() as conn:
@@ -288,7 +288,7 @@ async def get_inventory_alerts(restaurant_id: str, *, persist: bool = True) -> d
             await _persist_alerts(restaurant_id, internal)
         else:
             pool = await _get_pool()
-            if pool:
+            if pool is not None:
                 try:
                     async with pool.connection() as conn:
                         async with conn.cursor() as cur:

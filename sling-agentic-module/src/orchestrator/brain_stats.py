@@ -12,7 +12,7 @@ log = structlog.get_logger()
 async def get_brain_stats(restaurant_id: str) -> dict:
     """Get brain usage statistics for a restaurant from Supabase audit/training tables."""
     pool = await _get_pool()
-    if not pool:
+    if pool is None:
         return {"stats": {}, "available": False, "reason": "database_unavailable"}
 
     try:

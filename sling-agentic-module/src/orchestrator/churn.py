@@ -159,7 +159,7 @@ def _score_customer(
 
 async def _replace_stored_scores(restaurant_id: str, scores: list[dict]) -> None:
     pool = await _get_pool()
-    if not pool:
+    if pool is None:
         return
     try:
         async with pool.connection() as conn:
@@ -260,7 +260,7 @@ async def run_churn_scan(restaurant_id: str) -> dict:
 async def get_churn_report(restaurant_id: str) -> dict | None:
     """Fetch latest churn report from Supabase (does not re-scan)."""
     pool = await _get_pool()
-    if not pool:
+    if pool is None:
         return None
     try:
         async with pool.connection() as conn:
