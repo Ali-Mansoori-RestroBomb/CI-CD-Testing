@@ -161,7 +161,7 @@ export async function activateOfferSuggestion(req, res, next) {
     const restaurantId = assertOwnerOrManagerAccess(req);
     const { label, type, value, item_ids, duration_minutes, trigger } = req.body ?? {};
 
-    if (trigger !== 'expiring_stock' && trigger !== 'slow_items') {
+    if (trigger !== 'expiring_stock' && trigger !== 'slow_items' && trigger !== 'dead_hours') {
       return res.status(400).json({ error: 'Invalid trigger' });
     }
 

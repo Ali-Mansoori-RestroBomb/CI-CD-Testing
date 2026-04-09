@@ -1,4 +1,4 @@
-"""Unified offer suggestions — expiring stock and slow-selling items (not dead hour)."""
+"""Unified offer suggestions — expiring stock, slow-selling items, and dead hours."""
 
 from __future__ import annotations
 
@@ -33,7 +33,8 @@ def _naive_utc():
 
 
 async def _check_expiring_stock_trigger(restaurant_id: str) -> list[dict]:
-    """Menu items linked to ingredients expiring within 3 days."""
+    """Menu items linked to ingredients expiring within 3 days.
+    Falls back to matching ingredient names against menu item names if no recipes exist."""
     db = _get_db()
     if db is None:
         return []
@@ -52,6 +53,7 @@ async def _check_expiring_stock_trigger(restaurant_id: str) -> list[dict]:
     if not expiring:
         return []
 
+    # Try recipe-based linking first
     exp_ids = [i["_id"] for i in expiring]
     recipe_coll = db["recipes"]
     recipes = await recipe_coll.find(
@@ -60,18 +62,47 @@ async def _check_expiring_stock_trigger(restaurant_id: str) -> list[dict]:
     ).to_list(length=80)
 
     menu_item_ids = list({r["menuItemId"] for r in recipes if r.get("menuItemId")})
-    if not menu_item_ids:
-        return []
-
     menu_coll = db["menuitems"]
-    items = await menu_coll.find(
-        {"_id": {"$in": menu_item_ids}, "isAvailable": {"$ne": False}},
-        {"name": 1, "price": 1},
-    ).to_list(length=30)
 
+    if menu_item_ids:
+        items = await menu_coll.find(
+            {"_id": {"$in": menu_item_ids}, "isAvailable": {"$ne": False}},
+            {"name": 1, "price": 1},
+        ).to_list(length=30)
+        return [
+            {"id": str(i["_id"]), "name": i.get("name") or "", "price": float(i.get("price") or 0)}
+            for i in items
+        ]
+
+    # Fallback: fuzzy match ingredient names against menu item names
+    exp_names = [i.get("name", "").lower().split()[0] for i in expiring if i.get("name")]
+    exp_names = [n for n in exp_names if len(n) >= 3]
+    if not exp_names:
+        # No recipe links and no usable names — return ingredients directly as suggestions
+        return [
+            {"id": str(i["_id"]), "name": i.get("name") or "", "price": 0}
+            for i in expiring[:5]
+        ]
+    regex_pattern = "|".join(re.escape(n) for n in exp_names[:10])
+    items = await menu_coll.find(
+        {
+            "restaurantId": rid,
+            "isAvailable": {"$ne": False},
+            "name": {"$regex": regex_pattern, "$options": "i"},
+        },
+        {"name": 1, "price": 1},
+    ).to_list(length=20)
+
+    if items:
+        return [
+            {"id": str(i["_id"]), "name": i.get("name") or "", "price": float(i.get("price") or 0)}
+            for i in items[:8]
+        ]
+
+    # Last resort: return the expiring ingredients themselves
     return [
-        {"id": str(i["_id"]), "name": i.get("name") or "", "price": float(i.get("price") or 0)}
-        for i in items
+        {"id": str(i["_id"]), "name": i.get("name") or "", "price": 0}
+        for i in expiring[:5]
     ]
 
 
@@ -138,9 +169,80 @@ async def _check_slow_items_trigger(restaurant_id: str) -> list[dict]:
     return out[:8]
 
 
+async def _check_dead_hours_trigger(restaurant_id: str) -> list[dict]:
+    """Detect low-traffic hours and suggest popular items to push during those slots."""
+    db = _get_db()
+    if db is None:
+        return []
+    rid = _parse_rid(restaurant_id)
+    week_ago = _naive_utc() - timedelta(days=7)
+
+    # Aggregate order counts by hour over last 7 days
+    pipeline = [
+        {
+            "$match": {
+                "restaurantId": rid,
+                "status": {"$in": ["served", "delivered"]},
+                "createdAt": {"$gte": week_ago},
+            }
+        },
+        {
+            "$group": {
+                "_id": {"$hour": "$createdAt"},
+                "count": {"$sum": 1},
+            }
+        },
+        {"$sort": {"count": 1}},
+    ]
+    coll = db["orders"]
+    hourly = await coll.aggregate(pipeline).to_list(length=24)
+    if len(hourly) < 3:
+        return []
+
+    avg_count = sum(h["count"] for h in hourly) / len(hourly)
+    dead_hours = [h for h in hourly if h["count"] < avg_count * 0.5]
+    if not dead_hours:
+        return []
+
+    dead_hour_labels = [f"{h['_id']}:00-{h['_id']+1}:00" for h in dead_hours[:3]]
+
+    # Get popular items to push during dead hours
+    pop_pipeline = [
+        {
+            "$match": {
+                "restaurantId": rid,
+                "status": {"$in": ["served", "delivered"]},
+                "createdAt": {"$gte": week_ago},
+            }
+        },
+        {"$unwind": "$items"},
+        {
+            "$group": {
+                "_id": "$items.menuItemId",
+                "name": {"$first": "$items.name"},
+                "qty": {"$sum": "$items.quantity"},
+            }
+        },
+        {"$sort": {"qty": -1}},
+        {"$limit": 5},
+    ]
+    popular = await coll.aggregate(pop_pipeline).to_list(length=5)
+    if not popular:
+        return []
+
+    return [
+        {
+            "id": str(p["_id"]),
+            "name": p.get("name") or "",
+            "dead_hours": dead_hour_labels,
+        }
+        for p in popular[:3]
+    ]
+
+
 def _fallback_params(trigger: str, items: list[dict]) -> dict:
-    discount = 22 if trigger == "expiring_stock" else 18
-    duration = 480
+    discount = 22 if trigger == "expiring_stock" else 15 if trigger == "dead_hours" else 18
+    duration = 480 if trigger != "dead_hours" else 180
     ids = [i["id"] for i in items[:3]]
     return {
         "label": "Limited-time special"[:40],
@@ -167,6 +269,7 @@ async def _generate_offer_params(
     trigger_context = {
         "expiring_stock": "ingredients for these dishes expire within a few days; move stock",
         "slow_items": "these dishes sold well last month but are slow this week",
+        "dead_hours": "these popular items should be promoted during low-traffic hours to drive footfall",
     }.get(trigger, "")
 
     prompt = f"""Restaurant: {restaurant_name}
@@ -249,6 +352,20 @@ async def generate_offer_suggestions(restaurant_id: str) -> list[dict]:
                     **params,
                     "trigger_label": "Slow items",
                     "urgency": "medium",
+                }
+            )
+
+    dead_hour_items = await _check_dead_hours_trigger(restaurant_id)
+    if dead_hour_items:
+        dead_hours_label = ", ".join(dead_hour_items[0].get("dead_hours", [])[:3])
+        params = await _generate_offer_params("dead_hours", dead_hour_items, restaurant_name)
+        if params:
+            params["description"] = f"Low traffic hours: {dead_hours_label}" if dead_hours_label else None
+            suggestions.append(
+                {
+                    **params,
+                    "trigger_label": "Dead hours",
+                    "urgency": "low",
                 }
             )
 

@@ -85,7 +85,7 @@ function InventoryOfferSuggestions({ restaurantId }) {
       .get(`/restaurants/${restaurantId}/brain/offer-suggestions`)
       .then((r) => {
         const all = r.data?.suggestions ?? (Array.isArray(r.data) ? r.data : []);
-        setOffers(all.filter((s) => s.trigger === 'expiring_stock'));
+        setOffers(all);
       })
       .catch(() => setOffers([]));
   }, [restaurantId]);
@@ -117,7 +117,7 @@ function InventoryOfferSuggestions({ restaurantId }) {
   return (
     <div className="mb-4 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3">
       <p className="text-sm font-semibold text-violet-900 mb-2">
-        AI Offer Suggestions — Expiring Stock
+        AI Offer Suggestions ({offers.length})
       </p>
       <div className="space-y-2">
         {offers.map((s) => {
@@ -126,7 +126,14 @@ function InventoryOfferSuggestions({ restaurantId }) {
           return (
             <div key={key} className="flex items-center justify-between gap-3 rounded-lg bg-white border border-violet-100 px-3 py-2">
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-gray-800">{s.label}</p>
+                <div className="flex items-center gap-2">
+                  <p className="text-sm font-medium text-gray-800">{s.label}</p>
+                  {s.trigger_label && (
+                    <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${
+                      s.urgency === 'high' ? 'bg-red-100 text-red-700' : s.urgency === 'medium' ? 'bg-amber-100 text-amber-700' : 'bg-blue-100 text-blue-700'
+                    }`}>{s.trigger_label}</span>
+                  )}
+                </div>
                 <p className="text-xs text-gray-500">
                   {s.type === 'percentage' ? `${s.value}% off` : `₹${s.value} off`} · {hours}h window
                   {s.target_items?.length > 0 && ` · ${s.target_items.join(', ')}`}
