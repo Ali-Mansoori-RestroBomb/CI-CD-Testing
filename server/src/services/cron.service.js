@@ -60,12 +60,18 @@ async function sendWhatsAppReviewNudge(toPhone, reviewLink) {
 export function startWhatsAppReviewNudgeCron() {
   cron.schedule('*/15 * * * *', async () => {
     try {
+      // Get test store IDs to skip
+      const testStoreIds = (
+        await Restaurant.find({ isTestStore: true }).select('_id').lean()
+      ).map((r) => r._id);
+
       const cutoff = new Date(Date.now() - THIRTY_MIN_MS);
       const orders = await Order.find({
         status: { $in: ['served', 'delivered'] },
         reviewPromptSentAt: null,
         customerPhone: { $exists: true, $ne: '' },
         updatedAt: { $lte: cutoff },
+        ...(testStoreIds.length && { restaurantId: { $nin: testStoreIds } }),
       })
         .select('_id orderNumber restaurantId customerPhone')
         .lean();
