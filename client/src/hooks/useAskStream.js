@@ -1,5 +1,4 @@
 import { useCallback, useRef } from 'react';
-import { useAuthStore } from '../store/authStore.js';
 
 const baseURL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
 
@@ -30,7 +29,6 @@ function splitSseBuf(buf) {
  * Ask Your Restaurant — POST SSE + confirm. Caller owns message state; pass conversationHistory from a ref.
  */
 export function useAskStream(restaurantId) {
-  const token = useAuthStore((s) => s.token);
   const abortRef = useRef(null);
 
   const abort = useCallback(() => {
@@ -50,8 +48,8 @@ export function useAskStream(restaurantId) {
         headers: {
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
+        credentials: 'include',
         body: JSON.stringify({
           question: question.trim(),
           sessionId,
@@ -104,7 +102,7 @@ export function useAskStream(restaurantId) {
         }
       }
     },
-    [restaurantId, token]
+    [restaurantId]
   );
 
   const confirmAction = useCallback(
@@ -113,15 +111,15 @@ export function useAskStream(restaurantId) {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
+        credentials: 'include',
         body: JSON.stringify({ actionId, tool, params, sessionId }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Confirm failed');
       return data;
     },
-    [restaurantId, token]
+    [restaurantId]
   );
 
   return { streamAsk, confirmAction, abort };

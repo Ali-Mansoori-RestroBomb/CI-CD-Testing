@@ -33,6 +33,20 @@ async def _get_pool() -> AsyncConnectionPool | None:
     return _pool
 
 
+async def check_pool_status() -> str:
+    """Health check: returns 'connected', 'not_configured', or 'error: ...'."""
+    pool = await _get_pool()
+    if pool is None:
+        return "not_configured"
+    try:
+        async with pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("SELECT 1")
+        return "connected"
+    except Exception as e:
+        return f"error: {str(e)[:80]}"
+
+
 async def upsert_customer_profile(
     restaurant_id: str,
     phone_hash: str,

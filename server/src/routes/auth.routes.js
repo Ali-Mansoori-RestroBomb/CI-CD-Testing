@@ -1,6 +1,7 @@
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import * as authController from '../controllers/auth.controller.js';
+import { authenticate } from '../middleware/auth.middleware.js';
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -23,5 +24,7 @@ router.post('/forgot-password', otpLimiter, authController.requestPasswordReset)
 router.post('/reset-password', otpLimiter, authController.resetPasswordWithOtp);
 router.post('/superadmin/login', authController.superadminLogin);
 router.post('/kitchen/login', authController.kitchenLogin);
+router.get('/me', authenticate, authController.getMe);
+router.get('/socket-token', authenticate, authController.getSocketToken);
 
 export default router;

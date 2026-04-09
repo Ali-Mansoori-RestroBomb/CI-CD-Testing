@@ -255,6 +255,71 @@ export async function getPulse(req, res, next) {
   }
 }
 
+export async function getKitchenBottlenecks(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const data = await brain.bottlenecks(restaurantId);
+    if (!data) {
+      return res.status(503).json({ error: 'Brain temporarily unavailable' });
+    }
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getStaffInsights(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const data = await brain.staffInsights(restaurantId);
+    if (!data) {
+      return res.status(503).json({ error: 'Brain temporarily unavailable' });
+    }
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getComplaintPatterns(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const data = await brain.complaintPatterns(restaurantId);
+    if (!data) {
+      return res.status(503).json({ error: 'Brain temporarily unavailable' });
+    }
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getRevenueForecast(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const data = await brain.forecast(restaurantId, parseInt(req.query.days) || 7);
+    if (!data) {
+      return res.status(503).json({ error: 'Brain temporarily unavailable' });
+    }
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getPricingSuggestions(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const data = await brain.pricingSuggestions(restaurantId);
+    if (!data) {
+      return res.status(503).json({ error: 'Brain temporarily unavailable' });
+    }
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function getMenuDoctor(req, res, next) {
   try {
     const restaurantId = assertOwnerAccess(req);

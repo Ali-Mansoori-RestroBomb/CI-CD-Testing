@@ -10,6 +10,7 @@ import { applySegmentTemplate } from '../config/plans.js';
 import { normalizePhoneForLookup } from '../models/Customer.js';
 import { UAParser } from 'ua-parser-js';
 import Session from '../models/Session.js';
+import { setAuthCookie, AUTH_COOKIE } from '../services/cookieAuth.js';
 
 function hashOtp(otp) {
   return crypto.createHash('sha256').update(otp + (process.env.JWT_SECRET || '')).digest('hex');
@@ -128,8 +129,8 @@ export async function register(req, res, next) {
       role: 'owner',
     });
     await createSession(token, restaurant._id, 'Restaurant', restaurant._id, req);
+    setAuthCookie(res, AUTH_COOKIE, token, 7 * 24 * 60 * 60 * 1000);
     res.status(201).json({
-      token,
       user: {
         id: restaurant._id,
         restaurantId: restaurant._id,
@@ -180,8 +181,8 @@ export async function login(req, res, next) {
         ).catch(() => {});
       }
       await createSession(token, restaurant._id, 'Restaurant', restaurant._id, req);
+      setAuthCookie(res, AUTH_COOKIE, token, 7 * 24 * 60 * 60 * 1000);
       return res.json({
-        token,
         user: {
           id: restaurant._id,
           restaurantId: restaurant._id,
@@ -207,8 +208,8 @@ export async function login(req, res, next) {
       role: staff.role,
     });
     await createSession(token, staff._id, 'Staff', staff.restaurantId, req);
+    setAuthCookie(res, AUTH_COOKIE, token, 7 * 24 * 60 * 60 * 1000);
     return res.json({
-      token,
       user: {
         id: staff._id,
         restaurantId: staff.restaurantId,
@@ -299,8 +300,8 @@ export async function superadminLogin(req, res, next) {
       '8h'
     );
 
+    setAuthCookie(res, AUTH_COOKIE, token, 8 * 60 * 60 * 1000);
     return res.json({
-      token,
       user: {
         id: admin._id,
         username: admin.username,
@@ -434,6 +435,18 @@ export async function resetPasswordWithOtp(req, res, next) {
   } catch (err) {
     next(err);
   }
+}
+
+export async function getMe(req, res) {
+  res.json({ user: req.user });
+}
+
+export async function getSocketToken(req, res) {
+  const socketToken = signToken(
+    { id: req.user.id, role: req.user.role, restaurantId: req.user.restaurantId },
+    '15m'
+  );
+  res.json({ token: socketToken });
 }
 
 export async function kitchenLogin(req, res) {

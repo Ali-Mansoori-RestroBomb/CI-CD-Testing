@@ -42,7 +42,7 @@ export default function OwnerRegister() {
         city: form.city || undefined,
         address: form.address || undefined,
       });
-      setAuth(data.token, data.user);
+      setAuth(data.user);
       navigate('/onboarding', { replace: true });
     } catch (err) {
       setError(err.response?.data?.error || 'Registration failed');

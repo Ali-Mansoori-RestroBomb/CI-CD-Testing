@@ -39,7 +39,7 @@ export default function OwnerLogin() {
     setLoading(true);
     try {
       const { data } = await axios.post('/auth/login', { email, password, role });
-      setAuth(data.token, data.user);
+      setAuth(data.user);
       if (data.user.role === 'kitchen') {
         navigate('/kitchen', { replace: true });
       } else if (data.user.role === 'cashier') {

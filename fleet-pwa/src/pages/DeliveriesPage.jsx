@@ -1,9 +1,11 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getMyDeliveries, logout } from '../api.js';
+import { useAuth } from '../App.jsx';
 
 export default function DeliveriesPage() {
   const navigate = useNavigate();
+  const { setAuthed } = useAuth();
   const [data, setData] = useState({ orders: [], restaurantName: null });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -22,8 +24,10 @@ export default function DeliveriesPage() {
   }, []);
 
   const handleLogout = () => {
-    logout();
-    navigate('/login', { replace: true });
+    logout().then(() => {
+      setAuthed(false);
+      navigate('/login', { replace: true });
+    });
   };
 
   const active = (data.orders || []).filter((o) => o.status === 'out_for_delivery');

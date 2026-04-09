@@ -1,5 +1,6 @@
 import Rider from '../models/Rider.js';
 import { comparePassword, signToken } from '../services/auth.service.js';
+import { setAuthCookie, clearAuthCookie, RIDER_COOKIE } from '../services/cookieAuth.js';
 
 export async function riderLogin(req, res, next) {
   try {
@@ -29,8 +30,8 @@ export async function riderLogin(req, res, next) {
       restaurantId: rider.restaurantId.toString(),
       role: 'rider',
     });
+    setAuthCookie(res, RIDER_COOKIE, token, 7 * 24 * 60 * 60 * 1000);
     res.json({
-      token,
       rider: {
         id: rider._id,
         name: rider.name,
@@ -41,4 +42,24 @@ export async function riderLogin(req, res, next) {
   } catch (err) {
     next(err);
   }
+}
+
+export async function getRiderMe(req, res) {
+  const rider = await Rider.findById(req.user.riderId).select('name phone restaurantId').lean();
+  if (!rider) {
+    return res.status(404).json({ error: 'Rider not found' });
+  }
+  res.json({
+    rider: {
+      id: rider._id,
+      name: rider.name,
+      phone: rider.phone,
+      restaurantId: rider.restaurantId,
+    },
+  });
+}
+
+export async function riderLogout(req, res) {
+  clearAuthCookie(res, RIDER_COOKIE);
+  res.json({ ok: true });
 }

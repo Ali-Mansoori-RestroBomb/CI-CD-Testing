@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
 import axios from '../../api/axiosInstance.js';
-import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant, useRefetchRestaurant } from '../../context/RestaurantContext.jsx';
 import Card from '../../components/ui/Card.jsx';
 import Alert from '../../components/ui/Alert.jsx';
@@ -590,8 +589,7 @@ export default function SettingsPage() {
                     try {
                       const base = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
                       const url = `${base.replace(/\/$/, '')}/restaurants/me/delivery-qr?size=${s}`;
-                      const token = useAuthStore.getState().token;
-                      const res = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+                      const res = await fetch(url, { credentials: 'include' });
                       const blob = await res.blob();
                       const a = document.createElement('a');
                       a.href = URL.createObjectURL(blob);

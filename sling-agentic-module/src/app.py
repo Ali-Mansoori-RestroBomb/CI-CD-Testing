@@ -126,5 +126,48 @@ log.info("brain_offers_routes_registered", paths=_offers_registered)
 
 @app.get("/brain/health")
 async def health():
-    """Health check for Node.js and load balancers."""
-    return {"status": "ok", "service": "sling-brain"}
+    """Health check for Node.js and load balancers.
+
+    Each check runs with a 5s timeout via asyncio.gather so one
+    hanging service cannot block the rest.
+    """
+    import asyncio
+
+    async def _check_mongo() -> tuple[str, str]:
+        if not _mongo_client:
+            return "mongodb", "not_configured"
+        try:
+            await asyncio.wait_for(_mongo_client.admin.command("ping"), timeout=5)
+            return "mongodb", "connected"
+        except Exception:
+            return "mongodb", "disconnected"
+
+    async def _check_supabase() -> tuple[str, str]:
+        try:
+            from src.services.supabase_client import check_pool_status
+
+            status = await asyncio.wait_for(check_pool_status(), timeout=5)
+            return "supabase", status
+        except asyncio.TimeoutError:
+            return "supabase", "timeout"
+        except Exception as e:
+            return "supabase", f"error: {str(e)[:80]}"
+
+    result: dict = {"status": "ok", "service": "sling-brain"}
+
+    checks = await asyncio.gather(
+        _check_mongo(), _check_supabase(), return_exceptions=True
+    )
+    for item in checks:
+        if isinstance(item, Exception):
+            continue
+        key, val = item
+        result[key] = val
+
+    from src.config.settings import settings
+
+    result["llm_provider"] = "anthropic" if settings.anthropic_api_key else "none"
+    result["primary_model"] = settings.primary_model
+    result["database_url_set"] = bool(settings.database_url)
+
+    return result

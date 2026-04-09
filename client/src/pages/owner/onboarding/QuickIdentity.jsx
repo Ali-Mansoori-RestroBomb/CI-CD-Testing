@@ -52,7 +52,7 @@ export default function QuickIdentity() {
         password: form.password,
         segment: form.segment,
       });
-      setAuth(data.token, data.user);
+      setAuth(data.user);
       navigate('/onboarding/menu', { replace: true });
     } catch (err) {
       setError(err.response?.data?.error || 'Registration failed. Please try again.');

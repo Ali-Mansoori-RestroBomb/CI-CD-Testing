@@ -50,6 +50,41 @@ router.post(
   brainController.activateOfferSuggestion
 );
 router.get(
+  '/:restaurantId/brain/kitchen/bottlenecks',
+  requireOwnerOrManager,
+  requireActivePlan,
+  requirePlanFeature('digest'),
+  brainController.getKitchenBottlenecks
+);
+router.get(
+  '/:restaurantId/brain/staff/insights',
+  requireOwnerOrManager,
+  requireActivePlan,
+  requirePlanFeature('digest'),
+  brainController.getStaffInsights
+);
+router.get(
+  '/:restaurantId/brain/complaints/patterns',
+  requireOwnerOrManager,
+  requireActivePlan,
+  requirePlanFeature('digest'),
+  brainController.getComplaintPatterns
+);
+router.get(
+  '/:restaurantId/brain/forecast',
+  requireOwnerOrManager,
+  requireActivePlan,
+  requirePlanFeature('digest'),
+  brainController.getRevenueForecast
+);
+router.get(
+  '/:restaurantId/brain/pricing/suggestions',
+  requireOwnerOrManager,
+  requireActivePlan,
+  requirePlanFeature('menuMatrix'),
+  brainController.getPricingSuggestions
+);
+router.get(
   '/:restaurantId/brain/menu-doctor',
   requireOwner,
   requireActivePlan,

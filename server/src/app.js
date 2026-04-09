@@ -3,6 +3,7 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import cors from 'cors';
+import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
@@ -108,9 +109,11 @@ app.use(
       if (isAllowedOrigin(origin)) return cb(null, origin || true);
       cb(null, false);
     },
+    credentials: true,
     optionsSuccessStatus: 200,
   })
 );
+app.use(cookieParser());
 // WhatsApp webhook verification (Meta sends GET with hub.challenge)
 app.get('/api/v1/webhooks/whatsapp', (req, res) => {
   const mode = req.query['hub.mode'];

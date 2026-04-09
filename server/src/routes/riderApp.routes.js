@@ -8,6 +8,8 @@ const router = express.Router();
 router.use(validateObjectId('orderId'));
 
 router.post('/login', riderAuthController.riderLogin);
+router.get('/me', requireRiderAuth, riderAuthController.getRiderMe);
+router.post('/logout', requireRiderAuth, riderAuthController.riderLogout);
 router.get('/orders', requireRiderAuth, riderDeliveryController.listMyDeliveries);
 router.get('/orders/:orderId', requireRiderAuth, riderDeliveryController.getDeliveryDetail);
 router.patch('/orders/:orderId/status', requireRiderAuth, riderDeliveryController.markDelivered);

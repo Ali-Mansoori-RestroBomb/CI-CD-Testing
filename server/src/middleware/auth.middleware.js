@@ -2,18 +2,26 @@ import { createHash } from 'crypto';
 import { verifyToken } from '../services/auth.service.js';
 import PrintRelayKey from '../models/PrintRelayKey.js';
 import Session from '../models/Session.js';
+import { clearAuthCookie, AUTH_COOKIE, RIDER_COOKIE } from '../services/cookieAuth.js';
 
 export async function authenticate(req, res, next) {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    // Try cookie first, then fall back to Authorization header (backward compat for Socket.IO etc.)
+    let token = req.cookies?.[AUTH_COOKIE];
+    if (!token) {
+      const authHeader = req.headers.authorization;
+      if (authHeader && authHeader.startsWith('Bearer ')) {
+        token = authHeader.slice(7);
+      }
+    }
+    if (!token) {
       return res.status(401).json({ error: 'Unauthorized' });
     }
-    const token = authHeader.slice(7);
     let decoded;
     try {
       decoded = verifyToken(token);
     } catch {
+      clearAuthCookie(res, AUTH_COOKIE);
       return res.status(401).json({ error: 'Invalid or expired token' });
     }
 
@@ -93,47 +101,62 @@ export const requireRestaurant = [authenticate, requireRestaurantAuth];
  * Same as JWT restaurant auth, or Bearer token = print relay key (rbpr_…) for GET/PATCH print-jobs.
  */
 export async function authenticateRestaurantOrPrintRelay(req, res, next) {
+  // Try cookie first for JWT, then fall back to Authorization header
+  let token = req.cookies?.[AUTH_COOKIE];
   const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Unauthorized' });
+  const headerToken = (authHeader && authHeader.startsWith('Bearer ')) ? authHeader.slice(7).trim() : '';
+
+  if (!token) {
+    token = headerToken;
   }
-  const token = authHeader.slice(7).trim();
   if (!token) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
-  try {
-    const decoded = verifyToken(token);
-    req.user = {
-      id: decoded.id,
-      email: decoded.email,
-      role: decoded.role,
-      restaurantId: decoded.restaurantId || null,
-    };
-    if (!req.user.restaurantId) {
-      return res.status(403).json({ error: 'Forbidden' });
+
+  // Print relay keys (rbpr_…) only come from Authorization header, never cookies
+  const isPrintRelayKey = headerToken && headerToken.startsWith('rbpr_');
+
+  if (!isPrintRelayKey) {
+    try {
+      const decoded = verifyToken(token);
+      req.user = {
+        id: decoded.id,
+        email: decoded.email,
+        role: decoded.role,
+        restaurantId: decoded.restaurantId || null,
+      };
+      if (!req.user.restaurantId) {
+        return res.status(403).json({ error: 'Forbidden' });
+      }
+      return next();
+    } catch {
+      /* not a valid JWT — fall through to print relay check */
     }
-    return next();
-  } catch {
-    /* not a JWT */
   }
-  try {
-    const hash = createHash('sha256').update(token, 'utf8').digest('hex');
-    const doc = await PrintRelayKey.findOne({ keyHash: hash });
-    if (!doc) {
-      return res.status(401).json({ error: 'Invalid or expired token' });
+
+  // Print relay key check (from header only)
+  if (headerToken) {
+    try {
+      const hash = createHash('sha256').update(headerToken, 'utf8').digest('hex');
+      const doc = await PrintRelayKey.findOne({ keyHash: hash });
+      if (!doc) {
+        return res.status(401).json({ error: 'Invalid or expired token' });
+      }
+      req.user = {
+        id: null,
+        email: null,
+        role: 'print_relay',
+        restaurantId: doc.restaurantId.toString(),
+      };
+      doc.lastUsedAt = new Date();
+      doc.save().catch(() => {});
+      return next();
+    } catch (err) {
+      return next(err);
     }
-    req.user = {
-      id: null,
-      email: null,
-      role: 'print_relay',
-      restaurantId: doc.restaurantId.toString(),
-    };
-    doc.lastUsedAt = new Date();
-    doc.save().catch(() => {});
-    return next();
-  } catch (err) {
-    return next(err);
   }
+
+  return res.status(401).json({ error: 'Invalid or expired token' });
 }
 
 export const requireRestaurantOrPrintRelay = [authenticateRestaurantOrPrintRelay, requireRestaurantAuth];
@@ -156,11 +179,17 @@ export function assertRestaurantAccess(req, allowedRoles) {
 
 /** For rider-scoped routes: verify JWT and require role === 'rider'. Attach riderId, restaurantId. */
 export function authenticateRider(req, res, next) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  // Try cookie first, then fall back to Authorization header
+  let token = req.cookies?.[RIDER_COOKIE];
+  if (!token) {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      token = authHeader.slice(7);
+    }
+  }
+  if (!token) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
-  const token = authHeader.slice(7);
   try {
     const decoded = verifyToken(token);
     if (decoded.role !== 'rider') {
@@ -174,6 +203,7 @@ export function authenticateRider(req, res, next) {
     };
     next();
   } catch (err) {
+    clearAuthCookie(res, RIDER_COOKIE);
     return res.status(401).json({ error: 'Invalid or expired token' });
   }
 }

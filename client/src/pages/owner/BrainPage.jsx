@@ -1,0 +1,142 @@
+import { useState, useEffect, useMemo, useCallback } from 'react';
+import api from '../../api/axiosInstance.js';
+import { useAuthStore } from '../../store/authStore.js';
+import { hasPlanFeature } from '../../config/plans.js';
+import BrainTabBar from '../../components/brain/BrainTabBar.jsx';
+import BrainSectionPanel from '../../components/brain/BrainSectionPanel.jsx';
+import BrainUpgradePrompt from '../../components/brain/BrainUpgradePrompt.jsx';
+import BrainAskInline from '../../components/brain/BrainAskInline.jsx';
+import PulsePanelFull from '../../components/brain/PulsePanelFull.jsx';
+import ChurnReportPanel from '../../components/brain/ChurnReportPanel.jsx';
+import MenuDoctorPanel from '../../components/brain/MenuDoctorPanel.jsx';
+import OfferEnginePanel from '../../components/brain/OfferEnginePanel.jsx';
+import PrepPredictorPanel from '../../components/brain/PrepPredictorPanel.jsx';
+import BottlenecksPanel from '../../components/brain/BottlenecksPanel.jsx';
+import StaffInsightsPanel from '../../components/brain/StaffInsightsPanel.jsx';
+import ComplaintPatternsPanel from '../../components/brain/ComplaintPatternsPanel.jsx';
+import RevenueForecastPanel from '../../components/brain/RevenueForecastPanel.jsx';
+import PricingSuggestionsPanel from '../../components/brain/PricingSuggestionsPanel.jsx';
+
+/**
+ * Tab registry — each entry drives the tab bar, plan gating, data fetch,
+ * and panel render. Adding a new brain feature = one object here.
+ */
+const TAB_REGISTRY = [
+  // Today
+  { id: 'pulse', label: 'Daily Pulse', group: 'Today', feature: 'digest',
+    desc: 'AI-generated daily business report with revenue, orders, and action items.',
+    endpoint: (rid) => `/restaurants/${rid}/brain/pulse`,
+    Panel: PulsePanelFull },
+  { id: 'ask', label: 'Ask', group: 'Today', feature: 'brainAsk',
+    desc: 'Natural language queries about your restaurant operations.',
+    inline: true },
+  { id: 'prep', label: 'Prep Sheet', group: 'Today', feature: 'inventory',
+    desc: 'AI-predicted prep quantities by time slot for today.',
+    endpoint: (rid) => `/restaurants/${rid}/brain/prep-today`,
+    Panel: PrepPredictorPanel },
+  { id: 'bottlenecks', label: 'Bottlenecks', group: 'Today', feature: 'digest',
+    desc: 'Identifies slow-moving items causing kitchen delays.',
+    endpoint: (rid) => `/restaurants/${rid}/brain/kitchen/bottlenecks`,
+    Panel: BottlenecksPanel },
+  // Business
+  { id: 'menuDoctor', label: 'Menu Doctor', group: 'Business', feature: 'menuMatrix',
+    desc: 'Menu engineering matrix — stars, workhorses, puzzles, dogs.',
+    endpoint: (rid) => `/restaurants/${rid}/brain/menu-doctor`,
+    Panel: MenuDoctorPanel, needsRestaurantId: true },
+  { id: 'offers', label: 'Offers', group: 'Business', feature: 'deadHourOffers',
+    desc: 'AI-suggested promotions based on inventory and dead hours.',
+    endpoint: (rid) => `/restaurants/${rid}/brain/offer-suggestions`,
+    Panel: OfferEnginePanel, needsRestaurantId: true },
+  { id: 'churn', label: 'Churn', group: 'Business', feature: 'repeatCustomer',
+    desc: 'Customers at risk of not returning, with win-back suggestions.',
+    endpoint: (rid) => `/restaurants/${rid}/brain/churn`,
+    Panel: ChurnReportPanel, needsRestaurantId: true },
+  { id: 'forecast', label: 'Forecast', group: 'Business', feature: 'digest',
+    desc: 'Predicted revenue for the next 7 days.',
+    endpoint: (rid) => `/restaurants/${rid}/brain/forecast?days=7`,
+    Panel: RevenueForecastPanel },
+  // Deep Dive
+  { id: 'complaints', label: 'Complaints', group: 'Deep Dive', feature: 'digest',
+    desc: 'Recurring complaint themes and AI recommendations.',
+    endpoint: (rid) => `/restaurants/${rid}/brain/complaints/patterns`,
+    Panel: ComplaintPatternsPanel },
+  { id: 'staff', label: 'Staff', group: 'Deep Dive', feature: 'digest',
+    desc: 'Staff performance analysis and suggestions.',
+    endpoint: (rid) => `/restaurants/${rid}/brain/staff/insights`,
+    Panel: StaffInsightsPanel },
+  { id: 'pricing', label: 'Pricing', group: 'Deep Dive', feature: 'menuMatrix',
+    desc: 'AI-optimized pricing recommendations for your menu.',
+    endpoint: (rid) => `/restaurants/${rid}/brain/pricing/suggestions`,
+    Panel: PricingSuggestionsPanel },
+];
+
+export default function BrainPage() {
+  const restaurantId = useAuthStore((s) => s.user?.restaurantId);
+  const [restaurant, setRestaurant] = useState(null);
+  const [activeTab, setActiveTab] = useState('pulse');
+  const [loadingRestaurant, setLoadingRestaurant] = useState(true);
+
+  useEffect(() => {
+    if (!restaurantId) return;
+    api.get('/restaurants/me')
+      .then((r) => setRestaurant(r.data))
+      .catch(() => {})
+      .finally(() => setLoadingRestaurant(false));
+  }, [restaurantId]);
+
+  const tabBarTabs = useMemo(
+    () => TAB_REGISTRY.map(({ id, label, group }) => ({ id, label, group })),
+    []
+  );
+
+  const activeEntry = TAB_REGISTRY.find((t) => t.id === activeTab);
+  const featureAllowed = !activeEntry?.feature || !restaurant || hasPlanFeature(restaurant, activeEntry.feature);
+
+  const makeLoadFn = useCallback(
+    (entry) => () => api.get(entry.endpoint(restaurantId)).then((r) => r.data),
+    [restaurantId]
+  );
+
+  if (loadingRestaurant) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col h-full">
+      <div className="px-4 pt-4 pb-2 md:px-6">
+        <h1 className="text-xl font-bold text-gray-900">Brain</h1>
+        <p className="text-sm text-gray-500 mt-0.5">AI-powered intelligence for your restaurant</p>
+      </div>
+
+      <BrainTabBar tabs={tabBarTabs} activeTab={activeTab} onTabChange={setActiveTab} />
+
+      <div className="flex-1 overflow-y-auto p-4 md:p-6">
+        {!featureAllowed ? (
+          <BrainUpgradePrompt
+            featureLabel={activeEntry?.label || activeTab}
+            featureDescription={activeEntry?.desc || ''}
+          />
+        ) : activeEntry?.inline ? (
+          <div className="h-[calc(100vh-220px)]">
+            <BrainAskInline restaurantId={restaurantId} />
+          </div>
+        ) : (
+          <BrainSectionPanel
+            key={activeTab}
+            active
+            loadFn={makeLoadFn(activeEntry)}
+          >
+            {(props) => {
+              const { Panel } = activeEntry;
+              return <Panel {...props} {...(activeEntry.needsRestaurantId ? { restaurantId } : {})} />;
+            }}
+          </BrainSectionPanel>
+        )}
+      </div>
+    </div>
+  );
+}

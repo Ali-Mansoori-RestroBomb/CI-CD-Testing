@@ -13,6 +13,7 @@ export default function SuperadminLayout() {
     { to: '/superadmin/payments', label: 'Payments' },
     { to: '/superadmin/pipeline', label: 'Pipeline' },
     { to: '/superadmin/restaurants/new', label: 'Create restaurant' },
+    { to: '/superadmin/system-health', label: 'System Health' },
   ];
 
   if (user?.role === 'root') {

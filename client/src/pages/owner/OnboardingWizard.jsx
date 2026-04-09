@@ -242,8 +242,7 @@ export default function OnboardingWizard() {
   const handleDownloadPdf = () => {
     setError('');
     const url = `${import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1'}/restaurants/${restaurantId}/tables/qr-pdf`;
-    const token = useAuthStore.getState().token;
-    fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+    fetch(url, { credentials: 'include' })
       .then((res) => {
         if (!res.ok) throw new Error('No tables or failed to generate PDF');
         return res.blob();

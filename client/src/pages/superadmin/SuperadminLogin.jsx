@@ -25,7 +25,7 @@ export default function SuperadminLogin() {
         username,
         password,
       });
-      setAuth(data.token, data.user);
+      setAuth(data.user);
 
       if (data.mustChangePassword) {
         navigate('/superadmin/change-password', { replace: true });

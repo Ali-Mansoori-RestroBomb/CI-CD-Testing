@@ -1,5 +1,6 @@
 import Session from '../models/Session.js';
 import Staff from '../models/Staff.js';
+import { clearAuthCookie, AUTH_COOKIE, RIDER_COOKIE } from '../services/cookieAuth.js';
 
 /** GET /api/v1/restaurants/sessions — all active sessions for the restaurant */
 export async function listSessions(req, res, next) {
@@ -68,11 +69,17 @@ export async function revokeSession(req, res, next) {
 /** POST /api/v1/restaurants/sessions/logout — revoke own current session */
 export async function logoutSession(req, res, next) {
   try {
-    if (!req.tokenHash) return res.json({ success: true });
+    if (!req.tokenHash) {
+      clearAuthCookie(res, AUTH_COOKIE);
+      clearAuthCookie(res, RIDER_COOKIE);
+      return res.json({ success: true });
+    }
     await Session.updateOne(
       { tokenHash: req.tokenHash },
       { isRevoked: true, revokedAt: new Date() }
     );
+    clearAuthCookie(res, AUTH_COOKIE);
+    clearAuthCookie(res, RIDER_COOKIE);
     res.json({ success: true });
   } catch (err) {
     next(err);

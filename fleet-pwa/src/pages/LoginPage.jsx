@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { login, logout } from '../api.js';
+import { login } from '../api.js';
+import { useAuth } from '../App.jsx';
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const { setAuthed } = useAuth();
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -20,8 +22,8 @@ export default function LoginPage() {
     login(phone.trim(), password)
       .then((data) => {
         if (data.error) throw new Error(data.error);
-        localStorage.setItem('fleet_token', data.token);
         if (data.rider) localStorage.setItem('fleet_rider', JSON.stringify(data.rider));
+        setAuthed(true);
         navigate('/', { replace: true });
       })
       .catch((err) => setError(err.message || 'Login failed'))
@@ -70,7 +72,7 @@ export default function LoginPage() {
             disabled={loading}
             className="w-full rounded-lg bg-primary-600 px-4 py-2.5 font-medium text-white hover:bg-primary-700 disabled:opacity-60"
           >
-            {loading ? '…' : 'Log in'}
+            {loading ? '...' : 'Log in'}
           </button>
         </form>
       </div>

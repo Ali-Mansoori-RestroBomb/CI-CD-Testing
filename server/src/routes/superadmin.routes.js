@@ -11,6 +11,7 @@ import supportQueueRouter from './supportQueue.routes.js';
 import * as alertController from '../controllers/alert.controller.js';
 import * as superadminPaymentController from '../controllers/superadminPayment.controller.js';
 import * as leadController from '../controllers/lead.controller.js';
+import { getSystemHealth } from '../controllers/systemHealth.controller.js';
 
 const router = express.Router();
 router.use(validateObjectId('id'));
@@ -48,6 +49,7 @@ router.post('/payments', ...requirePermission('payments'), superadminPaymentCont
 router.delete('/payments/:paymentId', ...requirePermission('payments'), superadminPaymentController.deletePayment);
 router.get('/revenue', ...requirePermission('revenue'), superadminPaymentController.getRevenue);
 
+router.get('/system-health', ...requirePermission('dashboard'), getSystemHealth);
 router.patch('/admins/me/password', ...requirePermission('dashboard'), changeAdminPassword);
 router.use('/admins', adminManagementRouter);
 

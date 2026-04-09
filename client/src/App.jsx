@@ -1,4 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { lazy, Suspense, useState, useEffect } from 'react';
+import { useAuthStore } from './store/authStore.js';
 import OwnerLogin from './pages/owner/OwnerLogin.jsx';
 import ForgotPasswordPage from './pages/owner/ForgotPasswordPage.jsx';
 import SuperadminLogin from './pages/superadmin/SuperadminLogin.jsx';
@@ -32,7 +34,7 @@ import LandingPage from './pages/LandingPage.jsx';
 import LeadsPage from './pages/superadmin/LeadsPage.jsx';
 import CreateRestaurantPage from './pages/superadmin/CreateRestaurantPage.jsx';
 import RestaurantsPage from './pages/superadmin/RestaurantsPage.jsx';
-import AnalyticsPage from './pages/owner/AnalyticsPage.jsx';
+const AnalyticsPage = lazy(() => import('./pages/owner/AnalyticsPage.jsx'));
 import MenuDoctor from './pages/owner/MenuDoctor.jsx';
 import TableMapPage from './pages/owner/TableMapPage.jsx';
 import TablesPage from './pages/owner/TablesPage.jsx';
@@ -56,8 +58,24 @@ import RestaurantDetailPage from './pages/superadmin/RestaurantDetailPage.jsx';
 import PaymentsPage from './pages/superadmin/PaymentsPage.jsx';
 import RevenuePage from './pages/superadmin/RevenuePage.jsx';
 import PipelinePage from './pages/superadmin/PipelinePage.jsx';
+const SystemHealthPage = lazy(() => import('./pages/superadmin/SystemHealthPage.jsx'));
+const BrainPage = lazy(() => import('./pages/owner/BrainPage.jsx'));
 
 function App() {
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    useAuthStore.getState().restoreSession().finally(() => setReady(true));
+  }, []);
+
+  if (!ready) {
+    return (
+      <div className="flex items-center justify-center h-screen">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" />
+      </div>
+    );
+  }
+
   return (
     <BrowserRouter>
       <Routes>
@@ -70,7 +88,8 @@ function App() {
         <Route path="/" element={<OwnerLayout />}>
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="dashboard" element={<Dashboard />} />
-          <Route path="analytics" element={<AnalyticsPage />} />
+          <Route path="brain" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><BrainPage /></Suspense>} />
+          <Route path="analytics" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><AnalyticsPage /></Suspense>} />
           <Route path="menu-doctor" element={<MenuDoctor />} />
           <Route path="menu" element={<MenuManager />} />
           <Route path="menu/upsell" element={<UpsellConfig />} />
@@ -121,6 +140,7 @@ function App() {
           <Route path="payments" element={<PaymentsPage />} />
           <Route path="revenue" element={<RevenuePage />} />
           <Route path="admins" element={<AdminManagementPage />} />
+          <Route path="system-health" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><SystemHealthPage /></Suspense>} />
         </Route>
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
