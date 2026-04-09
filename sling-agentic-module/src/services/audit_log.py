@@ -19,13 +19,14 @@ async def _get_audit_pool() -> AsyncConnectionPool | None:
         return None
     if _audit_pool is None:
         try:
-            _audit_pool = AsyncConnectionPool(
+            pool = AsyncConnectionPool(
                 conninfo=settings.database_url,
                 min_size=1,
                 max_size=2,
                 kwargs={"autocommit": True},
             )
-            await _audit_pool.open()
+            await pool.open()
+            _audit_pool = pool
         except Exception as e:
             log.warning("brain_audit_pool_init_failed", error=str(e))
             return None

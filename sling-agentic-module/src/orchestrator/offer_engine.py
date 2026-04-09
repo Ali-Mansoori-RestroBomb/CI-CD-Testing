@@ -221,7 +221,7 @@ async def generate_offer_suggestions(restaurant_id: str) -> list[dict]:
     """Return suggestion dicts for dashboard (not persisted)."""
     db = _get_db()
     restaurant_name = "your restaurant"
-    if db:
+    if db is not None:
         r = await db["restaurants"].find_one({"_id": _parse_rid(restaurant_id)}, {"name": 1})
         if r:
             restaurant_name = r.get("name") or restaurant_name
