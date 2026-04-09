@@ -7,14 +7,14 @@ export default function InventoryAlertBanner({ restaurantId }) {
   useEffect(() => {
     if (!restaurantId) return;
     axios
-      .get(`/restaurants/${restaurantId}/inventory/alerts`)
+      .get(`/restaurants/${restaurantId}/brain/inventory-alerts`)
       .then((r) => setData(r.data))
       .catch(() => setData(null));
   }, [restaurantId]);
 
   if (!data || !data.total) return null;
 
-  const alerts = data.alerts || [];
+  const alerts = data.all_alerts || [];
 
   return (
     <div
@@ -32,18 +32,16 @@ export default function InventoryAlertBanner({ restaurantId }) {
             : `${data.total} inventory alert${data.total !== 1 ? 's' : ''}`}
         </p>
         <div className="mt-1 space-y-0.5">
-          {alerts.slice(0, 3).map((a) => (
-            <p key={a._id} className="text-xs text-gray-600">
-              <span className="font-medium text-gray-800">{a.ingredientName}</span>
+          {alerts.slice(0, 3).map((a, i) => (
+            <p key={a.id || i} className="text-xs text-gray-600">
+              <span className="font-medium text-gray-800">{a.name}</span>
               {': '}
-              {a.suggestedAction ||
-                (a.alertType === 'expiring'
-                  ? `expires in ${a.details?.daysUntilExpiry ?? '?'} days`
-                  : a.alertType === 'low_stock'
-                    ? 'low stock'
-                    : a.alertType === 'overstock'
-                      ? 'overstocked'
-                      : 'waste pattern detected')}
+              {a.action ||
+                (a.alert_type === 'expiring'
+                  ? `expires in ${a.days_until_expiry ?? '?'} days`
+                  : a.alert_type === 'low_stock'
+                    ? `low stock (${a.current_stock} ${a.unit})`
+                    : a.alert_type)}
             </p>
           ))}
         </div>

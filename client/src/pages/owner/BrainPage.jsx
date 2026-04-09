@@ -16,6 +16,7 @@ import StaffInsightsPanel from '../../components/brain/StaffInsightsPanel.jsx';
 import ComplaintPatternsPanel from '../../components/brain/ComplaintPatternsPanel.jsx';
 import RevenueForecastPanel from '../../components/brain/RevenueForecastPanel.jsx';
 import PricingSuggestionsPanel from '../../components/brain/PricingSuggestionsPanel.jsx';
+import InventoryAlertsPanel from '../../components/brain/InventoryAlertsPanel.jsx';
 
 /**
  * Tab registry — each entry drives the tab bar, plan gating, data fetch,
@@ -34,6 +35,10 @@ const TAB_REGISTRY = [
     desc: 'AI-predicted prep quantities by time slot for today.',
     endpoint: (rid) => `/restaurants/${rid}/brain/prep-today`,
     Panel: PrepPredictorPanel },
+  { id: 'inventory', label: 'Inventory', group: 'Today', feature: 'inventory',
+    desc: 'AI-detected low stock and expiring ingredient alerts.',
+    endpoint: (rid) => `/restaurants/${rid}/brain/inventory-alerts`,
+    Panel: InventoryAlertsPanel },
   { id: 'bottlenecks', label: 'Bottlenecks', group: 'Today', feature: 'digest',
     desc: 'Identifies slow-moving items causing kitchen delays.',
     endpoint: (rid) => `/restaurants/${rid}/brain/kitchen/bottlenecks`,
