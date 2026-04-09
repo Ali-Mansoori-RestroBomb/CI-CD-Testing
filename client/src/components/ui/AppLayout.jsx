@@ -31,6 +31,7 @@ import {
   IconMenuDoctor,
   IconSupport,
   IconLaunchpad,
+  IconBrain,
 } from '../icons/index.jsx';
 
 const ICON_MAP = {
@@ -65,6 +66,7 @@ const ICON_MAP = {
   '/ordering-flow': IconRoute,
   '/combo-templates': IconLayers,
   '/prep-today': IconPrepToday,
+  '/brain': IconBrain,
   '/menu-doctor': IconMenuDoctor,
   '/support': IconSupport,
   '/launchpad': IconLaunchpad,
