@@ -11,7 +11,7 @@ import structlog
 from bson import ObjectId
 
 from src.config.database import get_mongo_client
-from src.services.supabase_client import _get_pool
+from src.services.supabase_client import get_connection
 
 log = structlog.get_logger()
 
@@ -133,11 +133,10 @@ def _build_predictions(orders: list[dict]) -> dict:
 
 
 async def _store_prediction(restaurant_id: str, pred_date: date, content: dict) -> None:
-    pool = await _get_pool()
-    if pool is None:
-        return
     try:
-        async with pool.connection() as conn:
+        async with get_connection() as conn:
+            if conn is None:
+                return
             async with conn.cursor() as cur:
                 await cur.execute(
                     """
@@ -184,11 +183,10 @@ async def get_prep_prediction(restaurant_id: str, for_date: date | None = None) 
     """Fetch prep prediction JSON from Supabase (content column only)."""
     if for_date is None:
         for_date = date.today()
-    pool = await _get_pool()
-    if pool is None:
-        return None
     try:
-        async with pool.connection() as conn:
+        async with get_connection() as conn:
+            if conn is None:
+                return None
             async with conn.cursor() as cur:
                 await cur.execute(
                     "SELECT content FROM prep_predictions WHERE restaurant_id = %s AND pred_date = %s",

@@ -10,7 +10,7 @@ import structlog
 from bson import ObjectId
 
 from src.config.database import get_mongo_client
-from src.services.supabase_client import _get_pool
+from src.services.supabase_client import get_connection
 
 log = structlog.get_logger()
 
@@ -158,11 +158,10 @@ def _score_customer(
 
 
 async def _replace_stored_scores(restaurant_id: str, scores: list[dict]) -> None:
-    pool = await _get_pool()
-    if pool is None:
-        return
     try:
-        async with pool.connection() as conn:
+        async with get_connection() as conn:
+            if conn is None:
+                return
             async with conn.cursor() as cur:
                 await cur.execute(
                     "DELETE FROM customer_churn_scores WHERE restaurant_id = %s",
@@ -259,11 +258,10 @@ async def run_churn_scan(restaurant_id: str) -> dict:
 
 async def get_churn_report(restaurant_id: str) -> dict | None:
     """Fetch latest churn report from Supabase (does not re-scan)."""
-    pool = await _get_pool()
-    if pool is None:
-        return None
     try:
-        async with pool.connection() as conn:
+        async with get_connection() as conn:
+            if conn is None:
+                return None
             async with conn.cursor() as cur:
                 await cur.execute(
                     """

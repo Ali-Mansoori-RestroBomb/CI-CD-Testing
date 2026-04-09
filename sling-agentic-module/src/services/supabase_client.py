@@ -20,26 +20,66 @@ async def _get_pool() -> AsyncConnectionPool | None:
         return None
     if _pool is None:
         try:
-            _pool = AsyncConnectionPool(
+            pool = AsyncConnectionPool(
                 conninfo=settings.database_url,
                 min_size=1,
                 max_size=4,
                 kwargs={"row_factory": dict_row},
             )
-            await _pool.open()
+            await pool.open()
+            _pool = pool
         except Exception as e:
             log.warning("supabase_pool_init_failed", error=str(e))
             return None
     return _pool
 
 
-async def check_pool_status() -> str:
-    """Health check: returns 'connected', 'not_configured', or 'error: ...'."""
+def _invalidate_pool() -> None:
+    """Reset the cached pool so the next _get_pool() call recreates it."""
+    global _pool
+    if _pool is not None:
+        log.warning("supabase_pool_invalidated")
+        old = _pool
+        _pool = None
+        try:
+            import asyncio
+            asyncio.get_event_loop().create_task(old.close())
+        except Exception:
+            pass
+
+
+from contextlib import asynccontextmanager
+
+
+@asynccontextmanager
+async def get_connection():
+    """Get a Supabase connection. Auto-invalidates pool on failure.
+
+    Usage:
+        async with get_connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(...)
+
+    Yields None if pool is unavailable (caller must check).
+    """
     pool = await _get_pool()
     if pool is None:
-        return "not_configured"
+        yield None
+        return
     try:
         async with pool.connection() as conn:
+            yield conn
+    except Exception:
+        _invalidate_pool()
+        raise
+
+
+async def check_pool_status() -> str:
+    """Health check: returns 'connected', 'not_configured', or 'error: ...'."""
+    try:
+        async with get_connection() as conn:
+            if conn is None:
+                return "not_configured"
             async with conn.cursor() as cur:
                 await cur.execute("SELECT 1")
         return "connected"
@@ -53,11 +93,10 @@ async def upsert_customer_profile(
     name: str | None = None,
 ) -> dict | None:
     """Upsert customer_profiles. Returns profile row or None."""
-    pool = await _get_pool()
-    if pool is None:
-        return None
     try:
-        async with pool.connection() as conn:
+        async with get_connection() as conn:
+            if conn is None:
+                return None
             async with conn.cursor() as cur:
                 await cur.execute(
                     """
@@ -82,11 +121,10 @@ async def upsert_customer_profile(
 
 async def get_customer_profile(restaurant_id: str, phone_hash: str) -> dict | None:
     """Fetch customer_profile by restaurant_id and phone_hash."""
-    pool = await _get_pool()
-    if pool is None:
-        return None
     try:
-        async with pool.connection() as conn:
+        async with get_connection() as conn:
+            if conn is None:
+                return None
             async with conn.cursor() as cur:
                 await cur.execute(
                     """
@@ -111,11 +149,10 @@ async def get_customer_memories(
     memory_types: list[str] | None = None,
 ) -> list[dict]:
     """Fetch customer_memories, optionally filtered by type."""
-    pool = await _get_pool()
-    if pool is None:
-        return []
     try:
-        async with pool.connection() as conn:
+        async with get_connection() as conn:
+            if conn is None:
+                return []
             async with conn.cursor() as cur:
                 if memory_types:
                     await cur.execute(
@@ -183,9 +220,6 @@ async def update_customer_profile_memory(
     preferred_mood: str | None = None,
 ) -> bool:
     """Update last order, merged favorites, and optional mood. Does not change visit_count."""
-    pool = await _get_pool()
-    if pool is None:
-        return False
     row = await get_customer_profile(restaurant_id, phone_hash)
     if not row:
         log.warning("update_customer_memory_no_profile", restaurant_id=restaurant_id[:16])
@@ -223,7 +257,9 @@ async def update_customer_profile_memory(
         new_name = str(name).strip()[:200]
 
     try:
-        async with pool.connection() as conn:
+        async with get_connection() as conn:
+            if conn is None:
+                return False
             async with conn.cursor() as cur:
                 await cur.execute(
                     """
@@ -257,13 +293,12 @@ def _training_sql_columns(keys: tuple[str, ...]) -> str:
 async def insert_training_data(row: dict) -> bool:
     """Insert one training example. Fire-and-forget safe; returns False on error."""
     try:
-        pool = await _get_pool()
-        if pool is None:
-            return False
-        keys = tuple(row.keys())
-        cols = _training_sql_columns(keys)
-        placeholders = ", ".join(f"%({k})s" for k in keys)
-        async with pool.connection() as conn:
+        async with get_connection() as conn:
+            if conn is None:
+                return False
+            keys = tuple(row.keys())
+            cols = _training_sql_columns(keys)
+            placeholders = ", ".join(f"%({k})s" for k in keys)
             async with conn.cursor() as cur:
                 await cur.execute(
                     f"INSERT INTO training_data ({cols}) VALUES ({placeholders})",

@@ -4,19 +4,17 @@ from __future__ import annotations
 
 import structlog
 
-from src.services.supabase_client import _get_pool
+from src.services.supabase_client import get_connection
 
 log = structlog.get_logger()
 
 
 async def get_brain_stats(restaurant_id: str) -> dict:
     """Get brain usage statistics for a restaurant from Supabase audit/training tables."""
-    pool = await _get_pool()
-    if pool is None:
-        return {"stats": {}, "available": False, "reason": "database_unavailable"}
-
     try:
-        async with pool.connection() as conn:
+        async with get_connection() as conn:
+            if conn is None:
+                return {"stats": {}, "available": False, "reason": "database_unavailable"}
             async with conn.cursor() as cur:
                 # Total brain actions (from audit log)
                 await cur.execute(

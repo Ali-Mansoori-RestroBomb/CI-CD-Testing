@@ -11,7 +11,7 @@ from bson import ObjectId
 
 from src.config.database import get_mongo_client
 from src.config.settings import settings
-from src.services.supabase_client import _get_pool
+from src.services.supabase_client import get_connection
 
 log = structlog.get_logger()
 
@@ -182,11 +182,10 @@ async def _generate_action(alert: dict, restaurant_name: str) -> str:
 
 
 async def _persist_alerts(restaurant_id: str, alerts: list[dict]) -> None:
-    pool = await _get_pool()
-    if pool is None:
-        return
     try:
-        async with pool.connection() as conn:
+        async with get_connection() as conn:
+            if conn is None:
+                return
             async with conn.cursor() as cur:
                 await cur.execute(
                     "DELETE FROM inventory_alerts WHERE restaurant_id = %s AND status = 'pending'",
@@ -287,17 +286,16 @@ async def get_inventory_alerts(restaurant_id: str, *, persist: bool = True) -> d
         if internal:
             await _persist_alerts(restaurant_id, internal)
         else:
-            pool = await _get_pool()
-            if pool is not None:
-                try:
-                    async with pool.connection() as conn:
+            try:
+                async with get_connection() as conn:
+                    if conn is not None:
                         async with conn.cursor() as cur:
                             await cur.execute(
                                 "DELETE FROM inventory_alerts WHERE restaurant_id = %s AND status = 'pending'",
                                 (restaurant_id,),
                             )
-                except Exception as e:
-                    log.warning("clear_inventory_alerts_failed", error=str(e))
+            except Exception as e:
+                log.warning("clear_inventory_alerts_failed", error=str(e))
     return result
 
 

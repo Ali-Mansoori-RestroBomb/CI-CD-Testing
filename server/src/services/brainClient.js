@@ -24,6 +24,10 @@ const BRAIN_OFFER_ENGINE_TIMEOUT_MS = 120000;
 const BRAIN_PREP_TIMEOUT_MS = 120000;
 /** Profile memory update — fire-and-forget from order completion; allow extra time for DB merge. */
 const BRAIN_CUSTOMER_MEMORY_TIMEOUT_MS = 8000;
+/** Pricing suggestions — Mongo aggregation + optional LLM call. */
+const BRAIN_PRICING_TIMEOUT_MS = 30000;
+/** Review response — LLM generation. */
+const BRAIN_REVIEW_TIMEOUT_MS = 15000;
 
 /**
  * POST to brain (non-streaming). Returns parsed JSON or null on failure.
@@ -127,7 +131,7 @@ async function streamPost(path, data, req, res) {
  * chat: streaming SSE for future use (data, req, res).
  */
 export const brain = {
-  chatSync: (data) => post('/brain/chat', data),
+  chatSync: (data) => post('/brain/chat', data, BRAIN_REVIEW_TIMEOUT_MS),
   chat: (data, req, res) => streamPost('/brain/chat', data, req, res),
   mood: (data) => post('/brain/mood', data),
   search: (data) => post('/brain/search', data),
@@ -149,7 +153,7 @@ export const brain = {
       `/brain/menu-doctor/${restaurantId}${refresh ? '?refresh=true' : ''}`,
       BRAIN_PULSE_GENERATE_TIMEOUT_MS
     ),
-  reviewResponse: (data) => post('/brain/review-response', data),
+  reviewResponse: (data) => post('/brain/review-response', data, BRAIN_REVIEW_TIMEOUT_MS),
   inventoryAlerts: (restaurantId) =>
     get(`/brain/inventory/alerts/${restaurantId}`, BRAIN_INVENTORY_ALERTS_TIMEOUT_MS),
   scanInventory: (data) => post('/brain/inventory/scan', data, BRAIN_INVENTORY_SCAN_TIMEOUT_MS),
@@ -164,7 +168,7 @@ export const brain = {
   generateOffer: (data) => post('/brain/offers/generate', data, BRAIN_OFFER_ENGINE_TIMEOUT_MS),
   offerSuggestions: (restaurantId) =>
     get(`/brain/offers/suggestions/${restaurantId}`, BRAIN_OFFER_ENGINE_TIMEOUT_MS),
-  pricingSuggestions: (restaurantId) => get(`/brain/pricing/suggestions/${restaurantId}`),
+  pricingSuggestions: (restaurantId) => get(`/brain/pricing/suggestions/${restaurantId}`, BRAIN_PRICING_TIMEOUT_MS),
   /** Cached or on-the-fly prep sheet for a calendar day (dateStr YYYY-MM-DD optional). */
   getPrepPrediction: (restaurantId, dateStr) =>
     get(

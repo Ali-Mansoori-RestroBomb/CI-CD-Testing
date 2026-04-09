@@ -13,7 +13,7 @@ from bson import ObjectId
 from src.config.database import get_mongo_client
 from src.config.settings import settings
 from src.orchestrator.inventory_alerts import compute_inventory_alerts, format_inventory_warnings_for_pulse
-from src.services.supabase_client import _get_pool
+from src.services.supabase_client import get_connection
 
 log = structlog.get_logger()
 
@@ -208,11 +208,10 @@ def _build_dish_map(orders: list[dict]) -> dict[str, dict]:
 
 async def _store_pulse(restaurant_id: str, pulse_date: date, content: dict) -> bool:
     """Upsert pulse into daily_pulses."""
-    pool = await _get_pool()
-    if pool is None:
-        return False
     try:
-        async with pool.connection() as conn:
+        async with get_connection() as conn:
+            if conn is None:
+                return False
             async with conn.cursor() as cur:
                 await cur.execute(
                     """
@@ -363,11 +362,10 @@ async def get_pulse(restaurant_id: str, pulse_date: date | None = None) -> dict 
     """Fetch pulse from daily_pulses. Returns content or None."""
     if pulse_date is None:
         pulse_date = today_ist()
-    pool = await _get_pool()
-    if pool is None:
-        return None
     try:
-        async with pool.connection() as conn:
+        async with get_connection() as conn:
+            if conn is None:
+                return None
             async with conn.cursor() as cur:
                 await cur.execute(
                     """

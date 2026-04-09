@@ -37,14 +37,12 @@ async def execute_inventory_action(restaurant_id: str, action_type: str, item_id
     - dismiss: Dismiss an alert
     - acknowledge: Mark alert as seen
     """
-    from src.services.supabase_client import _get_pool
-
-    pool = await _get_pool()
-    if pool is None:
-        return {"success": False, "error": "Database unavailable"}
+    from src.services.supabase_client import get_connection
 
     try:
-        async with pool.connection() as conn:
+        async with get_connection() as conn:
+            if conn is None:
+                return {"success": False, "error": "Database unavailable"}
             async with conn.cursor() as cur:
                 if action_type == "dismiss":
                     await cur.execute(

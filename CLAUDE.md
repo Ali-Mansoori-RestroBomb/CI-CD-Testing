@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **RestroBomb** (formerly TableOS) is a restaurant SaaS platform. Customers scan a table QR code, open the Customer PWA (no app install), order, and track live. The kitchen sees orders on a KDS in real time. Owners manage everything from the Dashboard.
 
-Monorepo with 4 separate apps + E2E tests, all sharing one backend:
+Monorepo with 4 separate apps + AI brain microservice + E2E tests, all sharing one backend:
 
 | Directory | App | Default Port |
 |-----------|-----|-------------|
@@ -14,6 +14,7 @@ Monorepo with 4 separate apps + E2E tests, all sharing one backend:
 | `client/` | Owner/staff/superadmin dashboard (React + Vite + Tailwind + Zustand) | 5173 |
 | `customer-pwa/` | Customer scan-to-order PWA (React + Vite + Tailwind, installable) | 5174 |
 | `fleet-pwa/` | Rider delivery app (React + Vite + Tailwind) | 5175 |
+| `sling-agentic-module/` | AI Brain (Python + FastAPI + LangGraph) | 8080 |
 | `e2e/` | Playwright full-flow tests | — |
 
 ## Development Commands
@@ -24,6 +25,7 @@ cd server
 npm run dev          # node --watch server.js (hot reload)
 npm run dev:cluster  # cluster mode with hot reload
 npm run seed         # create superadmin (run once after first deploy or DB reset)
+npm run preflight    # deploy preflight check (env vars, routes, brainClient)
 npm start            # production
 ```
 
@@ -49,6 +51,14 @@ npm run dev
 npm run build
 ```
 
+### Sling Brain (AI Microservice)
+```bash
+cd sling-agentic-module
+source .venv/bin/activate
+uvicorn src.app:app --host 0.0.0.0 --port 8080 --reload
+```
+Requires `.env` with `MONGODB_URI`, `DATABASE_URL` (Supabase Postgres), `ANTHROPIC_API_KEY`. See `sling-agentic-module/.env.example`.
+
 ### E2E Tests (Playwright)
 ```bash
 cd e2e
@@ -70,6 +80,13 @@ E2E requires `.env.e2e` in `e2e/` with `E2E_BASE_URL_DASHBOARD`, `E2E_BASE_URL_P
 - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_EMAIL` — Web Push
 - `CLAUDE_API_KEY` — Anthropic SDK for AI mood/chat/digest (Growth+ features)
 - `CLAUDE_DAILY_MAX_CALLS` — optional in-memory daily cap on Claude API calls (resets on restart)
+- `BRAIN_URL` — Sling brain service URL (default `http://127.0.0.1:8080`)
+
+**`sling-agentic-module/.env`**:
+- `MONGODB_URI` — same MongoDB as server
+- `DATABASE_URL` — Supabase Postgres connection string (for customer profiles, inventory alerts, training data)
+- `ANTHROPIC_API_KEY` — Claude API key for LLM features
+- `PRIMARY_MODEL` — default Claude model (e.g. `claude-haiku-4-5-20251001`)
 
 **`client/.env`** and **`customer-pwa/.env`**:
 - `VITE_API_BASE_URL` — e.g. `http://localhost:5000/api/v1`
@@ -93,6 +110,8 @@ E2E requires `.env.e2e` in `e2e/` with `E2E_BASE_URL_DASHBOARD`, `E2E_BASE_URL_P
 
 **Services** (`src/services/`):
 - `auth.service.js` — JWT sign/verify
+- `brainClient.js` — HTTP proxy to Sling FastAPI (get/post/streamPost with per-endpoint timeouts: 5s default, 15s review/chat, 30s pricing, 60s inventory, 120s scan/churn/pulse)
+- `brainBudget.js` — per-restaurant daily AI call limits by plan tier
 - `cron.service.js` — complaint escalation (15 min), WhatsApp review nudge (15 min), weekly AI digest (Mon 8AM IST), mood presets refresh
 - `digest.service.js` — Claude weekly digest generation
 - `claudeBudget.js` — optional in-memory daily cap for Claude API calls
@@ -107,6 +126,62 @@ E2E requires `.env.e2e` in `e2e/` with `E2E_BASE_URL_DASHBOARD`, `E2E_BASE_URL_P
 **Socket** (`src/sockets/order.socket.js`): emits `order:new` (kitchen), `order:updated` (customer tracking), `session:closed` (customer goodbye), `group:cart_updated` (group members). Redis adapter is available for cluster mode.
 
 **Plan-gating:** AI features (Mood Engine, Menu Chat, Weekly Digest), delivery, group ordering, waitlist, CSV import, full analytics, invoice PDF, web push are Growth+ only. Checked in controllers against `restaurant.plan.tier` and `restaurant.plan.isActive`.
+
+**Brain proxy** (`src/services/brainClient.js`): HTTP client for Sling FastAPI. Methods: `get()`, `post()`, `streamPost()` (SSE). Returns `null` on failure → controllers return 503. Custom timeouts per endpoint (5s default, 120s for heavy operations like scan/pulse/churn).
+
+**Brain routes** (`src/routes/brain.routes.js`): 21 endpoints under `/api/v1/restaurants/:rid/brain/*`. All require `requireOwnerOrManager` + `requireActivePlan` + `requirePlanFeature`. Controller at `src/controllers/brain.controller.js`.
+
+### Sling Brain (`sling-agentic-module/src/`)
+
+Python FastAPI microservice running at port 8080 (internal only). Node.js proxies all brain requests via `brainClient.js`.
+
+**App entry** (`src/app.py`): Registers 20 routers, initializes LangGraph agent + MongoDB on startup.
+
+**Routes** (`src/routes/`): Each route file maps to one brain feature. Routes call orchestrators which do MongoDB aggregation + optional LLM augmentation.
+
+**Orchestrators** (`src/orchestrator/`): Business logic layer. Key orchestrators:
+- `pulse.py` — daily pulse (revenue, orders, alerts, predictions)
+- `ask.py` + `ask_classifier.py` — "Ask Your Restaurant" (tier-1 orchestrator, tier-2 LangGraph agent)
+- `menu_doctor.py` — star/puzzle/dog/workhorse quadrant analysis
+- `inventory_alerts.py` — low-stock + near-expiry detection from MongoDB ingredients
+- `inventory_scan.py` — full scan + Supabase persist
+- `offer_engine.py` — expiring stock + slow items → discount suggestions
+- `customer_nudge.py` — idle/first_add/pre_checkout/post_order nudges
+- `churn.py` — customer churn risk scoring
+- `prep_predictor.py` — daily prep quantity predictions
+- `revenue_forecast.py`, `kitchen.py`, `staff_insights.py`, `complaint_patterns.py`, `pricing_suggestions.py`, `review_responder.py`, `brain_stats.py`
+
+**Agent** (`src/agent/`): LangGraph-based agent for complex "Ask Your Restaurant" queries. Uses tool calling with owner tools (`src/tools/owner_tools.py`) for read/write operations.
+
+**LLM** (`src/llm/`): Provider abstraction supporting Anthropic Claude. Rate limiter and guardrails included.
+
+**Storage**: MongoDB (primary data — orders, menu, staff, ingredients) + Supabase Postgres (customer profiles, churn scores, inventory alerts, training data, prep predictions, menu doctor reports).
+
+**21 Brain Endpoints** (all under `/api/v1/restaurants/:rid/brain/`):
+
+| Endpoint | Method | Feature |
+|----------|--------|---------|
+| `pulse` | GET | Daily pulse dashboard |
+| `ask` | POST | Ask Your Restaurant (SSE stream) |
+| `ask/confirm` | POST | Confirm write action from Ask |
+| `menu-doctor` | GET | Menu quadrant analysis |
+| `kitchen/bottlenecks` | GET | Kitchen bottleneck detection |
+| `kitchen/sequence` | POST | Order cook sequence |
+| `staff/insights` | GET | Staff performance analysis |
+| `complaints/patterns` | GET | Complaint pattern analysis |
+| `forecast` | GET | Revenue forecast (7-30 days) |
+| `pricing/suggestions` | GET | Menu pricing suggestions |
+| `churn` | GET | Customer churn report |
+| `prep-today` | GET | Daily prep predictions |
+| `inventory-alerts` | GET | Low stock + expiring alerts |
+| `inventory/scan` | POST | Full inventory scan |
+| `inventory/action` | POST | Dismiss/acknowledge alert |
+| `offer-suggestions` | GET | AI offer suggestions |
+| `offer-suggestions/activate` | POST | Activate an offer in MongoDB |
+| `nudge` | POST | Customer nudge (4 triggers) |
+| `reorder` | POST | Reorder suggestions |
+| `review-response` | POST | AI review response |
+| `stats` | GET | Brain usage statistics |
 
 ### Client Dashboard (`client/src/`)
 
@@ -148,3 +223,6 @@ All Mongoose models are in `server/src/models/`. Key relationships:
 - Images are uploaded to Digital Ocean Spaces (S3-compatible); local `uploads/` folder is used as a fallback/static mount.
 - CORS allows all `localhost:517x` ports automatically for dev; production origins are controlled by `CLIENT_URL`, `PWA_URL`, and `PWA_DOMAIN` env vars.
 - Superadmin login at `/superadmin/login` (client); uses a separate JWT with role `superadmin`.
+- Auth uses httpOnly cookies (`rb_auth`) alongside `Authorization: Bearer` headers for brain endpoints.
+- Brain endpoints use plan-feature gating (`requirePlanFeature`) — features like `brainAsk`, `menuMatrix`, `inventory`, `deadHourOffers`, `repeatCustomer`, `digest`.
+- Supabase migrations are in `sling-agentic-module/supabase/migrations/` (6 migration files).

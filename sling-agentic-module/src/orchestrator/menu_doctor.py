@@ -12,7 +12,7 @@ from bson import ObjectId
 
 from src.config.database import get_mongo_client
 from src.config.settings import settings
-from src.services.supabase_client import _get_pool
+from src.services.supabase_client import get_connection
 
 log = structlog.get_logger()
 
@@ -221,11 +221,10 @@ JSON object:"""
 
 
 async def _store_report(restaurant_id: str, report: dict) -> None:
-    pool = await _get_pool()
-    if pool is None:
-        return
     try:
-        async with pool.connection() as conn:
+        async with get_connection() as conn:
+            if conn is None:
+                return
             async with conn.cursor() as cur:
                 await cur.execute(
                     """
@@ -242,11 +241,10 @@ async def _store_report(restaurant_id: str, report: dict) -> None:
 
 
 async def _get_cached_report(restaurant_id: str) -> dict | None:
-    pool = await _get_pool()
-    if pool is None:
-        return None
     try:
-        async with pool.connection() as conn:
+        async with get_connection() as conn:
+            if conn is None:
+                return None
             async with conn.cursor() as cur:
                 await cur.execute(
                     """
