@@ -75,6 +75,79 @@ function InventoryFormDrawer({ open, onClose, title, subtitle, children }) {
   );
 }
 
+function InventoryOfferSuggestions({ restaurantId }) {
+  const [offers, setOffers] = useState([]);
+  const [activatingKey, setActivatingKey] = useState(null);
+
+  const load = useCallback(() => {
+    if (!restaurantId) return;
+    axios
+      .get(`/restaurants/${restaurantId}/brain/offer-suggestions`)
+      .then((r) => {
+        const all = r.data?.suggestions ?? (Array.isArray(r.data) ? r.data : []);
+        setOffers(all.filter((s) => s.trigger === 'expiring_stock'));
+      })
+      .catch(() => setOffers([]));
+  }, [restaurantId]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const activate = async (s) => {
+    const key = `${s.trigger}|${s.label}`;
+    setActivatingKey(key);
+    try {
+      await axios.post(`/restaurants/${restaurantId}/brain/offer-suggestions/activate`, {
+        label: s.label,
+        type: s.type,
+        value: s.value,
+        item_ids: s.item_ids || [],
+        duration_minutes: s.duration_minutes ?? 240,
+        trigger: s.trigger,
+      });
+      load();
+    } catch {
+      // silent
+    } finally {
+      setActivatingKey(null);
+    }
+  };
+
+  if (!offers.length) return null;
+
+  return (
+    <div className="mb-4 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3">
+      <p className="text-sm font-semibold text-violet-900 mb-2">
+        AI Offer Suggestions — Expiring Stock
+      </p>
+      <div className="space-y-2">
+        {offers.map((s) => {
+          const key = `${s.trigger}|${s.label}`;
+          const hours = Math.round((s.duration_minutes || 240) / 60);
+          return (
+            <div key={key} className="flex items-center justify-between gap-3 rounded-lg bg-white border border-violet-100 px-3 py-2">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-gray-800">{s.label}</p>
+                <p className="text-xs text-gray-500">
+                  {s.type === 'percentage' ? `${s.value}% off` : `₹${s.value} off`} · {hours}h window
+                  {s.target_items?.length > 0 && ` · ${s.target_items.join(', ')}`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => activate(s)}
+                disabled={activatingKey === key}
+                className="shrink-0 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-700 disabled:opacity-60"
+              >
+                {activatingKey === key ? 'Activating...' : 'Activate'}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export default function InventoryPage() {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
@@ -94,6 +167,7 @@ export default function InventoryPage() {
     <div>
       <PageHeader title="Inventory" subtitle="Manage stock, ingredients, suppliers, recipes, and purchase orders" />
       <InventoryAlertBanner restaurantId={restaurantId} />
+      <InventoryOfferSuggestions restaurantId={restaurantId} />
       <div className="mb-6 flex gap-1 overflow-x-auto border-b border-gray-200">
         {TABS.map((t) => (
           <button
