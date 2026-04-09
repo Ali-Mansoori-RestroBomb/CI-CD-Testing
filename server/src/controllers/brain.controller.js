@@ -346,3 +346,127 @@ export async function getMenuDoctor(req, res, next) {
     next(err);
   }
 }
+
+export async function getKitchenSequence(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const { order_ids } = req.body ?? {};
+    const data = await brain.sequenceOrders({
+      restaurant_id: restaurantId,
+      order_ids: Array.isArray(order_ids) ? order_ids : [],
+    });
+    if (!data) {
+      return res.status(503).json({ error: 'Brain temporarily unavailable' });
+    }
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getNudge(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const { trigger, cart_items } = req.body ?? {};
+    const data = await brain.nudge({
+      restaurant_id: restaurantId,
+      trigger: trigger || 'idle',
+      cart_items: Array.isArray(cart_items) ? cart_items : undefined,
+    });
+    if (!data) {
+      return res.status(503).json({ error: 'Brain temporarily unavailable' });
+    }
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getReorder(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const { customer_phone_hash } = req.body ?? {};
+    if (!customer_phone_hash) {
+      return res.status(400).json({ error: 'customer_phone_hash required' });
+    }
+    const data = await brain.reorder({
+      restaurant_id: restaurantId,
+      customer_phone_hash,
+    });
+    if (!data) {
+      return res.status(503).json({ error: 'Brain temporarily unavailable' });
+    }
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getReviewResponse(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const { review_text, rating, customer_name } = req.body ?? {};
+    if (!review_text) {
+      return res.status(400).json({ error: 'review_text required' });
+    }
+    const data = await brain.reviewResponse({
+      restaurant_id: restaurantId,
+      review_text,
+      rating: typeof rating === 'number' ? rating : undefined,
+      customer_name: customer_name || undefined,
+    });
+    if (!data) {
+      return res.status(503).json({ error: 'Brain temporarily unavailable' });
+    }
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getBrainStats(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const data = await brain.stats(restaurantId);
+    if (!data) {
+      return res.status(503).json({ error: 'Brain temporarily unavailable' });
+    }
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function scanInventory(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const data = await brain.scanInventory({ restaurant_id: restaurantId });
+    if (!data) {
+      return res.status(503).json({ error: 'Brain temporarily unavailable' });
+    }
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function inventoryAction(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const { action_type, item_id } = req.body ?? {};
+    if (!action_type || !item_id) {
+      return res.status(400).json({ error: 'action_type and item_id required' });
+    }
+    const data = await brain.inventoryAction({
+      restaurant_id: restaurantId,
+      action_type,
+      item_id,
+    });
+    if (!data) {
+      return res.status(503).json({ error: 'Brain temporarily unavailable' });
+    }
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}

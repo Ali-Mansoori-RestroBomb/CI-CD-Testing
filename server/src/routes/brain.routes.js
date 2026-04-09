@@ -105,5 +105,54 @@ router.post(
   requirePlanFeature('brainAsk'),
   brainController.confirmAskAction
 );
+router.post(
+  '/:restaurantId/brain/kitchen/sequence',
+  requireOwnerOrManager,
+  requireActivePlan,
+  requirePlanFeature('digest'),
+  brainController.getKitchenSequence
+);
+router.post(
+  '/:restaurantId/brain/nudge',
+  requireOwnerOrManager,
+  requireActivePlan,
+  requirePlanFeature('digest'),
+  brainController.getNudge
+);
+router.post(
+  '/:restaurantId/brain/reorder',
+  requireOwnerOrManager,
+  requireActivePlan,
+  requirePlanFeature('digest'),
+  brainController.getReorder
+);
+router.post(
+  '/:restaurantId/brain/review-response',
+  requireOwnerOrManager,
+  requireActivePlan,
+  requirePlanFeature('digest'),
+  brainController.getReviewResponse
+);
+router.get(
+  '/:restaurantId/brain/stats',
+  requireOwnerOrManager,
+  requireActivePlan,
+  requirePlanFeature('digest'),
+  brainController.getBrainStats
+);
+router.post(
+  '/:restaurantId/brain/inventory/scan',
+  requireOwnerOrManager,
+  requireActivePlan,
+  requirePlanFeature('inventory'),
+  brainController.scanInventory
+);
+router.post(
+  '/:restaurantId/brain/inventory/action',
+  requireOwnerOrManager,
+  requireActivePlan,
+  requirePlanFeature('inventory'),
+  brainController.inventoryAction
+);
 
 export default router;
