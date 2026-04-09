@@ -80,6 +80,14 @@ from src.routes.inventory import router as inventory_router
 from src.routes.churn import router as churn_router
 from src.routes.offer_engine import router as offer_engine_router
 from src.routes.prep import router as prep_router
+from src.routes.kitchen import router as kitchen_router
+from src.routes.staff import router as staff_router
+from src.routes.complaints import router as complaints_router
+from src.routes.forecast import router as forecast_router
+from src.routes.pricing import router as pricing_router
+from src.routes.nudge import router as nudge_router
+from src.routes.review import router as review_router
+from src.routes.stats import router as stats_router
 
 app.include_router(mood_router, tags=["brain"])
 app.include_router(chat_router, tags=["brain"])
@@ -93,6 +101,14 @@ app.include_router(inventory_router, tags=["brain"])
 app.include_router(churn_router, tags=["brain"])
 app.include_router(offer_engine_router, tags=["brain"])
 app.include_router(prep_router, tags=["brain"])
+app.include_router(kitchen_router, tags=["brain"])
+app.include_router(staff_router, tags=["brain"])
+app.include_router(complaints_router, tags=["brain"])
+app.include_router(forecast_router, tags=["brain"])
+app.include_router(pricing_router, tags=["brain"])
+app.include_router(nudge_router, tags=["brain"])
+app.include_router(review_router, tags=["brain"])
+app.include_router(stats_router, tags=["brain"])
 
 _ask_registered = sorted(
     {getattr(r, "path", "") for r in app.routes if getattr(r, "path", "") in ("/brain/ask", "/brain/ask/confirm")}

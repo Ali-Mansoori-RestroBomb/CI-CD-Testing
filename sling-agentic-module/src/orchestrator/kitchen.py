@@ -1,0 +1,165 @@
+"""Kitchen intelligence — bottleneck detection and order sequencing."""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, timedelta, timezone
+
+import structlog
+from anthropic import AsyncAnthropic
+from bson import ObjectId
+
+from src.config.database import get_mongo_client
+from src.config.settings import settings
+
+log = structlog.get_logger()
+
+
+def _get_db():
+    client = get_mongo_client()
+    return client.get_default_database() if client else None
+
+
+def _parse_rid(rid: str):
+    try:
+        return ObjectId(rid) if len(rid) == 24 else rid
+    except Exception:
+        return rid
+
+
+async def get_bottlenecks(restaurant_id: str) -> dict:
+    """Identify items causing kitchen delays based on order prep times."""
+    db = _get_db()
+    if db is None:
+        return {"bottlenecks": [], "summary": "Database unavailable"}
+
+    rid = _parse_rid(restaurant_id)
+    orders_col = db["orders"]
+    since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=7)
+
+    # Aggregate avg prep time per item
+    pipeline = [
+        {"$match": {
+            "restaurantId": rid,
+            "createdAt": {"$gte": since},
+            "status": {"$in": ["served", "delivered", "ready"]},
+        }},
+        {"$unwind": "$items"},
+        {"$group": {
+            "_id": "$items.name",
+            "avg_prep_mins": {"$avg": {
+                "$divide": [
+                    {"$subtract": [
+                        {"$ifNull": ["$readyAt", "$updatedAt"]},
+                        "$createdAt",
+                    ]},
+                    60000,
+                ]
+            }},
+            "order_count": {"$sum": 1},
+            "total_qty": {"$sum": "$items.quantity"},
+        }},
+        {"$sort": {"avg_prep_mins": -1}},
+        {"$limit": 15},
+    ]
+    items = await orders_col.aggregate(pipeline).to_list(length=15)
+
+    if not items:
+        return {"bottlenecks": [], "summary": "Not enough order data for bottleneck analysis"}
+
+    avg_all = sum(i["avg_prep_mins"] for i in items) / len(items) if items else 0
+    bottlenecks = []
+    for item in items:
+        avg_mins = round(item["avg_prep_mins"] or 0, 1)
+        if avg_mins > avg_all * 1.3 and item["order_count"] >= 3:
+            bottlenecks.append({
+                "item_name": item["_id"],
+                "avg_prep_minutes": avg_mins,
+                "order_count": item["order_count"],
+                "total_qty": item["total_qty"],
+                "severity": "high" if avg_mins > avg_all * 2 else "medium",
+            })
+
+    # Generate LLM suggestions if bottlenecks found
+    summary = f"{len(bottlenecks)} bottleneck(s) detected in last 7 days"
+    suggestions = []
+    if bottlenecks and settings.anthropic_api_key:
+        try:
+            client = AsyncAnthropic(api_key=settings.anthropic_api_key)
+            prompt = (
+                f"Kitchen bottlenecks:\n{json.dumps(bottlenecks[:5], default=str)}\n"
+                f"Average prep time across all items: {round(avg_all, 1)} mins.\n"
+                f"Suggest 2-3 actionable fixes. Return JSON: "
+                f'[{{"item": "...", "suggestion": "...", "impact": "high|medium"}}]'
+            )
+            resp = await client.messages.create(
+                model=settings.primary_model,
+                max_tokens=300,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            text = resp.content[0].text
+            match = re.search(r"\[.*\]", text, re.DOTALL)
+            if match:
+                suggestions = json.loads(match.group(0))
+        except Exception as e:
+            log.warning("bottleneck_llm_failed", error=str(e)[:80])
+
+    return {
+        "bottlenecks": bottlenecks,
+        "suggestions": suggestions,
+        "avg_prep_minutes": round(avg_all, 1),
+        "summary": summary,
+    }
+
+
+async def sequence_orders(restaurant_id: str, order_ids: list[str]) -> dict:
+    """Suggest optimal kitchen order sequence based on prep complexity and wait time."""
+    db = _get_db()
+    if db is None:
+        return {"sequence": order_ids, "rationale": "Database unavailable"}
+
+    rid = _parse_rid(restaurant_id)
+    orders_col = db["orders"]
+
+    # Fetch the orders
+    oid_filter = []
+    for oid in order_ids:
+        try:
+            oid_filter.append(ObjectId(oid))
+        except Exception:
+            pass
+
+    if not oid_filter:
+        return {"sequence": order_ids, "rationale": "No valid order IDs"}
+
+    orders = await orders_col.find(
+        {"_id": {"$in": oid_filter}, "restaurantId": rid},
+        {"_id": 1, "items": 1, "createdAt": 1, "orderNumber": 1},
+    ).to_list(length=50)
+
+    if len(orders) <= 1:
+        return {"sequence": order_ids, "rationale": "Single or no orders — no sequencing needed"}
+
+    # Simple heuristic: prioritize by wait time (oldest first) weighted by item count
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    scored = []
+    for o in orders:
+        wait_mins = (now - o["createdAt"]).total_seconds() / 60 if o.get("createdAt") else 0
+        item_count = sum(i.get("quantity", 1) for i in (o.get("items") or []))
+        # Higher score = should be done first (long wait, few items = quick win)
+        score = wait_mins * 2 + (10 - min(item_count, 10))
+        scored.append({
+            "order_id": str(o["_id"]),
+            "order_number": o.get("orderNumber", ""),
+            "wait_minutes": round(wait_mins, 1),
+            "item_count": item_count,
+            "score": round(score, 1),
+        })
+
+    scored.sort(key=lambda x: x["score"], reverse=True)
+    return {
+        "sequence": [s["order_id"] for s in scored],
+        "details": scored,
+        "rationale": "Prioritized by wait time and item complexity (quick wins first)",
+    }

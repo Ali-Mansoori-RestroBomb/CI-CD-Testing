@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, BackgroundTasks
+from pydantic import BaseModel
 
 from src.config.settings import settings
 from src.orchestrator.inventory_alerts import get_inventory_alerts
+from src.orchestrator.inventory_scan import run_inventory_scan, execute_inventory_action
 from src.services.training_data_service import FEATURE_INVENTORY, log_training_example
 
 router = APIRouter()
@@ -23,3 +25,25 @@ async def inventory_alerts_route(restaurant_id: str, background_tasks: Backgroun
         model_used=settings.primary_model,
     )
     return data
+
+
+class InventoryScanRequest(BaseModel):
+    restaurant_id: str
+
+
+@router.post("/brain/inventory/scan")
+async def inventory_scan_route(req: InventoryScanRequest):
+    return await run_inventory_scan(req.restaurant_id)
+
+
+class InventoryActionRequest(BaseModel):
+    restaurant_id: str
+    action_type: str  # dismiss | acknowledge
+    item_id: str
+
+
+@router.post("/brain/inventory/action")
+async def inventory_action_route(req: InventoryActionRequest):
+    return await execute_inventory_action(
+        req.restaurant_id, req.action_type, req.item_id
+    )

@@ -80,13 +80,31 @@ async function streamPost(path, data, req, res) {
     });
 
     if (!response.ok) {
-      res.status(502).json({ error: 'Brain service error' });
+      // Read error body before sending — avoids leaving the fetch body open
+      const errBody = await response.text().catch(() => '');
+      if (!res.headersSent) {
+        res.status(502).json({ error: 'Brain service error', detail: errBody.slice(0, 200) });
+      }
       return;
     }
 
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
+    // Verify brain actually returned SSE before committing to stream mode
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.includes('text/event-stream')) {
+      const body = await response.json().catch(() => ({}));
+      if (!res.headersSent) {
+        res.status(502).json({ error: 'Brain returned unexpected content-type', detail: contentType });
+      }
+      return;
+    }
+
+    // Commit SSE headers — must happen before any chunk is written
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      'Connection': 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
 
     for await (const chunk of response.body) {
       if (res.writableEnded) break;
