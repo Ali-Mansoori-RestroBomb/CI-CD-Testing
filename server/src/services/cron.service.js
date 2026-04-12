@@ -253,6 +253,29 @@ export function startWaveFireInterval(io) {
     } catch (err) {
       console.error('[wave-fire] Auto-fire interval error:', err);
     }
+
+    // ── Print job retry pickup ───────────────────────────────────────
+    try {
+      const PrintJob = (await import('../models/PrintJob.js')).default;
+      const retryJobs = await PrintJob.find({
+        status: 'failed',
+        attempts: { $lt: 3 },
+        nextRetryAt: { $lte: new Date() },
+      }).limit(10);
+      for (const job of retryJobs) {
+        await PrintJob.updateOne({ _id: job._id }, { $inc: { attempts: 1 }, $set: { status: 'pending' } });
+        if (io) {
+          io.to(`restaurant:${job.restaurantId}`).emit('print:job', {
+            jobId: job._id.toString(),
+            payload: job.payload,
+            label: job.label || 'retry',
+            type: job.type || 'receipt',
+          });
+        }
+      }
+    } catch (printErr) {
+      console.error('[wave-fire] Print retry error:', printErr.message);
+    }
   }, INTERVAL_MS);
   console.log('[wave-fire] Wave auto-fire interval started (every 30s)');
 }

@@ -373,6 +373,26 @@ export async function printOrderReceipt(order, restaurantOrName) {
  * Send PDF to a network printer (thermal or other). POSTs the buffer to printerUrl.
  * Supports printers that accept HTTP POST with application/pdf.
  */
+// ── Print job retry scheduling ─────────────────────────────────────
+
+const RETRY_DELAYS = [5000, 15000, 30000]; // 5s, 15s, 30s
+
+/**
+ * Schedule a retry for a failed print job (exponential backoff).
+ * Called from the print:ack socket handler when a relay agent reports failure.
+ * @param {object} job — PrintJob document (or lean object with _id, attempts, maxAttempts)
+ */
+export async function scheduleRetryIfEligible(job) {
+  const attempts = job.attempts || 0;
+  if (attempts < (job.maxAttempts || 3)) {
+    const delay = RETRY_DELAYS[Math.min(attempts, RETRY_DELAYS.length - 1)];
+    await PrintJob.updateOne(
+      { _id: job._id },
+      { $set: { nextRetryAt: new Date(Date.now() + delay) } }
+    );
+  }
+}
+
 export async function printPdfToNetwork(pdfBuffer, printerUrl) {
   const url = printerUrl?.trim();
   if (!url) {
