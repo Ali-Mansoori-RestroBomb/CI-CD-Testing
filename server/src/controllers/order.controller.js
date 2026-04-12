@@ -168,6 +168,7 @@ export async function createOrder(req, res, next) {
       offerId,
       isTakeaway: isTakeawayBody,
       source: sourceBody,
+      customerNote: customerNoteBody,
     } = req.body;
 
     if (!restaurantId || !items || !Array.isArray(items) || items.length === 0) {
@@ -353,6 +354,10 @@ export async function createOrder(req, res, next) {
     if (orderItems.length === 0) {
       return res.status(400).json({ error: 'No valid items' });
     }
+
+    const customerNoteSanitized = customerNoteBody
+      ? String(customerNoteBody).trim().slice(0, 200) || undefined
+      : undefined;
 
     const restaurant = await Restaurant.findById(restaurantId).select('settings name paymentConfig plan location').lean();
     const settings = restaurant?.settings || {};
@@ -566,6 +571,7 @@ export async function createOrder(req, res, next) {
       estimatedTime,
       preparingAt: useRail ? new Date() : undefined,
       moodSelected: moodSelected ? String(moodSelected).trim().slice(0, 100) : undefined,
+      customerNote: customerNoteSanitized,
       payment: {
         method: paymentMethod,
         status: paymentMethod === 'cash' ? 'pending' : 'pending',

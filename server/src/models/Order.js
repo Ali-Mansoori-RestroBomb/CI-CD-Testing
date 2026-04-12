@@ -106,6 +106,7 @@ const OrderSchema = new Schema(
     captainNote: { type: String },
     captainActedBy: { type: Schema.Types.ObjectId, ref: 'Staff' },
     captainActedAt: { type: Date },
+    customerNote: { type: String, maxlength: 200 },
     payment: {
       method: {
         type: String,
