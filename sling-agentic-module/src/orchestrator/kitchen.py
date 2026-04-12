@@ -143,17 +143,42 @@ async def sequence_orders(restaurant_id: str, order_ids: list[str]) -> dict:
 
     # Simple heuristic: prioritize by wait time (oldest first) weighted by item count
     now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    # Fetch prepTime from menu items
+    menu_col = db["menuitems"]
+    all_menu_ids = set()
+    for o in orders:
+        for item in o.get("items", []):
+            mid = item.get("menuItemId")
+            if mid:
+                all_menu_ids.add(mid)
+
+    prep_times = {}
+    if all_menu_ids:
+        menu_items = await menu_col.find(
+            {"_id": {"$in": list(all_menu_ids)}},
+            {"_id": 1, "prepTime": 1},
+        ).to_list(length=200)
+        prep_times = {str(m["_id"]): m.get("prepTime", 10) for m in menu_items}
+
     scored = []
     for o in orders:
         wait_mins = (now - o["createdAt"]).total_seconds() / 60 if o.get("createdAt") else 0
         item_count = sum(i.get("quantity", 1) for i in (o.get("items") or []))
-        # Higher score = should be done first (long wait, few items = quick win)
-        score = wait_mins * 2 + (10 - min(item_count, 10))
+
+        # Quick-win bonus: all items have prepTime < 5 min
+        item_prep_times = [prep_times.get(str(i.get("menuItemId", "")), 10) for i in (o.get("items") or [])]
+        all_quick = all(pt < 5 for pt in item_prep_times) if item_prep_times else False
+        quick_bonus = 5 if all_quick else 0
+
+        score = wait_mins * 2 + (10 - min(item_count, 10)) + quick_bonus
         scored.append({
             "order_id": str(o["_id"]),
             "order_number": o.get("orderNumber", ""),
             "wait_minutes": round(wait_mins, 1),
             "item_count": item_count,
+            "avg_prep_time": round(sum(item_prep_times) / len(item_prep_times), 1) if item_prep_times else 10,
+            "quick_win": all_quick,
             "score": round(score, 1),
         })
 
