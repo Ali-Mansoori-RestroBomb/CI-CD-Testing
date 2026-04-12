@@ -852,7 +852,13 @@ export async function markWaveDone(req, res, next) {
     if (courseOrder == null) {
       return res.status(400).json({ error: 'courseOrder is required' });
     }
-    const order = await Order.findOne({ _id: orderId, restaurantId });
+    const versionProvided = req.body.version != null;
+    const waveFilter = { _id: orderId, restaurantId };
+    if (versionProvided) waveFilter.version = req.body.version;
+    const order = await Order.findOne(waveFilter);
+    if (!order && versionProvided) {
+      return res.status(409).json({ error: 'Order was updated by another user', stale: true });
+    }
     if (!order) return res.status(404).json({ error: 'Order not found' });
     if (!order.waveProgress?.length) {
       return res.status(400).json({ error: 'Order has no wave progress (rail mode not active)' });
@@ -864,6 +870,7 @@ export async function markWaveDone(req, res, next) {
     wave.status = 'done_cooking';
     wave.completedAt = new Date();
     order.markModified('waveProgress');
+    if (versionProvided) order.version = (order.version || 0) + 1;
     await order.save();
 
     const io = req.app.get('io');
@@ -1570,11 +1577,15 @@ export async function updateOrderStatus(req, res, next) {
       }
     }
     if (status === 'served') update.servedAt = new Date();
-    const order = await Order.findOneAndUpdate(
-      { _id: orderId, restaurantId },
-      { $set: update },
-      { new: true }
-    );
+    const versionProvided = req.body.version != null;
+    const filter = { _id: orderId, restaurantId };
+    if (versionProvided) filter.version = req.body.version;
+    const updateOp = { $set: update };
+    if (versionProvided) updateOp.$inc = { version: 1 };
+    const order = await Order.findOneAndUpdate(filter, updateOp, { new: true });
+    if (!order && versionProvided) {
+      return res.status(409).json({ error: 'Order was updated by another user', stale: true });
+    }
     if (!order) {
       return res.status(404).json({ error: 'Order not found' });
     }
