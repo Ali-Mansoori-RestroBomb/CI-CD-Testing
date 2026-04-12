@@ -81,6 +81,18 @@ router.post(
   orderController.markCafeItemsDone
 );
 router.patch(
+  '/:restaurantId/orders/:orderId/kitchen-reject',
+  requireKitchen,
+  requireActivePlan,
+  orderController.kitchenReject
+);
+router.post(
+  '/:restaurantId/orders/bulk-status',
+  requireKitchen,
+  requireActivePlan,
+  orderController.bulkStatus
+);
+router.patch(
   '/:restaurantId/orders/:orderId/assign-rider',
   requireOrdersTableMap,
   requireActivePlan,

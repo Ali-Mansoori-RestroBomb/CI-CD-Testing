@@ -1841,3 +1841,85 @@ export async function getOrderReceiptEscpos(req, res, next) {
     next(err);
   }
 }
+
+export async function kitchenReject(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { orderId } = req.params;
+    const { reason } = req.body;
+    if (!reason || typeof reason !== 'string' || reason.trim().length === 0) {
+      return res.status(400).json({ error: 'Reason is required' });
+    }
+    if (reason.length > 200) {
+      return res.status(400).json({ error: 'Reason must be 200 characters or less' });
+    }
+    const order = await Order.findOneAndUpdate(
+      { _id: orderId, restaurantId, status: { $in: ['received', 'preparing'] } },
+      {
+        $set: {
+          status: 'cancelled',
+          cancelledBy: 'kitchen',
+          cancelReason: reason.trim(),
+        },
+        $inc: { version: 1 },
+      },
+      { new: true }
+    );
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found or cannot be rejected in current status' });
+    }
+    const io = req.app.get('io');
+    if (io) {
+      await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
+    }
+    // Push notification to customer
+    const pushCtx = await getOrderPushContext(order);
+    sendPushForOrder(order._id, 'Order cancelled', `Your order #${order.orderNumber} was cancelled: ${reason.trim()}`, pushCtx)
+      .catch((err) => console.error('[push]', err.message));
+
+    res.json({ ok: true, order: { _id: order._id, status: order.status, cancelledBy: order.cancelledBy, cancelReason: order.cancelReason } });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function bulkStatus(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { orderIds, status } = req.body;
+    if (status !== 'preparing') {
+      return res.status(400).json({ error: 'Bulk status only supports received → preparing' });
+    }
+    if (!Array.isArray(orderIds) || orderIds.length === 0) {
+      return res.status(400).json({ error: 'orderIds array required' });
+    }
+    if (orderIds.length > 20) {
+      return res.status(400).json({ error: 'Max 20 orders per bulk call' });
+    }
+    const io = req.app.get('io');
+    const results = { updated: 0, failed: 0, errors: [] };
+
+    for (const oid of orderIds) {
+      try {
+        const order = await Order.findOneAndUpdate(
+          { _id: oid, restaurantId, status: 'received' },
+          { $set: { status: 'preparing', preparingAt: new Date() }, $inc: { version: 1 } },
+          { new: true }
+        );
+        if (!order) {
+          results.failed++;
+          results.errors.push({ orderId: oid, reason: 'not_found_or_wrong_status' });
+          continue;
+        }
+        results.updated++;
+        await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
+      } catch (err) {
+        results.failed++;
+        results.errors.push({ orderId: oid, reason: err.message });
+      }
+    }
+    res.json({ ok: true, ...results });
+  } catch (err) {
+    next(err);
+  }
+}
