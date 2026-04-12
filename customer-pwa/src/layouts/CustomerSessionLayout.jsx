@@ -106,6 +106,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [cart, setCart] = useState([]);
   const [instructions, setInstructions] = useState({});
   const [customerNote, setCustomerNote] = useState('');
+  const [courseOverrides, setCourseOverrides] = useState({});
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [usualHistory, setUsualHistory] = useState(null);
@@ -1176,6 +1177,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
               variantLabel: c.variantLabel ?? undefined,
               selectedModifiers: c.selectedModifiers ?? undefined,
               source: c.source || 'manual',
+              courseOrder: courseOverrides[`${c.menuItemId}-${c.variantKey ?? ''}`] ?? undefined,
             }
       ),
       customerName: customerName.trim() || undefined,
@@ -1229,6 +1231,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       setCart([]);
       setInstructions({});
       setCustomerNote('');
+      setCourseOverrides({});
       setOfferCode('');
       setOfferId(null);
       if (isGroupOrder && groupId) {
@@ -1479,6 +1482,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     setCart([]);
     setInstructions({});
     setCustomerNote('');
+    setCourseOverrides({});
     setCounterQsrPhase('tree');
     setView('menu');
     if (kioskMode) {
@@ -2124,6 +2128,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     setCartInstruction,
     customerNote,
     setCustomerNote,
+    courseOverrides,
+    setCourseOverrides,
     customerName,
     setCustomerName,
     customerPhone,

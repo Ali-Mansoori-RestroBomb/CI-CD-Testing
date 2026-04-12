@@ -333,7 +333,7 @@ export async function createOrder(req, res, next) {
         variantKey: line.variantKey != null ? String(line.variantKey).slice(0, 50) : undefined,
         variantLabel: line.variantLabel != null ? String(line.variantLabel).slice(0, 100) : undefined,
         selectedModifiers: selectedModifiers.length ? selectedModifiers : undefined,
-        courseOrder: menuItem.courseOrder ?? 3,
+        courseOrder: (Number(line.courseOrder) >= 1 && Number(line.courseOrder) <= 5) ? Number(line.courseOrder) : (menuItem.courseOrder ?? 3),
         source: itemSource,
       };
       if (line.isCombo || menuItem.isCombo) orderItem.isCombo = true;
@@ -758,7 +758,7 @@ export async function createManualOrder(req, res, next) {
         variantKey: line.variantKey != null ? String(line.variantKey).slice(0, 50) : undefined,
         variantLabel: line.variantLabel != null ? String(line.variantLabel).slice(0, 100) : undefined,
         selectedModifiers: selectedModifiers.length ? selectedModifiers : undefined,
-        courseOrder: menuItem.courseOrder ?? 3,
+        courseOrder: (Number(line.courseOrder) >= 1 && Number(line.courseOrder) <= 5) ? Number(line.courseOrder) : (menuItem.courseOrder ?? 3),
         source: 'manual',
       };
       if (line.isCombo || menuItem.isCombo) manualOi.isCombo = true;

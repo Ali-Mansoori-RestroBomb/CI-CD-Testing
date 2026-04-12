@@ -12,6 +12,7 @@ import Input from '../../components/ui/Input.jsx';
 import { IconOrders } from '../../components/icons/index.jsx';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { getLabels } from '../../utils/labels.js';
+import ServingArrangement from '../../components/orders/ServingArrangement.jsx';
 
 function CartLine({ line, onQtyChange, onRemove }) {
   const lineKey = `${line.menuItemId}-${line.variantKey ?? line.price}`;
@@ -75,6 +76,7 @@ export default function TakeOrderPage() {
   const [counterPhone, setCounterPhone] = useState('');
   const [isTakeaway, setIsTakeaway] = useState(false);
   const [cart, setCart] = useState([]);
+  const [courseOverrides, setCourseOverrides] = useState({});
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [vegFilter, setVegFilter] = useState('');
@@ -187,6 +189,7 @@ export default function TakeOrderPage() {
         variantKey: c.variantKey ?? undefined,
         variantLabel: c.variantLabel ?? undefined,
         instructions: c.instructions || undefined,
+        courseOrder: courseOverrides[`${c.menuItemId}-${c.variantKey ?? ''}`] ?? undefined,
       })),
     };
     if (isCounter) {
@@ -208,6 +211,7 @@ export default function TakeOrderPage() {
           setSuccess('Order placed.');
         }
         setCart([]);
+        setCourseOverrides({});
         setCounterName('');
         setCounterPhone('');
         setIsTakeaway(false);
@@ -450,6 +454,14 @@ export default function TakeOrderPage() {
                       onRemove={removeFromCart}
                     />
                   ))}
+                </div>
+                <div className="mt-3">
+                  <ServingArrangement
+                    cart={cart}
+                    menuItems={items}
+                    courseOverrides={courseOverrides}
+                    onCourseChange={setCourseOverrides}
+                  />
                 </div>
                 <div className="mt-4 border-t border-gray-200 pt-4">
                   <div className="flex justify-between text-lg font-semibold text-gray-900">

@@ -4,6 +4,7 @@ import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
 import { getUpsellCheckoutSuggestions, trackUpsell, getComboProgress } from '../../api.js';
 import ComboProgressBanner from '../../components/menu/ComboProgressBanner.jsx';
 import { getItemBadge } from '../../components/menu/UpsellCard.jsx';
+import ServingArrangement from '../../components/cart/ServingArrangement.jsx';
 
 function PencilIcon({ className = 'h-4 w-4' }) {
   return (
@@ -56,6 +57,9 @@ export default function CartPage() {
     setCartInstruction,
     customerNote,
     setCustomerNote,
+    courseOverrides,
+    setCourseOverrides,
+    menu,
     isCounter,
     takeawayEnabled,
     isTakeaway,
@@ -295,6 +299,13 @@ export default function CartPage() {
             );
           })}
         </ul>
+
+        <ServingArrangement
+          cart={cart}
+          menuItems={menu?.items || []}
+          courseOverrides={courseOverrides}
+          onCourseChange={setCourseOverrides}
+        />
 
         {orderType === 'delivery' && (
           <div className="rounded-xl border border-gray-200 bg-white p-4">
