@@ -186,8 +186,10 @@ export const brain = {
         : `/brain/prep/${restaurantId}`,
       BRAIN_PREP_TIMEOUT_MS
     ),
-  bottlenecks: (restaurantId) => get(`/brain/kitchen/bottlenecks/${restaurantId}`),
-  sequenceOrders: (data) => post('/brain/kitchen/sequence', data),
+  bottlenecks: (restaurantId) => get(`/brain/kitchen/bottlenecks/${restaurantId}`, 15000),
+  sequenceOrders: (data) => post('/brain/kitchen/sequence', data, 15000),
+  kitchenHealth: (rid) => get(`/brain/kitchen/health/${rid}`, 10000),
+  kitchenSla: (rid) => get(`/brain/kitchen/sla/${rid}`, 20000),
   staffInsights: (restaurantId) => get(`/brain/staff/insights/${restaurantId}`),
   complaintPatterns: (restaurantId) => get(`/brain/complaints/patterns/${restaurantId}`),
   forecast: (restaurantId, days) => get(`/brain/forecast/${restaurantId}?days=${days}`),
