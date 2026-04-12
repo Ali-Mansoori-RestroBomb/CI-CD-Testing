@@ -75,6 +75,7 @@ export default function KitchenDisplay() {
       <CafeView
         orders={orders} cafeMakeNext={cafeMakeNext} loading={loading} error={error}
         labels={labels} counterMode={counterMode}
+        stations={stations} activeStation={activeStation} setActiveStation={setActiveStation}
         markCafeItemsDone={markCafeItemsDone} updateStatus={updateStatus}
       />
     );

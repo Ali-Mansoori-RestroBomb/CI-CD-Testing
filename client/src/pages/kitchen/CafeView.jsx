@@ -22,6 +22,7 @@ function kdsCafeEntryOrderLabel(entry, orderMap) {
 
 export default function CafeView({
   orders, cafeMakeNext, loading, error, labels, counterMode,
+  stations = [], activeStation = 'All', setActiveStation,
   markCafeItemsDone, updateStatus,
 }) {
   const [orderTypeFilter, setOrderTypeFilter] = useState('all');
@@ -50,8 +51,30 @@ export default function CafeView({
   const filteredBatches = (batches || []).filter(batchMatchesFilter);
   const filteredSingles = filterByOrderType(singles || [], (s) => s.order);
   const filteredQueued = filterByOrderType(queued || [], (q) => q.order);
+
+  // Station filtering (client-side by courseOrder)
+  const activeStationCourses = activeStation === 'All'
+    ? null
+    : stations.find((s) => s.name === activeStation)?.courseOrders || null;
+
+  const stationFilteredBatches = activeStationCourses
+    ? filteredBatches.filter((b) => b.entries?.some((e) => {
+        const order = orderMap.get(e.orderId) ?? orderMap.get(String(e.orderId));
+        const item = order?.items?.[e.itemIndex];
+        return item && activeStationCourses.includes(item.courseOrder);
+      }))
+    : filteredBatches;
+
+  const stationFilteredSingles = activeStationCourses
+    ? filteredSingles.filter((s) => s.items?.some((item) => {
+        const order = s.order;
+        const orderItem = order?.items?.find((oi) => oi.menuItemId === item.menuItemId);
+        return orderItem && activeStationCourses.includes(orderItem.courseOrder);
+      }))
+    : filteredSingles;
+
   const readyOrders = orders.filter((o) => o.status === 'ready');
-  const makeNowCount = filteredBatches.length + filteredSingles.length;
+  const makeNowCount = stationFilteredBatches.length + stationFilteredSingles.length;
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -61,6 +84,22 @@ export default function CafeView({
       </div>
 
       {error && <Alert variant="error" className="mb-4">{error}</Alert>}
+
+      {stations.length > 0 && (
+        <div className="mb-4 flex flex-wrap gap-2">
+          <button
+            className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${activeStation === 'All' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
+            onClick={() => setActiveStation('All')}
+          >All</button>
+          {stations.map((s) => (
+            <button
+              key={s.name}
+              className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${activeStation === s.name ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
+              onClick={() => setActiveStation(s.name)}
+            >{s.name}</button>
+          ))}
+        </div>
+      )}
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {['all', 'dine_in', 'counter', 'delivery'].map((f) => (
@@ -141,7 +180,7 @@ export default function CafeView({
               <h3 className="text-sm font-bold uppercase tracking-wider text-blue-700">Making Now ({makeNowCount})</h3>
             </div>
             <div className="flex-1 space-y-2 overflow-y-auto p-3">
-              {filteredBatches.map((batch, i) => (
+              {stationFilteredBatches.map((batch, i) => (
                 <div key={`b-${i}`} className="rounded-lg border-l-4 border-l-purple-500 border border-purple-200 bg-white px-4 py-3">
                   <div className="mb-1 flex items-center justify-between">
                     <span className="font-bold text-gray-900">BATCH {batch.name}</span>
@@ -159,7 +198,7 @@ export default function CafeView({
                   <Button size="sm" className="mt-3 w-full bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(batch.entries)}>DONE ALL</Button>
                 </div>
               ))}
-              {filteredSingles.map((single, i) => (
+              {stationFilteredSingles.map((single, i) => (
                 <div key={`s-${i}`} className="rounded-lg border-l-4 border-l-primary-500 border border-primary-200 bg-white px-4 py-3">
                   <div className="mb-1 flex items-center justify-between gap-2">
                     <KdsOrderHeadline order={single.order} primaryClassName="font-mono text-lg font-bold text-gray-900" />
@@ -201,11 +240,11 @@ export default function CafeView({
       ) : (
         /* Make Next: original vertical flow */
         <>
-          {(filteredBatches.length > 0 || filteredSingles.length > 0) && (
+          {(stationFilteredBatches.length > 0 || stationFilteredSingles.length > 0) && (
             <div className="mb-6">
               <h3 className="mb-3 text-sm font-semibold uppercase tracking-wider text-gray-500">MAKE NOW</h3>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {filteredBatches.map((batch, i) => (
+                {stationFilteredBatches.map((batch, i) => (
                   <Card key={`b-${i}`} className="border-l-4 border-l-purple-500">
                     <div className="mb-2 flex items-center justify-between">
                       <div>
@@ -225,7 +264,7 @@ export default function CafeView({
                     <Button size="lg" className="w-full bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(batch.entries)}>DONE ALL</Button>
                   </Card>
                 ))}
-                {filteredSingles.map((single, i) => (
+                {stationFilteredSingles.map((single, i) => (
                   <Card key={`s-${i}`} className="border-l-4 border-l-primary-500">
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <KdsOrderHeadline order={single.order} primaryClassName="font-mono text-lg font-semibold text-gray-900" />
