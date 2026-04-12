@@ -163,3 +163,97 @@ async def sequence_orders(restaurant_id: str, order_ids: list[str]) -> dict:
         "details": scored,
         "rationale": "Prioritized by wait time and item complexity (quick wins first)",
     }
+
+
+async def get_kitchen_health(restaurant_id: str) -> dict:
+    """Real-time kitchen health: queue depth, avg wait, overdue, station load."""
+    db = _get_db()
+    if db is None:
+        return {"status": "unknown", "summary": "Database unavailable"}
+
+    rid = _parse_rid(restaurant_id)
+    orders_col = db["orders"]
+    restaurants_col = db["restaurants"]
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    # Fetch active orders
+    active = await orders_col.find(
+        {"restaurantId": rid, "status": {"$in": ["received", "preparing", "ready"]}},
+        {"_id": 1, "status": 1, "createdAt": 1, "estimatedTime": 1, "readyAt": 1, "items": 1},
+    ).to_list(length=200)
+
+    received = [o for o in active if o["status"] == "received"]
+    preparing = [o for o in active if o["status"] == "preparing"]
+    ready = [o for o in active if o["status"] == "ready"]
+
+    queue_depth = len(received) + len(preparing)
+
+    # Avg wait for in-progress orders
+    wait_minutes = []
+    overdue_orders = []
+    for o in received + preparing:
+        wait = (now - o["createdAt"]).total_seconds() / 60 if o.get("createdAt") else 0
+        wait_minutes.append(wait)
+        eta = o.get("estimatedTime") or 15
+        if wait > eta:
+            overdue_orders.append(o.get("_id"))
+
+    avg_wait = round(sum(wait_minutes) / len(wait_minutes), 1) if wait_minutes else 0
+
+    # Throughput: orders that reached ready in last hour
+    one_hour_ago = now - timedelta(hours=1)
+    prepared_last_hour = await orders_col.count_documents({
+        "restaurantId": rid,
+        "readyAt": {"$gte": one_hour_ago},
+        "status": {"$in": ["ready", "served", "delivered"]},
+    })
+
+    # Station load
+    restaurant = await restaurants_col.find_one(
+        {"_id": rid},
+        {"settings.kitchen.stations": 1},
+    )
+    stations = (restaurant or {}).get("settings", {}).get("kitchen", {}).get("stations", [])
+    station_load = []
+    for s in stations:
+        courses = s.get("courseOrders", [])
+        chef_count = s.get("chefCount", 2)
+        active_count = 0
+        for o in received + preparing:
+            for item in o.get("items", []):
+                if item.get("courseOrder") in courses:
+                    active_count += 1
+                    break
+        utilization = round(active_count / max(chef_count, 1), 2)
+        station_load.append({
+            "station": s.get("name", "Unknown"),
+            "active": active_count,
+            "chefCount": chef_count,
+            "utilization": utilization,
+        })
+
+    # Status classification
+    has_overdue = len(overdue_orders) > 0
+    high_util = any(s["utilization"] > 2.0 for s in station_load)
+    med_util = any(s["utilization"] > 1.0 for s in station_load)
+
+    if has_overdue or avg_wait > 20 or high_util:
+        status = "overloaded"
+    elif avg_wait > 10 or med_util:
+        status = "busy"
+    else:
+        status = "healthy"
+
+    return {
+        "queueDepth": queue_depth,
+        "avgWaitMinutes": avg_wait,
+        "overdueCount": len(overdue_orders),
+        "preparedInLastHour": prepared_last_hour,
+        "throughputPerHour": prepared_last_hour,
+        "stationLoad": station_load,
+        "status": status,
+        "received": len(received),
+        "preparing": len(preparing),
+        "ready": len(ready),
+    }
