@@ -282,3 +282,134 @@ async def get_kitchen_health(restaurant_id: str) -> dict:
         "preparing": len(preparing),
         "ready": len(ready),
     }
+
+
+async def get_kitchen_sla(restaurant_id: str) -> dict:
+    """Kitchen SLA: avg prep time by hour/station/item, breach rate, trend, cached AI summary."""
+    db = _get_db()
+    if db is None:
+        return {"summary": "Database unavailable"}
+
+    rid = _parse_rid(restaurant_id)
+    orders_col = db["orders"]
+    restaurants_col = db["restaurants"]
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    since_7d = now - timedelta(days=7)
+    since_14d = now - timedelta(days=14)
+
+    # Completed orders last 7 days
+    pipeline_7d = [
+        {"$match": {
+            "restaurantId": rid,
+            "createdAt": {"$gte": since_7d},
+            "status": {"$in": ["served", "delivered", "ready"]},
+            "readyAt": {"$exists": True},
+        }},
+        {"$addFields": {
+            "prepMins": {"$divide": [{"$subtract": ["$readyAt", "$createdAt"]}, 60000]},
+            "istHour": {"$mod": [{"$add": [{"$hour": "$createdAt"}, 5, {"$cond": [{"$gte": [{"$minute": "$createdAt"}, 30]}, 1, 0]}]}, 24]},
+        }},
+    ]
+
+    raw = await orders_col.aggregate(pipeline_7d).to_list(length=5000)
+    if not raw:
+        return {"avgPrepMinutes": 0, "totalOrders": 0, "summary": "Not enough data"}
+
+    total_orders = len(raw)
+    avg_all = sum(o["prepMins"] for o in raw) / total_orders
+
+    # By hour (IST)
+    by_hour: dict = {}
+    for o in raw:
+        h = o.get("istHour", 0)
+        by_hour.setdefault(h, []).append(o["prepMins"])
+    avg_by_hour = [{"hour": h, "avg": round(sum(v) / len(v), 1), "orderCount": len(v)} for h, v in sorted(by_hour.items())]
+
+    # By item
+    by_item: dict = {}
+    for o in raw:
+        for item in o.get("items", []):
+            name = item.get("name", "Unknown")
+            by_item.setdefault(name, []).append(o["prepMins"])
+    avg_by_item = sorted(
+        [{"item": k, "avg": round(sum(v) / len(v), 1), "count": len(v)} for k, v in by_item.items()],
+        key=lambda x: x["avg"], reverse=True,
+    )[:15]
+
+    # SLA breaches
+    breaches = sum(1 for o in raw if o["prepMins"] > (o.get("estimatedTime") or 15))
+    breach_rate = round(breaches / total_orders, 2) if total_orders else 0
+
+    # Trend: this week vs previous week
+    prev_raw = await orders_col.aggregate([
+        {"$match": {
+            "restaurantId": rid,
+            "createdAt": {"$gte": since_14d, "$lt": since_7d},
+            "status": {"$in": ["served", "delivered", "ready"]},
+            "readyAt": {"$exists": True},
+        }},
+        {"$addFields": {"prepMins": {"$divide": [{"$subtract": ["$readyAt", "$createdAt"]}, 60000]}}},
+    ]).to_list(length=5000)
+    prev_avg = sum(o["prepMins"] for o in prev_raw) / len(prev_raw) if prev_raw else avg_all
+    trend_delta = round(avg_all - prev_avg, 1)
+    trend = "improving" if trend_delta < -1 else "declining" if trend_delta > 1 else "stable"
+
+    # Station load (map courseOrder → station)
+    restaurant = await restaurants_col.find_one({"_id": rid}, {"settings.kitchen.stations": 1})
+    stations = (restaurant or {}).get("settings", {}).get("kitchen", {}).get("stations", [])
+    course_to_station = {}
+    for s in stations:
+        for c in s.get("courseOrders", []):
+            course_to_station[c] = s.get("name", "Unknown")
+    by_station: dict = {}
+    for o in raw:
+        for item in o.get("items", []):
+            sname = course_to_station.get(item.get("courseOrder"), "Unassigned")
+            by_station.setdefault(sname, []).append(o["prepMins"])
+    avg_by_station = [{"station": k, "avg": round(sum(v) / len(v), 1), "orderCount": len(v)} for k, v in sorted(by_station.items())]
+
+    # Cached AI summary (once per day)
+    ai_summary = None
+    cache_col = db.get_collection("brain_kitchen_sla_cache")
+    today_str = now.strftime("%Y-%m-%d")
+    cached = await cache_col.find_one({"restaurantId": rid, "date": today_str})
+    if cached:
+        ai_summary = cached.get("summary")
+    else:
+        try:
+            if settings.anthropic_api_key:
+                client = AsyncAnthropic(api_key=settings.anthropic_api_key)
+                prompt = (
+                    f"Kitchen SLA for a restaurant:\n"
+                    f"Avg prep: {round(avg_all, 1)} min (prev week: {round(prev_avg, 1)} min)\n"
+                    f"SLA breach rate: {breach_rate*100:.0f}%\n"
+                    f"Top slow items: {json.dumps(avg_by_item[:5], default=str)}\n"
+                    f"Station averages: {json.dumps(avg_by_station, default=str)}\n"
+                    f"Write a 2-sentence summary for the restaurant owner. Be specific and actionable."
+                )
+                resp = await client.messages.create(
+                    model=settings.primary_model,
+                    max_tokens=150,
+                    messages=[{"role": "user", "content": prompt}],
+                )
+                ai_summary = resp.content[0].text.strip()
+                await cache_col.update_one(
+                    {"restaurantId": rid, "date": today_str},
+                    {"$set": {"summary": ai_summary, "createdAt": now}},
+                    upsert=True,
+                )
+        except Exception as e:
+            log.warning("sla_summary_failed", error=str(e)[:80])
+
+    return {
+        "avgPrepMinutes": round(avg_all, 1),
+        "avgPrepByHour": avg_by_hour,
+        "avgPrepByStation": avg_by_station,
+        "avgPrepByItem": avg_by_item,
+        "slaBreaches": breaches,
+        "slaBreachRate": breach_rate,
+        "totalOrders": total_orders,
+        "trend": trend,
+        "trendDelta": trend_delta,
+        "aiSummary": ai_summary,
+    }
