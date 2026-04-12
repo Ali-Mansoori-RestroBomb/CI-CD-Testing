@@ -1069,6 +1069,17 @@ function buildCafeMakeNext(orders) {
   const preparingOrders = orders.filter(
     (o) => (o.status === 'received' || o.status === 'preparing') && !o.waveProgress?.length
   );
+
+  // 15-minute batch window: only batch items from orders within 15 min of newest
+  const BATCH_WINDOW_MS = 15 * 60 * 1000;
+  const newestCreatedAt = preparingOrders.length > 0
+    ? Math.max(...preparingOrders.map((o) => new Date(o.createdAt).getTime()))
+    : Date.now();
+  const batchCutoff = new Date(newestCreatedAt - BATCH_WINDOW_MS);
+  const batchEligible = new Set(
+    preparingOrders.filter((o) => new Date(o.createdAt) >= batchCutoff).map((o) => o._id.toString())
+  );
+
   const readyOrders = orders.filter((o) => o.status === 'ready' || o.status === 'served' || o.status === 'delivered');
   const doneToday = readyOrders.length;
 
@@ -1121,8 +1132,9 @@ function buildCafeMakeNext(orders) {
   const orderIdsInBatches = new Set();
   const batches = [];
   for (const group of entriesByKey.values()) {
-    const uniqueOrders = new Set(group.entries.map((e) => e.orderId)).size;
-    if (group.totalQty >= 2 && uniqueOrders >= 2) {
+    const eligibleEntries = group.entries.filter((e) => batchEligible.has(e.orderId.toString()));
+    const uniqueEligibleOrders = new Set(eligibleEntries.map((e) => e.orderId)).size;
+    if (group.totalQty >= 2 && uniqueEligibleOrders >= 2) {
       batches.push(group);
       group.entries.forEach((e) => orderIdsInBatches.add(e.orderId));
     }
