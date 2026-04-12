@@ -4,17 +4,15 @@ import Restaurant from '../models/Restaurant.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { sendWhatsApp } from './whatsapp.service.js';
 
-/** Calendar date in UTC (YYYY-MM-DD) for dedupe — matches UTC-based peak hour logic. */
+/** Calendar date in UTC (YYYY-MM-DD) for dedupe. */
 function getYmdUTC(date) {
   return date.toISOString().slice(0, 10);
 }
 
 /**
- * QSR peak-prep WhatsApp: uses MongoDB `$hour` on `createdAt` in **UTC** only (no timezone arg),
- * so it works on older MongoDB builds. Trigger and dedupe use **current UTC hour / UTC date**.
- *
- * For restaurants outside UTC, “peak hour” and alert timing align with UTC, not local wall clock
- * (e.g. a busy “1 PM local” pattern may show up as a different UTC hour).
+ * QSR peak-prep WhatsApp: buckets historical orders by IST hour so that peak detection
+ * aligns with Indian wall-clock time. IST = UTC+5:30, computed without timezone DB dependency.
+ * Alert fires 1 hour before the historical peak IST hour.
  */
 export async function runPeakPrepWhatsAppTick() {
   const restaurants = await Restaurant.find({
@@ -29,6 +27,8 @@ export async function runPeakPrepWhatsAppTick() {
   const since = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
   const utcYmd = getYmdUTC(now);
   const utcHour = now.getUTCHours();
+  const utcMinute = now.getUTCMinutes();
+  const istHour = (utcHour + 5 + (utcMinute >= 30 ? 1 : 0)) % 24;
 
   for (const r of restaurants) {
     try {
@@ -48,7 +48,16 @@ export async function runPeakPrepWhatsAppTick() {
         },
         {
           $group: {
-            _id: { $hour: '$createdAt' },
+            _id: {
+              $mod: [
+                { $add: [
+                  { $hour: '$createdAt' },
+                  5,
+                  { $cond: [{ $gte: [{ $minute: '$createdAt' }, 30] }, 1, 0] },
+                ] },
+                24,
+              ],
+            },
             count: { $sum: 1 },
           },
         },
@@ -57,11 +66,11 @@ export async function runPeakPrepWhatsAppTick() {
       if (!hourly.length) continue;
 
       const peak = hourly.reduce((a, b) => (b.count > a.count ? b : a), hourly[0]);
-      const peakHourUtc = peak._id;
-      if (peakHourUtc == null || Number.isNaN(Number(peakHourUtc))) continue;
+      const peakHourIST = Number(peak._id); // already IST after aggregation fix
+      if (peak._id == null || Number.isNaN(peakHourIST)) continue;
 
-      const alertHourUtc = (Number(peakHourUtc) + 24 - 1) % 24;
-      if (utcHour !== alertHourUtc) continue;
+      const alertHourIST = (peakHourIST + 24 - 1) % 24; // 1 hour before peak
+      if (istHour !== alertHourIST) continue;
 
       if (r.peakPrepWhatsAppSentYmd === utcYmd) continue;
 
@@ -89,7 +98,7 @@ export async function runPeakPrepWhatsAppTick() {
       const phone = r.owner?.phone?.trim();
       if (!phone) continue;
 
-      const body = `RestroBomb: busiest historical hour ~${peakHourUtc}:00 UTC today (from last 14 days).${prepHint}`;
+      const body = `RestroBomb: busiest historical hour ~${peakHourIST}:00 IST today (from last 14 days).${prepHint}`;
       await sendWhatsApp(phone, body);
       await Restaurant.updateOne({ _id: r._id }, { $set: { peakPrepWhatsAppSentYmd: utcYmd } });
     } catch (err) {
