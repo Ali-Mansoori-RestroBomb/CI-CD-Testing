@@ -48,5 +48,31 @@ export default function useKitchenActions({ restaurantId, fetchOrders, setError 
       .catch(() => setError('Assign failed'));
   };
 
-  return { updateStatus, markWaveDone, markBatchDone, markCafeItemsDone, assignRider };
+  const kitchenReject = async (orderId, reason) => {
+    setError('');
+    try {
+      await axios.patch(`/restaurants/${restaurantId}/orders/${orderId}/kitchen-reject`, { reason });
+      fetchOrders();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Reject failed');
+    }
+  };
+
+  const bulkStart = async (orderIds) => {
+    setError('');
+    try {
+      const { data } = await axios.post(`/restaurants/${restaurantId}/orders/bulk-status`, {
+        orderIds,
+        status: 'preparing',
+      });
+      fetchOrders();
+      if (data.failed > 0) {
+        setError(`${data.updated} started, ${data.failed} failed`);
+      }
+    } catch (err) {
+      setError(err.response?.data?.error || 'Bulk start failed');
+    }
+  };
+
+  return { updateStatus, markWaveDone, markBatchDone, markCafeItemsDone, assignRider, kitchenReject, bulkStart };
 }

@@ -23,7 +23,7 @@ function kdsCafeEntryOrderLabel(entry, orderMap) {
 export default function CafeView({
   orders, cafeMakeNext, loading, error, labels, counterMode,
   stations = [], activeStation = 'All', setActiveStation,
-  markCafeItemsDone, updateStatus,
+  markCafeItemsDone, updateStatus, kitchenReject, bulkStart,
 }) {
   const [orderTypeFilter, setOrderTypeFilter] = useState('all');
   const [cafeViewMode, setCafeViewMode] = useState('make_next');
@@ -208,6 +208,13 @@ export default function CafeView({
                     {single.items?.map((item, j) => <li key={j}>×{item.quantity} {item.name}{item.variantLabel ? ` ${item.variantLabel}` : ''}</li>)}
                   </ul>
                   <Button size="sm" className="mt-3 w-full bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(single.items)}>DONE</Button>
+                  <button
+                    className="mt-1 w-full rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50"
+                    onClick={() => {
+                      const reason = window.prompt('Reason for rejecting this order:');
+                      if (reason?.trim()) kitchenReject(single.order?._id, reason.trim());
+                    }}
+                  >Reject</button>
                 </div>
               ))}
               {makeNowCount === 0 && <p className="py-8 text-center text-sm text-gray-400">Empty</p>}
@@ -279,6 +286,13 @@ export default function CafeView({
                       ))}
                     </ul>
                     <Button size="lg" className="w-full bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(single.items)}>DONE ALL</Button>
+                    <button
+                      className="mt-1 w-full rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50"
+                      onClick={() => {
+                        const reason = window.prompt('Reason for rejecting this order:');
+                        if (reason?.trim()) kitchenReject(single.order?._id, reason.trim());
+                      }}
+                    >Reject</button>
                   </Card>
                 ))}
               </div>

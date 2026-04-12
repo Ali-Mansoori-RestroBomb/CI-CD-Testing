@@ -16,7 +16,7 @@ import { buildBatchCards, getMinutesRemaining, elapsed, WARN_MINUTES } from './k
 
 export default function RailView({
   orders, loading, error, labels, stations, activeStation, setActiveStation,
-  chefCount, counterMode, stockMap, markWaveDone, markBatchDone, updateStatus,
+  chefCount, counterMode, stockMap, markWaveDone, markBatchDone, updateStatus, kitchenReject, bulkStart,
 }) {
   const now = Date.now();
   const activeOrders = orders.filter((o) => o.activeWave && o.status === 'preparing');
@@ -152,6 +152,13 @@ export default function RailView({
                         })}
                       </ul>
                       <Button size="lg" className="w-full bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markWaveDone(order._id, wave?.courseOrder)}>DONE</Button>
+                      <button
+                        className="mt-1 w-full rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50"
+                        onClick={() => {
+                          const reason = window.prompt('Reason for rejecting this order:');
+                          if (reason?.trim()) kitchenReject(order._id, reason.trim());
+                        }}
+                      >Reject</button>
                     </Card>
                   );
                 })}

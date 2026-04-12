@@ -43,7 +43,7 @@ export default function KitchenDisplay() {
   const { orders, cafeMakeNext, loading, error, setError, tick, stockMap, fetchOrders } =
     useKitchenOrders({ restaurantId, railMode, activeStation, socket });
 
-  const { updateStatus, markWaveDone, markBatchDone, markCafeItemsDone, assignRider } =
+  const { updateStatus, markWaveDone, markBatchDone, markCafeItemsDone, assignRider, kitchenReject, bulkStart } =
     useKitchenActions({ restaurantId, fetchOrders, setError });
 
   // Fetch riders for non-kitchen roles (owner/manager need rider assignment)
@@ -64,7 +64,7 @@ export default function KitchenDisplay() {
         setActiveStation={setActiveStation} chefCount={chefCount}
         counterMode={counterMode} stockMap={stockMap}
         markWaveDone={markWaveDone} markBatchDone={markBatchDone}
-        updateStatus={updateStatus}
+        updateStatus={updateStatus} kitchenReject={kitchenReject} bulkStart={bulkStart}
       />
     );
   }
@@ -77,6 +77,7 @@ export default function KitchenDisplay() {
         labels={labels} counterMode={counterMode}
         stations={stations} activeStation={activeStation} setActiveStation={setActiveStation}
         markCafeItemsDone={markCafeItemsDone} updateStatus={updateStatus}
+        kitchenReject={kitchenReject} bulkStart={bulkStart}
       />
     );
   }
