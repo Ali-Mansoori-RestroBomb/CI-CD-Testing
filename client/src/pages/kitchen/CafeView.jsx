@@ -237,7 +237,7 @@ export default function CafeView({
                     {order.orderType === 'counter' ? 'Counter' : order.orderType === 'delivery' ? 'Delivery' : `${labels.table} ${order.tableNumber}`}
                     {order.isTakeaway && ' · Takeaway'}
                   </p>
-                  <Button size="sm" variant="secondary" className="mt-2 w-full" onClick={() => updateStatus(order._id, 'served')}>Mark {labels.served}</Button>
+                  <Button size="sm" variant="secondary" className="mt-2 w-full" onClick={() => updateStatus(order._id, 'served', order.version)}>Mark {labels.served}</Button>
                 </div>
               ))}
               {readyOrders.length === 0 && <p className="py-8 text-center text-sm text-gray-400">Empty</p>}
@@ -330,7 +330,7 @@ export default function CafeView({
                       {order.orderType === 'counter' ? 'Counter' : order.orderType === 'delivery' ? 'Delivery' : `${labels.table} ${order.tableNumber}`}
                       {order.isTakeaway && ' · TA'}
                     </p>
-                    <Button size="sm" variant="secondary" className="mt-2 w-full" onClick={() => updateStatus(order._id, 'served')}>Mark {labels.served}</Button>
+                    <Button size="sm" variant="secondary" className="mt-2 w-full" onClick={() => updateStatus(order._id, 'served', order.version)}>Mark {labels.served}</Button>
                   </div>
                 ))}
               </div>

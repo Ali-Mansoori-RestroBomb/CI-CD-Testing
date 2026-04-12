@@ -151,7 +151,7 @@ export default function RailView({
                           );
                         })}
                       </ul>
-                      <Button size="lg" className="w-full bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markWaveDone(order._id, wave?.courseOrder)}>DONE</Button>
+                      <Button size="lg" className="w-full bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markWaveDone(order._id, wave?.courseOrder, order.version)}>DONE</Button>
                       <button
                         className="mt-1 w-full rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50"
                         onClick={() => {
@@ -198,7 +198,7 @@ export default function RailView({
                       <Badge variant="success">Ready</Badge>
                     </div>
                     <p className="mt-1 text-sm text-green-700">{labels.table} {order.tableNumber}</p>
-                    <Button size="sm" variant="secondary" className="mt-2 w-full" onClick={() => updateStatus(order._id, 'served')}>Mark {labels.served}</Button>
+                    <Button size="sm" variant="secondary" className="mt-2 w-full" onClick={() => updateStatus(order._id, 'served', order.version)}>Mark {labels.served}</Button>
                   </div>
                 ))}
               </div>

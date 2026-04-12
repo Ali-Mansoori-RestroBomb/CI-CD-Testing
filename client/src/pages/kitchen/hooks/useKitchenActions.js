@@ -1,20 +1,38 @@
 import axios from '../../../api/axiosInstance.js';
 
 export default function useKitchenActions({ restaurantId, fetchOrders, setError }) {
-  const updateStatus = (orderId, status) => {
+  const updateStatus = (orderId, status, version) => {
     setError('');
+    const body = { status };
+    if (version != null) body.version = version;
     axios
-      .patch(`/restaurants/${restaurantId}/orders/${orderId}/status`, { status })
+      .patch(`/restaurants/${restaurantId}/orders/${orderId}/status`, body)
       .then(() => fetchOrders())
-      .catch((err) => setError(err.response?.data?.error || 'Update failed'));
+      .catch((err) => {
+        if (err.response?.status === 409) {
+          fetchOrders();
+          setError('Order was already updated by another user');
+        } else {
+          setError(err.response?.data?.error || 'Update failed');
+        }
+      });
   };
 
-  const markWaveDone = (orderId, courseOrder) => {
+  const markWaveDone = (orderId, courseOrder, version) => {
     setError('');
+    const body = { courseOrder };
+    if (version != null) body.version = version;
     axios
-      .patch(`/restaurants/${restaurantId}/orders/${orderId}/wave-done`, { courseOrder })
+      .patch(`/restaurants/${restaurantId}/orders/${orderId}/wave-done`, body)
       .then(() => fetchOrders())
-      .catch((err) => setError(err.response?.data?.error || 'Wave done failed'));
+      .catch((err) => {
+        if (err.response?.status === 409) {
+          fetchOrders();
+          setError('Order was already updated by another user');
+        } else {
+          setError(err.response?.data?.error || 'Wave done failed');
+        }
+      });
   };
 
   const markBatchDone = async (orderIds, courseOrder) => {
@@ -23,7 +41,12 @@ export default function useKitchenActions({ restaurantId, fetchOrders, setError 
       await axios.post(`/restaurants/${restaurantId}/orders/wave-done-batch`, { orderIds, courseOrder });
       fetchOrders();
     } catch (err) {
-      setError(err.response?.data?.error || 'Batch done failed');
+      if (err.response?.status === 409) {
+        fetchOrders();
+        setError('Order was already updated by another user');
+      } else {
+        setError(err.response?.data?.error || 'Batch done failed');
+      }
     }
   };
 
@@ -36,7 +59,12 @@ export default function useKitchenActions({ restaurantId, fetchOrders, setError 
       });
       fetchOrders();
     } catch (err) {
-      setError(err.response?.data?.error || 'Mark done failed');
+      if (err.response?.status === 409) {
+        fetchOrders();
+        setError('Order was already updated by another user');
+      } else {
+        setError(err.response?.data?.error || 'Mark done failed');
+      }
     }
   };
 
