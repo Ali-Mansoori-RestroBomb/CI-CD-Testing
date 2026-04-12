@@ -168,6 +168,11 @@ export default function CafeView({
                       {q.items.length > 3 && <li className="text-xs text-gray-400">+{q.items.length - 3} more</li>}
                     </ul>
                   )}
+                  {q.order?.customerNote && (
+                    <p className="mt-1.5 flex items-center gap-1 text-xs text-amber-800">
+                      <span aria-hidden>📝</span> {q.order.customerNote}
+                    </p>
+                  )}
                 </div>
               ))}
               {filteredQueued.length === 0 && <p className="py-8 text-center text-sm text-gray-400">Empty</p>}
@@ -207,7 +212,9 @@ export default function CafeView({
                   <ul className="space-y-1 text-sm text-gray-800">
                     {single.items?.map((item, j) => (
                       <li key={j} className="flex items-center justify-between gap-2">
-                        <span>×{item.quantity} {item.name}{item.variantLabel ? ` ${item.variantLabel}` : ''}</span>
+                        <span>×{item.quantity} {item.name}{item.variantLabel ? ` ${item.variantLabel}` : ''}
+                          {item.instructions && <span className="block text-xs font-normal text-gray-500">{item.instructions}</span>}
+                        </span>
                         <button
                           className="shrink-0 rounded bg-green-100 px-2 py-0.5 text-xs font-bold text-green-700 hover:bg-green-200"
                           onClick={() => markCafeItemsDone([item])}
@@ -215,6 +222,12 @@ export default function CafeView({
                       </li>
                     ))}
                   </ul>
+                  {single.order?.customerNote && (
+                    <div className="mb-2 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+                      <span className="mt-0.5 shrink-0 text-amber-500" aria-hidden>📝</span>
+                      <p className="text-xs font-medium text-amber-900">{single.order.customerNote}</p>
+                    </div>
+                  )}
                   <Button size="sm" className="mt-3 w-full min-h-[48px] bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(single.items)}>DONE ALL</Button>
                   <button
                     className="mt-1 min-h-[44px] w-full rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50"
@@ -290,7 +303,9 @@ export default function CafeView({
                         <li key={j} className="flex items-center justify-between gap-2">
                           <span className="flex items-center gap-2">
                             <span className="font-bold text-gray-700">×{item.quantity}</span>
-                            <span>{item.name}{item.variantLabel && <span className="font-bold text-primary-700"> {item.variantLabel}</span>}</span>
+                            <span>{item.name}{item.variantLabel && <span className="font-bold text-primary-700"> {item.variantLabel}</span>}
+                              {item.instructions && <span className="block text-xs font-normal text-gray-500">{item.instructions}</span>}
+                            </span>
                           </span>
                           <button
                             className="shrink-0 rounded bg-green-100 px-2.5 py-1 text-xs font-bold text-green-700 hover:bg-green-200"
@@ -299,6 +314,12 @@ export default function CafeView({
                         </li>
                       ))}
                     </ul>
+                    {single.order?.customerNote && (
+                      <div className="mb-3 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+                        <span className="mt-0.5 shrink-0 text-amber-500" aria-hidden>📝</span>
+                        <p className="text-xs font-medium text-amber-900">{single.order.customerNote}</p>
+                      </div>
+                    )}
                     <Button size="lg" className="w-full min-h-[48px] bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(single.items)}>DONE ALL</Button>
                     <button
                       className="mt-1 min-h-[44px] w-full rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50"

@@ -151,6 +151,12 @@ export default function RailView({
                           );
                         })}
                       </ul>
+                      {order.customerNote && (
+                        <div className="mb-3 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+                          <span className="mt-0.5 shrink-0 text-amber-500" aria-hidden>📝</span>
+                          <p className="text-xs font-medium text-amber-900">{order.customerNote}</p>
+                        </div>
+                      )}
                       <Button size="lg" className="w-full min-h-[48px] bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markWaveDone(order._id, wave?.courseOrder, order.version)}>DONE</Button>
                       <button
                         className="mt-1 min-h-[44px] w-full rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50"
