@@ -41,13 +41,13 @@ export default function RailView({
       {stations.length > 0 && (
         <div className="mb-4 flex flex-wrap gap-2">
           <button
-            className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${activeStation === 'All' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
+            className={`min-h-[44px] rounded-lg px-4 py-2 text-sm font-medium transition-colors ${activeStation === 'All' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
             onClick={() => setActiveStation('All')}
           >All</button>
           {stations.map((s) => (
             <button
               key={s.name}
-              className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${activeStation === s.name ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
+              className={`min-h-[44px] rounded-lg px-4 py-2 text-sm font-medium transition-colors ${activeStation === s.name ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
               onClick={() => setActiveStation(s.name)}
             >{s.name}</button>
           ))}
@@ -102,7 +102,7 @@ export default function RailView({
                         </div>
                       ))}
                     </div>
-                    <Button size="lg" className="w-full bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markBatchDone(batch.orderIds, batch.courseOrder)}>DONE</Button>
+                    <Button size="lg" className="w-full min-h-[48px] bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markBatchDone(batch.orderIds, batch.courseOrder)}>DONE</Button>
                   </Card>
                 ))}
               </div>
@@ -151,9 +151,9 @@ export default function RailView({
                           );
                         })}
                       </ul>
-                      <Button size="lg" className="w-full bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markWaveDone(order._id, wave?.courseOrder, order.version)}>DONE</Button>
+                      <Button size="lg" className="w-full min-h-[48px] bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markWaveDone(order._id, wave?.courseOrder, order.version)}>DONE</Button>
                       <button
-                        className="mt-1 w-full rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50"
+                        className="mt-1 min-h-[44px] w-full rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50"
                         onClick={() => {
                           const reason = window.prompt('Reason for rejecting this order:');
                           if (reason?.trim()) kitchenReject(order._id, reason.trim());

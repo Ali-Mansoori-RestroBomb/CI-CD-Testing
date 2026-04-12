@@ -88,13 +88,13 @@ export default function CafeView({
       {stations.length > 0 && (
         <div className="mb-4 flex flex-wrap gap-2">
           <button
-            className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${activeStation === 'All' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
+            className={`min-h-[44px] rounded-lg px-4 py-2 text-sm font-medium transition-colors ${activeStation === 'All' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
             onClick={() => setActiveStation('All')}
           >All</button>
           {stations.map((s) => (
             <button
               key={s.name}
-              className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${activeStation === s.name ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
+              className={`min-h-[44px] rounded-lg px-4 py-2 text-sm font-medium transition-colors ${activeStation === s.name ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
               onClick={() => setActiveStation(s.name)}
             >{s.name}</button>
           ))}
@@ -107,7 +107,7 @@ export default function CafeView({
             key={f}
             type="button"
             onClick={() => setOrderTypeFilter(f)}
-            className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${orderTypeFilter === f ? 'border-primary-600 bg-primary-50 text-primary-700' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'}`}
+            className={`min-h-[44px] rounded-lg border px-3 py-1.5 text-sm font-medium ${orderTypeFilter === f ? 'border-primary-600 bg-primary-50 text-primary-700' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'}`}
           >
             {f === 'all' ? 'All' : f === 'dine_in' ? 'Dine-in' : f === 'counter' ? 'Counter' : 'Delivery'}
           </button>
@@ -118,7 +118,7 @@ export default function CafeView({
             key={v}
             type="button"
             onClick={() => setCafeViewMode(v)}
-            className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${cafeViewMode === v ? 'border-gray-800 bg-gray-900 text-white' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'}`}
+            className={`min-h-[44px] rounded-lg border px-3 py-1.5 text-sm font-medium ${cafeViewMode === v ? 'border-gray-800 bg-gray-900 text-white' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'}`}
           >
             {v === 'make_next' ? 'Make Next' : 'Queue Board'}
           </button>
@@ -195,7 +195,7 @@ export default function CafeView({
                       </div>
                     ))}
                   </div>
-                  <Button size="sm" className="mt-3 w-full bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(batch.entries)}>DONE ALL</Button>
+                  <Button size="sm" className="mt-3 w-full min-h-[48px] bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(batch.entries)}>DONE ALL</Button>
                 </div>
               ))}
               {stationFilteredSingles.map((single, i) => (
@@ -207,9 +207,9 @@ export default function CafeView({
                   <ul className="space-y-0.5 text-sm text-gray-800">
                     {single.items?.map((item, j) => <li key={j}>×{item.quantity} {item.name}{item.variantLabel ? ` ${item.variantLabel}` : ''}</li>)}
                   </ul>
-                  <Button size="sm" className="mt-3 w-full bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(single.items)}>DONE</Button>
+                  <Button size="sm" className="mt-3 w-full min-h-[48px] bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(single.items)}>DONE</Button>
                   <button
-                    className="mt-1 w-full rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50"
+                    className="mt-1 min-h-[44px] w-full rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50"
                     onClick={() => {
                       const reason = window.prompt('Reason for rejecting this order:');
                       if (reason?.trim()) kitchenReject(single.order?._id, reason.trim());
@@ -268,7 +268,7 @@ export default function CafeView({
                         </div>
                       ))}
                     </div>
-                    <Button size="lg" className="w-full bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(batch.entries)}>DONE ALL</Button>
+                    <Button size="lg" className="w-full min-h-[48px] bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(batch.entries)}>DONE ALL</Button>
                   </Card>
                 ))}
                 {stationFilteredSingles.map((single, i) => (
@@ -285,9 +285,9 @@ export default function CafeView({
                         </li>
                       ))}
                     </ul>
-                    <Button size="lg" className="w-full bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(single.items)}>DONE ALL</Button>
+                    <Button size="lg" className="w-full min-h-[48px] bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(single.items)}>DONE ALL</Button>
                     <button
-                      className="mt-1 w-full rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50"
+                      className="mt-1 min-h-[44px] w-full rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50"
                       onClick={() => {
                         const reason = window.prompt('Reason for rejecting this order:');
                         if (reason?.trim()) kitchenReject(single.order?._id, reason.trim());
