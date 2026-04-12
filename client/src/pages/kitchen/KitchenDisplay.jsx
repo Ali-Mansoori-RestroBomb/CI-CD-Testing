@@ -55,6 +55,19 @@ export default function KitchenDisplay() {
   }, [restaurantId]);
   useEffect(() => { if (user?.role !== 'kitchen') fetchRiders(); }, [fetchRiders, user?.role]);
 
+  // Push notification registration
+  useEffect(() => {
+    const KEY = 'rb-kds-push-registered';
+    if (localStorage.getItem(KEY) || !restaurantId) return;
+    import('../../utils/ownerPush.js').then(async ({ subscribeDashboardPush, isPushSupported }) => {
+      if (!isPushSupported()) return;
+      try {
+        const result = await subscribeDashboardPush(axios, user);
+        if (result.ok) localStorage.setItem(KEY, '1');
+      } catch (_) {}
+    });
+  }, [restaurantId, user]);
+
   // Rail mode
   if (railMode) {
     return (
