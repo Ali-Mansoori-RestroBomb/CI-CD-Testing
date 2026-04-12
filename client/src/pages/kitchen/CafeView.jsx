@@ -1,0 +1,290 @@
+// client/src/pages/kitchen/CafeView.jsx
+import { useState, useMemo } from 'react';
+import { Link } from 'react-router-dom';
+import Card from '../../components/ui/Card.jsx';
+import Button from '../../components/ui/Button.jsx';
+import Alert from '../../components/ui/Alert.jsx';
+import PageHeader from '../../components/ui/PageHeader.jsx';
+import Badge from '../../components/ui/Badge.jsx';
+import EmptyState from '../../components/ui/EmptyState.jsx';
+import Skeleton from '../../components/ui/Skeleton.jsx';
+import { IconKitchen } from '../../components/icons/index.jsx';
+import KdsOrderHeadline from './components/KdsOrderHeadline.jsx';
+import { kdsCounterDisplay, elapsed } from './kitchenUtils.js';
+
+function kdsCafeEntryOrderLabel(entry, orderMap) {
+  const id = entry?.orderId;
+  const o = id != null ? orderMap.get(id) ?? orderMap.get(String(id)) : null;
+  const cd = kdsCounterDisplay(o);
+  if (cd) return cd.secondary ? `#${cd.primary} · ${cd.secondary}` : `#${cd.primary}`;
+  return entry?.orderNumber ?? '—';
+}
+
+export default function CafeView({
+  orders, cafeMakeNext, loading, error, labels, counterMode,
+  markCafeItemsDone, updateStatus,
+}) {
+  const [orderTypeFilter, setOrderTypeFilter] = useState('all');
+  const [cafeViewMode, setCafeViewMode] = useState('make_next');
+
+  const { batches, singles, queued, doneToday } = cafeMakeNext || {};
+  const orderMap = useMemo(() => {
+    const m = new Map();
+    for (const o of orders) {
+      m.set(o._id, o);
+      if (o._id != null) m.set(String(o._id), o);
+    }
+    return m;
+  }, [orders]);
+
+  const filterByOrderType = (list, getOrder) => {
+    if (orderTypeFilter === 'all') return list;
+    return list.filter((x) => {
+      const order = getOrder(x);
+      return order?.orderType === orderTypeFilter;
+    });
+  };
+  const batchMatchesFilter = (b) =>
+    orderTypeFilter === 'all' || (b.entries || []).some((e) => orderMap.get(e.orderId)?.orderType === orderTypeFilter);
+
+  const filteredBatches = (batches || []).filter(batchMatchesFilter);
+  const filteredSingles = filterByOrderType(singles || [], (s) => s.order);
+  const filteredQueued = filterByOrderType(queued || [], (q) => q.order);
+  const readyOrders = orders.filter((o) => o.status === 'ready');
+  const makeNowCount = filteredBatches.length + filteredSingles.length;
+
+  return (
+    <div className="mx-auto max-w-7xl">
+      <div className="mb-4 flex items-center justify-between gap-4 flex-wrap">
+        <PageHeader title={counterMode ? 'Make Next' : labels.kitchen} description={counterMode ? 'Batch & singles' : 'Active orders'} className="mb-0" />
+        <Link to="/kitchen/settings" className="text-sm font-medium text-primary-600 hover:underline">Settings</Link>
+      </div>
+
+      {error && <Alert variant="error" className="mb-4">{error}</Alert>}
+
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        {['all', 'dine_in', 'counter', 'delivery'].map((f) => (
+          <button
+            key={f}
+            type="button"
+            onClick={() => setOrderTypeFilter(f)}
+            className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${orderTypeFilter === f ? 'border-primary-600 bg-primary-50 text-primary-700' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'}`}
+          >
+            {f === 'all' ? 'All' : f === 'dine_in' ? 'Dine-in' : f === 'counter' ? 'Counter' : 'Delivery'}
+          </button>
+        ))}
+        <span className="mx-1 h-6 w-px bg-gray-300" />
+        {['make_next', 'queue_board'].map((v) => (
+          <button
+            key={v}
+            type="button"
+            onClick={() => setCafeViewMode(v)}
+            className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${cafeViewMode === v ? 'border-gray-800 bg-gray-900 text-white' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'}`}
+          >
+            {v === 'make_next' ? 'Make Next' : 'Queue Board'}
+          </button>
+        ))}
+      </div>
+
+      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="rounded-lg border border-gray-200 bg-white px-4 py-3 text-center">
+          <p className="text-2xl font-bold text-primary-600">{makeNowCount}</p>
+          <p className="text-xs text-gray-500">Make Now</p>
+        </div>
+        <div className="rounded-lg border border-gray-200 bg-white px-4 py-3 text-center">
+          <p className="text-2xl font-bold text-amber-600">{filteredQueued.length}</p>
+          <p className="text-xs text-gray-500">Queued</p>
+        </div>
+        <div className="rounded-lg border border-gray-200 bg-white px-4 py-3 text-center">
+          <p className="text-2xl font-bold text-green-600">{doneToday || 0}</p>
+          <p className="text-xs text-gray-500">Done</p>
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-52 w-full rounded-xl" />)}
+        </div>
+      ) : makeNowCount === 0 && filteredQueued.length === 0 && readyOrders.length === 0 ? (
+        <EmptyState icon={<IconKitchen />} title="No active orders" description="New orders will appear here." />
+      ) : cafeViewMode === 'queue_board' ? (
+        /* Queue Board: 3-column layout */
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3" style={{ minHeight: 'calc(100vh - 280px)' }}>
+          {/* Column 1: Queue */}
+          <div className="flex flex-col rounded-xl border border-gray-200 bg-gray-50">
+            <div className="border-b border-gray-200 px-4 py-3">
+              <h3 className="text-sm font-bold uppercase tracking-wider text-gray-600">Queue ({filteredQueued.length})</h3>
+            </div>
+            <div className="flex-1 space-y-2 overflow-y-auto p-3">
+              {filteredQueued.map((q, i) => (
+                <div key={q.orderId || i} className="rounded-lg border border-gray-200 bg-white px-4 py-3">
+                  <div className="flex items-center justify-between">
+                    <KdsOrderHeadline order={q.order} primaryClassName="font-mono text-lg font-bold text-gray-800" />
+                    {q.order?.isTakeaway && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">TA</span>}
+                  </div>
+                  <p className="mt-1 text-xs text-gray-500">{elapsed(q.order?.createdAt)} ago</p>
+                  {q.items && (
+                    <ul className="mt-2 space-y-0.5 text-sm text-gray-600">
+                      {q.items.slice(0, 3).map((item, j) => <li key={j}>×{item.quantity} {item.name}</li>)}
+                      {q.items.length > 3 && <li className="text-xs text-gray-400">+{q.items.length - 3} more</li>}
+                    </ul>
+                  )}
+                </div>
+              ))}
+              {filteredQueued.length === 0 && <p className="py-8 text-center text-sm text-gray-400">Empty</p>}
+            </div>
+          </div>
+
+          {/* Column 2: Making Now */}
+          <div className="flex flex-col rounded-xl border border-blue-200 bg-blue-50/30">
+            <div className="border-b border-blue-200 px-4 py-3">
+              <h3 className="text-sm font-bold uppercase tracking-wider text-blue-700">Making Now ({makeNowCount})</h3>
+            </div>
+            <div className="flex-1 space-y-2 overflow-y-auto p-3">
+              {filteredBatches.map((batch, i) => (
+                <div key={`b-${i}`} className="rounded-lg border-l-4 border-l-purple-500 border border-purple-200 bg-white px-4 py-3">
+                  <div className="mb-1 flex items-center justify-between">
+                    <span className="font-bold text-gray-900">BATCH {batch.name}</span>
+                    <span className="text-xl font-bold text-purple-600">×{batch.totalQty}</span>
+                  </div>
+                  {batch.variantLabel && <p className="text-sm font-bold text-primary-700">{batch.variantLabel}</p>}
+                  <div className="mt-2 space-y-0.5 text-sm text-gray-600">
+                    {batch.entries?.map((e, j) => (
+                      <div key={j} className="flex justify-between">
+                        <span className="font-mono text-sm">{kdsCafeEntryOrderLabel(e, orderMap)}</span>
+                        <span>×{e.quantity}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <Button size="sm" className="mt-3 w-full bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(batch.entries)}>DONE ALL</Button>
+                </div>
+              ))}
+              {filteredSingles.map((single, i) => (
+                <div key={`s-${i}`} className="rounded-lg border-l-4 border-l-primary-500 border border-primary-200 bg-white px-4 py-3">
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <KdsOrderHeadline order={single.order} primaryClassName="font-mono text-lg font-bold text-gray-900" />
+                    {single.order?.isTakeaway && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">TA</span>}
+                  </div>
+                  <ul className="space-y-0.5 text-sm text-gray-800">
+                    {single.items?.map((item, j) => <li key={j}>×{item.quantity} {item.name}{item.variantLabel ? ` ${item.variantLabel}` : ''}</li>)}
+                  </ul>
+                  <Button size="sm" className="mt-3 w-full bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(single.items)}>DONE</Button>
+                </div>
+              ))}
+              {makeNowCount === 0 && <p className="py-8 text-center text-sm text-gray-400">Empty</p>}
+            </div>
+          </div>
+
+          {/* Column 3: Call Pickup */}
+          <div className="flex flex-col rounded-xl border border-green-200 bg-green-50/30">
+            <div className="border-b border-green-200 px-4 py-3">
+              <h3 className="text-sm font-bold uppercase tracking-wider text-green-700">Call Pickup ({readyOrders.length})</h3>
+            </div>
+            <div className="flex-1 space-y-2 overflow-y-auto p-3">
+              {readyOrders.map((order) => (
+                <div key={order._id} className="rounded-lg border border-green-300 bg-white px-4 py-3">
+                  <div className="flex items-center justify-between">
+                    <KdsOrderHeadline order={order} primaryClassName="font-mono text-2xl font-bold text-green-800" />
+                    <Badge variant="success">READY</Badge>
+                  </div>
+                  <p className="mt-1 text-sm text-green-700">
+                    {order.orderType === 'counter' ? 'Counter' : order.orderType === 'delivery' ? 'Delivery' : `${labels.table} ${order.tableNumber}`}
+                    {order.isTakeaway && ' · Takeaway'}
+                  </p>
+                  <Button size="sm" variant="secondary" className="mt-2 w-full" onClick={() => updateStatus(order._id, 'served')}>Mark {labels.served}</Button>
+                </div>
+              ))}
+              {readyOrders.length === 0 && <p className="py-8 text-center text-sm text-gray-400">Empty</p>}
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* Make Next: original vertical flow */
+        <>
+          {(filteredBatches.length > 0 || filteredSingles.length > 0) && (
+            <div className="mb-6">
+              <h3 className="mb-3 text-sm font-semibold uppercase tracking-wider text-gray-500">MAKE NOW</h3>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {filteredBatches.map((batch, i) => (
+                  <Card key={`b-${i}`} className="border-l-4 border-l-purple-500">
+                    <div className="mb-2 flex items-center justify-between">
+                      <div>
+                        <span className="text-lg font-bold text-gray-900">BATCH {batch.name}</span>
+                        {batch.variantLabel && <span className="ml-2 font-bold text-primary-700"> {batch.variantLabel}</span>}
+                      </div>
+                      <span className="text-2xl font-bold text-purple-600">×{batch.totalQty}</span>
+                    </div>
+                    <div className="mb-3 space-y-1">
+                      {batch.entries?.map((e, j) => (
+                        <div key={j} className="flex justify-between text-sm text-gray-600">
+                          <span className="font-mono text-sm">{kdsCafeEntryOrderLabel(e, orderMap)}</span>
+                          <span>×{e.quantity}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <Button size="lg" className="w-full bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(batch.entries)}>DONE ALL</Button>
+                  </Card>
+                ))}
+                {filteredSingles.map((single, i) => (
+                  <Card key={`s-${i}`} className="border-l-4 border-l-primary-500">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <KdsOrderHeadline order={single.order} primaryClassName="font-mono text-lg font-semibold text-gray-900" />
+                      {single.order?.isTakeaway && <span className="inline-flex rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">TAKEAWAY</span>}
+                    </div>
+                    <ul className="mb-3 space-y-1 text-sm text-gray-800">
+                      {single.items?.map((item, j) => (
+                        <li key={j} className="flex items-center gap-2">
+                          <span className="font-bold text-gray-700">×{item.quantity}</span>
+                          <span>{item.name}{item.variantLabel && <span className="font-bold text-primary-700"> {item.variantLabel}</span>}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <Button size="lg" className="w-full bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(single.items)}>DONE ALL</Button>
+                  </Card>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {filteredQueued.length > 0 && (
+            <div className="mb-6">
+              <h3 className="mb-3 text-sm font-semibold uppercase tracking-wider text-gray-500">QUEUED ({filteredQueued.length})</h3>
+              <div className="flex gap-3 overflow-x-auto pb-2">
+                {filteredQueued.map((q, i) => (
+                  <div key={q.orderId || i} className="min-w-[200px] shrink-0 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
+                    <div className="flex items-center justify-between">
+                      <KdsOrderHeadline order={q.order} primaryClassName="font-mono text-sm font-semibold text-gray-700" />
+                      {q.order?.isTakeaway && <span className="text-xs text-amber-600">TA</span>}
+                    </div>
+                    <p className="mt-1 text-xs text-gray-500">{elapsed(q.order?.createdAt)} ago</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {readyOrders.length > 0 && (
+            <div>
+              <h3 className="mb-3 text-sm font-semibold uppercase tracking-wider text-green-600">Ready ({readyOrders.length})</h3>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {readyOrders.map((order) => (
+                  <div key={order._id} className="rounded-lg border border-green-200 bg-green-50 px-4 py-3">
+                    <div className="flex items-center justify-between">
+                      <KdsOrderHeadline order={order} primaryClassName="font-mono text-sm font-bold text-green-800" />
+                      <Badge variant="success">Ready</Badge>
+                    </div>
+                    <p className="mt-1 text-sm text-green-700">
+                      {order.orderType === 'counter' ? 'Counter' : order.orderType === 'delivery' ? 'Delivery' : `${labels.table} ${order.tableNumber}`}
+                      {order.isTakeaway && ' · TA'}
+                    </p>
+                    <Button size="sm" variant="secondary" className="mt-2 w-full" onClick={() => updateStatus(order._id, 'served')}>Mark {labels.served}</Button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
