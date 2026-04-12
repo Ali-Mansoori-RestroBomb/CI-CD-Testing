@@ -105,6 +105,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [error, setError] = useState('');
   const [cart, setCart] = useState([]);
   const [instructions, setInstructions] = useState({});
+  const [customerNote, setCustomerNote] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [usualHistory, setUsualHistory] = useState(null);
@@ -1181,6 +1182,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       customerPhone: customerPhone.trim() || undefined,
       moodSelected: moodSelected.trim() || undefined,
       paymentMethod,
+      customerNote: customerNote.trim() || undefined,
     };
     if (customer?._id) payload.customerId = customer._id;
     if (!placeWithoutOffer) {
@@ -1226,6 +1228,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       setSessionOrders(session.orders || []);
       setCart([]);
       setInstructions({});
+      setCustomerNote('');
       setOfferCode('');
       setOfferId(null);
       if (isGroupOrder && groupId) {
@@ -1475,6 +1478,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     setQsrUpsellPrompt(null);
     setCart([]);
     setInstructions({});
+    setCustomerNote('');
     setCounterQsrPhase('tree');
     setView('menu');
     if (kioskMode) {
@@ -2118,6 +2122,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     setCart,
     instructions,
     setCartInstruction,
+    customerNote,
+    setCustomerNote,
     customerName,
     setCustomerName,
     customerPhone,

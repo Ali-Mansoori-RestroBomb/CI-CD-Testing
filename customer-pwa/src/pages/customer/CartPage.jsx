@@ -54,6 +54,8 @@ export default function CartPage() {
     setOfferId,
     instructions,
     setCartInstruction,
+    customerNote,
+    setCustomerNote,
     isCounter,
     takeawayEnabled,
     isTakeaway,
@@ -497,6 +499,24 @@ export default function CartPage() {
               </div>
             </div>
           </div>
+        </div>
+
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+          <label htmlFor="order-note" className="mb-1.5 flex items-center gap-1.5 text-sm font-medium text-amber-900">
+            <span aria-hidden>📝</span> Add a note for the kitchen
+          </label>
+          <textarea
+            id="order-note"
+            rows={2}
+            maxLength={200}
+            placeholder="e.g. no onions, extra spicy, birthday celebration…"
+            value={customerNote}
+            onChange={(e) => setCustomerNote(e.target.value)}
+            className="w-full resize-none rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm text-gray-800 placeholder-gray-400 focus:border-amber-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
+          />
+          {customerNote.length > 160 && (
+            <p className="mt-1 text-right text-xs text-amber-700">{200 - customerNote.length} chars left</p>
+          )}
         </div>
 
         {(customerName !== undefined || customerPhone !== undefined) && (
