@@ -204,10 +204,18 @@ export default function CafeView({
                     <KdsOrderHeadline order={single.order} primaryClassName="font-mono text-lg font-bold text-gray-900" />
                     {single.order?.isTakeaway && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">TA</span>}
                   </div>
-                  <ul className="space-y-0.5 text-sm text-gray-800">
-                    {single.items?.map((item, j) => <li key={j}>×{item.quantity} {item.name}{item.variantLabel ? ` ${item.variantLabel}` : ''}</li>)}
+                  <ul className="space-y-1 text-sm text-gray-800">
+                    {single.items?.map((item, j) => (
+                      <li key={j} className="flex items-center justify-between gap-2">
+                        <span>×{item.quantity} {item.name}{item.variantLabel ? ` ${item.variantLabel}` : ''}</span>
+                        <button
+                          className="shrink-0 rounded bg-green-100 px-2 py-0.5 text-xs font-bold text-green-700 hover:bg-green-200"
+                          onClick={() => markCafeItemsDone([item])}
+                        >✓</button>
+                      </li>
+                    ))}
                   </ul>
-                  <Button size="sm" className="mt-3 w-full min-h-[48px] bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(single.items)}>DONE</Button>
+                  <Button size="sm" className="mt-3 w-full min-h-[48px] bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(single.items)}>DONE ALL</Button>
                   <button
                     className="mt-1 min-h-[44px] w-full rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50"
                     onClick={() => {
@@ -277,11 +285,17 @@ export default function CafeView({
                       <KdsOrderHeadline order={single.order} primaryClassName="font-mono text-lg font-semibold text-gray-900" />
                       {single.order?.isTakeaway && <span className="inline-flex rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">TAKEAWAY</span>}
                     </div>
-                    <ul className="mb-3 space-y-1 text-sm text-gray-800">
+                    <ul className="mb-3 space-y-1.5 text-sm text-gray-800">
                       {single.items?.map((item, j) => (
-                        <li key={j} className="flex items-center gap-2">
-                          <span className="font-bold text-gray-700">×{item.quantity}</span>
-                          <span>{item.name}{item.variantLabel && <span className="font-bold text-primary-700"> {item.variantLabel}</span>}</span>
+                        <li key={j} className="flex items-center justify-between gap-2">
+                          <span className="flex items-center gap-2">
+                            <span className="font-bold text-gray-700">×{item.quantity}</span>
+                            <span>{item.name}{item.variantLabel && <span className="font-bold text-primary-700"> {item.variantLabel}</span>}</span>
+                          </span>
+                          <button
+                            className="shrink-0 rounded bg-green-100 px-2.5 py-1 text-xs font-bold text-green-700 hover:bg-green-200"
+                            onClick={() => markCafeItemsDone([item])}
+                          >✓</button>
                         </li>
                       ))}
                     </ul>
