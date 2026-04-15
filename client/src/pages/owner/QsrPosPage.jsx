@@ -379,7 +379,7 @@ export default function QsrPosPage() {
                     <select
                       value={selectedTableId}
                       onChange={(e) => setSelectedTableId(e.target.value)}
-                      className="w-full rounded-lg border px-3 py-2 text-sm"
+                      className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
                     >
                       <option value="">Select {labels.table.toLowerCase()}…</option>
                       {tables.map((t) => {
