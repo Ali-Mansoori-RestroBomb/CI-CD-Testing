@@ -4,6 +4,7 @@ import { useAuthStore } from '../../store/authStore.js';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Card from '../../components/ui/Card.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
+import { getLabels } from '../../utils/labels.js';
 import TreeFlowBuilder from './TreeFlowBuilder.jsx';
 
 export default function QsrPosPage() {
@@ -24,6 +25,13 @@ export default function QsrPosPage() {
   const [variantModal, setVariantModal] = useState(null);
   const [showFrequent, setShowFrequent] = useState(true);
   const [activeTab, setActiveTab] = useState('pos');
+  const [tables, setTables] = useState([]);
+  const [selectedTableId, setSelectedTableId] = useState('');
+  const [orderMode, setOrderMode] = useState('spot');
+  const [flashTableLabel, setFlashTableLabel] = useState('');
+
+  const isCafe = restaurant?.segment === 'cafe';
+  const labels = getLabels(restaurant?.segment);
 
   useEffect(() => {
     if (!restaurantId) return;
@@ -44,6 +52,16 @@ export default function QsrPosPage() {
       setFrequentItems(data || []);
     }).catch(() => {});
   }, [restaurantId, restaurant]);
+
+  const fetchTables = useCallback(() => {
+    if (!restaurantId || !isCafe) return;
+    axios
+      .get(`/restaurants/${restaurantId}/tables/for-order`)
+      .then(({ data }) => setTables(Array.isArray(data) ? data : []))
+      .catch(() => {});
+  }, [restaurantId, isCafe]);
+
+  useEffect(() => { fetchTables(); }, [fetchTables]);
 
   const categories = useMemo(() => {
     const cats = [...new Set(menuItems.filter((i) => i.isAvailable !== false).map((i) => i.category))];
@@ -97,11 +115,14 @@ export default function QsrPosPage() {
 
   const placeOrder = useCallback(async () => {
     if (placing || cart.length === 0) return;
+    const cafeSpotMode = isCafe && orderMode === 'spot';
+    if (cafeSpotMode && !selectedTableId) {
+      alert(`Please select a ${labels.table.toLowerCase()}`);
+      return;
+    }
     setPlacing(true);
     try {
-      const { data } = await axios.post(`/restaurants/${restaurantId}/orders/manual`, {
-        orderType: 'counter',
-        isTakeaway,
+      const payload = {
         customerName: customerName.trim() || undefined,
         customerPhone: customerPhone.trim() || undefined,
         items: cart.map((c) => ({
@@ -110,20 +131,35 @@ export default function QsrPosPage() {
           variantKey: c.variantKey,
           price: c.price,
         })),
-      });
+      };
+      if (cafeSpotMode) {
+        payload.tableId = selectedTableId;
+      } else {
+        payload.orderType = 'counter';
+        payload.isTakeaway = isCafe ? true : isTakeaway;
+      }
+      const { data } = await axios.post(`/restaurants/${restaurantId}/orders/manual`, payload);
       const token = data.tokenNumber || data.orderNumber;
+      if (cafeSpotMode) {
+        const t = tables.find((x) => (x._id?.toString?.() ?? x._id) === selectedTableId);
+        setFlashTableLabel(t?.name || '');
+      } else {
+        setFlashTableLabel('');
+      }
       setTokenFlash(token);
       setCart([]);
       setCustomerName('');
       setCustomerPhone('');
       setIsTakeaway(false);
+      setSelectedTableId('');
+      fetchTables();
       setTimeout(() => setTokenFlash(null), 3000);
     } catch (err) {
       alert(err?.response?.data?.error || 'Failed to place order');
     } finally {
       setPlacing(false);
     }
-  }, [placing, cart, restaurantId, isTakeaway, customerName, customerPhone]);
+  }, [placing, cart, restaurantId, isTakeaway, customerName, customerPhone, isCafe, orderMode, selectedTableId, tables, labels, fetchTables]);
 
   const catIdxRef = useRef(0);
   useEffect(() => {
@@ -178,11 +214,16 @@ export default function QsrPosPage() {
   }
 
   if (tokenFlash) {
+    const subLine = flashTableLabel
+      ? `${labels.table} ${flashTableLabel}`
+      : isCafe
+        ? 'Takeaway'
+        : (isTakeaway ? 'Takeaway' : 'Eat Here');
     return (
       <div className="flex h-screen flex-col items-center justify-center bg-green-50">
         <p className="text-sm font-medium uppercase tracking-wider text-green-600">Order Placed</p>
         <p className="mt-2 text-8xl font-black text-green-700">#{tokenFlash}</p>
-        <p className="mt-4 text-gray-500">{isTakeaway ? 'Takeaway' : 'Eat Here'}</p>
+        <p className="mt-4 text-gray-500">{subLine}</p>
       </div>
     );
   }
@@ -317,23 +358,65 @@ export default function QsrPosPage() {
               <span>Total</span>
               <span>₹{cartTotal}</span>
             </div>
-            <div className="flex gap-2">
-              <button
-                onClick={() => setIsTakeaway(false)}
-                className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${!isTakeaway ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'}`}
-              >
-                Eat Here
-              </button>
-              <button
-                onClick={() => setIsTakeaway(true)}
-                className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${isTakeaway ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-600'}`}
-              >
-                Takeaway
-              </button>
-            </div>
+            {isCafe ? (
+              <>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => setOrderMode('spot')}
+                    className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode === 'spot' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'}`}
+                  >
+                    {labels.table}
+                  </button>
+                  <button
+                    onClick={() => { setOrderMode('takeaway'); setSelectedTableId(''); }}
+                    className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode === 'takeaway' ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-600'}`}
+                  >
+                    Takeaway
+                  </button>
+                </div>
+                {orderMode === 'spot' && (
+                  <div>
+                    <select
+                      value={selectedTableId}
+                      onChange={(e) => setSelectedTableId(e.target.value)}
+                      className="w-full rounded-lg border px-3 py-2 text-sm"
+                    >
+                      <option value="">Select {labels.table.toLowerCase()}…</option>
+                      {tables.map((t) => {
+                        const id = t._id?.toString?.() ?? t._id;
+                        const busy = t.activeSession || t.hasActiveSession || t.status === 'occupied';
+                        return (
+                          <option key={id} value={id}>
+                            {t.name}{busy ? ' · open session' : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                    {tables.length === 0 && (
+                      <p className="mt-1 text-xs text-gray-400">No {labels.table.toLowerCase()}s configured. Add them in Tables settings.</p>
+                    )}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setIsTakeaway(false)}
+                  className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${!isTakeaway ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'}`}
+                >
+                  Eat Here
+                </button>
+                <button
+                  onClick={() => setIsTakeaway(true)}
+                  className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${isTakeaway ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-600'}`}
+                >
+                  Takeaway
+                </button>
+              </div>
+            )}
             <button
               onClick={placeOrder}
-              disabled={placing || cart.length === 0}
+              disabled={placing || cart.length === 0 || (isCafe && orderMode === 'spot' && !selectedTableId)}
               className="w-full rounded-xl bg-green-600 py-3 text-base font-bold text-white hover:bg-green-700 disabled:opacity-50 transition"
             >
               {placing ? 'Placing...' : 'Place Order'}
