@@ -350,6 +350,9 @@ export default function MenuTab() {
     return () => observer.disconnect();
   }, []);
 
+  const activeCategoryRef = useRef(activeCategory);
+  useEffect(() => { activeCategoryRef.current = activeCategory; }, [activeCategory]);
+
   useEffect(() => {
     const nodes = document.querySelectorAll('[data-section-category]');
     if (nodes.length === 0) return;
@@ -357,6 +360,7 @@ export default function MenuTab() {
     const stickyH = stickyEl?.offsetHeight || 120;
     const observer = new IntersectionObserver(
       (entries) => {
+        if (activeCategoryRef.current === ALL_CATEGORY) return;
         entries.forEach((entry) => {
           if (entry.intersectionRatio >= 0.2) {
             const cat = entry.target.getAttribute('data-section-category');
@@ -368,7 +372,7 @@ export default function MenuTab() {
     );
     nodes.forEach((el) => observer.observe(el));
     return () => observer.disconnect();
-  }, [categoryKeys.length, activeCategory === ALL_CATEGORY, isScrolled]);
+  }, [categoryKeys.length, isScrolled]);
 
   const handleCategoryChange = useCallback(
     (cat) => {
