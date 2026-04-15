@@ -168,7 +168,7 @@ export default function QsrPosPage() {
   if (restaurant && !hasPlanFeature(restaurant, 'fastPos')) {
     return (
       <div className="mx-auto max-w-4xl p-6">
-        <PageHeader title="Fast POS" description="Large-tile counter POS for QSR." />
+        <PageHeader title="Fast POS" description="Large-tile counter POS for fast counter punch-through." />
         <Card className="border-l-4 border-l-primary-500">
           <p className="text-gray-700">Upgrade your plan to use Fast POS.</p>
           <p className="mt-2 text-sm text-gray-500">Contact us for a demo or to upgrade.</p>

@@ -272,6 +272,8 @@ export const SEGMENT_PLAN_TEMPLATES = {
       cafeMode: true,
       sizeNudge: true,
       shiftReports: true,
+      fastPos: true,
+      frequentItems: true,
     },
   },
   cafe_growth: {
@@ -294,6 +296,8 @@ export const SEGMENT_PLAN_TEMPLATES = {
       splitBill: true,
       brainAsk: true,
       deadHourOffers: true,
+      fastPos: true,
+      frequentItems: true,
     },
   },
   restaurant_starter: {

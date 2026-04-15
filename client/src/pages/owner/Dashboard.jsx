@@ -329,7 +329,7 @@ export default function Dashboard() {
           <Link to="/orders">
             <Button size="lg">Orders</Button>
           </Link>
-          {restaurant?.segment === 'qsr' && hasPlanFeature(restaurant, 'fastPos') && (
+          {(restaurant?.segment === 'qsr' || restaurant?.segment === 'cafe') && hasPlanFeature(restaurant, 'fastPos') && (
             <Link to="/qsr-pos">
               <Button size="lg">Fast POS</Button>
             </Link>

@@ -262,6 +262,8 @@ const CAFE_STARTER_OVERRIDES = {
   profitabilityAnalytics: false,
   menuMatrix: false,
   purchaseSuggestions: false,
+  fastPos: true,
+  frequentItems: true,
 };
 
 const CAFE_GROWTH_OVERRIDES = {
@@ -295,6 +297,8 @@ const CAFE_GROWTH_OVERRIDES = {
   purchaseSuggestions: false,
   brainAsk: true,
   deadHourOffers: true,
+  fastPos: true,
+  frequentItems: true,
 };
 
 const QSR_STARTER_OVERRIDES = {
