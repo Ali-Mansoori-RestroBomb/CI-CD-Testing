@@ -142,7 +142,7 @@ export default function QsrPosPage() {
       const token = data.tokenNumber || data.orderNumber;
       if (cafeSpotMode) {
         const t = tables.find((x) => (x._id?.toString?.() ?? x._id) === selectedTableId);
-        setFlashTableLabel(t?.name || '');
+        setFlashTableLabel(t ? String(t.tableNumber ?? '') : '');
       } else {
         setFlashTableLabel('');
       }
@@ -376,24 +376,40 @@ export default function QsrPosPage() {
                 </div>
                 {orderMode === 'spot' && (
                   <div>
-                    <select
-                      value={selectedTableId}
-                      onChange={(e) => setSelectedTableId(e.target.value)}
-                      className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
-                    >
-                      <option value="">Select {labels.table.toLowerCase()}…</option>
-                      {tables.map((t) => {
-                        const id = t._id?.toString?.() ?? t._id;
-                        const busy = t.activeSession || t.hasActiveSession || t.status === 'occupied';
-                        return (
-                          <option key={id} value={id}>
-                            {t.name}{busy ? ' · open session' : ''}
-                          </option>
-                        );
-                      })}
-                    </select>
-                    {tables.length === 0 && (
-                      <p className="mt-1 text-xs text-gray-400">No {labels.table.toLowerCase()}s configured. Add them in Tables settings.</p>
+                    {tables.length === 0 ? (
+                      <p className="rounded-lg border border-dashed border-gray-300 bg-gray-50 px-3 py-3 text-xs text-gray-500">
+                        No {labels.table.toLowerCase()}s configured. Add them in Tables settings.
+                      </p>
+                    ) : (
+                      <div className="max-h-40 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-2">
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {tables.map((t) => {
+                            const id = t._id?.toString?.() ?? t._id;
+                            const busy = !!(t.activeSession || t.hasActiveSession || t.status === 'occupied');
+                            const isSelected = selectedTableId === id;
+                            return (
+                              <button
+                                key={id}
+                                type="button"
+                                onClick={() => setSelectedTableId(id)}
+                                className={`relative rounded-md border px-2 py-1.5 text-xs font-semibold transition ${
+                                  isSelected
+                                    ? 'border-primary-600 bg-primary-600 text-white'
+                                    : busy
+                                      ? 'border-amber-300 bg-amber-50 text-amber-900 hover:border-amber-400'
+                                      : 'border-gray-200 bg-white text-gray-800 hover:border-primary-400'
+                                }`}
+                                title={t.label ? `${labels.table} ${t.tableNumber} — ${t.label}` : `${labels.table} ${t.tableNumber}`}
+                              >
+                                {t.tableNumber}
+                                {busy && !isSelected && (
+                                  <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-amber-500" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     )}
                   </div>
                 )}
