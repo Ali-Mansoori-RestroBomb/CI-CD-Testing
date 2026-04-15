@@ -537,20 +537,6 @@ async def create_announcement(restaurant_id: str, text: str, target: str = "all"
         return {"success": False, "error": str(e)}
 
 
-async def get_kitchen_health(restaurant_id: str) -> dict:
-    """Get real-time kitchen health: queue depth, avg wait, overdue orders, station load, and overall status (healthy/busy/overloaded)."""
-    from src.orchestrator.kitchen import get_kitchen_health as _get_health
-
-    return await _get_health(restaurant_id)
-
-
-async def get_kitchen_bottlenecks(restaurant_id: str) -> dict:
-    """Get kitchen bottleneck items causing delays over the last 7 days, with AI suggestions for fixes."""
-    from src.orchestrator.kitchen import get_bottlenecks as _get_bottlenecks
-
-    return await _get_bottlenecks(restaurant_id)
-
-
 OWNER_READ_TOOLS = {
     "query_orders": query_orders,
     "query_top_items": query_top_items,
@@ -559,8 +545,6 @@ OWNER_READ_TOOLS = {
     "query_reviews": query_reviews,
     "query_category_breakdown": query_category_breakdown,
     "query_customers": query_customers,
-    "get_kitchen_health": get_kitchen_health,
-    "get_kitchen_bottlenecks": get_kitchen_bottlenecks,
 }
 
 OWNER_WRITE_TOOLS = {

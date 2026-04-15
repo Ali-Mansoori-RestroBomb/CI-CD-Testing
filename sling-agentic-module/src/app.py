@@ -28,6 +28,9 @@ async def lifespan(app: FastAPI):
 
             _agent_state = await init_agent()
             log.info("brain_agent_ready")
+
+            from src.services.hooks import init_hooks
+            init_hooks()
         except Exception as e:
             log.error("brain_agent_init_failed", error=str(e))
             raise
@@ -88,6 +91,7 @@ from src.routes.pricing import router as pricing_router
 from src.routes.nudge import router as nudge_router
 from src.routes.review import router as review_router
 from src.routes.stats import router as stats_router
+from src.routes.sessions import router as sessions_router
 
 app.include_router(mood_router, tags=["brain"])
 app.include_router(chat_router, tags=["brain"])
@@ -109,6 +113,7 @@ app.include_router(pricing_router, tags=["brain"])
 app.include_router(nudge_router, tags=["brain"])
 app.include_router(review_router, tags=["brain"])
 app.include_router(stats_router, tags=["brain"])
+app.include_router(sessions_router, tags=["brain"])
 
 _ask_registered = sorted(
     {getattr(r, "path", "") for r in app.routes if getattr(r, "path", "") in ("/brain/ask", "/brain/ask/confirm")}

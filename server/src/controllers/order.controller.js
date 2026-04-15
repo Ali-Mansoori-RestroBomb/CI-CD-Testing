@@ -1207,9 +1207,12 @@ export async function listOrders(req, res, next) {
     const parsedLimit = Math.min(Number(limit) || 25, 100);
     const parsedSkip = Math.max(Number(skip) || 0, 0);
 
+    const sortOrderRaw = String(req.query.sortOrder || '').toLowerCase();
+    const sortDir = sortOrderRaw === 'asc' || sortOrderRaw === '1' ? 1 : -1;
+
     const [orders_raw, total] = await Promise.all([
       Order.find(filter)
-        .sort({ createdAt: -1 })
+        .sort({ createdAt: sortDir })
         .skip(parsedSkip)
         .limit(parsedLimit)
         .lean(),

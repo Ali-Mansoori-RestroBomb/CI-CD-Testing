@@ -53,6 +53,13 @@ from src.agent.guardrails import (
     increment_conversation_depth,
     is_bulk_action,
 )
+from src.agent.tools.result_budget import truncate_tool_result
+from src.agent.risk_scorer import score_risk, RiskLevel, MEDIUM_AUTO_APPROVE_TIMEOUT_S
+from src.services.hooks import hook_bus, HookEvent, HookPayload
+from src.agent.tools.parallel_executor import (
+    ToolCallRequest,
+    execute_tool_batch,
+)
 
 log = structlog.get_logger()
 
@@ -157,27 +164,29 @@ async def tool_node(state: SupervisorState, *, store: BaseStore) -> dict:
         )
 
     actual_model = get_model_from_response(response)
+    usage = getattr(response, "usage_metadata", None) or {}
+    await hook_bus.emit(HookPayload(
+        event=HookEvent.LLM_RESPONSE,
+        user_id=user_id,
+        data={
+            "action_type": "tool_selection",
+            "pipeline": "agent",
+            "model": actual_model,
+            "tokens_in": usage.get("input_tokens"),
+            "tokens_out": usage.get("output_tokens"),
+            "latency_ms": llm_timer.elapsed_ms,
+        },
+    ))
+
     new_messages = [response]
 
     if not response.tool_calls:
         log.info("tool_node_no_calls", has_content=bool(response.content))
         return {"messages": new_messages, "task_status": "done"}
 
-    tool_calls_executed = 0
-    for tc in response.tool_calls:
-        if tool_calls_executed >= MAX_TOOL_CALLS_PER_TURN:
-            tc_id = tc.get("id", str(uuid.uuid4()))
-            new_messages.append(ToolMessage(
-                content=json.dumps({
-                    "error": f"Tool call limit reached ({MAX_TOOL_CALLS_PER_TURN} per turn). "
-                             "Please continue in the next message.",
-                    "success": False,
-                }),
-                tool_call_id=tc_id,
-            ))
-            log.warning("tool_call_limit_reached", limit=MAX_TOOL_CALLS_PER_TURN)
-            continue
-
+    # ── Build batch requests with rate-limit and permission pre-checks ──
+    batch_requests: list[ToolCallRequest] = []
+    for tc in response.tool_calls[:MAX_TOOL_CALLS_PER_TURN]:
         tool_name = tc["name"]
         tool_args = tc["args"]
         tc_id = tc.get("id", str(uuid.uuid4()))
@@ -198,99 +207,93 @@ async def tool_node(state: SupervisorState, *, store: BaseStore) -> dict:
             continue
 
         permission = get_tool_permission(tool_name)
-
-        # Bulk actions get enhanced interrupt with warning
         if is_bulk_action(tool_name):
             permission = "confirm"
 
-        if permission == "confirm":
-            # Use interrupt() to pause graph and wait for user approval
+        batch_requests.append(ToolCallRequest(
+            name=tool_name, args=tool_args, tc_id=tc_id, permission=permission,
+        ))
+
+    # Append limit-exceeded messages for any excess tool calls
+    for tc in response.tool_calls[MAX_TOOL_CALLS_PER_TURN:]:
+        tc_id = tc.get("id", str(uuid.uuid4()))
+        new_messages.append(ToolMessage(
+            content=json.dumps({
+                "error": f"Tool call limit reached ({MAX_TOOL_CALLS_PER_TURN} per turn). "
+                         "Please continue in the next message.",
+                "success": False,
+            }),
+            tool_call_id=tc_id,
+        ))
+        log.warning("tool_call_limit_reached", limit=MAX_TOOL_CALLS_PER_TURN)
+
+    # ── Execute batch (auto tools run in parallel) ──
+    batch_results = await execute_tool_batch(
+        batch_requests, tool_map, user_id,
+        timeout_s=_TOOL_EXECUTION_TIMEOUT_S,
+    )
+
+    # ── Process results: handle confirm tools via interrupt() ──
+    for br in batch_results:
+        if br.needs_approval:
+            # This tool needs user confirmation — use LangGraph interrupt
             approval_id = str(uuid.uuid4())
-            is_bulk = is_bulk_action(tool_name)
-            decision = interrupt({
+            is_bulk = is_bulk_action(br.tool_name)
+            tool_args = json.loads(br.content)
+            risk = score_risk(br.tool_name, tool_args)
+            interrupt_payload: dict = {
                 "id": approval_id,
-                "tool": tool_name,
+                "tool": br.tool_name,
                 "args": tool_args,
-                "tool_call_id": tc_id,
-                **({"bulk_action": True,
-                    "warning": "This is a bulk operation that affects multiple records."}
-                   if is_bulk else {}),
-            })
+                "tool_call_id": br.tc_id,
+                "risk_level": risk.value,
+            }
+            if is_bulk:
+                interrupt_payload["bulk_action"] = True
+                interrupt_payload["warning"] = "This is a bulk operation that affects multiple records."
+            if risk == RiskLevel.MEDIUM:
+                interrupt_payload["auto_approve_timeout_s"] = MEDIUM_AUTO_APPROVE_TIMEOUT_S
+            decision = interrupt(interrupt_payload)
 
             if decision.get("approved"):
-                log.info("tool_approved", tool=tool_name, approval_id=approval_id)
-                tool_fn = tool_map.get(tool_name)
+                log.info("tool_approved", tool=br.tool_name, approval_id=approval_id)
+                tool_fn = tool_map.get(br.tool_name)
                 if tool_fn:
                     with AuditTimer() as tool_timer:
                         try:
                             result = await asyncio.wait_for(
-                                tool_fn.ainvoke(tool_args),
+                                tool_fn.ainvoke(json.loads(br.content)),
                                 timeout=_TOOL_EXECUTION_TIMEOUT_S,
                             )
                             new_messages.append(ToolMessage(
-                                content=str(result), tool_call_id=tc_id,
+                                content=truncate_tool_result(str(result)),
+                                tool_call_id=br.tc_id,
                             ))
-                            tool_calls_executed += 1
                         except Exception as e:
-                            log.error("tool_error_after_approval", tool=tool_name, error=str(e))
-                            safe_err = f"Tool {tool_name} encountered an error"
+                            log.error("tool_error_after_approval", tool=br.tool_name, error=str(e))
                             new_messages.append(ToolMessage(
-                                content=json.dumps({"error": safe_err, "success": False}),
-                                tool_call_id=tc_id,
+                                content=json.dumps({"error": f"Tool {br.tool_name} encountered an error", "success": False}),
+                                tool_call_id=br.tc_id,
                             ))
                 else:
                     new_messages.append(ToolMessage(
-                        content=json.dumps({"error": f"Unknown tool: {tool_name}"}),
-                        tool_call_id=tc_id,
+                        content=json.dumps({"error": f"Unknown tool: {br.tool_name}"}),
+                        tool_call_id=br.tc_id,
                     ))
             else:
-                log.info("tool_denied", tool=tool_name)
+                log.info("tool_denied", tool=br.tool_name)
                 new_messages.append(ToolMessage(
                     content=json.dumps({
                         "denied": True,
-                        "message": f"User denied {tool_name}. Do not retry this action.",
+                        "message": f"User denied {br.tool_name}. Do not retry this action.",
                     }),
-                    tool_call_id=tc_id,
+                    tool_call_id=br.tc_id,
                 ))
-            continue
-
-        # Auto-approved — execute immediately with timeout guard
-        tool_fn = tool_map.get(tool_name)
-        if not tool_fn:
-            log.warning("tool_not_found", tool=tool_name)
+        else:
+            # Auto tool already executed — add result as ToolMessage
             new_messages.append(ToolMessage(
-                content=json.dumps({"error": f"Unknown tool: {tool_name}"}),
-                tool_call_id=tc_id,
+                content=br.content, tool_call_id=br.tc_id,
             ))
-            continue
-
-        with AuditTimer() as tool_timer:
-            try:
-                result = await asyncio.wait_for(
-                    tool_fn.ainvoke(tool_args),
-                    timeout=_TOOL_EXECUTION_TIMEOUT_S,
-                )
-                new_messages.append(ToolMessage(
-                    content=str(result), tool_call_id=tc_id,
-                ))
-                log.info("tool_executed", tool=tool_name, result_length=len(str(result)))
-                tool_calls_executed += 1
-            except asyncio.TimeoutError:
-                error_msg = f"Tool {tool_name} timed out after {_TOOL_EXECUTION_TIMEOUT_S}s"
-                log.error("tool_timeout", tool=tool_name)
-                new_messages.append(ToolMessage(
-                    content=json.dumps({"error": error_msg, "success": False, "timeout": True}),
-                    tool_call_id=tc_id,
-                ))
-                continue
-            except Exception as e:
-                log.error("tool_execution_error", tool=tool_name, error=str(e))
-                safe_err = f"Tool {tool_name} encountered an error"
-                new_messages.append(ToolMessage(
-                    content=json.dumps({"error": safe_err, "success": False}),
-                    tool_call_id=tc_id,
-                ))
-                continue
 
     # SECURITY: Scan all tool results for PII before they reach the LLM
     sanitized_messages = []

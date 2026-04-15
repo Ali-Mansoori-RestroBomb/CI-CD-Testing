@@ -16,6 +16,10 @@ Monorepo with 4 separate apps + AI brain microservice + E2E tests, all sharing o
 | `fleet-pwa/` | Rider delivery app (React + Vite + Tailwind) | 5175 |
 | `sling-agentic-module/` | AI Brain (Python + FastAPI + LangGraph) | 8080 |
 | `e2e/` | Playwright full-flow tests | — |
+| `print-agent/` + `print-agent-desktop/` | Local thermal-printer bridge (Node + Electron) | — |
+| `website/` | Marketing site | — |
+| `docs/` | Product docs + test cases | — |
+| `tools/` | One-off scripts | — |
 
 ## Development Commands
 
@@ -135,7 +139,7 @@ E2E requires `.env.e2e` in `e2e/` with `E2E_BASE_URL_DASHBOARD`, `E2E_BASE_URL_P
 
 Python FastAPI microservice running at port 8080 (internal only). Node.js proxies all brain requests via `brainClient.js`.
 
-**App entry** (`src/app.py`): Registers 20 routers, initializes LangGraph agent + MongoDB on startup.
+**App entry** (`src/app.py`): Registers 21 routers, initializes the LangGraph agent + MongoDB on startup, and wires SESSION_END hooks via `src/services/hooks.py`.
 
 **Routes** (`src/routes/`): Each route file maps to one brain feature. Routes call orchestrators which do MongoDB aggregation + optional LLM augmentation.
 
@@ -151,9 +155,21 @@ Python FastAPI microservice running at port 8080 (internal only). Node.js proxie
 - `prep_predictor.py` — daily prep quantity predictions
 - `revenue_forecast.py`, `kitchen.py`, `staff_insights.py`, `complaint_patterns.py`, `pricing_suggestions.py`, `review_responder.py`, `brain_stats.py`
 
-**Agent** (`src/agent/`): LangGraph-based agent for complex "Ask Your Restaurant" queries. Uses tool calling with owner tools (`src/tools/owner_tools.py`) for read/write operations.
+**Agent** (`src/agent/`): LangGraph-based agent for complex "Ask Your Restaurant" queries. Key modules:
+- `graph.py`, `ask_graph.py`, `setup.py` — graph construction + lifecycle
+- `coordinator.py` — splits multi-domain questions (e.g. orders + reviews) into sub-tasks run in parallel via `asyncio.gather`, then synthesizes + streams SSE
+- `compaction.py` — reactive compaction: summarizes old messages via Haiku when history exceeds 75% of the context window (preserves last 6 turns)
+- `trimming.py` — token counting + hard message trimming
+- `memory.py` + `dream.py` — long-term store + background "dream" pruning (200 entries / 25KB per restaurant, 24h cooldown, triggered by SESSION_END hook)
+- `risk_scorer.py` — dynamic LOW/MEDIUM/HIGH risk per tool+args (e.g. price change >50% upgrades MEDIUM→HIGH); drives whether a write action needs explicit confirmation
+- `guardrails.py`, `audit.py`, `circuit_breaker.py`, `rag_audit.py` — safety + observability
+- `knowledge_graph.py`, `profile_context.py` — context enrichment
+- `nodes/` — graph nodes (router, chat, tools, response, supervision)
+- `tools/` — tool registry + `parallel_executor.py` (fan-out) + `result_budget.py` (per-query result size cap); owner read/write tools in `src/tools/owner_tools.py`
 
 **LLM** (`src/llm/`): Provider abstraction supporting Anthropic Claude. Rate limiter and guardrails included.
+
+**Brain services** (`sling-agentic-module/src/services/`): `supabase_client.py` (pooled PG client), `hooks.py` (SESSION_END background hooks — triggers `dream`), `cost_tracker.py` (per-call LLM cost accounting), `audit_log.py`, `analytics.py`, `document_indexer.py` + `document_parser.py` (RAG), `enhanced_rag.py`, `entity_intelligence.py`, `training_data_service.py`.
 
 **Storage**: MongoDB (primary data — orders, menu, staff, ingredients) + Supabase Postgres (customer profiles, churn scores, inventory alerts, training data, prep predictions, menu doctor reports).
 
@@ -182,6 +198,8 @@ Python FastAPI microservice running at port 8080 (internal only). Node.js proxie
 | `reorder` | POST | Reorder suggestions |
 | `review-response` | POST | AI review response |
 | `stats` | GET | Brain usage statistics |
+
+**Python-only** (not proxied via Node): `GET /brain/sessions/{restaurant_id}` and `DELETE /brain/sessions/{session_id}` live in `sling-agentic-module/src/routes/sessions.py`. If you need these over the public API, add them to `server/src/routes/brain.routes.js` + `brain.controller.js`.
 
 ### Client Dashboard (`client/src/`)
 

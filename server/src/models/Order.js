@@ -106,7 +106,6 @@ const OrderSchema = new Schema(
     captainNote: { type: String },
     captainActedBy: { type: Schema.Types.ObjectId, ref: 'Staff' },
     captainActedAt: { type: Date },
-    customerNote: { type: String, maxlength: 200 },
     payment: {
       method: {
         type: String,
@@ -155,10 +154,6 @@ const OrderSchema = new Schema(
     isReviewed: { type: Boolean, default: false },
     reviewPromptSentAt: { type: Date },
     printedAt: { type: Date },
-    // Kitchen upgrade: optimistic locking + reject support
-    version: { type: Number, default: 0 },
-    cancelledBy: { type: String, enum: ['customer', 'kitchen', 'owner', 'system'] },
-    cancelReason: { type: String, maxlength: 200 },
   },
   { timestamps: true }
 );

@@ -40,6 +40,7 @@ from src.agent.circuit_breaker import guarded_ainvoke
 from src.agent.audit import AuditTimer
 from src.agent.trimming import trim_conversation
 from src.agent.guardrails import check_pii_in_output
+from src.services.hooks import hook_bus, HookEvent, HookPayload
 
 log = structlog.get_logger()
 
@@ -120,6 +121,21 @@ async def chat_node(state: SupervisorState, *, store: BaseStore) -> dict:
             service="llm",
         )
 
+    actual_model = get_model_from_response(response)
+    usage = getattr(response, "usage_metadata", None) or {}
+    await hook_bus.emit(HookPayload(
+        event=HookEvent.LLM_RESPONSE,
+        user_id=user_id,
+        data={
+            "action_type": "chat",
+            "pipeline": "agent",
+            "model": actual_model,
+            "tokens_in": usage.get("input_tokens"),
+            "tokens_out": usage.get("output_tokens"),
+            "latency_ms": timer.elapsed_ms,
+        },
+    ))
+
     log.info(
         "chat_node_done",
         response_length=len(response.content or ""),
@@ -136,8 +152,6 @@ async def chat_node(state: SupervisorState, *, store: BaseStore) -> dict:
                 user_id=user_id,
             )
             response.content = pii_result.sanitized_text
-
-    actual_model = get_model_from_response(response)
 
     return {
         "messages": [response],

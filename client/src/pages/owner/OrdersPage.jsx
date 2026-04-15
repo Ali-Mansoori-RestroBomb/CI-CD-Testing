@@ -53,15 +53,27 @@ function dateRangeForPreset(preset, customStart, customEnd) {
   const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
   const pad = (n) => String(n).padStart(2, '0');
   const iso = (dt) => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
-  if (preset === 'today') { const t = new Date(y, m, d); return { start: iso(t), end: iso(t) }; }
-  if (preset === 'yesterday') { const t = new Date(y, m, d - 1); return { start: iso(t), end: iso(t) }; }
+  if (preset === 'today') { const t = new Date(y, m, d); return { startDate: iso(t), endDate: iso(t) }; }
+  if (preset === 'yesterday') { const t = new Date(y, m, d - 1); return { startDate: iso(t), endDate: iso(t) }; }
   if (preset === 'week') {
     const day = now.getDay(); const off = day === 0 ? -6 : 1 - day;
-    return { start: iso(new Date(y, m, d + off)), end: iso(now) };
+    return { startDate: iso(new Date(y, m, d + off)), endDate: iso(now) };
   }
-  if (preset === 'month') return { start: iso(new Date(y, m, 1)), end: iso(now) };
-  if (preset === 'custom' && customStart && customEnd) return { start: customStart.slice(0, 10), end: customEnd.slice(0, 10) };
-  return { start: iso(new Date(y, m, d)), end: iso(new Date(y, m, d)) };
+  if (preset === 'month') return { startDate: iso(new Date(y, m, 1)), endDate: iso(now) };
+  if (preset === 'custom' && customStart && customEnd) return { startDate: customStart.slice(0, 10), endDate: customEnd.slice(0, 10) };
+  return { startDate: iso(new Date(y, m, d)), endDate: iso(new Date(y, m, d)) };
+}
+
+function formatOrderDate(ts) {
+  if (!ts) return '—';
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '—';
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  const time = d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+  if (sameDay) return time;
+  const date = d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+  return `${date} · ${time}`;
 }
 
 function truncateItems(items, max = 3) {
@@ -117,6 +129,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   const [viewMode, setViewMode] = useState('table');
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [printBusyKey, setPrintBusyKey] = useState('');
+  const [sortOrder, setSortOrder] = useState('desc');
 
   const isRoomOnlyPage = tableType === 'room';
 
@@ -135,6 +148,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       ...(isRoomOnlyPage ? { tableType: 'room' } : typeTab !== 'all' ? { scope: typeTab } : {}),
       ...(search ? { search } : {}),
       startDate, endDate,
+      sortOrder,
     };
     axios.get(`/restaurants/${restaurantId}/orders`, { params })
       .then(({ data }) => {
@@ -143,7 +157,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       })
       .catch(() => setError('Failed to load orders'))
       .finally(() => setLoading(false));
-  }, [restaurantId, statusFilter, isRoomOnlyPage, typeTab, startDate, endDate, search, page]);
+  }, [restaurantId, statusFilter, isRoomOnlyPage, typeTab, startDate, endDate, search, page, sortOrder]);
 
   const fetchSummary = useCallback(() => {
     if (!restaurantId || isRoomOnlyPage) return;
@@ -172,7 +186,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   }, [socket, restaurantId, fetchOrders, fetchSummary]);
 
   // Reset page when filters change
-  useEffect(() => { setPage(0); }, [statusFilter, typeTab, datePreset, customStart, customEnd, search]);
+  useEffect(() => { setPage(0); }, [statusFilter, typeTab, datePreset, customStart, customEnd, search, sortOrder]);
 
   const updateStatus = (orderId, status) => {
     axios.patch(`/restaurants/${restaurantId}/orders/${orderId}/status`, { status })
@@ -381,6 +395,17 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
               <thead>
                 <tr className="border-b border-gray-100 bg-gray-50/50">
                   <th className="px-4 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">Order #</th>
+                  <th className="px-4 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">
+                    <button
+                      type="button"
+                      onClick={() => setSortOrder((s) => (s === 'desc' ? 'asc' : 'desc'))}
+                      className="inline-flex items-center gap-1 uppercase tracking-wider text-gray-400 transition hover:text-gray-700"
+                      aria-label={`Sort by date ${sortOrder === 'desc' ? 'descending' : 'ascending'}`}
+                    >
+                      Date
+                      <span aria-hidden className="text-[10px]">{sortOrder === 'desc' ? '↓' : '↑'}</span>
+                    </button>
+                  </th>
                   <th className="px-4 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">Customer</th>
                   <th className="px-4 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">Items</th>
                   <th className="px-4 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">Total</th>
@@ -398,6 +423,9 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                         <span className="font-mono text-sm font-semibold text-gray-900">
                           {order.orderType === 'counter' && order.tokenNumber ? `Token #${order.tokenNumber}` : `#${order.orderNumber}`}
                         </span>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <span className="text-[12px] text-gray-500">{formatOrderDate(order.createdAt)}</span>
                       </td>
                       <td className="px-4 py-3">
                         <p className="text-sm font-medium text-gray-900">{order.customerName || '—'}</p>
@@ -456,6 +484,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                       {order.status?.replace(/_/g, ' ')}
                     </Badge>
                   </div>
+                  <p className="mt-1 text-[11px] text-gray-400">{formatOrderDate(order.createdAt)}</p>
                   <p className="mt-2 text-sm font-medium text-gray-900">{order.customerName || '—'}</p>
                   <p className="text-[12px] text-gray-400">{getOrderContext(order, labels)}</p>
                   <p className="mt-2 truncate text-[12px] text-gray-500">{truncateItems(order.items)}</p>

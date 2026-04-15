@@ -38,6 +38,7 @@ from src.agent.llm import build_agent_llm, get_model_from_response, get_tracing_
 from src.agent.circuit_breaker import guarded_ainvoke
 from src.agent.audit import AuditTimer
 from src.agent.trimming import trim_conversation
+from src.services.hooks import hook_bus, HookEvent, HookPayload
 
 log = structlog.get_logger()
 
@@ -177,6 +178,20 @@ async def response_node(state: SupervisorState, *, store: BaseStore) -> dict:
         )
 
     actual_model = get_model_from_response(response)
+    usage = getattr(response, "usage_metadata", None) or {}
+    await hook_bus.emit(HookPayload(
+        event=HookEvent.LLM_RESPONSE,
+        user_id=user_id,
+        data={
+            "action_type": "response_synthesis",
+            "pipeline": "agent",
+            "model": actual_model,
+            "tokens_in": usage.get("input_tokens"),
+            "tokens_out": usage.get("output_tokens"),
+            "latency_ms": timer.elapsed_ms,
+        },
+    ))
+
     log.info(
         "response_node_done",
         length=len(response.content or ""),

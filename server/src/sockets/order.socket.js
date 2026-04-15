@@ -1,5 +1,4 @@
 import { verifyToken } from '../services/auth.service.js';
-import { scheduleRetryIfEligible } from '../services/printer.service.js';
 import WaitlistEntry from '../models/WaitlistEntry.js';
 import Restaurant from '../models/Restaurant.js';
 import PrintJob from '../models/PrintJob.js';
@@ -59,17 +58,15 @@ export function attachOrderSocket(io) {
             console.log(`[print] WebSocket agent acknowledged job ${jobId}`);
           } else {
             const fr = errMsg ? String(errMsg).slice(0, 200) : 'print error';
-            const failedJob = await PrintJob.findOneAndUpdate(
+            await PrintJob.findOneAndUpdate(
               { _id: jobId, restaurantId: restaurant._id },
               {
                 status: 'failed',
                 printedAt: new Date(),
                 failReason: fr,
                 $inc: { attempts: 1 },
-              },
-              { new: true }
+              }
             );
-            if (failedJob) await scheduleRetryIfEligible(failedJob);
             console.error(`[print] WebSocket agent failed job ${jobId}: ${fr}`);
           }
         } catch (e) {

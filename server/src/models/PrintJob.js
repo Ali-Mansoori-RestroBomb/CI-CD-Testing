@@ -17,8 +17,6 @@ const PrintJobSchema = new Schema(
     failReason: { type: String },
     /** Number of relay pickup attempts */
     attempts: { type: Number, default: 0 },
-    maxAttempts: { type: Number, default: 3 },
-    nextRetryAt: { type: Date },
   },
   { timestamps: true }
 );

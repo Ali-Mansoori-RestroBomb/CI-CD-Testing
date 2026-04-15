@@ -511,6 +511,7 @@ export default function MenuTab() {
           activeCategory={activeCategory}
           onCategoryChange={handleCategoryChange}
           segment={segment}
+          hasRecommendations={customerSuggestions.length > 0}
         />
 
         {usualLoading && (

@@ -32,6 +32,7 @@ import structlog
 from langchain_core.messages import HumanMessage
 
 from src.agent.state import SupervisorState
+from src.agent.compaction import should_compact, compact_messages
 
 log = structlog.get_logger()
 
@@ -77,7 +78,15 @@ async def router_node(state: SupervisorState) -> dict:
 
     Returns partial state update with intent, thinking_mode, and loop counters.
     """
-    messages = state.get("messages", [])
+    messages = list(state.get("messages", []))
+
+    # Reactive context compaction — summarize old messages if near budget
+    compacted = False
+    if should_compact(messages):
+        messages = await compact_messages(messages)
+        compacted = True
+        log.info("router_compaction_triggered", new_count=len(messages))
+
     last_msg = ""
     for m in reversed(messages):
         if isinstance(m, HumanMessage):
@@ -117,10 +126,13 @@ async def router_node(state: SupervisorState) -> dict:
         message_preview=last_msg[:80],
     )
 
-    return {
+    result: dict = {
         "intent": route_intent,
         "thinking_mode": thinking_mode,
         "iteration": 1,
         "max_iterations": 10,
         "task_status": "running",
     }
+    if compacted:
+        result["messages"] = messages
+    return result

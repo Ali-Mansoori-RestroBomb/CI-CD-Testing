@@ -17,6 +17,7 @@ from src.config.settings import settings
 from src.orchestrator.ask import parse_follow_ups, sse_event
 from src.services.training_data_service import FEATURE_ASK_TIER2, log_training_example
 from src.prompts.ask_prompts import SUPERVISOR_SYSTEM
+from src.agent.tools.result_budget import truncate_tool_result
 from src.tools.owner_tools import (
     create_announcement,
     query_category_breakdown,
@@ -292,6 +293,8 @@ async def ask_tier2(
             response = await model_with_tools.ainvoke(messages)
         except Exception as e:
             log.error("tier2_llm_error", error=str(e), iteration=iteration)
+            from src.orchestrator.error_recovery import classify_error
+            error_type = classify_error(e)
             err_msg = "I ran into an error analyzing that. Please try again."
             _schedule_ask_tier2_training(
                 restaurant_id,
@@ -305,7 +308,12 @@ async def ask_tier2(
                 pending_action_ids=[a["id"] for a in pending_actions],
                 error=str(e),
             )
-            yield sse_event("token", {"text": err_msg})
+            yield sse_event("error", {
+                "code": error_type.value,
+                "message": err_msg,
+                "recovery": "Try rephrasing your question or ask something simpler.",
+                "fatal": True,
+            })
             yield sse_event("done", {"total_tokens": total_tokens, "tools_used": tools_used, "follow_ups": []})
             return
 
@@ -356,6 +364,8 @@ async def ask_tier2(
                         tool_result = await tool_fn.ainvoke(tool_args)
                     else:
                         tool_result = json.dumps({"error": f"Unknown tool: {tool_name}"})
+
+                    tool_result = truncate_tool_result(str(tool_result))
 
                     try:
                         parsed_result = json.loads(tool_result)
@@ -417,5 +427,10 @@ async def ask_tier2(
         pending_action_ids=[a["id"] for a in pending_actions],
         error="iteration_limit",
     )
-    yield sse_event("token", {"text": timeout_msg})
+    yield sse_event("error", {
+        "code": "iteration_limit",
+        "message": timeout_msg,
+        "recovery": "Try a more specific question.",
+        "fatal": False,
+    })
     yield sse_event("done", {"total_tokens": total_tokens, "tools_used": tools_used, "follow_ups": []})

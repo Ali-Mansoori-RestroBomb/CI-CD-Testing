@@ -87,6 +87,13 @@ class SupervisorState(TypedDict):
     last_model_used: str | None
     last_latency_ms: int | None
 
+    # ── Cost tracking ──
+    # Accumulated across all LLM calls in this session.
+    cost_usd: float
+    input_tokens: Annotated[int, add]
+    output_tokens: Annotated[int, add]
+    model_calls: Annotated[int, add]
+
     # ── Supervision (optional) ──
     # Arbitrary dict payload for quality-review workflows.  Set by the
     # orchestrator when invoking the graph for automated review.
