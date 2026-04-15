@@ -36,18 +36,7 @@ export default function ServingArrangement({ cart, menuItems, courseOverrides, o
     [grouped]
   );
 
-  const distinctDefaultCourses = useMemo(() => {
-    const set = new Set();
-    for (const item of cart) {
-      const menuItem = menuItems.find(
-        (m) => (m._id?.toString?.() ?? m._id) === (item.menuItemId?.toString?.() ?? item.menuItemId)
-      );
-      set.add(menuItem?.courseOrder ?? 3);
-    }
-    return set.size;
-  }, [cart, menuItems]);
-
-  if (distinctDefaultCourses < 2) return null;
+  if (cart.length < 2) return null;
 
   const availableCourses = [1, 2, 3, 4, 5];
 
