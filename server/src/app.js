@@ -39,6 +39,9 @@ import comboTemplateRoutes from './routes/comboTemplate.routes.js';
 import menuTemplateRoutes from './routes/menuTemplate.routes.js';
 import qsrAiRoutes from './routes/qsrAi.routes.js';
 import customerRoutes from './routes/customer.routes.js';
+import aggregatorRoutes from './routes/aggregator.routes.js';
+import aggregatorWebhookRoutes from './routes/aggregator.webhook.routes.js';
+import superadminAggregatorRoutes from './routes/superadmin.aggregator.routes.js';
 import * as paymentWebhook from './controllers/payment.controller.js';
 import * as orderController from './controllers/order.controller.js';
 import { sanitizeBody } from './middleware/sanitize.js';
@@ -138,6 +141,10 @@ app.post(
   express.raw({ type: '*/*' }),
   paymentWebhook.gatewayWebhook
 );
+
+// Dyno aggregator webhooks: HMAC over raw bytes, so mount before express.json().
+// The router applies its own express.raw parser + verifyDynoHmac middleware.
+app.use('/api/v1/webhooks/aggregator', aggregatorWebhookRoutes);
 // JSON body: 1MB global; 10MB only for upload-photo (base64 images)
 app.use((req, res, next) => {
   const limit = req.originalUrl?.includes('/upload-photo') ? '10mb' : '1mb';
@@ -196,7 +203,9 @@ app.use('/api/v1/restaurants', brainRoutes);
 app.use('/api/v1/restaurants', comboTemplateRoutes);
 app.use('/api/v1/restaurants', qsrAiRoutes);
 app.use('/api/v1/restaurants', customerRoutes);
+app.use('/api/v1/restaurants/:rid/aggregator', aggregatorRoutes);
 app.use('/api/v1/superadmin', superadminRoutes);
+app.use('/api/v1/superadmin', superadminAggregatorRoutes);
 app.post('/api/v1/orders', requireOrderQuota(), orderController.createOrder);
 const publicMax = Math.max(30, parseInt(process.env.RATE_LIMIT_PUBLIC_MAX, 10) || 200);
 const publicLimiter = rateLimit({
