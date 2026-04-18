@@ -1361,12 +1361,14 @@ export function createRingService({
     timers.push(timeoutHandle);
   }
 
-  function cancel(orderId, reason) {
+  function cancel(orderId, _reason) {
     const state = active.get(orderId);
     if (!state) return;
     for (const h of state.timers) clearTimeoutImpl(h);
     active.delete(orderId);
-    emit(state.restaurantId, 'aggregator:ring_done', { orderId, reason });
+    // No emit here: the caller already knows (they triggered the cancel).
+    // Only the timeout path emits 'aggregator:ring_done' — the modal needs
+    // that to auto-dismiss when the owner doesn't act in time.
   }
 
   function has(orderId) {
