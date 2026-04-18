@@ -4,7 +4,7 @@ const { Schema } = mongoose;
 
 const AggregatorAlertSchema = new Schema(
   {
-    restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
+    restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', default: null },
     orderId: { type: Schema.Types.ObjectId, ref: 'Order' },
     type: {
       type: String,

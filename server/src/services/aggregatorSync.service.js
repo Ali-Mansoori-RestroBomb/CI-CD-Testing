@@ -5,8 +5,14 @@ import { resolveToken } from './dynoClient.js';
 
 const ADAPTERS = { swiggy: swiggyAdapter, zomato: zomatoAdapter };
 
+function logAlertError(where, err) {
+  console.error(`aggregatorSync.${where} alert create failed`, err?.message || err);
+}
+
 /**
  * Ingest one Dyno webhook order. Idempotent by (restaurantId, externalVendor, externalOrderId).
+ * Order doc + alerts are written in separate statements; alerts are advisory,
+ * not invariants, so no transaction is required.
  *
  * @param {object} payload { vendor, orderId, resId, status, data }
  * @param {object} deps    { dynoClient, ringService, emit }
@@ -34,7 +40,7 @@ export async function ingestOne(payload, { dynoClient, ringService, emit }) {
       restaurantId: null,
       type: 'orphan_webhook',
       payload: { vendor, resId: payload.resId, orderId: payload.orderId },
-    }).catch(() => {});
+    }).catch((err) => logAlertError('orphan', err));
     return { status: 'orphan' };
   }
 
@@ -46,7 +52,7 @@ export async function ingestOne(payload, { dynoClient, ringService, emit }) {
       restaurantId: restaurant._id,
       type: 'parse_failed',
       payload: { vendor, error: err.message, raw: payload.data },
-    }).catch(() => {});
+    }).catch((e) => logAlertError('parse_failed', e));
     return { status: 'parse_failed', reason: err.message };
   }
 
@@ -88,26 +94,40 @@ export async function ingestOne(payload, { dynoClient, ringService, emit }) {
   }
 
   const autoAccept = !!restaurant.settings?.aggregator?.autoAccept;
-  const created = await Order.create({
-    restaurantId: restaurant._id,
-    source: vendor,
-    externalVendor: vendor,
-    externalOrderId: normalized.externalOrderId,
-    externalRawPayload: payload.data,
-    orderType: 'delivery',
-    status: autoAccept ? 'received' : 'pending_approval',
-    tableType: 'counter',
-    customerName: normalized.customerName,
-    customerPhone: normalized.customerPhone,
-    delivery: {
-      address: normalized.deliveryAddress,
-      phone: normalized.customerPhone,
-    },
-    items: orderItems,
-    subtotal: normalized.subtotal,
-    deliveryCharge: normalized.deliveryCharge,
-    total: normalized.total,
-  });
+  let created;
+  try {
+    created = await Order.create({
+      restaurantId: restaurant._id,
+      source: vendor,
+      externalVendor: vendor,
+      externalOrderId: normalized.externalOrderId,
+      externalRawPayload: payload.data,
+      orderType: 'delivery',
+      status: autoAccept ? 'received' : 'pending_approval',
+      tableType: 'counter',
+      customerName: normalized.customerName,
+      customerPhone: normalized.customerPhone,
+      delivery: {
+        address: normalized.deliveryAddress,
+        phone: normalized.customerPhone,
+      },
+      items: orderItems,
+      subtotal: normalized.subtotal,
+      deliveryCharge: normalized.deliveryCharge,
+      total: normalized.total,
+    });
+  } catch (err) {
+    // Concurrent webhook won the unique index race — treat as duplicate.
+    if (err?.code === 11000) {
+      const winner = await Order.findOne({
+        restaurantId: restaurant._id,
+        externalVendor: vendor,
+        externalOrderId: normalized.externalOrderId,
+      });
+      return { status: 'duplicate', orderId: winner?._id };
+    }
+    throw err;
+  }
 
   for (const line of unmapped) {
     await AggregatorAlert.create({
@@ -115,14 +135,24 @@ export async function ingestOne(payload, { dynoClient, ringService, emit }) {
       orderId: created._id,
       type: 'unmapped_item',
       payload: { vendor, externalItemId: line.externalItemId, name: line.name },
-    }).catch(() => {});
+    }).catch((e) => logAlertError('unmapped_item', e));
   }
 
   if (autoAccept) {
     const token = resolveToken(restaurant);
     const resId = vendor === 'swiggy' ? restaurant.integrations.dyno.swiggyResId : restaurant.integrations.dyno.zomatoResId;
-    dynoClient.acceptOrder?.(vendor, resId, normalized.externalOrderId, token)
-      .catch((err) => console.error('auto-accept failed', err));
+    Promise.resolve(dynoClient.acceptOrder?.(vendor, resId, normalized.externalOrderId, token))
+      .then((res) => {
+        if (res && res.ok === false) {
+          return AggregatorAlert.create({
+            restaurantId: restaurant._id,
+            orderId: created._id,
+            type: 'sync_failed',
+            payload: { vendor, action: 'auto_accept', status: res.status, body: res.body },
+          });
+        }
+      })
+      .catch((e) => logAlertError('sync_failed', e));
   } else {
     ringService.start(String(created._id), String(restaurant._id));
   }
