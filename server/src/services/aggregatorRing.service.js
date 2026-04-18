@@ -15,9 +15,17 @@ export function createRingService({
 } = {}) {
   const active = new Map(); // orderId → { timers: [], restaurantId }
 
+  function safeEmit(restaurantId, event, payload) {
+    try {
+      emit(restaurantId, event, payload);
+    } catch (err) {
+      console.error(`aggregatorRing.emit(${event}) failed`, err);
+    }
+  }
+
   function tick(orderId, restaurantId, elapsed) {
     const secondsRemaining = Math.max(0, Math.floor((hardCapMs - elapsed) / 1000));
-    emit(restaurantId, 'aggregator:ring', {
+    safeEmit(restaurantId, 'aggregator:ring', {
       orderId,
       tick: Math.floor(elapsed / tickMs),
       secondsRemaining,
@@ -45,7 +53,7 @@ export function createRingService({
       } catch (err) {
         console.error('aggregatorRing.onTimeout failed', err);
       }
-      emit(restaurantId, 'aggregator:ring_done', { orderId, reason: 'timeout' });
+      safeEmit(restaurantId, 'aggregator:ring_done', { orderId, reason: 'timeout' });
     }, hardCapMs);
     timers.push(timeoutHandle);
   }
