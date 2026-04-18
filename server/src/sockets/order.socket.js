@@ -3,7 +3,27 @@ import WaitlistEntry from '../models/WaitlistEntry.js';
 import Restaurant from '../models/Restaurant.js';
 import PrintJob from '../models/PrintJob.js';
 
+let _io = null;
+
+/** Register the Socket.IO server instance so non-socket modules can emit. */
+export function registerIo(io) {
+  _io = io;
+}
+
+/**
+ * Returns a curried emitter `(restaurantId, event, payload) => void` that
+ * emits to the `restaurant:<id>` room. No-op if the io server is not yet
+ * registered — keeps services decoupled from the socket lifecycle.
+ */
+export function getSocketEmitter() {
+  return (restaurantId, event, payload) => {
+    if (!_io) return;
+    _io.to(`restaurant:${restaurantId}`).emit(event, payload);
+  };
+}
+
 export function attachOrderSocket(io) {
+  registerIo(io);
   // Authenticated restaurant/owner/kitchen connections, or WebSocket print agent (agentToken)
   io.on('connection', async (socket) => {
     const token = socket.handshake.auth?.token;
