@@ -24,7 +24,7 @@ async function get(vendor, path, { resId, accessToken }) {
     });
     return { ok: true, data };
   } catch (err) {
-    return { ok: false, status: err.response?.status, error: err.message, body: err.response?.data };
+    return { ok: false, status: err.response?.status, code: err.code, error: err.message, body: err.response?.data };
   }
 }
 
@@ -36,7 +36,7 @@ async function post(vendor, path, body, { resId, accessToken }) {
     });
     return { ok: true, data };
   } catch (err) {
-    return { ok: false, status: err.response?.status, error: err.message, body: err.response?.data };
+    return { ok: false, status: err.response?.status, code: err.code, error: err.message, body: err.response?.data };
   }
 }
 
