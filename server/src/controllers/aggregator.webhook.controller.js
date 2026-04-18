@@ -38,26 +38,37 @@ export async function receiveStatusUpdate(req, res) {
     return res.status(400).json({ error: 'missing fields' });
   }
 
-  const mongoose = (await import('mongoose')).default;
-  const Order = mongoose.model('Order');
-  const order = await Order.findOne({ externalVendor: vendor, externalOrderId: orderId });
-  if (!order) return res.json({ ok: false, reason: 'not_found' });
+  try {
+    const mongoose = (await import('mongoose')).default;
+    const Order = mongoose.model('Order');
+    const order = await Order.findOne({ externalVendor: vendor, externalOrderId: orderId });
+    if (!order) return res.json({ ok: false, reason: 'not_found' });
 
-  const STATUS_MAP = { cancelled: 'cancelled', delivered: 'delivered' };
-  const mapped = STATUS_MAP[status];
-  if (!mapped) return res.json({ ok: true, reason: 'ignored' });
+    const STATUS_MAP = { cancelled: 'cancelled', delivered: 'delivered' };
+    const mapped = STATUS_MAP[status];
+    if (!mapped) return res.json({ ok: true, reason: 'ignored' });
 
-  order.status = mapped;
-  await order.save();
+    // Noop if we already recorded this state (Dyno may retry the same status).
+    if (order.status === mapped) return res.json({ ok: true, reason: 'noop' });
+    // Don't transition out of a terminal state — user/our-side cancel wins over later upstream updates.
+    const TERMINAL = new Set(['cancelled', 'delivered', 'served']);
+    if (TERMINAL.has(order.status)) return res.json({ ok: false, reason: 'terminal_state' });
 
-  if (mapped === 'cancelled') {
-    getRingService().cancel(String(order._id), 'cancelled_upstream');
+    order.status = mapped;
+    await order.save();
+
+    if (mapped === 'cancelled') {
+      getRingService().cancel(String(order._id), 'cancelled_upstream');
+    }
+    getSocketEmitter()(String(order.restaurantId), 'order:updated', {
+      orderId: String(order._id),
+      status: mapped,
+    });
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('status update failed', err);
+    return res.json({ ok: false, reason: 'internal_error' });
   }
-  getSocketEmitter()(String(order.restaurantId), 'order:updated', {
-    orderId: String(order._id),
-    status: mapped,
-  });
-  return res.json({ ok: true });
 }
 
 export default { receiveOrders, receiveStatusUpdate };
