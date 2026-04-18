@@ -9,6 +9,46 @@ import { hasPlanFeature } from '../config/plans.js';
 import { validateComboItems, calculateComboSavings, recalculateComboSavingsForItem } from '../services/combo.service.js';
 import { checkAndIncrementBudget } from '../services/claudeBudget.js';
 import client, { AI_MODELS } from '../services/claudeClient.js';
+import { createQueue } from '../services/dynoSyncQueue.js';
+import dynoClient, { resolveToken } from '../services/dynoClient.js';
+
+let _stockSyncQueue = null;
+function getStockSyncQueue() {
+  if (_stockSyncQueue) return _stockSyncQueue;
+  _stockSyncQueue = createQueue({
+    handler: async (job) => {
+      const { vendor, resId, token, externalItemId, inStock } = job;
+      return dynoClient.setItemStock(vendor, resId, externalItemId, inStock, token);
+    },
+  });
+  return _stockSyncQueue;
+}
+
+async function enqueueStockSync(restaurant, item) {
+  if (!restaurant?.integrations?.dyno?.enabled) return;
+  const token = resolveToken(restaurant);
+  if (!token) return;
+  const sw = item.externalIds?.swiggyItemId;
+  const zo = item.externalIds?.zomatoItemId;
+  if (sw && restaurant.integrations.dyno.swiggyResId) {
+    getStockSyncQueue().enqueue({
+      vendor: 'swiggy',
+      resId: restaurant.integrations.dyno.swiggyResId,
+      token,
+      externalItemId: sw,
+      inStock: !!item.isAvailable,
+    });
+  }
+  if (zo && restaurant.integrations.dyno.zomatoResId) {
+    getStockSyncQueue().enqueue({
+      vendor: 'zomato',
+      resId: restaurant.integrations.dyno.zomatoResId,
+      token,
+      externalItemId: zo,
+      inStock: !!item.isAvailable,
+    });
+  }
+}
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -304,6 +344,14 @@ export async function updateItem(req, res, next) {
     );
     if (!item) {
       return res.status(404).json({ error: 'Menu item not found' });
+    }
+    if (filtered.isAvailable !== undefined) {
+      try {
+        const restaurant = await Restaurant.findById(item.restaurantId);
+        await enqueueStockSync(restaurant, item);
+      } catch (err) {
+        console.error('stock sync enqueue failed', err);
+      }
     }
     if (filtered.isCombo === true && Array.isArray(filtered.comboItems)) {
       const result = await validateComboItems(restaurantId, filtered.comboItems);
@@ -827,6 +875,31 @@ Combo opportunities: ${comboSuggestions.length}`;
 
     await setAICache(cacheKey, result, 86400);
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function bulkSetExternalIds(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const updates = Array.isArray(req.body?.updates) ? req.body.updates : [];
+    const ops = updates
+      .filter((u) => u && u.menuItemId)
+      .map((u) => ({
+        updateOne: {
+          filter: { _id: u.menuItemId, restaurantId },
+          update: {
+            $set: {
+              ...(u.swiggyItemId !== undefined && { 'externalIds.swiggyItemId': u.swiggyItemId || null }),
+              ...(u.zomatoItemId !== undefined && { 'externalIds.zomatoItemId': u.zomatoItemId || null }),
+            },
+          },
+        },
+      }));
+    if (ops.length === 0) return res.json({ updated: 0 });
+    const result = await MenuItem.bulkWrite(ops);
+    res.json({ updated: result.modifiedCount });
   } catch (err) {
     next(err);
   }
