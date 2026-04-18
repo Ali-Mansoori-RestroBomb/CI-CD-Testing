@@ -44,4 +44,27 @@ describe('dynoSyncQueue', () => {
     assert.equal(handler.mock.callCount(), 3);
     assert.equal(onFailure.mock.callCount(), 1);
   });
+
+  it('retries when the handler throws, and fails as max_retries', async () => {
+    const handler = mock.fn(async () => { throw new Error('ECONNRESET'); });
+    const onFailure = mock.fn();
+    const q = createQueue({ handler, backoffMs: [1, 1, 1], onFailure });
+    await q.enqueue({ id: 'e' });
+    await q.drain();
+    assert.equal(handler.mock.callCount(), 3);
+    assert.equal(onFailure.mock.callCount(), 1);
+    assert.equal(onFailure.mock.calls[0].arguments[1].reason, 'max_retries');
+    assert.match(onFailure.mock.calls[0].arguments[1].error, /ECONNRESET/);
+  });
+
+  it('processes multiple queued jobs in FIFO order', async () => {
+    const processed = [];
+    const handler = mock.fn(async (job) => { processed.push(job.id); return { ok: true }; });
+    const q = createQueue({ handler, backoffMs: [1, 1, 1] });
+    await q.enqueue({ id: 'f1' });
+    await q.enqueue({ id: 'f2' });
+    await q.enqueue({ id: 'f3' });
+    await q.drain();
+    assert.deepEqual(processed, ['f1', 'f2', 'f3']);
+  });
 });
