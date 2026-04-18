@@ -14,6 +14,7 @@ export default function SuperadminLayout() {
     { to: '/superadmin/pipeline', label: 'Pipeline' },
     { to: '/superadmin/restaurants/new', label: 'Create restaurant' },
     { to: '/superadmin/system-health', label: 'System Health' },
+    { to: '/superadmin/aggregator/health', label: 'Aggregator Health' },
   ];
 
   if (user?.role === 'root') {

@@ -59,6 +59,7 @@ import RestaurantDetailPage from './pages/superadmin/RestaurantDetailPage.jsx';
 import PaymentsPage from './pages/superadmin/PaymentsPage.jsx';
 import RevenuePage from './pages/superadmin/RevenuePage.jsx';
 import PipelinePage from './pages/superadmin/PipelinePage.jsx';
+import DynoHealthPage from './pages/superadmin/DynoHealthPage.jsx';
 const SystemHealthPage = lazy(() => import('./pages/superadmin/SystemHealthPage.jsx'));
 const BrainPage = lazy(() => import('./pages/owner/BrainPage.jsx'));
 
@@ -143,6 +144,7 @@ function App() {
           <Route path="revenue" element={<RevenuePage />} />
           <Route path="admins" element={<AdminManagementPage />} />
           <Route path="system-health" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><SystemHealthPage /></Suspense>} />
+          <Route path="aggregator/health" element={<DynoHealthPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
