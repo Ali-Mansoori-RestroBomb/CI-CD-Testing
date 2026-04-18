@@ -18,6 +18,9 @@ import { isBluetoothSupported, printEscPosViaBluetooth } from '../../services/bl
 import { isWebUsbSupported, printEscPosViaUsb } from '../../services/webUsbPrinter.js';
 import { printInvoiceViaBrowser } from '../../services/browserPrinter.js';
 import BillManagementModal from '../../components/owner/BillManagementModal.jsx';
+import useAggregatorRing from '../../hooks/useAggregatorRing.js';
+import AggregatorRingModal from '../../components/aggregator/AggregatorRingModal.jsx';
+import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx';
 
 const POLL_INTERVAL_MS = 20000;
 
@@ -226,6 +229,7 @@ export default function TableMapPage() {
   const isCashier = user?.role === 'cashier';
   const canManageBill = user?.role === 'owner' || user?.role === 'manager';
   const showWaitlist = !isCashier && restaurant && hasPlanFeature(restaurant, 'waitlist');
+  const { pendingOrder, secondsRemaining, dismiss } = useAggregatorRing({ screen: 'tablemap' });
   const [tables, setTables] = useState([]);
   const [waitingCount, setWaitingCount] = useState(0);
   const [waitlist, setWaitlist] = useState([]);
@@ -1260,6 +1264,8 @@ export default function TableMapPage() {
           </div>
         </>
       )}
+      <AudioUnlockBanner />
+      <AggregatorRingModal order={pendingOrder} secondsRemaining={secondsRemaining} onResolved={dismiss} />
     </div>
   );
 }

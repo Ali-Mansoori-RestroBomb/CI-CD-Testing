@@ -14,6 +14,9 @@ import RailView from './RailView.jsx';
 import CafeView from './CafeView.jsx';
 import { getLabels } from '../../utils/labels.js';
 import { sortByUrgency, getNextStatus, elapsed, statusVariant } from './kitchenUtils.js';
+import useAggregatorRing from '../../hooks/useAggregatorRing.js';
+import AggregatorRingModal from '../../components/aggregator/AggregatorRingModal.jsx';
+import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx';
 
 export default function KitchenDisplay() {
   const user = useAuthStore((s) => s.user);
@@ -46,6 +49,14 @@ export default function KitchenDisplay() {
   const { updateStatus, markWaveDone, markBatchDone, markCafeItemsDone, assignRider, kitchenReject, bulkStart } =
     useKitchenActions({ restaurantId, fetchOrders, setError });
 
+  const { pendingOrder, secondsRemaining, dismiss } = useAggregatorRing({ screen: 'kds' });
+  const ringOverlay = (
+    <>
+      <AudioUnlockBanner />
+      <AggregatorRingModal order={pendingOrder} secondsRemaining={secondsRemaining} onResolved={dismiss} />
+    </>
+  );
+
   // Fetch riders for non-kitchen roles (owner/manager need rider assignment)
   const fetchRiders = useCallback(() => {
     if (!restaurantId) return;
@@ -71,27 +82,33 @@ export default function KitchenDisplay() {
   // Rail mode
   if (railMode) {
     return (
-      <RailView
-        orders={orders} loading={loading} error={error}
-        labels={labels} stations={stations} activeStation={activeStation}
-        setActiveStation={setActiveStation} chefCount={chefCount}
-        counterMode={counterMode} stockMap={stockMap}
-        markWaveDone={markWaveDone} markBatchDone={markBatchDone}
-        updateStatus={updateStatus} kitchenReject={kitchenReject} bulkStart={bulkStart}
-      />
+      <>
+        <RailView
+          orders={orders} loading={loading} error={error}
+          labels={labels} stations={stations} activeStation={activeStation}
+          setActiveStation={setActiveStation} chefCount={chefCount}
+          counterMode={counterMode} stockMap={stockMap}
+          markWaveDone={markWaveDone} markBatchDone={markBatchDone}
+          updateStatus={updateStatus} kitchenReject={kitchenReject} bulkStart={bulkStart}
+        />
+        {ringOverlay}
+      </>
     );
   }
 
   // Cafe / QSR mode
   if (counterMode && cafeMakeNext) {
     return (
-      <CafeView
-        orders={orders} cafeMakeNext={cafeMakeNext} loading={loading} error={error}
-        labels={labels} counterMode={counterMode}
-        stations={stations} activeStation={activeStation} setActiveStation={setActiveStation}
-        markCafeItemsDone={markCafeItemsDone} updateStatus={updateStatus}
-        kitchenReject={kitchenReject} bulkStart={bulkStart}
-      />
+      <>
+        <CafeView
+          orders={orders} cafeMakeNext={cafeMakeNext} loading={loading} error={error}
+          labels={labels} counterMode={counterMode}
+          stations={stations} activeStation={activeStation} setActiveStation={setActiveStation}
+          markCafeItemsDone={markCafeItemsDone} updateStatus={updateStatus}
+          kitchenReject={kitchenReject} bulkStart={bulkStart}
+        />
+        {ringOverlay}
+      </>
     );
   }
 
@@ -147,6 +164,7 @@ export default function KitchenDisplay() {
           );
         })}
       </div>
+      {ringOverlay}
     </div>
   );
 }

@@ -13,6 +13,9 @@ import { getLabels } from '../../utils/labels.js';
 import TokenDisplay from '../../components/TokenDisplay.jsx';
 import DailyPulseCard from '../../components/owner/DailyPulseCard.jsx';
 import ChurnPanel from '../../components/owner/ChurnPanel.jsx';
+import useAggregatorRing from '../../hooks/useAggregatorRing.js';
+import AggregatorRingModal from '../../components/aggregator/AggregatorRingModal.jsx';
+import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx';
 
 const MAX_READY_ALERTS = 10;
 
@@ -122,6 +125,8 @@ export default function Dashboard() {
   }, [socket, restaurantId, fetchPipeline]);
 
   const formatMoney = (n) => (n == null ? '—' : `₹${Number(n).toLocaleString('en-IN')}`);
+  const { pendingOrder, secondsRemaining, dismiss } = useAggregatorRing({ screen: 'dashboard' });
+
   const labels = getLabels(restaurant?.segment);
   const restaurantName = restaurant?.name || 'there';
   const canAnalytics = restaurant && hasPlanFeature(restaurant, 'analytics');
@@ -349,6 +354,8 @@ export default function Dashboard() {
           </Link>
         </div>
       </Card>
+      <AudioUnlockBanner />
+      <AggregatorRingModal order={pendingOrder} secondsRemaining={secondsRemaining} onResolved={dismiss} />
     </div>
   );
 }
