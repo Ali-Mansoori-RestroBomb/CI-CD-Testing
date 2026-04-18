@@ -9,6 +9,10 @@ describe('itemMatcher.normalize', () => {
   it('collapses whitespace', () => {
     assert.equal(normalize('Chicken    Biryani'), 'chicken biryani');
   });
+  it('preserves non-latin letters (Devanagari, Tamil)', () => {
+    assert.equal(normalize('दाल मखनी'), 'दाल मखनी');
+    assert.equal(normalize('மசாலா தோசை!'), 'மசாலா தோசை');
+  });
 });
 
 describe('itemMatcher.scoreMatch', () => {
@@ -26,6 +30,9 @@ describe('itemMatcher.scoreMatch', () => {
   it('handles empty strings', () => {
     assert.equal(scoreMatch('', 'anything'), 0);
     assert.equal(scoreMatch('anything', ''), 0);
+  });
+  it('scores identical non-latin strings as 100', () => {
+    assert.equal(scoreMatch('दाल मखनी', 'दाल मखनी'), 100);
   });
 });
 
