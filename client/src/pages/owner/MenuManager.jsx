@@ -14,6 +14,7 @@ import EmptyState from '../../components/ui/EmptyState.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import { IconMenu, IconDocument } from '../../components/icons/index.jsx';
 import { getLabels } from '../../utils/labels.js';
+import ItemMappingWizard from '../../components/aggregator/ItemMappingWizard.jsx';
 
 const SPICE_OPTIONS = ['none', 'mild', 'medium', 'hot'];
 
@@ -56,6 +57,8 @@ export default function MenuManager() {
   const isCafe = restaurant?.segment === 'cafe';
   const orderedTemplates = getOrderedTemplates(restaurant?.segment);
   const canImportCsv = restaurant && hasPlanFeature(restaurant, 'csvImport');
+  const aggregatorOn = restaurant && hasPlanFeature(restaurant, 'aggregatorSync');
+  const [wizardVendor, setWizardVendor] = useState(null);
   const canInventory = restaurant && hasPlanFeature(restaurant, 'inventory');
   const canFixedCombo = restaurant?.segment === 'qsr' && hasPlanFeature(restaurant, 'fixedCombos');
   const [preparations, setPreparations] = useState([]);
@@ -601,11 +604,25 @@ export default function MenuManager() {
                 </Button>
               )}
               <Button variant="secondary" size="sm" onClick={() => setShowBulkApply(true)}>Apply variants to category</Button>
+              {aggregatorOn && (
+                <>
+                  <Button variant="secondary" size="sm" onClick={() => setWizardVendor('swiggy')}>Sync Swiggy</Button>
+                  <Button variant="secondary" size="sm" onClick={() => setWizardVendor('zomato')}>Sync Zomato</Button>
+                </>
+              )}
               <Button onClick={() => setShowForm(true)}>Add item</Button>
             </div>
           ) : null
         }
       />
+
+      {wizardVendor && restaurant?._id && (
+        <ItemMappingWizard
+          restaurantId={restaurant._id}
+          vendor={wizardVendor}
+          onClose={() => setWizardVendor(null)}
+        />
+      )}
 
       {error && (
         <Alert variant="error" className="mb-6">
