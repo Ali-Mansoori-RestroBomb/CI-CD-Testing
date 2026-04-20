@@ -51,7 +51,7 @@ import {
   saveAddress,
   deleteSavedAddress,
 } from '../orderStorage.js';
-import { subscribeOrderStatus, subscribeTableSession, subscribeGroupCart, subscribeTableOrderReady } from '../orderSocket.js';
+import { subscribeOrderStatus, subscribeTableSession, subscribeGroupCart, subscribeTableOrderReady, subscribeMenuAvailability } from '../orderSocket.js';
 import { tryRegisterPushForOrder, isPermissionDenied, getIOSFirstStandaloneKey } from '../utils/push.js';
 import { isIOS, isStandalone } from '../utils/device.js';
 import ReturningCustomerView from '../components/returning/ReturningCustomerView.jsx';
@@ -1047,6 +1047,19 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     deliveryOnly,
     refreshCustomerBill,
   ]);
+
+  useEffect(() => {
+    const rid = tableInfo?.restaurantId;
+    if (!rid) return;
+    const cleanup = subscribeMenuAvailability(rid, () => {
+      getPublicMenu(rid)
+        .then((data) => {
+          if (data?.items) setMenu((prev) => (prev ? { ...prev, items: data.items } : data));
+        })
+        .catch(() => {});
+    });
+    return cleanup;
+  }, [tableInfo?.restaurantId]);
 
   useEffect(() => {
     if (

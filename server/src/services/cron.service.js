@@ -5,6 +5,8 @@ import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
 import TableSession from '../models/TableSession.js';
 import MenuItem from '../models/MenuItem.js';
+import Recipe from '../models/Recipe.js';
+import { recomputeAvailability, emitAvailabilityChange } from './stockMutator.service.js';
 import { generateAndSaveDigest } from './digest.service.js';
 import { brain } from './brainClient.js';
 import {
@@ -961,6 +963,100 @@ export function startAggregatorReconcileCron() {
     }
   }, { timezone: 'Asia/Kolkata' });
   console.log('[cron] Aggregator reconcile cron started (3:00 AM IST daily)');
+}
+
+/**
+ * Every 5 min: expire manual availability overrides where manualUnavailableUntil has passed.
+ * Flips mode back to auto and triggers a per-restaurant recompute so stock-based availability resumes.
+ */
+export function startManualAvailabilityExpiryCron() {
+  cron.schedule('*/5 * * * *', async () => {
+    try {
+      const now = new Date();
+      const expired = await MenuItem.find({
+        availabilityMode: 'manual',
+        manualUnavailableUntil: { $ne: null, $lte: now },
+      })
+        .select('_id restaurantId')
+        .lean();
+      if (!expired.length) return;
+
+      const ids = expired.map((m) => m._id);
+      await MenuItem.updateMany(
+        { _id: { $in: ids } },
+        {
+          $set: {
+            availabilityMode: 'auto',
+            manualUnavailableUntil: null,
+            manualToggledBy: null,
+            manualToggledAt: null,
+          },
+        },
+      );
+
+      const byRestaurant = new Map();
+      for (const m of expired) {
+        const rid = String(m.restaurantId);
+        if (!byRestaurant.has(rid)) byRestaurant.set(rid, []);
+        byRestaurant.get(rid).push(String(m._id));
+      }
+
+      for (const [rid, menuItemIds] of byRestaurant.entries()) {
+        const recipes = await Recipe.find({ restaurantId: rid, menuItemId: { $in: menuItemIds } })
+          .select('ingredients.ingredientId')
+          .lean();
+        const ingIds = [
+          ...new Set(recipes.flatMap((r) => (r.ingredients || []).map((i) => String(i.ingredientId)))),
+        ];
+        if (ingIds.length) {
+          await recomputeAvailability(rid, ingIds);
+        }
+        emitAvailabilityChange(rid, menuItemIds, 'manual-expired');
+      }
+
+      console.log(`[cron] Manual availability expiry: reset ${expired.length} item(s) to auto`);
+    } catch (err) {
+      console.error('[cron] Manual availability expiry error:', err);
+    }
+  });
+  console.log('[cron] Manual availability expiry cron started (every 5 min)');
+}
+
+/**
+ * Nightly 03:00 IST: delete Recipe docs whose menuItemId no longer exists.
+ * Keeps availability recompute fast by pruning dangling recipes.
+ */
+export function startOrphanRecipeCleanupCron() {
+  cron.schedule(
+    '0 3 * * *',
+    async () => {
+      try {
+        const restaurants = await Restaurant.find({ isSuspended: { $ne: true } }).select('_id').lean();
+        let totalDeleted = 0;
+        for (const r of restaurants) {
+          const recipes = await Recipe.find({ restaurantId: r._id }).select('_id menuItemId').lean();
+          if (!recipes.length) continue;
+          const menuItemIds = [...new Set(recipes.map((x) => String(x.menuItemId)).filter(Boolean))];
+          const alive = await MenuItem.find({ _id: { $in: menuItemIds }, restaurantId: r._id })
+            .select('_id')
+            .lean();
+          const aliveSet = new Set(alive.map((m) => String(m._id)));
+          const orphanIds = recipes.filter((x) => !aliveSet.has(String(x.menuItemId))).map((x) => x._id);
+          if (orphanIds.length) {
+            const result = await Recipe.deleteMany({ _id: { $in: orphanIds } });
+            totalDeleted += result.deletedCount || 0;
+          }
+        }
+        if (totalDeleted > 0) {
+          console.log(`[cron] Orphan recipe cleanup: deleted ${totalDeleted} recipe(s)`);
+        }
+      } catch (err) {
+        console.error('[cron] Orphan recipe cleanup error:', err);
+      }
+    },
+    { timezone: 'Asia/Kolkata' },
+  );
+  console.log('[cron] Orphan recipe cleanup cron started (03:00 Asia/Kolkata)');
 }
 
 /** Weekly: delete revoked + expired sessions older than 7 days */

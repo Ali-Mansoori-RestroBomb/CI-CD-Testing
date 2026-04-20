@@ -154,5 +154,12 @@ router.post(
   requirePlanFeature('inventory'),
   brainController.inventoryAction
 );
+router.get(
+  '/:restaurantId/brain/expected-stock',
+  requireOwnerOrManager,
+  requireActivePlan,
+  requirePlanFeature('brainExpectedStock'),
+  brainController.getExpectedStock
+);
 
 export default router;

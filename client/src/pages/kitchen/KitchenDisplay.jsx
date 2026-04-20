@@ -79,6 +79,28 @@ export default function KitchenDisplay() {
     });
   }, [restaurantId, user]);
 
+  // Passive toast for availability flips — kitchen stays focused on orders but sees stock changes.
+  const [availabilityToast, setAvailabilityToast] = useState(null);
+  useEffect(() => {
+    if (!socket) return;
+    const handler = (payload) => {
+      const count = payload?.changes?.length || 0;
+      if (!count) return;
+      setAvailabilityToast({ count, ts: Date.now() });
+      setTimeout(() => {
+        setAvailabilityToast((cur) => (cur && Date.now() - cur.ts >= 3900 ? null : cur));
+      }, 4000);
+    };
+    socket.on('menu:availability_changed', handler);
+    return () => { socket.off('menu:availability_changed', handler); };
+  }, [socket]);
+
+  const availabilityToastEl = availabilityToast ? (
+    <div className="fixed bottom-6 right-6 z-50 rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white shadow-lg">
+      Menu updated — {availabilityToast.count} item{availabilityToast.count > 1 ? 's' : ''} changed availability
+    </div>
+  ) : null;
+
   // Rail mode
   if (railMode) {
     return (
@@ -92,6 +114,7 @@ export default function KitchenDisplay() {
           updateStatus={updateStatus} kitchenReject={kitchenReject} bulkStart={bulkStart}
         />
         {ringOverlay}
+        {availabilityToastEl}
       </>
     );
   }
@@ -108,6 +131,7 @@ export default function KitchenDisplay() {
           kitchenReject={kitchenReject} bulkStart={bulkStart}
         />
         {ringOverlay}
+        {availabilityToastEl}
       </>
     );
   }
@@ -165,6 +189,7 @@ export default function KitchenDisplay() {
         })}
       </div>
       {ringOverlay}
+      {availabilityToastEl}
     </div>
   );
 }

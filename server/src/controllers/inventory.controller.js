@@ -7,6 +7,9 @@ import PurchaseOrder from '../models/PurchaseOrder.js';
 import WasteLog from '../models/WasteLog.js';
 import StockLog from '../models/StockLog.js';
 import MenuItem from '../models/MenuItem.js';
+import Restaurant from '../models/Restaurant.js';
+import { updateIngredientStock } from '../services/stockMutator.service.js';
+import { getIO } from '../sockets/io.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -61,7 +64,8 @@ export async function createIngredient(req, res, next) {
 export async function updateIngredient(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const allowed = ['name', 'unit', 'currentStock', 'minimumStock', 'costPerUnit', 'category', 'supplierId', 'isActive', 'expiryDate'];
+    // currentStock is routed through the central mutator for logging + availability recompute.
+    const allowed = ['name', 'unit', 'minimumStock', 'costPerUnit', 'category', 'supplierId', 'isActive', 'expiryDate'];
     const update = {};
     const unset = {};
     for (const key of allowed) {
@@ -85,17 +89,36 @@ export async function updateIngredient(req, res, next) {
     const ops = {};
     if (Object.keys(update).length) ops.$set = update;
     if (Object.keys(unset).length) ops.$unset = unset;
-    if (Object.keys(ops).length === 0) {
+
+    const hasStockEdit = req.body.currentStock !== undefined && req.body.currentStock !== null && req.body.currentStock !== '';
+    const stockVal = hasStockEdit ? Number(req.body.currentStock) : null;
+
+    if (Object.keys(ops).length === 0 && !hasStockEdit) {
       const existing = await Ingredient.findOne({ _id: req.params.ingredientId, restaurantId });
       if (!existing) return res.status(404).json({ error: 'Ingredient not found' });
       return res.json(existing);
     }
-    const item = await Ingredient.findOneAndUpdate(
-      { _id: req.params.ingredientId, restaurantId },
-      ops,
-      { new: true }
-    );
-    if (!item) return res.status(404).json({ error: 'Ingredient not found' });
+
+    let item;
+    if (Object.keys(ops).length) {
+      item = await Ingredient.findOneAndUpdate(
+        { _id: req.params.ingredientId, restaurantId },
+        ops,
+        { new: true }
+      );
+      if (!item) return res.status(404).json({ error: 'Ingredient not found' });
+    }
+
+    if (hasStockEdit && Number.isFinite(stockVal)) {
+      await updateIngredientStock(
+        restaurantId,
+        [{ ingredientId: req.params.ingredientId, set: stockVal }],
+        { source: 'manual', referenceType: 'manual', performedBy: req.user?.id },
+      );
+      item = await Ingredient.findOne({ _id: req.params.ingredientId, restaurantId });
+      if (!item) return res.status(404).json({ error: 'Ingredient not found' });
+    }
+
     res.json(item);
   } catch (err) {
     next(err);
@@ -485,16 +508,23 @@ export async function receivePurchaseOrder(req, res, next) {
 
     const receivedItems = req.body.items || [];
     let allReceived = true;
+    const stockUpdates = [];
+    const costOps = [];
     for (const ri of receivedItems) {
       const poItem = po.items.find((p) => p.ingredientId.toString() === ri.ingredientId);
-      if (poItem) {
-        poItem.receivedQty = Number(ri.receivedQty) || 0;
-        if (poItem.receivedQty < poItem.orderedQty) allReceived = false;
-
-        await Ingredient.findOneAndUpdate(
-          { _id: ri.ingredientId, restaurantId },
-          { $inc: { currentStock: poItem.receivedQty }, $set: { costPerUnit: poItem.unitCost || undefined } }
-        );
+      if (!poItem) continue;
+      poItem.receivedQty = Number(ri.receivedQty) || 0;
+      if (poItem.receivedQty < poItem.orderedQty) allReceived = false;
+      if (poItem.receivedQty > 0) {
+        stockUpdates.push({ ingredientId: ri.ingredientId, delta: poItem.receivedQty });
+      }
+      if (poItem.unitCost) {
+        costOps.push({
+          updateOne: {
+            filter: { _id: ri.ingredientId, restaurantId },
+            update: { $set: { costPerUnit: poItem.unitCost } },
+          },
+        });
       }
     }
 
@@ -503,23 +533,15 @@ export async function receivePurchaseOrder(req, res, next) {
     po.totalAmount = po.items.reduce((sum, i) => sum + (i.receivedQty || i.orderedQty) * i.unitCost, 0);
     await po.save();
 
-    const stockLogs = [];
-    for (const ri of receivedItems) {
-      const poItem = po.items.find((p) => p.ingredientId.toString() === ri.ingredientId);
-      if (!poItem || !poItem.receivedQty) continue;
-      const ing = await Ingredient.findOne({ _id: ri.ingredientId, restaurantId }).lean();
-      stockLogs.push({
-        restaurantId,
-        ingredientId: ri.ingredientId,
-        type: 'purchase',
-        quantity: poItem.receivedQty,
-        unit: ing?.unit,
+    if (costOps.length) await Ingredient.bulkWrite(costOps, { ordered: false });
+    if (stockUpdates.length) {
+      await updateIngredientStock(restaurantId, stockUpdates, {
+        source: 'purchase_order',
         referenceType: 'purchase_order',
         referenceId: po._id,
         performedBy: req.user?.id,
       });
     }
-    if (stockLogs.length) await StockLog.insertMany(stockLogs);
 
     res.json(po);
   } catch (err) {
@@ -579,17 +601,17 @@ export async function createWasteLog(req, res, next) {
     const { ingredientId, quantity, reason, notes } = req.body;
     if (!ingredientId || !quantity) return res.status(400).json({ error: 'ingredientId and quantity are required' });
 
-    const ingredient = await Ingredient.findOne({ _id: ingredientId, restaurantId });
+    const ingredient = await Ingredient.findOne({ _id: ingredientId, restaurantId }).lean();
     if (!ingredient) return res.status(404).json({ error: 'Ingredient not found' });
 
-    ingredient.currentStock = Math.max(0, ingredient.currentStock - Number(quantity));
-    await ingredient.save();
+    const wasteQty = Number(quantity);
+    const newStock = Math.max(0, (Number(ingredient.currentStock) || 0) - wasteQty);
 
     const log = await WasteLog.create({
       restaurantId,
       ingredientId,
       ingredientName: ingredient.name,
-      quantity: Number(quantity),
+      quantity: wasteQty,
       unit: ingredient.unit,
       reason: reason || 'other',
       loggedBy: req.user.id,
@@ -597,17 +619,17 @@ export async function createWasteLog(req, res, next) {
       notes,
     });
 
-    await StockLog.create({
+    await updateIngredientStock(
       restaurantId,
-      ingredientId,
-      type: 'waste',
-      quantity: -Math.abs(Number(quantity)),
-      unit: ingredient.unit,
-      referenceType: 'waste_log',
-      referenceId: log._id,
-      performedBy: req.user.id,
-      note: reason || undefined,
-    });
+      [{ ingredientId, set: newStock }],
+      {
+        source: 'waste_log',
+        referenceType: 'waste_log',
+        referenceId: log._id,
+        performedBy: req.user?.id,
+        note: reason || undefined,
+      },
+    );
 
     res.status(201).json(log);
   } catch (err) {
@@ -615,83 +637,162 @@ export async function createWasteLog(req, res, next) {
   }
 }
 
-function parseStockReportPeriod(period, dateStr) {
-  const p = period === 'monthly' || period === 'yearly' ? period : 'daily';
-  const raw = dateStr && String(dateStr).trim() ? String(dateStr).trim() : new Date().toISOString().slice(0, 10);
-  if (p === 'daily') {
-    const start = new Date(`${raw.slice(0, 10)}T00:00:00.000Z`);
-    const end = new Date(start);
-    end.setUTCDate(end.getUTCDate() + 1);
-    return { start, end };
-  }
-  if (p === 'monthly') {
+/**
+ * Convert a calendar string ('YYYY-MM-DD' / 'YYYY-MM' / 'YYYY') interpreted in the given
+ * IANA timezone into a UTC [start, end) window. DST-safe for month/year boundaries
+ * because we recompute each boundary from local (y, m, d) components.
+ */
+function dateRangeInTZ(raw, timeZone, period) {
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
+  const ymdToUtc = (y, m, d) => {
+    const guess = Date.UTC(y, m - 1, d);
+    const parts = fmt.formatToParts(new Date(guess));
+    const g = (t) => +parts.find((p) => p.type === t).value;
+    const seenUtc = Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute'), g('second'));
+    return new Date(guess - (seenUtc - guess));
+  };
+
+  if (period === 'monthly') {
     const [y, m] = raw.split('-').map(Number);
-    const start = new Date(Date.UTC(y || new Date().getUTCFullYear(), (m || 1) - 1, 1));
-    const end = new Date(Date.UTC(y || new Date().getUTCFullYear(), m || 1, 1));
-    return { start, end };
+    const start = ymdToUtc(y, m, 1);
+    const nm = m === 12 ? 1 : m + 1;
+    const ny = m === 12 ? y + 1 : y;
+    return { start, end: ymdToUtc(ny, nm, 1) };
   }
-  const y = parseInt(raw.slice(0, 4), 10) || new Date().getUTCFullYear();
-  const start = new Date(Date.UTC(y, 0, 1));
-  const end = new Date(Date.UTC(y + 1, 0, 1));
+  if (period === 'yearly') {
+    const y = parseInt(raw.slice(0, 4), 10);
+    return { start: ymdToUtc(y, 1, 1), end: ymdToUtc(y + 1, 1, 1) };
+  }
+  // daily
+  const [y, m, d] = raw.split('-').map(Number);
+  const start = ymdToUtc(y, m, d);
+  const next = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+  const np = fmt.formatToParts(next);
+  const g = (t) => +np.find((p) => p.type === t).value;
+  const end = ymdToUtc(g('year'), g('month'), g('day'));
   return { start, end };
 }
 
+function parseStockReportPeriod(period, dateStr, timezone) {
+  const p = period === 'monthly' || period === 'yearly' ? period : 'daily';
+  const todayLocal = new Date().toLocaleDateString('en-CA', { timeZone: timezone }); // 'YYYY-MM-DD'
+  const raw = dateStr && String(dateStr).trim() ? String(dateStr).trim() : todayLocal;
+  return dateRangeInTZ(raw, timezone, p);
+}
+
+/**
+ * Stock report.
+ *
+ * Closing is derived backward from the live `Ingredient.currentStock` so that the seeded
+ * opening balance (written on createIngredient with no StockLog) is accounted for.
+ *   closing(end) = currentStock − Σ(StockLog.quantity WHERE createdAt ≥ end)
+ *   opening(start) = closing − periodDelta
+ *
+ * Period logs are bucketed by (type, sign-of-quantity) so we can separate preparation
+ * outputs (+production) from raws consumed by those preps (−production).
+ */
 export async function stockReport(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const period = req.query.period || 'daily';
-    const { start, end } = parseStockReportPeriod(period, req.query.date);
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.timezone').lean();
+    const timezone = restaurant?.settings?.timezone || 'Asia/Kolkata';
+    const period = ['daily', 'monthly', 'yearly'].includes(req.query.period) ? req.query.period : 'daily';
+    const { start, end } = parseStockReportPeriod(period, req.query.date, timezone);
 
     const rid = new mongoose.Types.ObjectId(restaurantId);
-    const ingredients = await Ingredient.find({ restaurantId, isActive: true }).sort({ name: 1 }).lean();
+    const ingredients = await Ingredient.find({ restaurantId, isActive: { $ne: false } }).sort({ name: 1 }).lean();
 
-    const [openingAgg, periodAgg] = await Promise.all([
+    const [sinceEndAgg, periodAgg] = await Promise.all([
       StockLog.aggregate([
-        { $match: { restaurantId: rid, createdAt: { $lt: start } } },
+        { $match: { restaurantId: rid, createdAt: { $gte: end } } },
         { $group: { _id: '$ingredientId', total: { $sum: '$quantity' } } },
       ]),
       StockLog.aggregate([
         { $match: { restaurantId: rid, createdAt: { $gte: start, $lt: end } } },
-        { $group: { _id: { ingredientId: '$ingredientId', type: '$type' }, total: { $sum: '$quantity' } } },
+        {
+          $group: {
+            _id: {
+              ingredientId: '$ingredientId',
+              type: '$type',
+              sign: { $cond: [{ $gte: ['$quantity', 0] }, 'pos', 'neg'] },
+            },
+            total: { $sum: '$quantity' },
+          },
+        },
       ]),
     ]);
 
-    const openingMap = Object.fromEntries(openingAgg.map((x) => [x._id.toString(), x.total || 0]));
+    const sinceEndMap = Object.fromEntries(sinceEndAgg.map((x) => [x._id.toString(), x.total || 0]));
 
-    const typeByIng = {};
+    const bucket = {}; // id -> { [type]: { pos, neg } }
     for (const row of periodAgg) {
       const id = row._id.ingredientId.toString();
-      if (!typeByIng[id]) typeByIng[id] = {};
-      typeByIng[id][row._id.type] = (typeByIng[id][row._id.type] || 0) + (row.total || 0);
+      const type = row._id.type;
+      const sign = row._id.sign;
+      if (!bucket[id]) bucket[id] = {};
+      if (!bucket[id][type]) bucket[id][type] = { pos: 0, neg: 0 };
+      bucket[id][type][sign] += row.total || 0;
     }
+
+    const round = (n) => Math.round(n * 1000) / 1000;
 
     const rows = ingredients.map((ing) => {
       const id = ing._id.toString();
-      const opening = openingMap[id] ?? 0;
-      const t = typeByIng[id] || {};
-      const purchased = t.purchase || 0;
-      const consumed = -(t.consumption || 0);
-      const wasted = -(t.waste || 0);
-      const produced = -(t.production || 0);
-      const adjusted = t.adjustment || 0;
-      const periodDelta = purchased + (t.consumption || 0) + (t.waste || 0) + (t.production || 0) + adjusted;
-      const closing = opening + periodDelta;
+      const b = bucket[id] || {};
+      const purchase = b.purchase || { pos: 0, neg: 0 };
+      const consumption = b.consumption || { pos: 0, neg: 0 };
+      const waste = b.waste || { pos: 0, neg: 0 };
+      const production = b.production || { pos: 0, neg: 0 };
+      const adjustment = b.adjustment || { pos: 0, neg: 0 };
+
+      const purchased = purchase.pos + purchase.neg;      // signed; typically all pos
+      const produced = production.pos;                     // only prep outputs (+)
+      const rawsInPrep = -production.neg;                  // raws consumed by prep
+      const consumed = (-consumption.neg) + rawsInPrep;    // orders + prep usage
+      const wasted = -waste.neg;
+      const adjusted = adjustment.pos + adjustment.neg;    // net signed
+
+      const received = purchased + produced;
+      const currentStock = Number(ing.currentStock) || 0;
+      const sinceEnd = sinceEndMap[id] || 0;
+      const closing = currentStock - sinceEnd;
+      const periodDelta = received - (consumed + wasted) + adjusted;
+      const opening = closing - periodDelta;
+      const variance = currentStock - closing;
+
       return {
         ingredientId: ing._id,
         name: ing.name,
         unit: ing.unit,
-        opening: Math.round(opening * 1000) / 1000,
-        purchased: Math.round(purchased * 1000) / 1000,
-        consumed: Math.round(consumed * 1000) / 1000,
-        wasted: Math.round(wasted * 1000) / 1000,
-        produced: Math.round(produced * 1000) / 1000,
-        adjusted: Math.round(adjusted * 1000) / 1000,
-        closing: Math.round(closing * 1000) / 1000,
-        currentStock: ing.currentStock,
+        opening: round(opening),
+        purchased: round(purchased),
+        produced: round(produced),
+        consumed: round(consumed),
+        wasted: round(wasted),
+        adjusted: round(adjusted),
+        received: round(received),
+        closing: round(closing),
+        currentStock: round(currentStock),
+        variance: round(variance),
       };
     });
 
-    res.json({ period, start, end, rows });
+    const totals = rows.reduce(
+      (acc, r) => ({
+        received: round((acc.received || 0) + r.received),
+        consumed: round((acc.consumed || 0) + r.consumed),
+        wasted: round((acc.wasted || 0) + r.wasted),
+        adjusted: round((acc.adjusted || 0) + r.adjusted),
+      }),
+      {}
+    );
+
+    res.json({ period, start, end, timezone, rows, totals });
   } catch (err) {
     next(err);
   }
@@ -705,35 +806,101 @@ export async function stockTake(req, res, next) {
       return res.status(400).json({ error: 'items array required' });
     }
 
+    const ids = items
+      .map((r) => r?.ingredientId)
+      .filter((id) => id && mongoose.Types.ObjectId.isValid(String(id)));
+    const ingDocs = ids.length
+      ? await Ingredient.find({ _id: { $in: ids }, restaurantId }).select('_id name currentStock unit').lean()
+      : [];
+    const ingMap = new Map(ingDocs.map((i) => [String(i._id), i]));
+
     const results = [];
-    const logs = [];
+    const updates = [];
     for (const row of items) {
-      const { ingredientId, actualStock } = row;
+      const { ingredientId, actualStock } = row || {};
       if (!ingredientId || actualStock === undefined || actualStock === null) continue;
-      const ing = await Ingredient.findOne({ _id: ingredientId, restaurantId });
+      const ing = ingMap.get(String(ingredientId));
       if (!ing) continue;
       const expected = Number(ing.currentStock) || 0;
       const actual = Number(actualStock);
+      if (!Number.isFinite(actual)) continue;
       const delta = actual - expected;
       if (Math.abs(delta) < 1e-9) {
         results.push({ ingredientId, name: ing.name, expected, actual, delta: 0, adjusted: false });
         continue;
       }
-      ing.currentStock = actual;
-      await ing.save();
-      logs.push({
-        restaurantId,
-        ingredientId,
-        type: 'adjustment',
-        quantity: delta,
-        unit: ing.unit,
+      updates.push({ ingredientId, set: actual });
+      results.push({ ingredientId, name: ing.name, expected, actual, delta, adjusted: true });
+    }
+
+    if (updates.length) {
+      await updateIngredientStock(restaurantId, updates, {
+        source: 'stock_take',
         referenceType: 'stock_take',
         performedBy: req.user?.id,
       });
-      results.push({ ingredientId, name: ing.name, expected, actual, delta, adjusted: true });
     }
-    if (logs.length) await StockLog.insertMany(logs);
+
     res.json({ results });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ---------- Suggested par (Phase C) ----------
+
+function emitParAccepted(restaurantId, payload) {
+  try {
+    const io = getIO();
+    if (io) io.to(`restaurant:${restaurantId}`).emit('inventory:par_accepted', payload);
+  } catch (_) { /* socket failures must not break the request */ }
+}
+
+export async function acceptSuggestedPar(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { ingredientId } = req.params;
+    const ing = await Ingredient.findOne({ _id: ingredientId, restaurantId });
+    if (!ing) return res.status(404).json({ error: 'Ingredient not found' });
+    if (ing.suggestedMinimumStock == null) {
+      return res.status(400).json({ error: 'No suggestion available for this ingredient' });
+    }
+    ing.minimumStock = ing.suggestedMinimumStock;
+    await ing.save();
+    emitParAccepted(restaurantId, {
+      ingredientId: String(ing._id),
+      minimumStock: ing.minimumStock,
+    });
+    res.json(ing);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function acceptAllSuggestedPars(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const onlyUnset = req.body?.onlyUnset !== false; // default true
+    const filter = {
+      restaurantId,
+      isActive: { $ne: false },
+      suggestedMinimumStock: { $ne: null, $exists: true },
+    };
+    if (onlyUnset) filter.$or = [{ minimumStock: 0 }, { minimumStock: null }];
+
+    const candidates = await Ingredient.find(filter, { _id: 1, suggestedMinimumStock: 1 }).lean();
+    if (!candidates.length) return res.json({ accepted: 0 });
+
+    const ops = candidates.map((c) => ({
+      updateOne: {
+        filter: { _id: c._id, restaurantId },
+        update: { $set: { minimumStock: c.suggestedMinimumStock } },
+      },
+    }));
+    const result = await Ingredient.bulkWrite(ops, { ordered: false });
+    const accepted = result?.modifiedCount ?? ops.length;
+    emitParAccepted(restaurantId, { bulk: true, accepted });
+    res.json({ accepted });
   } catch (err) {
     next(err);
   }

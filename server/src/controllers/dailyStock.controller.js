@@ -5,6 +5,7 @@ import IngredientCategory from '../models/IngredientCategory.js';
 import DailyStock from '../models/DailyStock.js';
 import StockLog from '../models/StockLog.js';
 import { brain } from '../services/brainClient.js';
+import { updateIngredientStock, recomputeAvailability } from '../services/stockMutator.service.js';
 
 const DEFAULT_CATEGORIES = ['Dairy', 'Produce', 'Dry Goods', 'Beverages', 'Meat', 'Spices', 'Oils', 'Bakery', 'Other'];
 
@@ -246,15 +247,35 @@ export async function patchDailyStock(req, res, next) {
     const { entries } = req.body;
     if (!Array.isArray(entries)) return res.status(400).json({ error: 'entries array required' });
 
+    const stockUpdates = [];
     for (const update of entries) {
       const entry = doc.entries.find((e) => e.ingredientId.toString() === update.ingredientId);
       if (!entry) continue;
-      if (update.closingStock !== undefined) entry.closingStock = update.closingStock;
-      if (update.varianceReason !== undefined) entry.varianceReason = update.varianceReason;
+      if (update.closingStock !== undefined) {
+        entry.closingStock = update.closingStock;
+        if (update.closingStock !== null) {
+          const closingNum = Number(update.closingStock);
+          if (Number.isFinite(closingNum)) {
+            stockUpdates.push({ ingredientId: entry.ingredientId, set: closingNum });
+          }
+        }
+      }
+      if (update.varianceReason !== undefined) {
+        entry.varianceReason = update.varianceReason === '' ? null : update.varianceReason;
+      }
       if (update.varianceNote !== undefined) entry.varianceNote = update.varianceNote;
     }
 
     await doc.save();
+    if (stockUpdates.length > 0) {
+      await updateIngredientStock(restaurantId, stockUpdates, {
+        source: 'daily_stock',
+        referenceType: 'daily_stock',
+        referenceId: doc._id,
+        performedBy: req.user?.id,
+        note: 'daily register patch',
+      });
+    }
     res.json({ success: true });
   } catch (err) {
     next(err);
@@ -284,38 +305,34 @@ export async function submitDailyStock(req, res, next) {
     }
     if (errors.length > 0) return res.status(400).json({ error: 'Validation failed', details: errors });
 
-    const bulkIngUpdates = [];
-    const stockLogs = [];
+    const stockUpdates = [];
+    let variances = 0;
     for (const entry of doc.entries) {
-      if (Math.abs(entry.variance) > TOLERANCE) {
-        stockLogs.push({
-          restaurantId,
-          ingredientId: entry.ingredientId,
-          type: 'adjustment',
-          quantity: entry.variance,
-          referenceType: 'daily_stock',
-          referenceId: doc._id,
-          note: [entry.varianceReason, entry.varianceNote].filter(Boolean).join(': '),
-          performedBy: req.user.id,
-        });
+      if (Math.abs(entry.variance) > TOLERANCE) variances += 1;
+      if (entry.closingStock !== null && entry.closingStock !== undefined) {
+        const closingNum = Number(entry.closingStock);
+        if (Number.isFinite(closingNum)) {
+          stockUpdates.push({ ingredientId: entry.ingredientId, set: closingNum });
+        }
       }
-      bulkIngUpdates.push({
-        updateOne: {
-          filter: { _id: entry.ingredientId },
-          update: { $set: { currentStock: entry.closingStock } },
-        },
-      });
     }
 
-    if (stockLogs.length > 0) await StockLog.insertMany(stockLogs);
-    if (bulkIngUpdates.length > 0) await Ingredient.bulkWrite(bulkIngUpdates);
+    if (stockUpdates.length > 0) {
+      await updateIngredientStock(restaurantId, stockUpdates, {
+        source: 'daily_stock',
+        referenceType: 'daily_stock',
+        referenceId: doc._id,
+        performedBy: req.user.id,
+        note: 'daily register submit',
+      });
+    }
 
     doc.status = 'submitted';
     doc.submittedBy = req.user.id;
     doc.submittedAt = new Date();
     await doc.save();
 
-    res.json({ success: true, variances: stockLogs.length });
+    res.json({ success: true, variances });
 
     // Trigger Brain inventory alert scan (fire-and-forget)
     brain.scanInventory({ restaurant_id: restaurantId }).catch(() => {});
@@ -338,6 +355,7 @@ export async function reopenDailyStock(req, res, next) {
     await StockLog.deleteMany({ referenceType: 'daily_stock', referenceId: doc._id });
 
     const rid = new mongoose.Types.ObjectId(restaurantId);
+    const touchedIngIds = [];
     for (const entry of doc.entries) {
       const iid = new mongoose.Types.ObjectId(entry.ingredientId);
       const agg = await StockLog.aggregate([
@@ -346,12 +364,19 @@ export async function reopenDailyStock(req, res, next) {
       ]);
       const recalculated = agg.length > 0 ? agg[0].total : 0;
       await Ingredient.updateOne({ _id: entry.ingredientId }, { $set: { currentStock: recalculated } });
+      touchedIngIds.push(String(entry.ingredientId));
     }
 
     doc.status = 'draft';
     doc.submittedBy = null;
     doc.submittedAt = null;
     await doc.save();
+
+    if (touchedIngIds.length) {
+      recomputeAvailability(restaurantId, touchedIngIds).catch((e) =>
+        console.error('[dailyStock.reopen] recompute failed:', e.message),
+      );
+    }
 
     res.json({ success: true });
   } catch (err) {

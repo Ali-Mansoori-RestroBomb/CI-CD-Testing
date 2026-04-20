@@ -129,14 +129,15 @@ E2E requires `.env.e2e` in `e2e/` with `E2E_BASE_URL_DASHBOARD`, `E2E_BASE_URL_P
 - `push.service.js` — Web Push (VAPID)
 - `groupCart.service.js` — shared cart for group orders
 - `eta.service.js` — order ETA calculation
+- `stockMutator.service.js` — **single write path** for `Ingredient.currentStock`. Every stock mutation (orders, PO receive, daily stock, waste, stock-take, manual edit) routes through `updateIngredientStock(...)`. It bulk-writes ingredient deltas, appends `StockLog` rows with the source tag, runs `recomputeAvailability()` on affected MenuItems, emits `menu:availability_changed`, and queues aggregator sync. Do not `$set`/`$inc` `currentStock` anywhere else.
 
-**Socket** (`src/sockets/order.socket.js`): emits `order:new` (kitchen), `order:updated` (customer tracking), `session:closed` (customer goodbye), `group:cart_updated` (group members). Redis adapter is available for cluster mode. Staff sockets can join screen-gated rooms via `screen:register`/`screen:deregister` — used by aggregator ring broadcasts to target `screen:${rid}:${screen}` (dashboard | kds | tablemap | orders).
+**Socket** (`src/sockets/order.socket.js`): emits `order:new` (kitchen), `order:updated` (customer tracking), `order:ready` (dashboard alert), `session:closed` (customer goodbye), `group:cart_updated` (group members), `menu:availability_changed` (customer PWA + dashboard + KDS when a dish auto-flips sold-out via the unified-inventory mutator). Redis adapter is available for cluster mode. Staff sockets can join screen-gated rooms via `screen:register`/`screen:deregister` — used by aggregator ring broadcasts to target `screen:${rid}:${screen}` (dashboard | kds | tablemap | orders).
 
 **Plan-gating:** AI features (Mood Engine, Menu Chat, Weekly Digest), delivery, group ordering, waitlist, CSV import, full analytics, invoice PDF, web push are Growth+ only. Checked in controllers against `restaurant.plan.tier` and `restaurant.plan.isActive`.
 
 **Brain proxy** (`src/services/brainClient.js`): HTTP client for Sling FastAPI. Methods: `get()`, `post()`, `streamPost()` (SSE). Returns `null` on failure → controllers return 503. Custom timeouts per endpoint (5s default, 120s for heavy operations like scan/pulse/churn).
 
-**Brain routes** (`src/routes/brain.routes.js`): 21 endpoints under `/api/v1/restaurants/:rid/brain/*`. All require `requireOwnerOrManager` + `requireActivePlan` + `requirePlanFeature`. Controller at `src/controllers/brain.controller.js`.
+**Brain routes** (`src/routes/brain.routes.js`): 22 endpoints under `/api/v1/restaurants/:rid/brain/*`. All require `requireOwnerOrManager` + `requireActivePlan` + `requirePlanFeature`. Controller at `src/controllers/brain.controller.js`.
 
 ### Sling Brain (`sling-agentic-module/src/`)
 
@@ -176,7 +177,7 @@ Python FastAPI microservice running at port 8080 (internal only). Node.js proxie
 
 **Storage**: MongoDB (primary data — orders, menu, staff, ingredients) + Supabase Postgres (customer profiles, churn scores, inventory alerts, training data, prep predictions, menu doctor reports).
 
-**21 Brain Endpoints** (all under `/api/v1/restaurants/:rid/brain/`):
+**22 Brain Endpoints** (all under `/api/v1/restaurants/:rid/brain/`):
 
 | Endpoint | Method | Feature |
 |----------|--------|---------|
@@ -193,6 +194,7 @@ Python FastAPI microservice running at port 8080 (internal only). Node.js proxie
 | `churn` | GET | Customer churn report |
 | `prep-today` | GET | Daily prep predictions |
 | `inventory-alerts` | GET | Low stock + expiring alerts |
+| `expected-stock` | GET | Per-ingredient expected-stock forecast (10-min cache). Powers unified inventory "Brain expected" column. Growth+ only. |
 | `inventory/scan` | POST | Full inventory scan |
 | `inventory/action` | POST | Dismiss/acknowledge alert |
 | `offer-suggestions` | GET | AI offer suggestions |
@@ -271,6 +273,7 @@ Interim Swiggy/Zomato connectivity via the **Dyno** aggregator middleware (until
 - **Routing:** `App.jsx` — owner routes under `OwnerLayout`, superadmin routes under `SuperadminLayout`, kitchen at `/kitchen`, landing at `/landing`.
 - **API:** `src/api/` — axios instances with `Authorization: Bearer <token>` header injected from the store.
 - **Pages:** `pages/owner/` (dashboard, menu, tables, table-map, take-order, orders, KDS, riders, reviews, complaints, analytics, staff, onboarding), `pages/superadmin/`, `pages/kitchen/`, `pages/LandingPage.jsx`.
+- **Fast POS** (`pages/owner/QsrPosPage.jsx`, route `/qsr-pos`, plan-gated on `fastPos`): counter POS used by both **cafe** and **qsr** segments. Responsive — desktop keeps a fixed `w-80` cart sidebar; mobile collapses into a sticky footer bar + slide-up cart sheet. Customer name/phone row sits directly under the tabs (above the category chips), gated by `restaurant.settings.fastPos.captureCustomer` (default `true`; owners toggle in Settings → Fast POS). Keyboard shortcuts 1–9/Tab/Enter/Esc/F1 bypass touch devices automatically (inputs skip the handler).
 
 ### Customer PWA (`customer-pwa/src/`)
 
@@ -293,13 +296,34 @@ All Mongoose models are in `server/src/models/`. Key relationships:
 - `Order` → `TableSession` → `Table` → `Restaurant`
 - `Order.orderNumber` is per-restaurant (format: `ORD-XXXX`)
 - `TableSession.status`: `open` | `closed`
-- `Order.status`: `received` → `preparing` → `ready` → `served` | `delivered` (aggregator rejections set `cancelled`)
+- `Order.status`: `received` → `preparing` → `ready` → `served` | `delivered` (plus `out_for_delivery`, `cancelled`, `pending_approval`, `rejected`, `payment_pending`; aggregator rejections set `cancelled`)
 - `Order.source`: `dinein | delivery | swiggy | zomato` — `externalOrderId` / `externalVendor` link back to Dyno
+- `Order.orderType`: `dine_in` | `delivery` | `counter`; `Order.tableType`: `dine_in` | `room` | `counter` (room service detection)
+- `Order.paymentMethod`: `cash` | `upi` | `card` | `online` | `manual` | null
 - `MenuItem.priceVariants[]` — AC/non-AC, Half/Full, etc. (drives PWA pricing by table zone)
+- `MenuItem.availabilityMode`: `auto` | `manual` + `manualUnavailableUntil` — in `auto`, `isAvailable` is derived from Recipe BOM vs `Ingredient.currentStock` by the mutator's recompute. In `manual`, owner intent sticks until reset or `manualUnavailableUntil` passes (a 5-min cron auto-resets).
 - `MenuItem.swiggyItemId` / `zomatoItemId` / `externalStock` — aggregator mapping + stock sync
+- `Ingredient.currentStock` is the one source of truth for stock. `minimumStock` is the par level; `suggestedMinimumStock` / `suggestedMinimumStockAt` / `suggestedMinimumStockBasis` are written nightly by the Brain `par_suggester` orchestrator (Growth+). Owners click Accept to copy suggested → minimum.
+- `StockLog` — append-only, signed `quantity`. Every `stockMutator` call writes one log per ingredient delta with `type` ∈ `purchase | consumption | waste | adjustment | production` and `referenceType` tagging the source.
+- `Restaurant.flags.unifiedInventory` (Phase A backend — menu-bridge + mutator active), `Restaurant.flags.unifiedInventoryPage` (Phase D UI — replaces legacy `InventoryPage` + `DailyStockTab` with `UnifiedInventoryPage`).
 - `Restaurant.integrations.dyno` — encrypted access token + per-vendor resIds, last webhook timestamps, `pausedUntil`
 - `AggregatorAlert` — operator attention queue for unmapped_item / parse_failed / duplicate_order / outbound_failed
 - `Group` — shared cart for group orders; `joinCode` (6-digit) and `joinLink`
+
+### Unified Inventory Architecture
+
+Single-mental-model inventory system (see `docs/superpowers/specs/2026-04-18-unified-inventory-architecture-design.md`). Shipped in 4 phases, all merged to main:
+
+- **Phase A** — `stockMutator.service.js` is the one write path for `Ingredient.currentStock`. Writers: orders (`inventory.service.js:deductRecipeStock`), PO receive, daily stock patch + submit + reopen, waste, stock-take. Each call writes `StockLog` and runs `recomputeAvailability(restaurantId, ingredientIds)` — computes `maxServable = min(floor(currentStock / recipe.quantity))` per linked MenuItem, flips `isAvailable`, emits `menu:availability_changed` socket. Manual-mode dishes are skipped by recompute.
+- **Phase B** — Brain "expected stock" forecast per ingredient. Node proxy `GET /brain/expected-stock` (10-min cache) → Python orchestrator `expected_stock.py` (opening + today's consumption + 4-week hourly pattern). Returns `confidence: high | medium | low | insufficient_data`.
+- **Phase C** — Brain par suggester. Nightly job writes `Ingredient.suggestedMinimumStock` (formula: `avg_daily_usage × lead_time_days × 1.2 safety`). Owner clicks Accept → `POST /inventory/ingredients/:id/accept-suggested-par` copies to `minimumStock`. Bulk variant: `POST /inventory/accept-all-suggested-pars`.
+- **Phase D** — `GET /inventory/unified?date=YYYY-MM-DD` returns everything (current / expected / par / suggested / register entry / linkedDishes with maxServable) in one payload. Consumed by `UnifiedInventoryPage.jsx` with tab views: `all · register · alerts · dashboard · ingredients · recipes · preparations · suppliers · stock-report · stock-take · purchase-orders · waste`. Legacy tabs (`InventoryPage.jsx`, `DailyStockTab.jsx`) still exist as sub-components re-exported into the unified page.
+
+New menu-availability endpoints: `POST /menu/items/:id/availability` (manual override, optional `until`), `POST /menu/items/:id/availability/reset` (back to auto). Controller: `menuAvailability.controller.js`. Internal brain write-back: `PATCH /internal/restaurants/:rid/menu-items/:id/availability` (used by LangGraph owner tools).
+
+### Dashboard Today's Report
+
+`GET /restaurants/:rid/orders/today-summary` (`todayReport.controller.js`) — one `$facet` aggregation returns totals / pipeline / byChannel (dine-in/delivery/counter/room — `tableType === 'room'` wins over `orderType`) / byPayment (`manual` folds into `cash`, `null` → `unpaid`) / byTimeSlot / hourly[24] / topItems[5] / deliveryAvgMinutes. Auth `requireOwnerOrManager`, no plan gate (operational, not analytics). Timezone-aware via `dateRangeInTZ` (same helper used in `inventory.controller.js`). Rendered on `/dashboard` by `TodayReportCard.jsx` with segment-aware sub-layouts (restro MVP shipped; cafe/qsr/cloud_kitchen variants are Phase 2).
 
 ## Key Patterns
 
@@ -310,7 +334,8 @@ All Mongoose models are in `server/src/models/`. Key relationships:
 - CORS allows all `localhost:517x` ports automatically for dev; production origins are controlled by `CLIENT_URL`, `PWA_URL`, and `PWA_DOMAIN` env vars.
 - Superadmin login at `/superadmin/login` (client); uses a separate JWT with role `superadmin`.
 - Auth uses httpOnly cookies (`rb_auth`) alongside `Authorization: Bearer` headers for brain endpoints.
-- Brain endpoints use plan-feature gating (`requirePlanFeature`) — features like `brainAsk`, `menuMatrix`, `inventory`, `deadHourOffers`, `repeatCustomer`, `digest`, `aggregatorSync`.
+- Brain endpoints use plan-feature gating (`requirePlanFeature`) — features like `brainAsk`, `menuMatrix`, `inventory`, `deadHourOffers`, `repeatCustomer`, `digest`, `brainExpectedStock`, `brainSuggestedPar`, `aggregatorSync`.
+- Any code that mutates `Ingredient.currentStock` MUST call `updateIngredientStock` from `stockMutator.service.js`. Direct `$set`/`$inc` on `currentStock` outside the mutator breaks menu availability, StockLog, aggregator sync, and the brain forecast loop. Grep for `currentStock` outside `stockMutator.service.js` + `models/` should only match reads.
 - Supabase migrations are in `sling-agentic-module/supabase/migrations/` (6 migration files).
 - **Webhook middleware ordering:** raw-body routers (e.g. `aggregator.webhook.routes.js`) MUST mount in `app.js` BEFORE `express.json()` — otherwise JSON parsing consumes the buffer and HMAC verification fails.
 - **Secret-at-rest:** use `encryptSecret` / `decryptSecret` from `middleware/secretCrypto.js` for any third-party access token stored on a `Restaurant` document. Requires `ENCRYPTION_KEY` ≥ 32 chars.

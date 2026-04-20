@@ -1,0 +1,387 @@
+/**
+ * Today's Report — dashboard operational truth (owner + manager).
+ *
+ * One aggregation returns:
+ *   - totals (orders, revenue, aov, cancelled, cancelledAmount, coversEstimate)
+ *   - pipeline (received, preparing, ready) — live, matches pipeline-counts
+ *   - byChannel (dine_in / delivery / counter / room)
+ *   - byPayment (cash / upi / card / online / unpaid)
+ *   - byTimeSlot (breakfast / lunch / dinner / late_night)
+ *   - hourly (24 entries, 0-23)
+ *   - topItems (top 5 by qty with revenue)
+ *   - deliveryAvgMinutes (when any delivered order has delivery.deliveredAt — wired
+ *     now so Phase 2 cloud-kitchen layout can use it without another aggregation)
+ *
+ * Revenue includes in-flight orders (received/preparing/ready/served/delivered/out_for_delivery).
+ * Cancelled is excluded from revenue and exposed separately.
+ * Placeholder / test orders are filtered (isPlaceholder / isDummy — tolerated even though
+ * the Order schema doesn't define them today — future-proofing the filter).
+ *
+ * Timezone: restaurant.timezone or 'Asia/Kolkata'. Optional ?date=YYYY-MM-DD query.
+ * Auth: requireOwnerOrManager. No plan gate.
+ */
+
+import mongoose from 'mongoose';
+import Order from '../models/Order.js';
+import TableSession from '../models/TableSession.js';
+import Restaurant from '../models/Restaurant.js';
+
+/**
+ * Convert a 'YYYY-MM-DD' in the given IANA timezone into a UTC [start, end) window.
+ * Lifted from inventory.controller.js — DST-safe.
+ */
+function dateRangeInTZ(raw, timeZone) {
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
+  const ymdToUtc = (y, m, d) => {
+    const guess = Date.UTC(y, m - 1, d);
+    const parts = fmt.formatToParts(new Date(guess));
+    const g = (t) => +parts.find((p) => p.type === t).value;
+    const seenUtc = Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute'), g('second'));
+    return new Date(guess - (seenUtc - guess));
+  };
+  const [y, m, d] = raw.split('-').map(Number);
+  const start = ymdToUtc(y, m, d);
+  const next = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+  const np = fmt.formatToParts(next);
+  const g = (t) => +np.find((p) => p.type === t).value;
+  const end = ymdToUtc(g('year'), g('month'), g('day'));
+  return { start, end };
+}
+
+function todayInTZ(timeZone) {
+  return new Date().toLocaleDateString('en-CA', { timeZone }); // 'YYYY-MM-DD'
+}
+
+/** Operational live statuses — count toward totals.revenue. */
+const LIVE_STATUSES = ['received', 'preparing', 'ready', 'served', 'out_for_delivery', 'delivered'];
+/** Pipeline chip statuses (match pipeline-counts, excludes pending_approval / rejected). */
+const PIPELINE_STATUSES = ['received', 'preparing', 'ready'];
+
+function assertAccess(req) {
+  const restaurantId = req.params.restaurantId;
+  if (!restaurantId || req.user?.restaurantId?.toString() !== restaurantId) {
+    const err = new Error('Forbidden');
+    err.status = 403;
+    throw err;
+  }
+  return restaurantId;
+}
+
+/**
+ * GET /api/v1/restaurants/:restaurantId/orders/today-summary
+ */
+export async function getTodaySummary(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+
+    const restaurant = await Restaurant.findById(restaurantId).select('timezone segment').lean();
+    if (!restaurant) {
+      return res.status(404).json({ error: 'Restaurant not found' });
+    }
+    const timezone = (req.query.tz && String(req.query.tz).trim()) || restaurant.timezone || 'Asia/Kolkata';
+    const dateRaw = req.query.date && String(req.query.date).trim()
+      ? String(req.query.date).trim()
+      : todayInTZ(timezone);
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateRaw)) {
+      return res.status(400).json({ error: 'Invalid date — expected YYYY-MM-DD' });
+    }
+    const { start, end } = dateRangeInTZ(dateRaw, timezone);
+    if (!(start instanceof Date) || Number.isNaN(start.getTime())) {
+      return res.status(400).json({ error: 'Invalid date' });
+    }
+
+    const restaurantObjectId = new mongoose.Types.ObjectId(restaurantId);
+
+    const baseMatch = {
+      restaurantId: restaurantObjectId,
+      createdAt: { $gte: start, $lt: end },
+      // Exclude placeholder / test orders defensively — no-op today (schema lacks these)
+      // but keeps us safe if they're added later via a schema migration.
+      isPlaceholder: { $ne: true },
+      isDummy: { $ne: true },
+    };
+
+    // Build $facet aggregation
+    const pipeline = [
+      { $match: baseMatch },
+      {
+        $facet: {
+          // Totals across live (non-cancelled) + cancelled breakout
+          totals: [
+            {
+              $group: {
+                _id: null,
+                orders: {
+                  $sum: {
+                    $cond: [{ $in: ['$status', LIVE_STATUSES] }, 1, 0],
+                  },
+                },
+                revenue: {
+                  $sum: {
+                    $cond: [
+                      { $in: ['$status', LIVE_STATUSES] },
+                      { $ifNull: ['$total', 0] },
+                      0,
+                    ],
+                  },
+                },
+                cancelled: {
+                  $sum: { $cond: [{ $eq: ['$status', 'cancelled'] }, 1, 0] },
+                },
+                cancelledAmount: {
+                  $sum: {
+                    $cond: [
+                      { $eq: ['$status', 'cancelled'] },
+                      { $ifNull: ['$total', 0] },
+                      0,
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+
+          // Pipeline (live chip counts)
+          pipeline: [
+            { $match: { status: { $in: PIPELINE_STATUSES } } },
+            { $group: { _id: '$status', count: { $sum: 1 } } },
+          ],
+
+          // Channel breakdown (live orders only). tableType='room' → room bucket.
+          byChannel: [
+            { $match: { status: { $in: LIVE_STATUSES } } },
+            {
+              $group: {
+                _id: {
+                  $cond: [
+                    { $eq: ['$tableType', 'room'] },
+                    'room',
+                    { $ifNull: ['$orderType', 'dine_in'] },
+                  ],
+                },
+                orders: { $sum: 1 },
+                revenue: { $sum: { $ifNull: ['$total', 0] } },
+              },
+            },
+          ],
+
+          // Payment breakdown (live only). paymentMethod null → 'unpaid'.
+          byPayment: [
+            { $match: { status: { $in: LIVE_STATUSES } } },
+            {
+              $group: {
+                _id: { $ifNull: ['$paymentMethod', 'unpaid'] },
+                orders: { $sum: 1 },
+                revenue: { $sum: { $ifNull: ['$total', 0] } },
+              },
+            },
+          ],
+
+          // Hourly buckets (0-23) computed in restaurant timezone.
+          hourly: [
+            { $match: { status: { $in: LIVE_STATUSES } } },
+            {
+              $group: {
+                _id: { $hour: { date: '$createdAt', timezone } },
+                orders: { $sum: 1 },
+                revenue: { $sum: { $ifNull: ['$total', 0] } },
+              },
+            },
+          ],
+
+          // Time-slot buckets — derived from the hour in restaurant timezone.
+          byTimeSlot: [
+            { $match: { status: { $in: LIVE_STATUSES } } },
+            {
+              $project: {
+                total: { $ifNull: ['$total', 0] },
+                hour: { $hour: { date: '$createdAt', timezone } },
+              },
+            },
+            {
+              $project: {
+                total: 1,
+                slot: {
+                  $switch: {
+                    branches: [
+                      { case: { $and: [{ $gte: ['$hour', 6] }, { $lt: ['$hour', 11] }] }, then: 'breakfast' },
+                      { case: { $and: [{ $gte: ['$hour', 11] }, { $lt: ['$hour', 15] }] }, then: 'lunch' },
+                      { case: { $and: [{ $gte: ['$hour', 15] }, { $lt: ['$hour', 21] }] }, then: 'dinner' },
+                    ],
+                    default: 'late_night',
+                  },
+                },
+              },
+            },
+            { $group: { _id: '$slot', revenue: { $sum: '$total' } } },
+          ],
+
+          // Top 5 items by qty across live orders.
+          topItems: [
+            { $match: { status: { $in: LIVE_STATUSES } } },
+            { $unwind: '$items' },
+            {
+              $group: {
+                _id: {
+                  menuItemId: '$items.menuItemId',
+                  name: '$items.name',
+                },
+                qty: { $sum: { $ifNull: ['$items.quantity', 0] } },
+                revenue: {
+                  $sum: {
+                    $multiply: [
+                      { $ifNull: ['$items.quantity', 0] },
+                      { $ifNull: ['$items.price', 0] },
+                    ],
+                  },
+                },
+              },
+            },
+            { $sort: { qty: -1 } },
+            { $limit: 5 },
+          ],
+
+          // Delivery elapsed minutes (received → deliveredAt) for completed deliveries.
+          deliveryStats: [
+            {
+              $match: {
+                orderType: 'delivery',
+                status: 'delivered',
+                'delivery.deliveredAt': { $ne: null },
+              },
+            },
+            {
+              $project: {
+                minutes: {
+                  $divide: [
+                    { $subtract: ['$delivery.deliveredAt', '$createdAt'] },
+                    1000 * 60,
+                  ],
+                },
+              },
+            },
+            {
+              $group: {
+                _id: null,
+                avgMinutes: { $avg: '$minutes' },
+                count: { $sum: 1 },
+              },
+            },
+          ],
+        },
+      },
+    ];
+
+    const [agg] = await Order.aggregate(pipeline);
+
+    // Covers estimate — sum of TableSession.partySize for sessions started today.
+    const sessions = await TableSession.find({
+      restaurantId: restaurantObjectId,
+      startedAt: { $gte: start, $lt: end },
+    })
+      .select('partySize')
+      .lean();
+    const coversEstimate = sessions.reduce(
+      (sum, s) => sum + (Number.isFinite(s.partySize) ? s.partySize : 0),
+      0
+    );
+
+    // Shape the output —  stable keys + fill gaps so the frontend never has holes.
+    const totalsRaw = (agg?.totals?.[0]) || {};
+    const orders = totalsRaw.orders || 0;
+    const revenue = totalsRaw.revenue || 0;
+    const totals = {
+      orders,
+      revenue,
+      aov: orders > 0 ? Math.round((revenue / orders) * 100) / 100 : 0,
+      cancelled: totalsRaw.cancelled || 0,
+      cancelledAmount: totalsRaw.cancelledAmount || 0,
+      coversEstimate: coversEstimate || 0,
+    };
+
+    const pipelineCounts = { received: 0, preparing: 0, ready: 0 };
+    for (const row of agg?.pipeline || []) {
+      if (row._id && pipelineCounts[row._id] !== undefined) {
+        pipelineCounts[row._id] = row.count || 0;
+      }
+    }
+
+    const channelTemplate = {
+      dine_in: { orders: 0, revenue: 0 },
+      delivery: { orders: 0, revenue: 0 },
+      counter: { orders: 0, revenue: 0 },
+      room: { orders: 0, revenue: 0 },
+    };
+    for (const row of agg?.byChannel || []) {
+      const key = row._id || 'dine_in';
+      if (!channelTemplate[key]) channelTemplate[key] = { orders: 0, revenue: 0 };
+      channelTemplate[key] = { orders: row.orders || 0, revenue: row.revenue || 0 };
+    }
+
+    const paymentTemplate = {
+      cash: { orders: 0, revenue: 0 },
+      upi: { orders: 0, revenue: 0 },
+      card: { orders: 0, revenue: 0 },
+      online: { orders: 0, revenue: 0 },
+      unpaid: { orders: 0, revenue: 0 },
+    };
+    for (const row of agg?.byPayment || []) {
+      let key = row._id || 'unpaid';
+      // 'manual' paymentMethod → bucket into cash for display simplicity.
+      if (key === 'manual') key = 'cash';
+      if (!paymentTemplate[key]) paymentTemplate[key] = { orders: 0, revenue: 0 };
+      paymentTemplate[key].orders += row.orders || 0;
+      paymentTemplate[key].revenue += row.revenue || 0;
+    }
+
+    const hourly = Array.from({ length: 24 }, (_, h) => ({ hour: h, orders: 0, revenue: 0 }));
+    for (const row of agg?.hourly || []) {
+      const h = Number(row._id);
+      if (h >= 0 && h < 24) {
+        hourly[h] = { hour: h, orders: row.orders || 0, revenue: row.revenue || 0 };
+      }
+    }
+
+    const byTimeSlot = { breakfast: 0, lunch: 0, dinner: 0, late_night: 0 };
+    for (const row of agg?.byTimeSlot || []) {
+      if (row._id && byTimeSlot[row._id] !== undefined) {
+        byTimeSlot[row._id] = row.revenue || 0;
+      }
+    }
+
+    const topItems = (agg?.topItems || []).map((it) => ({
+      menuItemId: it._id?.menuItemId ? String(it._id.menuItemId) : null,
+      name: it._id?.name || 'Unknown item',
+      qty: it.qty || 0,
+      revenue: it.revenue || 0,
+    }));
+
+    const deliveryStats = agg?.deliveryStats?.[0] || {};
+    const deliveryAvgMinutes = deliveryStats.count
+      ? Math.round(deliveryStats.avgMinutes || 0)
+      : null;
+
+    res.json({
+      date: dateRaw,
+      timezone,
+      segment: restaurant.segment || null,
+      roleView: req.user?.role || null,
+      totals,
+      pipeline: pipelineCounts,
+      byChannel: channelTemplate,
+      byPayment: paymentTemplate,
+      byTimeSlot,
+      hourly,
+      topItems,
+      deliveryAvgMinutes,
+    });
+  } catch (err) {
+    next(err);
+  }
+}

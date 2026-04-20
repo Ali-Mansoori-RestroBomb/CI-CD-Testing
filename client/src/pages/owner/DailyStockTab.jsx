@@ -1,6 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import axios from '../../api/axiosInstance.js';
+import { getExpectedStock } from '../../api/brain.js';
 import { useAuthStore } from '../../store/authStore.js';
+import { useRestaurant } from '../../context/RestaurantContext.jsx';
+import { hasPlanFeature } from '../../config/plans.js';
 import Badge from '../../components/ui/Badge.jsx';
 import Button from '../../components/ui/Button.jsx';
 import Alert from '../../components/ui/Alert.jsx';
@@ -89,8 +92,30 @@ function VarianceReasonSelect({ value, onChange, disabled, required }) {
   );
 }
 
+/* ─── BrainExpectedCell ──────────────────────────────────────────────────── */
+function brainTooltip(brain) {
+  if (!brain) return 'Learning this ingredient';
+  if (brain.confidence === 'insufficient_data') return 'Still learning this ingredient';
+  const conf = brain.confidence === 'high' ? 'high' : brain.confidence === 'medium' ? 'medium' : 'low';
+  return `Based on 4 weeks of usage patterns + today's orders so far. Confidence: ${conf}.`;
+}
+
+function BrainExpectedCell({ brain, unit, compact = false }) {
+  if (!brain || brain.expected_stock_now == null) {
+    return <span className={compact ? 'text-gray-300 text-sm' : 'text-gray-300'} title="Still learning this ingredient">—</span>;
+  }
+  return (
+    <span className="inline-flex items-center gap-1 tabular-nums text-gray-700" title={brainTooltip(brain)}>
+      <span>{brain.expected_stock_now}{unit ? ` ${unit}` : ''}</span>
+      {brain.likely_variance ? (
+        <span className="inline-block h-1.5 w-1.5 rounded-full bg-amber-500" aria-label="Likely variance" />
+      ) : null}
+    </span>
+  );
+}
+
 /* ─── DesktopRow ─────────────────────────────────────────────────────────── */
-function DesktopRow({ entry, submitted, onClosingBlur, onReasonChange, saving }) {
+function DesktopRow({ entry, brain, showBrain, submitted, onClosingBlur, onReasonChange, saving }) {
   const [localClosing, setLocalClosing] = useState(
     entry.closingStock != null ? String(entry.closingStock) : ''
   );
@@ -141,6 +166,12 @@ function DesktopRow({ entry, submitted, onClosingBlur, onReasonChange, saving })
       <td className="px-3 py-2.5 text-sm tabular-nums text-gray-500">
         {entry.systemExpected != null ? entry.systemExpected : <span className="text-gray-300">—</span>}
       </td>
+      {/* Brain expected */}
+      {showBrain && (
+        <td className="px-3 py-2.5 text-sm tabular-nums">
+          <BrainExpectedCell brain={brain} unit={entry.ingredientUnit} />
+        </td>
+      )}
       {/* Variance */}
       <td className={`px-3 py-2.5 text-sm tabular-nums ${varianceColor(entry.variance)}`}>
         {entry.variance != null ? (
@@ -178,7 +209,7 @@ function DesktopRow({ entry, submitted, onClosingBlur, onReasonChange, saving })
 }
 
 /* ─── MobileCard ─────────────────────────────────────────────────────────── */
-function MobileCard({ entry, submitted, onClosingBlur, onReasonChange, saving }) {
+function MobileCard({ entry, brain, showBrain, submitted, onClosingBlur, onReasonChange, saving }) {
   const [localClosing, setLocalClosing] = useState(
     entry.closingStock != null ? String(entry.closingStock) : ''
   );
@@ -244,6 +275,13 @@ function MobileCard({ entry, submitted, onClosingBlur, onReasonChange, saving })
         </div>
       </div>
 
+      {showBrain && (
+        <div className="mt-3 rounded-md bg-gray-50 px-3 py-2 flex items-center justify-between">
+          <span className="text-xs text-gray-500">Brain expected</span>
+          <BrainExpectedCell brain={brain} unit={entry.ingredientUnit} compact />
+        </div>
+      )}
+
       {hasVariance && (
         <div className="mt-3">
           {submitted ? (
@@ -273,7 +311,7 @@ function MobileCard({ entry, submitted, onClosingBlur, onReasonChange, saving })
 }
 
 /* ─── CategorySection ────────────────────────────────────────────────────── */
-function CategorySection({ category, entries, submitted, onClosingBlur, onReasonChange, saving }) {
+function CategorySection({ category, entries, brainMap, showBrain, submitted, onClosingBlur, onReasonChange, saving }) {
   const [open, setOpen] = useState(true);
 
   return (
@@ -305,6 +343,11 @@ function CategorySection({ category, entries, submitted, onClosingBlur, onReason
                   <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Opening</th>
                   <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Closing</th>
                   <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Expected</th>
+                  {showBrain && (
+                    <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide" title="AI forecast from 4-week usage pattern">
+                      Brain expected
+                    </th>
+                  )}
                   <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Variance</th>
                   <th className="py-2 pl-3 pr-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Reason</th>
                 </tr>
@@ -314,6 +357,8 @@ function CategorySection({ category, entries, submitted, onClosingBlur, onReason
                   <DesktopRow
                     key={entry.ingredientId}
                     entry={entry}
+                    brain={brainMap?.[entry.ingredientId]}
+                    showBrain={showBrain}
                     submitted={submitted}
                     onClosingBlur={onClosingBlur}
                     onReasonChange={onReasonChange}
@@ -330,6 +375,8 @@ function CategorySection({ category, entries, submitted, onClosingBlur, onReason
               <MobileCard
                 key={entry.ingredientId}
                 entry={entry}
+                brain={brainMap?.[entry.ingredientId]}
+                showBrain={showBrain}
                 submitted={submitted}
                 onClosingBlur={onClosingBlur}
                 onReasonChange={onReasonChange}
@@ -473,6 +520,7 @@ function AlertCard({ alert, isOwner, onAction, actionLoading }) {
 /* ─── Main component ─────────────────────────────────────────────────────── */
 export default function DailyStockTab({ restaurantId }) {
   const user = useAuthStore((s) => s.user);
+  const restaurant = useRestaurant();
   const isOwner = user?.role === 'owner';
 
   const [date, setDate] = useState(todayISO);
@@ -487,6 +535,10 @@ export default function DailyStockTab({ restaurantId }) {
   const [alertsLoading, setAlertsLoading] = useState(false);
   const [alertActionLoading, setAlertActionLoading] = useState(null);
   const [showAllAlerts, setShowAllAlerts] = useState(false);
+  const [brainMap, setBrainMap] = useState({});
+
+  const brainEligible = hasPlanFeature(restaurant, 'brainExpectedStock');
+  const showBrain = brainEligible && date === todayISO();
 
   /* fetch record for selected date */
   const fetchRecord = useCallback(async () => {
@@ -526,6 +578,27 @@ export default function DailyStockTab({ restaurantId }) {
   useEffect(() => {
     fetchAlerts();
   }, [fetchAlerts]);
+
+  /* Brain-expected forecast — today only, when eligible */
+  useEffect(() => {
+    if (!showBrain || !restaurantId || !record?.entries?.length) {
+      setBrainMap({});
+      return;
+    }
+    let cancelled = false;
+    const ids = (record.entries || []).map((e) => e.ingredientId).filter(Boolean);
+    getExpectedStock(restaurantId, ids)
+      .then(({ data }) => {
+        if (cancelled) return;
+        const map = {};
+        for (const item of data?.items || []) {
+          map[item.ingredient_id] = item;
+        }
+        setBrainMap(map);
+      })
+      .catch(() => { if (!cancelled) setBrainMap({}); });
+    return () => { cancelled = true; };
+  }, [restaurantId, showBrain, record?.entries?.length]);
 
   async function handleAlertAction(alertId, action) {
     setAlertActionLoading(alertId);
@@ -824,6 +897,8 @@ export default function DailyStockTab({ restaurantId }) {
               key={group.name}
               category={group.name}
               entries={group.entries}
+              brainMap={brainMap}
+              showBrain={showBrain}
               submitted={submitted}
               onClosingBlur={handleClosingBlur}
               onReasonChange={handleReasonChange}

@@ -52,6 +52,8 @@ const ALL_FALSE = {
   brainAsk: false,
   deadHourOffers: false,
   aggregatorSync: false,
+  brainExpectedStock: false,
+  brainSuggestedPar: false,
 };
 
 const QSR_STARTER_OVERRIDES = {
@@ -95,6 +97,8 @@ const QSR_GROWTH_OVERRIDES = {
   upsell: true,
   repeatCustomer: true,
   brainAsk: true,
+  brainExpectedStock: true,
+  brainSuggestedPar: true,
 };
 
 const QSR_PRO_OVERRIDES = {
@@ -111,6 +115,8 @@ const QSR_PRO_OVERRIDES = {
   comboAnalytics: true,
   brainAsk: true,
   deadHourOffers: true,
+  brainExpectedStock: true,
+  brainSuggestedPar: true,
 };
 
 export const PLAN_FEATURES = {
@@ -151,6 +157,8 @@ export const PLAN_FEATURES = {
     purchaseSuggestions: false,
     brainAsk: true,
     deadHourOffers: true,
+    brainExpectedStock: true,
+    brainSuggestedPar: true,
   },
   pro: {
     tableLimit: null,
@@ -182,6 +190,8 @@ export const PLAN_FEATURES = {
     menuMatrix: true,
     purchaseSuggestions: true,
     brainAsk: true,
+    brainExpectedStock: true,
+    brainSuggestedPar: true,
   },
   enterprise: {
     tableLimit: null,
@@ -213,6 +223,8 @@ export const PLAN_FEATURES = {
     menuMatrix: true,
     purchaseSuggestions: true,
     brainAsk: true,
+    brainExpectedStock: true,
+    brainSuggestedPar: true,
   },
   custom: {
     ...ALL_FALSE,
@@ -297,6 +309,8 @@ export const SEGMENT_PLAN_TEMPLATES = {
       splitBill: true,
       brainAsk: true,
       deadHourOffers: true,
+      brainExpectedStock: true,
+      brainSuggestedPar: true,
       fastPos: true,
       frequentItems: true,
     },
@@ -359,6 +373,8 @@ export const SEGMENT_PLAN_TEMPLATES = {
       whatsappKitchenAlerts: true,
       brainAsk: true,
       deadHourOffers: true,
+      brainExpectedStock: true,
+      brainSuggestedPar: true,
     },
   },
   cloud_pro: {
@@ -388,6 +404,8 @@ export const SEGMENT_PLAN_TEMPLATES = {
       purchaseSuggestions: true,
       brainAsk: true,
       deadHourOffers: true,
+      brainExpectedStock: true,
+      brainSuggestedPar: true,
     },
   },
   qsr_starter: {
@@ -480,7 +498,7 @@ export const FEATURE_KEYS_ORDERING = [
 ];
 export const FEATURE_KEYS_CAFE = ['cafeMode', 'sizeNudge', 'upsell', 'repeatCustomer'];
 export const FEATURE_KEYS_RESTAURANT = ['waveKds', 'customerCourseTracking', 'adaptiveEta'];
-export const FEATURE_KEYS_AI = ['kitchenNarrator', 'captainApp', 'whatsappKitchenAlerts', 'brainAsk', 'deadHourOffers'];
+export const FEATURE_KEYS_AI = ['kitchenNarrator', 'captainApp', 'whatsappKitchenAlerts', 'brainAsk', 'deadHourOffers', 'brainExpectedStock', 'brainSuggestedPar'];
 export const FEATURE_KEYS_ANALYTICS = ['analytics', 'csvImport', 'digest', 'push', 'mood'];
 export const FEATURE_KEYS_POS_INVENTORY = ['inventory', 'shiftReports', 'splitBill', 'profitabilityAnalytics', 'menuMatrix', 'purchaseSuggestions'];
 
@@ -544,6 +562,8 @@ export const FEATURE_LABELS = {
   kitchenNarrator: 'Kitchen Narrator (Claude on KDS)',
   brainAsk: 'Ask your restaurant (owner AI Q&A)',
   deadHourOffers: 'Auto dead-hour offers (Brain)',
+  brainExpectedStock: 'Brain expected stock (live variance vs. recipes)',
+  brainSuggestedPar: 'Brain suggested par (nightly reorder point)',
   adaptiveEta: 'Adaptive ETA learning',
   captainApp: 'Captain App',
   whatsappKitchenAlerts: 'WhatsApp kitchen alerts',
@@ -593,6 +613,8 @@ export const FEATURE_DESCRIPTIONS = {
   kitchenNarrator: 'Claude AI reads order aloud on KDS for hands-free.',
   brainAsk: 'Natural-language questions in the dashboard: sales, menu, reviews; optional confirmable actions.',
   deadHourOffers: 'During slow weekday hours, the Brain may create a short-lived discount offer and notify staff.',
+  brainExpectedStock: 'Live expected-stock column on Inventory compares counted stock vs. recipe-based expectation to flag variance.',
+  brainSuggestedPar: 'Nightly brain computes a suggested minimum stock per ingredient from 28-day usage × supplier lead time; one-tap accept.',
   adaptiveEta: 'ETA learns from your kitchen’s actual prep times.',
   captainApp: 'Approve or reject room service orders before kitchen.',
   whatsappKitchenAlerts: 'WhatsApp alerts to kitchen on new orders.',
@@ -645,6 +667,8 @@ export const FEATURE_PRICES_INR = {
   kitchenNarrator: 300,
   brainAsk: 150,
   deadHourOffers: 100,
+  brainExpectedStock: 100,
+  brainSuggestedPar: 100,
   adaptiveEta: 50,
   captainApp: 100,
   whatsappKitchenAlerts: 50,

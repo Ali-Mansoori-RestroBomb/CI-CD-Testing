@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
+import { useSocket } from '../../hooks/useSocket.js';
 import { hasPlanFeature } from '../../config/plans.js';
 import Card from '../../components/ui/Card.jsx';
 import Button from '../../components/ui/Button.jsx';
@@ -198,6 +199,14 @@ export default function MenuManager() {
     setLoading(true);
     fetchItems();
   }, [restaurantId, categoryFilter, availabilityFilter, vegFilter, searchQuery]);
+
+  const socket = useSocket();
+  useEffect(() => {
+    if (!socket) return;
+    const handler = () => fetchItems();
+    socket.on('menu:availability_changed', handler);
+    return () => { socket.off('menu:availability_changed', handler); };
+  }, [socket, restaurantId, categoryFilter, availabilityFilter, vegFilter, searchQuery]);
 
   const resetForm = () => {
     setForm({
@@ -418,11 +427,18 @@ export default function MenuManager() {
 
   const handleToggleAvailable = (item) => {
     axios
-      .patch(`/restaurants/${restaurantId}/menu/items/${item._id}`, {
-        isAvailable: !item.isAvailable,
+      .post(`/restaurants/${restaurantId}/menu/items/${item._id}/availability`, {
+        available: !item.isAvailable,
       })
       .then(() => { fetchCategories(); fetchItems(); })
       .catch(() => setError('Update failed'));
+  };
+
+  const handleResetAvailability = (item) => {
+    axios
+      .post(`/restaurants/${restaurantId}/menu/items/${item._id}/availability/reset`)
+      .then(() => { fetchCategories(); fetchItems(); })
+      .catch(() => setError('Reset failed'));
   };
 
   const handleDelete = (itemId) => {
@@ -1644,13 +1660,25 @@ export default function MenuManager() {
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-col gap-0.5">
-                          <Badge variant={item.isAvailable ? 'success' : 'danger'}>{item.isAvailable ? 'Available' : 'Off'}</Badge>
+                          <div className="flex items-center gap-1">
+                            <Badge variant={item.isAvailable ? 'success' : 'danger'}>{item.isAvailable ? 'Available' : 'Off'}</Badge>
+                            <Badge variant={item.availabilityMode === 'manual' ? 'warning' : 'neutral'}>
+                              {item.availabilityMode === 'manual' ? 'Manual' : 'Auto'}
+                            </Badge>
+                          </div>
                         {!item.isAvailable && item.unavailableReason && (
                             <span className="text-xs text-gray-500 truncate max-w-[120px]" title={item.unavailableReason}>{item.unavailableReason}</span>
                         )}
-                          <Button variant="ghost" size="sm" className="h-6 w-auto self-start px-1 text-xs" onClick={() => handleToggleAvailable(item)}>
-                            {item.isAvailable ? 'Turn off' : 'Turn on'}
-                        </Button>
+                          <div className="flex gap-1">
+                            <Button variant="ghost" size="sm" className="h-6 w-auto self-start px-1 text-xs" onClick={() => handleToggleAvailable(item)}>
+                              {item.isAvailable ? 'Turn off' : 'Turn on'}
+                            </Button>
+                            {item.availabilityMode === 'manual' && (
+                              <Button variant="ghost" size="sm" className="h-6 w-auto self-start px-1 text-xs" onClick={() => handleResetAvailability(item)} title="Resume stock-based availability">
+                                Reset
+                              </Button>
+                            )}
+                          </div>
                         </div>
                       </td>
                       <td className="px-4 py-3">

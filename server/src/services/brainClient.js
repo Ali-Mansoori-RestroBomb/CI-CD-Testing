@@ -66,6 +66,15 @@ async function get(path, timeoutMs = BRAIN_TIMEOUT_MS) {
   }
 }
 
+function buildQuery(params = {}) {
+  const pairs = [];
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null || v === '') continue;
+    pairs.push(`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`);
+  }
+  return pairs.length ? `?${pairs.join('&')}` : '';
+}
+
 /**
  * POST to brain with SSE streaming — proxies stream to Express res.
  * Call from route handler: streamPost('/brain/chat', data, req, res).
@@ -193,4 +202,6 @@ export const brain = {
   forecast: (restaurantId, days) => get(`/brain/forecast/${restaurantId}?days=${days}`),
   health: () => get('/brain/health'),
   stats: (restaurantId) => get(`/brain/stats/${restaurantId}`),
+  expectedStock: (restaurantId, ingredientIds) =>
+    get(`/brain/expected-stock${buildQuery({ restaurantId, ingredientIds })}`),
 };

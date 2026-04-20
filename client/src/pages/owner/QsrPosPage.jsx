@@ -29,9 +29,11 @@ export default function QsrPosPage() {
   const [selectedTableId, setSelectedTableId] = useState('');
   const [orderMode, setOrderMode] = useState('spot');
   const [flashTableLabel, setFlashTableLabel] = useState('');
+  const [cartSheetOpen, setCartSheetOpen] = useState(false);
 
   const isCafe = restaurant?.segment === 'cafe';
   const labels = getLabels(restaurant?.segment);
+  const captureCustomer = restaurant?.settings?.fastPos?.captureCustomer ?? true;
 
   useEffect(() => {
     if (!restaurantId) return;
@@ -112,6 +114,7 @@ export default function QsrPosPage() {
   }, []);
 
   const cartTotal = useMemo(() => cart.reduce((s, c) => s + c.price * c.quantity, 0), [cart]);
+  const cartCount = useMemo(() => cart.reduce((s, c) => s + c.quantity, 0), [cart]);
 
   const placeOrder = useCallback(async () => {
     if (placing || cart.length === 0) return;
@@ -123,8 +126,8 @@ export default function QsrPosPage() {
     setPlacing(true);
     try {
       const payload = {
-        customerName: customerName.trim() || undefined,
-        customerPhone: customerPhone.trim() || undefined,
+        customerName: captureCustomer ? (customerName.trim() || undefined) : undefined,
+        customerPhone: captureCustomer ? (customerPhone.trim() || undefined) : undefined,
         items: cart.map((c) => ({
           menuItemId: c.menuItemId,
           quantity: c.quantity,
@@ -152,6 +155,7 @@ export default function QsrPosPage() {
       setCustomerPhone('');
       setIsTakeaway(false);
       setSelectedTableId('');
+      setCartSheetOpen(false);
       fetchTables();
       setTimeout(() => setTokenFlash(null), 3000);
     } catch (err) {
@@ -159,7 +163,7 @@ export default function QsrPosPage() {
     } finally {
       setPlacing(false);
     }
-  }, [placing, cart, restaurantId, isTakeaway, customerName, customerPhone, isCafe, orderMode, selectedTableId, tables, labels, fetchTables]);
+  }, [placing, cart, restaurantId, isTakeaway, customerName, customerPhone, captureCustomer, isCafe, orderMode, selectedTableId, tables, labels, fetchTables]);
 
   const catIdxRef = useRef(0);
   useEffect(() => {
@@ -220,22 +224,133 @@ export default function QsrPosPage() {
         ? 'Takeaway'
         : (isTakeaway ? 'Takeaway' : 'Eat Here');
     return (
-      <div className="flex h-screen flex-col items-center justify-center bg-green-50">
+      <div className="flex h-screen flex-col items-center justify-center bg-green-50 px-4 text-center">
         <p className="text-sm font-medium uppercase tracking-wider text-green-600">Order Placed</p>
-        <p className="mt-2 text-8xl font-black text-green-700">#{tokenFlash}</p>
+        <p className="mt-2 text-7xl font-black text-green-700 sm:text-8xl">#{tokenFlash}</p>
         <p className="mt-4 text-gray-500">{subLine}</p>
       </div>
     );
   }
 
+  const cartList = (
+    cart.length === 0 ? (
+      <p className="text-sm text-gray-400">No items yet</p>
+    ) : (
+      <ul className="space-y-2">
+        {cart.map((c) => (
+          <li key={c._cartKey} className="flex items-center justify-between rounded-lg bg-gray-50 px-3 py-2">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium text-gray-800">{c.name}</p>
+              {c.variantLabel && <p className="text-xs text-gray-500">{c.variantLabel}</p>}
+              <p className="text-xs text-gray-500">₹{c.price * c.quantity}</p>
+            </div>
+            <div className="flex items-center gap-1">
+              <button onClick={() => updateQty(c._cartKey, -1)} className="h-8 w-8 rounded-full bg-gray-200 font-bold text-gray-600">-</button>
+              <span className="w-6 text-center text-sm font-semibold">{c.quantity}</span>
+              <button onClick={() => updateQty(c._cartKey, 1)} className="h-8 w-8 rounded-full bg-primary-100 font-bold text-primary-700">+</button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    )
+  );
+
+  const cartFooter = (
+    <div className="space-y-3">
+      <div className="flex justify-between text-lg font-bold">
+        <span>Total</span>
+        <span>₹{cartTotal}</span>
+      </div>
+      {isCafe ? (
+        <>
+          <div className="flex gap-2">
+            <button
+              onClick={() => setOrderMode('spot')}
+              className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode === 'spot' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'}`}
+            >
+              {labels.table}
+            </button>
+            <button
+              onClick={() => { setOrderMode('takeaway'); setSelectedTableId(''); }}
+              className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode === 'takeaway' ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-600'}`}
+            >
+              Takeaway
+            </button>
+          </div>
+          {orderMode === 'spot' && (
+            <div>
+              {tables.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-gray-300 bg-gray-50 px-3 py-3 text-xs text-gray-500">
+                  No {labels.table.toLowerCase()}s configured. Add them in Tables settings.
+                </p>
+              ) : (
+                <div className="max-h-40 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-2">
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {tables.map((t) => {
+                      const id = t._id?.toString?.() ?? t._id;
+                      const busy = !!(t.activeSession || t.hasActiveSession || t.status === 'occupied');
+                      const isSelected = selectedTableId === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => setSelectedTableId(id)}
+                          className={`relative rounded-md border px-2 py-1.5 text-xs font-semibold transition ${
+                            isSelected
+                              ? 'border-primary-600 bg-primary-600 text-white'
+                              : busy
+                                ? 'border-amber-300 bg-amber-50 text-amber-900 hover:border-amber-400'
+                                : 'border-gray-200 bg-white text-gray-800 hover:border-primary-400'
+                          }`}
+                          title={t.label ? `${labels.table} ${t.tableNumber} — ${t.label}` : `${labels.table} ${t.tableNumber}`}
+                        >
+                          {t.tableNumber}
+                          {busy && !isSelected && (
+                            <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-amber-500" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="flex gap-2">
+          <button
+            onClick={() => setIsTakeaway(false)}
+            className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${!isTakeaway ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'}`}
+          >
+            Eat Here
+          </button>
+          <button
+            onClick={() => setIsTakeaway(true)}
+            className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${isTakeaway ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-600'}`}
+          >
+            Takeaway
+          </button>
+        </div>
+      )}
+      <button
+        onClick={placeOrder}
+        disabled={placing || cart.length === 0 || (isCafe && orderMode === 'spot' && !selectedTableId)}
+        className="w-full rounded-xl bg-green-600 py-3 text-base font-bold text-white transition hover:bg-green-700 disabled:opacity-50"
+      >
+        {placing ? 'Placing...' : 'Place Order'}
+      </button>
+    </div>
+  );
+
   return (
     <div className="flex h-screen flex-col bg-gray-50">
-      <div className="shrink-0 border-b bg-white px-4 py-3">
-        <div className="mb-3 flex gap-2">
+      <div className="shrink-0 border-b bg-white px-3 py-2 sm:px-4 sm:py-3">
+        <div className="flex gap-2">
           <button
             type="button"
             onClick={() => setActiveTab('pos')}
-            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+            className={`rounded-lg px-3 py-1.5 text-sm font-semibold transition sm:px-4 sm:py-2 ${
               activeTab === 'pos' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'
             }`}
           >
@@ -245,7 +360,7 @@ export default function QsrPosPage() {
             <button
               type="button"
               onClick={() => setActiveTab('layout')}
-              className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+              className={`rounded-lg px-3 py-1.5 text-sm font-semibold transition sm:px-4 sm:py-2 ${
                 activeTab === 'layout' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'
               }`}
             >
@@ -257,7 +372,7 @@ export default function QsrPosPage() {
 
       {activeTab === 'layout' ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-4xl p-6">
+          <div className="mx-auto max-w-4xl p-4 sm:p-6">
             <TreeFlowBuilder
               getUrl="/restaurants/me/fast-pos-flow"
               putUrl="/restaurants/me/fast-pos-flow"
@@ -267,228 +382,186 @@ export default function QsrPosPage() {
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 border-b bg-white px-4 py-2">
-        <div className="flex items-center gap-4 overflow-x-auto">
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              onClick={() => setActiveCategory(cat)}
-              className={`whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-medium transition ${
-                activeCategory === cat
-                  ? 'bg-primary-600 text-white'
-                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-              }`}
-            >
-              {cat}
-            </button>
-          ))}
-        </div>
-      </div>
+          {captureCustomer && (
+            <div className="shrink-0 border-b bg-white px-3 py-2 sm:px-4">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <input
+                  type="text"
+                  placeholder="Customer name"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  autoComplete="off"
+                  className="flex-1 rounded-lg border px-3 py-2 text-sm"
+                />
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  placeholder="Phone (optional)"
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  autoComplete="off"
+                  className="rounded-lg border px-3 py-2 text-sm sm:w-44"
+                />
+              </div>
+            </div>
+          )}
 
-      {showFrequent && frequentItems.length > 0 && (
-        <div className="shrink-0 border-b bg-yellow-50 px-4 py-2">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-yellow-700 uppercase">Frequent</span>
-            <div className="flex gap-2 overflow-x-auto">
-              {frequentItems.map((item) => (
+          <div className="shrink-0 border-b bg-white px-3 py-2 sm:px-4">
+            <div className="flex items-center gap-2 overflow-x-auto">
+              {categories.map((cat) => (
                 <button
-                  key={item._id}
-                  onClick={() => handleItemClick(item)}
-                  className="whitespace-nowrap rounded-lg border border-yellow-200 bg-white px-3 py-1 text-sm font-medium text-gray-800 hover:bg-yellow-100"
+                  key={cat}
+                  onClick={() => setActiveCategory(cat)}
+                  className={`whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium transition sm:px-4 ${
+                    activeCategory === cat
+                      ? 'bg-primary-600 text-white'
+                      : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                  }`}
                 >
-                  {item.name} · ₹{item.price}
+                  {cat}
                 </button>
               ))}
             </div>
           </div>
-        </div>
-      )}
 
-      <div className="flex min-h-0 flex-1">
-        <div className="flex-1 overflow-y-auto p-4">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-            {filteredItems.map((item, idx) => (
-              <button
-                key={item._id}
-                onClick={() => handleItemClick(item)}
-                className="relative flex flex-col items-center rounded-xl border bg-white p-4 text-center shadow-sm hover:shadow-md transition"
-              >
-                {item.priceVariants?.length > 0 && (
-                  <span className="absolute top-2 right-2 h-2 w-2 rounded-full bg-blue-500" />
-                )}
-                {item.isCombo && (
-                  <span className="absolute top-2 left-2 rounded bg-orange-500 px-1.5 py-0.5 text-[10px] font-bold text-white">COMBO</span>
-                )}
-                <span className={`mb-0.5 h-2.5 w-2.5 rounded-full ${item.isVeg ? 'bg-green-500' : 'bg-red-500'}`} />
-                <span className="text-sm font-semibold text-gray-800 line-clamp-2">{item.name}</span>
-                <span className="mt-1 text-base font-bold text-gray-900">₹{item.price}</span>
-                <span className="mt-1 text-xs text-gray-400">{idx + 1}</span>
-              </button>
-            ))}
-          </div>
-        </div>
+          {showFrequent && frequentItems.length > 0 && (
+            <div className="shrink-0 border-b bg-yellow-50 px-3 py-2 sm:px-4">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold uppercase text-yellow-700">Frequent</span>
+                <div className="flex gap-2 overflow-x-auto">
+                  {frequentItems.map((item) => (
+                    <button
+                      key={item._id}
+                      onClick={() => handleItemClick(item)}
+                      className="whitespace-nowrap rounded-lg border border-yellow-200 bg-white px-3 py-1 text-sm font-medium text-gray-800 hover:bg-yellow-100"
+                    >
+                      {item.name} · ₹{item.price}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
 
-        <div className="flex w-80 shrink-0 flex-col border-l bg-white">
-          <div className="flex-1 overflow-y-auto p-4">
-            <h3 className="mb-3 text-sm font-semibold uppercase text-gray-500">Cart</h3>
-            {cart.length === 0 ? (
-              <p className="text-sm text-gray-400">No items yet</p>
-            ) : (
-              <ul className="space-y-2">
-                {cart.map((c) => (
-                  <li key={c._cartKey} className="flex items-center justify-between rounded-lg bg-gray-50 px-3 py-2">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-gray-800 truncate">{c.name}</p>
-                      {c.variantLabel && <p className="text-xs text-gray-500">{c.variantLabel}</p>}
-                      <p className="text-xs text-gray-500">₹{c.price * c.quantity}</p>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <button onClick={() => updateQty(c._cartKey, -1)} className="h-7 w-7 rounded-full bg-gray-200 text-gray-600 font-bold">-</button>
-                      <span className="w-6 text-center text-sm font-semibold">{c.quantity}</span>
-                      <button onClick={() => updateQty(c._cartKey, 1)} className="h-7 w-7 rounded-full bg-primary-100 text-primary-700 font-bold">+</button>
-                    </div>
-                  </li>
+          <div className="flex min-h-0 flex-1">
+            <div className="flex-1 overflow-y-auto p-3 pb-24 sm:p-4 md:pb-4">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4">
+                {filteredItems.map((item, idx) => (
+                  <button
+                    key={item._id}
+                    onClick={() => handleItemClick(item)}
+                    className="relative flex flex-col items-center rounded-xl border bg-white p-3 text-center shadow-sm transition hover:shadow-md sm:p-4"
+                  >
+                    {item.priceVariants?.length > 0 && (
+                      <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-blue-500" />
+                    )}
+                    {item.isCombo && (
+                      <span className="absolute left-2 top-2 rounded bg-orange-500 px-1.5 py-0.5 text-[10px] font-bold text-white">COMBO</span>
+                    )}
+                    <span className={`mb-0.5 h-2.5 w-2.5 rounded-full ${item.isVeg ? 'bg-green-500' : 'bg-red-500'}`} />
+                    <span className="line-clamp-2 text-sm font-semibold text-gray-800">{item.name}</span>
+                    <span className="mt-1 text-base font-bold text-gray-900">₹{item.price}</span>
+                    <span className="mt-1 hidden text-xs text-gray-400 sm:inline">{idx + 1}</span>
+                  </button>
                 ))}
-              </ul>
+              </div>
+            </div>
+
+            <div className="hidden w-80 shrink-0 flex-col border-l bg-white md:flex">
+              <div className="flex-1 overflow-y-auto p-4">
+                <h3 className="mb-3 text-sm font-semibold uppercase text-gray-500">Cart</h3>
+                {cartList}
+              </div>
+              <div className="shrink-0 border-t p-4">
+                {cartFooter}
+              </div>
+            </div>
+          </div>
+
+          {/* Mobile cart bar — fixed at viewport bottom, always visible on mobile */}
+          <div
+            className="fixed inset-x-0 bottom-0 z-30 border-t bg-white shadow-lg md:hidden"
+            style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+          >
+            {cart.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setCartSheetOpen(true)}
+                className="flex w-full items-center justify-between px-4 py-3"
+              >
+                <span className="text-base font-semibold text-gray-800">
+                  🛒 {cartCount} {cartCount === 1 ? 'item' : 'items'} · ₹{cartTotal}
+                </span>
+                <span className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-bold text-white">
+                  View cart
+                </span>
+              </button>
+            ) : (
+              <div className="px-4 py-3 text-center text-sm text-gray-500">Cart empty — tap items to add</div>
             )}
           </div>
 
-          <div className="shrink-0 border-t p-4 space-y-3">
-            <div className="flex justify-between text-lg font-bold">
-              <span>Total</span>
-              <span>₹{cartTotal}</span>
-            </div>
-            {isCafe ? (
-              <>
-                <div className="flex gap-2">
+          {/* Mobile cart sheet overlay */}
+          {cartSheetOpen && (
+            <div
+              className="fixed inset-0 z-40 flex flex-col bg-black/50 md:hidden"
+              onClick={() => setCartSheetOpen(false)}
+            >
+              <div
+                className="mt-auto flex max-h-[90vh] flex-col rounded-t-2xl bg-white"
+                style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between border-b px-4 py-3">
+                  <h3 className="text-base font-semibold text-gray-800">Cart ({cartCount})</h3>
                   <button
-                    onClick={() => setOrderMode('spot')}
-                    className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode === 'spot' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'}`}
+                    type="button"
+                    onClick={() => setCartSheetOpen(false)}
+                    aria-label="Close cart"
+                    className="rounded-full p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600"
                   >
-                    {labels.table}
-                  </button>
-                  <button
-                    onClick={() => { setOrderMode('takeaway'); setSelectedTableId(''); }}
-                    className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode === 'takeaway' ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-600'}`}
-                  >
-                    Takeaway
+                    <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><path d="M6 6l8 8M14 6l-8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
                   </button>
                 </div>
-                {orderMode === 'spot' && (
-                  <div>
-                    {tables.length === 0 ? (
-                      <p className="rounded-lg border border-dashed border-gray-300 bg-gray-50 px-3 py-3 text-xs text-gray-500">
-                        No {labels.table.toLowerCase()}s configured. Add them in Tables settings.
-                      </p>
-                    ) : (
-                      <div className="max-h-40 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-2">
-                        <div className="grid grid-cols-4 gap-1.5">
-                          {tables.map((t) => {
-                            const id = t._id?.toString?.() ?? t._id;
-                            const busy = !!(t.activeSession || t.hasActiveSession || t.status === 'occupied');
-                            const isSelected = selectedTableId === id;
-                            return (
-                              <button
-                                key={id}
-                                type="button"
-                                onClick={() => setSelectedTableId(id)}
-                                className={`relative rounded-md border px-2 py-1.5 text-xs font-semibold transition ${
-                                  isSelected
-                                    ? 'border-primary-600 bg-primary-600 text-white'
-                                    : busy
-                                      ? 'border-amber-300 bg-amber-50 text-amber-900 hover:border-amber-400'
-                                      : 'border-gray-200 bg-white text-gray-800 hover:border-primary-400'
-                                }`}
-                                title={t.label ? `${labels.table} ${t.tableNumber} — ${t.label}` : `${labels.table} ${t.tableNumber}`}
-                              >
-                                {t.tableNumber}
-                                {busy && !isSelected && (
-                                  <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-amber-500" />
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="flex gap-2">
-                <button
-                  onClick={() => setIsTakeaway(false)}
-                  className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${!isTakeaway ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'}`}
-                >
-                  Eat Here
-                </button>
-                <button
-                  onClick={() => setIsTakeaway(true)}
-                  className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${isTakeaway ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-600'}`}
-                >
-                  Takeaway
+                <div className="flex-1 overflow-y-auto p-4">
+                  {cartList}
+                </div>
+                <div className="shrink-0 border-t p-4">
+                  {cartFooter}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {variantModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setVariantModal(null)}>
+              <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
+                <h3 className="mb-4 text-lg font-semibold">{variantModal.name}</h3>
+                <div className="space-y-2">
+                  <button
+                    onClick={() => { addToCart(variantModal); setVariantModal(null); }}
+                    className="w-full rounded-lg border px-4 py-2 text-left text-sm hover:bg-gray-50"
+                  >
+                    <span className="font-medium">Regular</span>
+                    <span className="float-right font-bold">₹{variantModal.price}</span>
+                  </button>
+                  {variantModal.priceVariants?.map((v) => (
+                    <button
+                      key={v.key}
+                      onClick={() => { addToCart(variantModal, v.key, v.label, v.price); setVariantModal(null); }}
+                      className="w-full rounded-lg border px-4 py-2 text-left text-sm hover:bg-gray-50"
+                    >
+                      <span className="font-medium">{v.label}</span>
+                      <span className="float-right font-bold">₹{v.price}</span>
+                    </button>
+                  ))}
+                </div>
+                <button onClick={() => setVariantModal(null)} className="mt-4 w-full rounded-lg bg-gray-100 py-2 text-sm text-gray-600">
+                  Cancel
                 </button>
               </div>
-            )}
-            <button
-              onClick={placeOrder}
-              disabled={placing || cart.length === 0 || (isCafe && orderMode === 'spot' && !selectedTableId)}
-              className="w-full rounded-xl bg-green-600 py-3 text-base font-bold text-white hover:bg-green-700 disabled:opacity-50 transition"
-            >
-              {placing ? 'Placing...' : 'Place Order'}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div className="shrink-0 border-t bg-white px-4 py-2">
-        <div className="flex gap-4">
-          <input
-            type="text"
-            placeholder="Customer name (optional)"
-            value={customerName}
-            onChange={(e) => setCustomerName(e.target.value)}
-            className="flex-1 rounded-lg border px-3 py-1.5 text-sm"
-          />
-          <input
-            type="tel"
-            placeholder="Phone (optional)"
-            value={customerPhone}
-            onChange={(e) => setCustomerPhone(e.target.value)}
-            className="w-40 rounded-lg border px-3 py-1.5 text-sm"
-          />
-        </div>
-      </div>
-
-      {variantModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setVariantModal(null)}>
-          <div className="w-80 rounded-2xl bg-white p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
-            <h3 className="mb-4 text-lg font-semibold">{variantModal.name}</h3>
-            <div className="space-y-2">
-              <button
-                onClick={() => { addToCart(variantModal); setVariantModal(null); }}
-                className="w-full rounded-lg border px-4 py-2 text-left text-sm hover:bg-gray-50"
-              >
-                <span className="font-medium">Regular</span>
-                <span className="float-right font-bold">₹{variantModal.price}</span>
-              </button>
-              {variantModal.priceVariants?.map((v) => (
-                <button
-                  key={v.key}
-                  onClick={() => { addToCart(variantModal, v.key, v.label, v.price); setVariantModal(null); }}
-                  className="w-full rounded-lg border px-4 py-2 text-left text-sm hover:bg-gray-50"
-                >
-                  <span className="font-medium">{v.label}</span>
-                  <span className="float-right font-bold">₹{v.price}</span>
-                </button>
-              ))}
             </div>
-            <button onClick={() => setVariantModal(null)} className="mt-4 w-full rounded-lg bg-gray-100 py-2 text-sm text-gray-600">
-              Cancel
-            </button>
-          </div>
-        </div>
-      )}
+          )}
         </div>
       )}
     </div>

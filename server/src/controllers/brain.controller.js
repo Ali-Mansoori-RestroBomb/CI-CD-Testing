@@ -451,6 +451,33 @@ export async function scanInventory(req, res, next) {
   }
 }
 
+const EXPECTED_STOCK_CACHE = new Map();
+const EXPECTED_STOCK_TTL_MS = 10 * 60 * 1000;
+
+export async function getExpectedStock(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const ingredientIds = typeof req.query.ingredientIds === 'string' ? req.query.ingredientIds : '';
+    const ids = ingredientIds.split(',').map((s) => s.trim()).filter(Boolean);
+    if (ids.length > 200) {
+      return res.status(400).json({ error: 'ingredientIds cap is 200' });
+    }
+    const cacheKey = `${restaurantId}:${ids.length ? ids.slice().sort().join(',') : 'all'}`;
+    const hit = EXPECTED_STOCK_CACHE.get(cacheKey);
+    if (hit && Date.now() - hit.ts < EXPECTED_STOCK_TTL_MS) {
+      return res.json(hit.data);
+    }
+    const data = await brain.expectedStock(restaurantId, ids.length ? ids.join(',') : undefined);
+    if (!data) {
+      return res.status(503).json({ error: 'Brain temporarily unavailable' });
+    }
+    EXPECTED_STOCK_CACHE.set(cacheKey, { ts: Date.now(), data });
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function inventoryAction(req, res, next) {
   try {
     const restaurantId = assertOwnerOrManagerAccess(req);

@@ -1,18 +1,8 @@
-import mongoose from 'mongoose';
 import Recipe from '../models/Recipe.js';
 import Preparation from '../models/Preparation.js';
 import MenuItem from '../models/MenuItem.js';
 import Ingredient from '../models/Ingredient.js';
-import StockLog from '../models/StockLog.js';
-
-async function insertStockLogs(docs) {
-  if (!docs?.length) return;
-  try {
-    await StockLog.insertMany(docs);
-  } catch (e) {
-    console.error('[inventory] insertStockLogs', e.message);
-  }
-}
+import { updateIngredientStock } from './stockMutator.service.js';
 
 /**
  * Deduct ingredient stock from recipes and from preparation-linked modifier options when an order is placed.
@@ -100,52 +90,31 @@ export async function deductRecipeStock(orderItems, restaurantId, options = {}) 
       }
     }
 
-    const incMap = new Map();
-    for (const [id, v] of recipeInc) incMap.set(id, (incMap.get(id) || 0) + v);
-    for (const [id, v] of prepInc) incMap.set(id, (incMap.get(id) || 0) + v);
+    if (recipeInc.size === 0 && prepInc.size === 0) return;
 
-    if (incMap.size === 0) return;
+    const recipeUpdates = [...recipeInc.entries()]
+      .filter(([, v]) => v > 0)
+      .map(([id, v]) => ({ ingredientId: id, delta: -v }));
+    const prepUpdates = [...prepInc.entries()]
+      .filter(([, v]) => v > 0)
+      .map(([id, v]) => ({ ingredientId: id, delta: -v }));
 
-    const bulkOps = [...incMap.entries()].map(([id, total]) => ({
-      updateOne: {
-        filter: { _id: id, restaurantId },
-        update: { $inc: { currentStock: -total } },
-      },
-    }));
-    await Ingredient.bulkWrite(bulkOps, { ordered: false });
-
-    if (!orderId) return;
-    const rid = mongoose.Types.ObjectId.isValid(restaurantId)
-      ? new mongoose.Types.ObjectId(restaurantId)
-      : restaurantId;
-    const oid = orderId;
-    const uid = performedBy && mongoose.Types.ObjectId.isValid(performedBy) ? performedBy : undefined;
-    const logs = [];
-    for (const [idStr, amt] of recipeInc) {
-      if (amt <= 0) continue;
-      logs.push({
-        restaurantId: rid,
-        ingredientId: new mongoose.Types.ObjectId(idStr),
-        type: 'consumption',
-        quantity: -amt,
+    if (recipeUpdates.length) {
+      await updateIngredientStock(restaurantId, recipeUpdates, {
+        source: 'order',
         referenceType: 'order',
-        referenceId: oid,
-        performedBy: uid,
+        referenceId: orderId,
+        performedBy,
       });
     }
-    for (const [idStr, amt] of prepInc) {
-      if (amt <= 0) continue;
-      logs.push({
-        restaurantId: rid,
-        ingredientId: new mongoose.Types.ObjectId(idStr),
-        type: 'production',
-        quantity: -amt,
+    if (prepUpdates.length) {
+      await updateIngredientStock(restaurantId, prepUpdates, {
+        source: 'preparation',
         referenceType: 'order',
-        referenceId: oid,
-        performedBy: uid,
+        referenceId: orderId,
+        performedBy,
       });
     }
-    await insertStockLogs(logs);
   } catch (err) {
     console.error('[inventory] deductRecipeStock error:', err.message);
   }

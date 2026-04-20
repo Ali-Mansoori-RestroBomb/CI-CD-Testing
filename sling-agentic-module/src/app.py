@@ -45,7 +45,21 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         log.warning("brain_mongodb_init_failed", error=str(e), note="MongoDB optional for health")
 
+    try:
+        from src.services.par_cron import start_par_cron
+
+        start_par_cron()
+    except Exception as e:
+        log.warning("brain_par_cron_init_failed", error=str(e))
+
     yield
+
+    try:
+        from src.services.par_cron import stop_par_cron
+
+        stop_par_cron()
+    except Exception as e:
+        log.warning("brain_par_cron_stop_error", error=str(e))
 
     if _agent_state:
         try:
@@ -92,6 +106,7 @@ from src.routes.nudge import router as nudge_router
 from src.routes.review import router as review_router
 from src.routes.stats import router as stats_router
 from src.routes.sessions import router as sessions_router
+from src.routes.expected_stock import router as expected_stock_router
 
 app.include_router(mood_router, tags=["brain"])
 app.include_router(chat_router, tags=["brain"])
@@ -114,6 +129,7 @@ app.include_router(nudge_router, tags=["brain"])
 app.include_router(review_router, tags=["brain"])
 app.include_router(stats_router, tags=["brain"])
 app.include_router(sessions_router, tags=["brain"])
+app.include_router(expected_stock_router, tags=["brain"])
 
 _ask_registered = sorted(
     {getattr(r, "path", "") for r in app.routes if getattr(r, "path", "") in ("/brain/ask", "/brain/ask/confirm")}

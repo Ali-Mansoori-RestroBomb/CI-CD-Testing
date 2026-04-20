@@ -22,6 +22,25 @@ router.post('/:restaurantId/inventory/ingredients', requireOwnerOrManager, requi
 router.patch('/:restaurantId/inventory/ingredients/:ingredientId', requireOwnerOrManager, requireActivePlan, requireInventory, inv.updateIngredient);
 router.delete('/:restaurantId/inventory/ingredients/:ingredientId', requireOwnerOrManager, requireActivePlan, requireInventory, inv.deleteIngredient);
 
+// Suggested par (Phase C) — Growth+ gated via brainSuggestedPar.
+const requireSuggestedPar = requirePlanFeature('brainSuggestedPar');
+router.post(
+  '/:restaurantId/inventory/ingredients/:ingredientId/accept-suggested-par',
+  requireOwnerOrManager,
+  requireActivePlan,
+  requireInventory,
+  requireSuggestedPar,
+  inv.acceptSuggestedPar
+);
+router.post(
+  '/:restaurantId/inventory/accept-all-suggested-pars',
+  requireOwnerOrManager,
+  requireActivePlan,
+  requireInventory,
+  requireSuggestedPar,
+  inv.acceptAllSuggestedPars
+);
+
 // Suppliers
 router.get('/:restaurantId/inventory/suppliers', requireOwnerOrManager, requireActivePlan, requireInventory, inv.listSuppliers);
 router.post('/:restaurantId/inventory/suppliers', requireOwnerOrManager, requireActivePlan, requireInventory, inv.createSupplier);
