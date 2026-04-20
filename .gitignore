@@ -13,3 +13,4 @@ server/uploads/
 __pycache__/
 *.pyc
 .worktrees/
+.superpowers/

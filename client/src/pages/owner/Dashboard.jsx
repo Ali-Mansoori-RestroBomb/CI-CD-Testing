@@ -5,25 +5,14 @@ import axios from '../../api/axiosInstance.js';
 import { useSocket } from '../../hooks/useSocket.js';
 import Card from '../../components/ui/Card.jsx';
 import Button from '../../components/ui/Button.jsx';
-import StatCard from '../../components/ui/StatCard.jsx';
-import { SkeletonCard } from '../../components/ui/Skeleton.jsx';
-import { IconShoppingBag, IconCurrency, IconChart } from '../../components/icons/index.jsx';
 import { hasPlanFeature, getSegmentPlanName, FEATURE_DESCRIPTIONS } from '../../config/plans.js';
 import { getLabels } from '../../utils/labels.js';
 import TokenDisplay from '../../components/TokenDisplay.jsx';
 import DailyPulseCard from '../../components/owner/DailyPulseCard.jsx';
 import ChurnPanel from '../../components/owner/ChurnPanel.jsx';
+import TodayReportCard from '../../components/owner/TodayReportCard.jsx';
 
 const MAX_READY_ALERTS = 10;
-
-function todayYYYYMMDD() {
-  const d = new Date();
-  return [
-    d.getFullYear(),
-    String(d.getMonth() + 1).padStart(2, '0'),
-    String(d.getDate()).padStart(2, '0'),
-  ].join('-');
-}
 
 function getGreeting() {
   const h = new Date().getHours();
@@ -36,10 +25,8 @@ export default function Dashboard() {
   const user = useAuthStore((s) => s.user);
   const restaurantId = user?.restaurantId;
   const socket = useSocket();
-  const [todayStats, setTodayStats] = useState(null);
   const [restaurant, setRestaurant] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [restaurantError, setRestaurantError] = useState('');
   const [readyAlerts, setReadyAlerts] = useState([]);
   const [pipeline, setPipeline] = useState(null);
   const [lowStockItems, setLowStockItems] = useState([]);
@@ -57,28 +44,11 @@ export default function Dashboard() {
   }, [fetchPipeline]);
 
   useEffect(() => {
-    if (!restaurantId) {
-      setLoading(false);
-      return;
-    }
-    const today = todayYYYYMMDD();
+    if (!restaurantId) return;
     axios
       .get('/restaurants/me')
-      .then((meRes) => {
-        setRestaurant(meRes.data);
-        if (hasPlanFeature(meRes.data, 'analytics')) {
-          return axios
-            .get(`/restaurants/${restaurantId}/analytics/revenue`, { params: { from: today, to: today } })
-            .then((revRes) => setTodayStats(revRes.data))
-            .catch(() => setError('Failed to load today\'s stats'))
-            .finally(() => setLoading(false));
-        }
-        setLoading(false);
-      })
-      .catch(() => {
-        setError('Failed to load restaurant');
-        setLoading(false);
-      });
+      .then((meRes) => setRestaurant(meRes.data))
+      .catch(() => setRestaurantError('Failed to load restaurant'));
   }, [restaurantId]);
 
   useEffect(() => {
@@ -121,7 +91,6 @@ export default function Dashboard() {
     };
   }, [socket, restaurantId, fetchPipeline]);
 
-  const formatMoney = (n) => (n == null ? '—' : `₹${Number(n).toLocaleString('en-IN')}`);
   const labels = getLabels(restaurant?.segment);
   const restaurantName = restaurant?.name || 'there';
   const canAnalytics = restaurant && hasPlanFeature(restaurant, 'analytics');
@@ -231,42 +200,15 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* Stats row */}
-      <div className="mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {loading ? (
-          <>
-            <SkeletonCard />
-            <SkeletonCard />
-            <SkeletonCard />
-          </>
-        ) : error ? (
-          <Card className="sm:col-span-2">
-            <p className="text-danger-600">{error}</p>
-          </Card>
-        ) : !canAnalytics ? (
-          <Card className="sm:col-span-2">
-            <p className="text-gray-500">Upgrade to Growth to see today&apos;s stats.</p>
-          </Card>
-        ) : (
-          <>
-            <StatCard
-              label="Today's orders"
-              value={todayStats?.orderCount ?? 0}
-              icon={<IconShoppingBag />}
-            />
-            <StatCard
-              label="Today's revenue"
-              value={formatMoney(todayStats?.totalRevenue)}
-              icon={<IconCurrency />}
-            />
-            <StatCard
-              label={labels.aov}
-              value={todayStats?.orderCount ? formatMoney((todayStats?.totalRevenue ?? 0) / todayStats.orderCount) : '—'}
-              icon={<IconChart />}
-            />
-          </>
-        )}
-      </div>
+      {/* Today's report — operational truth (owner + manager) */}
+      {restaurantId && (
+        <TodayReportCard restaurantId={restaurantId} segment={restaurant?.segment} />
+      )}
+      {restaurantError && !restaurant && (
+        <Card className="mb-8">
+          <p className="text-danger-600">{restaurantError}</p>
+        </Card>
+      )}
 
       {canDigest && (
         <DailyPulseCard

@@ -136,6 +136,12 @@ export function attachOrderSocket(io) {
         socket.join(`waitlist:${restaurantId}`);
       }
     });
+    socket.on('join_menu', (payload) => {
+      const restaurantId = payload?.restaurantId?.toString?.() ?? payload?.restaurantId;
+      if (restaurantId && typeof restaurantId === 'string') {
+        socket.join(`menu:${restaurantId}`);
+      }
+    });
     socket.on('join_waitlist_entry', async (payload) => {
       const entryId = payload?.entryId?.toString?.() ?? payload?.entryId;
       const viewToken = payload?.viewToken;

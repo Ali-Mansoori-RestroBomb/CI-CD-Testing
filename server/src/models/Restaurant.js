@@ -175,6 +175,9 @@ const RestaurantSchema = new Schema(
           default: undefined,
         },
       },
+      fastPos: {
+        captureCustomer: { type: Boolean, default: true },
+      },
       frequentItemIds: { type: [Schema.Types.ObjectId], default: undefined },
       /** Short notice on customer menu (e.g. Ask Your Restaurant broadcast). Max 500 chars. */
       customerAnnouncement: { type: String, maxlength: 500, default: '' },
@@ -287,6 +290,10 @@ const RestaurantSchema = new Schema(
     },
     scheduledSuspensionAt: { type: Date },
     ownerLastLoginAt: { type: Date },
+    flags: {
+      unifiedInventory: { type: Boolean, default: false },
+      unifiedInventoryPage: { type: Boolean, default: false },
+    },
   },
   { timestamps: true }
 );

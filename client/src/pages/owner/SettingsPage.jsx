@@ -12,7 +12,7 @@ import {
   getNotificationPermission,
   OWNER_PUSH_DEVICE_OK_KEY,
 } from '../../utils/ownerPush.js';
-import { getSegmentPlanName } from '../../config/plans.js';
+import { getSegmentPlanName, hasPlanFeature } from '../../config/plans.js';
 import { getBusinessSegmentMeta } from '../../config/businessSegments.js';
 import { getSessions, revokeSession } from '../../api/sessions.js';
 
@@ -123,6 +123,10 @@ export default function SettingsPage() {
     restaurant?.settings?.tableSessionIdleTimeoutMinutes ?? 0
   );
   const [sessionIdleSaving, setSessionIdleSaving] = useState(false);
+  const [fastPosCaptureCustomer, setFastPosCaptureCustomer] = useState(
+    restaurant?.settings?.fastPos?.captureCustomer ?? true
+  );
+  const [fastPosSaving, setFastPosSaving] = useState(false);
   const [relayKeys, setRelayKeys] = useState([]);
   const [relayKeysLoading, setRelayKeysLoading] = useState(false);
   const [relayKeyBusy, setRelayKeyBusy] = useState(false);
@@ -147,6 +151,7 @@ export default function SettingsPage() {
       setLanPrinterIp(restaurant.settings.lanPrinterIp || '');
       setLanPrinterPort(restaurant.settings.lanPrinterPort ?? 9100);
       setTableSessionIdleTimeoutMinutes(restaurant.settings.tableSessionIdleTimeoutMinutes ?? 0);
+      setFastPosCaptureCustomer(restaurant.settings.fastPos?.captureCustomer ?? true);
     }
   }, [restaurant?.settings]);
 
@@ -267,6 +272,50 @@ export default function SettingsPage() {
               </p>
             </div>
           </div>
+        </Card>
+      )}
+
+      {hasPlanFeature(restaurant, 'fastPos') && (
+        <Card className="mb-6">
+          <h2 className="mb-1 text-lg font-semibold text-gray-900">Fast POS</h2>
+          <p className="mb-4 text-sm text-gray-500">
+            Counter-style quick order screen for cafe and QSR counters.
+          </p>
+
+          <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4">
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4"
+              checked={fastPosCaptureCustomer}
+              disabled={fastPosSaving}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setFastPosCaptureCustomer(next);
+                setError('');
+                setFastPosSaving(true);
+                axios
+                  .patch('/restaurants/me', {
+                    settings: { fastPos: { captureCustomer: next } },
+                  })
+                  .then(() => {
+                    setSuccess('Fast POS settings saved');
+                    refetch();
+                    setTimeout(() => setSuccess(''), 2000);
+                  })
+                  .catch((err) => {
+                    setFastPosCaptureCustomer(!next);
+                    setError(err.response?.data?.error || 'Failed to save');
+                  })
+                  .finally(() => setFastPosSaving(false));
+              }}
+            />
+            <span>
+              <span className="block text-sm font-medium text-gray-800">Capture customer name &amp; phone</span>
+              <span className="block text-xs text-gray-500">
+                Shows a name + phone row at the top of Fast POS. Turn off for high-volume counters where typing slows staff down.
+              </span>
+            </span>
+          </label>
         </Card>
       )}
 

@@ -105,6 +105,29 @@ export function subscribeTableOrderReady(sessionId, callback) {
 }
 
 /**
+ * Connect to /customer namespace and join menu room for live availability updates.
+ * Fires onChanged({ restaurantId, ts, changes: [{ menuItemId, reason }] }) whenever the
+ * server flips a dish on/off (stock-driven or manual).
+ */
+export function subscribeMenuAvailability(restaurantId, onChanged) {
+  if (!restaurantId) return () => {};
+  const socket = io(`${baseURL}/customer`, {
+    path: '/socket.io',
+    transports: ['websocket', 'polling'],
+  });
+  socket.on('connect', () => {
+    socket.emit('join_menu', { restaurantId: String(restaurantId) });
+  });
+  socket.on('menu:availability_changed', (payload) => {
+    if (payload && typeof onChanged === 'function') onChanged(payload);
+  });
+  return () => {
+    socket.off('menu:availability_changed');
+    socket.disconnect();
+  };
+}
+
+/**
  * Connect to /customer namespace and join waitlist-entry room for real-time status.
  * When server emits waitlist:status (e.g. seated/cancelled), onStatus(payload) is called.
  * Use with polling fallback for position/ETA updates.

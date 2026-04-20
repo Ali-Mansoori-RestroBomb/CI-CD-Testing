@@ -9,6 +9,9 @@ const IngredientSchema = new Schema(
     unit: { type: String, enum: ['kg', 'g', 'litre', 'ml', 'piece', 'dozen', 'bunch', 'pack'], required: true },
     currentStock: { type: Number, default: 0 },
     minimumStock: { type: Number, default: 0 },
+    suggestedMinimumStock: { type: Number, default: null },
+    suggestedMinimumStockAt: { type: Date, default: null },
+    suggestedMinimumStockBasis: { type: String, default: null },
     costPerUnit: { type: Number, default: 0 },
     expiryDate: { type: Date, default: null },
     category: {

@@ -1,0 +1,341 @@
+import mongoose from 'mongoose';
+import Ingredient from '../models/Ingredient.js';
+import Recipe from '../models/Recipe.js';
+import MenuItem from '../models/MenuItem.js';
+import StockLog from '../models/StockLog.js';
+import Restaurant from '../models/Restaurant.js';
+import { getIO } from '../sockets/io.js';
+
+/**
+ * Single write path for Ingredient.currentStock.
+ * Routes every mutation through a consistent pipeline:
+ *   ingredient write → StockLog → availability recompute → socket emit (debounced) → aggregator sync.
+ *
+ * @param {string|ObjectId} restaurantId
+ * @param {Array<{ ingredientId: string|ObjectId, delta?: number, set?: number }>} updates
+ * @param {Object} meta
+ * @param {('order'|'purchase_order'|'daily_stock'|'waste_log'|'stock_take'|'manual'|'preparation')} meta.source
+ * @param {string|ObjectId} [meta.referenceId]
+ * @param {string} [meta.referenceType]
+ * @param {string|ObjectId} [meta.performedBy]
+ * @param {string} [meta.note]
+ * @returns {Promise<{ affectedMenuItemIds: string[], changes: Array<{ menuItemId: string, isAvailable: boolean, reason: string }> }>}
+ */
+export async function updateIngredientStock(restaurantId, updates, meta = {}) {
+  if (!Array.isArray(updates) || updates.length === 0) {
+    return { affectedMenuItemIds: [], changes: [] };
+  }
+  const rid = toObjectId(restaurantId);
+  if (!rid) return { affectedMenuItemIds: [], changes: [] };
+
+  // 1. Resolve prior values for `set` operations so StockLog can record signed deltas.
+  const setIds = updates.filter((u) => u.set !== undefined && u.ingredientId).map((u) => u.ingredientId);
+  const priorMap = new Map();
+  if (setIds.length) {
+    const prior = await Ingredient.find({ _id: { $in: setIds }, restaurantId: rid })
+      .select('_id currentStock')
+      .lean();
+    for (const p of prior) priorMap.set(String(p._id), Number(p.currentStock) || 0);
+  }
+
+  // 2. Build Ingredient bulkWrite ops.
+  const bulkOps = [];
+  for (const u of updates) {
+    if (!u.ingredientId) continue;
+    if (u.set !== undefined) {
+      const val = Number(u.set);
+      if (!Number.isFinite(val)) continue;
+      bulkOps.push({
+        updateOne: {
+          filter: { _id: u.ingredientId, restaurantId: rid },
+          update: { $set: { currentStock: val } },
+        },
+      });
+    } else if (u.delta !== undefined) {
+      const d = Number(u.delta);
+      if (!Number.isFinite(d) || d === 0) continue;
+      bulkOps.push({
+        updateOne: {
+          filter: { _id: u.ingredientId, restaurantId: rid },
+          update: { $inc: { currentStock: d } },
+        },
+      });
+    }
+  }
+  if (bulkOps.length === 0) return { affectedMenuItemIds: [], changes: [] };
+  await Ingredient.bulkWrite(bulkOps, { ordered: false });
+
+  // 3. Build StockLog rows (signed quantity — negative for consumption/waste, positive for purchase/production).
+  const logs = [];
+  const type = sourceToLogType(meta.source);
+  const referenceType = meta.referenceType || sourceToReferenceType(meta.source);
+  const performedBy = meta.performedBy && mongoose.Types.ObjectId.isValid(meta.performedBy)
+    ? new mongoose.Types.ObjectId(meta.performedBy)
+    : undefined;
+  for (const u of updates) {
+    if (!u.ingredientId) continue;
+    let signedQty;
+    if (u.set !== undefined) {
+      const prior = priorMap.get(String(u.ingredientId)) ?? 0;
+      signedQty = Number(u.set) - prior;
+    } else {
+      signedQty = Number(u.delta);
+    }
+    if (!Number.isFinite(signedQty) || signedQty === 0) continue;
+    logs.push({
+      restaurantId: rid,
+      ingredientId: new mongoose.Types.ObjectId(String(u.ingredientId)),
+      type,
+      quantity: signedQty,
+      referenceType,
+      referenceId: meta.referenceId,
+      performedBy,
+      note: meta.note,
+    });
+  }
+  if (logs.length) {
+    try {
+      await StockLog.insertMany(logs, { ordered: false });
+    } catch (e) {
+      console.error('[stockMutator] StockLog insert failed:', e.message);
+    }
+  }
+
+  // 4. Recompute MenuItem.isAvailable for every affected recipe.
+  const changedIngIds = updates.map((u) => String(u.ingredientId));
+  const { affectedMenuItemIds, changes } = await recomputeAvailability(rid, changedIngIds);
+
+  // 5. Emit socket (debounced) to staff + customer rooms if anything flipped.
+  if (affectedMenuItemIds.length) {
+    emitAvailabilityChange(String(rid), affectedMenuItemIds, 'stock');
+  }
+
+  // 6. Outbound aggregator sync (no-op until Dyno service ships).
+  if (affectedMenuItemIds.length) {
+    try {
+      await enqueueAggregatorAvailabilitySync(rid, affectedMenuItemIds);
+    } catch (e) {
+      console.error('[stockMutator] aggregator sync failed:', e.message);
+    }
+  }
+
+  return { affectedMenuItemIds, changes };
+}
+
+/**
+ * Recompute MenuItem.isAvailable for every dish whose recipe references any of `ingredientIds`.
+ * Honors availabilityMode === 'manual' (skipped while manualUnavailableUntil is null or in future).
+ * Resolves combos one level deep.
+ *
+ * @returns {Promise<{ affectedMenuItemIds: string[], changes: Array<{ menuItemId: string, isAvailable: boolean, reason: string }> }>}
+ */
+export async function recomputeAvailability(restaurantId, ingredientIds) {
+  const rid = toObjectId(restaurantId);
+  if (!rid || !Array.isArray(ingredientIds) || ingredientIds.length === 0) {
+    return { affectedMenuItemIds: [], changes: [] };
+  }
+
+  // 1. Pull recipes touching any changed ingredient.
+  const recipes = await Recipe.find({
+    restaurantId: rid,
+    'ingredients.ingredientId': { $in: ingredientIds.map((id) => new mongoose.Types.ObjectId(String(id))) },
+  }).lean();
+  if (!recipes.length) return { affectedMenuItemIds: [], changes: [] };
+
+  // 2. Load MenuItems referenced by those recipes (drop orphans).
+  const menuItemIds = [...new Set(recipes.map((r) => String(r.menuItemId)))];
+  const menuItems = await MenuItem.find({ _id: { $in: menuItemIds }, restaurantId: rid })
+    .select('_id isAvailable availabilityMode manualUnavailableUntil')
+    .lean();
+  const miMap = new Map(menuItems.map((m) => [String(m._id), m]));
+  const liveRecipes = recipes.filter((r) => miMap.has(String(r.menuItemId)));
+  if (!liveRecipes.length) return { affectedMenuItemIds: [], changes: [] };
+
+  // 3. Load every ingredient referenced by these recipes (fresh values post-bulkWrite).
+  const allIngIds = [...new Set(liveRecipes.flatMap((r) => r.ingredients.map((i) => String(i.ingredientId))))];
+  const ingredients = await Ingredient.find({ _id: { $in: allIngIds }, restaurantId: rid })
+    .select('_id currentStock isActive')
+    .lean();
+  const ingMap = new Map(ingredients.map((i) => [String(i._id), i]));
+
+  // 4. Compute maxServable per leaf MenuItem, honoring manual mode.
+  const now = new Date();
+  const menuUpdates = [];
+  const changes = [];
+  const computedMaxServable = new Map(); // menuItemId -> number (for combo resolution)
+  for (const r of liveRecipes) {
+    const mi = miMap.get(String(r.menuItemId));
+    if (!mi) continue;
+
+    if (mi.availabilityMode === 'manual') {
+      const until = mi.manualUnavailableUntil;
+      if (!until || new Date(until) > now) continue;
+    }
+
+    const maxServable = computeMaxServable(r.ingredients, ingMap);
+    computedMaxServable.set(String(mi._id), maxServable);
+
+    const newIsAvailable = maxServable > 0;
+    if (newIsAvailable !== mi.isAvailable) {
+      menuUpdates.push({
+        updateOne: {
+          filter: { _id: mi._id, restaurantId: rid },
+          update: { $set: { isAvailable: newIsAvailable } },
+        },
+      });
+      changes.push({ menuItemId: String(mi._id), isAvailable: newIsAvailable, reason: 'stock' });
+    }
+  }
+
+  // 5. Combo resolution (one level deep) — any combo whose components changed.
+  const changedMenuIds = new Set(changes.map((c) => c.menuItemId));
+  if (changedMenuIds.size) {
+    const combos = await MenuItem.find({
+      restaurantId: rid,
+      isCombo: true,
+      'comboItems.menuItemId': { $in: [...changedMenuIds].map((id) => new mongoose.Types.ObjectId(id)) },
+    })
+      .select('_id isAvailable availabilityMode manualUnavailableUntil comboItems')
+      .lean();
+
+    if (combos.length) {
+      const componentIds = [...new Set(combos.flatMap((c) => (c.comboItems || []).map((ci) => String(ci.menuItemId))))];
+      // Re-fetch current isAvailable for all components (includes ones we just flipped).
+      const comps = await MenuItem.find({ _id: { $in: componentIds }, restaurantId: rid })
+        .select('_id isAvailable')
+        .lean();
+      const compMap = new Map(comps.map((c) => [String(c._id), c]));
+
+      for (const combo of combos) {
+        if (combo.availabilityMode === 'manual') {
+          const until = combo.manualUnavailableUntil;
+          if (!until || new Date(until) > now) continue;
+        }
+        const allAvail = (combo.comboItems || []).every((ci) => compMap.get(String(ci.menuItemId))?.isAvailable);
+        if (allAvail !== combo.isAvailable) {
+          menuUpdates.push({
+            updateOne: {
+              filter: { _id: combo._id, restaurantId: rid },
+              update: { $set: { isAvailable: allAvail } },
+            },
+          });
+          changes.push({ menuItemId: String(combo._id), isAvailable: allAvail, reason: 'combo' });
+        }
+      }
+    }
+  }
+
+  // 6. Shadow-mode gate: only persist flips if the restaurant has unifiedInventory enabled.
+  if (menuUpdates.length) {
+    const restaurant = await Restaurant.findById(rid).select('flags').lean();
+    if (restaurant?.flags?.unifiedInventory) {
+      await MenuItem.bulkWrite(menuUpdates, { ordered: false });
+    } else {
+      console.log(
+        '[stockMutator][shadow] would-flip',
+        String(rid),
+        changes.map((c) => `${c.menuItemId}=${c.isAvailable}`).join(', '),
+      );
+      return { affectedMenuItemIds: [], changes: [] };
+    }
+  }
+
+  return { affectedMenuItemIds: changes.map((c) => c.menuItemId), changes };
+}
+
+// ---------- helpers ----------
+
+/**
+ * Pure helper: how many portions can this recipe yield given current ingredient stock?
+ * Returns 0 when any ingredient is missing, inactive, or insufficient.
+ * Ignores zero/negative perUnit entries (garbage recipe rows should not force sold-out).
+ * @param {Array<{ ingredientId: any, quantity: number }>} recipeIngredients
+ * @param {Map<string, { currentStock: number, isActive?: boolean }>} ingMap
+ * @returns {number}
+ */
+export function computeMaxServable(recipeIngredients, ingMap) {
+  let maxServable = Infinity;
+  for (const ri of recipeIngredients || []) {
+    const ing = ingMap.get(String(ri.ingredientId));
+    if (!ing || ing.isActive === false) return 0;
+    const perUnit = Number(ri.quantity) || 0;
+    if (perUnit <= 0) continue;
+    const capacity = Math.floor((Number(ing.currentStock) || 0) / perUnit);
+    if (capacity < maxServable) maxServable = capacity;
+  }
+  return Number.isFinite(maxServable) ? maxServable : 0;
+}
+
+export { sourceToLogType, sourceToReferenceType };
+
+function toObjectId(id) {
+  if (!id) return null;
+  if (id instanceof mongoose.Types.ObjectId) return id;
+  if (mongoose.Types.ObjectId.isValid(id)) return new mongoose.Types.ObjectId(String(id));
+  return null;
+}
+
+function sourceToLogType(source) {
+  switch (source) {
+    case 'order': return 'consumption';
+    case 'preparation': return 'production';
+    case 'purchase_order': return 'purchase';
+    case 'waste_log': return 'waste';
+    case 'daily_stock':
+    case 'stock_take':
+    case 'manual':
+    default: return 'adjustment';
+  }
+}
+
+function sourceToReferenceType(source) {
+  switch (source) {
+    case 'order': return 'order';
+    case 'preparation': return 'preparation';
+    case 'purchase_order': return 'purchase_order';
+    case 'waste_log': return 'waste_log';
+    case 'daily_stock': return 'daily_stock';
+    case 'stock_take': return 'stock_take';
+    case 'manual':
+    default: return 'manual';
+  }
+}
+
+// ---------- debounced socket emit ----------
+
+const pendingByRestaurant = new Map(); // rid -> Map<menuItemId, reason>
+const timersByRestaurant = new Map();
+const DEBOUNCE_MS = 500;
+
+export function emitAvailabilityChange(restaurantId, menuItemIds, reason = 'stock') {
+  if (!restaurantId || !Array.isArray(menuItemIds) || menuItemIds.length === 0) return;
+  let bucket = pendingByRestaurant.get(restaurantId);
+  if (!bucket) {
+    bucket = new Map();
+    pendingByRestaurant.set(restaurantId, bucket);
+  }
+  for (const id of menuItemIds) bucket.set(String(id), reason);
+
+  if (timersByRestaurant.has(restaurantId)) return;
+  const timer = setTimeout(() => {
+    const pending = pendingByRestaurant.get(restaurantId);
+    pendingByRestaurant.delete(restaurantId);
+    timersByRestaurant.delete(restaurantId);
+    const io = getIO();
+    if (!io || !pending || pending.size === 0) return;
+    const payload = {
+      restaurantId,
+      ts: Date.now(),
+      changes: [...pending.entries()].map(([menuItemId, r]) => ({ menuItemId, reason: r })),
+    };
+    io.to(`restaurant:${restaurantId}`).emit('menu:availability_changed', payload);
+    io.of('/customer').to(`menu:${restaurantId}`).emit('menu:availability_changed', payload);
+  }, DEBOUNCE_MS);
+  timersByRestaurant.set(restaurantId, timer);
+}
+
+// ---------- aggregator sync stub ----------
+// Real implementation lands when the Dyno aggregator service ships; for now this is a no-op.
+async function enqueueAggregatorAvailabilitySync(_restaurantId, _menuItemIds) {
+  return null;
+}

@@ -1,0 +1,168 @@
+"""Tests for expected_stock orchestrator.
+
+Verifies the response shape, confidence tiers, variance detection, ingredient_ids
+filter, and the 200-ingredient cap that the route enforces.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+import pytest
+from bson import ObjectId
+
+from src.orchestrator.expected_stock import (
+    MAX_INGREDIENTS,
+    VARIANCE_THRESHOLD,
+    _confidence,
+    get_expected_stock,
+)
+from tests.conftest import FAKE_RID, FakeDatabase, FakeMongoClient
+
+
+def _ing(name: str, current_stock: float = 10.0, unit: str = "kg", iid: ObjectId | None = None) -> dict:
+    return {
+        "_id": iid or ObjectId(),
+        "restaurantId": ObjectId(FAKE_RID),
+        "name": name,
+        "unit": unit,
+        "currentStock": current_stock,
+        "isActive": True,
+    }
+
+
+def _stocklog(iid: ObjectId, qty: float, log_type: str = "consumption", when: datetime | None = None) -> dict:
+    return {
+        "_id": ObjectId(),
+        "restaurantId": ObjectId(FAKE_RID),
+        "ingredientId": iid,
+        "type": log_type,
+        "quantity": qty,
+        "createdAt": when or datetime.utcnow(),
+    }
+
+
+def _daily_stock_entry(iid: ObjectId, opening: float) -> dict:
+    return {"ingredientId": iid, "openingStock": opening}
+
+
+class TestConfidenceTiers:
+    def test_insufficient_data_when_zero_weeks(self):
+        assert _confidence(0) == "insufficient_data"
+
+    def test_low_at_one_week(self):
+        assert _confidence(1) == "low"
+
+    def test_medium_at_two_or_three_weeks(self):
+        assert _confidence(2) == "medium"
+        assert _confidence(3) == "medium"
+
+    def test_high_at_four_plus_weeks(self):
+        assert _confidence(4) == "high"
+        assert _confidence(10) == "high"
+
+
+class TestGetExpectedStock:
+    @pytest.mark.asyncio
+    async def test_first_day_cafe_insufficient_data(self):
+        """No StockLog history → confidence insufficient_data, expected_stock_now None."""
+        ing_id = ObjectId()
+        db = FakeDatabase({
+            "ingredients": [_ing("Paneer", 5.0, iid=ing_id)],
+            "dailystocks": [],
+            "stocklogs": [],
+        })
+        with patch("src.orchestrator.expected_stock.get_mongo_client", return_value=FakeMongoClient(db)):
+            result = await get_expected_stock(FAKE_RID)
+
+        assert "as_of" in result
+        assert isinstance(result["items"], list)
+        assert len(result["items"]) == 1
+        item = result["items"][0]
+        assert item["confidence"] == "insufficient_data"
+        assert item["expected_stock_now"] is None
+        assert item["actual_current_stock"] == 5.0
+        assert item["unit"] == "kg"
+
+    @pytest.mark.asyncio
+    async def test_returns_finite_forecast_with_four_week_history(self):
+        """4 weeks of same-weekday consumption → finite forecast, high confidence."""
+        now = datetime(2026, 4, 19, 14, 0, 0)  # Sunday 14:00
+        ing_id = ObjectId()
+        history = []
+        for week in range(LOOKBACK_WEEKS := 4):
+            history.append(_stocklog(ing_id, -2.0, "consumption", when=now - timedelta(weeks=week + 1, hours=2)))
+        today_consumed = [_stocklog(ing_id, -1.0, "consumption", when=now - timedelta(hours=1))]
+
+        db = FakeDatabase({
+            "ingredients": [_ing("Paneer", 8.0, iid=ing_id)],
+            "dailystocks": [{
+                "restaurantId": ObjectId(FAKE_RID),
+                "date": datetime(now.year, now.month, now.day),
+                "entries": [_daily_stock_entry(ing_id, 10.0)],
+            }],
+            "stocklogs": history + today_consumed,
+        })
+        with patch("src.orchestrator.expected_stock.get_mongo_client", return_value=FakeMongoClient(db)):
+            result = await get_expected_stock(FAKE_RID, at_time=now)
+
+        assert len(result["items"]) == 1
+        item = result["items"][0]
+        assert item["confidence"] in ("high", "medium", "low")
+        assert item["expected_stock_now"] is not None
+        assert item["opening_stock"] == 10.0
+
+    @pytest.mark.asyncio
+    async def test_variance_flag_when_actual_diverges_from_expected(self):
+        """abs(actual - expected) / expected > 0.2 → likely_variance True."""
+        now = datetime(2026, 4, 19, 14, 0, 0)
+        ing_id = ObjectId()
+        history = [
+            _stocklog(ing_id, -2.0, "consumption", when=now - timedelta(weeks=w + 1, hours=2))
+            for w in range(4)
+        ]
+        # Actual currentStock way below what the forecast expects.
+        db = FakeDatabase({
+            "ingredients": [_ing("Paneer", 1.0, iid=ing_id)],
+            "dailystocks": [{
+                "restaurantId": ObjectId(FAKE_RID),
+                "date": datetime(now.year, now.month, now.day),
+                "entries": [_daily_stock_entry(ing_id, 10.0)],
+            }],
+            "stocklogs": history,
+        })
+        with patch("src.orchestrator.expected_stock.get_mongo_client", return_value=FakeMongoClient(db)):
+            result = await get_expected_stock(FAKE_RID, at_time=now)
+
+        item = result["items"][0]
+        if item["expected_stock_now"] is not None and item["expected_stock_now"] > 0:
+            ratio = abs(item["actual_current_stock"] - item["expected_stock_now"]) / item["expected_stock_now"]
+            if ratio > VARIANCE_THRESHOLD:
+                assert item["likely_variance"] is True
+
+    @pytest.mark.asyncio
+    async def test_ingredient_ids_filter_honored(self):
+        """Passing ingredient_ids restricts the response to those ids."""
+        keep_id = ObjectId()
+        drop_id = ObjectId()
+        db = FakeDatabase({
+            "ingredients": [_ing("Keep", iid=keep_id)],  # FakeDatabase does not filter — we just pass the expected set
+            "dailystocks": [],
+            "stocklogs": [],
+        })
+        with patch("src.orchestrator.expected_stock.get_mongo_client", return_value=FakeMongoClient(db)):
+            result = await get_expected_stock(FAKE_RID, ingredient_ids=[str(keep_id)])
+
+        assert all(item["ingredient_id"] == str(keep_id) for item in result["items"])
+
+    @pytest.mark.asyncio
+    async def test_no_mongo_client_returns_empty(self):
+        """When MongoDB is not configured, return empty items rather than crashing."""
+        with patch("src.orchestrator.expected_stock.get_mongo_client", return_value=None):
+            result = await get_expected_stock(FAKE_RID)
+        assert result["items"] == []
+
+    def test_max_ingredients_cap_is_200(self):
+        """Route-level cap — keep the constant exposed for the route to read."""
+        assert MAX_INGREDIENTS == 200

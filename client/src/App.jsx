@@ -45,6 +45,8 @@ import ServiceSlotsPage from './pages/owner/ServiceSlotsPage.jsx';
 import MarketingPage from './pages/owner/MarketingPage.jsx';
 import PaymentSettingsPage from './pages/owner/PaymentSettingsPage.jsx';
 import InventoryPage from './pages/owner/InventoryPage.jsx';
+import UnifiedInventoryPage from './pages/owner/UnifiedInventoryPage.jsx';
+import InventoryRouteGate from './pages/owner/InventoryRouteGate.jsx';
 import PrepToday from './pages/owner/PrepToday.jsx';
 import ShiftReportsPage from './pages/owner/ShiftReportsPage.jsx';
 import SettingsPage from './pages/owner/SettingsPage.jsx';
@@ -111,7 +113,8 @@ function App() {
           <Route path="support/:ticketId" element={<SupportPage />} />
           <Route path="marketing" element={<MarketingPage />} />
           <Route path="payments" element={<PaymentSettingsPage />} />
-          <Route path="inventory" element={<InventoryPage />} />
+          <Route path="inventory" element={<InventoryRouteGate legacy={<InventoryPage />} next={<UnifiedInventoryPage />} />} />
+          <Route path="daily-stock" element={<InventoryRouteGate legacy={<InventoryPage />} next={<UnifiedInventoryPage />} legacyQuery="tab=daily-stock" newQuery="view=register" />} />
           <Route path="prep-today" element={<PrepToday />} />
           <Route path="shift-reports" element={<ShiftReportsPage />} />
           <Route path="onboarding" element={<OnboardingWizard />} />

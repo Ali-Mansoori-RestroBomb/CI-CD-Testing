@@ -4,6 +4,7 @@ import { requireOwnerOrManager, requireOrdersTableMap } from '../middleware/auth
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as menuController from '../controllers/menu.controller.js';
+import * as menuAvailabilityController from '../controllers/menuAvailability.controller.js';
 
 const router = express.Router();
 router.use(validateObjectId('restaurantId', 'itemId'));
@@ -42,5 +43,18 @@ router.post('/:restaurantId/menu/sync-zomato', requireOwnerOrManager, requireAct
 router.patch('/:restaurantId/menu/items/:itemId', requireOwnerOrManager, requireActivePlan, menuController.updateItem);
 router.delete('/:restaurantId/menu/items/:itemId', requireOwnerOrManager, requireActivePlan, menuController.deleteItem);
 router.post('/:restaurantId/menu/reset-stock', requireOwnerOrManager, requireActivePlan, menuController.resetAllStock);
+
+router.post(
+  '/:restaurantId/menu/items/:itemId/availability',
+  requireOwnerOrManager,
+  requireActivePlan,
+  menuAvailabilityController.setAvailability
+);
+router.post(
+  '/:restaurantId/menu/items/:itemId/availability/reset',
+  requireOwnerOrManager,
+  requireActivePlan,
+  menuAvailabilityController.resetAvailability
+);
 
 export default router;

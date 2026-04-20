@@ -55,6 +55,10 @@ const MenuItemSchema = new Schema(
     prepTime: { type: Number, default: 10 },
     isAvailable: { type: Boolean, default: true },
     unavailableReason: { type: String, maxlength: 100 },
+    availabilityMode: { type: String, enum: ['auto', 'manual'], default: 'auto' },
+    manualUnavailableUntil: { type: Date, default: null },
+    manualToggledBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    manualToggledAt: { type: Date, default: null },
     isTodaysSpecial: { type: Boolean, default: false },
     isChefSpecial: { type: Boolean, default: false },
     isLimitedTime: { type: Boolean, default: false },
@@ -87,5 +91,9 @@ const MenuItemSchema = new Schema(
 );
 
 MenuItemSchema.index({ restaurantId: 1, category: 1 });
+MenuItemSchema.index(
+  { restaurantId: 1, availabilityMode: 1, manualUnavailableUntil: 1 },
+  { partialFilterExpression: { availabilityMode: 'manual' } }
+);
 
 export default mongoose.model('MenuItem', MenuItemSchema);

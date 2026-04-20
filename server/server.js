@@ -11,8 +11,9 @@ import { Server } from 'socket.io';
 import connectDB from './src/config/db.js';
 import app from './src/app.js';
 import { attachOrderSocket } from './src/sockets/order.socket.js';
+import { setIO } from './src/sockets/io.js';
 import { setPrinterIo } from './src/services/printer.service.js';
-import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startInventoryAlertScanCron, startSessionCleanupCron } from './src/services/cron.service.js';
+import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startInventoryAlertScanCron, startSessionCleanupCron, startManualAvailabilityExpiryCron, startOrphanRecipeCleanupCron } from './src/services/cron.service.js';
 
 const PORT = process.env.PORT || 5000;
 const ALLOWED_PORTS = [5173, 5174, 5175, 5176, 5177, 5178, 5179, 5180];
@@ -57,6 +58,7 @@ async function setupRedisAdapter() {
 }
 
 await setupRedisAdapter();
+setIO(io);
 attachOrderSocket(io);
 setPrinterIo(io);
 
@@ -86,6 +88,8 @@ connectDB().then(() => {
     startDailyStockReminderCron();
     startInventoryAlertScanCron();
     startSessionCleanupCron();
+    startManualAvailabilityExpiryCron();
+    startOrphanRecipeCleanupCron();
   }
   server.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);

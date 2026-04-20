@@ -75,7 +75,7 @@ function InventoryFormDrawer({ open, onClose, title, subtitle, children }) {
   );
 }
 
-function InventoryOfferSuggestions({ restaurantId }) {
+export function InventoryOfferSuggestions({ restaurantId }) {
   const [offers, setOffers] = useState([]);
   const [activatingKey, setActivatingKey] = useState(null);
 
@@ -188,7 +188,7 @@ export default function InventoryPage() {
       </div>
       {tab === 'daily-stock' && <DailyStockTab restaurantId={restaurantId} />}
       {tab === 'dashboard' && <StockDashboard restaurantId={restaurantId} />}
-      {tab === 'ingredients' && <IngredientsTab restaurantId={restaurantId} />}
+      {tab === 'ingredients' && <IngredientsTab restaurantId={restaurantId} restaurant={restaurant} />}
       {tab === 'suppliers' && <SuppliersTab restaurantId={restaurantId} />}
       {tab === 'recipes' && <RecipesTab restaurantId={restaurantId} />}
       {tab === 'preparations' && <PreparationsTab restaurantId={restaurantId} />}
@@ -202,7 +202,7 @@ export default function InventoryPage() {
 
 // ==================== Stock Dashboard ====================
 
-function StockDashboard({ restaurantId }) {
+export function StockDashboard({ restaurantId }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -244,13 +244,16 @@ function StockDashboard({ restaurantId }) {
 
 // ==================== Ingredients Tab ====================
 
-function IngredientsTab({ restaurantId }) {
+export function IngredientsTab({ restaurantId, restaurant }) {
   const [items, setItems] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [error, setError] = useState('');
+  const [bulkAccepting, setBulkAccepting] = useState(false);
+  const [acceptingId, setAcceptingId] = useState(null);
+  const parEnabled = !!(restaurant && hasPlanFeature(restaurant, 'brainSuggestedPar'));
   const [form, setForm] = useState({
     name: '',
     unit: 'kg',
@@ -349,11 +352,45 @@ function IngredientsTab({ restaurantId }) {
     axios.delete(`/restaurants/${restaurantId}/inventory/ingredients/${id}`).then(fetch);
   };
 
+  const acceptPar = (ingredientId) => {
+    setAcceptingId(ingredientId);
+    axios
+      .post(`/restaurants/${restaurantId}/inventory/ingredients/${ingredientId}/accept-suggested-par`)
+      .then(() => fetch())
+      .catch((err) => setError(err.response?.data?.error || 'Could not accept suggestion'))
+      .finally(() => setAcceptingId(null));
+  };
+
+  const acceptAllPars = () => {
+    if (!confirm('Accept the Brain\u2019s suggested minimums for every ingredient with par = 0?')) return;
+    setBulkAccepting(true);
+    axios
+      .post(`/restaurants/${restaurantId}/inventory/accept-all-suggested-pars`, { onlyUnset: true })
+      .then(() => fetch())
+      .catch((err) => setError(err.response?.data?.error || 'Bulk accept failed'))
+      .finally(() => setBulkAccepting(false));
+  };
+
+  const unsetSuggestions = items.filter(
+    (i) => parEnabled && i.suggestedMinimumStock != null && (!i.minimumStock || i.minimumStock === 0)
+  );
+  const showBulkBanner = unsetSuggestions.length >= 5;
+
   if (loading) return <Skeleton className="h-40" />;
 
   return (
     <div className="space-y-4">
       {error && <Alert variant="danger">{error}</Alert>}
+      {showBulkBanner && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-primary-200 bg-primary-50 px-4 py-3 text-sm text-primary-900">
+          <div>
+            <strong>{unsetSuggestions.length} ingredients</strong> have no minimum set. The Brain has suggested par levels based on 28-day usage.
+          </div>
+          <Button size="sm" onClick={acceptAllPars} disabled={bulkAccepting}>
+            {bulkAccepting ? 'Accepting…' : 'Accept all'}
+          </Button>
+        </div>
+      )}
       <div className="flex justify-end">
         <Button onClick={() => (showForm ? resetForm() : openAdd())}>{showForm ? 'Cancel' : 'Add Ingredient'}</Button>
       </div>
@@ -457,7 +494,23 @@ function IngredientsTab({ restaurantId }) {
                       {item.currentStock} {item.unit}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-gray-500">{item.minimumStock} {item.unit}</td>
+                  <td className="px-4 py-3 text-gray-500">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>{item.minimumStock} {item.unit}</span>
+                      {parEnabled && item.suggestedMinimumStock != null && item.suggestedMinimumStock !== item.minimumStock && (
+                        <button
+                          type="button"
+                          onClick={() => acceptPar(item._id)}
+                          disabled={acceptingId === item._id}
+                          title={item.suggestedMinimumStockBasis || 'Brain suggestion'}
+                          className="inline-flex items-center gap-1 rounded-full border border-primary-200 bg-primary-50 px-2 py-0.5 text-xs font-medium text-primary-700 hover:bg-primary-100 disabled:opacity-60"
+                        >
+                          Brain: {item.suggestedMinimumStock} {item.unit}
+                          <span className="text-primary-500">· accept</span>
+                        </button>
+                      )}
+                    </div>
+                  </td>
                   <td className="px-4 py-3">₹{item.costPerUnit}</td>
                   <td className="px-4 py-3 text-gray-600">
                     {item.expiryDate ? toDateInputValue(item.expiryDate) : '—'}
@@ -481,7 +534,7 @@ function IngredientsTab({ restaurantId }) {
 
 // ==================== Suppliers Tab ====================
 
-function SuppliersTab({ restaurantId }) {
+export function SuppliersTab({ restaurantId }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -637,7 +690,7 @@ function SuppliersTab({ restaurantId }) {
 
 // ==================== Recipes Tab ====================
 
-function RecipesTab({ restaurantId }) {
+export function RecipesTab({ restaurantId }) {
   const [recipes, setRecipes] = useState([]);
   const [ingredients, setIngredients] = useState([]);
   const [menuItems, setMenuItems] = useState([]);
@@ -846,7 +899,7 @@ function RecipesTab({ restaurantId }) {
 
 // ==================== Preparations Tab (add-ons: chutneys, sauces) ====================
 
-function PreparationsTab({ restaurantId }) {
+export function PreparationsTab({ restaurantId }) {
   const [list, setList] = useState([]);
   const [ingredients, setIngredients] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -1045,20 +1098,67 @@ function PreparationsTab({ restaurantId }) {
 
 // ==================== Stock report ====================
 
-function StockReportTab({ restaurantId }) {
+const todayYmd = () => new Date().toLocaleDateString('en-CA'); // browser-local 'YYYY-MM-DD'
+const stockReportDefault = (period) => {
+  const ymd = todayYmd();
+  if (period === 'monthly') return ymd.slice(0, 7);
+  if (period === 'yearly') return ymd.slice(0, 4);
+  return ymd;
+};
+
+function fmtQty(n, unit) {
+  if (n == null || !Number.isFinite(Number(n))) return '—';
+  const v = Number(n);
+  if (Math.abs(v) < 0.0005) return unit ? `0 ${unit}` : '0';
+  const s = v.toLocaleString(undefined, { maximumFractionDigits: 3 });
+  return unit ? `${s} ${unit}` : s;
+}
+
+function fmtSigned(n, unit) {
+  if (n == null || !Number.isFinite(Number(n))) return '—';
+  const v = Number(n);
+  if (Math.abs(v) < 0.0005) return unit ? `0 ${unit}` : '0';
+  const sign = v > 0 ? '+' : '';
+  return `${sign}${v.toLocaleString(undefined, { maximumFractionDigits: 3 })}${unit ? ` ${unit}` : ''}`;
+}
+
+function downloadCsv(filename, rows, headers) {
+  const esc = (v) => {
+    const s = v == null ? '' : String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const body = [
+    headers.map((h) => esc(h.label)).join(','),
+    ...rows.map((r) => headers.map((h) => esc(h.value(r))).join(',')),
+  ].join('\n');
+  const url = URL.createObjectURL(new Blob([body], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export function StockReportTab({ restaurantId }) {
   const [period, setPeriod] = useState('daily');
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => stockReportDefault('daily'));
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  const handlePeriodChange = (next) => {
+    setPeriod(next);
+    setDate(stockReportDefault(next));
+  };
 
   const fetchReport = useCallback(() => {
     if (!restaurantId) return;
     setLoading(true);
     setError('');
-    const d = period === 'monthly' ? date.slice(0, 7) : period === 'yearly' ? date.slice(0, 4) : date;
     axios
-      .get(`/restaurants/${restaurantId}/inventory/stock-report`, { params: { period, date: d } })
+      .get(`/restaurants/${restaurantId}/inventory/stock-report`, { params: { period, date } })
       .then(({ data: res }) => setData(res))
       .catch(() => setError('Failed to load report'))
       .finally(() => setLoading(false));
@@ -1066,71 +1166,171 @@ function StockReportTab({ restaurantId }) {
 
   useEffect(() => { fetchReport(); }, [fetchReport]);
 
+  const rows = data?.rows ?? [];
+  const totals = data?.totals ?? {};
+  const hasRows = rows.length > 0;
+  const anyAdjusted = rows.some((r) => Math.abs(Number(r.adjusted) || 0) > 0.0005);
+  const anyVariance = rows.some((r) => Math.abs(Number(r.variance) || 0) > 0.0005);
+
+  const periodLabel =
+    period === 'yearly' ? `Year ${date}` :
+    period === 'monthly' ? `Month of ${date}` :
+    `Day of ${date}`;
+
+  const exportCsv = () => {
+    if (!hasRows) return;
+    const headers = [
+      { label: 'Ingredient', value: (r) => r.name },
+      { label: 'Unit', value: (r) => r.unit || '' },
+      { label: 'Opening', value: (r) => r.opening },
+      { label: 'Purchased', value: (r) => r.purchased },
+      { label: 'Produced', value: (r) => r.produced },
+      { label: 'Received (total)', value: (r) => r.received },
+      { label: 'Consumed', value: (r) => r.consumed },
+      { label: 'Wasted', value: (r) => r.wasted },
+      { label: 'Adjusted', value: (r) => r.adjusted },
+      { label: 'Closing', value: (r) => r.closing },
+      { label: 'Live stock', value: (r) => r.currentStock },
+      { label: 'Variance', value: (r) => r.variance },
+    ];
+    downloadCsv(`stock-report-${period}-${date}.csv`, rows, headers);
+  };
+
   return (
     <div className="space-y-4">
       {error && <Alert variant="danger">{error}</Alert>}
-      <div className="flex flex-wrap items-end gap-3">
-        <div>
-          <label className="mb-1 block text-xs font-medium text-gray-600">Period</label>
-          <select value={period} onChange={(e) => setPeriod(e.target.value)} className="rounded-lg border border-gray-300 px-3 py-2 text-sm">
-            <option value="daily">Daily</option>
-            <option value="monthly">Monthly</option>
-            <option value="yearly">Yearly</option>
-          </select>
+
+      <Card>
+        <div className="flex flex-wrap items-end gap-3">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-gray-600">Period</label>
+            <select
+              value={period}
+              onChange={(e) => handlePeriodChange(e.target.value)}
+              className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+            >
+              <option value="daily">Daily</option>
+              <option value="monthly">Monthly</option>
+              <option value="yearly">Yearly</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-gray-600">
+              {period === 'yearly' ? 'Year' : period === 'monthly' ? 'Month' : 'Date'}
+            </label>
+            {period === 'yearly' ? (
+              <Input
+                type="number"
+                min="2020"
+                max="2100"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="w-28"
+              />
+            ) : (
+              <Input
+                type={period === 'monthly' ? 'month' : 'date'}
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="w-auto"
+              />
+            )}
+          </div>
+          <Button variant="secondary" onClick={fetchReport} loading={loading}>Refresh</Button>
+          <Button variant="ghost" onClick={exportCsv} disabled={!hasRows}>Export CSV</Button>
+          <div className="ml-auto text-xs text-gray-500">
+            {periodLabel}
+            {data?.timezone ? ` · ${data.timezone}` : ''}
+          </div>
         </div>
-        <div>
-          <label className="mb-1 block text-xs font-medium text-gray-600">{period === 'yearly' ? 'Year' : period === 'monthly' ? 'Month' : 'Date'}</label>
-          <Input
-            type={period === 'yearly' ? 'number' : period === 'monthly' ? 'month' : 'date'}
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-            className="w-auto"
-          />
-        </div>
-        <Button variant="secondary" onClick={fetchReport} loading={loading}>Refresh</Button>
-      </div>
-      {loading && !data ? <Skeleton className="h-48" /> : data?.rows && (
+      </Card>
+
+      {loading && !data ? (
+        <Skeleton className="h-48" />
+      ) : !hasRows ? (
+        <Alert variant="info">No ingredients to report on yet. Add ingredients and record activity to see movement here.</Alert>
+      ) : (
         <Card>
           <div className="overflow-x-auto">
             <table className="min-w-full text-sm">
               <thead>
-                <tr className="border-b text-left text-xs uppercase text-gray-500">
-                  <th className="px-2 py-2">Ingredient</th>
-                  <th className="px-2 py-2">Opening</th>
-                  <th className="px-2 py-2">Purchased</th>
-                  <th className="px-2 py-2">Consumed</th>
-                  <th className="px-2 py-2">Wasted</th>
-                  <th className="px-2 py-2">Produced*</th>
-                  <th className="px-2 py-2">Adjusted</th>
-                  <th className="px-2 py-2">Closing</th>
-                  <th className="px-2 py-2">Live stock</th>
+                <tr className="border-b bg-gray-50 text-left text-xs font-semibold uppercase tracking-wide text-gray-600">
+                  <th className="px-3 py-2">Ingredient</th>
+                  <th className="px-3 py-2 text-right">Opening</th>
+                  <th className="px-3 py-2 text-right">
+                    <span className="text-emerald-700">Received ↑</span>
+                  </th>
+                  <th className="px-3 py-2 text-right">
+                    <span className="text-gray-700">Consumed ↓</span>
+                  </th>
+                  <th className="px-3 py-2 text-right">
+                    <span className="text-amber-700">Wasted</span>
+                  </th>
+                  {anyAdjusted && <th className="px-3 py-2 text-right">Adjusted</th>}
+                  <th className="px-3 py-2 text-right">Closing</th>
                 </tr>
               </thead>
               <tbody>
-                {data.rows.map((r) => (
-                  <tr key={r.ingredientId} className="border-b border-gray-100">
-                    <td className="px-2 py-2 font-medium">{r.name}</td>
-                    <td className="px-2 py-2">{r.opening}</td>
-                    <td className="px-2 py-2">{r.purchased}</td>
-                    <td className="px-2 py-2">{r.consumed}</td>
-                    <td className="px-2 py-2">{r.wasted}</td>
-                    <td className="px-2 py-2">{r.produced}</td>
-                    <td className="px-2 py-2">{r.adjusted}</td>
-                    <td className="px-2 py-2">{r.closing}</td>
-                    <td className="px-2 py-2 text-gray-600">{r.currentStock}</td>
-                  </tr>
-                ))}
+                {rows.map((r) => {
+                  const hasVariance = Math.abs(Number(r.variance) || 0) > 0.0005;
+                  const receivedTitle = [
+                    r.purchased ? `Purchased: ${fmtQty(r.purchased, r.unit)}` : null,
+                    r.produced ? `Produced: ${fmtQty(r.produced, r.unit)}` : null,
+                  ].filter(Boolean).join(' · ') || 'No receipts';
+                  return (
+                    <tr key={r.ingredientId} className="border-b border-gray-100 hover:bg-gray-50">
+                      <td className="px-3 py-2">
+                        <div className="font-medium text-gray-900">{r.name}</div>
+                        <div className="text-xs text-gray-500">{r.unit}</div>
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-gray-700">{fmtQty(r.opening, r.unit)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-emerald-700" title={receivedTitle}>
+                        {fmtQty(r.received, r.unit)}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-gray-800">{fmtQty(r.consumed, r.unit)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-amber-700">{fmtQty(r.wasted, r.unit)}</td>
+                      {anyAdjusted && (
+                        <td className="px-3 py-2 text-right tabular-nums text-gray-700">{fmtSigned(r.adjusted, r.unit)}</td>
+                      )}
+                      <td className="px-3 py-2 text-right">
+                        <div className="tabular-nums font-medium text-gray-900">{fmtQty(r.closing, r.unit)}</div>
+                        {hasVariance && (
+                          <div
+                            className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 border border-amber-200"
+                            title="Difference between closing and live stock — usually means activity happened after the report period."
+                          >
+                            live {fmtSigned(r.variance, r.unit)}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
+              <tfoot>
+                <tr className="border-t bg-gray-50 text-sm font-medium text-gray-700">
+                  <td className="px-3 py-2">Total ({rows.length})</td>
+                  <td className="px-3 py-2"></td>
+                  <td className="px-3 py-2 text-right tabular-nums text-emerald-700">{fmtQty(totals.received)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{fmtQty(totals.consumed)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums text-amber-700">{fmtQty(totals.wasted)}</td>
+                  {anyAdjusted && <td className="px-3 py-2 text-right tabular-nums">{fmtSigned(totals.adjusted)}</td>}
+                  <td className="px-3 py-2"></td>
+                </tr>
+              </tfoot>
             </table>
           </div>
-          <p className="mt-2 text-xs text-gray-500">* Produced column shows prep add-on ingredient usage (from orders). Logs start from when this feature shipped.</p>
+          <p className="mt-3 px-1 text-xs text-gray-500">
+            <strong>Received</strong> = purchases + preparations produced. <strong>Consumed</strong> = sold in orders + used as raw ingredients in preparations.
+            {anyVariance && ' The "live" chip on closing means stock changed after the selected period — totals still reflect the period itself.'}
+          </p>
         </Card>
       )}
     </div>
   );
 }
 
-function StockTakeTab({ restaurantId }) {
+export function StockTakeTab({ restaurantId }) {
   const [ingredients, setIngredients] = useState([]);
   const [counts, setCounts] = useState({});
   const [loading, setLoading] = useState(true);
@@ -1213,7 +1413,7 @@ function StockTakeTab({ restaurantId }) {
 
 // ==================== Purchase Orders Tab ====================
 
-function PurchaseOrdersTab({ restaurantId }) {
+export function PurchaseOrdersTab({ restaurantId }) {
   const [orders, setOrders] = useState([]);
   const [ingredients, setIngredients] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
@@ -1425,7 +1625,7 @@ function PurchaseOrdersTab({ restaurantId }) {
 
 // ==================== Waste Log Tab ====================
 
-function WasteTab({ restaurantId }) {
+export function WasteTab({ restaurantId }) {
   const [logs, setLogs] = useState([]);
   const [ingredients, setIngredients] = useState([]);
   const [loading, setLoading] = useState(true);

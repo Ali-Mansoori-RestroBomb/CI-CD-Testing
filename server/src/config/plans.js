@@ -52,6 +52,8 @@ const ALL_FALSE = {
   frequentItems: false,
   brainAsk: false,
   deadHourOffers: false,
+  brainExpectedStock: false,
+  brainSuggestedPar: false,
 };
 
 export const PLAN_FEATURES = {
@@ -94,6 +96,8 @@ export const PLAN_FEATURES = {
     purchaseSuggestions: false,
     brainAsk: true,
     deadHourOffers: true,
+    brainExpectedStock: true,
+    brainSuggestedPar: true,
   },
   pro: {
     tableLimit: null,
@@ -127,6 +131,8 @@ export const PLAN_FEATURES = {
     purchaseSuggestions: true,
     brainAsk: true,
     deadHourOffers: true,
+    brainExpectedStock: true,
+    brainSuggestedPar: true,
   },
   enterprise: {
     tableLimit: null,
@@ -160,6 +166,8 @@ export const PLAN_FEATURES = {
     purchaseSuggestions: true,
     brainAsk: true,
     deadHourOffers: true,
+    brainExpectedStock: true,
+    brainSuggestedPar: true,
   },
   custom: {
     ...ALL_FALSE,
@@ -211,6 +219,8 @@ const CLOUD_GROWTH_OVERRIDES = {
   adaptiveEta: true,
   whatsappKitchenAlerts: true,
   brainAsk: true,
+  brainExpectedStock: true,
+  brainSuggestedPar: true,
 };
 
 const CLOUD_PRO_OVERRIDES = {
@@ -297,6 +307,8 @@ const CAFE_GROWTH_OVERRIDES = {
   purchaseSuggestions: false,
   brainAsk: true,
   deadHourOffers: true,
+  brainExpectedStock: true,
+  brainSuggestedPar: true,
   fastPos: true,
   frequentItems: true,
 };
@@ -343,6 +355,8 @@ const QSR_GROWTH_OVERRIDES = {
   repeatCustomer: true,
   brainAsk: true,
   deadHourOffers: true,
+  brainExpectedStock: true,
+  brainSuggestedPar: true,
 };
 
 const QSR_PRO_OVERRIDES = {
@@ -359,6 +373,8 @@ const QSR_PRO_OVERRIDES = {
   comboAnalytics: true,
   brainAsk: true,
   deadHourOffers: true,
+  brainExpectedStock: true,
+  brainSuggestedPar: true,
 };
 
 /** Template key → { tier, featureOverrides, label, monthlyPrice, yearlyPrice }. */
