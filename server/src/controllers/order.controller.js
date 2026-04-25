@@ -1215,11 +1215,16 @@ function buildCafeMakeNext(orders) {
 export async function listOrders(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { status, limit = 25, skip = 0, search, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate } =
+    const { status, limit = 25, skip = 0, search, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate, source } =
       req.query;
     /** `scope` is canonical; `orderType` is accepted as an alias for API/doc parity. */
     const scope = scopeFromQuery || orderType;
     const filter = { restaurantId };
+    if (source) {
+      const VALID_SOURCES = ['dinein', 'delivery', 'swiggy', 'zomato'];
+      const sources = String(source).split(',').map((s) => s.trim()).filter((s) => VALID_SOURCES.includes(s));
+      if (sources.length) filter.source = { $in: sources };
+    }
     if (status) {
       const statuses = status.split(',').map((s) => s.trim()).filter(Boolean);
       if (statuses.length) filter.status = { $in: statuses };

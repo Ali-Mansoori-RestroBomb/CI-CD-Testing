@@ -117,7 +117,10 @@ export default function MenuManager() {
   const [bulkTemplateId, setBulkTemplateId] = useState('');
   const [bulkCategory, setBulkCategory] = useState('');
   const [bulkApplying, setBulkApplying] = useState(false);
-  const [showImportCardExpanded, setShowImportCardExpanded] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [deleteConfirmId, setDeleteConfirmId] = useState(null);
+  const moreMenuRef = useRef(null);
+  const deleteConfirmTimerRef = useRef(null);
   const csvFileInputRef = useRef(null);
   const isRestroLike = ['restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel'].includes(restaurant?.segment);
   const isCafeOrQsr = ['cafe', 'qsr'].includes(restaurant?.segment);
@@ -207,6 +210,22 @@ export default function MenuManager() {
     socket.on('menu:availability_changed', handler);
     return () => { socket.off('menu:availability_changed', handler); };
   }, [socket, restaurantId, categoryFilter, availabilityFilter, vegFilter, searchQuery]);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const close = (e) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target)) setMoreMenuOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [moreMenuOpen]);
+
+  useEffect(() => () => {
+    if (deleteConfirmTimerRef.current) clearTimeout(deleteConfirmTimerRef.current);
+  }, []);
+
+  const pwaBaseUrl = (import.meta.env.VITE_PWA_URL || (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')).replace(/\/$/, '');
+  const previewMenuUrl = restaurantId ? `${pwaBaseUrl}/r/${restaurantId}/menu-preview` : null;
 
   const resetForm = () => {
     setForm({
@@ -442,7 +461,14 @@ export default function MenuManager() {
   };
 
   const handleDelete = (itemId) => {
-    if (!window.confirm('Delete this item?')) return;
+    if (deleteConfirmId !== itemId) {
+      setDeleteConfirmId(itemId);
+      if (deleteConfirmTimerRef.current) clearTimeout(deleteConfirmTimerRef.current);
+      deleteConfirmTimerRef.current = setTimeout(() => setDeleteConfirmId(null), 3000);
+      return;
+    }
+    if (deleteConfirmTimerRef.current) clearTimeout(deleteConfirmTimerRef.current);
+    setDeleteConfirmId(null);
     axios
       .delete(`/restaurants/${restaurantId}/menu/items/${itemId}`)
       .then(() => { fetchCategories(); fetchItems(); })
@@ -604,28 +630,55 @@ export default function MenuManager() {
   };
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className="mx-auto max-w-7xl">
       <PageHeader
         title="Menu"
         description="Manage your menu items."
         actions={
           !showForm ? (
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="secondary" size="sm" onClick={downloadTemplate}>
-                Download template
-              </Button>
-              {canImportCsv && (
-                <Button variant="secondary" size="sm" onClick={() => { setShowImport(true); setImportResult(null); setImportFile(null); }}>
-                  Import CSV
+              {previewMenuUrl && (
+                <a
+                  href={previewMenuUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                >
+                  Preview menu
+                </a>
+              )}
+              <div ref={moreMenuRef} className="relative">
+                <Button variant="secondary" size="sm" onClick={() => setMoreMenuOpen((v) => !v)}>
+                  More ▾
                 </Button>
-              )}
-              <Button variant="secondary" size="sm" onClick={() => setShowBulkApply(true)}>Apply variants to category</Button>
-              {aggregatorOn && (
-                <>
-                  <Button variant="secondary" size="sm" onClick={() => setWizardVendor('swiggy')}>Sync Swiggy</Button>
-                  <Button variant="secondary" size="sm" onClick={() => setWizardVendor('zomato')}>Sync Zomato</Button>
-                </>
-              )}
+                {moreMenuOpen && (
+                  <div className="absolute right-0 z-10 mt-1 w-56 rounded-lg border border-gray-200 bg-white shadow-lg">
+                    <button
+                      type="button"
+                      className="block w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50"
+                      onClick={() => { setMoreMenuOpen(false); downloadTemplate(); }}
+                    >
+                      Download CSV template
+                    </button>
+                    {canImportCsv && (
+                      <button
+                        type="button"
+                        className="block w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50"
+                        onClick={() => { setMoreMenuOpen(false); setShowImport(true); setImportResult(null); setImportFile(null); }}
+                      >
+                        Import CSV
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="block w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50"
+                      onClick={() => { setMoreMenuOpen(false); setShowBulkApply(true); }}
+                    >
+                      Apply variants to category
+                    </button>
+                  </div>
+                )}
+              </div>
               <Button onClick={() => setShowForm(true)}>Add item</Button>
             </div>
           ) : null
@@ -646,33 +699,15 @@ export default function MenuManager() {
         </Alert>
       )}
 
-      {!showImport && (
+      {!showImport && !loading && items.length === 0 && (
         <div className="mb-6 rounded-xl border border-primary-100 bg-primary-50/50 p-4">
-          <div
-            className="flex cursor-pointer items-center justify-between"
-            onClick={() => items.length > 0 && setShowImportCardExpanded((v) => !v)}
-            onKeyDown={(e) => { if (items.length > 0 && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setShowImportCardExpanded((v) => !v); } }}
-            role={items.length > 0 ? 'button' : undefined}
-            tabIndex={items.length > 0 ? 0 : undefined}
-          >
-            <h3 className="text-sm font-semibold text-gray-900">Import / Zomato</h3>
-            {items.length > 0 && (
-              <span className="text-xs text-gray-500">
-                {showImportCardExpanded ? 'Collapse' : 'Expand'}
-                <svg className={`ml-1 inline h-4 w-4 ${showImportCardExpanded ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                </svg>
-              </span>
-            )}
-          </div>
-          {(showImportCardExpanded || items.length === 0) && (
-            <>
+          <h3 className="text-sm font-semibold text-gray-900">Import / Zomato</h3>
           {restaurant?.settings?.previousSystem && restaurant.settings.previousSystem !== 'none' && (
-                <p className="mb-2 mt-2 text-sm text-gray-700">
+            <p className="mb-2 mt-2 text-sm text-gray-700">
               You&apos;re switching from {restaurant.settings.previousSystem === 'petpooja' ? 'Petpooja' : restaurant.settings.previousSystem === 'posist' ? 'POSist' : restaurant.settings.previousSystem === 'zomato' ? 'Zomato' : restaurant.settings.previousSystem === 'dotpe' ? 'DotPe' : 'Excel/Sheets'} — download our template and follow the guide below.
             </p>
           )}
-          <p className="mb-3 text-sm text-gray-600">
+          <p className="mb-3 mt-2 text-sm text-gray-600">
             Zomato doesn&apos;t offer a direct menu CSV download. You can (1) Use our CSV template and fill from your Zomato listing manually, or (2) Use any export tool that outputs name, category, price, veg/non-veg, then import here.
           </p>
           <p className="mb-2 text-sm text-gray-600">Switching from Petpooja, POSist, or Excel? See our guides below.</p>
@@ -693,8 +728,6 @@ export default function MenuManager() {
             <Button variant="secondary" size="sm" onClick={handleSyncZomato}>Sync from Zomato</Button>
             {zomatoSyncMessage && <span className="text-sm text-gray-600">{zomatoSyncMessage}</span>}
           </div>
-            </>
-          )}
         </div>
       )}
 
@@ -1544,7 +1577,7 @@ export default function MenuManager() {
               </div>
             )}
 
-            <div className="flex gap-2">
+            <div className="sticky bottom-0 -mx-6 -mb-6 flex gap-2 border-t border-gray-200 bg-white/95 px-6 py-3 backdrop-blur">
               <Button type="submit">{editingId ? 'Save' : 'Add'}</Button>
               <Button type="button" variant="secondary" onClick={resetForm}>Cancel</Button>
             </div>
@@ -1685,7 +1718,14 @@ export default function MenuManager() {
                         <div className="flex flex-wrap gap-1">
                           <Button variant="secondary" size="sm" onClick={() => startEdit(item)}>Edit</Button>
                           <Button variant="ghost" size="sm" onClick={() => handleDuplicate(item)}>Duplicate</Button>
-                          <Button variant="ghost" size="sm" className="text-danger-600 hover:bg-danger-50" onClick={() => handleDelete(item._id)}>Delete</Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className={deleteConfirmId === item._id ? 'bg-danger-100 text-danger-700 hover:bg-danger-200' : 'text-danger-600 hover:bg-danger-50'}
+                            onClick={() => handleDelete(item._id)}
+                          >
+                            {deleteConfirmId === item._id ? 'Confirm?' : 'Delete'}
+                          </Button>
                         </div>
                       </td>
                     </tr>

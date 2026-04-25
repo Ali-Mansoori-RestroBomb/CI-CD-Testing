@@ -156,7 +156,11 @@ export async function syncHistory(req, res) {
 
 export async function listAlerts(req, res) {
   const AggregatorAlert = mongoose.model('AggregatorAlert');
-  const alerts = await AggregatorAlert.find({ restaurantId: req.params.rid, dismissedAt: null })
+  const status = String(req.query?.status || 'open');
+  const query = { restaurantId: req.params.rid };
+  if (status === 'open') query.dismissedAt = null;
+  else if (status === 'dismissed') query.dismissedAt = { $ne: null };
+  const alerts = await AggregatorAlert.find(query)
     .sort({ createdAt: -1 })
     .limit(100)
     .lean();

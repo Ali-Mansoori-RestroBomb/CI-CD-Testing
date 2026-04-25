@@ -257,8 +257,8 @@ Interim Swiggy/Zomato connectivity via the **Dyno** aggregator middleware (until
 - `components/aggregator/AudioUnlockBanner.jsx` — bottom-right prompt when unlock missing
 - `components/aggregator/AggregatorRingModal.jsx` — full-screen ring overlay. Accept PATCHes `status: 'received'`, Reject PATCHes `status: 'cancelled'`
 - `components/aggregator/AggregatorAlertBanner.jsx` — dashboard alert pill (grouped by type)
-- `components/aggregator/ItemMappingWizard.jsx` — per-vendor bulk-map menu items via `PATCH /menu/bulk-external-ids`
-- `pages/owner/IntegrationsDynoPage.jsx` at `/settings/integrations/dyno` — enter resIds + per-vendor Test button
+- `components/aggregator/ItemMappingWizard.jsx` — per-vendor bulk-map menu items; also exports `MappingWizardBody` for inline (non-modal) embedding
+- `pages/owner/AggregatorHubPage.jsx` at `/aggregator` — unified hub with Overview / Item mapping / Alerts / Recent orders / Settings tabs (URL-driven via `?view=`); `/settings/integrations/dyno` redirects here. Tab components live in `components/aggregator/hub/`
 - `pages/superadmin/DynoHealthPage.jsx` at `/superadmin/aggregator/health` — connected restaurants + last webhook timestamps
 - `components/superadmin/DynoIntegrationPanel.jsx` — embedded in `RestaurantDetailPage` Overview tab (token save + feature toggle)
 - Pages that render the ring modal (register screen): `Dashboard` (`screen='dashboard'`), `KitchenDisplay` (`screen='kds'`, rendered in all 3 return branches), `TableMapPage` (`screen='tablemap'`), `OrdersPage` (`screen='orders'`)

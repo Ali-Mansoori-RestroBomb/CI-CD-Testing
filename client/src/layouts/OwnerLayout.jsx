@@ -74,7 +74,7 @@ const NAV_GROUPS = [
     { to: '/captain', label: 'Room service', feature: 'roomService', roles: ['owner', 'manager', 'captain'], hideForCafe: true, hideForCloudKitchen: true },
     { to: '/rooms', label: 'Rooms', feature: 'roomService', roles: ['owner', 'manager'], hideForCafe: true, hideForCloudKitchen: true },
     { to: '/room-orders', label: 'Room orders', feature: 'roomService', roles: ['owner', 'manager'], hideForCafe: true, hideForCloudKitchen: true },
-    { to: '/settings/integrations/dyno', label: 'Swiggy / Zomato', feature: 'aggregatorSync', roles: ['owner', 'manager'] },
+    { to: '/aggregator', label: 'Aggregator', feature: 'aggregatorSync', roles: ['owner', 'manager'] },
   ]},
 ];
 
