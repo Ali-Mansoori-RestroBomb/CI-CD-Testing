@@ -14,6 +14,9 @@ import { isBluetoothSupported, printEscPosViaBluetooth } from '../../services/bl
 import { isWebUsbSupported, printEscPosViaUsb } from '../../services/webUsbPrinter.js';
 import { printOrderReceiptViaBrowser } from '../../services/browserPrinter.js';
 import OrderDetailDrawer from './OrderDetailDrawer.jsx';
+import useAggregatorRing from '../../hooks/useAggregatorRing.js';
+import AggregatorRingModal from '../../components/aggregator/AggregatorRingModal.jsx';
+import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx';
 
 const PAGE_SIZE = 25;
 
@@ -111,6 +114,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   const labels = getLabels(restaurant?.segment);
   const resolvedStatusOptions = statusOptions || getStatusOptions(labels);
   const socket = useSocket();
+  const { pendingOrder, secondsRemaining, dismiss } = useAggregatorRing({ screen: 'orders' });
 
   const [orders, setOrders] = useState([]);
   const [total, setTotal] = useState(0);
@@ -547,6 +551,8 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           printerActions={(order) => renderPrintButtons(order)}
         />
       )}
+      <AudioUnlockBanner />
+      <AggregatorRingModal order={pendingOrder} secondsRemaining={secondsRemaining} onResolved={dismiss} />
     </div>
   );
 }

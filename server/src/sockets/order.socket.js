@@ -3,7 +3,43 @@ import WaitlistEntry from '../models/WaitlistEntry.js';
 import Restaurant from '../models/Restaurant.js';
 import PrintJob from '../models/PrintJob.js';
 
+let _io = null;
+
+/** Register the Socket.IO server instance so non-socket modules can emit. */
+export function registerIo(io) {
+  _io = io;
+}
+
+// Aggregator ring events are noisy — only fan out to screens that actually
+// render the modal, so idle Reviews/Analytics tabs don't beep or re-render.
+const SCREEN_GATED_EVENTS = new Set([
+  'aggregator:ring',
+  'aggregator:ring_done',
+  'order:new_aggregator',
+]);
+const RING_SCREENS = ['kds', 'dashboard', 'tablemap', 'orders'];
+
+/**
+ * Returns a curried emitter `(restaurantId, event, payload) => void`. For
+ * screen-gated events (aggregator ring), fans out to each `screen:<rid>:<s>`
+ * room so only clients that called screen:register receive them. Otherwise
+ * emits to the whole restaurant room. No-op if io is not yet registered.
+ */
+export function getSocketEmitter() {
+  return (restaurantId, event, payload) => {
+    if (!_io) return;
+    if (SCREEN_GATED_EVENTS.has(event)) {
+      for (const screen of RING_SCREENS) {
+        _io.to(`screen:${restaurantId}:${screen}`).emit(event, payload);
+      }
+    } else {
+      _io.to(`restaurant:${restaurantId}`).emit(event, payload);
+    }
+  };
+}
+
 export function attachOrderSocket(io) {
+  registerIo(io);
   // Authenticated restaurant/owner/kitchen connections, or WebSocket print agent (agentToken)
   io.on('connection', async (socket) => {
     const token = socket.handshake.auth?.token;
@@ -26,6 +62,18 @@ export function attachOrderSocket(io) {
       socket.join(`restaurant:${rid}`);
       socket.data.restaurantId = rid;
       socket.data.role = 'staff';
+
+      socket.on('screen:register', ({ screen } = {}) => {
+        if (!screen || typeof screen !== 'string') return;
+        socket.data.screen = screen;
+        socket.join(`screen:${rid}:${screen}`);
+      });
+      socket.on('screen:deregister', () => {
+        if (socket.data.screen) {
+          socket.leave(`screen:${rid}:${socket.data.screen}`);
+          socket.data.screen = null;
+        }
+      });
       return;
     }
 

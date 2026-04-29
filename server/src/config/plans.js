@@ -52,6 +52,7 @@ const ALL_FALSE = {
   frequentItems: false,
   brainAsk: false,
   deadHourOffers: false,
+  aggregatorSync: false,
   brainExpectedStock: false,
   brainSuggestedPar: false,
 };

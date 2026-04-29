@@ -43,6 +43,7 @@ router.post('/:restaurantId/menu/sync-zomato', requireOwnerOrManager, requireAct
 router.patch('/:restaurantId/menu/items/:itemId', requireOwnerOrManager, requireActivePlan, menuController.updateItem);
 router.delete('/:restaurantId/menu/items/:itemId', requireOwnerOrManager, requireActivePlan, menuController.deleteItem);
 router.post('/:restaurantId/menu/reset-stock', requireOwnerOrManager, requireActivePlan, menuController.resetAllStock);
+router.patch('/:restaurantId/menu/bulk-external-ids', requireOwnerOrManager, requireActivePlan, menuController.bulkSetExternalIds);
 
 router.post(
   '/:restaurantId/menu/items/:itemId/availability',

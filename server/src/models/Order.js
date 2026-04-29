@@ -154,6 +154,11 @@ const OrderSchema = new Schema(
     isReviewed: { type: Boolean, default: false },
     reviewPromptSentAt: { type: Date },
     printedAt: { type: Date },
+    /** Aggregator dedupe key. Scoped by restaurantId + externalVendor. */
+    externalOrderId: { type: String },
+    externalVendor: { type: String, enum: ['swiggy', 'zomato'] },
+    /** Raw Dyno webhook payload — kept for debugging + reconciliation. */
+    externalRawPayload: { type: Schema.Types.Mixed },
   },
   { timestamps: true }
 );
@@ -174,5 +179,10 @@ OrderSchema.index({ restaurantId: 1, status: 1, tableType: 1 });
 OrderSchema.index({ sessionId: 1 });
 OrderSchema.index({ customerId: 1 });
 OrderSchema.index({ 'payment.gatewayOrderId': 1 }, { sparse: true });
+
+OrderSchema.index(
+  { restaurantId: 1, externalVendor: 1, externalOrderId: 1 },
+  { unique: true, sparse: true }
+);
 
 export default mongoose.model('Order', OrderSchema);

@@ -181,6 +181,11 @@ const RestaurantSchema = new Schema(
       frequentItemIds: { type: [Schema.Types.ObjectId], default: undefined },
       /** Short notice on customer menu (e.g. Ask Your Restaurant broadcast). Max 500 chars. */
       customerAnnouncement: { type: String, maxlength: 500, default: '' },
+      aggregator: {
+        autoAccept: { type: Boolean, default: false },
+        ringSeconds: { type: Number, default: 80, min: 30, max: 120 },
+        reescalateSeconds: { type: Number, default: 30 },
+      },
     },
     onboarding: {
       phase: {
@@ -289,6 +294,26 @@ const RestaurantSchema = new Schema(
       default: 'current',
     },
     scheduledSuspensionAt: { type: Date },
+    integrations: {
+      dyno: {
+        enabled: { type: Boolean, default: false },
+        accessTokenEncrypted: { type: String },
+        swiggyResId: { type: String },
+        zomatoResId: { type: String },
+        swiggy: {
+          connectedAt: { type: Date },
+          pausedUntil: { type: Date },
+          lastPolledAt: { type: Date },
+          lastWebhookAt: { type: Date },
+        },
+        zomato: {
+          connectedAt: { type: Date },
+          pausedUntil: { type: Date },
+          lastPolledAt: { type: Date },
+          lastWebhookAt: { type: Date },
+        },
+      },
+    },
     ownerLastLoginAt: { type: Date },
     flags: {
       unifiedInventory: { type: Boolean, default: false },

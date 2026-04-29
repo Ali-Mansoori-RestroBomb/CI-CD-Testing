@@ -29,6 +29,58 @@ import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.
 import { deductRecipeStock } from '../services/inventory.service.js';
 import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
 import { scheduleBrainCustomerMemoryUpdate } from '../services/customerMemory.service.js';
+import { createQueue } from '../services/dynoSyncQueue.js';
+import dynoClient, { resolveToken } from '../services/dynoClient.js';
+import swiggyAdapter from '../adapters/swiggyAdapter.js';
+import zomatoAdapter from '../adapters/zomatoAdapter.js';
+import AggregatorAlert from '../models/AggregatorAlert.js';
+
+const DYNO_ADAPTERS = { swiggy: swiggyAdapter, zomato: zomatoAdapter };
+
+let _orderSyncQueue = null;
+function getOrderSyncQueue() {
+  if (_orderSyncQueue) return _orderSyncQueue;
+  _orderSyncQueue = createQueue({
+    handler: async (job) => {
+      const { vendor, resId, token, path, body } = job;
+      return dynoClient.post(vendor, path, body, { resId, accessToken: token });
+    },
+    onFailure: async (job, info) => {
+      try {
+        await AggregatorAlert.create({
+          restaurantId: job.restaurantId,
+          orderId: job.orderId,
+          type: 'sync_failed',
+          payload: { vendor: job.vendor, path: job.path, ...info },
+        });
+      } catch (err) {
+        console.error('failed to log sync_failed alert', err);
+      }
+    },
+  });
+  return _orderSyncQueue;
+}
+
+async function enqueueDynoStatusSync(order, restaurant) {
+  if (order.source !== 'swiggy' && order.source !== 'zomato') return;
+  const adapter = DYNO_ADAPTERS[order.source];
+  const mapped = adapter.mapOutgoingStatus(order.status);
+  if (!mapped) return;
+  const token = resolveToken(restaurant);
+  const resId = order.source === 'swiggy'
+    ? restaurant.integrations?.dyno?.swiggyResId
+    : restaurant.integrations?.dyno?.zomatoResId;
+  if (!token || !resId) return;
+  getOrderSyncQueue().enqueue({
+    vendor: order.source,
+    resId,
+    token,
+    path: mapped.path,
+    body: { ...(mapped.body || {}), orderId: order.externalOrderId },
+    restaurantId: String(restaurant._id),
+    orderId: String(order._id),
+  });
+}
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -1163,11 +1215,16 @@ function buildCafeMakeNext(orders) {
 export async function listOrders(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { status, limit = 25, skip = 0, search, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate } =
+    const { status, limit = 25, skip = 0, search, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate, source } =
       req.query;
     /** `scope` is canonical; `orderType` is accepted as an alias for API/doc parity. */
     const scope = scopeFromQuery || orderType;
     const filter = { restaurantId };
+    if (source) {
+      const VALID_SOURCES = ['dinein', 'delivery', 'swiggy', 'zomato'];
+      const sources = String(source).split(',').map((s) => s.trim()).filter((s) => VALID_SOURCES.includes(s));
+      if (sources.length) filter.source = { $in: sources };
+    }
     if (status) {
       const statuses = status.split(',').map((s) => s.trim()).filter(Boolean);
       if (statuses.length) filter.status = { $in: statuses };
@@ -1609,6 +1666,21 @@ export async function updateOrderStatus(req, res, next) {
     }
     if (!order) {
       return res.status(404).json({ error: 'Order not found' });
+    }
+
+    // Aggregator sync: push status to Dyno and cancel any pending ring.
+    if (order.source === 'swiggy' || order.source === 'zomato') {
+      try {
+        const restaurant = await Restaurant.findById(order.restaurantId);
+        await enqueueDynoStatusSync(order, restaurant);
+        if (order.status !== 'pending_approval') {
+          const { getRingService } = await import('../services/aggregatorRing.singleton.js');
+          const reason = order.status === 'cancelled' ? 'rejected' : 'accepted';
+          getRingService().cancel(String(order._id), reason);
+        }
+      } catch (err) {
+        console.error('aggregator sync hook failed', err);
+      }
     }
 
     const io = req.app.get('io');

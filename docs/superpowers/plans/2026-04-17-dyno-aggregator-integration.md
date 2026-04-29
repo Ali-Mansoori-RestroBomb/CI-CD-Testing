@@ -786,12 +786,17 @@ Create `server/src/services/itemMatcher.service.js`:
 ```js
 /**
  * Pure fuzzy-match helper for mapping our MenuItem ↔ Dyno catalog items.
+ *
+ * Uses max(fullLevenshtein, tokenSetRatio) so trailing annotations on aggregator
+ * names (e.g. "Masala Dosa (₹120)", "Biryani — Half") don't tank the score.
+ * AUTO=95 is deliberately conservative: auto-mapping the wrong item ships the
+ * wrong dish to a customer. Anything below 95 routes to the mapping wizard.
  */
 
 export function normalize(s) {
   return String(s || '')
     .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -814,16 +819,36 @@ function levenshtein(a, b) {
   return prev[b.length];
 }
 
+function ratio(a, b) {
+  if (!a && !b) return 100;
+  if (!a || !b) return 0;
+  const longest = Math.max(a.length, b.length);
+  const dist = levenshtein(a, b);
+  return ((longest - dist) / longest) * 100;
+}
+
+function tokenSetRatio(na, nb) {
+  const ta = new Set(na.split(' ').filter(Boolean));
+  const tb = new Set(nb.split(' ').filter(Boolean));
+  const inter = [...ta].filter((t) => tb.has(t)).sort().join(' ');
+  const diffA = [...ta].filter((t) => !tb.has(t)).sort().join(' ');
+  const diffB = [...tb].filter((t) => !ta.has(t)).sort().join(' ');
+  const s1 = inter;
+  const s2 = (inter + ' ' + diffA).trim();
+  const s3 = (inter + ' ' + diffB).trim();
+  return Math.max(ratio(s1, s2), ratio(s1, s3), ratio(s2, s3));
+}
+
 export function scoreMatch(a, b) {
   const na = normalize(a);
   const nb = normalize(b);
   if (!na || !nb) return 0;
-  const longest = Math.max(na.length, nb.length);
-  const dist = levenshtein(na, nb);
-  return Math.round(((longest - dist) / longest) * 100);
+  const full = ratio(na, nb);
+  const tokenSet = tokenSetRatio(na, nb);
+  return Math.round(Math.max(full, tokenSet));
 }
 
-const AUTO_THRESHOLD = 85;
+const AUTO_THRESHOLD = 95;
 const CONFIRM_THRESHOLD = 60;
 
 function bucket(score) {
@@ -1336,12 +1361,14 @@ export function createRingService({
     timers.push(timeoutHandle);
   }
 
-  function cancel(orderId, reason) {
+  function cancel(orderId, _reason) {
     const state = active.get(orderId);
     if (!state) return;
     for (const h of state.timers) clearTimeoutImpl(h);
     active.delete(orderId);
-    emit(state.restaurantId, 'aggregator:ring_done', { orderId, reason });
+    // No emit here: the caller already knows (they triggered the cancel).
+    // Only the timeout path emits 'aggregator:ring_done' — the modal needs
+    // that to auto-dismiss when the owner doesn't act in time.
   }
 
   function has(orderId) {
@@ -3228,7 +3255,7 @@ export default function ItemMappingWizard({ restaurantId, vendor, onClose }) {
         <div className="p-4 border-t flex gap-2 sticky bottom-0 bg-white">
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={autoApply} onChange={(e) => setAutoApply(e.target.checked)} />
-            Auto-apply matches above 85%
+            Auto-apply matches above 95%
           </label>
           <button onClick={save} className="ml-auto px-4 py-2 bg-primary-600 text-white rounded">Save mappings</button>
         </div>

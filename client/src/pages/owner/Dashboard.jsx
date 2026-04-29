@@ -10,6 +10,10 @@ import { getLabels } from '../../utils/labels.js';
 import TokenDisplay from '../../components/TokenDisplay.jsx';
 import DailyPulseCard from '../../components/owner/DailyPulseCard.jsx';
 import ChurnPanel from '../../components/owner/ChurnPanel.jsx';
+import useAggregatorRing from '../../hooks/useAggregatorRing.js';
+import AggregatorRingModal from '../../components/aggregator/AggregatorRingModal.jsx';
+import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx';
+import AggregatorAlertBanner from '../../components/aggregator/AggregatorAlertBanner.jsx';
 import TodayReportCard from '../../components/owner/TodayReportCard.jsx';
 
 const MAX_READY_ALERTS = 10;
@@ -91,6 +95,32 @@ export default function Dashboard() {
     };
   }, [socket, restaurantId, fetchPipeline]);
 
+  const formatMoney = (n) => (n == null ? '—' : `₹${Number(n).toLocaleString('en-IN')}`);
+  const { pendingOrder, secondsRemaining, dismiss } = useAggregatorRing({ screen: 'dashboard' });
+  const aggregatorOn = restaurant && hasPlanFeature(restaurant, 'aggregatorSync');
+  const [aggStatus, setAggStatus] = useState(null);
+
+  const refreshAggStatus = useCallback(async () => {
+    if (!aggregatorOn || !restaurantId) return;
+    try {
+      const { data } = await axios.get(`/restaurants/${restaurantId}/aggregator/status`);
+      setAggStatus(data);
+    } catch {
+      setAggStatus(null);
+    }
+  }, [aggregatorOn, restaurantId]);
+
+  useEffect(() => { refreshAggStatus(); }, [refreshAggStatus]);
+
+  const pauseVendor = async (v) => {
+    await axios.post(`/restaurants/${restaurantId}/aggregator/pause/${v}`, { minutes: 30 });
+    await refreshAggStatus();
+  };
+  const resumeVendor = async (v) => {
+    await axios.post(`/restaurants/${restaurantId}/aggregator/resume/${v}`);
+    await refreshAggStatus();
+  };
+
   const labels = getLabels(restaurant?.segment);
   const restaurantName = restaurant?.name || 'there';
   const canAnalytics = restaurant && hasPlanFeature(restaurant, 'analytics');
@@ -113,6 +143,31 @@ export default function Dashboard() {
           </p>
         )}
       </div>
+
+      {aggregatorOn && (
+        <div className="mb-6 space-y-2">
+          <AggregatorAlertBanner restaurantId={restaurantId} />
+          {aggStatus && (
+            <div className="flex flex-wrap gap-2">
+              {['swiggy', 'zomato'].map((v) => {
+                const s = aggStatus[v];
+                if (!s?.configured) return null;
+                const paused = s.pausedUntil && new Date(s.pausedUntil) > new Date();
+                return (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => (paused ? resumeVendor(v) : pauseVendor(v))}
+                    className={`px-3 py-2 rounded border text-sm capitalize ${paused ? 'bg-red-50 border-red-300 text-red-700' : 'bg-white border-gray-300 text-gray-700 hover:border-gray-400'}`}
+                  >
+                    {paused ? `Resume ${v}` : `Pause ${v} 30m`}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Alerts */}
       {restaurant?.plan?.tier === 'starter' && restaurant?.segment !== 'cafe' && restaurant?.segment !== 'cloud_kitchen' && (
@@ -291,6 +346,8 @@ export default function Dashboard() {
           </Link>
         </div>
       </Card>
+      <AudioUnlockBanner />
+      <AggregatorRingModal order={pendingOrder} secondsRemaining={secondsRemaining} onResolved={dismiss} />
     </div>
   );
 }

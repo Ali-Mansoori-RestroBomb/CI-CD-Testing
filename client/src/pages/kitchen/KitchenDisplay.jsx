@@ -14,6 +14,9 @@ import RailView from './RailView.jsx';
 import CafeView from './CafeView.jsx';
 import { getLabels } from '../../utils/labels.js';
 import { sortByUrgency, getNextStatus, elapsed, statusVariant } from './kitchenUtils.js';
+import useAggregatorRing from '../../hooks/useAggregatorRing.js';
+import AggregatorRingModal from '../../components/aggregator/AggregatorRingModal.jsx';
+import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx';
 
 export default function KitchenDisplay() {
   const user = useAuthStore((s) => s.user);
@@ -45,6 +48,14 @@ export default function KitchenDisplay() {
 
   const { updateStatus, markWaveDone, markBatchDone, markCafeItemsDone, assignRider, kitchenReject, bulkStart } =
     useKitchenActions({ restaurantId, fetchOrders, setError });
+
+  const { pendingOrder, secondsRemaining, dismiss } = useAggregatorRing({ screen: 'kds' });
+  const ringOverlay = (
+    <>
+      <AudioUnlockBanner />
+      <AggregatorRingModal order={pendingOrder} secondsRemaining={secondsRemaining} onResolved={dismiss} />
+    </>
+  );
 
   // Fetch riders for non-kitchen roles (owner/manager need rider assignment)
   const fetchRiders = useCallback(() => {
@@ -102,6 +113,7 @@ export default function KitchenDisplay() {
           markWaveDone={markWaveDone} markBatchDone={markBatchDone}
           updateStatus={updateStatus} kitchenReject={kitchenReject} bulkStart={bulkStart}
         />
+        {ringOverlay}
         {availabilityToastEl}
       </>
     );
@@ -118,6 +130,7 @@ export default function KitchenDisplay() {
           markCafeItemsDone={markCafeItemsDone} updateStatus={updateStatus}
           kitchenReject={kitchenReject} bulkStart={bulkStart}
         />
+        {ringOverlay}
         {availabilityToastEl}
       </>
     );
@@ -175,6 +188,7 @@ export default function KitchenDisplay() {
           );
         })}
       </div>
+      {ringOverlay}
       {availabilityToastEl}
     </div>
   );

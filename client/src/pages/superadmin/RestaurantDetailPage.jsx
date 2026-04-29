@@ -1,10 +1,11 @@
 // client/src/pages/superadmin/RestaurantDetailPage.jsx
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import api from '../../api/axiosInstance.js';
 import HealthBadge from '../../components/superadmin/HealthBadge.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import Button from '../../components/ui/Button.jsx';
+import DynoIntegrationPanel from '../../components/superadmin/DynoIntegrationPanel.jsx';
 
 const TABS = ['Overview', 'Timeline', 'Dashboard', 'Notes'];
 
@@ -30,7 +31,7 @@ function StatusBadge({ restaurant }) {
   return <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${color}`}>{label}</span>;
 }
 
-function OverviewTab({ detail }) {
+function OverviewTab({ detail, onRefetch }) {
   const { restaurant, stats } = detail;
   const r = restaurant;
   const plan = r.plan || {};
@@ -103,6 +104,7 @@ function OverviewTab({ detail }) {
             {plan.customMonthlyPrice != null && <div className="flex justify-between"><dt className="text-gray-400">Price</dt><dd className="text-gray-800">{formatCurrency(plan.customMonthlyPrice)}/mo</dd></div>}
           </dl>
         </div>
+        <DynoIntegrationPanel restaurant={r} onUpdated={onRefetch} />
       </div>
     </div>
   );
@@ -248,12 +250,15 @@ export default function RestaurantDetailPage() {
   const [error, setError] = useState('');
   const [tab, setTab] = useState(0);
 
-  useEffect(() => {
-    api.get(`/superadmin/restaurants/${id}/detail`)
+  const fetchDetail = useCallback(() => {
+    setLoading(true);
+    return api.get(`/superadmin/restaurants/${id}/detail`)
       .then((r) => setDetail(r.data))
       .catch(() => setError('Failed to load restaurant'))
       .finally(() => setLoading(false));
   }, [id]);
+
+  useEffect(() => { fetchDetail(); }, [fetchDetail]);
 
   if (loading) {
     return (
@@ -314,7 +319,7 @@ export default function RestaurantDetailPage() {
       </div>
 
       {/* Tab Content */}
-      {tab === 0 && <OverviewTab detail={detail} />}
+      {tab === 0 && <OverviewTab detail={detail} onRefetch={fetchDetail} />}
       {tab === 1 && <TimelineTab restaurantId={id} />}
       {tab === 2 && <DashboardTab detail={detail} />}
       {tab === 3 && <NotesTab restaurantId={id} />}

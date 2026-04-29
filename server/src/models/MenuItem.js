@@ -86,11 +86,23 @@ const MenuItemSchema = new Schema(
       default: undefined,
     },
     comboSavings: { type: Number },
+    externalIds: {
+      swiggyItemId: { type: String },
+      zomatoItemId: { type: String },
+    },
   },
   { timestamps: true }
 );
 
 MenuItemSchema.index({ restaurantId: 1, category: 1 });
+MenuItemSchema.index(
+  { restaurantId: 1, 'externalIds.swiggyItemId': 1 },
+  { sparse: true }
+);
+MenuItemSchema.index(
+  { restaurantId: 1, 'externalIds.zomatoItemId': 1 },
+  { sparse: true }
+);
 MenuItemSchema.index(
   { restaurantId: 1, availabilityMode: 1, manualUnavailableUntil: 1 },
   { partialFilterExpression: { availabilityMode: 'manual' } }
