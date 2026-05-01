@@ -210,4 +210,51 @@ describe('buildEscPosKOT', () => {
     // 2 + 1 + 3 = 6 total items
     assert.ok(bufContains(buf, 'Total items: 6'));
   });
+
+  test('buildEscPosKOT: time renders in restaurant timezone, not server local', () => {
+    // 2026-05-01T09:02:00Z = 14:32 IST (UTC+5:30)
+    const order = { ...baseOrder, createdAt: new Date('2026-05-01T09:02:00Z') };
+    const istRestaurant = { ...sampleRestaurant, settings: { timezone: 'Asia/Kolkata' } };
+    const buf = buildEscPosKOT(order, istRestaurant, { sequence: 1 });
+    assert.ok(bufContains(buf, '14:32'), 'expected IST time 14:32 on slip');
+  });
+
+  test('buildEscPosKOT: time falls back to Asia/Kolkata when restaurant has no timezone', () => {
+    const order = { ...baseOrder, createdAt: new Date('2026-05-01T09:02:00Z') };
+    const buf = buildEscPosKOT(order, sampleRestaurant, { sequence: 1 });
+    assert.ok(bufContains(buf, '14:32'), 'expected IST default 14:32 on slip');
+  });
+
+  test('buildEscPosKOT: item line + station tag never exceed 32 chars on 58mm paper', () => {
+    const longOrder = {
+      ...baseOrder,
+      items: [
+        { name: 'Super Long Cheese Pizza Margherita Special', quantity: 1, stationName: 'Tandoor' },
+      ],
+    };
+    const buf = buildEscPosKOT(longOrder, sampleRestaurant, { sequence: 1 });
+    // The item name is capped via Math.max(8, 32 - prefix - tag) to fit 58mm width.
+    // prefix = "1x " (3 chars), tag = "  [TANDOOR]" (11 chars), so name max = 32 - 3 - 11 = 18 chars.
+    // Total visible line: 3 + 18 + 11 = 32 chars (plus ESC/POS control codes interspersed).
+    // We count bytes directly from the buffer, extracting only printable ASCII (0x20-0x7E).
+    let col = 0;
+    let inLine = false;
+    for (let i = 0; i < buf.length; i++) {
+      const byte = buf[i];
+      // Start of item line: when we see '1' (0x31) coming after non-ASCII context.
+      if (!inLine && byte === 0x31 && i > 0 && buf[i - 1] < 0x20) {
+        inLine = true;
+      }
+      // End of item line: newline (0x0A).
+      if (inLine && byte === 0x0A) {
+        break;
+      }
+      // Count printable ASCII columns while in the item line.
+      if (inLine && byte >= 0x20 && byte <= 0x7E) {
+        col++;
+      }
+    }
+    // 58mm thermal width = 32 columns max.
+    assert.ok(col <= 32, `expected <= 32 columns in item line, got ${col}`);
+  });
 });

@@ -62,10 +62,14 @@ export function buildEscPosKOT(order, restaurant, opts = {}) {
   parts.push(bufAlign(0));
   parts.push(bufLine('================================'));
 
-  // Order metadata
+  // Order metadata — render time in the restaurant's timezone (defaults to Asia/Kolkata).
+  const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
   const created = new Date(o.createdAt || Date.now());
-  const hh = String(created.getHours()).padStart(2, '0');
-  const mm = String(created.getMinutes()).padStart(2, '0');
+  const timeParts = new Intl.DateTimeFormat('en-IN', {
+    hour: '2-digit', minute: '2-digit', hour12: false, timeZone: tz,
+  }).formatToParts(created);
+  const hh = timeParts.find((p) => p.type === 'hour')?.value ?? '00';
+  const mm = timeParts.find((p) => p.type === 'minute')?.value ?? '00';
   parts.push(bufLine(`${o.orderNumber || ''}          ${hh}:${mm}`));
   const meta = [];
   if (o.tableNumber != null) meta.push(`Table ${o.tableNumber}`);
@@ -82,9 +86,12 @@ export function buildEscPosKOT(order, restaurant, opts = {}) {
   let totalCount = 0;
   for (const it of items) {
     totalCount += Number(it.quantity || 0);
-    parts.push(bufDoubleHeight(true));
-    const line = `${it.quantity}x ${String(it.name || '').slice(0, 28)}`;
+    // Reserve space for `{qty}x ` prefix and the station tag so the line fits 32-col paper (58mm).
     const tag = it.stationName ? `  [${it.stationName.toUpperCase()}]` : '';
+    const prefix = `${it.quantity}x `;
+    const nameMax = Math.max(8, 32 - prefix.length - tag.length);
+    parts.push(bufDoubleHeight(true));
+    const line = `${prefix}${String(it.name || '').slice(0, nameMax)}`;
     parts.push(bufLine(line + tag));
     parts.push(bufDoubleHeight(false));
 
