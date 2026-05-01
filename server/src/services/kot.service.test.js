@@ -1,4 +1,4 @@
-import { describe, it, before, after, beforeEach } from 'node:test';
+import { describe, it, test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
@@ -107,5 +107,107 @@ describe('KOT schema additions', () => {
     // Consumer pattern: kot is enabled unless explicitly === false.
     const kotDisabled = r.settings?.kot?.enabled === false;
     assert.equal(kotDisabled, false, 'legacy doc must NOT count as disabled');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// buildEscPosKOT — pure-function builder tests (no DB required)
+// ---------------------------------------------------------------------------
+
+import { buildEscPosKOT } from './kot.service.js';
+
+function bufContains(buf, needle) {
+  return buf.indexOf(Buffer.from(needle, 'utf8')) !== -1;
+}
+
+const sampleRestaurant = {
+  _id: new mongoose.Types.ObjectId(),
+  name: 'Test Cafe',
+  settings: {},
+};
+
+const baseOrder = {
+  orderNumber: 'ORD-0142',
+  createdAt: new Date('2026-05-01T09:02:00Z'),
+  tableNumber: 7,
+  tokenNumber: 42,
+  items: [
+    {
+      name: 'Paneer Tikka',
+      quantity: 2,
+      variantLabel: 'Half',
+      selectedModifiers: [{ label: 'Extra Cheese' }],
+      specialInstructions: 'no onions',
+      stationName: 'Tandoor',
+    },
+    { name: 'Butter Naan', quantity: 1, stationName: 'Tandoor' },
+    { name: 'Masala Chai', quantity: 3, stationName: 'Bar' },
+  ],
+};
+
+describe('buildEscPosKOT', () => {
+  test('dine-in order renders **KOT** header + channel + order #', () => {
+    const buf = buildEscPosKOT(baseOrder, sampleRestaurant, { sequence: 1, isReprint: false });
+    assert.ok(bufContains(buf, '** KOT **'));
+    assert.ok(bufContains(buf, 'ORD-0142'));
+    assert.ok(bufContains(buf, 'DINE-IN'));
+    assert.ok(bufContains(buf, 'Table 7'));
+    assert.ok(bufContains(buf, 'Token #42'));
+  });
+
+  test('counter order renders COUNTER channel', () => {
+    const buf = buildEscPosKOT({ ...baseOrder, orderType: 'counter' }, sampleRestaurant, { sequence: 1 });
+    assert.ok(bufContains(buf, 'COUNTER'));
+  });
+
+  test('delivery order renders DELIVERY channel', () => {
+    const buf = buildEscPosKOT({ ...baseOrder, orderType: 'delivery' }, sampleRestaurant, { sequence: 1 });
+    assert.ok(bufContains(buf, 'DELIVERY'));
+  });
+
+  test('swiggy source overrides orderType', () => {
+    const buf = buildEscPosKOT({ ...baseOrder, source: 'swiggy', orderType: 'delivery' }, sampleRestaurant, { sequence: 1 });
+    assert.ok(bufContains(buf, 'SWIGGY'));
+  });
+
+  test('room service via tableType=room', () => {
+    const buf = buildEscPosKOT({ ...baseOrder, tableType: 'room' }, sampleRestaurant, { sequence: 1 });
+    assert.ok(bufContains(buf, 'ROOM SERVICE'));
+  });
+
+  test('special instructions appear uppercased and wrapped', () => {
+    const buf = buildEscPosKOT(baseOrder, sampleRestaurant, { sequence: 1 });
+    assert.ok(bufContains(buf, '>> NO ONIONS <<'));
+  });
+
+  test('station tag appears next to item', () => {
+    const buf = buildEscPosKOT(baseOrder, sampleRestaurant, { sequence: 1 });
+    assert.ok(bufContains(buf, '[TANDOOR]'));
+    assert.ok(bufContains(buf, '[BAR]'));
+  });
+
+  test('REPRINT header on isReprint=true', () => {
+    const buf = buildEscPosKOT(baseOrder, sampleRestaurant, { sequence: 2, isReprint: true });
+    assert.ok(bufContains(buf, 'REPRINT'));
+  });
+
+  test('NO prices, totals, or GST appear in output', () => {
+    const buf = buildEscPosKOT(baseOrder, sampleRestaurant, { sequence: 1 });
+    assert.ok(!bufContains(buf, 'TOTAL'));
+    assert.ok(!bufContains(buf, 'GST'));
+    assert.ok(!bufContains(buf, 'Subtotal'));
+  });
+
+  test('explicit items override (used by reprint)', () => {
+    const snapshot = [{ name: 'Coffee', quantity: 1 }];
+    const buf = buildEscPosKOT(baseOrder, sampleRestaurant, { sequence: 1, items: snapshot });
+    assert.ok(bufContains(buf, 'Coffee'));
+    assert.ok(!bufContains(buf, 'Paneer Tikka'));
+  });
+
+  test('total items count printed', () => {
+    const buf = buildEscPosKOT(baseOrder, sampleRestaurant, { sequence: 1 });
+    // 2 + 1 + 3 = 6 total items
+    assert.ok(bufContains(buf, 'Total items: 6'));
   });
 });
