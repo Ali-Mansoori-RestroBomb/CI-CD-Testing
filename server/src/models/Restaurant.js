@@ -132,6 +132,9 @@ const RestaurantSchema = new Schema(
           default: undefined,
         },
       },
+      kot: {
+        enabled: { type: Boolean, default: true },
+      },
       orderingFlow: {
         mode: { type: String, enum: ['direct', 'guided'], default: 'direct' },
         decisionTree: {

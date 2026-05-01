@@ -5,8 +5,8 @@ const { Schema } = mongoose;
 const PrintJobSchema = new Schema(
   {
     restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true, index: true },
-    /** 'receipt' for ESC/POS thermal, 'invoice' for PDF network */
-    type: { type: String, enum: ['receipt', 'invoice'], default: 'receipt' },
+    /** 'receipt' for ESC/POS thermal, 'invoice' for PDF network, 'kot' for kitchen order ticket */
+    type: { type: String, enum: ['receipt', 'invoice', 'kot'], default: 'receipt' },
     /** Base64-encoded ESC/POS or PDF bytes */
     payload: { type: String, required: true },
     /** pending → printed | failed */
