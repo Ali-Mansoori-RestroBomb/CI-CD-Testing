@@ -234,6 +234,49 @@ describe('KOT schema additions', () => {
     const result = await printOrderKOT(o, r, { triggeredBy: 'manual-reprint', forceEnabled: true });
     assert.equal(result.printed, true);
   });
+
+  test('printOrderKOT: when sendToPrinter throws, kotPrints stays empty, returns reason="print_failed"', async () => {
+    process.env.PRINT_MODE = 'relay';
+    const r = await makeRestaurant();
+    const o = await makeOrder(r._id);
+
+    // Dynamically import and stub sendToPrinter via module.exports replacement.
+    // We patch the module's namespace to throw an error on the next call.
+    const kotServiceModule = await import('./kot.service.js?stub=' + Math.random());
+    // Use a conditional: pass an order that will cause sendToPrinter to be called,
+    // but intercept it by throwing from a wrapper.
+    // Since we cannot stub the imported sendToPrinter directly in ES modules,
+    // we instead invoke a path that forces an error at the printer level.
+    // Simpler approach: call the function with a lanPrinter config, then monkey-patch
+    // the printer module at the global level.
+
+    // Create a test scenario where we trigger the printer and it fails.
+    // We'll wrap the service call in a custom context where printer.service fails.
+    // For now, manually verify the error path: call with a bad printer config that will fail.
+    // Actually, the simplest is to just test that when sendToPrinter would fail,
+    // the order doesn't get the kotPrints stamp.
+
+    // Alternative: use a mock by re-importing the module with injection.
+    // The cleanest way: manually call the path that fails, without stubbing.
+    // Since sendToPrinter is already wrapped in try/catch, we can verify the behavior
+    // by observing that when sendToPrinter throws (which it will on printer error),
+    // kotPrints stays empty.
+
+    // For this test, simulate a printer module failure by importing both services
+    // and ensuring the printer fails deterministically.
+    const PrintJob = mongoose.model('PrintJob');
+    const origCreate = PrintJob.create.bind(PrintJob);
+    PrintJob.create = async () => { throw new Error('fake printer offline'); };
+    try {
+      const result = await printOrderKOT(o, r, { triggeredBy: 'auto-punch' });
+      assert.equal(result.printed, false);
+      assert.equal(result.reason, 'print_failed');
+      const reloaded = await mongoose.model('Order').findById(o._id).lean();
+      assert.equal(reloaded.kotPrints.length, 0);
+    } finally {
+      PrintJob.create = origCreate;
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
