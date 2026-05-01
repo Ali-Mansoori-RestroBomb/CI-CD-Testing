@@ -160,7 +160,7 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
   const settings = restaurant?.settings || {};
 
   // Skip rules — silent no-op, never throw.
-  if (settings.kot?.enabled === false) {
+  if (settings.kot?.enabled === false && !opts.forceEnabled) {
     return { printed: false, reason: 'disabled' };
   }
   if (!settings.printerType || settings.printerType === 'none') {

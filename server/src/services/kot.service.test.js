@@ -190,6 +190,50 @@ describe('KOT schema additions', () => {
     const result = await printOrderKOT(o, r, { triggeredBy: 'auto-punch' });
     assert.equal(result.printed, false);
   });
+
+  test('printOrderKOT (reprint): replays from explicit items snapshot, appends new entry', async () => {
+    process.env.PRINT_MODE = 'relay';
+    const r = await makeRestaurant();
+    let o = await makeOrder(r._id, [{ name: 'Original', quantity: 1, price: 50 }]);
+    // First auto-print
+    await printOrderKOT(o, r, { triggeredBy: 'auto-punch' });
+    o = await mongoose.model('Order').findById(o._id);
+    const originalSnapshot = o.kotPrints[0].itemSnapshot.map((s) => ({ name: s.name, quantity: s.quantity }));
+
+    // Reprint using the original snapshot
+    const result = await printOrderKOT(o, r, {
+      triggeredBy: 'manual-reprint',
+      items: originalSnapshot,
+      sequence: 1,
+      isReprint: true,
+    });
+    assert.equal(result.printed, true);
+    o = await mongoose.model('Order').findById(o._id);
+    assert.equal(o.kotPrints.length, 2);
+    assert.equal(o.kotPrints[1].triggeredBy, 'manual-reprint');
+    assert.equal(o.kotPrints[1].isReprint, true);
+    assert.equal(o.kotPrints[1].sequence, 1);
+  });
+
+  test('printOrderKOT (reprint): without explicit sequence, increments to next', async () => {
+    process.env.PRINT_MODE = 'relay';
+    const r = await makeRestaurant();
+    let o = await makeOrder(r._id);
+    await printOrderKOT(o, r, { triggeredBy: 'auto-punch' });
+    o = await mongoose.model('Order').findById(o._id);
+
+    const result = await printOrderKOT(o, r, { triggeredBy: 'manual-reprint', isReprint: true });
+    assert.equal(result.sequence, 2);
+  });
+
+  test('printOrderKOT: still works regardless of settings.kot.enabled when manually reprinted', async () => {
+    process.env.PRINT_MODE = 'relay';
+    const r = await makeRestaurant({ kot: { enabled: false } });
+    const o = await makeOrder(r._id);
+    // Manual reprint must bypass the disabled-toggle (explicit user action).
+    const result = await printOrderKOT(o, r, { triggeredBy: 'manual-reprint', forceEnabled: true });
+    assert.equal(result.printed, true);
+  });
 });
 
 // ---------------------------------------------------------------------------
