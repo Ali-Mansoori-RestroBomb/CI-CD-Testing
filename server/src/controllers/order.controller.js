@@ -21,6 +21,7 @@ import {
   sendEscPosToLan,
   sendToPrinter,
 } from '../services/printer.service.js';
+import { printOrderKOT } from '../services/kot.service.js';
 import { sendPushForOrder, getOrderPushContext, sendPushForNewOrder } from '../services/push.service.js';
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
 import { hasPlanFeature } from '../config/plans.js';
@@ -686,6 +687,7 @@ export async function createOrder(req, res, next) {
       }
       sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
       await printOrderReceipt(order, restaurant);
+      await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
     }
 
     res.status(201).json(order);
@@ -894,6 +896,7 @@ export async function createManualOrder(req, res, next) {
     sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
 
     await printOrderReceipt(order, restaurant);
+    await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
 
     res.status(201).json(order);
   } catch (err) {
