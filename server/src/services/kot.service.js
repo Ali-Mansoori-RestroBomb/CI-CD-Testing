@@ -118,3 +118,23 @@ export function buildEscPosKOT(order, restaurant, opts = {}) {
 
   return Buffer.concat(parts);
 }
+
+/**
+ * Demo KOT used by the "Test print" button in Settings.
+ * @param {object} restaurant  Lean or doc with name, settings
+ * @returns {Buffer}  ESC/POS bytes ready for sendToPrinter()
+ */
+export function buildEscPosKOTSample(restaurant) {
+  const fakeOrder = {
+    orderNumber: 'TEST-0001',
+    createdAt: new Date(),
+    tableNumber: 1,
+    tokenNumber: 99,
+    orderType: 'dine_in',
+    items: [
+      { name: 'Test Item One', quantity: 2, stationName: 'Tandoor', specialInstructions: 'less spicy' },
+      { name: 'Test Item Two', quantity: 1, stationName: 'Bar' },
+    ],
+  };
+  return buildEscPosKOT(fakeOrder, restaurant, { sequence: 1, isReprint: false });
+}

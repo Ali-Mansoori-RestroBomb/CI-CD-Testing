@@ -258,3 +258,15 @@ describe('buildEscPosKOT', () => {
     assert.ok(col <= 32, `expected <= 32 columns in item line, got ${col}`);
   });
 });
+
+describe('buildEscPosKOTSample', () => {
+  test('buildEscPosKOTSample: returns a non-empty Buffer with two demo items', async () => {
+    const { buildEscPosKOTSample } = await import('./kot.service.js');
+    const buf = buildEscPosKOTSample({ name: 'Sample Cafe', settings: {} });
+    assert.ok(Buffer.isBuffer(buf));
+    assert.ok(buf.length > 50);
+    assert.ok(bufContains(buf, '** KOT **'));
+    assert.ok(bufContains(buf, 'Sample Cafe'));
+    assert.ok(bufContains(buf, 'Total items:'));
+  });
+});
