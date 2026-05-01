@@ -1,0 +1,225 @@
+import { bufDoubleHeight, bufInverse, sendToPrinter } from './printer.service.js';
+import Order from '../models/Order.js';
+
+const ESC = '\x1B';
+const GS = '\x1D';
+
+function bufInit() { return Buffer.from(`${ESC}@`, 'binary'); }
+function bufAlign(n) { return Buffer.from(`${ESC}a${String.fromCharCode(n)}`, 'binary'); }
+function bufBold(on) { return Buffer.from(`${ESC}E${on ? '\x01' : '\x00'}`, 'binary'); }
+function bufLine(text) {
+  const s = String(text ?? '').replace(/[^\x20-\x7E\n\r₹]/g, '?');
+  return Buffer.from(`${s}\n`, 'utf8');
+}
+function bufCut() { return Buffer.from(`${GS}V\x00`, 'binary'); }
+
+function channelLabel(order) {
+  if (order.source === 'swiggy') return 'SWIGGY';
+  if (order.source === 'zomato') return 'ZOMATO';
+  if (order.tableType === 'room') return 'ROOM SERVICE';
+  if (order.orderType === 'delivery') return 'DELIVERY';
+  if (order.orderType === 'counter') return 'COUNTER';
+  return 'DINE-IN';
+}
+
+function snapshotFromOrderItems(orderItems) {
+  return (orderItems || []).map((it) => ({
+    name: it.name,
+    quantity: it.quantity,
+    variantLabel: it.variantLabel,
+    modifiers: (it.selectedModifiers || []).map((m) => m.label).filter(Boolean),
+    specialInstructions: it.specialInstructions,
+    stationName: it.stationName,
+  }));
+}
+
+/**
+ * Build ESC/POS bytes for a Kitchen Order Ticket (KOT).
+ *
+ * @param {object} order  Mongoose doc or plain object (orderNumber, items[], tableNumber, tokenNumber, etc.)
+ * @param {object} restaurant  Lean or doc with name, settings
+ * @param {object} opts  { sequence: number, isReprint?: boolean, items?: ItemSnapshot[] }
+ *                       If `items` is provided (reprint), use that snapshot.
+ *                       Otherwise, snapshot from order.items.
+ * @returns {Buffer}  ESC/POS bytes ready for sendToPrinter()
+ */
+export function buildEscPosKOT(order, restaurant, opts = {}) {
+  const o = order?.toObject?.() ?? order;
+  const items = opts.items?.length ? opts.items : snapshotFromOrderItems(o.items);
+  const restaurantName = restaurant?.name || 'Restaurant';
+
+  const parts = [];
+  parts.push(bufInit());
+
+  // Header — centred
+  parts.push(bufAlign(1));
+  parts.push(bufBold(true));
+  parts.push(bufLine('** KOT **'));
+  if (opts.isReprint) {
+    parts.push(bufLine(`REPRINT #${opts.sequence}`));
+  }
+  parts.push(bufBold(false));
+  parts.push(bufLine(restaurantName));
+  parts.push(bufAlign(0));
+  parts.push(bufLine('================================'));
+
+  // Order metadata — render time in the restaurant's timezone (defaults to Asia/Kolkata).
+  const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
+  const created = new Date(o.createdAt || Date.now());
+  const timeParts = new Intl.DateTimeFormat('en-IN', {
+    hour: '2-digit', minute: '2-digit', hour12: false, timeZone: tz,
+  }).formatToParts(created);
+  const hh = timeParts.find((p) => p.type === 'hour')?.value ?? '00';
+  const mm = timeParts.find((p) => p.type === 'minute')?.value ?? '00';
+  parts.push(bufLine(`${o.orderNumber || ''}          ${hh}:${mm}`));
+  const meta = [];
+  if (o.tableNumber != null) meta.push(`Table ${o.tableNumber}`);
+  if (o.tokenNumber != null) meta.push(`Token #${o.tokenNumber}`);
+  if (meta.length) parts.push(bufLine(meta.join('    ')));
+
+  parts.push(bufLine(channelLabel(o)));
+
+  if (o.staffName) parts.push(bufLine(`Server: ${o.staffName}`));
+
+  parts.push(bufLine('--------------------------------'));
+
+  // Items
+  let totalCount = 0;
+  for (const it of items) {
+    totalCount += Number(it.quantity || 0);
+    // Reserve space for `{qty}x ` prefix and the station tag so the line fits 32-col paper (58mm).
+    const tag = it.stationName ? `  [${it.stationName.toUpperCase()}]` : '';
+    const prefix = `${it.quantity}x `;
+    const nameMax = Math.max(8, 32 - prefix.length - tag.length);
+    parts.push(bufDoubleHeight(true));
+    const line = `${prefix}${String(it.name || '').slice(0, nameMax)}`;
+    parts.push(bufLine(line + tag));
+    parts.push(bufDoubleHeight(false));
+
+    if (it.variantLabel) {
+      parts.push(bufLine(`    ${it.variantLabel}`));
+    }
+    if (Array.isArray(it.modifiers) && it.modifiers.length) {
+      parts.push(bufLine(`    + ${it.modifiers.join(', ').slice(0, 44)}`));
+    }
+    if (it.specialInstructions) {
+      const note = String(it.specialInstructions).trim().toUpperCase();
+      parts.push(bufInverse(true));
+      parts.push(bufLine(`    >> ${note} <<`));
+      parts.push(bufInverse(false));
+    }
+    parts.push(bufLine(''));
+  }
+
+  parts.push(bufLine('--------------------------------'));
+  parts.push(bufLine(`Total items: ${totalCount}`));
+  parts.push(bufLine('================================'));
+  parts.push(bufLine(''));
+  parts.push(bufCut());
+
+  return Buffer.concat(parts);
+}
+
+/**
+ * Demo KOT used by the "Test print" button in Settings.
+ * @param {object} restaurant  Lean or doc with name, settings
+ * @returns {Buffer}  ESC/POS bytes ready for sendToPrinter()
+ */
+export function buildEscPosKOTSample(restaurant) {
+  const fakeOrder = {
+    orderNumber: 'TEST-0001',
+    createdAt: new Date(),
+    tableNumber: 1,
+    tokenNumber: 99,
+    orderType: 'dine_in',
+    items: [
+      { name: 'Test Item One', quantity: 2, stationName: 'Tandoor', specialInstructions: 'less spicy' },
+      { name: 'Test Item Two', quantity: 1, stationName: 'Bar' },
+    ],
+  };
+  return buildEscPosKOT(fakeOrder, restaurant, { sequence: 1, isReprint: false });
+}
+
+/**
+ * Auto-fire (or manual reprint) a KOT for an order.
+ *
+ * @param {object} order Mongoose doc or lean object — must have ._id
+ * @param {object} restaurant lean or doc with name, settings, _id
+ * @param {object} opts
+ *   - triggeredBy: 'auto-punch' | 'manual-reprint'
+ *   - items?: ItemSnapshot[]   — provided on reprint to replay a frozen slip
+ *   - sequence?: number        — explicit sequence (reprint of a specific past slip)
+ *   - isReprint?: boolean      — defaults to (triggeredBy === 'manual-reprint')
+ *
+ * Returns { printed, sequence?, itemCount?, reason? }
+ *
+ * Side effects on success: pushes a new entry to Order.kotPrints[] and saves the order.
+ * On failure: logs, no schema mutation, no throw — caller's flow is never blocked.
+ */
+export async function printOrderKOT(order, restaurant, opts = {}) {
+  const settings = restaurant?.settings || {};
+
+  // Skip rules — silent no-op, never throw.
+  if (settings.kot?.enabled === false && !opts.forceEnabled) {
+    return { printed: false, reason: 'disabled' };
+  }
+  if (!settings.printerType || settings.printerType === 'none') {
+    return { printed: false, reason: 'no_printer' };
+  }
+  if (settings.printerType !== 'lan' || !settings.lanPrinterIp) {
+    // Bluetooth / network / browser prints are manual click-to-print.
+    return { printed: false, reason: 'no_lan_printer' };
+  }
+
+  const isReprint = opts.isReprint ?? (opts.triggeredBy === 'manual-reprint');
+  const existing = Array.isArray(order.kotPrints) ? order.kotPrints : [];
+  // NOTE: sequence is derived from in-memory kotPrints, not atomically from MongoDB.
+  // In a single-process server this is safe — the only realistic concurrent path is
+  // a duplicate webhook retry, which would also be deduped at the controller level.
+  // If we ever go multi-process for prints, switch this to an aggregation-pipeline
+  // $push with { $add: [{ $size: '$kotPrints' }, 1] }.
+  const sequence = opts.sequence ?? (existing.length + 1);
+
+  const buildOpts = { sequence, isReprint, items: opts.items };
+  let buffer;
+  try {
+    buffer = buildEscPosKOT(order, restaurant, buildOpts);
+  } catch (err) {
+    console.error('[kot] build failed:', err.message);
+    return { printed: false, reason: 'build_failed' };
+  }
+
+  const restaurantId = restaurant._id || restaurant.id;
+  const label = `KOT for ${order.orderNumber || order._id}${isReprint ? ' (reprint)' : ''}`;
+
+  try {
+    await sendToPrinter(restaurantId, settings.lanPrinterIp, settings.lanPrinterPort, buffer, label, { type: 'kot' });
+  } catch (err) {
+    console.error('[kot] print failed:', err.message);
+    return { printed: false, reason: 'print_failed' };
+  }
+
+  // Stamp audit. For reprints we still append (audit trail), but the snapshot
+  // is whatever was sent — either the explicit replay or a fresh items dump.
+  const itemSnapshot = opts.items?.length ? opts.items : snapshotFromOrderItems(order.items);
+  try {
+    await Order.findByIdAndUpdate(order._id, {
+      $push: {
+        kotPrints: {
+          sequence,
+          isReprint,
+          triggeredBy: opts.triggeredBy || (isReprint ? 'manual-reprint' : 'auto-punch'),
+          itemSnapshot,
+          printedAt: new Date(),
+        },
+      },
+    });
+  } catch (err) {
+    console.error('[kot] audit-write failed:', err.message);
+    // Don't fail the call — the slip already printed.
+  }
+
+  console.log(`[kot] ${isReprint ? 'Reprinted' : 'Printed'} ${label}`);
+  const itemCount = itemSnapshot.reduce((sum, it) => sum + Number(it.quantity || 0), 0);
+  return { printed: true, sequence, itemCount };
+}

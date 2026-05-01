@@ -16,7 +16,9 @@ export function setPrinterIo(io) {
  * instead of direct TCP. A local relay agent polls and delivers them.
  */
 
-const PRINT_MODE = process.env.PRINT_MODE || 'direct'; // 'direct' | 'relay'
+let PRINT_MODE = process.env.PRINT_MODE || 'direct'; // 'direct' | 'relay'
+/** Allow tests to override after module load (process.env mutation). */
+function getPrintMode() { return process.env.PRINT_MODE || PRINT_MODE; }
 
 const ESC = '\x1B';
 const GS = '\x1D';
@@ -31,6 +33,16 @@ function bufAlign(n) {
 
 function bufBold(on) {
   return Buffer.from(`${ESC}E${on ? '\x01' : '\x00'}`, 'binary');
+}
+
+/** ESC ! n — bit 0x10 enables double-height mode. */
+export function bufDoubleHeight(on) {
+  return Buffer.from(`${ESC}!${on ? '\x10' : '\x00'}`, 'binary');
+}
+
+/** GS B n — n=1 enables white-on-black (inverse) text. */
+export function bufInverse(on) {
+  return Buffer.from(`${GS}B${on ? '\x01' : '\x00'}`, 'binary');
 }
 
 function bufLine(text) {
@@ -328,7 +340,7 @@ export async function sendToPrinter(restaurantId, host, port, buffer, label, opt
   const rid = restaurantId?.toString?.() ?? restaurantId;
   const type = opts.type || 'receipt';
 
-  if (PRINT_MODE === 'relay') {
+  if (getPrintMode() === 'relay') {
     const job = await queuePrintJob(rid, buffer, { type, label });
     if (_io && rid) {
       _io.to(`restaurant:${rid}`).emit('print:job', {
@@ -363,7 +375,7 @@ export async function printOrderReceipt(order, restaurantOrName) {
     const restaurantId = restaurant._id || restaurant.id;
     const label = `Order #${order?.orderNumber || order?._id}`;
     await sendToPrinter(restaurantId, settings.lanPrinterIp, settings.lanPrinterPort, buf, label);
-    console.log(`[printer] ${PRINT_MODE === 'relay' ? 'Queued' : 'Sent'} receipt for ${label}`);
+    console.log(`[printer] ${getPrintMode() === 'relay' ? 'Queued' : 'Sent'} receipt for ${label}`);
   } catch (err) {
     console.error('[printer] LAN print failed:', err.message);
   }

@@ -21,6 +21,7 @@ import {
   sendEscPosToLan,
   sendToPrinter,
 } from '../services/printer.service.js';
+import { printOrderKOT, buildEscPosKOT } from '../services/kot.service.js';
 import { sendPushForOrder, getOrderPushContext, sendPushForNewOrder } from '../services/push.service.js';
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
 import { hasPlanFeature } from '../config/plans.js';
@@ -686,6 +687,7 @@ export async function createOrder(req, res, next) {
       }
       sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
       await printOrderReceipt(order, restaurant);
+      await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
     }
 
     res.status(201).json(order);
@@ -894,6 +896,7 @@ export async function createManualOrder(req, res, next) {
     sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
 
     await printOrderReceipt(order, restaurant);
+    await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
 
     res.status(201).json(order);
   } catch (err) {
@@ -1901,13 +1904,13 @@ export async function splitBill(req, res, next) {
   }
 }
 
-/** POST body: { orderId, type: 'order' | 'bill' } — sends ESC/POS to LAN printer. */
+/** POST body: { orderId, type: 'order' | 'bill' | 'kot', kotSequence? } — sends ESC/POS to LAN printer. */
 export async function printOrderEscpos(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { type, orderId } = req.body || {};
-    if (!orderId || !['order', 'bill'].includes(type)) {
-      return res.status(400).json({ error: 'orderId and type (order|bill) required' });
+    const { type, orderId, kotSequence } = req.body || {};
+    if (!orderId || !['order', 'bill', 'kot'].includes(type)) {
+      return res.status(400).json({ error: 'orderId and type (order|bill|kot) required' });
     }
     const order = await Order.findOne({ _id: orderId, restaurantId }).lean();
     if (!order) return res.status(404).json({ error: 'Order not found' });
@@ -1916,6 +1919,36 @@ export async function printOrderEscpos(req, res, next) {
     if (settings.printerType !== 'lan' || !settings.lanPrinterIp) {
       return res.status(400).json({ error: 'LAN thermal printer not configured (Settings → Printer → LAN)' });
     }
+
+    if (type === 'kot') {
+      // Reprint logic: pick a snapshot from order.kotPrints[] if available.
+      let items, sequence;
+      const kotPrints = order.kotPrints || [];
+      if (typeof kotSequence === 'number') {
+        const entry = kotPrints.find((k) => k.sequence === kotSequence);
+        if (!entry) return res.status(404).json({ error: `KOT #${kotSequence} not found` });
+        items = entry.itemSnapshot;
+        sequence = entry.sequence;
+      } else if (kotPrints.length > 0) {
+        const last = kotPrints[kotPrints.length - 1];
+        items = last.itemSnapshot;
+        sequence = last.sequence;
+      }
+      // If no prior KOT exists (e.g. user hits reprint before any auto-fire),
+      // fall through to a fresh print of the current items.
+      const result = await printOrderKOT(order, restaurant, {
+        triggeredBy: 'manual-reprint',
+        isReprint: kotPrints.length > 0,
+        items,
+        sequence,
+        forceEnabled: true,
+      });
+      if (!result.printed) {
+        return res.status(500).json({ error: `KOT print failed: ${result.reason}` });
+      }
+      return res.json({ ok: true, sequence: result.sequence });
+    }
+
     const buf =
       type === 'bill'
         ? buildEscPosBillReceipt(order, restaurant)
@@ -1927,19 +1960,34 @@ export async function printOrderEscpos(req, res, next) {
   }
 }
 
-/** Raw ESC/POS bytes for Web Bluetooth printing from dashboard. Query: type=order|bill (default order). */
+/** Raw ESC/POS bytes for Web Bluetooth printing from dashboard. Query: type=order|bill|kot (default order). */
 export async function getOrderReceiptEscpos(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const { orderId } = req.params;
-    const type = req.query?.type === 'bill' ? 'bill' : 'order';
+    const rawType = req.query?.type;
+    const type = ['bill', 'kot'].includes(rawType) ? rawType : 'order';
     const order = await Order.findOne({ _id: orderId, restaurantId }).lean();
     if (!order) return res.status(404).json({ error: 'Order not found' });
     const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
-    const buf =
-      type === 'bill' ? buildEscPosBillReceipt(order, restaurant) : buildEscPosOrderReceipt(order, restaurant);
+
+    let buf;
+    if (type === 'bill') {
+      buf = buildEscPosBillReceipt(order, restaurant);
+    } else if (type === 'kot') {
+      const kotPrints = order.kotPrints || [];
+      const last = kotPrints[kotPrints.length - 1];
+      buf = buildEscPosKOT(order, restaurant, {
+        sequence: last ? last.sequence : 1,
+        isReprint: !!last,
+        items: last?.itemSnapshot,
+      });
+    } else {
+      buf = buildEscPosOrderReceipt(order, restaurant);
+    }
+
     res.set('Content-Type', 'application/octet-stream');
-    res.set('Content-Disposition', `inline; filename="receipt-${order.orderNumber || orderId}.bin"`);
+    res.set('Content-Disposition', `inline; filename="${type}-${order.orderNumber || orderId}.bin"`);
     res.send(Buffer.from(buf));
   } catch (err) {
     next(err);

@@ -8,6 +8,7 @@ import { printInvoiceViaBrowser } from '../../services/browserPrinter.js';
 import Button from '../ui/Button.jsx';
 import Input from '../ui/Input.jsx';
 import Alert from '../ui/Alert.jsx';
+import KotReprintMenu from './KotReprintMenu.jsx';
 
 const DISCOUNT_REASONS = [
   { value: 'complaint', label: 'Customer complaint' },
@@ -300,7 +301,15 @@ export default function BillManagementModal({ restaurantId, table, onClose, onRe
                 ) : (
                   bill.orders.map((order) => (
                     <div key={order._id} className="rounded-lg border border-gray-100 bg-gray-50 p-3 space-y-2">
-                      <div className="text-sm font-medium text-gray-800">Order #{order.orderNumber}</div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-sm font-medium text-gray-800">Order #{order.orderNumber}</div>
+                        <KotReprintMenu
+                          order={{ ...order, restaurantId }}
+                          printerType={printerType}
+                          onSuccess={(msg) => { setSuccess(msg); setTimeout(() => setSuccess(''), 3000); }}
+                          onError={(msg) => setError(msg)}
+                        />
+                      </div>
                       {(order.items || []).map((item, idx) => {
                         const voided = item.billAdjustment?.voided;
                         const key = `${order._id}-${idx}`;

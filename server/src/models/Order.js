@@ -154,6 +154,34 @@ const OrderSchema = new Schema(
     isReviewed: { type: Boolean, default: false },
     reviewPromptSentAt: { type: Date },
     printedAt: { type: Date },
+    /**
+     * Audit trail of KOT slips printed for this order.
+     * - sequence: 1 = initial auto-print, 2..N = subsequent reprints
+     * - itemSnapshot: items as they appeared on the slip (frozen at print time
+     *   so menu renames don't rewrite history)
+     */
+    kotPrints: {
+      type: [{
+        _id: false,
+        sequence: { type: Number, required: true },
+        isReprint: { type: Boolean, default: false },
+        triggeredBy: { type: String, enum: ['auto-punch', 'manual-reprint'] },
+        itemSnapshot: {
+          type: [{
+            _id: false,
+            name: { type: String },
+            quantity: { type: Number },
+            variantLabel: { type: String },
+            modifiers: [String],
+            specialInstructions: { type: String },
+            stationName: { type: String },
+          }],
+          default: undefined,
+        },
+        printedAt: { type: Date, default: Date.now },
+      }],
+      default: [],
+    },
     /** Aggregator dedupe key. Scoped by restaurantId + externalVendor. */
     externalOrderId: { type: String },
     externalVendor: { type: String, enum: ['swiggy', 'zomato'] },

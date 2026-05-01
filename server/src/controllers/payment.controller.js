@@ -12,6 +12,7 @@ import {
   getPublicPaymentConfig,
 } from '../services/payment.service.js';
 import { printOrderReceipt } from '../services/printer.service.js';
+import { printOrderKOT } from '../services/kot.service.js';
 import { sendPushForNewOrder } from '../services/push.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 
@@ -248,6 +249,7 @@ export async function verifyPayment(req, res, next) {
         // Print receipt
         const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
         await printOrderReceipt(order, restaurant);
+        await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
       } else {
         await order.save();
       }
@@ -391,6 +393,7 @@ export async function gatewayWebhook(req, res, next) {
           sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
           const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
           await printOrderReceipt(order, restaurant);
+          await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
         }
         await order.save();
       }
