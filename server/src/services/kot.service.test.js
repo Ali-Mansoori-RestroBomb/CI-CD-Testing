@@ -114,7 +114,7 @@ describe('KOT schema additions', () => {
 // buildEscPosKOT — pure-function builder tests (no DB required)
 // ---------------------------------------------------------------------------
 
-import { buildEscPosKOT } from './kot.service.js';
+import { buildEscPosKOT, buildEscPosKOTSample } from './kot.service.js';
 
 function bufContains(buf, needle) {
   return buf.indexOf(Buffer.from(needle, 'utf8')) !== -1;
@@ -260,8 +260,7 @@ describe('buildEscPosKOT', () => {
 });
 
 describe('buildEscPosKOTSample', () => {
-  test('buildEscPosKOTSample: returns a non-empty Buffer with two demo items', async () => {
-    const { buildEscPosKOTSample } = await import('./kot.service.js');
+  test('buildEscPosKOTSample: returns a non-empty Buffer with two demo items', () => {
     const buf = buildEscPosKOTSample({ name: 'Sample Cafe', settings: {} });
     assert.ok(Buffer.isBuffer(buf));
     assert.ok(buf.length > 50);
