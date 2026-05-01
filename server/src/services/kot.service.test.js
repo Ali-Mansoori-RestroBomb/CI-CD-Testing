@@ -108,13 +108,95 @@ describe('KOT schema additions', () => {
     const kotDisabled = r.settings?.kot?.enabled === false;
     assert.equal(kotDisabled, false, 'legacy doc must NOT count as disabled');
   });
+
+  // ── printOrderKOT — print lifecycle tests ──────────────────────────────────
+
+  async function makeRestaurant(overrides = {}) {
+    const Restaurant = mongoose.model('Restaurant');
+    return await Restaurant.create({
+      name: 'Test Cafe',
+      slug: 'test-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      owner: {
+        name: 'Owner',
+        email: 'owner-' + Date.now() + '@test.com',
+        phone: '9999999999',
+        passwordHash: 'hash',
+      },
+      plan: { tier: 'starter', isActive: true },
+      settings: {
+        printerType: 'lan',
+        lanPrinterIp: '10.0.0.99',
+        lanPrinterPort: 9100,
+        ...overrides,
+      },
+    });
+  }
+
+  async function makeOrder(restaurantId, items = [{ name: 'Tea', quantity: 1, price: 20 }]) {
+    const Order = mongoose.model('Order');
+    return await Order.create({
+      restaurantId,
+      customerName: 'Test',
+      orderType: 'dine_in',
+      items,
+      subtotal: 20, total: 20, status: 'received',
+    });
+  }
+
+  test('printOrderKOT: appends kotPrints[] entry on success (relay mode)', async () => {
+    process.env.PRINT_MODE = 'relay';
+    const r = await makeRestaurant();
+    const o = await makeOrder(r._id);
+    const result = await printOrderKOT(o, r, { triggeredBy: 'auto-punch' });
+    assert.equal(result.printed, true);
+    assert.equal(result.sequence, 1);
+    const reloaded = await mongoose.model('Order').findById(o._id).lean();
+    assert.equal(reloaded.kotPrints.length, 1);
+    assert.equal(reloaded.kotPrints[0].sequence, 1);
+    assert.equal(reloaded.kotPrints[0].triggeredBy, 'auto-punch');
+    assert.equal(reloaded.kotPrints[0].isReprint, false);
+    assert.ok(reloaded.kotPrints[0].itemSnapshot.length === 1);
+    const PrintJob = mongoose.model('PrintJob');
+    const jobs = await PrintJob.find({ restaurantId: r._id, type: 'kot' });
+    assert.equal(jobs.length, 1);
+  });
+
+  test('printOrderKOT: skips silently when settings.kot.enabled === false', async () => {
+    process.env.PRINT_MODE = 'relay';
+    const r = await makeRestaurant({ kot: { enabled: false } });
+    const o = await makeOrder(r._id);
+    const result = await printOrderKOT(o, r, { triggeredBy: 'auto-punch' });
+    assert.equal(result.printed, false);
+    assert.equal(result.reason, 'disabled');
+    const reloaded = await mongoose.model('Order').findById(o._id).lean();
+    assert.equal(reloaded.kotPrints.length, 0);
+  });
+
+  test('printOrderKOT: skips silently when printerType !== "lan"', async () => {
+    process.env.PRINT_MODE = 'relay';
+    const r = await makeRestaurant({ printerType: 'browser' });
+    const o = await makeOrder(r._id);
+    const result = await printOrderKOT(o, r, { triggeredBy: 'auto-punch' });
+    assert.equal(result.printed, false);
+    assert.equal(result.reason, 'no_lan_printer');
+    const reloaded = await mongoose.model('Order').findById(o._id).lean();
+    assert.equal(reloaded.kotPrints.length, 0);
+  });
+
+  test('printOrderKOT: skips silently when no printer configured', async () => {
+    process.env.PRINT_MODE = 'relay';
+    const r = await makeRestaurant({ printerType: 'none', lanPrinterIp: undefined });
+    const o = await makeOrder(r._id);
+    const result = await printOrderKOT(o, r, { triggeredBy: 'auto-punch' });
+    assert.equal(result.printed, false);
+  });
 });
 
 // ---------------------------------------------------------------------------
 // buildEscPosKOT — pure-function builder tests (no DB required)
 // ---------------------------------------------------------------------------
 
-import { buildEscPosKOT, buildEscPosKOTSample } from './kot.service.js';
+import { buildEscPosKOT, buildEscPosKOTSample, printOrderKOT } from './kot.service.js';
 
 function bufContains(buf, needle) {
   return buf.indexOf(Buffer.from(needle, 'utf8')) !== -1;

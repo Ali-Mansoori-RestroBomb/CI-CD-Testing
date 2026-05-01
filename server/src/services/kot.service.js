@@ -1,4 +1,5 @@
-import { bufDoubleHeight, bufInverse } from './printer.service.js';
+import { bufDoubleHeight, bufInverse, sendToPrinter } from './printer.service.js';
+import Order from '../models/Order.js';
 
 const ESC = '\x1B';
 const GS = '\x1D';
@@ -137,4 +138,82 @@ export function buildEscPosKOTSample(restaurant) {
     ],
   };
   return buildEscPosKOT(fakeOrder, restaurant, { sequence: 1, isReprint: false });
+}
+
+/**
+ * Auto-fire (or manual reprint) a KOT for an order.
+ *
+ * @param {object} order Mongoose doc or lean object — must have ._id
+ * @param {object} restaurant lean or doc with name, settings, _id
+ * @param {object} opts
+ *   - triggeredBy: 'auto-punch' | 'manual-reprint'
+ *   - items?: ItemSnapshot[]   — provided on reprint to replay a frozen slip
+ *   - sequence?: number        — explicit sequence (reprint of a specific past slip)
+ *   - isReprint?: boolean      — defaults to (triggeredBy === 'manual-reprint')
+ *
+ * Returns { printed, sequence?, itemCount?, reason? }
+ *
+ * Side effects on success: pushes a new entry to Order.kotPrints[] and saves the order.
+ * On failure: logs, no schema mutation, no throw — caller's flow is never blocked.
+ */
+export async function printOrderKOT(order, restaurant, opts = {}) {
+  const settings = restaurant?.settings || {};
+
+  // Skip rules — silent no-op, never throw.
+  if (settings.kot?.enabled === false) {
+    return { printed: false, reason: 'disabled' };
+  }
+  if (!settings.printerType || settings.printerType === 'none') {
+    return { printed: false, reason: 'no_printer' };
+  }
+  if (settings.printerType !== 'lan' || !settings.lanPrinterIp) {
+    // Bluetooth / network / browser prints are manual click-to-print.
+    return { printed: false, reason: 'no_lan_printer' };
+  }
+
+  const isReprint = opts.isReprint ?? (opts.triggeredBy === 'manual-reprint');
+  const existing = Array.isArray(order.kotPrints) ? order.kotPrints : [];
+  const sequence = opts.sequence ?? (existing.length + 1);
+
+  const buildOpts = { sequence, isReprint, items: opts.items };
+  let buffer;
+  try {
+    buffer = buildEscPosKOT(order, restaurant, buildOpts);
+  } catch (err) {
+    console.error('[kot] build failed:', err.message);
+    return { printed: false, reason: 'build_failed' };
+  }
+
+  const restaurantId = restaurant._id || restaurant.id;
+  const label = `KOT for ${order.orderNumber || order._id}${isReprint ? ' (reprint)' : ''}`;
+
+  try {
+    await sendToPrinter(restaurantId, settings.lanPrinterIp, settings.lanPrinterPort, buffer, label, { type: 'kot' });
+  } catch (err) {
+    console.error('[kot] print failed:', err.message);
+    return { printed: false, reason: 'print_failed' };
+  }
+
+  // Stamp audit. For reprints we still append (audit trail), but the snapshot
+  // is whatever was sent — either the explicit replay or a fresh items dump.
+  const itemSnapshot = opts.items?.length ? opts.items : snapshotFromOrderItems(order.items);
+  try {
+    await Order.findByIdAndUpdate(order._id, {
+      $push: {
+        kotPrints: {
+          sequence,
+          isReprint,
+          triggeredBy: opts.triggeredBy || (isReprint ? 'manual-reprint' : 'auto-punch'),
+          itemSnapshot,
+          printedAt: new Date(),
+        },
+      },
+    });
+  } catch (err) {
+    console.error('[kot] audit-write failed:', err.message);
+    // Don't fail the call — the slip already printed.
+  }
+
+  console.log(`[kot] ${isReprint ? 'Reprinted' : 'Printed'} ${label}`);
+  return { printed: true, sequence, itemCount: itemSnapshot.length };
 }
