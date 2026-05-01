@@ -269,6 +269,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       <KotReprintMenu
         key={`${order._id}-kot`}
         order={{ ...order, restaurantId: order.restaurantId || restaurantId }}
+        printerType={printerType}
         onSuccess={() => {}}
         onError={(msg) => setError(msg)}
       />

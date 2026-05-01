@@ -305,6 +305,7 @@ export default function BillManagementModal({ restaurantId, table, onClose, onRe
                         <div className="text-sm font-medium text-gray-800">Order #{order.orderNumber}</div>
                         <KotReprintMenu
                           order={{ ...order, restaurantId }}
+                          printerType={printerType}
                           onSuccess={(msg) => { setSuccess(msg); setTimeout(() => setSuccess(''), 3000); }}
                           onError={(msg) => setError(msg)}
                         />
