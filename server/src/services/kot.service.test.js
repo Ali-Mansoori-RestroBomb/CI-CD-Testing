@@ -89,4 +89,23 @@ describe('KOT schema additions', () => {
     });
     assert.equal(job.type, 'kot');
   });
+
+  it('legacy restaurant without settings.kot reads as kot-enabled via "=== false" check', async () => {
+    // Simulate a doc saved before this commit: no settings.kot key in raw BSON.
+    // Bypass Mongoose defaults by writing the raw object via the underlying collection.
+    const raw = {
+      name: 'Legacy Cafe',
+      slug: 'legacy-' + Date.now(),
+      plan: { tier: 'starter', isActive: true },
+      settings: { currency: 'INR' }, // no `kot` key
+    };
+    await mongoose.model('Restaurant').collection.insertOne(raw);
+
+    const r = await mongoose.model('Restaurant').findOne({ slug: raw.slug }).lean();
+    // The Mongoose default is NOT applied retroactively — the field stays undefined.
+    assert.equal(r.settings?.kot, undefined);
+    // Consumer pattern: kot is enabled unless explicitly === false.
+    const kotDisabled = r.settings?.kot?.enabled === false;
+    assert.equal(kotDisabled, false, 'legacy doc must NOT count as disabled');
+  });
 });

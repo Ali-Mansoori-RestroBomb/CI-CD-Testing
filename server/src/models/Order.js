@@ -162,17 +162,22 @@ const OrderSchema = new Schema(
      */
     kotPrints: {
       type: [{
+        _id: false,
         sequence: { type: Number, required: true },
         isReprint: { type: Boolean, default: false },
         triggeredBy: { type: String, enum: ['auto-punch', 'manual-reprint'] },
-        itemSnapshot: [{
-          name: String,
-          quantity: Number,
-          variantLabel: String,
-          modifiers: [String],
-          specialInstructions: String,
-          stationName: String,
-        }],
+        itemSnapshot: {
+          type: [{
+            _id: false,
+            name: { type: String },
+            quantity: { type: Number },
+            variantLabel: { type: String },
+            modifiers: [String],
+            specialInstructions: { type: String },
+            stationName: { type: String },
+          }],
+          default: undefined,
+        },
         printedAt: { type: Date, default: Date.now },
       }],
       default: [],
