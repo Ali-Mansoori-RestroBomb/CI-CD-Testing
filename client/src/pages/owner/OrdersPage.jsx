@@ -14,6 +14,7 @@ import { isBluetoothSupported, printEscPosViaBluetooth } from '../../services/bl
 import { isWebUsbSupported, printEscPosViaUsb } from '../../services/webUsbPrinter.js';
 import { printOrderReceiptViaBrowser } from '../../services/browserPrinter.js';
 import OrderDetailDrawer from './OrderDetailDrawer.jsx';
+import KotReprintMenu from '../../components/owner/KotReprintMenu.jsx';
 import useAggregatorRing from '../../hooks/useAggregatorRing.js';
 import AggregatorRingModal from '../../components/aggregator/AggregatorRingModal.jsx';
 import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx';
@@ -244,7 +245,6 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   };
 
   const renderPrintButtons = (order) => {
-    if (printerType === 'none') return null;
     const buttons = [];
     const addBtn = (label, handler, key) => buttons.push(
       <button key={key} disabled={!!printBusyKey} onClick={(e) => { e.stopPropagation(); handler(); }}
@@ -252,17 +252,27 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
         {printBusyKey === key ? 'Printing…' : label}
       </button>
     );
-    if (printerType === 'lan') {
-      addBtn('Print receipt', () => printLanEscpos(order._id, 'order'), `${order._id}-lan-order`);
-      addBtn('Print bill', () => printLanEscpos(order._id, 'bill'), `${order._id}-lan-bill`);
-    } else if (printerType === 'browser') {
-      addBtn('Print receipt', () => printBrowserReceipt(order, 'order'), `${order._id}-br-order`);
-      addBtn('Print bill', () => printBrowserReceipt(order, 'bill'), `${order._id}-br-bill`);
-    } else if (printerType === 'usb') {
-      addBtn('Print (USB)', () => printUsbEscpos(order._id, 'order'), `${order._id}-usb-order`);
-    } else if (printerType === 'local') {
-      addBtn('Print (BT)', () => printBluetoothEscpos(order._id, 'order'), `${order._id}-bt-order`);
+    if (printerType !== 'none') {
+      if (printerType === 'lan') {
+        addBtn('Print receipt', () => printLanEscpos(order._id, 'order'), `${order._id}-lan-order`);
+        addBtn('Print bill', () => printLanEscpos(order._id, 'bill'), `${order._id}-lan-bill`);
+      } else if (printerType === 'browser') {
+        addBtn('Print receipt', () => printBrowserReceipt(order, 'order'), `${order._id}-br-order`);
+        addBtn('Print bill', () => printBrowserReceipt(order, 'bill'), `${order._id}-br-bill`);
+      } else if (printerType === 'usb') {
+        addBtn('Print (USB)', () => printUsbEscpos(order._id, 'order'), `${order._id}-usb-order`);
+      } else if (printerType === 'local') {
+        addBtn('Print (BT)', () => printBluetoothEscpos(order._id, 'order'), `${order._id}-bt-order`);
+      }
     }
+    buttons.push(
+      <KotReprintMenu
+        key={`${order._id}-kot`}
+        order={{ ...order, restaurantId: order.restaurantId || restaurantId }}
+        onSuccess={() => {}}
+        onError={(msg) => setError(msg)}
+      />
+    );
     return buttons;
   };
 
