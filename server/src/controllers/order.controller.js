@@ -21,7 +21,7 @@ import {
   sendEscPosToLan,
   sendToPrinter,
 } from '../services/printer.service.js';
-import { printOrderKOT } from '../services/kot.service.js';
+import { printOrderKOT, buildEscPosKOT } from '../services/kot.service.js';
 import { sendPushForOrder, getOrderPushContext, sendPushForNewOrder } from '../services/push.service.js';
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
 import { hasPlanFeature } from '../config/plans.js';
@@ -1960,19 +1960,34 @@ export async function printOrderEscpos(req, res, next) {
   }
 }
 
-/** Raw ESC/POS bytes for Web Bluetooth printing from dashboard. Query: type=order|bill (default order). */
+/** Raw ESC/POS bytes for Web Bluetooth printing from dashboard. Query: type=order|bill|kot (default order). */
 export async function getOrderReceiptEscpos(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const { orderId } = req.params;
-    const type = req.query?.type === 'bill' ? 'bill' : 'order';
+    const rawType = req.query?.type;
+    const type = ['bill', 'kot'].includes(rawType) ? rawType : 'order';
     const order = await Order.findOne({ _id: orderId, restaurantId }).lean();
     if (!order) return res.status(404).json({ error: 'Order not found' });
     const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
-    const buf =
-      type === 'bill' ? buildEscPosBillReceipt(order, restaurant) : buildEscPosOrderReceipt(order, restaurant);
+
+    let buf;
+    if (type === 'bill') {
+      buf = buildEscPosBillReceipt(order, restaurant);
+    } else if (type === 'kot') {
+      const kotPrints = order.kotPrints || [];
+      const last = kotPrints[kotPrints.length - 1];
+      buf = buildEscPosKOT(order, restaurant, {
+        sequence: last ? last.sequence : 1,
+        isReprint: !!last,
+        items: last?.itemSnapshot,
+      });
+    } else {
+      buf = buildEscPosOrderReceipt(order, restaurant);
+    }
+
     res.set('Content-Type', 'application/octet-stream');
-    res.set('Content-Disposition', `inline; filename="receipt-${order.orderNumber || orderId}.bin"`);
+    res.set('Content-Disposition', `inline; filename="${type}-${order.orderNumber || orderId}.bin"`);
     res.send(Buffer.from(buf));
   } catch (err) {
     next(err);
