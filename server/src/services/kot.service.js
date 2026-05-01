@@ -173,6 +173,11 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
 
   const isReprint = opts.isReprint ?? (opts.triggeredBy === 'manual-reprint');
   const existing = Array.isArray(order.kotPrints) ? order.kotPrints : [];
+  // NOTE: sequence is derived from in-memory kotPrints, not atomically from MongoDB.
+  // In a single-process server this is safe — the only realistic concurrent path is
+  // a duplicate webhook retry, which would also be deduped at the controller level.
+  // If we ever go multi-process for prints, switch this to an aggregation-pipeline
+  // $push with { $add: [{ $size: '$kotPrints' }, 1] }.
   const sequence = opts.sequence ?? (existing.length + 1);
 
   const buildOpts = { sequence, isReprint, items: opts.items };
@@ -215,5 +220,6 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
   }
 
   console.log(`[kot] ${isReprint ? 'Reprinted' : 'Printed'} ${label}`);
-  return { printed: true, sequence, itemCount: itemSnapshot.length };
+  const itemCount = itemSnapshot.reduce((sum, it) => sum + Number(it.quantity || 0), 0);
+  return { printed: true, sequence, itemCount };
 }
