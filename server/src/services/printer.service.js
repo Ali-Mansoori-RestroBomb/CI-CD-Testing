@@ -33,6 +33,16 @@ function bufBold(on) {
   return Buffer.from(`${ESC}E${on ? '\x01' : '\x00'}`, 'binary');
 }
 
+/** ESC ! n — bit 0x10 enables double-height mode. */
+export function bufDoubleHeight(on) {
+  return Buffer.from([0x1B, 0x21, on ? 0x10 : 0x00]);
+}
+
+/** GS B n — n=1 enables white-on-black (inverse) text. */
+export function bufInverse(on) {
+  return Buffer.from([0x1D, 0x42, on ? 0x01 : 0x00]);
+}
+
 function bufLine(text) {
   const s = String(text ?? '').replace(/[^\x20-\x7E\n\r\u20B9]/g, '?');
   return Buffer.from(`${s}\n`, 'utf8');
