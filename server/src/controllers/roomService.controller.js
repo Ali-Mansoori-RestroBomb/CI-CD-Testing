@@ -3,6 +3,7 @@ import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
 import { generateTableToken, getQrUrlForToken } from '../services/qr.service.js';
 import { printOrderReceipt } from '../services/printer.service.js';
+import { printOrderKOT } from '../services/kot.service.js';
 import { sendPushForNewOrder } from '../services/push.service.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { getTableLimit, hasPlanFeature } from '../config/plans.js';
@@ -134,6 +135,7 @@ export async function approveOrder(req, res, next) {
     }
     sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
     await printOrderReceipt(order, restaurant);
+    await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
     res.json(order);
   } catch (err) {
     next(err);
