@@ -187,6 +187,12 @@ const OrderSchema = new Schema(
     externalVendor: { type: String, enum: ['swiggy', 'zomato'] },
     /** Raw Dyno webhook payload — kept for debugging + reconciliation. */
     externalRawPayload: { type: Schema.Types.Mixed },
+    /** Polling-based action state machine for Dyno aggregator orders.
+     *  0=new, 1=please-accept, 2=accepted, 3=please-ready, 4=ready,
+     *  5=please-reject (TBD pending Dyno confirmation), 6=rejected (TBD). */
+    dynoStatusCode: { type: Number, default: 0 },
+    dynoStatusResponse: { type: Schema.Types.Mixed },
+    dynoStatusUpdatedAt: { type: Date },
   },
   { timestamps: true }
 );
@@ -211,6 +217,11 @@ OrderSchema.index({ 'payment.gatewayOrderId': 1 }, { sparse: true });
 OrderSchema.index(
   { restaurantId: 1, externalVendor: 1, externalOrderId: 1 },
   { unique: true, sparse: true }
+);
+
+OrderSchema.index(
+  { restaurantId: 1, dynoStatusCode: 1, dynoStatusUpdatedAt: -1 },
+  { sparse: true }
 );
 
 export default mongoose.model('Order', OrderSchema);

@@ -303,6 +303,13 @@ const RestaurantSchema = new Schema(
         accessTokenEncrypted: { type: String },
         swiggyResId: { type: String },
         zomatoResId: { type: String },
+        /** Token-in-path auth (Phase 1 rewrite, 2026-05-02 spec). */
+        tokenSecret: { type: String },
+        tokenIssuedAt: { type: Date },
+        tokenLastUsedAt: { type: Date },
+        /** Owner-toggled request flags — drive the GET polling responses. */
+        requestOrderHistory: { type: Boolean, default: false },
+        requestAllItems: { type: Boolean, default: false },
         swiggy: {
           connectedAt: { type: Date },
           pausedUntil: { type: Date },
