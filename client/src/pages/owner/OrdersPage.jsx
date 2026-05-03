@@ -18,6 +18,7 @@ import KotReprintMenu from '../../components/owner/KotReprintMenu.jsx';
 import useAggregatorRing from '../../hooks/useAggregatorRing.js';
 import AggregatorRingModal from '../../components/aggregator/AggregatorRingModal.jsx';
 import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx';
+import DynoSyncStatus from '../../components/aggregator/DynoSyncStatus.jsx';
 
 const PAGE_SIZE = 25;
 
@@ -122,6 +123,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   const [riders, setRiders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [typeTab, setTypeTab] = useState('all');
   const [datePreset, setDatePreset] = useState('today');
@@ -318,6 +320,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       </div>
 
       {error && <Alert variant="error" className="mt-4">{error}</Alert>}
+      {success && <Alert variant="success" className="mt-4">{success}</Alert>}
 
       {/* Summary */}
       {!isRoomOnlyPage && (
@@ -456,6 +459,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                         <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
                           {order.status?.replace(/_/g, ' ')}
                         </Badge>
+                        <DynoSyncStatus order={order} />
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
@@ -495,9 +499,12 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                     <span className="font-mono text-sm font-semibold text-gray-900">
                       {order.orderType === 'counter' && order.tokenNumber ? `Token #${order.tokenNumber}` : `#${order.orderNumber}`}
                     </span>
-                    <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
-                      {order.status?.replace(/_/g, ' ')}
-                    </Badge>
+                    <div className="flex flex-col items-end gap-1">
+                      <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
+                        {order.status?.replace(/_/g, ' ')}
+                      </Badge>
+                      <DynoSyncStatus order={order} />
+                    </div>
                   </div>
                   <p className="mt-1 text-[11px] text-gray-400">{formatOrderDate(order.createdAt)}</p>
                   <p className="mt-2 text-sm font-medium text-gray-900">{order.customerName || '—'}</p>
@@ -563,7 +570,12 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
         />
       )}
       <AudioUnlockBanner />
-      <AggregatorRingModal order={pendingOrder} secondsRemaining={secondsRemaining} onResolved={dismiss} />
+      <AggregatorRingModal
+        order={pendingOrder}
+        secondsRemaining={secondsRemaining}
+        onResolved={dismiss}
+        onReject={() => setSuccess("Reject sent to Dyno — confirm in Dyno's app if the order doesn't clear within 1 minute.")}
+      />
     </div>
   );
 }

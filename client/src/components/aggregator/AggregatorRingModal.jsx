@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import axios from '../../api/axiosInstance.js';
 
-export default function AggregatorRingModal({ order, secondsRemaining, onResolved }) {
+export default function AggregatorRingModal({ order, secondsRemaining, onResolved, onReject }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
@@ -17,6 +17,9 @@ export default function AggregatorRingModal({ order, secondsRemaining, onResolve
         `/restaurants/${order.restaurantId}/orders/${order.orderId}/status`,
         { status }
       );
+      if (status === 'cancelled') {
+        onReject?.();
+      }
       onResolved?.();
     } catch (e) {
       setErr(e.response?.data?.error || 'Failed to update order');
