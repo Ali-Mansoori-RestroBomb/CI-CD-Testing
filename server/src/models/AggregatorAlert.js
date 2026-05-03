@@ -16,6 +16,8 @@ const AggregatorAlertSchema = new Schema(
         'sync_failed',
         'parse_failed',
         'orphan_webhook',
+        'reject_unconfirmed',
+        'dyno_error',
       ],
       required: true,
     },

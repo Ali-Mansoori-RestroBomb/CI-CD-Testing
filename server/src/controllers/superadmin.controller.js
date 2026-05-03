@@ -6,6 +6,7 @@ import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { hashPassword, generateSecurePassword } from '../services/auth.service.js';
 import { isEmailConfigured, sendRestaurantOwnerCredentials } from '../services/email.service.js';
 import { PLAN_FEATURES, applySegmentTemplate, isPlanTemplateAllowedForSegment } from '../config/plans.js';
+import { generateDynoToken } from '../utils/dynoToken.js';
 
 const ALLOWED_FEATURE_KEYS = Object.keys(PLAN_FEATURES.starter);
 const VALID_TIERS = ['starter', 'growth', 'pro', 'enterprise', 'custom'];
@@ -516,6 +517,35 @@ export async function createRestaurant(req, res, next) {
     res.status(201).json(payload);
   } catch (err) {
     next(err);
+  }
+}
+
+export async function rotateDynoToken(req, res) {
+  const { rid } = req.params;
+  try {
+    const restaurant = await Restaurant.findById(rid);
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+
+    const { token, sec } = generateDynoToken({ restaurantId: rid });
+    restaurant.integrations = restaurant.integrations || {};
+    restaurant.integrations.dyno = restaurant.integrations.dyno || {};
+    restaurant.integrations.dyno.tokenSecret = sec;
+    restaurant.integrations.dyno.tokenIssuedAt = new Date();
+    restaurant.integrations.dyno.tokenLastUsedAt = null;
+    await restaurant.save();
+
+    const baseUrl =
+      process.env.PUBLIC_API_BASE_URL ||
+      process.env.API_BASE_URL ||
+      'https://api.restrobomb.com';
+    const tokenUrl = `${baseUrl}/api/v1/webhooks/aggregator/dyno/${token}/orders`;
+
+    res.json({
+      tokenUrl,
+      issuedAt: restaurant.integrations.dyno.tokenIssuedAt,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 }
 

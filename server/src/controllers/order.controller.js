@@ -30,58 +30,8 @@ import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.
 import { deductRecipeStock } from '../services/inventory.service.js';
 import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
 import { scheduleBrainCustomerMemoryUpdate } from '../services/customerMemory.service.js';
-import { createQueue } from '../services/dynoSyncQueue.js';
-import dynoClient, { resolveToken } from '../services/dynoClient.js';
-import swiggyAdapter from '../adapters/swiggyAdapter.js';
-import zomatoAdapter from '../adapters/zomatoAdapter.js';
 import AggregatorAlert from '../models/AggregatorAlert.js';
-
-const DYNO_ADAPTERS = { swiggy: swiggyAdapter, zomato: zomatoAdapter };
-
-let _orderSyncQueue = null;
-function getOrderSyncQueue() {
-  if (_orderSyncQueue) return _orderSyncQueue;
-  _orderSyncQueue = createQueue({
-    handler: async (job) => {
-      const { vendor, resId, token, path, body } = job;
-      return dynoClient.post(vendor, path, body, { resId, accessToken: token });
-    },
-    onFailure: async (job, info) => {
-      try {
-        await AggregatorAlert.create({
-          restaurantId: job.restaurantId,
-          orderId: job.orderId,
-          type: 'sync_failed',
-          payload: { vendor: job.vendor, path: job.path, ...info },
-        });
-      } catch (err) {
-        console.error('failed to log sync_failed alert', err);
-      }
-    },
-  });
-  return _orderSyncQueue;
-}
-
-async function enqueueDynoStatusSync(order, restaurant) {
-  if (order.source !== 'swiggy' && order.source !== 'zomato') return;
-  const adapter = DYNO_ADAPTERS[order.source];
-  const mapped = adapter.mapOutgoingStatus(order.status);
-  if (!mapped) return;
-  const token = resolveToken(restaurant);
-  const resId = order.source === 'swiggy'
-    ? restaurant.integrations?.dyno?.swiggyResId
-    : restaurant.integrations?.dyno?.zomatoResId;
-  if (!token || !resId) return;
-  getOrderSyncQueue().enqueue({
-    vendor: order.source,
-    resId,
-    token,
-    path: mapped.path,
-    body: { ...(mapped.body || {}), orderId: order.externalOrderId },
-    restaurantId: String(restaurant._id),
-    orderId: String(order._id),
-  });
-}
+import { setDynoTargetStatus } from '../services/dynoStatusTransition.service.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -1633,16 +1583,18 @@ export async function updateOrderStatus(req, res, next) {
       return res.status(400).json({ error: 'Valid status required' });
     }
     const update = { status };
+    // Fetch pre-update state: status (for ring cancel logic) + items (for ETA on preparing).
+    const preUpdateOrder = await Order.findOne({ _id: orderId, restaurantId }).select('status items source').lean();
+    const wasPendingApproval = preUpdateOrder?.status === 'pending_approval';
     if (status === 'preparing') {
       update.preparingAt = new Date();
-      const existingOrder = await Order.findOne({ _id: orderId, restaurantId }).select('items').lean();
-      if (existingOrder?.items?.length) {
-        const menuItemIds = [...new Set((existingOrder.items || []).map((i) => i.menuItemId).filter(Boolean))];
+      if (preUpdateOrder?.items?.length) {
+        const menuItemIds = [...new Set((preUpdateOrder.items || []).map((i) => i.menuItemId).filter(Boolean))];
         const menuItems = await MenuItem.find({ _id: { $in: menuItemIds }, restaurantId })
           .select('_id prepTime')
           .lean();
         const prepTimeByItem = Object.fromEntries(menuItems.map((m) => [m._id.toString(), m.prepTime ?? 10]));
-        const orderItemsWithPrepTime = (existingOrder.items || []).map((i) => ({
+        const orderItemsWithPrepTime = (preUpdateOrder.items || []).map((i) => ({
           menuItemId: i.menuItemId,
           prepTime: prepTimeByItem[i.menuItemId?.toString()] ?? 10,
         }));
@@ -1671,18 +1623,36 @@ export async function updateOrderStatus(req, res, next) {
       return res.status(404).json({ error: 'Order not found' });
     }
 
-    // Aggregator sync: push status to Dyno and cancel any pending ring.
+    // Aggregator sync: record target Dyno status code + cancel any pending ring.
     if (order.source === 'swiggy' || order.source === 'zomato') {
       try {
-        const restaurant = await Restaurant.findById(order.restaurantId);
-        await enqueueDynoStatusSync(order, restaurant);
-        if (order.status !== 'pending_approval') {
+        let targetCode = null;
+        if (status === 'received') targetCode = 1;
+        else if (status === 'ready') targetCode = 3;
+        else if (status === 'cancelled') targetCode = 5;
+
+        if (targetCode != null) {
+          await setDynoTargetStatus(order._id, targetCode);
+        }
+
+        if (targetCode === 5) {
+          await AggregatorAlert.create({
+            restaurantId: order.restaurantId,
+            type: 'reject_unconfirmed',
+            payload: { orderId: order._id, externalOrderId: order.externalOrderId },
+          }).catch(() => {});
+        }
+
+        // Only cancel ring on the transition OUT of pending_approval.
+        // Use the pre-update status so that subsequent kitchen-side updates
+        // (e.g. received → preparing) don't re-invoke cancel().
+        if (wasPendingApproval) {
           const { getRingService } = await import('../services/aggregatorRing.singleton.js');
-          const reason = order.status === 'cancelled' ? 'rejected' : 'accepted';
+          const reason = status === 'cancelled' ? 'rejected' : 'accepted';
           getRingService().cancel(String(order._id), reason);
         }
       } catch (err) {
-        console.error('aggregator sync hook failed', err);
+        console.error('[dyno] updateOrderStatus aggregator hook failed:', err.message);
       }
     }
 

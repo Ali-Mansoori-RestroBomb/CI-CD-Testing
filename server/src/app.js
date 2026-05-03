@@ -144,8 +144,8 @@ app.post(
   paymentWebhook.gatewayWebhook
 );
 
-// Dyno aggregator webhooks: HMAC over raw bytes, so mount before express.json().
-// The router applies its own express.raw parser + verifyDynoHmac middleware.
+// Dyno aggregator webhooks: token-in-path auth (verifyDynoToken middleware).
+// Healthcheck is public; all other endpoints are gated by /:token.
 app.use('/api/v1/webhooks/aggregator', aggregatorWebhookRoutes);
 // JSON body: 1MB global; 10MB only for upload-photo (base64 images)
 app.use((req, res, next) => {

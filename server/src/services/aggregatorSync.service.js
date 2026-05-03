@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 import swiggyAdapter from '../adapters/swiggyAdapter.js';
 import zomatoAdapter from '../adapters/zomatoAdapter.js';
-import { resolveToken } from './dynoClient.js';
+import { setDynoTargetStatus } from './dynoStatusTransition.service.js';
 
 const ADAPTERS = { swiggy: swiggyAdapter, zomato: zomatoAdapter };
 
@@ -15,10 +15,10 @@ function logAlertError(where, err) {
  * not invariants, so no transaction is required.
  *
  * @param {object} payload { vendor, orderId, resId, status, data }
- * @param {object} deps    { dynoClient, ringService, emit }
+ * @param {object} deps    { ringService, emit }
  * @returns {object}       { status: 'created'|'duplicate'|'orphan'|'parse_failed' }
  */
-export async function ingestOne(payload, { dynoClient, ringService, emit }) {
+export async function ingestOne(payload, { ringService, emit }) {
   const vendor = payload.vendor;
   const adapter = ADAPTERS[vendor];
   if (!adapter) return { status: 'parse_failed', reason: 'unknown_vendor' };
@@ -139,20 +139,8 @@ export async function ingestOne(payload, { dynoClient, ringService, emit }) {
   }
 
   if (autoAccept) {
-    const token = resolveToken(restaurant);
-    const resId = vendor === 'swiggy' ? restaurant.integrations.dyno.swiggyResId : restaurant.integrations.dyno.zomatoResId;
-    Promise.resolve(dynoClient.acceptOrder?.(vendor, resId, normalized.externalOrderId, token))
-      .then((res) => {
-        if (res && res.ok === false) {
-          return AggregatorAlert.create({
-            restaurantId: restaurant._id,
-            orderId: created._id,
-            type: 'sync_failed',
-            payload: { vendor, action: 'auto_accept', status: res.status, body: res.body },
-          });
-        }
-      })
-      .catch((e) => logAlertError('sync_failed', e));
+    // Auto-accept: set dynoStatusCode=1 so the next GET /orders/status poll returns "accepted".
+    setDynoTargetStatus(created._id, 1).catch((e) => logAlertError('setDynoTargetStatus', e));
   } else {
     ringService.start(String(created._id), String(restaurant._id));
   }

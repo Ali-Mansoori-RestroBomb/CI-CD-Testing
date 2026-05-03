@@ -70,7 +70,7 @@ npm test           # headless
 npm run test:headed
 npm run test:ui    # Playwright UI mode
 ```
-E2E requires `.env.e2e` in `e2e/` with `E2E_BASE_URL_DASHBOARD`, `E2E_BASE_URL_PWA`, `E2E_API_BASE_URL`. Tests run sequentially (workers: 1) because they share DB state. The Dyno aggregator smoke (`aggregator-smoke.spec.js`) additionally reads `DYNO_WEBHOOK_SECRET`, `E2E_SWIGGY_RES_ID`, `E2E_SWIGGY_ITEM_ID` and auto-skips when the two IDs are unset.
+E2E requires `.env.e2e` in `e2e/` with `E2E_BASE_URL_DASHBOARD`, `E2E_BASE_URL_PWA`, `E2E_API_BASE_URL`. Tests run sequentially (workers: 1) because they share DB state. The Dyno aggregator smoke (`aggregator-smoke.spec.js`) additionally reads `E2E_SWIGGY_RES_ID`, `E2E_SWIGGY_ITEM_ID` and auto-skips when the two IDs are unset.
 
 ## Environment Variables
 
@@ -85,9 +85,7 @@ E2E requires `.env.e2e` in `e2e/` with `E2E_BASE_URL_DASHBOARD`, `E2E_BASE_URL_P
 - `CLAUDE_API_KEY` — Anthropic SDK for AI mood/chat/digest (Growth+ features)
 - `CLAUDE_DAILY_MAX_CALLS` — optional in-memory daily cap on Claude API calls (resets on restart)
 - `BRAIN_URL` — Sling brain service URL (default `http://127.0.0.1:8080`)
-- `ENCRYPTION_KEY` — 32+ char key for AES-256-GCM secret-at-rest (Dyno access tokens)
-- `DYNO_BASE_URL` — Dyno aggregator middleware base URL (default `https://api.dyno-apis.com`)
-- `DYNO_WEBHOOK_SECRET` — HMAC-SHA256 secret shared with Dyno for inbound webhook verification
+- `PAYMENT_ENCRYPTION_KEY` — 64-char hex (32 bytes) AES-256-GCM key for secrets-at-rest. Used by Dyno token-in-path auth, payment-gateway credentials, and superadmin token rotation. Generate: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
 
 **`sling-agentic-module/.env`**:
 - `MONGODB_URI` — same MongoDB as server
@@ -206,66 +204,64 @@ Python FastAPI microservice running at port 8080 (internal only). Node.js proxie
 
 **Python-only** (not proxied via Node): `GET /brain/sessions/{restaurant_id}` and `DELETE /brain/sessions/{session_id}` live in `sling-agentic-module/src/routes/sessions.py`. If you need these over the public API, add them to `server/src/routes/brain.routes.js` + `brain.controller.js`.
 
-### Dyno Aggregator Integration (`server/src/services/aggregator/` + `client/src/components/aggregator/`)
+### Dyno Aggregator Integration (`server/src/services/{dyno*,aggregator*}` + `client/src/components/aggregator/`)
 
-Interim Swiggy/Zomato connectivity via the **Dyno** aggregator middleware (until Urban Piper). Gated by the `aggregatorSync` plan feature and off by default.
+Swiggy/Zomato connectivity via the **Dyno Windows/Android app** running on the merchant's counter PC. The app pushes events to + polls our 8-endpoint webhook server. We never call Dyno outbound. Gated by the `aggregatorSync` plan feature, off by default.
 
-**Design spec:** `docs/superpowers/specs/2026-04-17-dyno-aggregator-design.md`
-**Implementation plan:** `docs/superpowers/plans/2026-04-17-dyno-aggregator-integration.md` (29 tasks)
-**Rollout:** `docs/superpowers/rollout/2026-04-17-dyno-aggregator-rollout.md`
+**Design spec:** `docs/superpowers/specs/2026-05-02-dyno-aggregator-rewrite-design.md`
+**Implementation plan:** `docs/superpowers/plans/2026-05-02-dyno-aggregator-rewrite.md`
 
-**Server architecture:**
-- `services/aggregator/dynoClient.js` — HTTP client (axios) using per-restaurant AES-256-GCM-encrypted `accessToken`
-- `services/aggregator/adapters/{swiggy,zomato}.js` — vendor-specific payload normalizers (`parseWebhook`, `mapOutgoingStatus`)
-- `services/aggregator/matcher.js` — fuzzy item matcher (`normalize`, `scoreMatch`, `bestMatches`) for unmapped items
-- `services/aggregator/queue.js` — in-memory retry queue with exponential backoff for outbound calls
-- `services/aggregator/ring.js` — screen-targeted Socket.IO ring broadcaster (loops `aggregator:ring` every 3s until acknowledged, then `aggregator:ring_done`)
-- `services/aggregator/sync.service.js` — `ingestOne(payload, deps)` — webhook → Order creation + ring + alerts
-- `services/aggregator/autoSync.service.js` — optional auto-accept path (plan-feature `aggregatorAutoSync`)
-- `middleware/dynoHmac.middleware.js` — raw-body `X-Dyno-Signature: sha256=<hex>` verifier (must run BEFORE `express.json()`)
-- `middleware/secretCrypto.js` — `encryptSecret` / `decryptSecret` helpers using `ENCRYPTION_KEY`
+**Auth:** opaque encrypted token-in-path. Superadmin clicks "Rotate token" → server generates `{ token, sec }`, stores `sec` on `Restaurant.integrations.dyno.tokenSecret`, displays the URL `https://api.restrobomb.com/api/v1/webhooks/aggregator/dyno/<token>/orders`. Operator pastes into Dyno's app. `verifyDynoToken` middleware decrypts via `PAYMENT_ENCRYPTION_KEY`, matches `sec` against the stored secret, sets `req.restaurant`. Returns 401 on invalid/revoked, 403 if integration disabled or plan feature off.
+
+**The 9 endpoints** (8 webhook + 1 healthcheck) under `/api/v1/webhooks/aggregator/`:
+
+| Method | Path | Direction | Purpose |
+|---|---|---|---|
+| `GET` | `/dyno/status` | public | Healthcheck (Dyno's app verifies URL) |
+| `POST` | `/dyno/<T>/orders` | Dyno → us | Push new orders (vendor-adapter parses `data` blob) |
+| `GET` | `/dyno/<T>/:rid/orders/status` | Dyno polls | Returns pending actions (codes 1, 3, 5) within 24h |
+| `POST` | `/dyno/<T>/orders/:oid/status` | Dyno → us | Reports back (transitions: 1→2, 3→4, 5→6) |
+| `POST` | `/dyno/<T>/:rid/orders/history` | Dyno → us | 40-order history dump (after we set `requestOrderHistory: true`) |
+| `GET` | `/dyno/<T>/:rid/items` | Dyno polls | Returns pending DynoStockChange rows + `getAllItems` flag |
+| `POST` | `/dyno/<T>/:rid/items` | Dyno → us | Full catalog snapshot (after we set `requestAllItems: true`) |
+| `POST` | `/dyno/<T>/:rid/items/status` | Dyno → us | Item stock-change result; marks DynoStockChange processed |
+| `POST` | `/dyno/<T>/:rid/categories/status` | Dyno → us | Category stock-change result |
+| `POST` | `/dyno/<T>/errors` | Dyno → us | Dyno's app self-error log → AggregatorAlert(type='dyno_error') |
+
+**Status code state machine** (per DAMS contract):
+- 0 = new (just received)
+- 1 = please-accept → 2 = accepted (Dyno confirms)
+- 3 = please-ready → 4 = ready (Dyno confirms)
+- 5 = please-reject → 6 = rejected (TBD pending Dyno confirmation; placeholder behaviour ships in Phase 1)
+
+**Operator workflow** (no outbound HTTP from server):
+- Operator clicks Accept on aggregator order → `setDynoTargetStatus(orderId, 1)` → `Order.dynoStatusCode = 1`. Dyno polls within seconds, sees code 1, drives Swiggy/Zomato to accept, POSTs back `{ statusCode: 2 }`. We flip `Order.status = 'received'`.
+- Same pattern: Mark Ready (3 → 4), Reject (5 → 6, with `AggregatorAlert(type='reject_unconfirmed')` placeholder until Dyno confirms reject codes).
+- Pending UI: while `dynoStatusCode ∈ {1, 3, 5}`, `<DynoSyncStatus order={order} />` renders `Sending Accept/Ready/Reject to Dyno…` indicator on order cards.
+- Stale-pending detector cron (every 5 min) flags Orders stuck >5 min as `AggregatorAlert(type='sync_failed')` with 1-hour de-dup.
+
+**Item availability sync:**
+- Owner toggles `MenuItem.isAvailable` → if mapped to Swiggy/Zomato (`externalIds.swiggyItemId` / `zomatoItemId`), insert one `DynoStockChange` row per vendor.
+- Dyno polls `GET /:rid/items`, drives the aggregator, POSTs back `/items/status` with `isProcessed: true`. Row clears.
 
 **Models:**
-- `Order` — new fields: `source` (`'dinein' | 'delivery' | 'swiggy' | 'zomato'`), `externalOrderId`, `externalVendor`, `externalMeta`
-- `MenuItem` — new fields: `swiggyItemId`, `zomatoItemId`, `externalStock` (for bulk stock sync)
-- `Restaurant` — new subdoc: `integrations.dyno` (`accessTokenEncrypted`, `swiggyResId`, `zomatoResId`, `lastSwiggyWebhookAt`, `lastZomatoWebhookAt`, `pausedUntil: { swiggy, zomato }`)
-- `AggregatorAlert` (new model) — `{ restaurantId, vendor, type, payload, status: 'open'|'dismissed', createdAt }`. Types: `unmapped_item`, `parse_failed`, `duplicate_order`, `outbound_failed`.
+- `Order` — added `dynoStatusCode` (0/1/2/3/4/5/6), `dynoStatusResponse` (Mixed), `dynoStatusUpdatedAt` (Date) + sparse compound index.
+- `Restaurant.integrations.dyno` — added `tokenSecret`, `tokenIssuedAt`, `tokenLastUsedAt`, `requestOrderHistory`, `requestAllItems`.
+- `AggregatorAlert` — enum extended with `'reject_unconfirmed'`, `'dyno_error'`.
+- New: `DynoStockChange` (queue of pending stock changes), `DynoOrderHistory` (one snapshot per restaurant), `DynoCatalog` (one snapshot per restaurant + vendor).
 
-**Routes:**
+**Removed in 2026-05-02 rewrite** (deprecated by the actual DAMS contract):
+- `dynoClient.js` (no outbound API exists)
+- `dynoSyncQueue.js` (queue for outbound calls that don't exist)
+- `dynoHmac.middleware.js` (DAMS contract uses no body signing)
+- `DYNO_BASE_URL`, `DYNO_WEBHOOK_SECRET` env vars
 
-| Mount | Router file | Auth |
-|-------|-------------|------|
-| `POST /api/v1/webhooks/aggregator/dyno` | `routes/aggregator.webhook.routes.js` | HMAC only (pre-`express.json`) |
-| `POST /api/v1/webhooks/aggregator/dyno/status` | same | HMAC only |
-| `/api/v1/restaurants/:rid/aggregator/*` | `routes/aggregator.routes.js` | owner/manager + `aggregatorSync` feature |
-| `/api/v1/superadmin/restaurants/:rid/aggregator/*` | `routes/superadmin.aggregator.routes.js` | superadmin only |
-
-**Owner endpoints** (gated on `aggregatorSync`): `POST /connect`, `POST /test/:vendor`, `GET /catalog/:vendor`, `PATCH /menu/bulk-external-ids`, `GET /status`, `POST /pause`, `POST /resume`, `GET /alerts`, `POST /alerts/:id/dismiss`, `POST /sync/:vendor` (manual poll).
-
-**Superadmin endpoints**: `POST /aggregator/token` (save encrypted token), `POST /aggregator/feature` (toggle `aggregatorSync`), `GET /superadmin/aggregator/health` (connected restaurants + 24h alert counts).
-
-**Cron** (`cron.service.js`): adds `aggregatorReconcile` (every 5 min) — polls active Dyno-connected restaurants for missed webhooks.
-
-**Socket events** (in addition to core events):
-- `order:new_aggregator` — full order payload + plays ring sound on registered staff screens
-- `aggregator:ring` — countdown tick (`{ orderId, secondsLeft }`) while awaiting accept/reject
-- `aggregator:ring_done` — clears ring UI
-
-**Client integration:**
-- `hooks/useAudioUnlock.js` — localStorage-backed one-time audio unlock (browsers block autoplay without gesture)
-- `hooks/useAggregatorRing.js` — REUSES shared `useSocket()`; registers `screen` on connect; handles ring events
-- `components/aggregator/AudioUnlockBanner.jsx` — bottom-right prompt when unlock missing
-- `components/aggregator/AggregatorRingModal.jsx` — full-screen ring overlay. Accept PATCHes `status: 'received'`, Reject PATCHes `status: 'cancelled'`
-- `components/aggregator/AggregatorAlertBanner.jsx` — dashboard alert pill (grouped by type)
-- `components/aggregator/ItemMappingWizard.jsx` — per-vendor bulk-map menu items; also exports `MappingWizardBody` for inline (non-modal) embedding
-- `pages/owner/AggregatorHubPage.jsx` at `/aggregator` — unified hub with Overview / Item mapping / Alerts / Recent orders / Settings tabs (URL-driven via `?view=`); `/settings/integrations/dyno` redirects here. Tab components live in `components/aggregator/hub/`
-- `pages/superadmin/DynoHealthPage.jsx` at `/superadmin/aggregator/health` — connected restaurants + last webhook timestamps
-- `components/superadmin/DynoIntegrationPanel.jsx` — embedded in `RestaurantDetailPage` Overview tab (token save + feature toggle)
-- Pages that render the ring modal (register screen): `Dashboard` (`screen='dashboard'`), `KitchenDisplay` (`screen='kds'`, rendered in all 3 return branches), `TableMapPage` (`screen='tablemap'`), `OrdersPage` (`screen='orders'`)
+**Auth env var:** `PAYMENT_ENCRYPTION_KEY` (64 hex chars) — same key used by other secret-at-rest features.
 
 **Known limitations:**
-- Ring service is single-process — do not run `server/npm run dev:cluster` in production until the Redis-leased version is built
-- Audio unlock is per browser tab; owners need one click before the first ring plays
+- Single-process polling response — fine for Phase 1; multi-process needs a shared cache layer.
+- Reject codes 5/6 are placeholder until Dyno confirms their app handles them.
+- No HTTP access logger in this project, so no token redaction needed yet — add when introducing morgan/pino.
 
 ### Client Dashboard (`client/src/`)
 
@@ -339,4 +335,4 @@ New menu-availability endpoints: `POST /menu/items/:id/availability` (manual ove
 - **KOT (Kitchen Order Tickets):** Every `printOrderReceipt` call site also calls `printOrderKOT(order, restaurant, { triggeredBy })` from `server/src/services/kot.service.js`. KOTs auto-print only when `settings.printerType === 'lan'` (mirrors today's bill behaviour); Bluetooth/relay prints are click-driven via the `KotReprintMenu` component on `OrdersPage` and `BillManagementModal`. Slips have no prices, double-height item names, station tags via `[STATIONNAME]`, and special instructions in inverse text. The `Order.kotPrints[]` array is the audit trail and the source for manual reprints. Toggle: `Restaurant.settings.kot.enabled` (default `true`). Manual reprint endpoint: `POST /restaurants/:rid/orders/print { orderId, type: 'kot', kotSequence? }` (uses `forceEnabled: true` to bypass the toggle). Bluetooth raw-bytes endpoint: `GET /orders/:id/receipt-escpos?type=kot`. Test print: `POST /restaurants/me/settings/test-print?type=kot`.
 - Supabase migrations are in `sling-agentic-module/supabase/migrations/` (6 migration files).
 - **Webhook middleware ordering:** raw-body routers (e.g. `aggregator.webhook.routes.js`) MUST mount in `app.js` BEFORE `express.json()` — otherwise JSON parsing consumes the buffer and HMAC verification fails.
-- **Secret-at-rest:** use `encryptSecret` / `decryptSecret` from `middleware/secretCrypto.js` for any third-party access token stored on a `Restaurant` document. Requires `ENCRYPTION_KEY` ≥ 32 chars.
+- **Secret-at-rest:** use `encryptSecret` / `decryptSecret` from `server/src/utils/encryption.js` for any third-party access token stored on a `Restaurant` document. Requires `PAYMENT_ENCRYPTION_KEY` to be exactly 64 hex chars (32 bytes).

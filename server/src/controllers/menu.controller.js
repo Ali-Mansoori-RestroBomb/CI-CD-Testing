@@ -9,44 +9,35 @@ import { hasPlanFeature } from '../config/plans.js';
 import { validateComboItems, calculateComboSavings, recalculateComboSavingsForItem } from '../services/combo.service.js';
 import { checkAndIncrementBudget } from '../services/claudeBudget.js';
 import client, { AI_MODELS } from '../services/claudeClient.js';
-import { createQueue } from '../services/dynoSyncQueue.js';
-import dynoClient, { resolveToken } from '../services/dynoClient.js';
-
-let _stockSyncQueue = null;
-function getStockSyncQueue() {
-  if (_stockSyncQueue) return _stockSyncQueue;
-  _stockSyncQueue = createQueue({
-    handler: async (job) => {
-      const { vendor, resId, token, externalItemId, inStock } = job;
-      return dynoClient.setItemStock(vendor, resId, externalItemId, inStock, token);
-    },
-  });
-  return _stockSyncQueue;
-}
+import DynoStockChange from '../models/DynoStockChange.js';
 
 async function enqueueStockSync(restaurant, item) {
   if (!restaurant?.integrations?.dyno?.enabled) return;
-  const token = resolveToken(restaurant);
-  if (!token) return;
+  const inserts = [];
   const sw = item.externalIds?.swiggyItemId;
   const zo = item.externalIds?.zomatoItemId;
   if (sw && restaurant.integrations.dyno.swiggyResId) {
-    getStockSyncQueue().enqueue({
+    inserts.push({
+      restaurantId: item.restaurantId,
       vendor: 'swiggy',
-      resId: restaurant.integrations.dyno.swiggyResId,
-      token,
-      externalItemId: sw,
-      inStock: !!item.isAvailable,
+      entityType: 'item',
+      entityId: sw,
+      stockStatus: !!item.isAvailable,
     });
   }
   if (zo && restaurant.integrations.dyno.zomatoResId) {
-    getStockSyncQueue().enqueue({
+    inserts.push({
+      restaurantId: item.restaurantId,
       vendor: 'zomato',
-      resId: restaurant.integrations.dyno.zomatoResId,
-      token,
-      externalItemId: zo,
-      inStock: !!item.isAvailable,
+      entityType: 'item',
+      entityId: zo,
+      stockStatus: !!item.isAvailable,
     });
+  }
+  if (inserts.length) {
+    await DynoStockChange.insertMany(inserts).catch((err) =>
+      console.error('[dyno] enqueue stock change failed:', err.message)
+    );
   }
 }
 

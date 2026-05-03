@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import dynoClient, { resolveToken } from '../services/dynoClient.js';
+import DynoCatalog from '../models/DynoCatalog.js';
 import { bestMatches } from '../services/itemMatcher.service.js';
 
 function resIdFor(restaurant, vendor) {
@@ -47,14 +47,15 @@ export async function testConnection(req, res) {
     return res.status(400).json({ error: 'bad vendor' });
   }
   const Restaurant = mongoose.model('Restaurant');
-  const r = await Restaurant.findById(req.params.rid);
-  const token = resolveToken(r);
+  const r = await Restaurant.findById(req.params.rid).lean();
   const resId = resIdFor(r, vendor);
-  if (!token || !resId) return res.status(400).json({ error: 'not configured' });
-  const result = await dynoClient.listItems(vendor, resId, token);
-  if (!result.ok) return res.status(502).json({ error: 'dyno_unreachable', status: result.status });
-  const count = Array.isArray(result.data?.items) ? result.data.items.length : 0;
-  res.json({ ok: true, itemCount: count });
+  if (!resId) return res.status(400).json({ error: 'not configured' });
+  // In the token-in-path architecture, "connection" is proven by Dyno calling us.
+  // Use tokenLastUsedAt (set by verifyDynoToken on each inbound request) as the liveness signal.
+  const lastSeen = r?.integrations?.dyno?.tokenLastUsedAt || null;
+  const catalog = await DynoCatalog.findOne({ restaurantId: r._id, vendor }).lean();
+  const itemCount = Array.isArray(catalog?.payload?.items) ? catalog.payload.items.length : 0;
+  res.json({ ok: !!lastSeen, lastSeen, itemCount });
 }
 
 export async function getCatalog(req, res) {
@@ -64,18 +65,16 @@ export async function getCatalog(req, res) {
   }
   const Restaurant = mongoose.model('Restaurant');
   const MenuItem = mongoose.model('MenuItem');
-  const r = await Restaurant.findById(req.params.rid);
-  const token = resolveToken(r);
+  const r = await Restaurant.findById(req.params.rid).lean();
   const resId = resIdFor(r, vendor);
-  if (!token || !resId) return res.status(400).json({ error: 'not configured' });
+  if (!resId) return res.status(400).json({ error: 'not configured' });
 
-  const result = await dynoClient.listItems(vendor, resId, token);
-  if (!result.ok) return res.status(502).json({ error: 'dyno_unreachable' });
-
-  const dynoItems = Array.isArray(result.data?.items) ? result.data.items : [];
+  // Read catalog from the DynoCatalog snapshot pushed by Dyno via POST /items.
+  const cat = await DynoCatalog.findOne({ restaurantId: r._id, vendor }).lean();
+  const dynoItems = Array.isArray(cat?.payload?.items) ? cat.payload.items : [];
   const ourMenu = await MenuItem.find({ restaurantId: r._id }).select('_id name').lean();
   const matches = bestMatches(ourMenu, dynoItems);
-  res.json({ items: dynoItems, matches });
+  res.json({ items: dynoItems, matches, fetchedAt: cat?.fetchedAt || null });
 }
 
 export async function pause(req, res) {
@@ -85,12 +84,11 @@ export async function pause(req, res) {
   }
   const minutes = Number(req.body?.minutes || 60);
   const Restaurant = mongoose.model('Restaurant');
-  const r = await Restaurant.findById(req.params.rid);
-  const token = resolveToken(r);
+  const r = await Restaurant.findById(req.params.rid).lean();
   const resId = resIdFor(r, vendor);
-  if (!token || !resId) return res.status(400).json({ error: 'not configured' });
-  const result = await dynoClient.closeOutlet(vendor, resId, minutes, token);
-  if (!result.ok) return res.status(502).json({ error: 'dyno_error', status: result.status });
+  if (!resId) return res.status(400).json({ error: 'not configured' });
+  // In the token-in-path model, pause is a local state — GET /orders/status returns
+  // pausedUntil so Dyno knows not to send new orders during the window.
   const until = new Date(Date.now() + minutes * 60_000);
   await Restaurant.updateOne(
     { _id: r._id },
@@ -105,12 +103,9 @@ export async function resume(req, res) {
     return res.status(400).json({ error: 'bad vendor' });
   }
   const Restaurant = mongoose.model('Restaurant');
-  const r = await Restaurant.findById(req.params.rid);
-  const token = resolveToken(r);
+  const r = await Restaurant.findById(req.params.rid).lean();
   const resId = resIdFor(r, vendor);
-  if (!token || !resId) return res.status(400).json({ error: 'not configured' });
-  const result = await dynoClient.reopenOutlet(vendor, resId, token);
-  if (!result.ok) return res.status(502).json({ error: 'dyno_error' });
+  if (!resId) return res.status(400).json({ error: 'not configured' });
   await Restaurant.updateOne(
     { _id: r._id },
     { $set: { [`integrations.dyno.${vendor}.pausedUntil`]: null } }
@@ -119,39 +114,13 @@ export async function resume(req, res) {
 }
 
 export async function syncHistory(req, res) {
-  const hours = Number(req.body?.hours || 24);
-  const Restaurant = mongoose.model('Restaurant');
-  const r = await Restaurant.findById(req.params.rid);
-  const token = resolveToken(r);
-  if (!token) return res.status(400).json({ error: 'not configured' });
-
-  const { ingestOne } = await import('../services/aggregatorSync.service.js');
-  const { getRingService } = await import('../services/aggregatorRing.singleton.js');
-  const { getSocketEmitter } = await import('../sockets/order.socket.js');
-
-  const from = new Date(Date.now() - hours * 3600_000).toISOString();
-  const to = new Date().toISOString();
-  let inserted = 0, duplicates = 0, errors = 0;
-
-  for (const vendor of ['swiggy', 'zomato']) {
-    const resId = resIdFor(r, vendor);
-    if (!resId) continue;
-    const result = await dynoClient.listOrderHistory(vendor, resId, token, from, to);
-    if (!result.ok) { errors++; continue; }
-    const orders = Array.isArray(result.data?.orders) ? result.data.orders : [];
-    for (const raw of orders) {
-      const payload = { vendor, orderId: raw.order_id || raw.orderId, resId, status: raw.status, data: raw };
-      const ingestResult = await ingestOne(payload, {
-        dynoClient,
-        ringService: getRingService(),
-        emit: getSocketEmitter(),
-      });
-      if (ingestResult.status === 'created') inserted++;
-      else if (ingestResult.status === 'duplicate') duplicates++;
-      else errors++;
-    }
-  }
-  res.json({ inserted, duplicates, errors });
+  // In the token-in-path model there is no outbound pull from Dyno.
+  // Historical backfill happens via the POST /orders/history webhook endpoint.
+  // Return a 410 so callers know to use the new flow.
+  res.status(410).json({
+    error: 'sync_history_removed',
+    message: 'Manual history pull is no longer supported. Use POST /webhooks/aggregator/:token/orders/history.',
+  });
 }
 
 export async function listAlerts(req, res) {

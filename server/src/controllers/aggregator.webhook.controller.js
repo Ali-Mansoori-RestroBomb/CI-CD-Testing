@@ -1,74 +1,320 @@
-import { ingestOne } from '../services/aggregatorSync.service.js';
-import dynoClient from '../services/dynoClient.js';
-import { getRingService } from '../services/aggregatorRing.singleton.js';
-import { getSocketEmitter } from '../sockets/order.socket.js';
-
 /**
- * POST /dyno — batch order webhook from Dyno. Body has already been parsed
- * from the raw Buffer by `verifyDynoHmac`, so `req.body` is a plain object
- * with an `orders` array.
+ * Dyno aggregator webhook controllers (Phase 1 rewrite, 2026-05-02 spec).
+ * Contract source: github.com/dynoapis/dams Java reference.
+ *
+ * Auth: token-in-path via verifyDynoToken middleware. After middleware,
+ * `req.restaurant` is set to the looked-up Restaurant doc.
+ *
+ * Convention: handlers always 200 on parse-success; per-row failures
+ * become AggregatorAlert rows. Never reject the batch.
  */
+
+import Order from '../models/Order.js';
+import AggregatorAlert from '../models/AggregatorAlert.js';
+import DynoOrderHistory from '../models/DynoOrderHistory.js';
+import DynoStockChange from '../models/DynoStockChange.js';
+import DynoCatalog from '../models/DynoCatalog.js';
+import Restaurant from '../models/Restaurant.js';
+import * as swiggyAdapter from '../adapters/swiggyAdapter.js';
+import * as zomatoAdapter from '../adapters/zomatoAdapter.js';
+
+export function healthcheck(req, res) {
+  res.json({ status: 200, message: 'Server is up and running' });
+}
+
 export async function receiveOrders(req, res) {
+  const restaurant = req.restaurant;
+  const restaurantId = restaurant._id;
   const orders = Array.isArray(req.body?.orders) ? req.body.orders : [];
+  const autoAccept = restaurant.settings?.aggregator?.autoAccept === true;
   const results = [];
-  for (const order of orders) {
+
+  for (const incoming of orders) {
+    const { vendor, orderId, resId, status, data } = incoming || {};
+    if (!orderId) {
+      results.push({ status: 400, orderId: orderId || 'null', message: 'Order No. should not be null!' });
+      continue;
+    }
+    const vendorLower = String(vendor || '').toLowerCase();
+    if (vendorLower !== 'swiggy' && vendorLower !== 'zomato') {
+      results.push({ status: 400, orderId, message: `unknown vendor "${vendor}"` });
+      continue;
+    }
+
     try {
-      const r = await ingestOne(order, {
-        dynoClient,
-        ringService: getRingService(),
-        emit: getSocketEmitter(),
+      // Dedupe — check if Order already exists for this restaurant + externalOrderId
+      const existing = await Order.findOne({ restaurantId, externalOrderId: orderId });
+      if (existing) {
+        existing.externalRawPayload = data;
+        await existing.save();
+        results.push({ status: 200, orderId, message: `Order No. ${orderId} Updated Successfully` });
+        continue;
+      }
+
+      // Parse vendor-specific blob via adapter
+      let normalized;
+      try {
+        const adapter = vendorLower === 'swiggy' ? swiggyAdapter : zomatoAdapter;
+        normalized = adapter.parseWebhook(data);
+      } catch (err) {
+        await AggregatorAlert.create({
+          restaurantId, type: 'parse_failed',
+          payload: { orderId, vendor: vendorLower, error: err.message },
+        }).catch(() => {});
+        results.push({ status: 400, orderId, message: `parse failed: ${err.message}` });
+        continue;
+      }
+
+      const initialStatus = autoAccept ? 'received' : 'pending_approval';
+      const initialDynoCode = autoAccept ? 1 : 0;
+
+      // Map adapter items → Order.items shape
+      const orderItems = (normalized.items || []).map((it) => ({
+        name: it.name,
+        quantity: it.quantity,
+        price: it.priceEach,
+        externalItemId: it.externalItemId,
+      }));
+
+      const newOrder = await Order.create({
+        restaurantId,
+        source: vendorLower,
+        externalOrderId: orderId,
+        externalVendor: vendorLower,
+        externalRawPayload: data,
+        status: initialStatus,
+        dynoStatusCode: initialDynoCode,
+        dynoStatusUpdatedAt: autoAccept ? new Date() : undefined,
+        customerName: normalized.customerName || 'Aggregator order',
+        customerPhone: normalized.customerPhone,
+        items: orderItems,
+        subtotal: normalized.subtotal || 0,
+        deliveryCharge: normalized.deliveryCharge || 0,
+        total: normalized.total || 0,
+        delivery: normalized.deliveryAddress ? { address: normalized.deliveryAddress } : undefined,
+        orderType: 'delivery',
       });
-      results.push(r);
+
+      // Emit socket event for ring (manual-accept path)
+      if (!autoAccept) {
+        const io = req.app.get('io');
+        io?.to(`restaurant:${restaurantId}`).emit('order:new_aggregator', newOrder.toObject());
+      }
+
+      results.push({ status: 200, orderId, message: `Order No. ${orderId} Inserted Successfully` });
     } catch (err) {
-      console.error('webhook ingest failed', err);
-      results.push({ status: 'error', reason: err.message });
+      console.error('[dyno-webhook] receiveOrders row failed:', err.message);
+      await AggregatorAlert.create({
+        restaurantId, type: 'parse_failed',
+        payload: { orderId, vendor: vendorLower, error: err.message, raw: data },
+      }).catch(() => {});
+      results.push({ status: 500, orderId, message: `Failed: ${err.message}` });
     }
   }
-  res.json({ received: orders.length, results });
+
+  res.json(results);
 }
 
 /**
- * POST /dyno/status — status-update webhook. Maps upstream status to our
- * internal Order.status, cancels the ring timer if appropriate, and notifies
- * the dashboard via socket.
+ * GET /:restaurantId/orders/status — Dyno's app polls this endpoint
+ * to fetch pending operator actions (accept, ready, reject).
+ *
+ * Returns only orders with dynoStatusCode ∈ {1, 3, 5}:
+ *   1 = please-accept (new aggregator order awaiting manual approval)
+ *   3 = please-ready (operator approved, ready to send back to Dyno)
+ *   5 = please-reject (operator decided to reject)
+ *
+ * Filters out stale entries (older than 24h).
  */
-export async function receiveStatusUpdate(req, res) {
-  const { vendor, orderId, status } = req.body || {};
-  if (!vendor || !orderId || !status) {
-    return res.status(400).json({ error: 'missing fields' });
+export async function pollOrderActions(req, res) {
+  const restaurantId = req.restaurant._id;
+  const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+  const orders = await Order.find({
+    restaurantId,
+    dynoStatusCode: { $in: [1, 3, 5] },
+    dynoStatusUpdatedAt: { $gte: cutoff },
+  })
+    .select('externalOrderId externalRawPayload dynoStatusCode')
+    .lean();
+
+  const list = orders.map((o) => ({
+    orderId: o.externalOrderId,
+    resId: o.externalRawPayload?.resId || o.externalRawPayload?.restaurant_id || '',
+    status: o.dynoStatusCode,
+  }));
+
+  res.json({
+    orderHistory: req.restaurant.integrations?.dyno?.requestOrderHistory === true,
+    orders: list,
+  });
+}
+/**
+ * POST /orders/:orderId/status — Dyno's app reports back after acting on a polling action.
+ *
+ * Validates state-machine transitions: 1→2, 3→4, 5→6. Illegal transitions
+ * trigger AggregatorAlert(sync_failed). Unknown orders are silently ignored (forgiving).
+ *
+ * Valid transitions:
+ *   1 (please-accept) → 2 (accepted) → status='received'
+ *   3 (please-ready) → 4 (ready) → status='ready'
+ *   5 (please-reject) → 6 (rejected) → status='cancelled'
+ */
+const VALID_TRANSITIONS = { 1: 2, 3: 4, 5: 6 };
+
+export async function reportOrderStatus(req, res) {
+  const restaurantId = req.restaurant._id;
+  const { orderId } = req.params;
+  const { statusCode, statusResponse } = req.body || {};
+
+  const order = await Order.findOne({ restaurantId, externalOrderId: orderId });
+  if (!order) {
+    return res.json({ status: statusCode, message: `Order ${orderId} not found locally; ignored` });
   }
 
-  try {
-    const mongoose = (await import('mongoose')).default;
-    const Order = mongoose.model('Order');
-    const order = await Order.findOne({ externalVendor: vendor, externalOrderId: orderId });
-    if (!order) return res.json({ ok: false, reason: 'not_found' });
+  // Idempotency: Dyno's at-least-once delivery may re-send the same status code.
+  // Treat re-sends as no-op (don't re-update, don't alert).
+  if (statusCode === order.dynoStatusCode) {
+    return res.json({ status: statusCode, message: `Already at status ${statusCode}; no-op` });
+  }
 
-    const STATUS_MAP = { cancelled: 'cancelled', delivered: 'delivered' };
-    const mapped = STATUS_MAP[status];
-    if (!mapped) return res.json({ ok: true, reason: 'ignored' });
-
-    // Noop if we already recorded this state (Dyno may retry the same status).
-    if (order.status === mapped) return res.json({ ok: true, reason: 'noop' });
-    // Don't transition out of a terminal state — user/our-side cancel wins over later upstream updates.
-    const TERMINAL = new Set(['cancelled', 'delivered', 'served']);
-    if (TERMINAL.has(order.status)) return res.json({ ok: false, reason: 'terminal_state' });
-
-    order.status = mapped;
+  const expectedNext = VALID_TRANSITIONS[order.dynoStatusCode];
+  if (expectedNext !== statusCode) {
+    await AggregatorAlert.create({
+      restaurantId,
+      type: 'sync_failed',
+      payload: { orderId, fromCode: order.dynoStatusCode, gotCode: statusCode },
+    }).catch(() => {});
+    order.dynoStatusResponse = statusResponse;
+    order.dynoStatusUpdatedAt = new Date();
     await order.save();
-
-    if (mapped === 'cancelled') {
-      getRingService().cancel(String(order._id), 'cancelled_upstream');
-    }
-    getSocketEmitter()(String(order.restaurantId), 'order:updated', {
-      orderId: String(order._id),
-      status: mapped,
-    });
-    return res.json({ ok: true });
-  } catch (err) {
-    console.error('status update failed', err);
-    return res.json({ ok: false, reason: 'internal_error' });
+    return res.json({ status: statusCode, message: `unexpected transition; logged` });
   }
+
+  order.dynoStatusCode = statusCode;
+  order.dynoStatusResponse = statusResponse;
+  order.dynoStatusUpdatedAt = new Date();
+
+  if (statusCode === 2) order.status = 'received';
+  else if (statusCode === 4) {
+    order.status = 'ready';
+    order.readyAt = new Date();
+  } else if (statusCode === 6) order.status = 'cancelled';
+
+  await order.save();
+
+  const io = req.app.get('io');
+  io?.to(`restaurant:${restaurantId}`).emit('order:updated', order.toObject());
+
+  res.json({ status: statusCode, message: `Updated the status to ${statusCode} for order Id ${orderId}` });
+}
+// ── Task 8 — POST /:restaurantId/orders/history ─────────────────────────────
+
+export async function receiveOrderHistory(req, res) {
+  const restaurantId = req.restaurant._id;
+  const { statusResponse } = req.body || {};
+
+  if (statusResponse) {
+    await DynoOrderHistory.findOneAndUpdate(
+      { restaurantId },
+      { restaurantId, payload: statusResponse, fetchedAt: new Date() },
+      { upsert: true, new: true }
+    );
+  }
+
+  await Restaurant.updateOne(
+    { _id: restaurantId },
+    { $set: { 'integrations.dyno.requestOrderHistory': false } }
+  );
+
+  res.json({ status: 200, message: 'Order History Status Updated Successfully' });
+}
+// ── Task 9 — GET /:restaurantId/items ────────────────────────────────────────
+
+export async function pollItemActions(req, res) {
+  const restaurantId = req.restaurant._id;
+  const rows = await DynoStockChange.find({ restaurantId, isProcessed: false }).lean();
+
+  const items = [];
+  const categories = [];
+  for (const row of rows) {
+    const entry = { id: row.entityId, aggregator: row.vendor, stockStatus: row.stockStatus };
+    if (row.entityType === 'category') categories.push(entry);
+    else items.push(entry);
+  }
+
+  res.json({
+    restaurantId: String(restaurantId),
+    getAllItems: req.restaurant.integrations?.dyno?.requestAllItems === true,
+    categories,
+    items,
+  });
+}
+// ── Task 10 — POST /:restaurantId/items ──────────────────────────────────────
+
+export async function receiveCatalog(req, res) {
+  const restaurantId = req.restaurant._id;
+  const body = req.body || {};
+  const vendor = ['swiggy', 'zomato'].includes(String(body.aggregator || '').toLowerCase())
+    ? String(body.aggregator).toLowerCase()
+    : 'swiggy';
+
+  await DynoCatalog.findOneAndUpdate(
+    { restaurantId, vendor },
+    { restaurantId, vendor, payload: body, fetchedAt: new Date() },
+    { upsert: true, new: true }
+  );
+
+  await Restaurant.updateOne(
+    { _id: restaurantId },
+    { $set: { 'integrations.dyno.requestAllItems': false } }
+  );
+
+  res.json({ status: 200, message: 'Request is Successful' });
+}
+// ── Task 11 — POST /:restaurantId/items/status + categories/status ───────────
+
+async function _markEntityProcessed(req, res, entityType) {
+  const restaurantId = req.restaurant._id;
+  const { aggregator, entityId, isProcessed, statusResponse, stockStatus } = req.body || {};
+  const vendor = String(aggregator || '').toLowerCase();
+  if (!entityId || !['swiggy', 'zomato'].includes(vendor)) {
+    return res.status(400).json({ status: 400, message: 'aggregator + entityId required' });
+  }
+
+  const update = { isProcessed: !!isProcessed, statusResponse, stockStatus };
+  if (isProcessed) update.processedAt = new Date();
+
+  await DynoStockChange.findOneAndUpdate(
+    { restaurantId, vendor, entityType, entityId },
+    { $set: update },
+    { new: true }
+  );
+
+  const failed =
+    statusResponse &&
+    typeof statusResponse === 'object' &&
+    (statusResponse.error || statusResponse.success === false);
+  if (failed) {
+    await AggregatorAlert.create({
+      restaurantId, type: 'sync_failed',
+      payload: { entityType, entityId, vendor, statusResponse },
+    }).catch(() => {});
+  }
+
+  res.json({ status: 200, message: `Stock for ID ${entityId} Updated Successfully` });
 }
 
-export default { receiveOrders, receiveStatusUpdate };
+export async function reportItemStatus(req, res) { return _markEntityProcessed(req, res, 'item'); }
+export async function reportCategoryStatus(req, res) { return _markEntityProcessed(req, res, 'category'); }
+// ── Task 12 — POST /errors ───────────────────────────────────────────────────
+
+export async function receiveError(req, res) {
+  const restaurantId = req.restaurant._id;
+  const { accessToken, errorMessage, resId } = req.body || {};
+  await AggregatorAlert.create({
+    restaurantId, type: 'dyno_error',
+    payload: { errorMessage, resId, accessTokenInfo: accessToken ? '[present]' : '[absent]' },
+  }).catch((err) => console.error('[dyno-error] alert create failed:', err.message));
+  res.json({ status: true, message: 'Inserted Successfully!' });
+}
