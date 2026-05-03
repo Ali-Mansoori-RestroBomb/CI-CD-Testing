@@ -301,4 +301,14 @@ async function _markEntityProcessed(req, res, entityType) {
 
 export async function reportItemStatus(req, res) { return _markEntityProcessed(req, res, 'item'); }
 export async function reportCategoryStatus(req, res) { return _markEntityProcessed(req, res, 'category'); }
-export async function receiveError(req, res) { res.status(501).json({ error: 'not implemented' }); }
+// ── Task 12 — POST /errors ───────────────────────────────────────────────────
+
+export async function receiveError(req, res) {
+  const restaurantId = req.restaurant._id;
+  const { accessToken, errorMessage, resId } = req.body || {};
+  await AggregatorAlert.create({
+    restaurantId, type: 'dyno_error',
+    payload: { errorMessage, resId, accessTokenInfo: accessToken ? '[present]' : '[absent]' },
+  }).catch((err) => console.error('[dyno-error] alert create failed:', err.message));
+  res.json({ status: true, message: 'Inserted Successfully!' });
+}

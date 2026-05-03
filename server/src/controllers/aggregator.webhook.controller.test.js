@@ -435,3 +435,22 @@ describe('POST /:restaurantId/categories/status', () => {
     assert.equal(reloaded.isProcessed, true);
   });
 });
+
+// ── Task 12 ─────────────────────────────────────────────────────────────────
+
+describe('POST /errors', () => {
+  beforeEach(async () => { await Restaurant.deleteMany({}); await AggregatorAlert.deleteMany({}); });
+
+  test('appends AggregatorAlert(type=dyno_error)', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    const res = await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/errors`)
+      .send({ accessToken: 'ignored', errorMessage: 'Firefox crashed', resId: 'res-99' });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.status, true);
+    const alert = await AggregatorAlert.findOne({ restaurantId: restaurant._id, type: 'dyno_error' });
+    assert.ok(alert);
+    assert.equal(alert.payload.errorMessage, 'Firefox crashed');
+  });
+});
