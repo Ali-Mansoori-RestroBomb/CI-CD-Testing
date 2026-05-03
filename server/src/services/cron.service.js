@@ -24,10 +24,6 @@ import { runHealthScoreCron } from './healthScore.service.js';
 import { runAlertCron } from './alertCron.service.js';
 import { runOverdueCron, runMrrSnapshotCron } from './overdueCron.service.js';
 import Session from '../models/Session.js';
-import dynoClient, { resolveToken } from './dynoClient.js';
-import { ingestOne } from './aggregatorSync.service.js';
-import { getRingService } from './aggregatorRing.singleton.js';
-import { getSocketEmitter } from '../sockets/order.socket.js';
 
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
 const THIRTY_MIN_MS = 30 * 60 * 1000;
@@ -880,89 +876,22 @@ export function startInventoryAlertScanCron() {
 }
 
 /**
- * Safety net for missed Dyno webhooks — every 60s pull pending orders for each
- * aggregator-enabled restaurant and run them through ingestOne. Duplicates are
- * no-ops thanks to the unique index.
+ * No-op in the token-in-path model: Dyno pushes orders to us via POST /orders,
+ * so there is nothing to poll. Kept as a named export to avoid breaking callers
+ * in server.js; simply logs and returns.
  */
 export function startAggregatorPollingCron() {
-  cron.schedule('*/60 * * * * *', async () => {
-    try {
-      const restaurants = await Restaurant.find({
-        'integrations.dyno.enabled': true,
-        'plan.featureOverrides.aggregatorSync': true,
-      });
-      for (const r of restaurants) {
-        const token = resolveToken(r);
-        if (!token) continue;
-        for (const vendor of ['swiggy', 'zomato']) {
-          const resId = vendor === 'swiggy' ? r.integrations.dyno.swiggyResId : r.integrations.dyno.zomatoResId;
-          if (!resId) continue;
-          const result = await dynoClient.listOrders(vendor, resId, token);
-          if (!result.ok) continue;
-          const orders = Array.isArray(result.data?.orders) ? result.data.orders : [];
-          for (const raw of orders) {
-            await ingestOne(
-              { vendor, orderId: raw.order_id || raw.orderId, resId, status: raw.status, data: raw },
-              { dynoClient, ringService: getRingService(), emit: getSocketEmitter() }
-            );
-          }
-          await Restaurant.updateOne(
-            { _id: r._id },
-            { $set: { [`integrations.dyno.${vendor}.lastPolledAt`]: new Date() } }
-          );
-        }
-      }
-    } catch (err) {
-      console.error('[cron] Aggregator polling error:', err);
-    }
-  });
-  console.log('[cron] Aggregator polling cron started (every 60s)');
+  // Outbound polling removed — Dyno calls our webhook endpoints directly.
+  console.log('[cron] Aggregator polling cron: no-op (token-in-path model; Dyno pushes orders)');
 }
 
 /**
- * Nightly reconcile against /orderHistory at 3 AM IST — catches any orders
- * that the 60s poller and the webhook both missed (Dyno downtime windows).
+ * No-op in the token-in-path model: historical backfill happens via
+ * POST /webhooks/aggregator/:token/orders/history (DynoOrderHistory snapshot).
  */
 export function startAggregatorReconcileCron() {
-  cron.schedule('0 0 3 * * *', async () => {
-    try {
-      const restaurants = await Restaurant.find({
-        'integrations.dyno.enabled': true,
-        'plan.featureOverrides.aggregatorSync': true,
-      });
-      const yesterdayStart = new Date();
-      yesterdayStart.setDate(yesterdayStart.getDate() - 1);
-      yesterdayStart.setHours(0, 0, 0, 0);
-      const todayStart = new Date();
-      todayStart.setHours(0, 0, 0, 0);
-
-      for (const r of restaurants) {
-        const token = resolveToken(r);
-        if (!token) continue;
-        for (const vendor of ['swiggy', 'zomato']) {
-          const resId = vendor === 'swiggy' ? r.integrations.dyno.swiggyResId : r.integrations.dyno.zomatoResId;
-          if (!resId) continue;
-          const result = await dynoClient.listOrderHistory(
-            vendor, resId, token,
-            yesterdayStart.toISOString(), todayStart.toISOString()
-          );
-          if (!result.ok) continue;
-          const orders = Array.isArray(result.data?.orders) ? result.data.orders : [];
-          for (const raw of orders) {
-            await ingestOne(
-              { vendor, orderId: raw.order_id || raw.orderId, resId, status: raw.status, data: raw },
-              { dynoClient, ringService: getRingService(), emit: getSocketEmitter() }
-            );
-          }
-        }
-        // Throttle between tenants to avoid hammering Dyno.
-        await new Promise((resolve) => setTimeout(resolve, 500));
-      }
-    } catch (err) {
-      console.error('[cron] Aggregator reconcile error:', err);
-    }
-  }, { timezone: 'Asia/Kolkata' });
-  console.log('[cron] Aggregator reconcile cron started (3:00 AM IST daily)');
+  // Outbound reconcile removed — backfill comes via inbound POST /orders/history.
+  console.log('[cron] Aggregator reconcile cron: no-op (token-in-path model)');
 }
 
 /**

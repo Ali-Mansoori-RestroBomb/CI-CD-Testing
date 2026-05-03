@@ -70,7 +70,6 @@ describe('aggregatorSync.service.ingestOne', () => {
       },
     };
     const result = await ingestOne(payload, {
-      dynoClient: { acceptOrder: async () => ({ ok: true }) },
       ringService: { start: () => {} },
       emit: () => {},
     });
@@ -98,8 +97,8 @@ describe('aggregatorSync.service.ingestOne', () => {
         items: [{ item_id: 'sw_item_101', name: 'Masala Dosa', quantity: 1, unit_price: 120 }],
       },
     };
-    const first = await ingestOne(payload, { dynoClient: {}, ringService: { start: () => {} }, emit: () => {} });
-    const second = await ingestOne(payload, { dynoClient: {}, ringService: { start: () => {} }, emit: () => {} });
+    const first = await ingestOne(payload, { ringService: { start: () => {} }, emit: () => {} });
+    const second = await ingestOne(payload, { ringService: { start: () => {} }, emit: () => {} });
     assert.equal(first.status, 'created');
     assert.equal(second.status, 'duplicate');
     const count = await mongoose.model('Order').countDocuments({ externalOrderId: 'SW-2' });
@@ -122,19 +121,16 @@ describe('aggregatorSync.service.ingestOne', () => {
         ],
       },
     };
-    await ingestOne(payload, { dynoClient: {}, ringService: { start: () => {} }, emit: () => {} });
+    await ingestOne(payload, { ringService: { start: () => {} }, emit: () => {} });
     const alerts = await mongoose.model('AggregatorAlert').find({ type: 'unmapped_item' });
     assert.equal(alerts.length, 1);
     assert.equal(alerts[0].payload.externalItemId, 'sw_unknown');
   });
 
-  it('auto-accepts when settings.aggregator.autoAccept is true', async () => {
+  it('auto-accepts when settings.aggregator.autoAccept is true — sets dynoStatusCode=1', async () => {
     const { ingestOne } = await import('./aggregatorSync.service.js');
     const r = await seedRestaurant({ autoAccept: true });
     await seedMenuItem(r, 'sw_item_101');
-
-    let accepted = false;
-    const dynoClient = { acceptOrder: async () => { accepted = true; return { ok: true }; } };
 
     const payload = {
       vendor: 'swiggy', orderId: 'SW-4', resId: 'RES-SW-1', status: 'new',
@@ -144,11 +140,14 @@ describe('aggregatorSync.service.ingestOne', () => {
         items: [{ item_id: 'sw_item_101', name: 'Masala Dosa', quantity: 1, unit_price: 120 }],
       },
     };
-    await ingestOne(payload, { dynoClient, ringService: { start: () => assert.fail('should not ring') }, emit: () => {} });
+    await ingestOne(payload, { ringService: { start: () => assert.fail('should not ring') }, emit: () => {} });
+
+    // Let the fire-and-forget setDynoTargetStatus settle.
+    await new Promise((resolve) => setTimeout(resolve, 20));
 
     const o = await mongoose.model('Order').findOne({ externalOrderId: 'SW-4' });
     assert.equal(o.status, 'received');
-    assert.equal(accepted, true);
+    assert.equal(o.dynoStatusCode, 1);
   });
 
   it('handles concurrent duplicate webhooks via unique index race', async () => {
@@ -164,39 +163,12 @@ describe('aggregatorSync.service.ingestOne', () => {
         items: [{ item_id: 'sw_item_101', name: 'Masala Dosa', quantity: 1, unit_price: 120 }],
       },
     };
-    const deps = { dynoClient: {}, ringService: { start: () => {} }, emit: () => {} };
+    const deps = { ringService: { start: () => {} }, emit: () => {} };
     const [a, b] = await Promise.all([ingestOne(payload, deps), ingestOne(payload, deps)]);
     const statuses = [a.status, b.status].sort();
     assert.deepEqual(statuses, ['created', 'duplicate']);
     const count = await mongoose.model('Order').countDocuments({ externalOrderId: 'SW-RACE' });
     assert.equal(count, 1);
-  });
-
-  it('creates sync_failed alert when auto-accept returns ok:false', async () => {
-    const { ingestOne } = await import('./aggregatorSync.service.js');
-    const r = await seedRestaurant({ autoAccept: true });
-    await seedMenuItem(r, 'sw_item_101');
-
-    const dynoClient = { acceptOrder: async () => ({ ok: false, status: 502, body: { msg: 'bad gateway' } }) };
-    const payload = {
-      vendor: 'swiggy', orderId: 'SW-AA-FAIL', resId: 'RES-SW-1', status: 'new',
-      data: {
-        order_id: 'SW-AA-FAIL',
-        customer: { name: 'C' },
-        items: [{ item_id: 'sw_item_101', name: 'Masala Dosa', quantity: 1, unit_price: 120 }],
-      },
-    };
-    await ingestOne(payload, { dynoClient, ringService: { start: () => {} }, emit: () => {} });
-
-    // Let the fire-and-forget promise resolve.
-    await new Promise((resolve) => setTimeout(resolve, 20));
-
-    const o = await mongoose.model('Order').findOne({ externalOrderId: 'SW-AA-FAIL' });
-    assert.equal(o.status, 'received');
-    const alerts = await mongoose.model('AggregatorAlert').find({ type: 'sync_failed' });
-    assert.equal(alerts.length, 1);
-    assert.equal(alerts[0].payload.action, 'auto_accept');
-    assert.equal(alerts[0].payload.status, 502);
   });
 
   it('creates orphan_webhook alert when resId is unknown', async () => {
@@ -206,7 +178,7 @@ describe('aggregatorSync.service.ingestOne', () => {
       vendor: 'swiggy', orderId: 'SW-5', resId: 'UNKNOWN', status: 'new',
       data: { order_id: 'SW-5', customer: { name: 'C' }, items: [] },
     };
-    const res = await ingestOne(payload, { dynoClient: {}, ringService: { start: () => {} }, emit: () => {} });
+    const res = await ingestOne(payload, { ringService: { start: () => {} }, emit: () => {} });
     assert.equal(res.status, 'orphan');
     const alerts = await mongoose.model('AggregatorAlert').find({ type: 'orphan_webhook' });
     assert.equal(alerts.length, 1);
