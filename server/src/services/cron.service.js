@@ -888,10 +888,55 @@ export function startAggregatorPollingCron() {
 /**
  * No-op in the token-in-path model: historical backfill happens via
  * POST /webhooks/aggregator/:token/orders/history (DynoOrderHistory snapshot).
+ * Replaced by startDynoStalePendingCron for live stuck-order detection.
  */
 export function startAggregatorReconcileCron() {
   // Outbound reconcile removed — backfill comes via inbound POST /orders/history.
   console.log('[cron] Aggregator reconcile cron: no-op (token-in-path model)');
+}
+
+import AggregatorAlert from '../models/AggregatorAlert.js';
+
+/**
+ * Every 5 minutes: flag any aggregator order stuck in pending-action state
+ * (dynoStatusCode ∈ {1, 3, 5}) for more than 5 minutes. Avoids duplicate
+ * alerts via 1-hour de-dup window.
+ */
+export function startDynoStalePendingCron() {
+  setInterval(async () => {
+    try {
+      const cutoff = new Date(Date.now() - 5 * 60 * 1000);
+      const stuck = await Order.find({
+        dynoStatusCode: { $in: [1, 3, 5] },
+        dynoStatusUpdatedAt: { $lt: cutoff },
+      })
+        .select('_id restaurantId externalOrderId dynoStatusCode dynoStatusUpdatedAt')
+        .lean();
+
+      for (const o of stuck) {
+        const recent = await AggregatorAlert.findOne({
+          restaurantId: o.restaurantId,
+          type: 'sync_failed',
+          'payload.orderId': o._id.toString(),
+          createdAt: { $gte: new Date(Date.now() - 60 * 60 * 1000) },
+        });
+        if (recent) continue;
+        await AggregatorAlert.create({
+          restaurantId: o.restaurantId,
+          type: 'sync_failed',
+          payload: {
+            orderId: o._id.toString(),
+            externalOrderId: o.externalOrderId,
+            codeStuckAt: o.dynoStatusCode,
+            stuckSince: o.dynoStatusUpdatedAt,
+          },
+        }).catch((err) => console.error('[dyno-cron] stale alert failed:', err.message));
+      }
+    } catch (err) {
+      console.error('[dyno-cron] stale-pending sweep failed:', err.message);
+    }
+  }, 5 * 60 * 1000);
+  console.log('[cron] Dyno stale-pending detector started (every 5 min)');
 }
 
 /**
