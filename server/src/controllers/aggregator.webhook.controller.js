@@ -111,8 +111,40 @@ export async function receiveOrders(req, res) {
   res.json(results);
 }
 
-// Stubs — implemented in subsequent tasks (6–12).
-export async function pollOrderActions(req, res) { res.status(501).json({ error: 'not implemented' }); }
+/**
+ * GET /:restaurantId/orders/status — Dyno's app polls this endpoint
+ * to fetch pending operator actions (accept, ready, reject).
+ *
+ * Returns only orders with dynoStatusCode ∈ {1, 3, 5}:
+ *   1 = please-accept (new aggregator order awaiting manual approval)
+ *   3 = please-ready (operator approved, ready to send back to Dyno)
+ *   5 = please-reject (operator decided to reject)
+ *
+ * Filters out stale entries (older than 24h).
+ */
+export async function pollOrderActions(req, res) {
+  const restaurantId = req.restaurant._id;
+  const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+  const orders = await Order.find({
+    restaurantId,
+    dynoStatusCode: { $in: [1, 3, 5] },
+    dynoStatusUpdatedAt: { $gte: cutoff },
+  })
+    .select('externalOrderId externalRawPayload dynoStatusCode')
+    .lean();
+
+  const list = orders.map((o) => ({
+    orderId: o.externalOrderId,
+    resId: o.externalRawPayload?.resId || o.externalRawPayload?.restaurant_id || '',
+    status: o.dynoStatusCode,
+  }));
+
+  res.json({
+    orderHistory: req.restaurant.integrations?.dyno?.requestOrderHistory === true,
+    orders: list,
+  });
+}
 export async function reportOrderStatus(req, res) { res.status(501).json({ error: 'not implemented' }); }
 export async function receiveOrderHistory(req, res) { res.status(501).json({ error: 'not implemented' }); }
 export async function pollItemActions(req, res) { res.status(501).json({ error: 'not implemented' }); }

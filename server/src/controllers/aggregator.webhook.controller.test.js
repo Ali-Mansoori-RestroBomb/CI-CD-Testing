@@ -153,3 +153,52 @@ describe('POST /orders', () => {
     assert.match(res.body[0].message, /unknown vendor/i);
   });
 });
+
+describe('GET /:restaurantId/orders/status', () => {
+  beforeEach(async () => { await Order.deleteMany({}); await Restaurant.deleteMany({}); });
+
+  test('returns only orders with dynoStatusCode in {1,3,5}', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    const baseFields = (extOid, dynoCode) => ({
+      restaurantId: restaurant._id, customerName: 'a', items: [], subtotal: 0, total: 0,
+      orderType: 'delivery',
+      externalOrderId: extOid, externalVendor: 'swiggy', externalRawPayload: { resId: 'res-99' },
+      dynoStatusCode: dynoCode, dynoStatusUpdatedAt: new Date(),
+    });
+    await Order.create([
+      { ...baseFields('A', 1), source: 'swiggy', status: 'pending_approval', orderNumber: 'ORD-0001' },
+      { ...baseFields('B', 2), source: 'swiggy', status: 'received', orderNumber: 'ORD-0002' },
+      { ...baseFields('C', 3), source: 'swiggy', status: 'received', orderNumber: 'ORD-0003' },
+    ]);
+    const res = await supertest(app).get(`/api/v1/webhooks/aggregator/dyno/${token}/${restaurant._id}/orders/status`);
+    assert.equal(res.status, 200);
+    const ids = res.body.orders.map((o) => o.orderId).sort();
+    assert.deepEqual(ids, ['A', 'C']);
+    assert.equal(res.body.orders.find(o => o.orderId === 'A').status, 1);
+    assert.equal(res.body.orders.find(o => o.orderId === 'C').status, 3);
+  });
+
+  test('orderHistory flag mirrors restaurant.integrations.dyno.requestOrderHistory', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    restaurant.integrations.dyno.requestOrderHistory = true;
+    await restaurant.save();
+    const res = await supertest(app).get(`/api/v1/webhooks/aggregator/dyno/${token}/${restaurant._id}/orders/status`);
+    assert.equal(res.body.orderHistory, true);
+  });
+
+  test('stale entries (older than 24h) are not returned', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    const oneDayAgo = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    await Order.create({
+      restaurantId: restaurant._id, source: 'swiggy', customerName: 'old', items: [], subtotal: 0, total: 0,
+      orderType: 'delivery', status: 'pending_approval',
+      externalOrderId: 'OLD', externalVendor: 'swiggy', externalRawPayload: {},
+      dynoStatusCode: 1, dynoStatusUpdatedAt: oneDayAgo, orderNumber: 'ORD-0001',
+    });
+    const res = await supertest(app).get(`/api/v1/webhooks/aggregator/dyno/${token}/${restaurant._id}/orders/status`);
+    assert.equal(res.body.orders.length, 0);
+  });
+});
