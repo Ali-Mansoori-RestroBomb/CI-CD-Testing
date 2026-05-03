@@ -223,7 +223,27 @@ export async function receiveOrderHistory(req, res) {
 
   res.json({ status: 200, message: 'Order History Status Updated Successfully' });
 }
-export async function pollItemActions(req, res) { res.status(501).json({ error: 'not implemented' }); }
+// ── Task 9 — GET /:restaurantId/items ────────────────────────────────────────
+
+export async function pollItemActions(req, res) {
+  const restaurantId = req.restaurant._id;
+  const rows = await DynoStockChange.find({ restaurantId, isProcessed: false }).lean();
+
+  const items = [];
+  const categories = [];
+  for (const row of rows) {
+    const entry = { id: row.entityId, aggregator: row.vendor, stockStatus: row.stockStatus };
+    if (row.entityType === 'category') categories.push(entry);
+    else items.push(entry);
+  }
+
+  res.json({
+    restaurantId: String(restaurantId),
+    getAllItems: req.restaurant.integrations?.dyno?.requestAllItems === true,
+    categories,
+    items,
+  });
+}
 export async function receiveCatalog(req, res) { res.status(501).json({ error: 'not implemented' }); }
 export async function reportItemStatus(req, res) { res.status(501).json({ error: 'not implemented' }); }
 export async function reportCategoryStatus(req, res) { res.status(501).json({ error: 'not implemented' }); }

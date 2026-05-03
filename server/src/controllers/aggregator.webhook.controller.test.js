@@ -294,3 +294,37 @@ describe('POST /:restaurantId/orders/history', () => {
     assert.equal(reloaded.integrations.dyno.requestOrderHistory, false);
   });
 });
+
+// ── Task 9 ──────────────────────────────────────────────────────────────────
+
+describe('GET /:restaurantId/items', () => {
+  beforeEach(async () => { await Restaurant.deleteMany({}); });
+
+  test('returns unprocessed DynoStockChange rows split by entityType', async () => {
+    const { default: supertest } = await import('supertest');
+    const DynoStockChange = (await import('../models/DynoStockChange.js')).default;
+    await DynoStockChange.deleteMany({});
+    const { restaurant, token } = await makeRestaurant();
+    await DynoStockChange.create([
+      { restaurantId: restaurant._id, vendor: 'swiggy', entityType: 'item', entityId: 'i1', stockStatus: false },
+      { restaurantId: restaurant._id, vendor: 'swiggy', entityType: 'category', entityId: 'c1', stockStatus: true },
+      { restaurantId: restaurant._id, vendor: 'swiggy', entityType: 'item', entityId: 'i2', stockStatus: true, isProcessed: true },
+    ]);
+    const res = await supertest(app).get(`/api/v1/webhooks/aggregator/dyno/${token}/${restaurant._id}/items`);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.restaurantId, restaurant._id.toString());
+    assert.equal(res.body.items.length, 1);
+    assert.equal(res.body.items[0].id, 'i1');
+    assert.equal(res.body.categories.length, 1);
+    assert.equal(res.body.categories[0].id, 'c1');
+    assert.equal(res.body.getAllItems, false);
+  });
+
+  test('getAllItems flag mirrors requestAllItems on Restaurant', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'integrations.dyno.requestAllItems': true } });
+    const res = await supertest(app).get(`/api/v1/webhooks/aggregator/dyno/${token}/${restaurant._id}/items`);
+    assert.equal(res.body.getAllItems, true);
+  });
+});
