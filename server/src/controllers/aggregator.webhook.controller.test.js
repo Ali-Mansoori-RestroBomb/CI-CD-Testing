@@ -1,32 +1,155 @@
-import { test, before, after, describe } from 'node:test';
+import { test, before, after, beforeEach, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
+let mongoServer, app, Order, Restaurant, AggregatorAlert, generateDynoToken;
+
+before(async () => {
+  process.env.PAYMENT_ENCRYPTION_KEY = 'a'.repeat(64);
+  mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+  await mongoose.connect(mongoServer.getUri());
+  Order = (await import('../models/Order.js')).default;
+  Restaurant = (await import('../models/Restaurant.js')).default;
+  AggregatorAlert = (await import('../models/AggregatorAlert.js')).default;
+  generateDynoToken = (await import('../utils/dynoToken.js')).generateDynoToken;
+  const router = (await import('../routes/aggregator.webhook.routes.js')).default;
+  app = express();
+  app.use('/api/v1/webhooks/aggregator', router);
+});
+
+after(async () => {
+  await mongoose.disconnect();
+  await mongoServer.stop();
+});
+
+async function makeRestaurant(opts = {}) {
+  const r = await Restaurant.create({
+    name: 'Test',
+    slug: 'r-' + Date.now() + Math.random(),
+    orderType: 'delivery',
+    owner: { name: 'O', email: 'o' + Math.random() + '@x.com', phone: '0000000000', passwordHash: 'h' },
+    plan: { tier: 'starter', isActive: true, featureOverrides: { aggregatorSync: true } },
+    integrations: { dyno: { enabled: true } },
+    settings: { aggregator: { autoAccept: opts.autoAccept ?? false } },
+  });
+  const { token, sec } = generateDynoToken({ restaurantId: r._id.toString() });
+  r.integrations.dyno.tokenSecret = sec;
+  await r.save();
+  return { restaurant: r, token };
+}
+
 describe('aggregator.webhook.controller — healthcheck', () => {
-  let mongoServer, app;
-
-  before(async () => {
-    process.env.PAYMENT_ENCRYPTION_KEY = 'a'.repeat(64);
-    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
-    await mongoose.connect(mongoServer.getUri());
-    const router = (await import('../routes/aggregator.webhook.routes.js')).default;
-    app = express();
-    app.use(express.json());
-    app.use('/api/v1/webhooks/aggregator', router);
-  });
-
-  after(async () => {
-    await mongoose.disconnect();
-    await mongoServer.stop();
-  });
-
   test('GET /dyno/status returns up-and-running message (no auth)', async () => {
     const { default: supertest } = await import('supertest');
     const res = await supertest(app).get('/api/v1/webhooks/aggregator/dyno/status');
     assert.equal(res.status, 200);
     assert.equal(res.body.status, 200);
     assert.match(res.body.message, /up and running/i);
+  });
+});
+
+describe('POST /orders', () => {
+  beforeEach(async () => {
+    await Order.deleteMany({});
+    await Restaurant.deleteMany({});
+    await AggregatorAlert.deleteMany({});
+  });
+
+  function swiggyData(orderId) {
+    return {
+      order_id: orderId,
+      customer: { name: 'Alice', phone: '9999900000', address: 'Test Addr' },
+      items: [{ item_id: 'sw-it-1', name: 'Burger', quantity: 1, unit_price: 100, modifiers: [] }],
+      subtotal: 100, delivery_charge: 20, total: 120, placed_at: '2026-05-02T10:00:00Z',
+    };
+  }
+
+  test('valid Swiggy order creates Order with status=pending_approval', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    const res = await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`)
+      .send({
+        orders: [{ vendor: 'Swiggy', orderId: 'SW123', resId: 'res-99', status: 'NEW', data: swiggyData('SW123') }],
+      });
+    assert.equal(res.status, 200);
+    assert.equal(res.body[0].status, 200);
+    assert.match(res.body[0].message, /Inserted Successfully/);
+    const order = await Order.findOne({ externalOrderId: 'SW123' });
+    assert.ok(order);
+    assert.equal(order.source, 'swiggy');
+    assert.equal(order.externalVendor, 'swiggy');
+    assert.equal(order.status, 'pending_approval');
+    assert.equal(order.dynoStatusCode, 0);
+    assert.equal(order.customerName, 'Alice');
+    assert.equal(order.items.length, 1);
+    assert.equal(order.items[0].name, 'Burger');
+  });
+
+  test('autoAccept restaurant: order created with status=received and dynoStatusCode=1', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant({ autoAccept: true });
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`)
+      .send({ orders: [{ vendor: 'Swiggy', orderId: 'SW-AUTO', resId: 'r', status: 'NEW', data: swiggyData('SW-AUTO') }] });
+    const order = await Order.findOne({ externalOrderId: 'SW-AUTO' });
+    assert.equal(order.status, 'received');
+    assert.equal(order.dynoStatusCode, 1);
+  });
+
+  test('duplicate orderId returns "Updated Successfully" without creating a second doc', async () => {
+    const { default: supertest } = await import('supertest');
+    const { token } = await makeRestaurant();
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`)
+      .send({ orders: [{ vendor: 'Swiggy', orderId: 'SW-DUP', resId: 'r', status: 'NEW', data: swiggyData('SW-DUP') }] });
+    const res = await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`)
+      .send({ orders: [{ vendor: 'Swiggy', orderId: 'SW-DUP', resId: 'r', status: 'PREPARING', data: swiggyData('SW-DUP') }] });
+    assert.match(res.body[0].message, /Updated Successfully/);
+    const count = await Order.countDocuments({ externalOrderId: 'SW-DUP' });
+    assert.equal(count, 1);
+  });
+
+  test('invalid token → 401', async () => {
+    const { default: supertest } = await import('supertest');
+    const res = await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/invalid-token-blob/orders`)
+      .send({ orders: [] });
+    assert.equal(res.status, 401);
+  });
+
+  test('missing orderId → row error 400, batch still 200', async () => {
+    const { default: supertest } = await import('supertest');
+    const { token } = await makeRestaurant();
+    const res = await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`)
+      .send({ orders: [{ vendor: 'Swiggy', orderId: '', resId: 'r', status: 'NEW', data: {} }] });
+    assert.equal(res.status, 200);
+    assert.equal(res.body[0].status, 400);
+  });
+
+  test('parse failure logs AggregatorAlert(parse_failed) and reports row 400', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    // Send Swiggy data missing the required order_id field
+    const res = await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`)
+      .send({ orders: [{ vendor: 'Swiggy', orderId: 'SW-BAD', resId: 'r', status: 'NEW', data: { /* no order_id */ } }] });
+    assert.equal(res.body[0].status, 400);
+    const alert = await AggregatorAlert.findOne({ restaurantId: restaurant._id, type: 'parse_failed' });
+    assert.ok(alert);
+  });
+
+  test('unknown vendor → row error 400', async () => {
+    const { default: supertest } = await import('supertest');
+    const { token } = await makeRestaurant();
+    const res = await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`)
+      .send({ orders: [{ vendor: 'Foodpanda', orderId: 'X', resId: 'r', status: 'NEW', data: {} }] });
+    assert.equal(res.body[0].status, 400);
+    assert.match(res.body[0].message, /unknown vendor/i);
   });
 });

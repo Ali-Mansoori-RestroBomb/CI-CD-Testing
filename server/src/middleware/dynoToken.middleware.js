@@ -19,7 +19,7 @@ export async function verifyDynoToken(req, res, next) {
   }
 
   const restaurant = await Restaurant.findById(claims.rid)
-    .select('integrations.dyno plan name slug')
+    .select('integrations.dyno plan name slug settings.aggregator')
     .lean();
   if (!restaurant) return res.status(401).json({ error: 'invalid token' });
 

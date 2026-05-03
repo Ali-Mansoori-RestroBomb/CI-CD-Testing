@@ -9,12 +9,109 @@
  * become AggregatorAlert rows. Never reject the batch.
  */
 
+import Order from '../models/Order.js';
+import AggregatorAlert from '../models/AggregatorAlert.js';
+import * as swiggyAdapter from '../adapters/swiggyAdapter.js';
+import * as zomatoAdapter from '../adapters/zomatoAdapter.js';
+
 export function healthcheck(req, res) {
   res.json({ status: 200, message: 'Server is up and running' });
 }
 
-// Stubs — implemented in subsequent tasks (5–12).
-export async function receiveOrders(req, res) { res.status(501).json({ error: 'not implemented' }); }
+export async function receiveOrders(req, res) {
+  const restaurant = req.restaurant;
+  const restaurantId = restaurant._id;
+  const orders = Array.isArray(req.body?.orders) ? req.body.orders : [];
+  const autoAccept = restaurant.settings?.aggregator?.autoAccept === true;
+  const results = [];
+
+  for (const incoming of orders) {
+    const { vendor, orderId, resId, status, data } = incoming || {};
+    if (!orderId) {
+      results.push({ status: 400, orderId: orderId || 'null', message: 'Order No. should not be null!' });
+      continue;
+    }
+    const vendorLower = String(vendor || '').toLowerCase();
+    if (vendorLower !== 'swiggy' && vendorLower !== 'zomato') {
+      results.push({ status: 400, orderId, message: `unknown vendor "${vendor}"` });
+      continue;
+    }
+
+    try {
+      // Dedupe — check if Order already exists for this restaurant + externalOrderId
+      const existing = await Order.findOne({ restaurantId, externalOrderId: orderId });
+      if (existing) {
+        existing.externalRawPayload = data;
+        await existing.save();
+        results.push({ status: 200, orderId, message: `Order No. ${orderId} Updated Successfully` });
+        continue;
+      }
+
+      // Parse vendor-specific blob via adapter
+      let normalized;
+      try {
+        const adapter = vendorLower === 'swiggy' ? swiggyAdapter : zomatoAdapter;
+        normalized = adapter.parseWebhook(data);
+      } catch (err) {
+        await AggregatorAlert.create({
+          restaurantId, type: 'parse_failed',
+          payload: { orderId, vendor: vendorLower, error: err.message },
+        }).catch(() => {});
+        results.push({ status: 400, orderId, message: `parse failed: ${err.message}` });
+        continue;
+      }
+
+      const initialStatus = autoAccept ? 'received' : 'pending_approval';
+      const initialDynoCode = autoAccept ? 1 : 0;
+
+      // Map adapter items → Order.items shape
+      const orderItems = (normalized.items || []).map((it) => ({
+        name: it.name,
+        quantity: it.quantity,
+        price: it.priceEach,
+        externalItemId: it.externalItemId,
+      }));
+
+      const newOrder = await Order.create({
+        restaurantId,
+        source: vendorLower,
+        externalOrderId: orderId,
+        externalVendor: vendorLower,
+        externalRawPayload: data,
+        status: initialStatus,
+        dynoStatusCode: initialDynoCode,
+        dynoStatusUpdatedAt: autoAccept ? new Date() : undefined,
+        customerName: normalized.customerName || 'Aggregator order',
+        customerPhone: normalized.customerPhone,
+        items: orderItems,
+        subtotal: normalized.subtotal || 0,
+        deliveryCharge: normalized.deliveryCharge || 0,
+        total: normalized.total || 0,
+        delivery: normalized.deliveryAddress ? { address: normalized.deliveryAddress } : undefined,
+        orderType: 'delivery',
+      });
+
+      // Emit socket event for ring (manual-accept path)
+      if (!autoAccept) {
+        const io = req.app.get('io');
+        io?.to(`restaurant:${restaurantId}`).emit('order:new_aggregator', newOrder.toObject());
+      }
+
+      results.push({ status: 200, orderId, message: `Order No. ${orderId} Inserted Successfully` });
+    } catch (err) {
+      console.error('[dyno-webhook] receiveOrders row failed:', err.message);
+      await AggregatorAlert.create({
+        restaurantId, type: 'parse_failed',
+        payload: { orderId, vendor: vendorLower, error: err.message, raw: data },
+      }).catch(() => {});
+      results.push({ status: 500, orderId, message: `Failed: ${err.message}` });
+    }
+  }
+
+  res.json(results);
+}
+
+// Stubs — implemented in subsequent tasks (6–12).
 export async function pollOrderActions(req, res) { res.status(501).json({ error: 'not implemented' }); }
 export async function reportOrderStatus(req, res) { res.status(501).json({ error: 'not implemented' }); }
 export async function receiveOrderHistory(req, res) { res.status(501).json({ error: 'not implemented' }); }
