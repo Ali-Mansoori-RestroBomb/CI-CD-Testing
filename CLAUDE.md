@@ -70,7 +70,7 @@ npm test           # headless
 npm run test:headed
 npm run test:ui    # Playwright UI mode
 ```
-E2E requires `.env.e2e` in `e2e/` with `E2E_BASE_URL_DASHBOARD`, `E2E_BASE_URL_PWA`, `E2E_API_BASE_URL`. Tests run sequentially (workers: 1) because they share DB state. The Dyno aggregator smoke (`aggregator-smoke.spec.js`) additionally reads `DYNO_WEBHOOK_SECRET`, `E2E_SWIGGY_RES_ID`, `E2E_SWIGGY_ITEM_ID` and auto-skips when the two IDs are unset.
+E2E requires `.env.e2e` in `e2e/` with `E2E_BASE_URL_DASHBOARD`, `E2E_BASE_URL_PWA`, `E2E_API_BASE_URL`. Tests run sequentially (workers: 1) because they share DB state. The Dyno aggregator smoke (`aggregator-smoke.spec.js`) additionally reads `E2E_SWIGGY_RES_ID`, `E2E_SWIGGY_ITEM_ID` and auto-skips when the two IDs are unset.
 
 ## Environment Variables
 
@@ -85,9 +85,7 @@ E2E requires `.env.e2e` in `e2e/` with `E2E_BASE_URL_DASHBOARD`, `E2E_BASE_URL_P
 - `CLAUDE_API_KEY` — Anthropic SDK for AI mood/chat/digest (Growth+ features)
 - `CLAUDE_DAILY_MAX_CALLS` — optional in-memory daily cap on Claude API calls (resets on restart)
 - `BRAIN_URL` — Sling brain service URL (default `http://127.0.0.1:8080`)
-- `ENCRYPTION_KEY` — 32+ char key for AES-256-GCM secret-at-rest (Dyno access tokens)
-- `DYNO_BASE_URL` — Dyno aggregator middleware base URL (default `https://api.dyno-apis.com`)
-- `DYNO_WEBHOOK_SECRET` — HMAC-SHA256 secret shared with Dyno for inbound webhook verification
+- `PAYMENT_ENCRYPTION_KEY` — 64-char hex (32 bytes) AES-256-GCM key for secrets-at-rest. Used by Dyno token-in-path auth, payment-gateway credentials, and superadmin token rotation. Generate: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
 
 **`sling-agentic-module/.env`**:
 - `MONGODB_URI` — same MongoDB as server
@@ -337,4 +335,4 @@ New menu-availability endpoints: `POST /menu/items/:id/availability` (manual ove
 - **KOT (Kitchen Order Tickets):** Every `printOrderReceipt` call site also calls `printOrderKOT(order, restaurant, { triggeredBy })` from `server/src/services/kot.service.js`. KOTs auto-print only when `settings.printerType === 'lan'` (mirrors today's bill behaviour); Bluetooth/relay prints are click-driven via the `KotReprintMenu` component on `OrdersPage` and `BillManagementModal`. Slips have no prices, double-height item names, station tags via `[STATIONNAME]`, and special instructions in inverse text. The `Order.kotPrints[]` array is the audit trail and the source for manual reprints. Toggle: `Restaurant.settings.kot.enabled` (default `true`). Manual reprint endpoint: `POST /restaurants/:rid/orders/print { orderId, type: 'kot', kotSequence? }` (uses `forceEnabled: true` to bypass the toggle). Bluetooth raw-bytes endpoint: `GET /orders/:id/receipt-escpos?type=kot`. Test print: `POST /restaurants/me/settings/test-print?type=kot`.
 - Supabase migrations are in `sling-agentic-module/supabase/migrations/` (6 migration files).
 - **Webhook middleware ordering:** raw-body routers (e.g. `aggregator.webhook.routes.js`) MUST mount in `app.js` BEFORE `express.json()` — otherwise JSON parsing consumes the buffer and HMAC verification fails.
-- **Secret-at-rest:** use `encryptSecret` / `decryptSecret` from `middleware/secretCrypto.js` for any third-party access token stored on a `Restaurant` document. Requires `ENCRYPTION_KEY` ≥ 32 chars.
+- **Secret-at-rest:** use `encryptSecret` / `decryptSecret` from `server/src/utils/encryption.js` for any third-party access token stored on a `Restaurant` document. Requires `PAYMENT_ENCRYPTION_KEY` to be exactly 64 hex chars (32 bytes).
