@@ -172,6 +172,12 @@ export async function reportOrderStatus(req, res) {
     return res.json({ status: statusCode, message: `Order ${orderId} not found locally; ignored` });
   }
 
+  // Idempotency: Dyno's at-least-once delivery may re-send the same status code.
+  // Treat re-sends as no-op (don't re-update, don't alert).
+  if (statusCode === order.dynoStatusCode) {
+    return res.json({ status: statusCode, message: `Already at status ${statusCode}; no-op` });
+  }
+
   const expectedNext = VALID_TRANSITIONS[order.dynoStatusCode];
   if (expectedNext !== statusCode) {
     await AggregatorAlert.create({

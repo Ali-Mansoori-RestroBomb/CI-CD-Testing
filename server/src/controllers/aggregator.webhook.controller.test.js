@@ -268,6 +268,25 @@ describe('POST /orders/:orderId/status', () => {
       .send({ statusCode: 2, statusResponse: {} });
     assert.equal(res.status, 200);
   });
+
+  test('idempotent: re-sending the same statusCode is a no-op (no alert)', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    await Order.create({
+      restaurantId: restaurant._id, source: 'swiggy', customerName: 't', items: [], subtotal: 0, total: 0,
+      orderType: 'delivery', status: 'received',
+      externalOrderId: 'X-IDEMPOTENT', externalVendor: 'swiggy', externalRawPayload: {},
+      dynoStatusCode: 2, dynoStatusUpdatedAt: new Date(),
+    });
+    await AggregatorAlert.deleteMany({});
+    const res = await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders/X-IDEMPOTENT/status`)
+      .send({ statusCode: 2, statusResponse: { ok: true } });
+    assert.equal(res.status, 200);
+    assert.match(res.body.message, /no-op|already/i);
+    const alerts = await AggregatorAlert.find({});
+    assert.equal(alerts.length, 0);
+  });
 });
 
 // ── Task 8 ──────────────────────────────────────────────────────────────────
