@@ -145,7 +145,59 @@ export async function pollOrderActions(req, res) {
     orders: list,
   });
 }
-export async function reportOrderStatus(req, res) { res.status(501).json({ error: 'not implemented' }); }
+/**
+ * POST /orders/:orderId/status — Dyno's app reports back after acting on a polling action.
+ *
+ * Validates state-machine transitions: 1→2, 3→4, 5→6. Illegal transitions
+ * trigger AggregatorAlert(sync_failed). Unknown orders are silently ignored (forgiving).
+ *
+ * Valid transitions:
+ *   1 (please-accept) → 2 (accepted) → status='received'
+ *   3 (please-ready) → 4 (ready) → status='ready'
+ *   5 (please-reject) → 6 (rejected) → status='cancelled'
+ */
+const VALID_TRANSITIONS = { 1: 2, 3: 4, 5: 6 };
+
+export async function reportOrderStatus(req, res) {
+  const restaurantId = req.restaurant._id;
+  const { orderId } = req.params;
+  const { statusCode, statusResponse } = req.body || {};
+
+  const order = await Order.findOne({ restaurantId, externalOrderId: orderId });
+  if (!order) {
+    return res.json({ status: statusCode, message: `Order ${orderId} not found locally; ignored` });
+  }
+
+  const expectedNext = VALID_TRANSITIONS[order.dynoStatusCode];
+  if (expectedNext !== statusCode) {
+    await AggregatorAlert.create({
+      restaurantId,
+      type: 'sync_failed',
+      payload: { orderId, fromCode: order.dynoStatusCode, gotCode: statusCode },
+    }).catch(() => {});
+    order.dynoStatusResponse = statusResponse;
+    order.dynoStatusUpdatedAt = new Date();
+    await order.save();
+    return res.json({ status: statusCode, message: `unexpected transition; logged` });
+  }
+
+  order.dynoStatusCode = statusCode;
+  order.dynoStatusResponse = statusResponse;
+  order.dynoStatusUpdatedAt = new Date();
+
+  if (statusCode === 2) order.status = 'received';
+  else if (statusCode === 4) {
+    order.status = 'ready';
+    order.readyAt = new Date();
+  } else if (statusCode === 6) order.status = 'cancelled';
+
+  await order.save();
+
+  const io = req.app.get('io');
+  io?.to(`restaurant:${restaurantId}`).emit('order:updated', order.toObject());
+
+  res.json({ status: statusCode, message: `Updated the status to ${statusCode} for order Id ${orderId}` });
+}
 export async function receiveOrderHistory(req, res) { res.status(501).json({ error: 'not implemented' }); }
 export async function pollItemActions(req, res) { res.status(501).json({ error: 'not implemented' }); }
 export async function receiveCatalog(req, res) { res.status(501).json({ error: 'not implemented' }); }

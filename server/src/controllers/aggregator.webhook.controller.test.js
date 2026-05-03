@@ -202,3 +202,70 @@ describe('GET /:restaurantId/orders/status', () => {
     assert.equal(res.body.orders.length, 0);
   });
 });
+
+describe('POST /orders/:orderId/status', () => {
+  beforeEach(async () => { await Order.deleteMany({}); await Restaurant.deleteMany({}); await AggregatorAlert.deleteMany({}); });
+
+  test('1→2 flips Order.status to received', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    const o = await Order.create({
+      restaurantId: restaurant._id, source: 'swiggy', customerName: 't', items: [], subtotal: 0, total: 0,
+      orderType: 'delivery', status: 'pending_approval',
+      externalOrderId: 'X1', externalVendor: 'swiggy', externalRawPayload: {},
+      dynoStatusCode: 1, dynoStatusUpdatedAt: new Date(),
+    });
+    const res = await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders/X1/status`)
+      .send({ statusCode: 2, statusResponse: { ok: true } });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.status, 2);
+    const reloaded = await Order.findById(o._id);
+    assert.equal(reloaded.status, 'received');
+    assert.equal(reloaded.dynoStatusCode, 2);
+    assert.deepEqual(reloaded.dynoStatusResponse, { ok: true });
+  });
+
+  test('3→4 flips Order.status to ready', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    await Order.create({
+      restaurantId: restaurant._id, source: 'swiggy', customerName: 't', items: [], subtotal: 0, total: 0,
+      orderType: 'delivery', status: 'received',
+      externalOrderId: 'X2', externalVendor: 'swiggy', externalRawPayload: {},
+      dynoStatusCode: 3, dynoStatusUpdatedAt: new Date(),
+    });
+    const res = await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders/X2/status`)
+      .send({ statusCode: 4, statusResponse: {} });
+    assert.equal(res.status, 200);
+    const reloaded = await Order.findOne({ externalOrderId: 'X2' });
+    assert.equal(reloaded.status, 'ready');
+    assert.equal(reloaded.dynoStatusCode, 4);
+  });
+
+  test('illegal transition 1→4 logs AggregatorAlert', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    await Order.create({
+      restaurantId: restaurant._id, source: 'swiggy', customerName: 't', items: [], subtotal: 0, total: 0,
+      orderType: 'delivery', status: 'pending_approval',
+      externalOrderId: 'X3', externalVendor: 'swiggy', externalRawPayload: {},
+      dynoStatusCode: 1, dynoStatusUpdatedAt: new Date(),
+    });
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders/X3/status`)
+      .send({ statusCode: 4, statusResponse: {} });
+    const alert = await AggregatorAlert.findOne({ type: 'sync_failed' });
+    assert.ok(alert);
+  });
+
+  test('unknown orderId → 200 with informational message (forgiving)', async () => {
+    const { default: supertest } = await import('supertest');
+    const { token } = await makeRestaurant();
+    const res = await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders/UNKNOWN/status`)
+      .send({ statusCode: 2, statusResponse: {} });
+    assert.equal(res.status, 200);
+  });
+});
