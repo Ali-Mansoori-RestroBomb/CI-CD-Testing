@@ -266,6 +266,39 @@ export async function receiveCatalog(req, res) {
 
   res.json({ status: 200, message: 'Request is Successful' });
 }
-export async function reportItemStatus(req, res) { res.status(501).json({ error: 'not implemented' }); }
-export async function reportCategoryStatus(req, res) { res.status(501).json({ error: 'not implemented' }); }
+// ── Task 11 — POST /:restaurantId/items/status + categories/status ───────────
+
+async function _markEntityProcessed(req, res, entityType) {
+  const restaurantId = req.restaurant._id;
+  const { aggregator, entityId, isProcessed, statusResponse, stockStatus } = req.body || {};
+  const vendor = String(aggregator || '').toLowerCase();
+  if (!entityId || !['swiggy', 'zomato'].includes(vendor)) {
+    return res.status(400).json({ status: 400, message: 'aggregator + entityId required' });
+  }
+
+  const update = { isProcessed: !!isProcessed, statusResponse, stockStatus };
+  if (isProcessed) update.processedAt = new Date();
+
+  await DynoStockChange.findOneAndUpdate(
+    { restaurantId, vendor, entityType, entityId },
+    { $set: update },
+    { new: true }
+  );
+
+  const failed =
+    statusResponse &&
+    typeof statusResponse === 'object' &&
+    (statusResponse.error || statusResponse.success === false);
+  if (failed) {
+    await AggregatorAlert.create({
+      restaurantId, type: 'sync_failed',
+      payload: { entityType, entityId, vendor, statusResponse },
+    }).catch(() => {});
+  }
+
+  res.json({ status: 200, message: `Stock for ID ${entityId} Updated Successfully` });
+}
+
+export async function reportItemStatus(req, res) { return _markEntityProcessed(req, res, 'item'); }
+export async function reportCategoryStatus(req, res) { return _markEntityProcessed(req, res, 'category'); }
 export async function receiveError(req, res) { res.status(501).json({ error: 'not implemented' }); }

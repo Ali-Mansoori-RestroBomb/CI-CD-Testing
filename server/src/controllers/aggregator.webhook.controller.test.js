@@ -365,3 +365,73 @@ describe('POST /:restaurantId/items', () => {
     assert.ok(['swiggy', 'zomato'].includes(cat.vendor));
   });
 });
+
+// ── Task 11 ─────────────────────────────────────────────────────────────────
+
+describe('POST /:restaurantId/items/status', () => {
+  beforeEach(async () => { await Restaurant.deleteMany({}); });
+
+  test('marks DynoStockChange as processed when isProcessed=true', async () => {
+    const { default: supertest } = await import('supertest');
+    const DynoStockChange = (await import('../models/DynoStockChange.js')).default;
+    await DynoStockChange.deleteMany({});
+    const { restaurant, token } = await makeRestaurant();
+    const sc = await DynoStockChange.create({
+      restaurantId: restaurant._id, vendor: 'swiggy', entityType: 'item',
+      entityId: 'item-X', stockStatus: false,
+    });
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/${restaurant._id}/items/status`)
+      .send({
+        aggregator: 'swiggy', entityId: 'item-X', isProcessed: true,
+        statusResponse: { ok: true }, stockStatus: false,
+      });
+    const reloaded = await DynoStockChange.findById(sc._id);
+    assert.equal(reloaded.isProcessed, true);
+    assert.ok(reloaded.processedAt instanceof Date);
+    assert.deepEqual(reloaded.statusResponse, { ok: true });
+  });
+
+  test('logs AggregatorAlert when statusResponse indicates failure', async () => {
+    const { default: supertest } = await import('supertest');
+    const DynoStockChange = (await import('../models/DynoStockChange.js')).default;
+    await DynoStockChange.deleteMany({});
+    await AggregatorAlert.deleteMany({});
+    const { restaurant, token } = await makeRestaurant();
+    await DynoStockChange.create({
+      restaurantId: restaurant._id, vendor: 'swiggy', entityType: 'item',
+      entityId: 'item-Y', stockStatus: false,
+    });
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/${restaurant._id}/items/status`)
+      .send({
+        aggregator: 'swiggy', entityId: 'item-Y', isProcessed: true,
+        statusResponse: { error: 'aggregator down' }, stockStatus: false,
+      });
+    const alert = await AggregatorAlert.findOne({ type: 'sync_failed' });
+    assert.ok(alert);
+  });
+});
+
+describe('POST /:restaurantId/categories/status', () => {
+  beforeEach(async () => { await Restaurant.deleteMany({}); });
+
+  test('marks category-typed DynoStockChange as processed', async () => {
+    const { default: supertest } = await import('supertest');
+    const DynoStockChange = (await import('../models/DynoStockChange.js')).default;
+    await DynoStockChange.deleteMany({});
+    const { restaurant, token } = await makeRestaurant();
+    await DynoStockChange.create({
+      restaurantId: restaurant._id, vendor: 'zomato', entityType: 'category',
+      entityId: 'cat-Z', stockStatus: true,
+    });
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/${restaurant._id}/categories/status`)
+      .send({
+        aggregator: 'zomato', entityId: 'cat-Z', isProcessed: true,
+        statusResponse: { ok: true }, stockStatus: true,
+      });
+    const reloaded = await DynoStockChange.findOne({ entityId: 'cat-Z' });
+    assert.equal(reloaded.isProcessed, true);
+  });
+});
