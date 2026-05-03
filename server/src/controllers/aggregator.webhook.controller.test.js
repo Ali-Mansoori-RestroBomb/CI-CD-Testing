@@ -269,3 +269,28 @@ describe('POST /orders/:orderId/status', () => {
     assert.equal(res.status, 200);
   });
 });
+
+// ── Task 8 ──────────────────────────────────────────────────────────────────
+
+describe('POST /:restaurantId/orders/history', () => {
+  beforeEach(async () => { await Restaurant.deleteMany({}); });
+
+  test('persists DynoOrderHistory and clears the request flag', async () => {
+    const { default: supertest } = await import('supertest');
+    const DynoOrderHistory = (await import('../models/DynoOrderHistory.js')).default;
+    await DynoOrderHistory.deleteMany({});
+    const { restaurant, token } = await makeRestaurant();
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'integrations.dyno.requestOrderHistory': true } });
+
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/${restaurant._id}/orders/history`)
+      .send({ status: false, statusResponse: { orders: [{ id: 'A' }, { id: 'B' }] } });
+
+    const hist = await DynoOrderHistory.findOne({ restaurantId: restaurant._id });
+    assert.ok(hist);
+    assert.equal(hist.payload.orders.length, 2);
+
+    const reloaded = await Restaurant.findById(restaurant._id);
+    assert.equal(reloaded.integrations.dyno.requestOrderHistory, false);
+  });
+});

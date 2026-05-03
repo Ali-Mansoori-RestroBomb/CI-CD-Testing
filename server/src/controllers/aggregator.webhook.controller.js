@@ -11,6 +11,10 @@
 
 import Order from '../models/Order.js';
 import AggregatorAlert from '../models/AggregatorAlert.js';
+import DynoOrderHistory from '../models/DynoOrderHistory.js';
+import DynoStockChange from '../models/DynoStockChange.js';
+import DynoCatalog from '../models/DynoCatalog.js';
+import Restaurant from '../models/Restaurant.js';
 import * as swiggyAdapter from '../adapters/swiggyAdapter.js';
 import * as zomatoAdapter from '../adapters/zomatoAdapter.js';
 
@@ -198,7 +202,27 @@ export async function reportOrderStatus(req, res) {
 
   res.json({ status: statusCode, message: `Updated the status to ${statusCode} for order Id ${orderId}` });
 }
-export async function receiveOrderHistory(req, res) { res.status(501).json({ error: 'not implemented' }); }
+// ── Task 8 — POST /:restaurantId/orders/history ─────────────────────────────
+
+export async function receiveOrderHistory(req, res) {
+  const restaurantId = req.restaurant._id;
+  const { statusResponse } = req.body || {};
+
+  if (statusResponse) {
+    await DynoOrderHistory.findOneAndUpdate(
+      { restaurantId },
+      { restaurantId, payload: statusResponse, fetchedAt: new Date() },
+      { upsert: true, new: true }
+    );
+  }
+
+  await Restaurant.updateOne(
+    { _id: restaurantId },
+    { $set: { 'integrations.dyno.requestOrderHistory': false } }
+  );
+
+  res.json({ status: 200, message: 'Order History Status Updated Successfully' });
+}
 export async function pollItemActions(req, res) { res.status(501).json({ error: 'not implemented' }); }
 export async function receiveCatalog(req, res) { res.status(501).json({ error: 'not implemented' }); }
 export async function reportItemStatus(req, res) { res.status(501).json({ error: 'not implemented' }); }
