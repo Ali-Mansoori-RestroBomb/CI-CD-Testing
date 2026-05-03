@@ -244,7 +244,28 @@ export async function pollItemActions(req, res) {
     items,
   });
 }
-export async function receiveCatalog(req, res) { res.status(501).json({ error: 'not implemented' }); }
+// ── Task 10 — POST /:restaurantId/items ──────────────────────────────────────
+
+export async function receiveCatalog(req, res) {
+  const restaurantId = req.restaurant._id;
+  const body = req.body || {};
+  const vendor = ['swiggy', 'zomato'].includes(String(body.aggregator || '').toLowerCase())
+    ? String(body.aggregator).toLowerCase()
+    : 'swiggy';
+
+  await DynoCatalog.findOneAndUpdate(
+    { restaurantId, vendor },
+    { restaurantId, vendor, payload: body, fetchedAt: new Date() },
+    { upsert: true, new: true }
+  );
+
+  await Restaurant.updateOne(
+    { _id: restaurantId },
+    { $set: { 'integrations.dyno.requestAllItems': false } }
+  );
+
+  res.json({ status: 200, message: 'Request is Successful' });
+}
 export async function reportItemStatus(req, res) { res.status(501).json({ error: 'not implemented' }); }
 export async function reportCategoryStatus(req, res) { res.status(501).json({ error: 'not implemented' }); }
 export async function receiveError(req, res) { res.status(501).json({ error: 'not implemented' }); }

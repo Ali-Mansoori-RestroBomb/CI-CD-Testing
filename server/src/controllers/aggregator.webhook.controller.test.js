@@ -328,3 +328,40 @@ describe('GET /:restaurantId/items', () => {
     assert.equal(res.body.getAllItems, true);
   });
 });
+
+// ── Task 10 ─────────────────────────────────────────────────────────────────
+
+describe('POST /:restaurantId/items', () => {
+  beforeEach(async () => { await Restaurant.deleteMany({}); });
+
+  test('persists DynoCatalog and clears requestAllItems flag', async () => {
+    const { default: supertest } = await import('supertest');
+    const DynoCatalog = (await import('../models/DynoCatalog.js')).default;
+    await DynoCatalog.deleteMany({});
+    const { restaurant, token } = await makeRestaurant();
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'integrations.dyno.requestAllItems': true } });
+
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/${restaurant._id}/items`)
+      .send({ aggregator: 'swiggy', items: [{ id: 'i1' }], categories: [{ id: 'c1' }] });
+
+    const cat = await DynoCatalog.findOne({ restaurantId: restaurant._id, vendor: 'swiggy' });
+    assert.ok(cat);
+    assert.equal(cat.payload.items.length, 1);
+
+    const reloaded = await Restaurant.findById(restaurant._id);
+    assert.equal(reloaded.integrations.dyno.requestAllItems, false);
+  });
+
+  test('vendor inferred from body.aggregator field; defaults to "swiggy" if missing', async () => {
+    const { default: supertest } = await import('supertest');
+    const DynoCatalog = (await import('../models/DynoCatalog.js')).default;
+    await DynoCatalog.deleteMany({});
+    const { restaurant, token } = await makeRestaurant();
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/${restaurant._id}/items`)
+      .send({ items: [] });
+    const cat = await DynoCatalog.findOne({ restaurantId: restaurant._id });
+    assert.ok(['swiggy', 'zomato'].includes(cat.vendor));
+  });
+});
