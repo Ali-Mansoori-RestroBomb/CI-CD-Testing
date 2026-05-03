@@ -1583,16 +1583,18 @@ export async function updateOrderStatus(req, res, next) {
       return res.status(400).json({ error: 'Valid status required' });
     }
     const update = { status };
+    // Fetch pre-update state: status (for ring cancel logic) + items (for ETA on preparing).
+    const preUpdateOrder = await Order.findOne({ _id: orderId, restaurantId }).select('status items source').lean();
+    const wasPendingApproval = preUpdateOrder?.status === 'pending_approval';
     if (status === 'preparing') {
       update.preparingAt = new Date();
-      const existingOrder = await Order.findOne({ _id: orderId, restaurantId }).select('items').lean();
-      if (existingOrder?.items?.length) {
-        const menuItemIds = [...new Set((existingOrder.items || []).map((i) => i.menuItemId).filter(Boolean))];
+      if (preUpdateOrder?.items?.length) {
+        const menuItemIds = [...new Set((preUpdateOrder.items || []).map((i) => i.menuItemId).filter(Boolean))];
         const menuItems = await MenuItem.find({ _id: { $in: menuItemIds }, restaurantId })
           .select('_id prepTime')
           .lean();
         const prepTimeByItem = Object.fromEntries(menuItems.map((m) => [m._id.toString(), m.prepTime ?? 10]));
-        const orderItemsWithPrepTime = (existingOrder.items || []).map((i) => ({
+        const orderItemsWithPrepTime = (preUpdateOrder.items || []).map((i) => ({
           menuItemId: i.menuItemId,
           prepTime: prepTimeByItem[i.menuItemId?.toString()] ?? 10,
         }));
@@ -1641,9 +1643,12 @@ export async function updateOrderStatus(req, res, next) {
           }).catch(() => {});
         }
 
-        if (order.status !== 'pending_approval') {
+        // Only cancel ring on the transition OUT of pending_approval.
+        // Use the pre-update status so that subsequent kitchen-side updates
+        // (e.g. received → preparing) don't re-invoke cancel().
+        if (wasPendingApproval) {
           const { getRingService } = await import('../services/aggregatorRing.singleton.js');
-          const reason = order.status === 'cancelled' ? 'rejected' : 'accepted';
+          const reason = status === 'cancelled' ? 'rejected' : 'accepted';
           getRingService().cancel(String(order._id), reason);
         }
       } catch (err) {
