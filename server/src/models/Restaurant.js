@@ -347,10 +347,16 @@ const RestaurantSchema = new Schema(
     },
     /** Last-known state of the merchant's print agent (EXE or Android app). Updated on every agent:hello WS event. */
     printAgentStatus: {
-      agentId: { type: String },
-      version: { type: String },
-      printerKeys: { type: [String], default: undefined },
-      lastSeenAt: { type: Date },
+      type: new Schema(
+        {
+          agentId: { type: String },
+          version: { type: String },
+          printerKeys: { type: [String], default: undefined },
+          lastSeenAt: { type: Date },
+        },
+        { _id: false }
+      ),
+      default: undefined,
     },
   },
   { timestamps: true }
