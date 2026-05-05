@@ -324,6 +324,7 @@ export async function queuePrintJob(restaurantId, buffer, opts = {}) {
   const job = await PrintJob.create({
     restaurantId,
     type: opts.type || 'receipt',
+    printerKey: opts.printerKey || 'bill',
     payload: buffer.toString('base64'),
     label: opts.label || 'Print job',
   });
@@ -357,7 +358,8 @@ export async function sendToPrinter(restaurantId, host, port, buffer, label, opt
 }
 
 /**
- * Auto-print on new order when LAN printer configured.
+ * Auto-print on new order. Queues a PrintJob (printerKey='bill') for any
+ * configured printer type; skips only when printerType === 'none'.
  * @param {object} order
  * @param {object|string} restaurantOrName lean restaurant (name + settings) or legacy string name only
  */
@@ -367,17 +369,17 @@ export async function printOrderReceipt(order, restaurantOrName) {
     restaurant = { name: restaurantOrName, settings: {} };
   }
   const settings = restaurant?.settings || {};
-  if (settings.printerType !== 'lan' || !settings.lanPrinterIp) {
+  if (settings.printerType === 'none') {
     return;
   }
   try {
     const buf = buildEscPosOrderReceipt(order, restaurant);
     const restaurantId = restaurant._id || restaurant.id;
-    const label = `Order #${order?.orderNumber || order?._id}`;
-    await sendToPrinter(restaurantId, settings.lanPrinterIp, settings.lanPrinterPort, buf, label);
-    console.log(`[printer] ${getPrintMode() === 'relay' ? 'Queued' : 'Sent'} receipt for ${label}`);
+    const label = `Bill #${order?.orderNumber || order?._id}`;
+    await queuePrintJob(restaurantId, buf, { type: 'receipt', printerKey: 'bill', label });
+    console.log(`[printer] Queued bill print for ${label}`);
   } catch (err) {
-    console.error('[printer] LAN print failed:', err.message);
+    console.error('[printer] queue receipt failed:', err.message);
   }
 }
 
