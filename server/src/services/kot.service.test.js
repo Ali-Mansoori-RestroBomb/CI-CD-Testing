@@ -143,9 +143,7 @@ describe('KOT schema additions', () => {
     });
   }
 
-  // FIXME: Task 4 — gate in kot.service.js still checks printerType === 'lan'; after Task 4 updates
-  // the gate to printerType === 'agent', remove this skip and verify the test passes.
-  test.skip('printOrderKOT: appends kotPrints[] entry on success (relay mode)', async () => {
+  test('printOrderKOT: appends kotPrints[] entry on success (relay mode)', async () => {
     process.env.PRINT_MODE = 'relay';
     const r = await makeRestaurant();
     const o = await makeOrder(r._id);
@@ -174,17 +172,15 @@ describe('KOT schema additions', () => {
     assert.equal(reloaded.kotPrints.length, 0);
   });
 
-  // TODO: rewrite in plan Task 4 — gate will change from printerType === 'lan' to printerType === 'agent'
-  test('printOrderKOT: skips silently when printerType !== "lan"', async () => {
+  // Task 4: gate dropped — printerType='bluetooth' now queues just like 'agent'
+  test('printOrderKOT: queues (prints) when printerType === "bluetooth" (gate dropped)', async () => {
     process.env.PRINT_MODE = 'relay';
-    // fixture updated from 'browser' (old enum) → 'bluetooth' (new enum); assertion checks legacy gate behaviour
     const r = await makeRestaurant({ printerType: 'bluetooth' });
     const o = await makeOrder(r._id);
     const result = await printOrderKOT(o, r, { triggeredBy: 'auto-punch' });
-    assert.equal(result.printed, false);
-    assert.equal(result.reason, 'no_lan_printer');
+    assert.equal(result.printed, true);
     const reloaded = await mongoose.model('Order').findById(o._id).lean();
-    assert.equal(reloaded.kotPrints.length, 0);
+    assert.equal(reloaded.kotPrints.length, 1);
   });
 
   test('printOrderKOT: skips silently when no printer configured', async () => {
@@ -195,9 +191,7 @@ describe('KOT schema additions', () => {
     assert.equal(result.printed, false);
   });
 
-  // FIXME: Task 4 — depends on the auto-print path passing first; gate check printerType === 'lan'
-  // blocks both the initial auto-print and this reprint. Remove skip after Task 4 updates the gate.
-  test.skip('printOrderKOT (reprint): replays from explicit items snapshot, appends new entry', async () => {
+  test('printOrderKOT (reprint): replays from explicit items snapshot, appends new entry', async () => {
     process.env.PRINT_MODE = 'relay';
     const r = await makeRestaurant();
     let o = await makeOrder(r._id, [{ name: 'Original', quantity: 1, price: 50 }]);
@@ -221,9 +215,7 @@ describe('KOT schema additions', () => {
     assert.equal(o.kotPrints[1].sequence, 1);
   });
 
-  // FIXME: Task 4 — depends on the auto-print path passing first; gate check printerType === 'lan'
-  // blocks both calls. Remove skip after Task 4 updates the gate to printerType === 'agent'.
-  test.skip('printOrderKOT (reprint): without explicit sequence, increments to next', async () => {
+  test('printOrderKOT (reprint): without explicit sequence, increments to next', async () => {
     process.env.PRINT_MODE = 'relay';
     const r = await makeRestaurant();
     let o = await makeOrder(r._id);
@@ -234,9 +226,7 @@ describe('KOT schema additions', () => {
     assert.equal(result.sequence, 2);
   });
 
-  // FIXME: Task 4 — forceEnabled bypasses the kot-disabled gate but not the printerType === 'lan' gate.
-  // After Task 4 updates the gate to printerType === 'agent', remove this skip.
-  test.skip('printOrderKOT: still works regardless of settings.kot.enabled when manually reprinted', async () => {
+  test('printOrderKOT: still works regardless of settings.kot.enabled when manually reprinted', async () => {
     process.env.PRINT_MODE = 'relay';
     const r = await makeRestaurant({ kot: { enabled: false } });
     const o = await makeOrder(r._id);
@@ -245,9 +235,7 @@ describe('KOT schema additions', () => {
     assert.equal(result.printed, true);
   });
 
-  // FIXME: Task 4 — PrintJob.create stub path is never reached because printerType === 'agent'
-  // fails the printerType === 'lan' gate before hitting sendToPrinter. Remove skip after Task 4.
-  test.skip('printOrderKOT: when sendToPrinter throws, kotPrints stays empty, returns reason="print_failed"', async () => {
+  test('printOrderKOT: when queuePrintJob throws, kotPrints stays empty, returns reason="print_failed"', async () => {
     process.env.PRINT_MODE = 'relay';
     const r = await makeRestaurant();
     const o = await makeOrder(r._id);
@@ -288,6 +276,94 @@ describe('KOT schema additions', () => {
     } finally {
       PrintJob.create = origCreate;
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// printOrderKOT — always queues (gate dropped, V1 print agent unification)
+// ---------------------------------------------------------------------------
+
+describe('printOrderKOT — always queues (gate dropped, V1 print agent unification)', () => {
+  beforeEach(async () => {
+    process.env.PRINT_MODE = 'relay';
+  });
+
+  test('printerType=agent → KOT queues with printerKey=kot', async () => {
+    const Restaurant = mongoose.model('Restaurant');
+    const Order = mongoose.model('Order');
+    const PrintJob = mongoose.model('PrintJob');
+    const r = await Restaurant.create({
+      name: 'T', slug: 'kot-agent-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      orderType: 'delivery',
+      owner: { name: 'O', email: 'o' + Math.random() + '@x.com', phone: '0000000000', passwordHash: 'h' },
+      plan: { tier: 'starter', isActive: true },
+      settings: { printerType: 'agent', kot: { enabled: true } },
+    });
+    const o = await Order.create({
+      restaurantId: r._id, customerName: 't', items: [{ name: 'Tea', quantity: 1, price: 20 }],
+      subtotal: 20, total: 20, status: 'received', orderType: 'delivery',
+    });
+    const result = await printOrderKOT(o, r, { triggeredBy: 'auto-punch' });
+    assert.equal(result.printed, true);
+    const jobs = await PrintJob.find({ restaurantId: r._id, type: 'kot' });
+    assert.equal(jobs.length, 1);
+    assert.equal(jobs[0].printerKey, 'kot');
+  });
+
+  test('printerType=bluetooth → KOT still queues (gate dropped)', async () => {
+    const Restaurant = mongoose.model('Restaurant');
+    const Order = mongoose.model('Order');
+    const r = await Restaurant.create({
+      name: 'T', slug: 'kot-bt-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      orderType: 'delivery',
+      owner: { name: 'O', email: 'o' + Math.random() + '@x.com', phone: '0000000000', passwordHash: 'h' },
+      plan: { tier: 'starter', isActive: true },
+      settings: { printerType: 'bluetooth', kot: { enabled: true } },
+    });
+    const o = await Order.create({
+      restaurantId: r._id, customerName: 't', items: [{ name: 'Tea', quantity: 1, price: 20 }],
+      subtotal: 20, total: 20, status: 'received', orderType: 'delivery',
+    });
+    const result = await printOrderKOT(o, r, { triggeredBy: 'auto-punch' });
+    assert.equal(result.printed, true);
+  });
+
+  test('printerType=none → KOT skipped (no printer configured)', async () => {
+    const Restaurant = mongoose.model('Restaurant');
+    const Order = mongoose.model('Order');
+    const r = await Restaurant.create({
+      name: 'T', slug: 'kot-none-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      orderType: 'delivery',
+      owner: { name: 'O', email: 'o' + Math.random() + '@x.com', phone: '0000000000', passwordHash: 'h' },
+      plan: { tier: 'starter', isActive: true },
+      settings: { printerType: 'none', kot: { enabled: true } },
+    });
+    const o = await Order.create({
+      restaurantId: r._id, customerName: 't', items: [{ name: 'Tea', quantity: 1, price: 20 }],
+      subtotal: 20, total: 20, status: 'received', orderType: 'delivery',
+    });
+    const result = await printOrderKOT(o, r, { triggeredBy: 'auto-punch' });
+    assert.equal(result.printed, false);
+    assert.equal(result.reason, 'no_printer');
+  });
+
+  test('settings.kot.enabled=false still skips (toggle stays)', async () => {
+    const Restaurant = mongoose.model('Restaurant');
+    const Order = mongoose.model('Order');
+    const r = await Restaurant.create({
+      name: 'T', slug: 'kot-off-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      orderType: 'delivery',
+      owner: { name: 'O', email: 'o' + Math.random() + '@x.com', phone: '0000000000', passwordHash: 'h' },
+      plan: { tier: 'starter', isActive: true },
+      settings: { printerType: 'agent', kot: { enabled: false } },
+    });
+    const o = await Order.create({
+      restaurantId: r._id, customerName: 't', items: [{ name: 'Tea', quantity: 1, price: 20 }],
+      subtotal: 20, total: 20, status: 'received', orderType: 'delivery',
+    });
+    const result = await printOrderKOT(o, r, { triggeredBy: 'auto-punch' });
+    assert.equal(result.printed, false);
+    assert.equal(result.reason, 'disabled');
   });
 });
 
