@@ -64,3 +64,22 @@ export function getConfigPath() {
 export function getAppDir() {
   return APP_DIR;
 }
+
+export function readConfigWithPrinters() {
+  const config = readConfig();
+  return { ...config, printers: config.printers || {} };
+}
+
+export function setPrinter(printerKey, printerConfig) {
+  const config = readConfig();
+  config.printers = config.printers || {};
+  config.printers[printerKey] = printerConfig;
+  writeConfig(config);
+}
+
+export function removePrinter(printerKey) {
+  const config = readConfig();
+  if (!config.printers) return;
+  delete config.printers[printerKey];
+  writeConfig(config);
+}
