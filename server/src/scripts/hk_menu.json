@@ -1,0 +1,2059 @@
+[
+  {
+    "category": "Snacks",
+    "name": "Puri Chole (4Pcs)",
+    "price": 220.0,
+    "aggregatorPrice": 250.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Snacks",
+    "name": "Chole Bhature (02Pcs)",
+    "price": 250.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Snacks",
+    "name": "Chole Bhature HK Special",
+    "price": 300.0,
+    "aggregatorPrice": 320.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Snacks",
+    "name": "Mix Pakora",
+    "price": 210.0,
+    "aggregatorPrice": 230.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Snacks",
+    "name": "Masala Papad",
+    "price": 150.0,
+    "aggregatorPrice": 180.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Snacks",
+    "name": "Masala Peanuts",
+    "price": 200.0,
+    "aggregatorPrice": 220.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Snacks",
+    "name": "French Fries",
+    "price": 200.0,
+    "aggregatorPrice": 220.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Chaat",
+    "name": "Gol Gappe",
+    "price": 150.0,
+    "aggregatorPrice": 180.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Chaat",
+    "name": "Unlimited Gol Gappe",
+    "price": 200.0,
+    "aggregatorPrice": null,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Chaat",
+    "name": "Sev Puri",
+    "price": 200.0,
+    "aggregatorPrice": 220.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Chaat",
+    "name": "Dahi Puri/Papdi",
+    "price": 200.0,
+    "aggregatorPrice": 220.0,
+    "isVeg": true,
+    "_source": "slash-name-ambiguous:DAHI PURI/PAPDI",
+    "_needsReview": true
+  },
+  {
+    "category": "Chaat",
+    "name": "Dahi Bhalle",
+    "price": 200.0,
+    "aggregatorPrice": 220.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Chaat",
+    "name": "Dahi Bhalle Papdi",
+    "price": 200.0,
+    "aggregatorPrice": 220.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Chaat",
+    "name": "Pav Bhaji",
+    "price": 200.0,
+    "aggregatorPrice": 220.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Chaat",
+    "name": "Chaat Platter",
+    "price": 850.0,
+    "aggregatorPrice": 950.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Mocktails & Drinks",
+    "name": "Virgin Mojito",
+    "price": 200.0,
+    "aggregatorPrice": 200.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Mocktails & Drinks",
+    "name": "Blue Lagoon",
+    "price": 200.0,
+    "aggregatorPrice": 200.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Mocktails & Drinks",
+    "name": "Strawberry Crush",
+    "price": 200.0,
+    "aggregatorPrice": 200.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Mocktails & Drinks",
+    "name": "Nimboo Soda",
+    "price": 150.0,
+    "aggregatorPrice": 150.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Mocktails & Drinks",
+    "name": "Nimboo Pani",
+    "price": 120.0,
+    "aggregatorPrice": 120.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Mocktails & Drinks",
+    "name": "Tea",
+    "price": 50.0,
+    "aggregatorPrice": 50.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Mocktails & Drinks",
+    "name": "Paan Panna",
+    "price": 220.0,
+    "aggregatorPrice": 220.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Mocktails & Drinks",
+    "name": "Paan Mojito",
+    "price": 220.0,
+    "aggregatorPrice": 220.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Mocktails & Drinks",
+    "name": "Masala Chaach",
+    "price": 120.0,
+    "aggregatorPrice": 150.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Mocktails & Drinks",
+    "name": "Meethi Punjabi Lassi",
+    "price": 120.0,
+    "aggregatorPrice": 150.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Mocktails & Drinks",
+    "name": "Mathura Ki Lassi",
+    "price": 150.0,
+    "aggregatorPrice": 180.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Mocktails & Drinks",
+    "name": "Chocolate Lassi",
+    "price": 200.0,
+    "aggregatorPrice": 200.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Mocktails & Drinks",
+    "name": "Pineapple And Mint Lassi",
+    "price": 200.0,
+    "aggregatorPrice": 200.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Mocktails & Drinks",
+    "name": "Caramel Lassi",
+    "price": 200.0,
+    "aggregatorPrice": 200.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Soup",
+    "name": "Clear Soup",
+    "price": 220.0,
+    "aggregatorPrice": 250.0,
+    "isVeg": true,
+    "_source": "meat-suffix:CLEAR SOUP/CHICKEN"
+  },
+  {
+    "category": "Soup",
+    "name": "Chicken Clear Soup",
+    "price": 250.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": false,
+    "_source": "meat-suffix:CLEAR SOUP/CHICKEN"
+  },
+  {
+    "category": "Soup",
+    "name": "Hot & Sour",
+    "price": 220.0,
+    "aggregatorPrice": 250.0,
+    "isVeg": true,
+    "_source": "meat-suffix:HOT & SOUR/CHICKEN"
+  },
+  {
+    "category": "Soup",
+    "name": "Chicken Hot & Sour",
+    "price": 250.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": false,
+    "_source": "meat-suffix:HOT & SOUR/CHICKEN"
+  },
+  {
+    "category": "Soup",
+    "name": "Manchow Soup",
+    "price": 220.0,
+    "aggregatorPrice": 250.0,
+    "isVeg": true,
+    "_source": "meat-suffix:MANCHOW SOUP/CHICKEN"
+  },
+  {
+    "category": "Soup",
+    "name": "Chicken Manchow Soup",
+    "price": 250.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": false,
+    "_source": "meat-suffix:MANCHOW SOUP/CHICKEN"
+  },
+  {
+    "category": "Soup",
+    "name": "Cream Of Tomato",
+    "price": 230.0,
+    "aggregatorPrice": 250.0,
+    "isVeg": true,
+    "_source": "meat-suffix:CREAM OF TOMATO/CHICKEN"
+  },
+  {
+    "category": "Soup",
+    "name": "Chicken Cream Of Tomato",
+    "price": 260.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": false,
+    "_source": "meat-suffix:CREAM OF TOMATO/CHICKEN"
+  },
+  {
+    "category": "Soup",
+    "name": "Lemon Coriander",
+    "price": 220.0,
+    "aggregatorPrice": 250.0,
+    "isVeg": true,
+    "_source": "meat-suffix:LEMON CORIANDER/CHICKEN"
+  },
+  {
+    "category": "Soup",
+    "name": "Chicken Lemon Coriander",
+    "price": 250.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": false,
+    "_source": "meat-suffix:LEMON CORIANDER/CHICKEN"
+  },
+  {
+    "category": "Soup",
+    "name": "Noodle Soup",
+    "price": 220.0,
+    "aggregatorPrice": 250.0,
+    "isVeg": true,
+    "_source": "meat-suffix:NOODLE SOUP/CHICKEN"
+  },
+  {
+    "category": "Soup",
+    "name": "Chicken Noodle Soup",
+    "price": 250.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": false,
+    "_source": "meat-suffix:NOODLE SOUP/CHICKEN"
+  },
+  {
+    "category": "Soup",
+    "name": "Sweet Corn Soup",
+    "price": 230.0,
+    "aggregatorPrice": 250.0,
+    "isVeg": true,
+    "_source": "meat-suffix:SWEET CORN SOUP/CHICKEN"
+  },
+  {
+    "category": "Soup",
+    "name": "Chicken Sweet Corn Soup",
+    "price": 260.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": false,
+    "_source": "meat-suffix:SWEET CORN SOUP/CHICKEN"
+  },
+  {
+    "category": "Momos",
+    "name": "Veg Steam Momos",
+    "price": 180.0,
+    "aggregatorPrice": 200.0,
+    "isVeg": true,
+    "_source": "vnv-section:STEAM MOMOS"
+  },
+  {
+    "category": "Momos",
+    "name": "Chicken Steam Momos",
+    "price": 200.0,
+    "aggregatorPrice": 220.0,
+    "isVeg": false,
+    "_source": "vnv-section:STEAM MOMOS"
+  },
+  {
+    "category": "Momos",
+    "name": "Veg Fried Momos",
+    "price": 180.0,
+    "aggregatorPrice": 200.0,
+    "isVeg": true,
+    "_source": "vnv-section:FRIED MOMOS"
+  },
+  {
+    "category": "Momos",
+    "name": "Chicken Fried Momos",
+    "price": 200.0,
+    "aggregatorPrice": 220.0,
+    "isVeg": false,
+    "_source": "vnv-section:FRIED MOMOS"
+  },
+  {
+    "category": "Momos",
+    "name": "Veg Schezwan Momos",
+    "price": 200.0,
+    "aggregatorPrice": 220.0,
+    "isVeg": true,
+    "_source": "vnv-section:SCHEZWAN MOMOS"
+  },
+  {
+    "category": "Momos",
+    "name": "Chicken Schezwan Momos",
+    "price": 220.0,
+    "aggregatorPrice": 240.0,
+    "isVeg": false,
+    "_source": "vnv-section:SCHEZWAN MOMOS"
+  },
+  {
+    "category": "Momos",
+    "name": "Veg Tandoori Momos",
+    "price": 200.0,
+    "aggregatorPrice": 220.0,
+    "isVeg": true,
+    "_source": "vnv-section:TANDOORI MOMOS"
+  },
+  {
+    "category": "Momos",
+    "name": "Chicken Tandoori Momos",
+    "price": 220.0,
+    "aggregatorPrice": 240.0,
+    "isVeg": false,
+    "_source": "vnv-section:TANDOORI MOMOS"
+  },
+  {
+    "category": "Momos",
+    "name": "Veg Afghani Momos",
+    "price": 200.0,
+    "aggregatorPrice": 220.0,
+    "isVeg": true,
+    "_source": "vnv-section:AFGHANI MOMOS"
+  },
+  {
+    "category": "Momos",
+    "name": "Chicken Afghani Momos",
+    "price": 220.0,
+    "aggregatorPrice": 240.0,
+    "isVeg": false,
+    "_source": "vnv-section:AFGHANI MOMOS"
+  },
+  {
+    "category": "Momos",
+    "name": "Veg Momos Platter",
+    "price": 600.0,
+    "aggregatorPrice": 700.0,
+    "isVeg": true,
+    "_source": "vnv-section:MOMOS PLATTER"
+  },
+  {
+    "category": "Momos",
+    "name": "Chicken Momos Platter",
+    "price": 700.0,
+    "aggregatorPrice": 800.0,
+    "isVeg": false,
+    "_source": "vnv-section:MOMOS PLATTER"
+  },
+  {
+    "category": "Chinese",
+    "name": "Honey Chilly Potato",
+    "price": 250.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Chinese",
+    "name": "Gobi Manchurian",
+    "price": 250.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Chinese",
+    "name": "Veg Manchurian",
+    "price": 250.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": true,
+    "_source": "split2-full:VEG MANCHURIAN / CHICKEN MANCHURIAN"
+  },
+  {
+    "category": "Chinese",
+    "name": "Chicken Manchurian",
+    "price": 280.0,
+    "aggregatorPrice": 300.0,
+    "isVeg": false,
+    "_source": "split2-full:VEG MANCHURIAN / CHICKEN MANCHURIAN"
+  },
+  {
+    "category": "Chinese",
+    "name": "Paneer Chilly Fry",
+    "price": 280.0,
+    "aggregatorPrice": 300.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Chinese",
+    "name": "Pepper Chicken",
+    "price": 300.0,
+    "aggregatorPrice": 320.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Chinese",
+    "name": "Veg Schezwan Noodles",
+    "price": 250.0,
+    "aggregatorPrice": 300.0,
+    "isVeg": true,
+    "_source": "vnv-suffix:SCHEZWAN NOODLES(V/NV)"
+  },
+  {
+    "category": "Chinese",
+    "name": "Chicken Schezwan Noodles",
+    "price": 280.0,
+    "aggregatorPrice": 320.0,
+    "isVeg": false,
+    "_source": "vnv-suffix:SCHEZWAN NOODLES(V/NV)"
+  },
+  {
+    "category": "Chinese",
+    "name": "Egg Noodles",
+    "price": 280.0,
+    "aggregatorPrice": 320.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Chinese",
+    "name": "Veg Chilly Garlic Noodle",
+    "price": 250.0,
+    "aggregatorPrice": 300.0,
+    "isVeg": true,
+    "_source": "vnv-suffix:CHILLY GARLIC NOODLE(V/NV)"
+  },
+  {
+    "category": "Chinese",
+    "name": "Chicken Chilly Garlic Noodle",
+    "price": 280.0,
+    "aggregatorPrice": 320.0,
+    "isVeg": false,
+    "_source": "vnv-suffix:CHILLY GARLIC NOODLE(V/NV)"
+  },
+  {
+    "category": "Chinese",
+    "name": "Veg Fried Rice",
+    "price": 250.0,
+    "aggregatorPrice": 300.0,
+    "isVeg": true,
+    "_source": "vnv-suffix:FRIED RICE (VEG/NON VEG)"
+  },
+  {
+    "category": "Chinese",
+    "name": "Chicken Fried Rice",
+    "price": 280.0,
+    "aggregatorPrice": 320.0,
+    "isVeg": false,
+    "_source": "vnv-suffix:FRIED RICE (VEG/NON VEG)"
+  },
+  {
+    "category": "Chinese",
+    "name": "Egg Fried Rice",
+    "price": 300.0,
+    "aggregatorPrice": 320.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Chinese",
+    "name": "Veg Schezwan Fried Rice",
+    "price": 250.0,
+    "aggregatorPrice": 300.0,
+    "isVeg": true,
+    "_source": "vnv-suffix:SCHEZWAN FRIED RICE (V/NV)"
+  },
+  {
+    "category": "Chinese",
+    "name": "Chicken Schezwan Fried Rice",
+    "price": 280.0,
+    "aggregatorPrice": 320.0,
+    "isVeg": false,
+    "_source": "vnv-suffix:SCHEZWAN FRIED RICE (V/NV)"
+  },
+  {
+    "category": "Chinese",
+    "name": "Crispy Chicken",
+    "price": 300.0,
+    "aggregatorPrice": 350.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Chinese",
+    "name": "Chilly Chicken",
+    "price": 300.0,
+    "aggregatorPrice": 350.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Chinese",
+    "name": "Chicken Lollipop",
+    "price": 300.0,
+    "aggregatorPrice": 350.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Chinese",
+    "name": "Veg 65",
+    "price": 250.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Chinese",
+    "name": "Chicken 65",
+    "price": 300.0,
+    "aggregatorPrice": 350.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Chinese",
+    "name": "Chicken Wings",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Chinese",
+    "name": "Lemon Chicken",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Chinese",
+    "name": "Veg Hakka Noodles",
+    "price": 250.0,
+    "aggregatorPrice": 300.0,
+    "isVeg": true,
+    "_source": "vnv-suffix:HAKKA NOODLES(V/NV)"
+  },
+  {
+    "category": "Chinese",
+    "name": "Chicken Hakka Noodles",
+    "price": 280.0,
+    "aggregatorPrice": 320.0,
+    "isVeg": false,
+    "_source": "vnv-suffix:HAKKA NOODLES(V/NV)"
+  },
+  {
+    "category": "Chinese",
+    "name": "Triple Chicken Schezwan Fried Rice",
+    "price": 300.0,
+    "aggregatorPrice": 350.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Chinese",
+    "name": "Veg Spring Roll",
+    "price": 250.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": true,
+    "_source": "vnv-suffix:SPRING ROLL (VEG/NON VEG)"
+  },
+  {
+    "category": "Chinese",
+    "name": "Chicken Spring Roll",
+    "price": 280.0,
+    "aggregatorPrice": 300.0,
+    "isVeg": false,
+    "_source": "vnv-suffix:SPRING ROLL (VEG/NON VEG)"
+  },
+  {
+    "category": "Chinese",
+    "name": "Mushroom Chilly Fry",
+    "price": 260.0,
+    "aggregatorPrice": 300.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Chinese",
+    "name": "BBQ Chicken Wings",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Chinese",
+    "name": "Veg Chinese Platter",
+    "price": 650.0,
+    "aggregatorPrice": 750.0,
+    "isVeg": true,
+    "_source": "vnv-suffix:CHINESE PLATTER (V/NV)"
+  },
+  {
+    "category": "Chinese",
+    "name": "Chicken Chinese Platter",
+    "price": 850.0,
+    "aggregatorPrice": 800.0,
+    "isVeg": false,
+    "_source": "vnv-suffix:CHINESE PLATTER (V/NV)"
+  },
+  {
+    "category": "Veg Starters",
+    "name": "Tandoori Aloo",
+    "price": 250.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Starters",
+    "name": "Dahi Ke Kabab",
+    "price": 300.0,
+    "aggregatorPrice": 320.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Starters",
+    "name": "Hara Bhara Kabab",
+    "price": 300.0,
+    "aggregatorPrice": 320.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Starters",
+    "name": "Veg Seekh Kabab",
+    "price": 300.0,
+    "aggregatorPrice": 320.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Starters",
+    "name": "Tandoori Mushroom",
+    "price": 300.0,
+    "aggregatorPrice": 320.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Starters",
+    "name": "Tandoori Gobi",
+    "price": 250.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Starters",
+    "name": "Paneer Achari Tikka",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Starters",
+    "name": "Paneer Afghani Tikka",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Starters",
+    "name": "Paneer Tandoori Tikka",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Starters",
+    "name": "Tandoori Pineapple",
+    "price": 300.0,
+    "aggregatorPrice": 320.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Starters",
+    "name": "Veg Tandoori Platter",
+    "price": 800.0,
+    "aggregatorPrice": 900.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Dal Fry",
+    "price": 250.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Dal Tadka",
+    "price": 290.0,
+    "aggregatorPrice": 300.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Dal Makhini",
+    "price": 320.0,
+    "aggregatorPrice": 350.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Pindi Chole",
+    "price": 300.0,
+    "aggregatorPrice": 320.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Rajma",
+    "price": 300.0,
+    "aggregatorPrice": 320.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Kadi Pakora",
+    "price": 280.0,
+    "aggregatorPrice": 300.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Paneer Bhurji",
+    "price": 300.0,
+    "aggregatorPrice": 320.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Shahi Paneer",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Kadai Paneer",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Paneer Butter Masala",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Paneer Tikka Masala",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Paneer Lababdaar",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Paneer Khurchan",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Kadai Mushroom",
+    "price": 310.0,
+    "aggregatorPrice": 350.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Navratna Korma",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Mix Veg",
+    "price": 250.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Veg Kofta",
+    "price": 300.0,
+    "aggregatorPrice": 320.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Malai Kofta",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Aloo Jeera",
+    "price": 250.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Aloo Muttor",
+    "price": 270.0,
+    "aggregatorPrice": 300.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Muttor Paneer",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Muttor Mushroom",
+    "price": 330.0,
+    "aggregatorPrice": 350.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Mushroom Masala",
+    "price": 330.0,
+    "aggregatorPrice": 350.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Bhindi Masala",
+    "price": 250.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Gobi Aloo",
+    "price": 280.0,
+    "aggregatorPrice": 300.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Palak Paneer",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Dal Khichdi",
+    "price": 250.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Veg Kolhapuri",
+    "price": 300.0,
+    "aggregatorPrice": 320.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Dum Aloo Punjabi",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Paneer Methi Malai",
+    "price": 370.0,
+    "aggregatorPrice": 400.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Paneer Kali Mirch",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Paneer Hyderabadi",
+    "price": 370.0,
+    "aggregatorPrice": 400.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Muttor Methi Malai",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Veg Main Course",
+    "name": "Lehsuni Palak",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "HK Special Thali",
+    "name": "Veg Thali",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "HK Special Thali",
+    "name": "Non Veg Thali",
+    "price": 380.0,
+    "aggregatorPrice": 400.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "HK Special Thali",
+    "name": "Veg Bahubali Thali",
+    "price": 1699.0,
+    "aggregatorPrice": null,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "HK Special Thali",
+    "name": "Non Veg Bahubali Thali",
+    "price": 2100.0,
+    "aggregatorPrice": null,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "HK Special Thali",
+    "name": "Wooden Thali Veg",
+    "price": 2100.0,
+    "aggregatorPrice": null,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "HK Special Thali",
+    "name": "Wooden Thali Non Veg",
+    "price": 2500.0,
+    "aggregatorPrice": null,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Egg Curry",
+    "price": 290.0,
+    "aggregatorPrice": 310.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Egg Bhurji",
+    "price": 290.0,
+    "aggregatorPrice": 310.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Chicken Tikka Masala",
+    "price": 380.0,
+    "aggregatorPrice": 400.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Chicken Tawa Masala",
+    "price": 380.0,
+    "aggregatorPrice": 400.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Kadai Chicken",
+    "price": 380.0,
+    "aggregatorPrice": 400.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Chicken Masala",
+    "price": 380.0,
+    "aggregatorPrice": 400.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Chicken Korma",
+    "price": 400.0,
+    "aggregatorPrice": 420.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Butter Chicken",
+    "price": 490.0,
+    "aggregatorPrice": 500.0,
+    "priceVariants": [
+      {
+        "key": "half",
+        "label": "Half",
+        "price": 490.0
+      },
+      {
+        "key": "full",
+        "label": "Full",
+        "price": 650.0
+      }
+    ],
+    "aggregatorPriceVariants": [
+      {
+        "key": "half",
+        "label": "Half",
+        "price": 500.0
+      },
+      {
+        "key": "full",
+        "label": "Full",
+        "price": 700.0
+      }
+    ],
+    "isVeg": false,
+    "_source": "hf-suffix:BUTTER CHICKEN HALF/FULL"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Chicken Kali Mirch",
+    "price": 380.0,
+    "aggregatorPrice": 400.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Chicken Rara",
+    "price": 450.0,
+    "aggregatorPrice": 500.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Shredded Chicken Masala",
+    "price": 400.0,
+    "aggregatorPrice": 450.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Desi Style Chicken",
+    "price": 750.0,
+    "aggregatorPrice": 800.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Reshmi Murg Lazeez",
+    "price": 400.0,
+    "aggregatorPrice": 450.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Chicken Do Pyaza",
+    "price": 380.0,
+    "aggregatorPrice": 400.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Chicken Patiala",
+    "price": 420.0,
+    "aggregatorPrice": 450.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Chicken Changezi",
+    "price": 380.0,
+    "aggregatorPrice": 400.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Chicken Sukha",
+    "price": 400.0,
+    "aggregatorPrice": 450.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Chicken Kolhapuri",
+    "price": 380.0,
+    "aggregatorPrice": 400.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Keema Muttor",
+    "price": 650.0,
+    "aggregatorPrice": 750.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Tangdi Masala",
+    "price": 750.0,
+    "aggregatorPrice": 850.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Chicken Matka Masala",
+    "price": 750.0,
+    "aggregatorPrice": 850.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Mutton Masala",
+    "price": 600.0,
+    "aggregatorPrice": 650.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Mutton Rogan Josh",
+    "price": 600.0,
+    "aggregatorPrice": 650.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Mutton Korma",
+    "price": 600.0,
+    "aggregatorPrice": 650.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Main Course",
+    "name": "Mutton Do Pyaza",
+    "price": 600.0,
+    "aggregatorPrice": 650.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Chaap Ke Shaukeen",
+    "name": "Tandoori Chaap",
+    "price": 325.0,
+    "aggregatorPrice": 350.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Chaap Ke Shaukeen",
+    "name": "Hariyali Chaap",
+    "price": 325.0,
+    "aggregatorPrice": 350.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Chaap Ke Shaukeen",
+    "name": "Lehsuni Chaap",
+    "price": 325.0,
+    "aggregatorPrice": 350.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Chaap Ke Shaukeen",
+    "name": "Afghani Chaap",
+    "price": 350.0,
+    "aggregatorPrice": 380.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Chaap Ke Shaukeen",
+    "name": "Chaap Platter",
+    "price": 900.0,
+    "aggregatorPrice": 1000.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Chaap Ke Shaukeen",
+    "name": "Masala Chaap (Gravy)",
+    "price": 380.0,
+    "aggregatorPrice": 400.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Chaap Ke Shaukeen",
+    "name": "Shahi Chaap (Gravy)",
+    "price": 380.0,
+    "aggregatorPrice": 400.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Chaap Ke Shaukeen",
+    "name": "Kadai Chaap (Gravy)",
+    "price": 380.0,
+    "aggregatorPrice": 400.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Chaap Ke Shaukeen",
+    "name": "Keema Muttor Chaap",
+    "price": 420.0,
+    "aggregatorPrice": 450.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Roti & Rice",
+    "name": "Tandoori Roti",
+    "price": 40.0,
+    "aggregatorPrice": 45.0,
+    "priceVariants": [
+      {
+        "key": "plain",
+        "label": "Plain",
+        "price": 40.0
+      },
+      {
+        "key": "butter",
+        "label": "Butter",
+        "price": 50.0
+      }
+    ],
+    "aggregatorPriceVariants": [
+      {
+        "key": "plain",
+        "label": "Plain",
+        "price": 45.0
+      },
+      {
+        "key": "butter",
+        "label": "Butter",
+        "price": 55.0
+      }
+    ],
+    "isVeg": true,
+    "_source": "modifier:TANDOORI ROTI/BUTTER"
+  },
+  {
+    "category": "Roti & Rice",
+    "name": "Tawa Roti",
+    "price": 40.0,
+    "aggregatorPrice": 45.0,
+    "priceVariants": [
+      {
+        "key": "plain",
+        "label": "Plain",
+        "price": 40.0
+      },
+      {
+        "key": "butter",
+        "label": "Butter",
+        "price": 50.0
+      }
+    ],
+    "aggregatorPriceVariants": [
+      {
+        "key": "plain",
+        "label": "Plain",
+        "price": 45.0
+      },
+      {
+        "key": "butter",
+        "label": "Butter",
+        "price": 55.0
+      }
+    ],
+    "isVeg": true,
+    "_source": "modifier:TAWA ROTI/BUTTER"
+  },
+  {
+    "category": "Roti & Rice",
+    "name": "Plain Naan",
+    "price": 50.0,
+    "aggregatorPrice": 55.0,
+    "priceVariants": [
+      {
+        "key": "plain",
+        "label": "Plain",
+        "price": 50.0
+      },
+      {
+        "key": "butter",
+        "label": "Butter",
+        "price": 60.0
+      }
+    ],
+    "aggregatorPriceVariants": [
+      {
+        "key": "plain",
+        "label": "Plain",
+        "price": 55.0
+      },
+      {
+        "key": "butter",
+        "label": "Butter",
+        "price": 65.0
+      }
+    ],
+    "isVeg": true,
+    "_source": "modifier:PLAIN NAAN/BUTTER"
+  },
+  {
+    "category": "Roti & Rice",
+    "name": "Cheese Naan",
+    "price": 120.0,
+    "aggregatorPrice": 140.0,
+    "priceVariants": [
+      {
+        "key": "plain",
+        "label": "Plain",
+        "price": 120.0
+      },
+      {
+        "key": "stuff",
+        "label": "Stuff",
+        "price": 150.0
+      }
+    ],
+    "aggregatorPriceVariants": [
+      {
+        "key": "plain",
+        "label": "Plain",
+        "price": 140.0
+      },
+      {
+        "key": "stuff",
+        "label": "Stuff",
+        "price": 170.0
+      }
+    ],
+    "isVeg": true,
+    "_source": "modifier:CHEESE NAAN/STUFF"
+  },
+  {
+    "category": "Roti & Rice",
+    "name": "Garlic Naan",
+    "price": 85.0,
+    "aggregatorPrice": 100.0,
+    "priceVariants": [
+      {
+        "key": "plain",
+        "label": "Plain",
+        "price": 85.0
+      },
+      {
+        "key": "butter",
+        "label": "Butter",
+        "price": 95.0
+      }
+    ],
+    "aggregatorPriceVariants": [
+      {
+        "key": "plain",
+        "label": "Plain",
+        "price": 100.0
+      },
+      {
+        "key": "butter",
+        "label": "Butter",
+        "price": 120.0
+      }
+    ],
+    "isVeg": true,
+    "_source": "modifier:GARLIC NAAN/BUTTER"
+  },
+  {
+    "category": "Roti & Rice",
+    "name": "Cheese Garlic Butter Naan",
+    "price": 180.0,
+    "aggregatorPrice": 200.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Roti & Rice",
+    "name": "Missi Roti",
+    "price": 90.0,
+    "aggregatorPrice": 100.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Roti & Rice",
+    "name": "Kulcha",
+    "price": 150.0,
+    "aggregatorPrice": 170.0,
+    "priceVariants": [
+      {
+        "key": "onion",
+        "label": "Onion",
+        "price": 150.0
+      },
+      {
+        "key": "potato",
+        "label": "Potato",
+        "price": 150.0
+      },
+      {
+        "key": "paneer",
+        "label": "Paneer",
+        "price": 150.0
+      }
+    ],
+    "aggregatorPriceVariants": [
+      {
+        "key": "onion",
+        "label": "Onion",
+        "price": 170.0
+      },
+      {
+        "key": "potato",
+        "label": "Potato",
+        "price": 170.0
+      },
+      {
+        "key": "paneer",
+        "label": "Paneer",
+        "price": 170.0
+      }
+    ],
+    "isVeg": true,
+    "_source": "flavors:KULCHA:-"
+  },
+  {
+    "category": "Roti & Rice",
+    "name": "Parantha",
+    "price": 150.0,
+    "aggregatorPrice": 170.0,
+    "priceVariants": [
+      {
+        "key": "onion",
+        "label": "Onion",
+        "price": 150.0
+      },
+      {
+        "key": "potato",
+        "label": "Potato",
+        "price": 150.0
+      },
+      {
+        "key": "gobi",
+        "label": "Gobi",
+        "price": 150.0
+      },
+      {
+        "key": "paneer",
+        "label": "Paneer",
+        "price": 150.0
+      }
+    ],
+    "aggregatorPriceVariants": [
+      {
+        "key": "onion",
+        "label": "Onion",
+        "price": 170.0
+      },
+      {
+        "key": "potato",
+        "label": "Potato",
+        "price": 170.0
+      },
+      {
+        "key": "gobi",
+        "label": "Gobi",
+        "price": 170.0
+      },
+      {
+        "key": "paneer",
+        "label": "Paneer",
+        "price": 170.0
+      }
+    ],
+    "isVeg": true,
+    "_source": "flavors:PARANTHA:-"
+  },
+  {
+    "category": "Roti & Rice",
+    "name": "Egg Parantha",
+    "price": 150.0,
+    "aggregatorPrice": 170.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Roti & Rice",
+    "name": "Laccha Parantha",
+    "price": 120.0,
+    "aggregatorPrice": 140.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Roti & Rice",
+    "name": "Steam Rice",
+    "price": 200.0,
+    "aggregatorPrice": 220.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Roti & Rice",
+    "name": "Jeera Rice",
+    "price": 220.0,
+    "aggregatorPrice": 240.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Roti & Rice",
+    "name": "Peas Pulav",
+    "price": 250.0,
+    "aggregatorPrice": 260.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Starters",
+    "name": "Tangdi Kabab",
+    "price": 480.0,
+    "aggregatorPrice": 520.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Starters",
+    "name": "Anda Chaat",
+    "price": 250.0,
+    "aggregatorPrice": 280.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Starters",
+    "name": "Tandoori Chicken",
+    "price": 390.0,
+    "aggregatorPrice": 420.0,
+    "priceVariants": [
+      {
+        "key": "half",
+        "label": "Half",
+        "price": 390.0
+      },
+      {
+        "key": "full",
+        "label": "Full",
+        "price": 590.0
+      }
+    ],
+    "aggregatorPriceVariants": [
+      {
+        "key": "half",
+        "label": "Half",
+        "price": 420.0
+      },
+      {
+        "key": "full",
+        "label": "Full",
+        "price": 620.0
+      }
+    ],
+    "isVeg": false,
+    "_source": "hf-suffix:TANDOORI CHICKEN (HF/FL)"
+  },
+  {
+    "category": "Non Veg Starters",
+    "name": "Afghani Chicken",
+    "price": 400.0,
+    "aggregatorPrice": 450.0,
+    "priceVariants": [
+      {
+        "key": "half",
+        "label": "Half",
+        "price": 400.0
+      },
+      {
+        "key": "full",
+        "label": "Full",
+        "price": 600.0
+      }
+    ],
+    "aggregatorPriceVariants": [
+      {
+        "key": "half",
+        "label": "Half",
+        "price": 450.0
+      },
+      {
+        "key": "full",
+        "label": "Full",
+        "price": 650.0
+      }
+    ],
+    "isVeg": false,
+    "_source": "hf-suffix:AFGHANI CHICKEN (HF/FL)"
+  },
+  {
+    "category": "Non Veg Starters",
+    "name": "Chicken Seekh Kabab",
+    "price": 390.0,
+    "aggregatorPrice": 450.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Starters",
+    "name": "Chicken Galafi",
+    "price": 390.0,
+    "aggregatorPrice": 450.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Starters",
+    "name": "Chicken Tikka",
+    "price": 390.0,
+    "aggregatorPrice": 450.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Starters",
+    "name": "Hariyali Chicken Tikka",
+    "price": 390.0,
+    "aggregatorPrice": 450.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Starters",
+    "name": "Achari Chicken Tikka",
+    "price": 390.0,
+    "aggregatorPrice": 450.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Starters",
+    "name": "Lehsuni Chicken Tikka",
+    "price": 390.0,
+    "aggregatorPrice": 450.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Starters",
+    "name": "Reshmi Tikka",
+    "price": 410.0,
+    "aggregatorPrice": 450.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Starters",
+    "name": "Chicken Malai Tikka",
+    "price": 410.0,
+    "aggregatorPrice": 450.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Starters",
+    "name": "Mutton Sukka",
+    "price": 650.0,
+    "aggregatorPrice": 750.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Non Veg Starters",
+    "name": "Tandoori Non Veg Platter",
+    "price": 850.0,
+    "aggregatorPrice": 1000.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Biryani",
+    "name": "Veg Biryani",
+    "price": 350.0,
+    "aggregatorPrice": 400.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Biryani",
+    "name": "Chicken Biryani",
+    "price": 550.0,
+    "aggregatorPrice": 600.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Biryani",
+    "name": "Egg Biryani",
+    "price": 370.0,
+    "aggregatorPrice": 450.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Biryani",
+    "name": "Mutton Biryani",
+    "price": 650.0,
+    "aggregatorPrice": 750.0,
+    "isVeg": false,
+    "_source": "plain"
+  },
+  {
+    "category": "Raita & Salad",
+    "name": "Plain Dahi",
+    "price": 100.0,
+    "aggregatorPrice": 120.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Raita & Salad",
+    "name": "Mix Raita",
+    "price": 120.0,
+    "aggregatorPrice": 150.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Raita & Salad",
+    "name": "Boondi Raita",
+    "price": 120.0,
+    "aggregatorPrice": 150.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Raita & Salad",
+    "name": "Cucumber Raita",
+    "price": 120.0,
+    "aggregatorPrice": 150.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Raita & Salad",
+    "name": "Pineapple Raita",
+    "price": 150.0,
+    "aggregatorPrice": 180.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Raita & Salad",
+    "name": "Green Salad",
+    "price": 120.0,
+    "aggregatorPrice": 150.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Combos",
+    "name": "Kadi Chawal",
+    "price": 350.0,
+    "aggregatorPrice": 400.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Combos",
+    "name": "Dal Chawal",
+    "price": 350.0,
+    "aggregatorPrice": 400.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Combos",
+    "name": "Chole Chawal",
+    "price": 350.0,
+    "aggregatorPrice": 400.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Combos",
+    "name": "Rajma Chawal",
+    "price": 350.0,
+    "aggregatorPrice": 400.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Dessert",
+    "name": "Ice Cream",
+    "price": 150.0,
+    "aggregatorPrice": null,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Dessert",
+    "name": "Gulab Jamun",
+    "price": 150.0,
+    "aggregatorPrice": 200.0,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Dessert",
+    "name": "Gulab Jamun & Ice Cream",
+    "price": 200.0,
+    "aggregatorPrice": null,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Dessert",
+    "name": "Gadbad Ice Cream",
+    "price": 220.0,
+    "aggregatorPrice": null,
+    "isVeg": true,
+    "_source": "plain"
+  },
+  {
+    "category": "Dessert",
+    "name": "Jalebi",
+    "price": 250.0,
+    "aggregatorPrice": 300.0,
+    "priceVariants": [
+      {
+        "key": "250gm",
+        "label": "250gm",
+        "price": 250.0
+      },
+      {
+        "key": "500gm",
+        "label": "500gm",
+        "price": 400.0
+      },
+      {
+        "key": "1kg",
+        "label": "1kg",
+        "price": 700.0
+      }
+    ],
+    "aggregatorPriceVariants": [
+      {
+        "key": "250gm",
+        "label": "250gm",
+        "price": 300.0
+      },
+      {
+        "key": "500gm",
+        "label": "500gm",
+        "price": 450.0
+      },
+      {
+        "key": "1kg",
+        "label": "1kg",
+        "price": 750.0
+      }
+    ],
+    "isVeg": true,
+    "_source": "sizes-named:JALEBI(250gm/500gm/1kg)"
+  }
+]

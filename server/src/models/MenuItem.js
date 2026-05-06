@@ -3,7 +3,12 @@ import mongoose from 'mongoose';
 const { Schema } = mongoose;
 
 const PriceVariantSchema = new Schema(
-  { key: { type: String, required: true }, label: { type: String, required: true }, price: { type: Number, required: true } },
+  {
+    key: { type: String, required: true },
+    label: { type: String, required: true },
+    price: { type: Number, required: true },
+    aggregatorPrice: { type: Number, default: undefined },
+  },
   { _id: false }
 );
 
@@ -36,6 +41,7 @@ const MenuItemSchema = new Schema(
     name: { type: String, required: true },
     description: { type: String },
     price: { type: Number, required: true },
+    aggregatorPrice: { type: Number, default: undefined },
     priceVariants: { type: [PriceVariantSchema], default: undefined },
     modifierGroups: { type: [ModifierGroupSchema], default: undefined },
     variantType: {
