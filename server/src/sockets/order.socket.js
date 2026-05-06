@@ -88,6 +88,30 @@ export function attachOrderSocket(io) {
       socket.data.restaurantId = restaurantId;
       socket.data.role = 'print_agent';
 
+      socket.on('agent:hello', async (payload) => {
+        if (socket.data.role !== 'print_agent') return;
+        const { agentId, version, printerKeys } = payload || {};
+        if (!agentId) return;
+        try {
+          await Restaurant.updateOne(
+            { _id: restaurant._id },
+            {
+              $set: {
+                'printAgentStatus.agentId': String(agentId).slice(0, 200),
+                'printAgentStatus.version': version ? String(version).slice(0, 64) : undefined,
+                'printAgentStatus.printerKeys': Array.isArray(printerKeys)
+                  ? printerKeys.map(String).slice(0, 32)
+                  : undefined,
+                'printAgentStatus.lastSeenAt': new Date(),
+              },
+            }
+          );
+          console.log(`[print] Agent ${agentId} hello (v${version}, keys=${(printerKeys || []).join(',')}) for restaurant ${restaurantId}`);
+        } catch (e) {
+          console.error('[print] agent:hello handler error:', e.message);
+        }
+      });
+
       socket.on('print:ack', async (payload) => {
         if (socket.data.role !== 'print_agent') return;
         const rid = socket.data.restaurantId;
@@ -134,6 +158,7 @@ export function attachOrderSocket(io) {
         for (const job of pendingJobs) {
           socket.emit('print:job', {
             jobId: job._id.toString(),
+            printerKey: job.printerKey || 'bill',
             payload: job.payload,
             label: job.label,
             type: job.type,
