@@ -15,6 +15,7 @@ import {
 import { getSegmentPlanName, hasPlanFeature } from '../../config/plans.js';
 import { getBusinessSegmentMeta } from '../../config/businessSegments.js';
 import { getSessions, revokeSession } from '../../api/sessions.js';
+import PrinterModeSelector from '../../components/owner/PrinterModeSelector.jsx';
 
 function ActiveSessions() {
   const [sessions, setSessions] = useState([]);
@@ -114,11 +115,6 @@ export default function SettingsPage() {
   const [pushSubscribing, setPushSubscribing] = useState(false);
   const [pushError, setPushError] = useState('');
   const [pushSuccess, setPushSuccess] = useState('');
-  const [printerType, setPrinterType] = useState(restaurant?.settings?.printerType || 'none');
-  const [printerUrl, setPrinterUrl] = useState(restaurant?.settings?.printerUrl || '');
-  const [lanPrinterIp, setLanPrinterIp] = useState(restaurant?.settings?.lanPrinterIp || '');
-  const [lanPrinterPort, setLanPrinterPort] = useState(restaurant?.settings?.lanPrinterPort ?? 9100);
-  const [printerSaving, setPrinterSaving] = useState(false);
   const [kotEnabled, setKotEnabled] = useState(restaurant?.settings?.kot?.enabled !== false);
   const [kotSaving, setKotSaving] = useState(false);
   const [kotTestBusy, setKotTestBusy] = useState(false);
@@ -130,13 +126,6 @@ export default function SettingsPage() {
     restaurant?.settings?.fastPos?.captureCustomer ?? true
   );
   const [fastPosSaving, setFastPosSaving] = useState(false);
-  const [relayKeys, setRelayKeys] = useState([]);
-  const [relayKeysLoading, setRelayKeysLoading] = useState(false);
-  const [relayKeyBusy, setRelayKeyBusy] = useState(false);
-  const [newRelayLabel, setNewRelayLabel] = useState('');
-  const [newRelayKeyOnce, setNewRelayKeyOnce] = useState('');
-  const [printAgentTokenOnce, setPrintAgentTokenOnce] = useState('');
-  const [printAgentBusy, setPrintAgentBusy] = useState(false);
 
   useEffect(() => {
     if (restaurant?.settings) {
@@ -149,10 +138,6 @@ export default function SettingsPage() {
       setDeliveryBufferMinutes(restaurant.settings.deliveryBufferMinutes ?? 20);
       setMinutesPerKm(restaurant.settings.minutesPerKm ?? 4);
       setServiceablePinCodes(restaurant.settings.serviceablePinCodes || []);
-      setPrinterType(restaurant.settings.printerType || 'none');
-      setPrinterUrl(restaurant.settings.printerUrl || '');
-      setLanPrinterIp(restaurant.settings.lanPrinterIp || '');
-      setLanPrinterPort(restaurant.settings.lanPrinterPort ?? 9100);
       setKotEnabled(restaurant.settings.kot?.enabled !== false);
       setTableSessionIdleTimeoutMinutes(restaurant.settings.tableSessionIdleTimeoutMinutes ?? 0);
       setFastPosCaptureCustomer(restaurant.settings.fastPos?.captureCustomer ?? true);
@@ -176,20 +161,6 @@ export default function SettingsPage() {
       setKotTestBusy(false);
     }
   };
-
-  const loadPrintRelayKeys = () => {
-    if (!restaurant?._id) return;
-    setRelayKeysLoading(true);
-    axios
-      .get('/restaurants/me/print-relay-keys')
-      .then((res) => setRelayKeys(Array.isArray(res.data) ? res.data : []))
-      .catch(() => setRelayKeys([]))
-      .finally(() => setRelayKeysLoading(false));
-  };
-
-  useEffect(() => {
-    loadPrintRelayKeys();
-  }, [restaurant?._id]);
 
   const businessMeta = getBusinessSegmentMeta(restaurant?.segment);
 
@@ -760,77 +731,9 @@ export default function SettingsPage() {
         </Card>
       )}
 
-      <Card className="mb-6">
-        <h2 className="mb-1 text-lg font-semibold text-gray-900">Receipt printer</h2>
-        <p className="mb-4 text-sm text-gray-500">
-          <strong>LAN</strong> sends ESC/POS to a thermal printer on your network (raw TCP, usually port 9100).
-          <strong className="ml-1">USB</strong> prints via WebUSB from this computer (Chrome/Edge, HTTPS or localhost — plug in the cable).
-          <strong className="ml-1">Bluetooth</strong> prints from this browser via Web Bluetooth (Chrome/Edge only).
-          <strong className="ml-1">Browser print</strong> opens your system print dialog (any printer the device already knows).
-          <strong className="ml-1">Network (URL)</strong> posts invoice PDFs over HTTP. <strong className="ml-1">Table map</strong> and{' '}
-          <strong>manage bill</strong> use your selected mode — same bill data, different transport.
-        </p>
-        <div className="mb-4">
-          <label className="mb-1 block text-sm font-medium text-gray-700">Printer type</label>
-          <select
-            value={printerType}
-            onChange={(e) => setPrinterType(e.target.value)}
-            className="w-full max-w-md rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20"
-          >
-            <option value="none">None</option>
-            <option value="lan">LAN thermal (ESC/POS)</option>
-            <option value="usb">USB (direct — plug &amp; print)</option>
-            <option value="local">Bluetooth (this device)</option>
-            <option value="network">Network URL (PDF invoices)</option>
-            <option value="browser">Browser print (any printer)</option>
-          </select>
-        </div>
-        {printerType === 'lan' && (
-          <div className="mb-4 grid max-w-md gap-3 sm:grid-cols-2">
-            <Input
-              label="Printer IP or hostname"
-              placeholder="192.168.1.50"
-              value={lanPrinterIp}
-              onChange={(e) => setLanPrinterIp(e.target.value)}
-            />
-            <Input
-              type="number"
-              min={1}
-              max={65535}
-              label="Port"
-              value={lanPrinterPort}
-              onChange={(e) => setLanPrinterPort(e.target.value)}
-            />
-          </div>
-        )}
-        {printerType === 'network' && (
-          <div className="mb-4 max-w-md">
-            <Input
-              label="Printer URL (HTTP POST PDF)"
-              placeholder="https://..."
-              value={printerUrl}
-              onChange={(e) => setPrinterUrl(e.target.value)}
-            />
-          </div>
-        )}
-        {printerType === 'usb' && (
-          <p className="mb-4 text-sm text-amber-800">
-            Plug your thermal printer into USB on this machine. Use <strong>Orders</strong> or <strong>Table map</strong> to print;
-            Chrome or Edge will ask to connect to the device. macOS may block WebUSB if the system printer driver has claimed the
-            USB port — Windows often works more reliably. Requires HTTPS (production) or localhost (development).
-          </p>
-        )}
-        {printerType === 'browser' && (
-          <p className="mb-4 text-sm text-gray-600">
-            Opens your device&apos;s print dialog (no extra browser tab). Works with any printer your device can see. You still confirm once in the system print dialog — browsers cannot send silently to the default printer.
-          </p>
-        )}
-        {printerType === 'local' && (
-          <p className="mb-4 text-sm text-amber-800">
-            Use <strong>Orders</strong> → Print receipt / Print bill. Your browser will ask to pair the printer.
-            Safari and Firefox do not support Web Bluetooth.
-          </p>
-        )}
+      <Card title="Printer & Agent" className="mb-6">
+        <PrinterModeSelector restaurant={restaurant} onSettingsSaved={refetch} />
+
         {/* KOT — Kitchen Order Tickets */}
         <div className="mt-6 border-t border-gray-200 pt-4">
           <div className="flex items-center justify-between">
@@ -878,252 +781,6 @@ export default function SettingsPage() {
           >
             {kotTestBusy ? 'Sending…' : 'Test print KOT'}
           </button>
-        </div>
-
-        <Button
-          onClick={() => {
-            setError('');
-            setPrinterSaving(true);
-            axios
-              .patch('/restaurants/me', {
-                settings: {
-                  ...restaurant?.settings,
-                  printerType,
-                  printerUrl: printerType === 'network' ? printerUrl.trim() : undefined,
-                  lanPrinterIp: printerType === 'lan' ? lanPrinterIp.trim() : undefined,
-                  lanPrinterPort: printerType === 'lan' ? Number(lanPrinterPort) || 9100 : undefined,
-                },
-              })
-              .then(() => {
-                setSuccess('Printer settings saved');
-                refetch();
-                setTimeout(() => setSuccess(''), 2500);
-              })
-              .catch((err) => setError(err.response?.data?.error || 'Failed to save printer'))
-              .finally(() => setPrinterSaving(false));
-          }}
-          disabled={printerSaving}
-          loading={printerSaving}
-        >
-          Save printer settings
-        </Button>
-
-        <div className="mt-8 border-t border-gray-200 pt-6">
-          <h3 className="mb-1 text-base font-semibold text-gray-900">Print relay (cloud)</h3>
-          <p className="mb-3 text-sm text-gray-600">
-            If your API runs in the cloud and the thermal printer is only on the restaurant LAN, set{' '}
-            <code className="rounded bg-gray-100 px-1 text-xs">PRINT_MODE=relay</code> on the server. Use{' '}
-            <strong>either</strong> the WebSocket print agent below <strong>or</strong> the polling relay (
-            <code className="rounded bg-gray-100 px-1 text-xs">tools/print-relay.js</code>
-            ) — not both on the same restaurant, or duplicate receipts are possible. Keep{' '}
-            <strong className="font-medium">Printer type = LAN</strong> with your printer IP/port so receipts queue
-            correctly; the on-site agent sends ESC/POS to that printer.
-          </p>
-
-          <div className="mb-6 rounded-lg border border-gray-200 bg-white p-4">
-            <h4 className="mb-1 text-sm font-semibold text-gray-900">WebSocket print agent (recommended)</h4>
-            <p className="mb-3 text-xs text-gray-600">
-              Run the <code className="rounded bg-gray-50 px-1">print-agent/</code> Node app on your billing PC. It
-              connects to the cloud with a long-lived token and prints silently (USB or network printer from .env).
-            </p>
-            {printAgentTokenOnce && (
-              <Alert variant="warning" className="mb-3">
-                <p className="mb-2 text-sm font-medium">Copy into the agent&apos;s .env as AGENT_TOKEN</p>
-                <p className="mb-2 break-all font-mono text-xs text-gray-800">{printAgentTokenOnce}</p>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(printAgentTokenOnce).then(() => {
-                      setSuccess('Agent token copied');
-                      setTimeout(() => setSuccess(''), 2000);
-                    });
-                  }}
-                >
-                  Copy token
-                </Button>
-                <p className="mt-2 text-xs text-gray-600">
-                  This token is only shown once here after generate. Regenerating invalidates the previous agent.
-                </p>
-              </Alert>
-            )}
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={printAgentBusy}
-                loading={printAgentBusy}
-                onClick={() => {
-                  if (
-                    restaurant?.hasPrintAgentToken &&
-                    !window.confirm('Regenerate token? Any running print agent must update its .env and restart.')
-                  )
-                    return;
-                  setError('');
-                  setPrintAgentBusy(true);
-                  setPrintAgentTokenOnce('');
-                  axios
-                    .post('/restaurants/me/print-agent-token')
-                    .then((res) => {
-                      setPrintAgentTokenOnce(res.data?.token || '');
-                      refetch();
-                      setSuccess(restaurant?.hasPrintAgentToken ? 'New token issued' : 'Token created');
-                      setTimeout(() => setSuccess(''), 2500);
-                    })
-                    .catch((err) => setError(err.response?.data?.error || 'Could not create agent token'))
-                    .finally(() => setPrintAgentBusy(false));
-                }}
-              >
-                {restaurant?.hasPrintAgentToken ? 'Regenerate agent token' : 'Generate agent token'}
-              </Button>
-              {restaurant?.hasPrintAgentToken && !printAgentTokenOnce && (
-                <span className="text-xs text-gray-500">A token is active on this restaurant.</span>
-              )}
-            </div>
-            <div className="mt-3 space-y-3">
-              <a
-                href="/downloads/RestroBombPrintAgent-Setup.exe"
-                className="inline-flex items-center gap-2 rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-gray-800"
-              >
-                <svg className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V3" />
-                </svg>
-                Download Print Agent for Windows
-              </a>
-              <ol className="list-decimal space-y-1 pl-4 text-xs text-gray-600">
-                <li>Download and install the Print Agent on your restaurant PC</li>
-                <li>Paste this token when the setup wizard opens</li>
-                <li>Select your printer and click Test Print</li>
-              </ol>
-              <details className="text-xs text-gray-400">
-                <summary className="cursor-pointer hover:text-gray-600">Advanced: Linux / Raspberry Pi setup</summary>
-                <ol className="mt-2 list-decimal space-y-1 pl-4 text-gray-500">
-                  <li>
-                    From the repo, open <code className="rounded bg-gray-50 px-1">print-agent/</code>, run{' '}
-                    <code className="rounded bg-gray-50 px-1">npm install</code>, copy{' '}
-                    <code className="rounded bg-gray-50 px-1">.env.example</code> to <code className="rounded bg-gray-50 px-1">.env</code>.
-                  </li>
-                  <li>
-                    Set <code className="rounded bg-gray-50 px-1">SERVER_URL</code>,{' '}
-                    <code className="rounded bg-gray-50 px-1">AGENT_TOKEN</code>, and{' '}
-                    <code className="rounded bg-gray-50 px-1">PRINTER_IP</code>.
-                  </li>
-                  <li>
-                    Run <code className="rounded bg-gray-50 px-1">node index.js</code> or use{' '}
-                    <code className="rounded bg-gray-50 px-1">install-linux.sh</code> for systemd.
-                  </li>
-                </ol>
-              </details>
-            </div>
-          </div>
-
-          <p className="mb-3 text-sm text-gray-600">
-            <strong className="font-medium">Polling relay (legacy):</strong> optional{' '}
-            <code className="rounded bg-gray-100 px-1 text-xs">tools/print-relay.js</code> uses relay keys below. Do not
-            run it at the same time as the WebSocket agent.
-          </p>
-          {newRelayKeyOnce && (
-            <Alert variant="warning" className="mb-4">
-              <p className="mb-2 text-sm font-medium">Save this key in the relay machine&apos;s .env as PRINT_RELAY_KEY</p>
-              <p className="mb-2 break-all font-mono text-xs text-gray-800">{newRelayKeyOnce}</p>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  navigator.clipboard?.writeText(newRelayKeyOnce).then(() => {
-                    setSuccess('Relay key copied');
-                    setTimeout(() => setSuccess(''), 2000);
-                  });
-                }}
-              >
-                Copy key
-              </Button>
-              <p className="mt-2 text-xs text-gray-600">It won&apos;t be shown again. Revoke and create a new key if you lose it.</p>
-            </Alert>
-          )}
-          <div className="mb-3 flex max-w-md flex-col gap-2 sm:flex-row sm:items-end">
-            <Input
-              label="Label (optional)"
-              placeholder="Front counter PC"
-              value={newRelayLabel}
-              onChange={(e) => setNewRelayLabel(e.target.value)}
-            />
-            <Button
-              type="button"
-              variant="outline"
-              disabled={relayKeyBusy}
-              loading={relayKeyBusy}
-              onClick={() => {
-                setError('');
-                setRelayKeyBusy(true);
-                axios
-                  .post('/restaurants/me/print-relay-keys', {
-                    label: newRelayLabel.trim() || undefined,
-                  })
-                  .then((res) => {
-                    setNewRelayKeyOnce(res.data?.key || '');
-                    setNewRelayLabel('');
-                    loadPrintRelayKeys();
-                  })
-                  .catch((err) => setError(err.response?.data?.error || 'Could not create relay key'))
-                  .finally(() => setRelayKeyBusy(false));
-              }}
-            >
-              Generate relay key
-            </Button>
-          </div>
-          <p className="mb-2 text-xs font-medium text-gray-700">Active keys</p>
-          {relayKeysLoading ? (
-            <p className="text-sm text-gray-500">Loading…</p>
-          ) : relayKeys.length === 0 ? (
-            <p className="text-sm text-gray-500">No keys yet. Generate one for each relay device or VM.</p>
-          ) : (
-            <ul className="space-y-2">
-              {relayKeys.map((row) => (
-                <li
-                  key={row.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-100 bg-gray-50 px-3 py-2 text-sm"
-                >
-                  <div>
-                    <span className="font-mono text-xs text-gray-800">{row.keyPrefix}</span>
-                    {row.label ? <span className="ml-2 text-gray-600">{row.label}</span> : null}
-                    <p className="text-xs text-gray-500">
-                      Last used:{' '}
-                      {row.lastUsedAt ? new Date(row.lastUsedAt).toLocaleString() : '—'} · Created{' '}
-                      {row.createdAt ? new Date(row.createdAt).toLocaleDateString() : '—'}
-                    </p>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="text-red-700 hover:bg-red-50"
-                    onClick={() => {
-                      if (
-                        !window.confirm(
-                          'Revoke this key? Relay agents using it will stop working until you set a new key.'
-                        )
-                      )
-                        return;
-                      setError('');
-                      axios
-                        .delete(`/restaurants/me/print-relay-keys/${row.id}`)
-                        .then(() => {
-                          loadPrintRelayKeys();
-                          setNewRelayKeyOnce('');
-                          setSuccess('Key revoked');
-                          setTimeout(() => setSuccess(''), 2000);
-                        })
-                        .catch((err) => setError(err.response?.data?.error || 'Could not revoke'));
-                    }}
-                  >
-                    Revoke
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
         </div>
       </Card>
 
