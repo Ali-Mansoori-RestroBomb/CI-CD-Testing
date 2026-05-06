@@ -115,15 +115,20 @@ export function attachOrderSocket(io) {
       socket.on('print:ack', async (payload) => {
         if (socket.data.role !== 'print_agent') return;
         const rid = socket.data.restaurantId;
-        const { jobId, status, error: errMsg } = payload || {};
+        const { jobId, status, error: errMsg, agentId } = payload || {};
         if (!jobId || !rid) return;
         try {
           if (status === 'ok') {
             await PrintJob.findOneAndUpdate(
-              { _id: jobId, restaurantId: restaurant._id },
+              { _id: jobId, restaurantId: restaurant._id, status: 'pending' },
               {
-                status: 'printed',
-                printedAt: new Date(),
+                $set: {
+                  status: 'printed',
+                  printedAt: new Date(),
+                  'agentAcked.agentId': agentId || null,
+                  'agentAcked.status': 'printed',
+                  'agentAcked.ackedAt': new Date(),
+                },
                 $inc: { attempts: 1 },
               }
             );
@@ -131,11 +136,17 @@ export function attachOrderSocket(io) {
           } else {
             const fr = errMsg ? String(errMsg).slice(0, 200) : 'print error';
             await PrintJob.findOneAndUpdate(
-              { _id: jobId, restaurantId: restaurant._id },
+              { _id: jobId, restaurantId: restaurant._id, status: 'pending' },
               {
-                status: 'failed',
-                printedAt: new Date(),
-                failReason: fr,
+                $set: {
+                  status: 'failed',
+                  printedAt: new Date(),
+                  failReason: fr,
+                  'agentAcked.agentId': agentId || null,
+                  'agentAcked.status': 'failed',
+                  'agentAcked.ackedAt': new Date(),
+                  'agentAcked.errorMessage': fr,
+                },
                 $inc: { attempts: 1 },
               }
             );
