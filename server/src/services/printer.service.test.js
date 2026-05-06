@@ -94,3 +94,47 @@ describe('printOrderReceipt — always queues with printerKey=bill', () => {
     assert.equal(jobs.length, 0);
   });
 });
+
+describe('queuePrintJob — printerKey + emit', () => {
+  let mongoServer2, PrintJob2, queuePrintJob2;
+
+  before(async () => {
+    if (mongoose.connection.readyState === 0) {
+      mongoServer2 = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+      await mongoose.connect(mongoServer2.getUri());
+    }
+    PrintJob2 = (await import('../models/PrintJob.js')).default;
+    process.env.PRINT_MODE = 'relay';
+    queuePrintJob2 = (await import('./printer.service.js')).queuePrintJob;
+  });
+
+  after(async () => {
+    if (mongoServer2) {
+      await mongoose.disconnect();
+      await mongoServer2.stop();
+    }
+  });
+
+  beforeEach(async () => {
+    await PrintJob2.deleteMany({});
+    process.env.PRINT_MODE = 'relay';
+  });
+
+  test('persists printerKey on the PrintJob doc', async () => {
+    const restaurantId = new mongoose.Types.ObjectId();
+    const buf = Buffer.from('test');
+    await queuePrintJob2(restaurantId, buf, { type: 'kot', printerKey: 'tandoor', label: 'Test KOT' });
+    const job = await PrintJob2.findOne({ restaurantId });
+    assert.equal(job.printerKey, 'tandoor');
+    assert.equal(job.type, 'kot');
+    assert.equal(job.label, 'Test KOT');
+  });
+
+  test('defaults printerKey to "bill" when omitted', async () => {
+    const restaurantId = new mongoose.Types.ObjectId();
+    const buf = Buffer.from('test');
+    await queuePrintJob2(restaurantId, buf, { type: 'receipt', label: 'Test bill' });
+    const job = await PrintJob2.findOne({ restaurantId });
+    assert.equal(job.printerKey, 'bill');
+  });
+});
