@@ -746,3 +746,27 @@ export async function markPrintJobDone(req, res, next) {
   }
 }
 
+const AGENT_STALE_MS = 90 * 1000;
+
+/** GET /api/v1/restaurants/me/print-agent/status — auth: requireOwner */
+export async function getPrintAgentStatus(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+    const r = await Restaurant.findById(restaurantId).select('printAgentStatus').lean();
+    if (!r) return res.status(404).json({ error: 'Restaurant not found' });
+    const status = r.printAgentStatus || {};
+    const lastSeenAt = status.lastSeenAt || null;
+    const connected = !!(lastSeenAt && Date.now() - new Date(lastSeenAt).getTime() < AGENT_STALE_MS);
+    res.json({
+      connected,
+      agentId: status.agentId || null,
+      version: status.version || null,
+      printerKeys: status.printerKeys || [],
+      lastSeenAt,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
