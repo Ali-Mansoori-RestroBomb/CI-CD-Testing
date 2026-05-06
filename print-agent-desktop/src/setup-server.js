@@ -1,8 +1,8 @@
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { detectPrinters, testPrint } from './printer.js';
-import { writeConfig, readConfig } from './config.js';
+import { detectWindowsPrinters, scanLanPrinters, discoverBluetoothPrinters, testPrint } from './printer.js';
+import { writeConfig, readConfig, setPrinter, removePrinter, readConfigWithPrinters } from './config.js';
 import { validateToken } from './agent.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -63,6 +63,61 @@ export function startSetupServer(onComplete) {
       stopSetupServer();
       if (onComplete) onComplete();
     }, 500);
+  });
+
+  /* ── Setup wizard: discover / assign / test / config ──────────── */
+
+  app.get('/api/setup/discover', async (req, res) => {
+    try {
+      const [windows, lan, bluetooth] = await Promise.all([
+        Promise.resolve(detectWindowsPrinters()),
+        scanLanPrinters().catch(() => []),
+        discoverBluetoothPrinters({ scanSeconds: 6 }).catch(() => []),
+      ]);
+      res.json({ windows, lan, bluetooth });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/setup/assign', (req, res) => {
+    try {
+      const { printerKey, transport, name, deviceId, ip, port } = req.body || {};
+      if (!printerKey || !transport) return res.status(400).json({ error: 'printerKey + transport required' });
+      const printerConfig = { transport };
+      if (transport === 'bluetooth') printerConfig.deviceId = deviceId;
+      if (transport === 'usb' || transport === 'windows') printerConfig.name = name;
+      if (transport === 'lan') { printerConfig.ip = ip; printerConfig.port = port || 9100; }
+      setPrinter(printerKey, printerConfig);
+      res.json({ ok: true, printers: readConfigWithPrinters().printers });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.delete('/api/setup/assign/:printerKey', (req, res) => {
+    removePrinter(req.params.printerKey);
+    res.json({ ok: true, printers: readConfigWithPrinters().printers });
+  });
+
+  app.post('/api/setup/test', async (req, res) => {
+    try {
+      const { printerKey } = req.body || {};
+      if (!printerKey) return res.status(400).json({ error: 'printerKey required' });
+      await testPrint(printerKey);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/setup/config', (req, res) => {
+    const config = readConfigWithPrinters();
+    res.json({
+      agentToken: config.agentToken ? '***' : null,
+      serverUrl: config.serverUrl,
+      printers: config.printers,
+    });
   });
 
   app.get('/api/status', (req, res) => {
