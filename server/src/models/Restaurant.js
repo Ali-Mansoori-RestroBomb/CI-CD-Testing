@@ -81,7 +81,7 @@ const RestaurantSchema = new Schema(
       distanceProvider: { type: String, enum: ['mongodb', 'haversine', 'google'], default: 'mongodb' },
       currency: { type: String, default: 'INR' },
       timezone: { type: String, default: 'Asia/Kolkata' },
-      printerType: { type: String, enum: ['none', 'local', 'network', 'lan', 'usb', 'browser'], default: 'none' },
+      printerType: { type: String, enum: ['none', 'agent', 'bluetooth', 'browser_print'], default: 'none' },
       printerUrl: { type: String },
       /** Raw ESC/POS over TCP (thermal LAN, port usually 9100) */
       lanPrinterIp: { type: String },
@@ -325,9 +325,40 @@ const RestaurantSchema = new Schema(
       },
     },
     ownerLastLoginAt: { type: Date },
+    /** Owner-dismissable banner flags (key → bool). false = show banner; true = dismissed; absent = never shown. */
+    dismissedFlags: { type: Schema.Types.Mixed, default: undefined },
     flags: {
       unifiedInventory: { type: Boolean, default: false },
       unifiedInventoryPage: { type: Boolean, default: false },
+    },
+    /** Per-key printer declarations (the "what" — keys + transport hint).
+     *  Physical mapping (BT address, USB queue name, IP) lives only on the agent's local config.json — never sent to cloud. */
+    printers: {
+      type: Map,
+      of: new Schema(
+        {
+          printerKey: { type: String, required: true },
+          label: { type: String },
+          transport: { type: String, enum: ['bluetooth', 'usb', 'lan'], required: true },
+          enabled: { type: Boolean, default: true },
+          createdAt: { type: Date, default: Date.now },
+        },
+        { _id: false }
+      ),
+      default: undefined,
+    },
+    /** Last-known state of the merchant's print agent (EXE or Android app). Updated on every agent:hello WS event. */
+    printAgentStatus: {
+      type: new Schema(
+        {
+          agentId: { type: String },
+          version: { type: String },
+          printerKeys: { type: [String], default: undefined },
+          lastSeenAt: { type: Date },
+        },
+        { _id: false }
+      ),
+      default: undefined,
     },
   },
   { timestamps: true }

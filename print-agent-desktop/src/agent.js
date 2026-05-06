@@ -1,22 +1,49 @@
 import { io } from 'socket.io-client';
-import { printBuffer } from './printer.js';
-import { readConfig } from './config.js';
+import { routeAndPrint } from './printerRouter.js';
+import { readConfigWithPrinters } from './config.js';
+import { getAgentId } from './agentId.js';
 import { EventEmitter } from 'events';
+import { createRequire } from 'module';
+
+const require = createRequire(import.meta.url);
+const pkg = require('../package.json');
 
 export const agentEvents = new EventEmitter();
 
 let socket = null;
 
-export function startAgent() {
-  const config = readConfig();
+/**
+ * Handle one inbound print:job. Exported for unit testing.
+ * @param {object} socket — socket.io client (or fake with emit method)
+ * @param {{ jobId: string, printerKey?: string, payload: string, label?: string, type?: string }} job
+ * @param {{ agentId: string, route?: function }} ctx
+ */
+export async function handlePrintJob(socket, job, ctx) {
+  const { jobId, printerKey, payload, label } = job || {};
+  const route = ctx?.route ?? routeAndPrint;
+  const agentId = ctx?.agentId;
+  try {
+    const buffer = Buffer.from(payload, 'base64');
+    await route({ printerKey: printerKey || 'bill', escposBytes: buffer });
+    socket.emit('print:ack', { jobId, status: 'ok', agentId });
+    agentEvents.emit?.('status', 'connected', `Printed: ${label || jobId}`);
+  } catch (err) {
+    console.error(`[agent] print failed [${label || jobId}]:`, err.message);
+    socket.emit('print:ack', { jobId, status: 'fail', error: err.message, agentId });
+    agentEvents.emit?.('status', 'connected', `Print failed: ${err.message}`);
+  }
+}
 
+export function startAgent() {
+  const config = readConfigWithPrinters();
   if (!config.agentToken) {
     agentEvents.emit('status', 'error', 'No agent token configured');
     return;
   }
 
   const url = config.serverUrl.replace(/\/$/, '');
-  console.log('[agent] Connecting to ' + url + '...');
+  const agentId = getAgentId();
+  console.log('[agent] Connecting to ' + url + '... (agentId=' + agentId + ')');
   agentEvents.emit('status', 'connecting', 'Connecting to ' + url);
 
   socket = io(url, {
@@ -28,8 +55,13 @@ export function startAgent() {
   });
 
   socket.on('connect', () => {
-    console.log('[agent] Connected — waiting for print jobs');
+    console.log('[agent] Connected — sending agent:hello');
     agentEvents.emit('status', 'connected', 'Connected to RestroBomb');
+    socket.emit('agent:hello', {
+      agentId,
+      version: pkg.version,
+      printerKeys: Object.keys(readConfigWithPrinters().printers || {}),
+    });
   });
 
   socket.on('disconnect', (reason) => {
@@ -42,32 +74,13 @@ export function startAgent() {
     agentEvents.emit('status', 'error', 'Connection error: ' + err.message);
   });
 
-  socket.on('print:job', async ({ jobId, payload, label, type }) => {
-    const tag = label || type || jobId || 'job';
-    console.log('[agent] Print job: ' + tag + ' (' + jobId + ')');
-    agentEvents.emit('status', 'printing', 'Printing: ' + tag);
-
-    try {
-      const buffer = Buffer.from(payload, 'base64');
-      await printBuffer(config.printer, buffer);
-      console.log('[agent] Printed: ' + tag);
-      socket.emit('print:ack', { jobId, status: 'ok' });
-      agentEvents.emit('status', 'connected', 'Connected to RestroBomb');
-    } catch (err) {
-      console.error('[agent] Print failed [' + tag + ']: ' + err.message);
-      socket.emit('print:ack', { jobId, status: 'error', error: err.message });
-      agentEvents.emit('status', 'connected', 'Connected to RestroBomb');
-    }
-  });
+  socket.on('print:job', (job) => handlePrintJob(socket, job, { agentId }));
 
   return socket;
 }
 
 export function stopAgent() {
-  if (socket) {
-    socket.disconnect();
-    socket = null;
-  }
+  if (socket) { socket.disconnect(); socket = null; }
 }
 
 export function validateToken(serverUrl, token) {
@@ -79,12 +92,7 @@ export function validateToken(serverUrl, token) {
       reconnection: false,
       timeout: 8000,
     });
-
-    const cleanup = (result) => {
-      testSocket.disconnect();
-      resolve(result);
-    };
-
+    const cleanup = (result) => { testSocket.disconnect(); resolve(result); };
     testSocket.on('connect', () => cleanup(true));
     testSocket.on('connect_error', () => cleanup(false));
     setTimeout(() => cleanup(false), 10000);

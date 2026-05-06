@@ -18,9 +18,11 @@
   "scripts": {
     "start": "node src/main.js",
     "build:exe": "pkg . --compress GZip",
-    "build:setup": "node installer/build.js"
+    "build:setup": "node installer/build.js",
+    "test": "node --test test/"
   },
   "dependencies": {
+    "@abandonware/noble": "^1.9.2-26",
     "express": "^4.18.2",
     "open": "^10.1.0",
     "socket.io-client": "^4.7.5",

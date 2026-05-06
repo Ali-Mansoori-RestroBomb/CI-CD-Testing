@@ -103,7 +103,7 @@ function renderNavLink(link, onClose) {
   );
 }
 
-export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'RestroBomb', userEmail, planLabel }) {
+export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'RestroBomb', userEmail, planLabel, agentStatusPill }) {
   const logout = useAuthStore((s) => s.logout);
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -139,6 +139,11 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
         ) : null}
       </nav>
       <div className="border-t border-gray-100 p-3">
+        {agentStatusPill && (
+          <div className="mb-3 px-3 py-2">
+            {agentStatusPill}
+          </div>
+        )}
         {(userEmail || planLabel) && (
           <div className="mb-2 px-3 py-2 text-xs text-gray-500">
             {planLabel && <span className="block font-medium text-gray-600">{planLabel}</span>}

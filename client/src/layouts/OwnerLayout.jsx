@@ -9,6 +9,8 @@ import PushNotificationPrompt from '../components/PushNotificationPrompt.jsx';
 import PlanExpiryBanner from '../components/PlanExpiryBanner.jsx';
 import AskSpotlight from '../components/owner/AskSpotlight.jsx';
 import AskPanel from '../components/owner/AskPanel.jsx';
+import AgentStatusPill from '../components/owner/AgentStatusPill.jsx';
+import PrinterModeMigrationBanner from '../components/owner/PrinterModeMigrationBanner.jsx';
 import { RestaurantProvider } from '../context/RestaurantContext.jsx';
 import { useAuthStore } from '../store/authStore.js';
 import { hasPlanFeature, getSegmentPlanName } from '../config/plans.js';
@@ -191,6 +193,7 @@ export default function OwnerLayout() {
       ) : (
         <RestaurantProvider restaurant={restaurant} refetchRestaurant={refetchRestaurant}>
           {restaurant && <PlanExpiryBanner restaurant={restaurant} />}
+          {restaurant && <PrinterModeMigrationBanner restaurant={restaurant} />}
           {restaurant &&
             (role === 'owner' || role === 'manager') &&
             hasPlanFeature(restaurant, 'brainAsk') && (
@@ -210,6 +213,7 @@ export default function OwnerLayout() {
             brandName={brandName}
             userEmail={userEmail}
             planLabel={planLabel}
+            agentStatusPill={<AgentStatusPill printerType={restaurant?.settings?.printerType} />}
           />
         </RestaurantProvider>
       )}

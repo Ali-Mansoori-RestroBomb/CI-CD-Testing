@@ -1,4 +1,4 @@
-import { bufDoubleHeight, bufInverse, sendToPrinter } from './printer.service.js';
+import { bufDoubleHeight, bufInverse, queuePrintJob } from './printer.service.js';
 import Order from '../models/Order.js';
 
 const ESC = '\x1B';
@@ -166,10 +166,6 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
   if (!settings.printerType || settings.printerType === 'none') {
     return { printed: false, reason: 'no_printer' };
   }
-  if (settings.printerType !== 'lan' || !settings.lanPrinterIp) {
-    // Bluetooth / network / browser prints are manual click-to-print.
-    return { printed: false, reason: 'no_lan_printer' };
-  }
 
   const isReprint = opts.isReprint ?? (opts.triggeredBy === 'manual-reprint');
   const existing = Array.isArray(order.kotPrints) ? order.kotPrints : [];
@@ -193,7 +189,7 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
   const label = `KOT for ${order.orderNumber || order._id}${isReprint ? ' (reprint)' : ''}`;
 
   try {
-    await sendToPrinter(restaurantId, settings.lanPrinterIp, settings.lanPrinterPort, buffer, label, { type: 'kot' });
+    await queuePrintJob(restaurantId, buffer, { type: 'kot', printerKey: 'kot', label });
   } catch (err) {
     console.error('[kot] print failed:', err.message);
     return { printed: false, reason: 'print_failed' };

@@ -316,48 +316,53 @@ export function sendEscPosToLan(host, port, buffer) {
 
 /**
  * Queue a print job for the relay agent to pick up.
+ * Also emits `print:job` over Socket.IO to the restaurant room so a connected
+ * print-agent (browser or Electron) can pick it up immediately without polling.
  * @param {string} restaurantId
  * @param {Buffer} buffer ESC/POS or PDF bytes
- * @param {object} opts { type: 'receipt'|'invoice', label: string }
+ * @param {object} opts { type: 'receipt'|'kot'|'invoice', printerKey: string, label: string }
  */
 export async function queuePrintJob(restaurantId, buffer, opts = {}) {
   const job = await PrintJob.create({
     restaurantId,
     type: opts.type || 'receipt',
+    printerKey: opts.printerKey || 'bill',
     payload: buffer.toString('base64'),
     label: opts.label || 'Print job',
   });
-  console.log(`[printer] Queued print job ${job._id} for restaurant ${restaurantId}`);
+  if (_io && restaurantId) {
+    _io.to(`restaurant:${restaurantId}`).emit('print:job', {
+      jobId: job._id.toString(),
+      printerKey: job.printerKey,
+      payload: job.payload,
+      label: job.label || opts.label || 'Print job',
+      type: job.type,
+    });
+  }
+  console.log(`[printer] Queued ${job.type} print job ${job._id} (printerKey=${job.printerKey})`);
   return job;
 }
 
 /**
- * Send ESC/POS to printer — direct TCP or relay queue depending on PRINT_MODE.
- * Relay: queue in Mongo, then emit print:job to restaurant room for WebSocket print agent.
- * Direct: LAN TCP only (no socket emit — avoids double print if an agent were connected).
+ * Send ESC/POS to printer — direct TCP (dev escape) or relay queue (default).
+ * PRINT_MODE=direct + host: raw TCP to LAN printer (no DB, no socket).
+ * All other cases: delegate to queuePrintJob (persists + emits print:job).
  */
 export async function sendToPrinter(restaurantId, host, port, buffer, label, opts = {}) {
   const rid = restaurantId?.toString?.() ?? restaurantId;
   const type = opts.type || 'receipt';
+  const printerKey = opts.printerKey || (type === 'kot' ? 'kot' : 'bill');
 
-  if (getPrintMode() === 'relay') {
-    const job = await queuePrintJob(rid, buffer, { type, label });
-    if (_io && rid) {
-      _io.to(`restaurant:${rid}`).emit('print:job', {
-        jobId: job._id.toString(),
-        payload: job.payload,
-        label: job.label || label || 'Print job',
-        type: job.type || type,
-      });
-    }
-    return job;
+  if (getPrintMode() === 'direct' && host) {
+    return sendEscPosToLan(host, port, buffer);
   }
 
-  return sendEscPosToLan(host, port, buffer);
+  return queuePrintJob(rid, buffer, { type, printerKey, label });
 }
 
 /**
- * Auto-print on new order when LAN printer configured.
+ * Auto-print on new order. Queues a PrintJob (printerKey='bill') for any
+ * configured printer type; skips only when printerType === 'none'.
  * @param {object} order
  * @param {object|string} restaurantOrName lean restaurant (name + settings) or legacy string name only
  */
@@ -367,17 +372,17 @@ export async function printOrderReceipt(order, restaurantOrName) {
     restaurant = { name: restaurantOrName, settings: {} };
   }
   const settings = restaurant?.settings || {};
-  if (settings.printerType !== 'lan' || !settings.lanPrinterIp) {
+  if (settings.printerType === 'none') {
     return;
   }
   try {
     const buf = buildEscPosOrderReceipt(order, restaurant);
     const restaurantId = restaurant._id || restaurant.id;
-    const label = `Order #${order?.orderNumber || order?._id}`;
-    await sendToPrinter(restaurantId, settings.lanPrinterIp, settings.lanPrinterPort, buf, label);
-    console.log(`[printer] ${getPrintMode() === 'relay' ? 'Queued' : 'Sent'} receipt for ${label}`);
+    const label = `Bill #${order?.orderNumber || order?._id}`;
+    await queuePrintJob(restaurantId, buf, { type: 'receipt', printerKey: 'bill', label });
+    console.log(`[printer] Queued bill print for ${label}`);
   } catch (err) {
-    console.error('[printer] LAN print failed:', err.message);
+    console.error('[printer] queue receipt failed:', err.message);
   }
 }
 

@@ -229,6 +229,39 @@
       border: none;
       border-top: 1px solid #e5e7eb;
     }
+
+    /* ── Wizard steps (Steps 2–4) ─────────────────────────────────── */
+    .step { display: flex; flex-direction: column; gap: 18px; }
+    .step h2 {
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: #6b7280;
+      padding-bottom: 6px;
+      border-bottom: 1px solid #e5e7eb;
+      margin: 0;
+    }
+
+    .discover-list { display: flex; flex-direction: column; gap: 6px; }
+    .discover-item {
+      padding: 8px 12px;
+      background: #f9fafb;
+      border: 1px solid #e5e7eb;
+      border-radius: 6px;
+      font-size: 0.84rem;
+      color: #374151;
+    }
+
+    .assign-row {
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+    }
+    .assign-row .field { flex: 1; }
+    .assign-row .btn { flex-shrink: 0; white-space: nowrap; align-self: flex-end; height: 40px; }
+
+    #custom-keys { display: flex; flex-direction: column; gap: 10px; }
   </style>
 </head>
 <body>
@@ -308,6 +341,46 @@
       <div class="section-title">4 · Save &amp; Start</div>
       <button class="btn btn-primary btn-full" id="saveBtn" type="button">Save &amp; Start</button>
       <div id="saveStatus"></div>
+    </div>
+
+    <hr class="divider" />
+
+    <!-- Step 2: Discover printers -->
+    <div id="step-discover" class="step">
+      <h2>5 · Discover printers</h2>
+      <button class="btn btn-secondary" id="btn-discover" type="button">Scan now</button>
+      <div id="discover-status"></div>
+      <div id="discover-results" class="discover-list"></div>
+      <button class="btn btn-primary" id="btn-discover-next" type="button" disabled>Next &rarr;</button>
+    </div>
+
+    <hr class="divider" id="assign-divider" hidden />
+
+    <!-- Step 3: Assign printers -->
+    <div id="step-assign" class="step" hidden>
+      <h2>6 · Assign printers</h2>
+      <div class="assign-row">
+        <div class="field">
+          <label for="assign-bill">Bill printer</label>
+          <select id="assign-bill">
+            <option value="">— scan first —</option>
+          </select>
+        </div>
+        <button class="btn btn-secondary btn-test" type="button" data-key="bill">Test</button>
+      </div>
+      <div class="assign-row">
+        <div class="field">
+          <label for="assign-kot">KOT printer</label>
+          <select id="assign-kot">
+            <option value="">— scan first —</option>
+          </select>
+        </div>
+        <button class="btn btn-secondary btn-test" type="button" data-key="kot">Test</button>
+      </div>
+      <div id="custom-keys"></div>
+      <button class="btn btn-secondary" id="btn-add-custom" type="button">+ Add custom printer (e.g. tandoor, bar)</button>
+      <button class="btn btn-primary" id="btn-assign-next" type="button">Done</button>
+      <div id="assign-status"></div>
     </div>
 
   </div>
@@ -611,6 +684,254 @@
         setStatus(saveStatus, 'Could not reach the local agent. Is it running?', 'error');
         resetBtn(saveBtn, 'Save & Start');
       });
+  });
+
+})();
+</script>
+
+<script>
+/* ── Wizard Steps 2–4: Discover / Assign / Test ───────────────────── */
+(function () {
+  'use strict';
+
+  /* discovered printers from the last scan — array of transport objects */
+  var _discovered = [];
+
+  /* ── DOM refs ────────────────────────────────────────────────────── */
+  var btnDiscover     = document.getElementById('btn-discover');
+  var discoverStatus  = document.getElementById('discover-status');
+  var discoverResults = document.getElementById('discover-results');
+  var btnDiscoverNext = document.getElementById('btn-discover-next');
+  var stepAssign      = document.getElementById('step-assign');
+  var assignDivider   = document.getElementById('assign-divider');
+  var btnAddCustom    = document.getElementById('btn-add-custom');
+  var btnAssignNext   = document.getElementById('btn-assign-next');
+  var assignStatus    = document.getElementById('assign-status');
+
+  /* ── Safe DOM helpers (mirrors the helpers in the main script) ───── */
+  function clearChildren(el) {
+    while (el.firstChild) el.removeChild(el.firstChild);
+  }
+
+  function makeStatusEl(text, type) {
+    var div = document.createElement('div');
+    div.className = 'status-msg ' + type;
+    var icon = document.createElement('span');
+    if (type === 'success') icon.textContent = '✓';
+    else if (type === 'error') icon.textContent = '✕';
+    else icon.textContent = 'ℹ';
+    icon.setAttribute('aria-hidden', 'true');
+    var msg = document.createElement('span');
+    msg.textContent = text; // dynamic text — always via textContent
+    div.appendChild(icon);
+    div.appendChild(msg);
+    return div;
+  }
+
+  function setStatusEl(container, text, type) {
+    clearChildren(container);
+    container.appendChild(makeStatusEl(text, type));
+  }
+
+  /* ── populateSelects ─────────────────────────────────────────────── */
+  /**
+   * Repopulate every <select> whose id starts with 'assign-' from the
+   * discovered printer list.  Printer names from BLE / Windows queue
+   * can be arbitrary strings — always set via textContent, never innerHTML.
+   */
+  function populateSelects(printers) {
+    document.querySelectorAll('[id^="assign-"]').forEach(function (sel) {
+      if (sel.tagName !== 'SELECT') return;
+      clearChildren(sel);
+      var placeholder = document.createElement('option');
+      placeholder.value = '';
+      placeholder.textContent = '— select —';
+      sel.appendChild(placeholder);
+      printers.forEach(function (p, i) {
+        var opt = document.createElement('option');
+        opt.value = String(i);
+        opt.textContent = p.label; // safe — set via textContent
+        sel.appendChild(opt);
+      });
+    });
+  }
+
+  /* ── assignPrinter ───────────────────────────────────────────────── */
+  function assignPrinter(printerKey, idx) {
+    var p = _discovered[Number(idx)];
+    if (!p) return;
+    fetch('/api/setup/assign', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ printerKey: printerKey, transport: p.transport, name: p.name, deviceId: p.deviceId, ip: p.ip, port: p.port }),
+    }).catch(function () {/* ignore — UI will show error on test print */});
+  }
+
+  /* ── makeTestClickHandler ────────────────────────────────────────── */
+  function makeTestClickHandler(btn, printerKey) {
+    return function () {
+      var original = btn.textContent;
+      btn.textContent = 'Printing…';
+      btn.disabled = true;
+      fetch('/api/setup/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ printerKey: printerKey }),
+      })
+        .then(function (res) { return res.json().then(function (d) { return { ok: res.ok, data: d }; }); })
+        .then(function (result) {
+          var data = result.data;
+          if (result.ok && data.ok) {
+            btn.textContent = 'Test ✓';
+            setStatusEl(assignStatus, 'Test print sent to ' + printerKey + '.', 'success');
+          } else {
+            var msg = (data && typeof data.error === 'string') ? data.error : 'Test print failed.';
+            btn.textContent = 'Failed';
+            setStatusEl(assignStatus, msg, 'error');
+          }
+          setTimeout(function () { btn.textContent = original; btn.disabled = false; }, 3000);
+        })
+        .catch(function () {
+          btn.textContent = 'Error';
+          setStatusEl(assignStatus, 'Could not reach local agent.', 'error');
+          setTimeout(function () { btn.textContent = original; btn.disabled = false; }, 3000);
+        });
+    };
+  }
+
+  /* Wire up static Test buttons (bill + kot) */
+  document.querySelectorAll('.btn-test').forEach(function (btn) {
+    var key = btn.dataset.key;
+    if (key) btn.addEventListener('click', makeTestClickHandler(btn, key));
+  });
+
+  /* Wire up static assign selects (bill + kot) */
+  document.getElementById('assign-bill').addEventListener('change', function (e) {
+    assignPrinter('bill', e.target.value);
+  });
+  document.getElementById('assign-kot').addEventListener('change', function (e) {
+    assignPrinter('kot', e.target.value);
+  });
+
+  /* ── Discover ────────────────────────────────────────────────────── */
+  btnDiscover.addEventListener('click', function () {
+    clearChildren(discoverStatus);
+    clearChildren(discoverResults);
+    btnDiscoverNext.disabled = true;
+    btnDiscover.disabled = true;
+    btnDiscover.textContent = 'Scanning…';
+
+    fetch('/api/setup/discover')
+      .then(function (res) { return res.json().then(function (d) { return { ok: res.ok, data: d }; }); })
+      .then(function (result) {
+        btnDiscover.disabled = false;
+        btnDiscover.textContent = 'Scan now';
+
+        if (!result.ok) {
+          var errMsg = (result.data && typeof result.data.error === 'string') ? result.data.error : 'Discover failed.';
+          discoverStatus.appendChild(makeStatusEl(errMsg, 'error'));
+          return;
+        }
+
+        var d = result.data;
+        var windows   = Array.isArray(d.windows)   ? d.windows   : [];
+        var lan       = Array.isArray(d.lan)        ? d.lan       : [];
+        var bluetooth = Array.isArray(d.bluetooth)  ? d.bluetooth : [];
+
+        var all = [];
+        windows.forEach(function (p) {
+          all.push({ label: '[USB/Win] ' + p.name, transport: 'windows', name: p.name });
+        });
+        lan.forEach(function (p) {
+          all.push({ label: '[LAN] ' + p.address + ':' + (p.port || 9100), transport: 'lan', ip: p.address, port: p.port || 9100 });
+        });
+        bluetooth.forEach(function (p) {
+          all.push({ label: '[BT] ' + p.name + ' (' + p.id + ')', transport: 'bluetooth', name: p.name, deviceId: p.id });
+        });
+
+        _discovered = all;
+
+        /* Render result list — printer names via textContent, never innerHTML */
+        if (all.length === 0) {
+          discoverStatus.appendChild(makeStatusEl('No printers found. Check connections and try again.', 'info'));
+        } else {
+          discoverStatus.appendChild(makeStatusEl('Found ' + all.length + ' printer(s).', 'success'));
+          all.forEach(function (p, i) {
+            var item = document.createElement('div');
+            item.className = 'discover-item';
+            item.textContent = (i + 1) + '. ' + p.label;
+            discoverResults.appendChild(item);
+          });
+          btnDiscoverNext.disabled = false;
+        }
+
+        populateSelects(all);
+      })
+      .catch(function () {
+        btnDiscover.disabled = false;
+        btnDiscover.textContent = 'Scan now';
+        discoverStatus.appendChild(makeStatusEl('Could not reach local agent. Is it running?', 'error'));
+      });
+  });
+
+  /* ── Next: show assign step ──────────────────────────────────────── */
+  btnDiscoverNext.addEventListener('click', function () {
+    stepAssign.hidden = false;
+    assignDivider.hidden = false;
+    stepAssign.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  /* ── Add custom printer key ──────────────────────────────────────── */
+  btnAddCustom.addEventListener('click', function () {
+    var raw = (window.prompt('Custom printer key (e.g. tandoor, bar):') || '').trim().toLowerCase();
+    if (!raw) return;
+    /* Whitelist: lowercase letters, digits, hyphen only */
+    if (!/^[a-z0-9-]+$/.test(raw)) {
+      window.alert('Key must be lowercase letters, numbers, hyphen only.');
+      return;
+    }
+    var key = raw;
+
+    var container = document.getElementById('custom-keys');
+
+    var row = document.createElement('div');
+    row.className = 'assign-row';
+
+    var fieldDiv = document.createElement('div');
+    fieldDiv.className = 'field';
+
+    var lbl = document.createElement('label');
+    lbl.textContent = key + ' printer'; // key is whitelisted — safe
+    var selectId = 'assign-' + key;
+    lbl.htmlFor = selectId;
+
+    var sel = document.createElement('select');
+    sel.id = selectId;
+    sel.addEventListener('change', function (e) { assignPrinter(key, e.target.value); });
+
+    fieldDiv.appendChild(lbl);
+    fieldDiv.appendChild(sel);
+
+    var testBtn = document.createElement('button');
+    testBtn.textContent = 'Test';
+    testBtn.className = 'btn btn-secondary';
+    testBtn.type = 'button';
+    testBtn.dataset.key = key;
+    testBtn.addEventListener('click', makeTestClickHandler(testBtn, key));
+
+    row.appendChild(fieldDiv);
+    row.appendChild(testBtn);
+    container.appendChild(row);
+
+    /* Repopulate all selects including the new one */
+    if (_discovered.length) populateSelects(_discovered);
+  });
+
+  /* ── Done button ─────────────────────────────────────────────────── */
+  btnAssignNext.addEventListener('click', function () {
+    setStatusEl(assignStatus, 'Printer assignments saved.', 'success');
+    btnAssignNext.disabled = true;
+    btnAssignNext.textContent = 'Saved ✓';
   });
 
 })();

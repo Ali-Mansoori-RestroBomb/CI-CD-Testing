@@ -1,0 +1,117 @@
+/**
+ * Bluetooth Low Energy printer driver for Windows. Uses @abandonware/noble.
+ * BLE thermal printers expose a writable GATT characteristic on a small set of
+ * known service UUIDs. We scan, identify peripherals matching those UUIDs (or
+ * with a printer-ish device name), connect, find the writable characteristic,
+ * and write ESC/POS bytes in 180-byte chunks.
+ */
+
+import { createRequire } from 'module';
+
+let _noble = null;
+function getNoble() {
+  if (_noble) return _noble;
+  const require = createRequire(import.meta.url);
+  _noble = require('@abandonware/noble');
+  return _noble;
+}
+
+export const KNOWN_PRINTER_SERVICE_UUIDS = [
+  '49535343fe7d4ae58fa99fafd205e455',
+  '6e400001b5a3f393e0a9e50e24dcca9e',
+  '0000ffe000001000800000805f9b34fb',
+  '000018f000001000800000805f9b34fb',
+];
+
+const CHUNK_SIZE = 180;
+
+/**
+ * Scan for BLE peripherals advertising printer-like services (or with printer-ish names).
+ * @param {{ scanSeconds?: number }} opts
+ * @returns {Promise<Array<{ id, name, address, rssi }>>}
+ */
+export async function discoverBluetoothPrinters({ scanSeconds = 8 } = {}) {
+  const noble = getNoble();
+  const found = new Map();
+  return new Promise((resolve, reject) => {
+    const onDiscover = (peripheral) => {
+      const advertisedSvcs = (peripheral.advertisement.serviceUuids || []).map((u) => u.toLowerCase().replace(/-/g, ''));
+      const hasPrinterSvc = advertisedSvcs.some((s) => KNOWN_PRINTER_SERVICE_UUIDS.includes(s));
+      const name = peripheral.advertisement.localName || '';
+      const looksLikePrinter = /printer|pos|munbyn|epson|star|thermal/i.test(name);
+      if (!hasPrinterSvc && !looksLikePrinter) return;
+      found.set(peripheral.id, {
+        id: peripheral.id,
+        name: name || 'Unnamed printer',
+        address: peripheral.address || peripheral.id,
+        rssi: peripheral.rssi,
+      });
+    };
+
+    const cleanup = () => {
+      noble.removeListener('discover', onDiscover);
+      try { noble.stopScanning(); } catch {}
+    };
+
+    noble.on('discover', onDiscover);
+
+    const start = () => {
+      try {
+        noble.startScanning([], false, (err) => {
+          if (err) { cleanup(); reject(err); }
+        });
+      } catch (err) { cleanup(); reject(err); }
+    };
+
+    if (noble.state === 'poweredOn') start();
+    else noble.once('stateChange', (state) => {
+      if (state === 'poweredOn') start();
+      else { cleanup(); reject(new Error(`BLE not available (state: ${state})`)); }
+    });
+
+    setTimeout(() => {
+      cleanup();
+      resolve(Array.from(found.values()));
+    }, scanSeconds * 1000);
+  });
+}
+
+/**
+ * Connect to a previously-discovered BLE printer by id, write ESC/POS bytes, disconnect.
+ * @param {string} deviceId — peripheral id from discoverBluetoothPrinters
+ * @param {Buffer | Uint8Array} escposBytes
+ */
+export async function printToBluetooth(deviceId, escposBytes) {
+  const noble = getNoble();
+  const peripheral = noble._peripherals?.[deviceId];
+  if (!peripheral) {
+    throw new Error(`BLE peripheral ${deviceId} not in noble cache — re-run discoverBluetoothPrinters first`);
+  }
+
+  await new Promise((resolve, reject) => {
+    peripheral.connect((err) => err ? reject(err) : resolve());
+  });
+
+  try {
+    const { characteristics } = await new Promise((resolve, reject) => {
+      peripheral.discoverAllServicesAndCharacteristics((err, services, characteristics) => {
+        if (err) return reject(err);
+        resolve({ services, characteristics });
+      });
+    });
+
+    const writable = characteristics.find((c) => c.properties.includes('write') || c.properties.includes('writeWithoutResponse'));
+    if (!writable) throw new Error('No writable BLE characteristic found on peripheral');
+
+    const u8 = escposBytes instanceof Uint8Array ? escposBytes : new Uint8Array(escposBytes);
+    for (let i = 0; i < u8.length; i += CHUNK_SIZE) {
+      const slice = Buffer.from(u8.subarray(i, Math.min(i + CHUNK_SIZE, u8.length)));
+      await new Promise((resolve, reject) => {
+        const useResponse = writable.properties.includes('write');
+        writable.write(slice, !useResponse, (err) => err ? reject(err) : resolve());
+      });
+    }
+  } finally {
+    try { peripheral.disconnect(); } catch {}
+  }
+}
