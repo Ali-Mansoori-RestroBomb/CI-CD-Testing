@@ -24,11 +24,12 @@ import MenuItem from '../models/MenuItem.js';
 import Recipe from '../models/Recipe.js';
 
 function parseArgs() {
-  const args = { apply: false, json: null, restaurant: null };
+  const args = { apply: false, json: null, restaurant: null, skipDeletes: false };
   const argv = process.argv.slice(2);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--apply') args.apply = true;
+    else if (a === '--skip-deletes') args.skipDeletes = true;
     else if (a === '--json') args.json = argv[++i];
     else if (a === '--restaurant') args.restaurant = argv[++i];
   }
@@ -159,9 +160,10 @@ async function main() {
   // 1. Backup
   const ts = new Date().toISOString().replace(/[:.]/g, '-');
   const backupPath = path.resolve(process.cwd(), `menu-backup-${args.restaurant}-${ts}.json`);
+  const deletesActive = !args.skipDeletes;
   const affectedIds = [
     ...toUpdate.map((u) => u.existing._id),
-    ...toDelete.map((ex) => ex._id),
+    ...(deletesActive ? toDelete.map((ex) => ex._id) : []),
   ];
   const recipesAffected = affectedIds.length
     ? await Recipe.find({ menuItemId: { $in: affectedIds } }).lean()
@@ -169,9 +171,10 @@ async function main() {
   const backup = {
     restaurantId: args.restaurant,
     timestamp: ts,
+    skipDeletes: args.skipDeletes,
     menuItems: [
       ...toUpdate.map((u) => u.existing),
-      ...toDelete.map((ex) => ex),
+      ...(deletesActive ? toDelete.map((ex) => ex) : []),
     ],
     recipes: recipesAffected,
   };
@@ -233,11 +236,13 @@ async function main() {
   }
 
   // 4. Deletes (cascade recipes)
-  if (toDelete.length) {
+  if (toDelete.length && deletesActive) {
     const deleteIds = toDelete.map((ex) => ex._id);
     const recipeRes = await Recipe.deleteMany({ menuItemId: { $in: deleteIds } });
     const itemRes = await MenuItem.deleteMany({ _id: { $in: deleteIds } });
     console.log(`  ✓ deleted ${itemRes.deletedCount} items + ${recipeRes.deletedCount} cascaded recipes`);
+  } else if (toDelete.length && !deletesActive) {
+    console.log(`  ⊘ skipped ${toDelete.length} deletes (--skip-deletes)`);
   }
 
   await mongoose.disconnect();
