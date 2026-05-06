@@ -62,7 +62,7 @@ export function authorize(...roles) {
 }
 
 export const requireOwner = [authenticate, authorize('owner')];
-export const requireSuperadmin = [authenticate, authorize('superadmin')];
+export const requireSuperadmin = [authenticate, authorize('superadmin', 'root')];
 
 /** Require user to have one of the roles and have restaurantId (for restaurant-scoped routes). */
 export function requireRestaurantRole(...roles) {
