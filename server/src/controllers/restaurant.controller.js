@@ -748,6 +748,22 @@ export async function markPrintJobDone(req, res, next) {
 
 const AGENT_STALE_MS = 90 * 1000;
 
+/** PATCH /api/v1/restaurants/me/dismissed-flags — auth: requireOwner.
+ *  Body: { <flagKey>: true|false, ... } — only boolean values are persisted. */
+export async function updateDismissedFlags(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+    const updates = {};
+    for (const [k, v] of Object.entries(req.body || {})) {
+      if (typeof v === 'boolean') updates[`dismissedFlags.${k}`] = v;
+    }
+    if (Object.keys(updates).length === 0) return res.status(400).json({ error: 'No flags provided' });
+    await Restaurant.updateOne({ _id: restaurantId }, { $set: updates });
+    res.json({ ok: true });
+  } catch (err) { next(err); }
+}
+
 /** GET /api/v1/restaurants/me/print-agent/status — auth: requireOwner */
 export async function getPrintAgentStatus(req, res, next) {
   try {

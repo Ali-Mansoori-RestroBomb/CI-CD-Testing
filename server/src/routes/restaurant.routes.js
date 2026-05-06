@@ -41,6 +41,9 @@ router.put(
   restaurantController.updateFastPosFlow
 );
 
+// ── Dismissed banner flags ──
+router.patch('/me/dismissed-flags', requireOwner, restaurantController.updateDismissedFlags);
+
 // ── Print relay: JWT or long-lived key (Bearer rbpr_…) ──
 router.get('/me/print-agent/status', requireOwner, requireActivePlan, restaurantController.getPrintAgentStatus);
 router.post('/me/print-agent-token', requireOwner, restaurantController.generatePrintAgentToken);

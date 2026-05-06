@@ -325,6 +325,8 @@ const RestaurantSchema = new Schema(
       },
     },
     ownerLastLoginAt: { type: Date },
+    /** Owner-dismissable banner flags (key → bool). false = show banner; true = dismissed; absent = never shown. */
+    dismissedFlags: { type: Schema.Types.Mixed, default: undefined },
     flags: {
       unifiedInventory: { type: Boolean, default: false },
       unifiedInventoryPage: { type: Boolean, default: false },
