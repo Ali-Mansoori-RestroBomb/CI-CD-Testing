@@ -201,5 +201,32 @@ describe('pairing.controller — claimPairing', () => {
 
     const fresh = await Restaurant.findById(r._id);
     assert.equal(fresh.printAgents.length, 1, 'array entry should not be duplicated');
+    assert.equal(fresh.printAgents[0].agentId, 'agent-same', 'the slot belongs to the same agent');
+  });
+
+  test('concurrent claims with different agentIds: exactly one wins (no double-push)', async () => {
+    const r = await makeRestaurant();
+    await PairingSession.create({
+      restaurantId: r._id,
+      shortCode: 'RACE01',
+      agentToken: 'tok-race',
+      expiresAt: new Date(Date.now() + 600_000),
+    });
+
+    const bodyA = { code: 'RACE01', agentId: 'agent-A', platform: 'windows', appVersion: '1.0' };
+    const bodyB = { code: 'RACE01', agentId: 'agent-B', platform: 'android', appVersion: '1.0' };
+
+    // Fire both in parallel.
+    const [resA, resB] = await Promise.all([
+      (async () => { const res = mockRes(); await claimPairing({ body: bodyA }, res, () => {}); return res; })(),
+      (async () => { const res = mockRes(); await claimPairing({ body: bodyB }, res, () => {}); return res; })(),
+    ]);
+
+    // Exactly one is 200, the other is 409.
+    const codes = [resA.statusCode, resB.statusCode].sort();
+    assert.deepEqual(codes, [200, 409], 'exactly one wins; the other 409s');
+
+    const fresh = await Restaurant.findById(r._id);
+    assert.equal(fresh.printAgents.length, 1, 'race: only one printAgents[] entry pushed');
   });
 });

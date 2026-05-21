@@ -90,56 +90,65 @@ export async function claimPairing(req, res, next) {
       return res.status(400).json({ error: 'code, agentId, and platform required' });
     }
     const code = normalizeShortCode(rawCode);
+    const now = new Date();
 
-    const session = await PairingSession.findOne({
-      shortCode: code,
-      expiresAt: { $gt: new Date() },
-    });
+    // Atomic claim: only the FIRST caller flips status pending → claimed.
+    // Subsequent concurrent calls see a null result and resolve idempotently below.
+    const claimed = await PairingSession.findOneAndUpdate(
+      { shortCode: code, expiresAt: { $gt: now }, status: 'pending' },
+      {
+        $set: {
+          status: 'claimed',
+          claimedByAgentId: agentId,
+          claimedByPlatform: platform,
+          claimedAt: now,
+        },
+      },
+      { new: true }
+    );
 
-    if (!session) {
-      return res.status(404).json({ error: 'invalid_or_expired' });
-    }
-
-    // Idempotent re-claim by same agentId
-    if (session.status === 'claimed') {
-      if (session.claimedByAgentId !== agentId) {
-        return res.status(409).json({ error: 'already_claimed' });
-      }
-      // Same agent retrying; return the same token without re-pushing.
+    if (claimed) {
+      // We won the race. Push the new entry to Restaurant.printAgents[].
+      await Restaurant.updateOne(
+        { _id: claimed.restaurantId },
+        {
+          $push: {
+            printAgents: {
+              token: claimed.agentToken,
+              agentId,
+              deviceLabel: claimed.deviceLabel,
+              platform,
+              version: String(appVersion || '').slice(0, 64) || undefined,
+              createdAt: now,
+              lastSeenAt: null,
+            },
+          },
+        }
+      );
       return res.json({
-        token: session.agentToken,
+        token: claimed.agentToken,
         serverUrl: publicServerUrl(),
       });
     }
 
-    session.status = 'claimed';
-    session.claimedByAgentId = agentId;
-    session.claimedByPlatform = platform;
-    session.claimedAt = new Date();
-    await session.save();
-
-    // Push the new entry to Restaurant.printAgents[].
-    await Restaurant.updateOne(
-      { _id: session.restaurantId },
-      {
-        $push: {
-          printAgents: {
-            token: session.agentToken,
-            agentId,
-            deviceLabel: session.deviceLabel,
-            platform,
-            version: String(appVersion || '').slice(0, 64) || undefined,
-            createdAt: new Date(),
-            lastSeenAt: null,
-          },
-        },
-      }
-    );
-
-    res.json({
-      token: session.agentToken,
-      serverUrl: publicServerUrl(),
+    // findOneAndUpdate returned null: either the code is invalid/expired,
+    // or the session has already been claimed. Distinguish with a follow-up read.
+    const existing = await PairingSession.findOne({
+      shortCode: code,
+      expiresAt: { $gt: now },
     });
+    if (!existing) {
+      return res.status(404).json({ error: 'invalid_or_expired' });
+    }
+    // Must be claimed (atomic update with status:pending didn't match).
+    if (existing.claimedByAgentId === agentId) {
+      // Same agent retrying; return the same token without re-pushing.
+      return res.json({
+        token: existing.agentToken,
+        serverUrl: publicServerUrl(),
+      });
+    }
+    return res.status(409).json({ error: 'already_claimed' });
   } catch (err) {
     next(err);
   }
