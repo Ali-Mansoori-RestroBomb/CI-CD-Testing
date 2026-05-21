@@ -19,7 +19,7 @@ import {
   buildEscPosOrderReceipt,
   buildEscPosBillReceipt,
   sendEscPosToLan,
-  sendToPrinter,
+  queuePrintJob,
 } from '../services/printer.service.js';
 import { printOrderKOT, buildEscPosKOT } from '../services/kot.service.js';
 import { sendPushForOrder, getOrderPushContext, sendPushForNewOrder } from '../services/push.service.js';
@@ -1874,7 +1874,7 @@ export async function splitBill(req, res, next) {
   }
 }
 
-/** POST body: { orderId, type: 'order' | 'bill' | 'kot', kotSequence? } — sends ESC/POS to LAN printer. */
+/** POST body: { orderId, type: 'order' | 'bill' | 'kot', kotSequence? } — queues ESC/POS print job. */
 export async function printOrderEscpos(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
@@ -1886,8 +1886,8 @@ export async function printOrderEscpos(req, res, next) {
     if (!order) return res.status(404).json({ error: 'Order not found' });
     const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
     const settings = restaurant?.settings || {};
-    if (settings.printerType !== 'lan' || !settings.lanPrinterIp) {
-      return res.status(400).json({ error: 'LAN thermal printer not configured (Settings → Printer → LAN)' });
+    if (!settings.printerType || settings.printerType === 'none') {
+      return res.status(400).json({ error: 'Printing is disabled in Settings → Printer' });
     }
 
     if (type === 'kot') {
@@ -1923,7 +1923,11 @@ export async function printOrderEscpos(req, res, next) {
       type === 'bill'
         ? buildEscPosBillReceipt(order, restaurant)
         : buildEscPosOrderReceipt(order, restaurant);
-    await sendToPrinter(restaurantId, settings.lanPrinterIp, settings.lanPrinterPort, buf, `${type === 'bill' ? 'Bill' : 'Receipt'} #${order.orderNumber || orderId}`);
+    await queuePrintJob(restaurantId, buf, {
+      type: 'receipt',
+      printerKey: 'bill',
+      label: `${type === 'bill' ? 'Bill' : 'Receipt'} #${order.orderNumber || orderId}`,
+    });
     res.json({ ok: true });
   } catch (err) {
     next(err);

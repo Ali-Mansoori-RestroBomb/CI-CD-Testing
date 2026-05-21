@@ -9,7 +9,7 @@ import { hasPlanFeature } from '../config/plans.js';
 import { sendPushForMarketing, isPushConfigured, saveOwnerPushSubscription } from '../services/push.service.js';
 import { encryptSecret } from '../services/payment.service.js';
 import { validateTreeNodes } from '../utils/validateTreeNodes.js';
-import { buildEscPosOrderReceipt, sendToPrinter } from '../services/printer.service.js';
+import { buildEscPosOrderReceipt, queuePrintJob } from '../services/printer.service.js';
 import { buildEscPosKOTSample } from '../services/kot.service.js';
 
 export async function getMe(req, res, next) {
@@ -225,8 +225,8 @@ export async function testPrint(req, res, next) {
     const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
     const settings = restaurant.settings || {};
-    if (settings.printerType !== 'lan' || !settings.lanPrinterIp) {
-      return res.status(400).json({ error: 'LAN thermal printer not configured (Settings → Printer → LAN)' });
+    if (!settings.printerType || settings.printerType === 'none') {
+      return res.status(400).json({ error: 'Printing is disabled in Settings → Printer' });
     }
 
     const variant = req.query?.type === 'kot' ? 'kot' : 'receipt';
@@ -238,8 +238,12 @@ export async function testPrint(req, res, next) {
         );
 
     const label = variant === 'kot' ? 'Test KOT' : 'Test receipt';
-    await sendToPrinter(restaurantId, settings.lanPrinterIp, settings.lanPrinterPort, buf, label);
-    console.log(`[test-print] Restaurant ${restaurantId} test ${variant} sent`);
+    await queuePrintJob(restaurantId, buf, {
+      type: variant === 'kot' ? 'kot' : 'receipt',
+      printerKey: variant === 'kot' ? 'kot' : 'bill',
+      label,
+    });
+    console.log(`[test-print] Restaurant ${restaurantId} test ${variant} queued`);
     res.json({ success: true, message: `${label} sent` });
   } catch (err) {
     next(err);
