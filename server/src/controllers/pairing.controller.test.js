@@ -230,3 +230,36 @@ describe('pairing.controller — claimPairing', () => {
     assert.equal(fresh.printAgents.length, 1, 'race: only one printAgents[] entry pushed');
   });
 });
+
+describe('pairing.controller — getAgentVersion', () => {
+  let getAgentVersion;
+
+  before(async () => {
+    ({ getAgentVersion } = await import('./pairing.controller.js'));
+  });
+
+  function mockRes() {
+    return {
+      statusCode: 200,
+      _json: null,
+      status(c) { this.statusCode = c; return this; },
+      json(p) { this._json = p; return this; },
+    };
+  }
+
+  test('returns windows + android version info', async () => {
+    process.env.PRINT_AGENT_WINDOWS_VERSION = '2.0.1';
+    process.env.PRINT_AGENT_WINDOWS_URL = 'https://cdn.example.com/exe';
+    process.env.PRINT_AGENT_ANDROID_VERSION = '1.0.0';
+    process.env.PRINT_AGENT_ANDROID_URL = 'https://cdn.example.com/apk';
+
+    const res = mockRes();
+    await getAgentVersion({}, res, () => {});
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res._json.windows.latest, '2.0.1');
+    assert.equal(res._json.windows.url, 'https://cdn.example.com/exe');
+    assert.equal(res._json.android.latest, '1.0.0');
+    assert.equal(res._json.android.url, 'https://cdn.example.com/apk');
+  });
+});

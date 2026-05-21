@@ -153,3 +153,21 @@ export async function claimPairing(req, res, next) {
     next(err);
   }
 }
+
+/**
+ * GET /api/v1/print-agent/version
+ * Unauthenticated. Agents poll this on every socket connect to detect updates.
+ * Versions and URLs are configured via env vars at deploy time.
+ */
+export function getAgentVersion(req, res) {
+  res.json({
+    windows: {
+      latest: process.env.PRINT_AGENT_WINDOWS_VERSION || '0.0.0',
+      url: process.env.PRINT_AGENT_WINDOWS_URL || null,
+    },
+    android: {
+      latest: process.env.PRINT_AGENT_ANDROID_VERSION || '0.0.0',
+      url: process.env.PRINT_AGENT_ANDROID_URL || null,
+    },
+  });
+}
