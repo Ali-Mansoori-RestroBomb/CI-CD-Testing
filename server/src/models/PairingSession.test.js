@@ -10,6 +10,8 @@ describe('PairingSession', () => {
     mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
     await mongoose.connect(mongoServer.getUri());
     PairingSession = (await import('./PairingSession.js')).default;
+    // syncIndexes must run so the unique index exists before the duplicate-key test.
+    // Without it, MongoMemoryServer can race and yield a silent false positive.
     await PairingSession.syncIndexes();
   });
 
@@ -49,7 +51,7 @@ describe('PairingSession', () => {
     );
   });
 
-  test('shortCode is unique among active sessions', async () => {
+  test('shortCode is unique among pending sessions', async () => {
     const rid = new mongoose.Types.ObjectId();
     await PairingSession.create({
       restaurantId: rid, shortCode: 'F2K9XS', agentToken: 't1', expiresAt: future(),
@@ -60,5 +62,25 @@ describe('PairingSession', () => {
       }),
       /duplicate/
     );
+  });
+
+  test('claimed session does not block a new pending session reusing the shortCode', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    await PairingSession.create({
+      restaurantId: rid,
+      shortCode: 'RECYCL',
+      agentToken: 't-old',
+      status: 'claimed',
+      claimedAt: new Date(),
+      claimedByAgentId: 'agent-old',
+      claimedByPlatform: 'windows',
+      expiresAt: future(),
+    });
+    // Should succeed — partial-filter unique index only covers pending status.
+    const fresh = await PairingSession.create({
+      restaurantId: rid, shortCode: 'RECYCL', agentToken: 't-new', expiresAt: future(),
+    });
+    assert.equal(fresh.status, 'pending');
+    assert.equal(fresh.agentToken, 't-new');
   });
 });

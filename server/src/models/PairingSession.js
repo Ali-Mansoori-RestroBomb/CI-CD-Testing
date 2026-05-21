@@ -7,7 +7,8 @@ const PairingSessionSchema = new Schema(
     restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true, index: true },
     /** 6-char Crockford-style code (no 0/O/1/I/L) shown in the dashboard */
     shortCode: { type: String, required: true },
-    /** The long-lived agent token returned on successful /pair/claim */
+    /** The long-lived agent token returned on successful /pair/claim.
+     *  TODO(print-agent-v2): store hash only; plaintext is v1 parity with Restaurant.printAgents[].token. */
     agentToken: { type: String, required: true },
     /** pending → claimed; expired records are TTL-deleted */
     status: { type: String, enum: ['pending', 'claimed'], default: 'pending', index: true },
@@ -23,7 +24,13 @@ const PairingSessionSchema = new Schema(
 /** TTL — auto-delete after expiresAt */
 PairingSessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
-/** Unique among active sessions (when not yet expired or claimed beyond TTL) */
-PairingSessionSchema.index({ shortCode: 1 }, { unique: true });
+/** Unique among PENDING sessions only — claimed sessions don't block code recycling.
+ *  (A claimed session sits in the collection until its expiresAt + TTL reaper run, which
+ *  can be ~60s after expiry; without the partial filter, its shortCode would be unavailable
+ *  for new pairings during that window.) */
+PairingSessionSchema.index(
+  { shortCode: 1 },
+  { unique: true, partialFilterExpression: { status: 'pending' } }
+);
 
 export default mongoose.model('PairingSession', PairingSessionSchema);
