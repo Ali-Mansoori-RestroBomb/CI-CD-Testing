@@ -78,6 +78,7 @@ export function attachOrderSocket(io) {
     }
 
     if (agentToken) {
+      // TODO(print-agent-v2): switch lookup to printAgents[].token; legacy field then removable.
       const restaurant = await Restaurant.findOne({ printAgentToken: agentToken }, '_id').lean();
       if (!restaurant) {
         socket.disconnect(true);

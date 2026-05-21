@@ -269,12 +269,17 @@ const RestaurantSchema = new Schema(
       ],
       default: [],
     },
-    /** Long-lived token for WebSocket print agent; owner regenerates from Settings. */
+    /** Long-lived token for WebSocket print agent; owner regenerates from Settings.
+     *  TODO(print-agent-v2): remove this field once all merchants have re-paired via printAgents[]. */
     printAgentToken: { type: String, default: null },
     /**
      * Multi-device print agents. Each paired device (Windows EXE or Android app) is one entry.
      * `printAgentToken` (single field above) is kept as a deprecated read-only fallback for one release.
      * Migration: server/src/scripts/migrate-print-agents.js
+     *
+     * Security note: `token` is stored as plaintext for v1 parity with the legacy `printAgentToken`
+     * field. A future hardening pass should switch to SHA-256(token) at rest with raw token shown
+     * only at pair-claim time (search for TODO(print-agent-v2) to find all touch points).
      */
     printAgents: {
       type: [{

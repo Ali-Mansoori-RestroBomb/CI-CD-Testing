@@ -626,7 +626,10 @@ export async function updateFastPosFlow(req, res, next) {
   }
 }
 
-/** POST /restaurants/me/print-agent-token — UUID for Socket.IO print agent (regenerate invalidates old). */
+/**
+ * POST /restaurants/me/print-agent-token — UUID for Socket.IO print agent (regenerate invalidates old).
+ * TODO(print-agent-v2): deprecate in favor of POST /print-agent/pair/start (returns short code + QR).
+ */
 export async function generatePrintAgentToken(req, res, next) {
   try {
     const restaurantId = req.user.restaurantId;

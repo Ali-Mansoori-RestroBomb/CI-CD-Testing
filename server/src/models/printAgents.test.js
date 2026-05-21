@@ -63,6 +63,13 @@ describe('Restaurant.printAgents', () => {
     );
   });
 
+  test('rejects missing token (required field)', async () => {
+    await assert.rejects(
+      () => makeRestaurant({ printAgents: [{ platform: 'windows' }] }),
+      /token/
+    );
+  });
+
   test('keeps backwards-compatible printAgentToken field', async () => {
     const r = await makeRestaurant({ printAgentToken: 'legacy-uuid' });
     assert.equal(r.printAgentToken, 'legacy-uuid');
