@@ -50,6 +50,7 @@ describe('pairing.controller — startPairing', () => {
 
     assert.equal(res.statusCode, 200);
     assert.ok(res._json);
+    assert.match(res._json.pairingId, /^[0-9a-f]{24}$/, 'pairingId is a Mongo ObjectId hex string');
     assert.match(res._json.shortCode, /^[A-Z2-9]{3}-[A-Z2-9]{3}$/);
     assert.ok(res._json.qrPayload.includes('"code"'));
     assert.ok(res._json.expiresAt);

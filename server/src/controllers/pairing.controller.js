@@ -4,12 +4,25 @@ import { generateShortCode, formatShortCode } from '../utils/shortCode.js';
 
 const PAIRING_TTL_MS = 10 * 60 * 1000;
 
+let _warnedDefaultUrl = false;
+/**
+ * The server URL embedded in the QR payload + returned on /pair/claim.
+ * Falls back to the prod URL when env vars are unset — DANGEROUS in staging/dev
+ * because operators pasting that URL into an agent will accidentally point it at
+ * production. Warns once if the fallback is hit in a non-production NODE_ENV.
+ */
 function publicServerUrl() {
-  return (
-    process.env.PUBLIC_API_BASE_URL ||
-    process.env.API_BASE_URL ||
-    'https://api.restrobomb.com'
-  );
+  const fromEnv = process.env.PUBLIC_API_BASE_URL || process.env.API_BASE_URL;
+  if (fromEnv) return fromEnv;
+  if (!_warnedDefaultUrl && process.env.NODE_ENV !== 'production') {
+    console.warn(
+      '[pairing] Neither PUBLIC_API_BASE_URL nor API_BASE_URL is set. ' +
+        'Pairing payloads will embed the production URL — operators may accidentally ' +
+        'point agents at prod. Set one of these env vars in non-prod environments.'
+    );
+    _warnedDefaultUrl = true;
+  }
+  return 'https://api.restrobomb.com';
 }
 
 /**
