@@ -271,6 +271,25 @@ const RestaurantSchema = new Schema(
     },
     /** Long-lived token for WebSocket print agent; owner regenerates from Settings. */
     printAgentToken: { type: String, default: null },
+    /**
+     * Multi-device print agents. Each paired device (Windows EXE or Android app) is one entry.
+     * `printAgentToken` (single field above) is kept as a deprecated read-only fallback for one release.
+     * Migration: server/src/scripts/migrate-print-agents.js
+     */
+    printAgents: {
+      type: [{
+        _id: false,
+        token: { type: String, required: true },
+        agentId: { type: String },
+        deviceLabel: { type: String, maxlength: 80 },
+        platform: { type: String, enum: ['windows', 'android'] },
+        version: { type: String, maxlength: 64 },
+        printerKeys: { type: [String], default: undefined },
+        lastSeenAt: { type: Date },
+        createdAt: { type: Date, default: Date.now },
+      }],
+      default: [],
+    },
     isTestStore: { type: Boolean, default: false },
     healthScore: { type: Number, default: null },
     healthScoreHistory: [{
