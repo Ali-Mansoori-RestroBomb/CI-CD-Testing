@@ -66,4 +66,15 @@ describe('migrate-print-agents', () => {
     assert.equal(first.migrated, 1);
     assert.equal(second.migrated, 0);
   });
+
+  test('preserves an explicitly-empty printerKeys array (not coerced to undefined)', async () => {
+    const { insertedId } = await makeRestaurant({
+      printAgentToken: 'empty-keys-tok',
+      printAgentStatus: { agentId: 'a', version: '1', printerKeys: [], lastSeenAt: new Date() },
+    });
+    await runMigration();
+    const r = await Restaurant.collection.findOne({ _id: insertedId });
+    assert.ok(Array.isArray(r.printAgents[0].printerKeys));
+    assert.equal(r.printAgents[0].printerKeys.length, 0);
+  });
 });

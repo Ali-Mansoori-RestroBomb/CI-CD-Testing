@@ -6,6 +6,11 @@ import Restaurant from '../models/Restaurant.js';
  * Restaurant.printAgents[] (multi-device array). Idempotent — restaurants
  * whose printAgents[] already contains the token are skipped.
  *
+ * Safety: not safe for concurrent execution. Two operators running this
+ * simultaneously against the same restaurant can both read before either
+ * writes, both fail the `alreadyHas` check, and both push duplicates.
+ * Run once, from a single process.
+ *
  * @returns {Promise<{ migrated: number }>}
  */
 export async function runMigration() {
@@ -29,7 +34,9 @@ export async function runMigration() {
             lastSeenAt: r.printAgentStatus?.lastSeenAt || null,
             agentId: r.printAgentStatus?.agentId || null,
             version: r.printAgentStatus?.version || null,
-            printerKeys: r.printAgentStatus?.printerKeys || undefined,
+            // `??` (not `||`) preserves an explicitly-empty array `[]` — that's a valid
+            // state meaning "agent registered with zero printer keys".
+            printerKeys: r.printAgentStatus?.printerKeys ?? undefined,
           },
         },
       }
