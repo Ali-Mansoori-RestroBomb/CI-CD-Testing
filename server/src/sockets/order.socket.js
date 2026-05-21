@@ -102,20 +102,39 @@ export function attachOrderSocket(io) {
         if (socket.data.role !== 'print_agent') return;
         const { agentId, version, printerKeys } = payload || {};
         if (!agentId) return;
+        const agentToken = socket.data.agentToken;
         try {
-          await Restaurant.updateOne(
-            { _id: restaurant._id },
+          // Try to update the matching printAgents[] entry via positional operator.
+          const result = await Restaurant.updateOne(
+            { _id: restaurant._id, 'printAgents.token': agentToken },
             {
               $set: {
-                'printAgentStatus.agentId': String(agentId).slice(0, 200),
-                'printAgentStatus.version': version ? String(version).slice(0, 64) : undefined,
-                'printAgentStatus.printerKeys': Array.isArray(printerKeys)
+                'printAgents.$.agentId': String(agentId).slice(0, 200),
+                'printAgents.$.version': version ? String(version).slice(0, 64) : undefined,
+                'printAgents.$.printerKeys': Array.isArray(printerKeys)
                   ? printerKeys.map(String).slice(0, 32)
                   : undefined,
-                'printAgentStatus.lastSeenAt': new Date(),
+                'printAgents.$.lastSeenAt': new Date(),
               },
             }
           );
+          // Fall back to legacy printAgentStatus subdoc if no array entry matched
+          // (i.e. agent paired via the deprecated single printAgentToken field).
+          if (result.modifiedCount === 0) {
+            await Restaurant.updateOne(
+              { _id: restaurant._id },
+              {
+                $set: {
+                  'printAgentStatus.agentId': String(agentId).slice(0, 200),
+                  'printAgentStatus.version': version ? String(version).slice(0, 64) : undefined,
+                  'printAgentStatus.printerKeys': Array.isArray(printerKeys)
+                    ? printerKeys.map(String).slice(0, 32)
+                    : undefined,
+                  'printAgentStatus.lastSeenAt': new Date(),
+                },
+              }
+            );
+          }
           console.log(`[print] Agent ${agentId} hello (v${version}, keys=${(printerKeys || []).join(',')}) for restaurant ${restaurantId}`);
         } catch (e) {
           console.error('[print] agent:hello handler error:', e.message);

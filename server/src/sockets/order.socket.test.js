@@ -84,3 +84,91 @@ describe('order.socket — agentToken auth via printAgents[]', () => {
     assert.ok(!client.connected);
   });
 });
+
+describe('order.socket — agent:hello updates printAgents[] subdoc', () => {
+  let mongoServer2, Restaurant, attachOrderSocket, httpServer, ioServer, port;
+
+  before(async () => {
+    // Reuse the existing mongoose connection (established by the preceding describe block).
+    // Starting a second connection to a new MongoMemoryServer would throw
+    // "Can't call openUri() on an active connection with different connection strings".
+    // Both describe blocks share the in-memory DB; beforeEach clears state.
+    if (mongoose.connection.readyState !== 1) {
+      mongoServer2 = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+      await mongoose.connect(mongoServer2.getUri());
+    }
+    Restaurant = (await import('../models/Restaurant.js')).default;
+    ({ attachOrderSocket } = await import('./order.socket.js'));
+
+    httpServer = http.createServer();
+    ioServer = new Server(httpServer);
+    attachOrderSocket(ioServer);
+    await new Promise((resolve) => httpServer.listen(0, resolve));
+    port = httpServer.address().port;
+  });
+
+  after(async () => {
+    ioServer.close();
+    httpServer.close();
+    // Only disconnect/stop if this describe block owns the connection.
+    if (mongoServer2) {
+      await mongoose.disconnect();
+      await mongoServer2.stop();
+    }
+  });
+
+  beforeEach(async () => {
+    await Restaurant.deleteMany({});
+  });
+
+  test('updates lastSeenAt + version + printerKeys on the matching subdoc only', async () => {
+    const r = await Restaurant.create({
+      name: 'R', slug: 'r-' + Date.now(),
+      orderType: 'delivery',
+      owner: { name: 'O', email: 'o2@x.com', phone: '0000000000', passwordHash: 'h' },
+      plan: { tier: 'starter', isActive: true },
+      printAgents: [
+        { token: 'tok-A', platform: 'windows', createdAt: new Date() },
+        { token: 'tok-B', platform: 'android', createdAt: new Date() },
+      ],
+    });
+
+    const client = Client(`http://localhost:${port}`, {
+      auth: { agentToken: 'tok-B' },
+      reconnection: false,
+      transports: ['websocket'],
+    });
+    await new Promise((res, rej) => {
+      client.on('connect', res);
+      client.on('connect_error', rej);
+      setTimeout(() => rej(new Error('timeout')), 3000);
+    });
+
+    // Wait for the server-side async connection handler (Restaurant.findOne + role assignment)
+    // to complete before emitting agent:hello. Without this, the hello arrives before
+    // socket.data.role is set and the guard returns early.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    client.emit('agent:hello', {
+      agentId: 'agent-B',
+      version: '1.0.0',
+      printerKeys: ['bill'],
+    });
+
+    // Give the server a moment to process the event.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    const fresh = await Restaurant.findById(r._id);
+    const a = fresh.printAgents.find((x) => x.token === 'tok-A');
+    const b = fresh.printAgents.find((x) => x.token === 'tok-B');
+    assert.equal(b.agentId, 'agent-B');
+    assert.equal(b.version, '1.0.0');
+    assert.deepEqual(b.printerKeys, ['bill']);
+    assert.ok(b.lastSeenAt);
+    // Sibling unchanged
+    assert.equal(a.agentId, undefined);
+    assert.equal(a.version, undefined);
+
+    client.disconnect();
+  });
+});
