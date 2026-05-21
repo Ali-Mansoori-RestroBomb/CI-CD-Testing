@@ -1,54 +1,49 @@
 import { useState } from 'react';
-import axios from '../../api/axiosInstance.js';
-import { printEscPosViaBluetooth, isBluetoothSupported } from '../../services/bluetoothPrinter.js';
+import { dispatchPrint } from '../../services/printDispatcher.js';
 
 /**
- * Reprint KOT for an order. Dispatches to LAN (server-side) or Bluetooth
- * (client-side via Web Bluetooth) based on `printerType`.
+ * Reprint KOT for an order. Delegates to printDispatcher which handles
+ * agent-queue / Web Bluetooth / system dialog fallbacks based on
+ * settings.printerType + live agent connectivity.
  *
  * Props:
  *   - order: { _id, restaurantId, orderNumber?, kotPrints? }
- *   - printerType?: 'lan' | 'browser' | 'relay' | 'none'  — defaults to 'lan' if undefined
+ *   - restaurant: lean restaurant (needs settings.printerType + _id)
  *   - onSuccess?: (msg) => void
  *   - onError?: (msg) => void
  */
-export default function KotReprintMenu({ order, printerType = 'lan', onSuccess, onError }) {
+export default function KotReprintMenu({ order, restaurant, onSuccess, onError }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const prints = Array.isArray(order?.kotPrints) ? order.kotPrints : [];
+  const printerType = restaurant?.settings?.printerType;
 
   // Hide entirely if no printer is configured.
-  if (printerType === 'none' || !printerType) return null;
-
-  async function reprintLan(sequence) {
-    const body = { orderId: order._id, type: 'kot' };
-    if (typeof sequence === 'number') body.kotSequence = sequence;
-    await axios.post(`/restaurants/${order.restaurantId}/orders/print`, body);
-  }
-
-  async function reprintBluetooth() {
-    if (!isBluetoothSupported()) {
-      throw new Error('Web Bluetooth not supported in this browser. Use Chrome or Edge.');
-    }
-    const res = await axios.get(
-      `/restaurants/${order.restaurantId}/orders/${order._id}/receipt-escpos?type=kot`,
-      { responseType: 'arraybuffer' }
-    );
-    await printEscPosViaBluetooth(res.data);
-  }
+  if (!printerType || printerType === 'none') return null;
 
   async function reprint(sequence) {
     setBusy(true);
     try {
-      if (printerType === 'browser') {
-        // Bluetooth path doesn't honour kotSequence (BT GET returns latest only) —
-        // explicit sequence options are still shown for clarity, but they all replay latest.
-        await reprintBluetooth();
+      // Special-case: agent mode + explicit sequence → call the server-side reprint
+      // endpoint directly with kotSequence (printDispatcher doesn't pass that param through).
+      // Browser fallbacks (Web Bluetooth raw-bytes / system print) only honor the LATEST KOT.
+      if (typeof sequence === 'number' && printerType === 'agent') {
+        const axios = (await import('../../api/axiosInstance.js')).default;
+        await axios.post(`/restaurants/${restaurant._id}/orders/print`, {
+          orderId: order._id,
+          type: 'kot',
+          kotSequence: sequence,
+        });
+        onSuccess?.('KOT reprint sent to printer');
       } else {
-        // LAN + relay both go through the server-side POST.
-        await reprintLan(sequence);
+        const result = await dispatchPrint({
+          restaurant,
+          order,
+          type: 'kot',
+          source: 'kot-reprint',
+        });
+        onSuccess?.(result.message);
       }
-      onSuccess?.('KOT reprint sent');
     } catch (err) {
       const msg = err.response?.data?.error || err.message || 'KOT reprint failed';
       onError?.(msg);
@@ -57,6 +52,8 @@ export default function KotReprintMenu({ order, printerType = 'lan', onSuccess, 
       setOpen(false);
     }
   }
+
+  const browserFallback = printerType === 'bluetooth' || printerType === 'browser_print';
 
   return (
     <div className="relative inline-block">
@@ -84,10 +81,12 @@ export default function KotReprintMenu({ order, printerType = 'lan', onSuccess, 
               type="button"
               onClick={() => reprint(p.sequence)}
               className="w-full text-left px-3 py-2 text-sm hover:bg-gray-100"
-              disabled={printerType === 'browser' && p.sequence !== prints.at(-1)?.sequence}
-              title={printerType === 'browser' && p.sequence !== prints.at(-1)?.sequence
-                ? 'Bluetooth only supports reprint-latest; use a LAN printer for older slips'
-                : undefined}
+              disabled={browserFallback && p.sequence !== prints.at(-1)?.sequence}
+              title={
+                browserFallback && p.sequence !== prints.at(-1)?.sequence
+                  ? 'Browser fallback only supports reprint-latest; install the agent app for older slips'
+                  : undefined
+              }
             >
               KOT #{p.sequence}{p.isReprint ? ' (reprint)' : p.sequence === 1 ? ' (initial)' : ''}
             </button>
