@@ -10,7 +10,8 @@ describe('shortCode', () => {
   });
 
   test('generateShortCode returns 6 chars from Crockford alphabet', () => {
-    const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    // Match the source's alphabet exactly (no 0/O/1/I/L — see JSDoc on shortCode.js).
+    const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
     const code = generateShortCode();
     assert.equal(code.length, 6);
     for (const ch of code) assert.ok(ALPHABET.includes(ch), `${ch} not in alphabet`);
