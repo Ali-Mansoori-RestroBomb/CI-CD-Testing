@@ -12,6 +12,7 @@
     "axios": "^1.7.7",
     "jspdf": "^4.1.0",
     "jspdf-autotable": "^5.0.7",
+    "qrcode.react": "^3.2.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.28.0",
