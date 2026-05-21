@@ -1,42 +1,81 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import axios from '../../api/axiosInstance.js';
+import { getAgentStatus } from '../../api/printAgent.js';
+
+const LEGACY_VALUES = new Set(['lan', 'usb', 'local', 'network', 'browser']);
 
 export default function AgentStatusPill({ printerType }) {
   const [status, setStatus] = useState(null);
+  const isAgentMode = printerType === 'agent';
+  const isLegacy = LEGACY_VALUES.has(printerType);
 
   useEffect(() => {
-    if (printerType !== 'agent') return;
+    if (!isAgentMode) return;
     let timer;
     let cancelled = false;
     const poll = async () => {
       try {
-        const res = await axios.get('/restaurants/me/print-agent/status');
-        if (!cancelled) setStatus(res.data);
+        const data = await getAgentStatus();
+        if (!cancelled) setStatus(data);
       } catch {
-        if (!cancelled) setStatus({ connected: false });
+        if (!cancelled) setStatus({ agents: [], anyConnected: false, totalAgents: 0 });
       }
-      if (!cancelled) timer = setTimeout(poll, 30 * 1000);
+      if (!cancelled) timer = setTimeout(poll, 30_000);
     };
     poll();
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [printerType]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isAgentMode]);
 
-  if (printerType !== 'agent') return null;
+  if (isLegacy) {
+    return (
+      <Link
+        to="/settings"
+        className="flex items-center gap-1 text-xs text-amber-700 hover:underline"
+        title="Printer mode is on a legacy value — click to migrate"
+      >
+        <span>⚠️</span>
+        <span>Legacy printer mode — click to fix</span>
+      </Link>
+    );
+  }
+
+  if (!isAgentMode) return null;
   if (!status) return null;
 
+  const { agents, anyConnected, totalAgents } = status;
   let icon, text, color;
-  if (status.connected) {
-    icon = '✅'; text = 'Agent connected'; color = 'text-green-700';
-  } else if (status.lastSeenAt) {
-    const mins = Math.round((Date.now() - new Date(status.lastSeenAt).getTime()) / 60000);
-    icon = '⚠️'; text = `Agent offline (${mins} min)`; color = 'text-amber-700';
+
+  if (totalAgents === 0) {
+    icon = '❌';
+    text = 'No paired devices';
+    color = 'text-red-700';
+  } else if (anyConnected) {
+    const offlineCount = agents.filter((a) => !a.connected).length;
+    if (offlineCount === 0) {
+      icon = '✅';
+      text = totalAgents === 1 ? 'Agent connected' : `${totalAgents} agents connected`;
+      color = 'text-green-700';
+    } else {
+      icon = '⚠️';
+      const connectedCount = totalAgents - offlineCount;
+      text = `${connectedCount} of ${totalAgents} agents connected`;
+      color = 'text-amber-700';
+    }
   } else {
-    icon = '❌'; text = 'Agent never connected'; color = 'text-red-700';
+    icon = '⚠️';
+    text = totalAgents === 1 ? 'Agent offline' : `All ${totalAgents} agents offline`;
+    color = 'text-amber-700';
   }
 
   return (
-    <Link to="/settings" className={`flex items-center gap-1 text-xs ${color} hover:underline`} title="Print agent status — click to manage">
+    <Link
+      to="/settings"
+      className={`flex items-center gap-1 text-xs ${color} hover:underline`}
+      title="Print agent status — click to manage"
+    >
       <span>{icon}</span>
       <span>{text}</span>
     </Link>
