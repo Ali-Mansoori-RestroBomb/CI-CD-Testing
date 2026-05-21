@@ -68,3 +68,138 @@ describe('pairing.controller — startPairing', () => {
     assert.equal(res.statusCode, 404);
   });
 });
+
+describe('pairing.controller — claimPairing', () => {
+  let mongoServer, Restaurant, PairingSession, claimPairing;
+
+  before(async () => {
+    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongoServer.getUri());
+    Restaurant = (await import('../models/Restaurant.js')).default;
+    PairingSession = (await import('../models/PairingSession.js')).default;
+    ({ claimPairing } = await import('./pairing.controller.js'));
+  });
+
+  after(async () => {
+    await mongoose.disconnect();
+    await mongoServer.stop();
+  });
+
+  beforeEach(async () => {
+    await Restaurant.deleteMany({});
+    await PairingSession.deleteMany({});
+  });
+
+  function mockRes() {
+    return {
+      statusCode: 200,
+      _json: null,
+      status(code) { this.statusCode = code; return this; },
+      json(payload) { this._json = payload; return this; },
+    };
+  }
+
+  async function makeRestaurant() {
+    return Restaurant.create({
+      name: 'R', slug: 'r-' + Date.now(),
+      orderType: 'delivery',
+      owner: { name: 'O', email: `o${Date.now()}@x.com`, phone: '0000000000', passwordHash: 'h' },
+      plan: { tier: 'starter', isActive: true },
+    });
+  }
+
+  test('returns token + serverUrl on valid code, marks session claimed, pushes printAgents[] entry', async () => {
+    const r = await makeRestaurant();
+    const session = await PairingSession.create({
+      restaurantId: r._id,
+      shortCode: 'F2K9XQ',
+      agentToken: 'tok-abc',
+      deviceLabel: 'Counter PC',
+      expiresAt: new Date(Date.now() + 600_000),
+    });
+    const req = {
+      body: { code: 'f2k-9xq', agentId: 'agent-1', platform: 'android', appVersion: '1.0.0' },
+    };
+    const res = mockRes();
+
+    await claimPairing(req, res, () => {});
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res._json.token, 'tok-abc');
+    assert.ok(res._json.serverUrl);
+
+    const updated = await PairingSession.findById(session._id);
+    assert.equal(updated.status, 'claimed');
+    assert.equal(updated.claimedByAgentId, 'agent-1');
+    assert.equal(updated.claimedByPlatform, 'android');
+
+    const fresh = await Restaurant.findById(r._id);
+    assert.equal(fresh.printAgents.length, 1);
+    assert.equal(fresh.printAgents[0].token, 'tok-abc');
+    assert.equal(fresh.printAgents[0].agentId, 'agent-1');
+    assert.equal(fresh.printAgents[0].platform, 'android');
+    assert.equal(fresh.printAgents[0].deviceLabel, 'Counter PC');
+  });
+
+  test('returns 404 on invalid code', async () => {
+    const req = { body: { code: 'NOTREAL', agentId: 'a', platform: 'android', appVersion: '1.0' } };
+    const res = mockRes();
+    await claimPairing(req, res, () => {});
+    assert.equal(res.statusCode, 404);
+  });
+
+  test('returns 404 on expired code', async () => {
+    const r = await makeRestaurant();
+    await PairingSession.collection.insertOne({
+      restaurantId: r._id,
+      shortCode: 'EXPIR1',
+      agentToken: 'tok',
+      status: 'pending',
+      expiresAt: new Date(Date.now() - 1000),
+      createdAt: new Date(Date.now() - 700_000),
+    });
+    const req = { body: { code: 'EXPIR1', agentId: 'a', platform: 'android', appVersion: '1.0' } };
+    const res = mockRes();
+    await claimPairing(req, res, () => {});
+    assert.equal(res.statusCode, 404);
+  });
+
+  test('returns 409 if already claimed', async () => {
+    const r = await makeRestaurant();
+    await PairingSession.create({
+      restaurantId: r._id,
+      shortCode: 'CLAIM1',
+      agentToken: 'tok-1',
+      status: 'claimed',
+      claimedByAgentId: 'agent-prev',
+      claimedAt: new Date(),
+      expiresAt: new Date(Date.now() + 600_000),
+    });
+    const req = { body: { code: 'CLAIM1', agentId: 'agent-new', platform: 'android', appVersion: '1.0' } };
+    const res = mockRes();
+    await claimPairing(req, res, () => {});
+    assert.equal(res.statusCode, 409);
+  });
+
+  test('idempotent on same agentId: returns same token without duplicating array entry', async () => {
+    const r = await makeRestaurant();
+    await PairingSession.create({
+      restaurantId: r._id,
+      shortCode: 'IDEMP1',
+      agentToken: 'tok-idem',
+      expiresAt: new Date(Date.now() + 600_000),
+    });
+    const body = { code: 'IDEMP1', agentId: 'agent-same', platform: 'android', appVersion: '1.0' };
+
+    await claimPairing({ body }, mockRes(), () => {});
+    // Second call: session is now 'claimed' by 'agent-same'. Should return same token.
+    const res2 = mockRes();
+    await claimPairing({ body }, res2, () => {});
+
+    assert.equal(res2.statusCode, 200);
+    assert.equal(res2._json.token, 'tok-idem');
+
+    const fresh = await Restaurant.findById(r._id);
+    assert.equal(fresh.printAgents.length, 1, 'array entry should not be duplicated');
+  });
+});

@@ -1,6 +1,7 @@
 import PairingSession from '../models/PairingSession.js';
+import Restaurant from '../models/Restaurant.js';
 import { randomUUID } from 'crypto';
-import { generateShortCode, formatShortCode } from '../utils/shortCode.js';
+import { generateShortCode, formatShortCode, normalizeShortCode } from '../utils/shortCode.js';
 
 const PAIRING_TTL_MS = 10 * 60 * 1000;
 
@@ -70,6 +71,74 @@ export async function startPairing(req, res, next) {
       shortCode: formatShortCode(session.shortCode),
       qrPayload,
       expiresAt: session.expiresAt,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /api/v1/print-agent/pair/claim
+ * Unauthenticated; rate-limited at the route layer.
+ * Body: { code, agentId, platform: 'windows'|'android', appVersion }
+ * Returns: { token, serverUrl }
+ */
+export async function claimPairing(req, res, next) {
+  try {
+    const { code: rawCode, agentId, platform, appVersion } = req.body || {};
+    if (!rawCode || !agentId || !['windows', 'android'].includes(platform)) {
+      return res.status(400).json({ error: 'code, agentId, and platform required' });
+    }
+    const code = normalizeShortCode(rawCode);
+
+    const session = await PairingSession.findOne({
+      shortCode: code,
+      expiresAt: { $gt: new Date() },
+    });
+
+    if (!session) {
+      return res.status(404).json({ error: 'invalid_or_expired' });
+    }
+
+    // Idempotent re-claim by same agentId
+    if (session.status === 'claimed') {
+      if (session.claimedByAgentId !== agentId) {
+        return res.status(409).json({ error: 'already_claimed' });
+      }
+      // Same agent retrying; return the same token without re-pushing.
+      return res.json({
+        token: session.agentToken,
+        serverUrl: publicServerUrl(),
+      });
+    }
+
+    session.status = 'claimed';
+    session.claimedByAgentId = agentId;
+    session.claimedByPlatform = platform;
+    session.claimedAt = new Date();
+    await session.save();
+
+    // Push the new entry to Restaurant.printAgents[].
+    await Restaurant.updateOne(
+      { _id: session.restaurantId },
+      {
+        $push: {
+          printAgents: {
+            token: session.agentToken,
+            agentId,
+            deviceLabel: session.deviceLabel,
+            platform,
+            version: String(appVersion || '').slice(0, 64) || undefined,
+            createdAt: new Date(),
+            lastSeenAt: null,
+          },
+        },
+      }
+    );
+
+    res.json({
+      token: session.agentToken,
+      serverUrl: publicServerUrl(),
     });
   } catch (err) {
     next(err);
