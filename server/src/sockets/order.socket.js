@@ -78,13 +78,22 @@ export function attachOrderSocket(io) {
     }
 
     if (agentToken) {
-      // TODO(print-agent-v2): switch lookup to printAgents[].token; legacy field then removable.
-      const restaurant = await Restaurant.findOne({ printAgentToken: agentToken }, '_id').lean();
+      // Look up by either the new printAgents[] array OR the legacy printAgentToken (deprecated, one release).
+      const restaurant = await Restaurant.findOne(
+        {
+          $or: [
+            { 'printAgents.token': agentToken },
+            { printAgentToken: agentToken },
+          ],
+        },
+        '_id'
+      ).lean();
       if (!restaurant) {
         socket.disconnect(true);
         return;
       }
       const restaurantId = restaurant._id.toString();
+      socket.data.agentToken = agentToken;  // stash for use in agent:hello handler (T10)
       socket.join(`restaurant:${restaurantId}`);
       socket.data.restaurantId = restaurantId;
       socket.data.role = 'print_agent';
