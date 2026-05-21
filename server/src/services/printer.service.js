@@ -10,7 +10,6 @@ export function setPrinterIo(io) {
 
 /**
  * Thermal receipt print: LAN ESC/POS (TCP 9100) when settings.printerType === 'lan'.
- * Invoice PDF over HTTP remains in printPdfToNetwork (settings.printerType === 'network').
  *
  * When PRINT_MODE=relay (cloud deployment), print jobs are queued in MongoDB
  * instead of direct TCP. A local relay agent polls and delivers them.
@@ -383,36 +382,5 @@ export async function printOrderReceipt(order, restaurantOrName) {
     console.log(`[printer] Queued bill print for ${label}`);
   } catch (err) {
     console.error('[printer] queue receipt failed:', err.message);
-  }
-}
-
-/**
- * Send PDF to a network printer (thermal or other). POSTs the buffer to printerUrl.
- * Supports printers that accept HTTP POST with application/pdf.
- */
-export async function printPdfToNetwork(pdfBuffer, printerUrl) {
-  const url = printerUrl?.trim();
-  if (!url) {
-    throw new Error('Printer URL not configured');
-  }
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15000);
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/pdf' },
-      body: pdfBuffer,
-      signal: controller.signal,
-    });
-    clearTimeout(timeout);
-    if (!res.ok) {
-      throw new Error(`Printer responded with ${res.status}`);
-    }
-  } catch (err) {
-    clearTimeout(timeout);
-    if (err.name === 'AbortError') {
-      throw new Error('Printer request timed out');
-    }
-    throw err;
   }
 }
