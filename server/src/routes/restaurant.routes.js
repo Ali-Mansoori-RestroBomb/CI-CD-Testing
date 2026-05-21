@@ -47,6 +47,7 @@ router.patch('/me/dismissed-flags', requireOwner, restaurantController.updateDis
 // ── Print agent ──
 router.get('/me/print-agent/status', requireOwner, restaurantController.getPrintAgentStatus);
 router.post('/me/print-agent-token', requireOwner, restaurantController.generatePrintAgentToken);
+router.delete('/me/print-agent/:agentId', requireOwner, restaurantController.revokePrintAgent);
 
 router.use('/sessions', sessionsRouter);
 

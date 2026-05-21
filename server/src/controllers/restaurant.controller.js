@@ -711,3 +711,31 @@ export async function getPrintAgentStatus(req, res, next) {
   }
 }
 
+/**
+ * DELETE /api/v1/restaurants/me/print-agent/:agentId
+ * Auth: requireOwner
+ * Removes a paired device entry from Restaurant.printAgents[].
+ * The agent's next socket op will fail auth and the app will return to its pair screen.
+ */
+export async function revokePrintAgent(req, res, next) {
+  try {
+    const restaurantId = req.user?.restaurantId;
+    if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+    const { agentId } = req.params;
+    // Use the agentId match in the filter so modifiedCount is 0 only when the
+    // entry doesn't exist (document not matched at all → $pull is a no-op for
+    // docs that don't contain the subdoc). We target the restaurant that has
+    // at least one printAgents entry with the given agentId.
+    const result = await Restaurant.updateOne(
+      { _id: restaurantId, 'printAgents.agentId': agentId },
+      { $pull: { printAgents: { agentId } } }
+    );
+    if (result.matchedCount === 0) {
+      return res.status(404).json({ error: 'Agent not found' });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
