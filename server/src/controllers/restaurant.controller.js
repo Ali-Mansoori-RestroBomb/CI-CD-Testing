@@ -772,17 +772,41 @@ export async function getPrintAgentStatus(req, res, next) {
   try {
     const restaurantId = req.user.restaurantId;
     if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
-    const r = await Restaurant.findById(restaurantId).select('printAgentStatus').lean();
+    const r = await Restaurant.findById(restaurantId)
+      .select('printAgents printAgentStatus')
+      .lean();
     if (!r) return res.status(404).json({ error: 'Restaurant not found' });
-    const status = r.printAgentStatus || {};
-    const lastSeenAt = status.lastSeenAt || null;
-    const connected = !!(lastSeenAt && Date.now() - new Date(lastSeenAt).getTime() < AGENT_STALE_MS);
+
+    const now = Date.now();
+    const arrayAgents = (r.printAgents || []).map((a) => ({
+      agentId: a.agentId || null,
+      deviceLabel: a.deviceLabel || null,
+      platform: a.platform || null,
+      version: a.version || null,
+      printerKeys: a.printerKeys || [],
+      lastSeenAt: a.lastSeenAt || null,
+      connected: !!(a.lastSeenAt && now - new Date(a.lastSeenAt).getTime() < AGENT_STALE_MS),
+    }));
+
+    // Legacy single-field fallback: if no printAgents[] entries but the legacy
+    // printAgentStatus subdoc has data, surface it as a single "legacy" agent.
+    const legacy = r.printAgentStatus;
+    if (arrayAgents.length === 0 && legacy?.lastSeenAt) {
+      arrayAgents.push({
+        agentId: legacy.agentId || null,
+        deviceLabel: 'Legacy EXE',
+        platform: 'windows',
+        version: legacy.version || null,
+        printerKeys: legacy.printerKeys || [],
+        lastSeenAt: legacy.lastSeenAt,
+        connected: !!(legacy.lastSeenAt && now - new Date(legacy.lastSeenAt).getTime() < AGENT_STALE_MS),
+      });
+    }
+
     res.json({
-      connected,
-      agentId: status.agentId || null,
-      version: status.version || null,
-      printerKeys: status.printerKeys || [],
-      lastSeenAt,
+      agents: arrayAgents,
+      anyConnected: arrayAgents.some((a) => a.connected),
+      totalAgents: arrayAgents.length,
     });
   } catch (err) {
     next(err);
