@@ -371,7 +371,8 @@ const RestaurantSchema = new Schema(
       ),
       default: undefined,
     },
-    /** Last-known state of the merchant's print agent (EXE or Android app). Updated on every agent:hello WS event. */
+    /** Last-known state of the merchant's print agent (EXE or Android app). Updated on every agent:hello WS event.
+     *  TODO(print-agent-v2): superseded by the per-entry lastSeenAt fields on Restaurant.printAgents[]. */
     printAgentStatus: {
       type: new Schema(
         {
@@ -387,6 +388,10 @@ const RestaurantSchema = new Schema(
   },
   { timestamps: true }
 );
+
+/** Multikey index on printAgents[].token for fast socket-auth lookup.
+ *  Sparse — only restaurants with paired devices are indexed. */
+RestaurantSchema.index({ 'printAgents.token': 1 }, { sparse: true });
 
 /** Drop invalid / partial GeoJSON so inserts (e.g. superadmin create) do not fail on 2dsphere. */
 RestaurantSchema.pre('validate', function clearInvalidLocation(next) {
