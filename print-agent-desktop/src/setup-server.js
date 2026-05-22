@@ -153,6 +153,16 @@ export function startSetupServer(onComplete) {
     res.json({ ok: true });
   });
 
+  app.post('/api/finish', (req, res) => {
+    // Wizard signaled completion. Tear down the wizard server + launch the
+    // real agent so it picks up the freshly-written token + printers config.
+    res.json({ ok: true });
+    setTimeout(() => {
+      stopSetupServer();
+      if (onComplete) onComplete();
+    }, 500);
+  });
+
   app.post('/api/claim-pairing-code', async (req, res) => {
     const rawCode = String(req.body?.code || '').replace(/[-\s]/g, '').toUpperCase();
     const serverUrl = String(req.body?.serverUrl || '').replace(/\/$/, '');

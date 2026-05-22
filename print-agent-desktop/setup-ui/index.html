@@ -999,10 +999,23 @@
   });
 
   /* ── Done button ─────────────────────────────────────────────────── */
-  btnAssignNext.addEventListener('click', function () {
-    setStatusEl(assignStatus, 'Printer assignments saved.', 'success');
+  btnAssignNext.addEventListener('click', async function () {
     btnAssignNext.disabled = true;
-    btnAssignNext.textContent = 'Saved ✓';
+    btnAssignNext.textContent = 'Closing wizard…';
+    try {
+      await fetch('/api/finish', { method: 'POST' });
+      setStatusEl(assignStatus,
+        'Setup complete. The agent is starting — you can close this window.',
+        'success');
+      btnAssignNext.textContent = 'Done ✓';
+    } catch (err) {
+      // Wizard server closes the connection mid-response — that's expected.
+      // Surface a friendly message either way.
+      setStatusEl(assignStatus,
+        'Setup complete. The agent is starting — you can close this window.',
+        'success');
+      btnAssignNext.textContent = 'Done ✓';
+    }
   });
 
 })();

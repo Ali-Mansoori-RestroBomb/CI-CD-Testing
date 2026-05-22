@@ -113,7 +113,9 @@ export function readConfigWithPrinters() {
 }
 
 export function setPrinter(printerKey, printerConfig) {
-  const config = readConfig();
+  // Use readConfigWithPrinters so any pending legacy-config.printer migration
+  // runs first (otherwise this writeConfig would orphan the legacy field).
+  const config = readConfigWithPrinters();
   config.printers = config.printers || {};
   config.printers[printerKey] = printerConfig;
   writeConfig(config);
