@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import LaunchpadStep from '../../components/owner/LaunchpadStep.jsx';
+import PairNewDeviceModal from '../../components/owner/PairNewDeviceModal.jsx';
 
 const SEGMENT_LABELS = {
   cafe: 'Cafe',
@@ -26,6 +27,7 @@ export default function Launchpad() {
   const [tableAc, setTableAc] = useState(false);
   const [tableCreating, setTableCreating] = useState(false);
   const [printerType, setPrinterType] = useState('none');
+  const [pairOpen, setPairOpen] = useState(false);
   const [printerSaving, setPrinterSaving] = useState(false);
   const [addressForm, setAddressForm] = useState({ city: '', address: '', gstin: '', email: '' });
   const [addressSaving, setAddressSaving] = useState(false);
@@ -287,18 +289,29 @@ export default function Launchpad() {
             description="Thermal receipt printer"
           >
             <div className="space-y-3">
-              <select
-                value={printerType}
-                onChange={(e) => setPrinterType(e.target.value)}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-              >
-                <option value="none">No printer</option>
-                <option value="browser">Browser print</option>
-                <option value="local">Local / USB proxy</option>
-                <option value="network">Network printer</option>
-                <option value="lan">LAN printer (raw TCP)</option>
-                <option value="usb">USB printer</option>
-              </select>
+              <div className="space-y-2">
+                {[
+                  { value: 'agent', label: 'Agent (recommended)', desc: 'Silent prints via the EXE / APK on your counter device.' },
+                  { value: 'bluetooth', label: 'Web Bluetooth', desc: 'Click "Print" to pair your BT thermal printer in the browser.' },
+                  { value: 'browser_print', label: 'Browser print', desc: 'Opens the system print dialog. Any printer your device knows.' },
+                  { value: 'none', label: 'Skip for now', desc: 'No printing — set up later in Settings → Printer & Agent.' },
+                ].map((opt) => (
+                  <label key={opt.value} className="flex items-start gap-2 cursor-pointer text-sm">
+                    <input
+                      type="radio"
+                      name="launchpadPrinterType"
+                      value={opt.value}
+                      checked={printerType === opt.value}
+                      onChange={() => setPrinterType(opt.value)}
+                      className="mt-1"
+                    />
+                    <span>
+                      <span className="font-medium">{opt.label}</span>
+                      <span className="block text-xs text-gray-600">{opt.desc}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
               <button
                 type="button"
                 onClick={handleSavePrinter}
@@ -307,7 +320,25 @@ export default function Launchpad() {
               >
                 {printerSaving ? 'Saving...' : 'Save printer config'}
               </button>
+              {printerType === 'agent' && (
+                <button
+                  type="button"
+                  onClick={() => setPairOpen(true)}
+                  className="w-full rounded-lg bg-orange-500 px-4 py-2.5 text-sm font-semibold text-white"
+                >
+                  + Pair a printer device
+                </button>
+              )}
             </div>
+            <PairNewDeviceModal
+              open={pairOpen}
+              onClose={() => setPairOpen(false)}
+              onPaired={() => {
+                setPairOpen(false);
+                markStep('printer');
+                fetchRestaurant();
+              }}
+            />
           </LaunchpadStep>
 
           <LaunchpadStep
