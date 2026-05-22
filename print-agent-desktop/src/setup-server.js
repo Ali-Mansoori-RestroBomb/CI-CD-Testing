@@ -1,11 +1,18 @@
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { createRequire } from 'module';
 import { detectWindowsPrinters, scanLanPrinters, discoverBluetoothPrinters, testPrint } from './printer.js';
 import { writeConfig, readConfig, setPrinter, removePrinter, readConfigWithPrinters } from './config.js';
 import { validateToken } from './agent.js';
+import { getAgentId } from './agentId.js';
+
+const _require = createRequire(import.meta.url);
+const pkg = _require('../package.json');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const SETUP_PORT = Number(process.env.RESTROBOMB_SETUP_PORT) || 19100;
 
 let server = null;
 
@@ -129,8 +136,59 @@ export function startSetupServer(onComplete) {
     });
   });
 
-  server = app.listen(19100, '127.0.0.1', () => {
-    console.log('[setup] Wizard running at http://localhost:19100');
+  /**
+   * Lightweight token-only save used by the Advanced collapsible in step-pair.
+   * Validates the token against the server but does NOT require a printer config
+   * and does NOT stop the wizard server — the user continues to the discover step.
+   */
+  app.post('/api/save-token', async (req, res) => {
+    const { serverUrl, agentToken } = req.body || {};
+    if (!agentToken) return res.status(400).json({ error: 'agentToken required' });
+    const url = String(serverUrl || '').replace(/\/$/, '') || readConfig().serverUrl;
+    const valid = await validateToken(url, agentToken);
+    if (!valid) {
+      return res.status(400).json({ error: 'Could not connect with this token. Check that the token is correct and the server is reachable.' });
+    }
+    writeConfig({ serverUrl: url, agentToken });
+    res.json({ ok: true });
+  });
+
+  app.post('/api/claim-pairing-code', async (req, res) => {
+    const rawCode = String(req.body?.code || '').replace(/[-\s]/g, '').toUpperCase();
+    const serverUrl = String(req.body?.serverUrl || '').replace(/\/$/, '');
+    if (!rawCode || !serverUrl) {
+      return res.status(400).json({ error: 'code and serverUrl required' });
+    }
+    const agentId = getAgentId();
+    const platform = 'windows';
+    const appVersion = pkg.version;
+
+    try {
+      const claimRes = await fetch(`${serverUrl}/api/v1/print-agent/pair/claim`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code: rawCode, agentId, platform, appVersion }),
+      });
+      const body = await claimRes.json().catch(() => ({}));
+      if (!claimRes.ok) {
+        return res.status(claimRes.status).json({ error: body?.error || 'claim_failed' });
+      }
+      if (!body?.token) {
+        return res.status(502).json({ error: 'no_token_in_response' });
+      }
+      writeConfig({
+        agentToken: body.token,
+        serverUrl: body.serverUrl || serverUrl,
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(502).json({ error: err.message || 'fetch_failed' });
+    }
+  });
+
+  server = app.listen(SETUP_PORT, '127.0.0.1', () => {
+    console.log(`[setup] Wizard running at http://localhost:${SETUP_PORT}`);
+    if (onComplete) onComplete();
   });
 
   return server;
