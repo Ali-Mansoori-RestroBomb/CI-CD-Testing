@@ -44,6 +44,39 @@ test('printToBluetooth re-discovers by deviceId when noble cache is empty', asyn
   // No throw — rediscovery succeeded.
 });
 
+test('printToBluetooth keeps connection alive and reuses on next print within 5 min', async () => {
+  let connectCount = 0;
+  let disconnectCount = 0;
+  const peripheral = {
+    id: 'reuse-target',
+    advertisement: { localName: 'POS-58' },
+    connect(cb) { connectCount++; setImmediate(() => cb?.(null)); },
+    disconnect() { disconnectCount++; },
+    discoverAllServicesAndCharacteristics(cb) {
+      const writable = {
+        properties: ['write'],
+        write(_d, _no, cb2) { setImmediate(() => cb2?.(null)); },
+      };
+      setImmediate(() => cb?.(null, [], [writable]));
+    },
+  };
+  const fakeNoble = {
+    _peripherals: { 'reuse-target': peripheral },
+    state: 'poweredOn',
+  };
+
+  // Bust ESM cache so the per-process Map<deviceId,connection> is fresh.
+  const { printToBluetooth, closeAllBluetoothConnections } = await import(`../src/printers/bluetooth.js?bust=${Date.now()}`);
+  await printToBluetooth('reuse-target', Buffer.from([0x1b, 0x40]), { nobleOverride: fakeNoble });
+  await printToBluetooth('reuse-target', Buffer.from([0x1b, 0x40]), { nobleOverride: fakeNoble });
+
+  assert.equal(connectCount, 1, 'expected single connect (keep-alive reuse)');
+  assert.equal(disconnectCount, 0, 'expected no disconnect during keep-alive window');
+
+  // Cleanup for next test
+  closeAllBluetoothConnections();
+});
+
 function makeMockPeripheral(id) {
   return {
     id,

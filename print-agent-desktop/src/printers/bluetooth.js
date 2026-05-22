@@ -76,31 +76,53 @@ export async function discoverBluetoothPrinters({ scanSeconds = 8 } = {}) {
   });
 }
 
+const KEEP_ALIVE_MS = 5 * 60 * 1000;
+const _connectionCache = new Map(); // deviceId → { peripheral, writable, idleTimer }
+
+function closeConnection(deviceId) {
+  const entry = _connectionCache.get(deviceId);
+  if (!entry) return;
+  clearTimeout(entry.idleTimer);
+  try { entry.peripheral.disconnect(); } catch {}
+  _connectionCache.delete(deviceId);
+}
+
+function scheduleIdleClose(deviceId) {
+  const entry = _connectionCache.get(deviceId);
+  if (!entry) return;
+  clearTimeout(entry.idleTimer);
+  entry.idleTimer = setTimeout(() => closeConnection(deviceId), KEEP_ALIVE_MS);
+}
+
+export function closeAllBluetoothConnections() {
+  for (const id of [..._connectionCache.keys()]) closeConnection(id);
+}
+
 /**
- * Connect to a BLE printer by id, write ESC/POS bytes, disconnect.
- * On cache miss (e.g. fresh process after restart), runs a targeted 8-second
- * BLE re-scan to rediscover the peripheral before connecting.
+ * Connect to a BLE printer by id, write ESC/POS bytes, and keep the connection
+ * alive for 5 minutes of idle before disconnecting. On cache miss (e.g. fresh
+ * process after restart), runs a targeted 8-second BLE re-scan to rediscover
+ * the peripheral before connecting.
  * @param {string} deviceId — peripheral id from discoverBluetoothPrinters
  * @param {Buffer | Uint8Array} escposBytes
  * @param {{ nobleOverride?: object }} opts — optional noble instance override (used in tests)
  */
 export async function printToBluetooth(deviceId, escposBytes, { nobleOverride } = {}) {
   const noble = nobleOverride || getNoble();
-  let peripheral = noble._peripherals?.[deviceId];
+  let cached = _connectionCache.get(deviceId);
 
-  if (!peripheral) {
-    console.log(`[bluetooth] peripheral ${deviceId} not in cache, scanning…`);
-    peripheral = await rediscoverPeripheral(noble, deviceId, 8);
+  if (!cached) {
+    let peripheral = noble._peripherals?.[deviceId];
     if (!peripheral) {
-      throw new Error(`BLE peripheral ${deviceId} not found after rescan`);
+      console.log(`[bluetooth] peripheral ${deviceId} not in cache, scanning…`);
+      peripheral = await rediscoverPeripheral(noble, deviceId, 8);
+      if (!peripheral) throw new Error(`BLE peripheral ${deviceId} not found after rescan`);
     }
-  }
 
-  await new Promise((resolve, reject) => {
-    peripheral.connect((err) => err ? reject(err) : resolve());
-  });
+    await new Promise((resolve, reject) => {
+      peripheral.connect((err) => err ? reject(err) : resolve());
+    });
 
-  try {
     const { characteristics } = await new Promise((resolve, reject) => {
       peripheral.discoverAllServicesAndCharacteristics((err, services, chars) => {
         if (err) return reject(err);
@@ -110,18 +132,28 @@ export async function printToBluetooth(deviceId, escposBytes, { nobleOverride } 
 
     const writable = characteristics.find((c) =>
       c.properties.includes('write') || c.properties.includes('writeWithoutResponse'));
-    if (!writable) throw new Error('No writable BLE characteristic found on peripheral');
+    if (!writable) {
+      try { peripheral.disconnect(); } catch {}
+      throw new Error('No writable BLE characteristic found on peripheral');
+    }
 
+    cached = { peripheral, writable, idleTimer: null };
+    _connectionCache.set(deviceId, cached);
+  }
+
+  try {
     const u8 = escposBytes instanceof Uint8Array ? escposBytes : new Uint8Array(escposBytes);
     for (let i = 0; i < u8.length; i += CHUNK_SIZE) {
       const slice = Buffer.from(u8.subarray(i, Math.min(i + CHUNK_SIZE, u8.length)));
       await new Promise((resolve, reject) => {
-        const useResponse = writable.properties.includes('write');
-        writable.write(slice, !useResponse, (err) => err ? reject(err) : resolve());
+        const useResponse = cached.writable.properties.includes('write');
+        cached.writable.write(slice, !useResponse, (err) => err ? reject(err) : resolve());
       });
     }
-  } finally {
-    try { peripheral.disconnect(); } catch {}
+    scheduleIdleClose(deviceId);
+  } catch (err) {
+    closeConnection(deviceId);
+    throw err;
   }
 }
 

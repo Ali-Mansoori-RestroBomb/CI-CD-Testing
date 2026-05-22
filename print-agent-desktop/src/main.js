@@ -2,6 +2,7 @@ import { configExists, ensureAppDir } from './config.js';
 import { startAgent, stopAgent } from './agent.js';
 import { startSetupServer, stopSetupServer } from './setup-server.js';
 import { startTray, killTray } from './tray.js';
+import { closeAllBluetoothConnections } from './printers/bluetooth.js';
 import open from 'open';
 
 const SETUP_URL = 'http://localhost:19100';
@@ -44,6 +45,7 @@ function launchSetup() {
 }
 
 function shutdown() {
+  closeAllBluetoothConnections();
   stopAgent();
   stopSetupServer();
   killTray();
