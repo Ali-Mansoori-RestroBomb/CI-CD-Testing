@@ -77,15 +77,23 @@ export async function discoverBluetoothPrinters({ scanSeconds = 8 } = {}) {
 }
 
 /**
- * Connect to a previously-discovered BLE printer by id, write ESC/POS bytes, disconnect.
+ * Connect to a BLE printer by id, write ESC/POS bytes, disconnect.
+ * On cache miss (e.g. fresh process after restart), runs a targeted 8-second
+ * BLE re-scan to rediscover the peripheral before connecting.
  * @param {string} deviceId — peripheral id from discoverBluetoothPrinters
  * @param {Buffer | Uint8Array} escposBytes
+ * @param {{ nobleOverride?: object }} opts — optional noble instance override (used in tests)
  */
-export async function printToBluetooth(deviceId, escposBytes) {
-  const noble = getNoble();
-  const peripheral = noble._peripherals?.[deviceId];
+export async function printToBluetooth(deviceId, escposBytes, { nobleOverride } = {}) {
+  const noble = nobleOverride || getNoble();
+  let peripheral = noble._peripherals?.[deviceId];
+
   if (!peripheral) {
-    throw new Error(`BLE peripheral ${deviceId} not in noble cache — re-run discoverBluetoothPrinters first`);
+    console.log(`[bluetooth] peripheral ${deviceId} not in cache, scanning…`);
+    peripheral = await rediscoverPeripheral(noble, deviceId, 8);
+    if (!peripheral) {
+      throw new Error(`BLE peripheral ${deviceId} not found after rescan`);
+    }
   }
 
   await new Promise((resolve, reject) => {
@@ -94,13 +102,14 @@ export async function printToBluetooth(deviceId, escposBytes) {
 
   try {
     const { characteristics } = await new Promise((resolve, reject) => {
-      peripheral.discoverAllServicesAndCharacteristics((err, services, characteristics) => {
+      peripheral.discoverAllServicesAndCharacteristics((err, services, chars) => {
         if (err) return reject(err);
-        resolve({ services, characteristics });
+        resolve({ services, characteristics: chars });
       });
     });
 
-    const writable = characteristics.find((c) => c.properties.includes('write') || c.properties.includes('writeWithoutResponse'));
+    const writable = characteristics.find((c) =>
+      c.properties.includes('write') || c.properties.includes('writeWithoutResponse'));
     if (!writable) throw new Error('No writable BLE characteristic found on peripheral');
 
     const u8 = escposBytes instanceof Uint8Array ? escposBytes : new Uint8Array(escposBytes);
@@ -114,4 +123,53 @@ export async function printToBluetooth(deviceId, escposBytes) {
   } finally {
     try { peripheral.disconnect(); } catch {}
   }
+}
+
+/**
+ * Run a targeted BLE scan until the peripheral with the given deviceId is
+ * discovered, or the scanSeconds timeout elapses.
+ * @param {object} noble
+ * @param {string} deviceId
+ * @param {number} scanSeconds
+ * @returns {Promise<object|null>} peripheral, or null on timeout
+ */
+async function rediscoverPeripheral(noble, deviceId, scanSeconds) {
+  return new Promise((resolve, reject) => {
+    let found = null;
+    let timer = null;
+    const onDiscover = (peripheral) => {
+      if (peripheral.id === deviceId) {
+        found = peripheral;
+        cleanup();
+        resolve(found);
+      }
+    };
+    const cleanup = () => {
+      if (timer !== null) { clearTimeout(timer); timer = null; }
+      noble.removeListener('discover', onDiscover);
+      try { noble.stopScanning(); } catch {}
+    };
+    noble.on('discover', onDiscover);
+
+    const start = () => {
+      try {
+        noble.startScanning([], false, (err) => {
+          if (err) { cleanup(); reject(err); }
+        });
+      } catch (err) { cleanup(); reject(err); }
+    };
+
+    if (noble.state === 'poweredOn') start();
+    else noble.once('stateChange', (state) => {
+      if (state === 'poweredOn') start();
+      else { cleanup(); reject(new Error(`BLE not available (state: ${state})`)); }
+    });
+
+    timer = setTimeout(() => {
+      if (!found) {
+        cleanup();
+        resolve(null);
+      }
+    }, scanSeconds * 1000);
+  });
 }
