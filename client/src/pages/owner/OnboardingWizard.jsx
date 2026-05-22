@@ -8,6 +8,7 @@ import Input from '../../components/ui/Input.jsx';
 import Button from '../../components/ui/Button.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import { getTableLimit } from '../../config/plans.js';
+import PairNewDeviceModal from '../../components/owner/PairNewDeviceModal.jsx';
 
 const STEPS_DEFAULT = ['Restaurant details', 'Tables', 'Printer', 'Download QR'];
 const STEPS_CAFE = ['Your cafe', 'Ordering spots', 'Printer', 'Download QR', 'Try it yourself'];
@@ -41,12 +42,8 @@ export default function OnboardingWizard() {
   });
   const [tableInput, setTableInput] = useState({ count: 5, defaultIsAc: false, defaultCapacity: 4 });
   const [previousSystem, setPreviousSystem] = useState('');
-  const [printer, setPrinter] = useState({
-    printerType: 'none',
-    printerUrl: '',
-    lanPrinterIp: '',
-    lanPrinterPort: 9100,
-  });
+  const [printer, setPrinter] = useState({ printerType: 'none' });
+  const [pairOpen, setPairOpen] = useState(false);
   const [testPrintMessage, setTestPrintMessage] = useState('');
   const [deliverySettings, setDeliverySettings] = useState({
     deliveryCharge: 0,
@@ -85,9 +82,6 @@ export default function OnboardingWizard() {
         });
         setPrinter({
           printerType: data.settings?.printerType || 'none',
-          printerUrl: data.settings?.printerUrl || '',
-          lanPrinterIp: data.settings?.lanPrinterIp || '',
-          lanPrinterPort: data.settings?.lanPrinterPort ?? 9100,
         });
         setPreviousSystem(data.settings?.previousSystem || '');
         setDeliverySettings({
@@ -263,12 +257,7 @@ export default function OnboardingWizard() {
     setSaving(true);
     axios
       .patch('/restaurants/me', {
-        settings: {
-          printerType: printer.printerType,
-          printerUrl: printer.printerType === 'network' ? printer.printerUrl : undefined,
-          lanPrinterIp: printer.printerType === 'lan' ? String(printer.lanPrinterIp || '').trim() : undefined,
-          lanPrinterPort: printer.printerType === 'lan' ? Number(printer.lanPrinterPort) || 9100 : undefined,
-        },
+        settings: { printerType: printer.printerType },
       })
       .then(({ data }) => {
         setRestaurant(data);
@@ -808,73 +797,71 @@ export default function OnboardingWizard() {
         <Card>
           <form onSubmit={handleSavePrinter} className="space-y-4">
             <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Printer type</label>
-              <select
-                value={printer.printerType}
-                onChange={(e) => setPrinter((p) => ({ ...p, printerType: e.target.value }))}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
-              >
-                <option value="none">None</option>
-                <option value="lan">LAN thermal (kitchen printer)</option>
-                <option value="usb">USB (plug-in thermal — Chrome/Edge)</option>
-                <option value="local">Bluetooth (Chrome/Edge on this device)</option>
-                <option value="network">Network URL (PDF invoices)</option>
-                <option value="browser">Browser print (any printer)</option>
-              </select>
+              <h3 className="text-lg font-semibold mb-1">Set up printing</h3>
+              <p className="text-sm text-gray-600 mb-3">
+                Pair a printer device now — the print-agent app (Windows EXE or Android APK) on your counter device
+                will print KOTs and bills silently as orders come in. You can pair more devices later from Settings.
+              </p>
             </div>
-            {printer.printerType === 'lan' && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Input
-                  label="Printer IP or hostname"
-                  placeholder="192.168.1.50"
-                  value={printer.lanPrinterIp}
-                  onChange={(e) => setPrinter((p) => ({ ...p, lanPrinterIp: e.target.value }))}
-                />
-                <Input
-                  type="number"
-                  min={1}
-                  max={65535}
-                  label="Port (usually 9100)"
-                  value={printer.lanPrinterPort}
-                  onChange={(e) => setPrinter((p) => ({ ...p, lanPrinterPort: e.target.value }))}
-                />
+
+            <div className="space-y-2">
+              {[
+                { value: 'agent', label: 'Agent (recommended)', desc: 'Silent background printing via the EXE / APK on your counter device.' },
+                { value: 'bluetooth', label: 'Web Bluetooth (manual click)', desc: 'Click "Print" on each slip; the browser pairs with your BT thermal printer.' },
+                { value: 'browser_print', label: 'Browser print (system dialog)', desc: 'Opens your system print dialog. Works with any printer your device knows.' },
+                { value: 'none', label: 'Skip for now', desc: 'No printing — you can set this up later from Settings.' },
+              ].map((opt) => (
+                <label key={opt.value} className="flex items-start gap-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="printerType"
+                    value={opt.value}
+                    checked={printer.printerType === opt.value}
+                    onChange={() => setPrinter((p) => ({ ...p, printerType: opt.value }))}
+                    className="mt-1"
+                  />
+                  <span>
+                    <span className="font-medium">{opt.label}</span>
+                    <span className="block text-xs text-gray-600">{opt.desc}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+
+            {printer.printerType === 'agent' && (
+              <div className="border rounded p-3 bg-gray-50">
+                <p className="text-sm text-gray-700 mb-2">Pair your first printer device:</p>
+                <Button type="button" variant="primary" onClick={() => setPairOpen(true)}>
+                  + Pair a printer device
+                </Button>
+                <p className="text-xs text-gray-500 mt-2">
+                  You can pair multiple devices later (counter PC, backup tablet) from Settings → Printer & Agent.
+                </p>
               </div>
             )}
-            {printer.printerType === 'browser' && (
-              <p className="text-sm text-gray-600">
-                Opens the system print dialog from the Orders and Table map pages. Works with any printer your computer already has installed.
-              </p>
-            )}
-            {printer.printerType === 'usb' && (
-              <p className="text-sm text-gray-600">
-                Plug your thermal printer into USB on this computer. Print from Orders or Table map; Chrome or Edge will prompt to connect. HTTPS required in production.
-              </p>
-            )}
-            {printer.printerType === 'local' && (
-              <p className="text-sm text-gray-600">
-                Pair your BLE thermal printer from the Orders page when you print. Web Bluetooth works in Chrome and Edge only.
-              </p>
-            )}
-            {printer.printerType === 'network' && (
-              <Input
-                label="Printer URL"
-                placeholder="http://..."
-                value={printer.printerUrl}
-                onChange={(e) => setPrinter((p) => ({ ...p, printerUrl: e.target.value }))}
-              />
-            )}
+
             <div className="flex flex-wrap gap-3">
               <Button type="submit" disabled={saving} loading={saving}>
-                Save printer settings
+                Save and continue
               </Button>
-              <Button type="button" variant="secondary" onClick={handleTestPrint}>
-                Test print
-              </Button>
+              {printer.printerType !== 'none' && printer.printerType !== 'agent' && (
+                <Button type="button" variant="secondary" onClick={handleTestPrint}>
+                  Test print
+                </Button>
+              )}
             </div>
             {testPrintMessage && (
               <p className="text-sm text-green-600">{testPrintMessage}</p>
             )}
           </form>
+          <PairNewDeviceModal
+            open={pairOpen}
+            onClose={() => setPairOpen(false)}
+            onPaired={() => {
+              setPairOpen(false);
+              setTestPrintMessage('Device paired! Click Save and continue.');
+            }}
+          />
           <Button
             type="button"
             variant="secondary"
