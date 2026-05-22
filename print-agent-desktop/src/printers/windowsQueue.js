@@ -6,24 +6,31 @@ import path from 'path';
  * Print to a Windows-installed printer queue by name.
  * @param {string} printerName - Name of the Windows printer queue
  * @param {Buffer} escposBytes - Raw ESC/POS bytes to print
+ * @param {{ runSyncOverride?: Function, fsOverride?: object }} [opts]
  */
-export async function printToWindowsQueue(printerName, escposBytes) {
+export async function printToWindowsQueue(printerName, escposBytes, { runSyncOverride, fsOverride } = {}) {
   if (!printerName) throw new Error('printerName required');
+  const runSync = runSyncOverride || execFileSync;
+  const fsi = fsOverride || fs;
   const tmpDir = process.env.TEMP || 'C:\\Windows\\Temp';
   const tmpFile = path.join(tmpDir, 'rbprint_' + Date.now() + '.bin');
-  fs.writeFileSync(tmpFile, escposBytes);
+  fsi.writeFileSync(tmpFile, escposBytes);
   try {
-    execFileSync('cmd', ['/c', 'copy', '/b', tmpFile, '\\\\localhost\\' + printerName], {
-      stdio: 'ignore',
+    runSync('cmd', ['/c', 'copy', '/b', tmpFile, '\\\\localhost\\' + printerName], {
+      stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 15000,
       windowsHide: true,
     });
+  } catch (err) {
+    const stderr = err?.stderr ? String(err.stderr).trim() : '';
+    const stdout = err?.stdout ? String(err.stdout).trim() : '';
+    const detail = stderr || stdout || err?.message || 'unknown copy /b failure';
+    const wrapped = new Error(`Windows print failed: ${detail}`);
+    wrapped.exitCode = err?.status;
+    wrapped.stderr = stderr;
+    throw wrapped;
   } finally {
-    try {
-      fs.unlinkSync(tmpFile);
-    } catch {
-      /* ignore cleanup errors */
-    }
+    try { fsi.unlinkSync(tmpFile); } catch { /* ignore cleanup errors */ }
   }
 }
 
