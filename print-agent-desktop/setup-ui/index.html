@@ -230,7 +230,7 @@
       border-top: 1px solid #e5e7eb;
     }
 
-    /* ── Wizard steps (Steps 2–4) ─────────────────────────────────── */
+    /* ── Wizard steps ────────────────────────────────────────────── */
     .step { display: flex; flex-direction: column; gap: 18px; }
     .step h2 {
       font-size: 0.72rem;
@@ -262,6 +262,37 @@
     .assign-row .btn { flex-shrink: 0; white-space: nowrap; align-self: flex-end; height: 40px; }
 
     #custom-keys { display: flex; flex-direction: column; gap: 10px; }
+
+    /* ── Pairing step ────────────────────────────────────────────── */
+    #step-pair { display: flex; flex-direction: column; gap: 14px; }
+    #step-pair form { display: flex; flex-direction: column; gap: 12px; }
+    #pair-error {
+      font-size: 0.82rem;
+      color: #991b1b;
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      border-radius: 6px;
+      padding: 8px 12px;
+    }
+    details { border: 1.5px solid #e5e7eb; border-radius: 8px; padding: 10px 14px; }
+    summary {
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: #6b7280;
+      cursor: pointer;
+      user-select: none;
+    }
+    summary:hover { color: #374151; }
+    details[open] summary { margin-bottom: 10px; }
+    details > *:not(summary) { margin-top: 8px; }
+
+    #pair-code {
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      font-size: 1.1rem;
+      font-weight: 600;
+      text-align: center;
+    }
   </style>
 </head>
 <body>
@@ -274,9 +305,47 @@
 
   <div class="card-body" id="setupForm">
 
-    <!-- 1 · Server & Token -->
+    <!-- Step 1: Pair with restaurant (new short-code flow) -->
+    <div id="step-pair" class="step">
+      <h2>1 · Pair with your restaurant</h2>
+      <p style="font-size:0.86rem;color:#374151;line-height:1.55">Open the RestroBomb dashboard, go to <strong>Settings &rarr; Printer &amp; Agent</strong> &rarr; &ldquo;Pair new device&rdquo;, and enter the 6-character code shown there.</p>
+      <form id="pair-form" autocomplete="off">
+        <div class="field">
+          <label for="pair-server-url">Server URL</label>
+          <input type="text" id="pair-server-url" value="https://api.restrobomb.com" autocomplete="off" spellcheck="false" />
+          <span class="hint">Leave unchanged unless you are self-hosting.</span>
+        </div>
+        <div class="field">
+          <label for="pair-code">Pairing code</label>
+          <input id="pair-code" type="text" required maxlength="7" placeholder="XXX-XXX" autocapitalize="characters" autocomplete="off" spellcheck="false" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-full" id="pair-submit-btn">Pair device</button>
+        <p id="pair-error" hidden></p>
+      </form>
+      <details>
+        <summary>Advanced &mdash; paste a long token instead</summary>
+        <p style="font-size:0.82rem;color:#6b7280;line-height:1.5">If you have a 36-character token from a previous setup, paste it below and click Save Token. You will still need to configure a printer.</p>
+        <div class="field" style="margin-top:4px">
+          <label for="legacy-token-input">Agent token</label>
+          <textarea id="legacy-token-input" rows="2" placeholder="00000000-0000-0000-0000-000000000000" spellcheck="false"></textarea>
+        </div>
+        <div class="field">
+          <label for="legacy-server-url">Server URL</label>
+          <input type="text" id="legacy-server-url" value="https://api.restrobomb.com" autocomplete="off" spellcheck="false" />
+        </div>
+        <button type="button" id="legacy-save-btn" class="btn btn-secondary" style="margin-top:6px">Save token</button>
+        <p id="legacy-error" style="font-size:0.82rem;color:#991b1b;margin-top:6px" hidden></p>
+      </details>
+    </div>
+
+    <hr class="divider" id="pair-divider" hidden />
+
+    <!-- 2 · Server & Token (legacy — shown after pairing or legacy token save) -->
+    <div id="legacy-sections" hidden>
+
+    <!-- 1-L · Server & Token -->
     <div class="section">
-      <div class="section-title">1 · Server &amp; Token</div>
+      <div class="section-title">Server &amp; Token</div>
 
       <div class="field">
         <label for="serverUrl">Server URL</label>
@@ -343,11 +412,13 @@
       <div id="saveStatus"></div>
     </div>
 
+    </div><!-- /legacy-sections -->
+
     <hr class="divider" />
 
-    <!-- Step 2: Discover printers -->
-    <div id="step-discover" class="step">
-      <h2>5 · Discover printers</h2>
+    <!-- Step 2: Discover printers (shown after successful pairing) -->
+    <div id="step-discover" class="step" hidden>
+      <h2>2 · Discover printers</h2>
       <button class="btn btn-secondary" id="btn-discover" type="button">Scan now</button>
       <div id="discover-status"></div>
       <div id="discover-results" class="discover-list"></div>
@@ -358,7 +429,7 @@
 
     <!-- Step 3: Assign printers -->
     <div id="step-assign" class="step" hidden>
-      <h2>6 · Assign printers</h2>
+      <h2>3 · Assign printers</h2>
       <div class="assign-row">
         <div class="field">
           <label for="assign-bill">Bill printer</label>
@@ -932,6 +1003,139 @@
     setStatusEl(assignStatus, 'Printer assignments saved.', 'success');
     btnAssignNext.disabled = true;
     btnAssignNext.textContent = 'Saved ✓';
+  });
+
+})();
+</script>
+
+
+<script>
+/* ── Step 1: Pair with restaurant ─────────────────────────────────────── */
+(function () {
+  'use strict';
+
+  var pairForm       = document.getElementById('pair-form');
+  var pairCode       = document.getElementById('pair-code');
+  var pairServerUrl  = document.getElementById('pair-server-url');
+  var pairSubmitBtn  = document.getElementById('pair-submit-btn');
+  var pairError      = document.getElementById('pair-error');
+  var legacySaveBtn  = document.getElementById('legacy-save-btn');
+  var legacyToken    = document.getElementById('legacy-token-input');
+  var legacyServer   = document.getElementById('legacy-server-url');
+  var legacyError    = document.getElementById('legacy-error');
+  var stepDiscover   = document.getElementById('step-discover');
+  var pairDivider    = document.getElementById('pair-divider');
+
+  /**
+   * After a successful pair (or legacy token save), show the discover step.
+   * Hides step-pair and the divider below it; shows step-discover.
+   */
+  function advanceToDiscover() {
+    var stepPair = document.getElementById('step-pair');
+    stepPair.hidden = true;
+    pairDivider.hidden = false;
+    stepDiscover.hidden = false;
+    stepDiscover.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  /* ── Pair form submit ──────────────────────────────────────────────── */
+  pairForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    pairError.hidden = true;
+
+    var code      = pairCode.value.trim();
+    var serverUrl = pairServerUrl.value.trim().replace(/\/$/, '');
+
+    if (!code || !serverUrl) {
+      pairError.textContent = 'Please enter the pairing code and server URL.';
+      pairError.hidden = false;
+      return;
+    }
+
+    pairSubmitBtn.disabled = true;
+    pairSubmitBtn.textContent = 'Pairing…';
+
+    fetch('/api/claim-pairing-code', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: code, serverUrl: serverUrl }),
+    })
+      .then(function (res) {
+        return res.json().then(function (data) { return { ok: res.ok, data: data }; });
+      })
+      .then(function (result) {
+        pairSubmitBtn.disabled = false;
+        pairSubmitBtn.textContent = 'Pair device';
+        if (result.ok) {
+          advanceToDiscover();
+        } else {
+          var data = result.data || {};
+          var msg = (typeof data.error === 'string' && data.error === 'invalid_or_expired')
+            ? 'That code expired or was already used. Generate a new one from the dashboard.'
+            : (typeof data.error === 'string' ? data.error : 'Pairing failed. Check the code and try again.');
+          pairError.textContent = msg;
+          pairError.hidden = false;
+        }
+      })
+      .catch(function (err) {
+        pairSubmitBtn.disabled = false;
+        pairSubmitBtn.textContent = 'Pair device';
+        pairError.textContent = (err && err.message) ? err.message : 'Network error. Is the agent running?';
+        pairError.hidden = false;
+      });
+  });
+
+  /* ── Auto-format code input (insert hyphen after 3 chars) ─────────── */
+  pairCode.addEventListener('input', function () {
+    var raw = pairCode.value.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 6);
+    pairCode.value = raw.length > 3 ? raw.slice(0, 3) + '-' + raw.slice(3) : raw;
+  });
+
+  /* ── Legacy token save ─────────────────────────────────────────────── */
+  legacySaveBtn.addEventListener('click', function () {
+    legacyError.hidden = true;
+    var token  = legacyToken.value.trim();
+    var server = legacyServer.value.trim().replace(/\/$/, '');
+
+    if (!token) {
+      legacyError.textContent = 'Paste the agent token first.';
+      legacyError.hidden = false;
+      return;
+    }
+    if (!server) {
+      legacyError.textContent = 'Server URL is required.';
+      legacyError.hidden = false;
+      return;
+    }
+
+    legacySaveBtn.disabled = true;
+    legacySaveBtn.textContent = 'Saving…';
+
+    fetch('/api/save-token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ serverUrl: server, agentToken: token }),
+    })
+      .then(function (res) {
+        return res.json().then(function (data) { return { ok: res.ok, data: data }; });
+      })
+      .then(function (result) {
+        legacySaveBtn.disabled = false;
+        legacySaveBtn.textContent = 'Save token';
+        if (result.ok) {
+          advanceToDiscover();
+        } else {
+          var data = result.data || {};
+          legacyError.textContent = (typeof data.error === 'string') ? data.error : 'Save failed.';
+          legacyError.hidden = false;
+        }
+      })
+      .catch(function (err) {
+        legacySaveBtn.disabled = false;
+        legacySaveBtn.textContent = 'Save token';
+        legacyError.textContent = (err && err.message) ? err.message : 'Network error.';
+        legacyError.hidden = false;
+      });
   });
 
 })();
