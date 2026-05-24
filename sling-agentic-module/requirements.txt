@@ -36,5 +36,8 @@ apscheduler>=3.10.0
 # Logging
 structlog>=24.0.0
 
+# Fuzzy string matching (restaurant dedup)
+rapidfuzz>=3.9
+
 # Optional: Langfuse tracing (disabled by default)
 # langfuse>=2.0.0
