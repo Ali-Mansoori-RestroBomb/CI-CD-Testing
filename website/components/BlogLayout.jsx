@@ -95,13 +95,13 @@ export default function BlogLayout({ post, children }) {
       </article>
 
       {/* ---- CTA ---- */}
-      <section className="border-t border-dark-border bg-dark-alt py-16 sm:py-20">
+      <section className="border-t border-surface-border bg-surface-raised py-16 sm:py-20">
         <div className="mx-auto max-w-3xl px-5 text-center sm:px-6">
           <ScrollReveal>
-            <h2 className="text-2xl font-bold text-white sm:text-3xl">
+            <h2 className="text-2xl font-bold text-text-primary sm:text-3xl">
               Ready to modernise your restaurant?
             </h2>
-            <p className="mt-3 text-white/50">
+            <p className="mt-3 text-text-tertiary">
               QR ordering, kitchen display, AI upselling &mdash; everything you
               need, starting free.
             </p>

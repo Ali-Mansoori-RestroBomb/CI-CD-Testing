@@ -85,19 +85,19 @@ export default function LeadForm() {
   };
 
   const inputClass =
-    'w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3.5 text-white placeholder-white/40 outline-none transition-all focus:border-primary-500 focus:bg-white/[0.08] focus:ring-1 focus:ring-primary-500/50';
+    'w-full rounded-xl border border-surface-border bg-surface-raised px-4 py-3.5 text-text-primary placeholder-text-tertiary outline-none transition-all focus:border-primary-500 focus:bg-surface-elevated focus:ring-1 focus:ring-primary-500/50';
 
   return (
-    <section id="lead-form" className="relative bg-dark py-24 md:py-32 overflow-hidden">
+    <section id="lead-form" className="relative bg-surface-base py-24 md:py-32 overflow-hidden">
       <div className="relative mx-auto max-w-2xl px-6">
         <ScrollReveal>
           <p className="mb-3 text-center text-sm font-semibold uppercase tracking-widest text-primary-500">
             Get started
           </p>
-          <h2 className="mb-4 text-center text-3xl font-bold text-white md:text-5xl">
+          <h2 className="mb-4 text-center text-3xl font-bold text-text-primary md:text-5xl">
             Turn your café into a smarter ordering experience
           </h2>
-          <p className="mx-auto mb-12 max-w-lg text-center text-white/50">
+          <p className="mx-auto mb-12 max-w-lg text-center text-text-tertiary">
             Serve customers faster, increase order value, and run smoother operations with RestroBomb.
           </p>
         </ScrollReveal>
@@ -131,8 +131,8 @@ export default function LeadForm() {
                   />
                 </motion.svg>
               </div>
-              <h3 className="mb-2 text-2xl font-bold text-white">We&apos;ll be in touch!</h3>
-              <p className="text-white/50">
+              <h3 className="mb-2 text-2xl font-bold text-text-primary">We&apos;ll be in touch!</h3>
+              <p className="text-text-tertiary">
                 Thanks for your interest. Our team will reach out within 24 hours.
               </p>
             </motion.div>
@@ -152,7 +152,7 @@ export default function LeadForm() {
 
               <div className="grid gap-5 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1.5 block text-sm font-medium text-white/70">
+                  <label className="mb-1.5 block text-sm font-medium text-text-secondary">
                     Your name
                   </label>
                   <input
@@ -164,7 +164,7 @@ export default function LeadForm() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-sm font-medium text-white/70">
+                  <label className="mb-1.5 block text-sm font-medium text-text-secondary">
                     Restaurant name
                   </label>
                   <input
@@ -179,7 +179,7 @@ export default function LeadForm() {
 
               <div className="grid gap-5 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1.5 block text-sm font-medium text-white/70">
+                  <label className="mb-1.5 block text-sm font-medium text-text-secondary">
                     Email
                   </label>
                   <input
@@ -191,7 +191,7 @@ export default function LeadForm() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-sm font-medium text-white/70">
+                  <label className="mb-1.5 block text-sm font-medium text-text-secondary">
                     Phone
                   </label>
                   <input
@@ -206,7 +206,7 @@ export default function LeadForm() {
 
               <div className="grid gap-5 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1.5 block text-sm font-medium text-white/70">
+                  <label className="mb-1.5 block text-sm font-medium text-text-secondary">
                     City
                   </label>
                   <input
@@ -218,7 +218,7 @@ export default function LeadForm() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-sm font-medium text-white/70">
+                  <label className="mb-1.5 block text-sm font-medium text-text-secondary">
                     Number of tables / spots
                   </label>
                   <input
@@ -233,7 +233,7 @@ export default function LeadForm() {
               </div>
 
               <div>
-                <label className="mb-1.5 block text-sm font-medium text-white/70">
+                <label className="mb-1.5 block text-sm font-medium text-text-secondary">
                   I am a
                 </label>
                 <select
@@ -242,7 +242,7 @@ export default function LeadForm() {
                   className={inputClass}
                 >
                   {SEGMENT_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value} className="bg-dark text-white">
+                    <option key={opt.value} value={opt.value} className="bg-surface-base text-text-primary">
                       {opt.label}
                     </option>
                   ))}
@@ -254,7 +254,7 @@ export default function LeadForm() {
                 disabled={loading}
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
-                className="w-full rounded-xl bg-primary-600 py-4 text-lg font-semibold text-white transition-colors hover:bg-primary-700 disabled:opacity-50 cursor-pointer"
+                className="w-full rounded-xl bg-primary-600 py-4 text-lg font-semibold text-text-primary transition-colors hover:bg-primary-700 disabled:opacity-50 cursor-pointer"
               >
                 {loading ? (
                   <span className="flex items-center justify-center gap-2">
@@ -269,7 +269,7 @@ export default function LeadForm() {
                 )}
               </motion.button>
 
-              <p className="text-center text-xs text-white/30">
+              <p className="text-center text-xs text-text-tertiary">
                 No credit card required. 5-minute demo. We&apos;ll reach out within 24 hours.
               </p>
             </motion.form>

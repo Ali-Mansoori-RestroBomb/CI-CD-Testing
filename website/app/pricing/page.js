@@ -227,20 +227,20 @@ export default function PricingPage() {
       </section>
 
       {/* CTA */}
-      <section className="bg-dark py-16 sm:py-24">
+      <section className="bg-surface-base py-16 sm:py-24">
         <div className="mx-auto max-w-3xl px-5 sm:px-6 text-center">
           <ScrollReveal>
-            <h2 className="mb-4 text-2xl sm:text-4xl font-bold text-white">
+            <h2 className="mb-4 text-2xl sm:text-4xl font-bold text-text-primary">
               Start Your Free Trial Today
             </h2>
-            <p className="mb-8 text-white/50">
+            <p className="mb-8 text-text-tertiary">
               Free trial. No credit card. Setup in 2 minutes.
             </p>
             <div className="flex flex-col sm:flex-row gap-3 justify-center">
               <Button href="/#lead-form" variant="primary" className="text-base px-8 py-3.5">
                 Get Started Free
               </Button>
-              <Button href="/roi-calculator" variant="ghost" className="text-base px-8 py-3.5 border border-white/10">
+              <Button href="/roi-calculator" variant="ghost" className="text-base px-8 py-3.5 border border-surface-border">
                 Calculate ROI
               </Button>
             </div>

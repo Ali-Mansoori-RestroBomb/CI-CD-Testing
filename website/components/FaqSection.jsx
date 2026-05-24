@@ -35,13 +35,13 @@ export default function FaqSection({
     })),
   };
 
-  const bg = light ? 'bg-[#fafafa]' : 'bg-dark';
-  const headingColor = light ? 'text-[#111]' : 'text-white';
-  const subtitleColor = light ? 'text-[#888]' : 'text-white/50';
-  const borderColor = light ? 'border-gray-200' : 'border-white/10';
-  const summaryColor = light ? 'text-[#111] hover:text-primary-600' : 'text-white hover:text-primary-400';
-  const answerColor = light ? 'text-[#888]' : 'text-white/60';
-  const iconColor = light ? 'text-[#aaa]' : 'text-white/40';
+  const bg = light ? 'bg-[#fafafa]' : 'bg-surface-base';
+  const headingColor = light ? 'text-[#111]' : 'text-text-primary';
+  const subtitleColor = light ? 'text-[#888]' : 'text-text-tertiary';
+  const borderColor = light ? 'border-gray-200' : 'border-surface-border';
+  const summaryColor = light ? 'text-[#111] hover:text-primary-600' : 'text-text-primary hover:text-amber-400';
+  const answerColor = light ? 'text-[#888]' : 'text-text-secondary';
+  const iconColor = light ? 'text-[#aaa]' : 'text-text-tertiary';
 
   return (
     <section className={`${bg} py-20 sm:py-24`}>
