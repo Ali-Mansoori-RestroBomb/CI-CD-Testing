@@ -25,15 +25,16 @@ export default async function BlogPost({ params }) {
   const post = BLOG_POSTS[slug];
   if (!post) return <div>Post not found</div>;
 
+  const { Content, ...postRest } = post;
   const enrichedPost = {
-    ...post,
+    ...postRest,
     description: post.metaDescription,
     dateISO: post.date,
   };
 
   return (
     <BlogLayout post={enrichedPost}>
-      <post.Content />
+      <Content />
     </BlogLayout>
   );
 }
