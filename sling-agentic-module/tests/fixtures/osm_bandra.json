@@ -1,0 +1,10 @@
+{
+  "version": 0.6,
+  "generator": "Overpass API (hand-crafted fallback — Overpass returned 406 during recording)",
+  "elements": [
+    {"type":"node","id":1001,"lat":19.0596,"lon":72.8295,"tags":{"amenity":"restaurant","name":"Bandra Cafe","cuisine":"indian"}},
+    {"type":"node","id":1002,"lat":19.0612,"lon":72.8348,"tags":{"amenity":"cafe","name":"Hill Road Bistro","cuisine":"continental;italian"}},
+    {"type":"node","id":1003,"lat":19.0625,"lon":72.8302,"tags":{"amenity":"restaurant","name":"Pali Naka Tandoor","cuisine":"indian;north_indian","addr:suburb":"Pali Hill"}},
+    {"type":"node","id":1004,"lat":19.0,"lon":72.0,"tags":{"amenity":"restaurant"}}
+  ]
+}

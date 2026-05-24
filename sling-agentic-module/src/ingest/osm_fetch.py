@@ -1,0 +1,46 @@
+"""OpenStreetMap Overpass fetcher — free POI base layer."""
+import httpx
+from typing import Iterator
+from src.ingest.schemas import IngestedRestaurant
+
+OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+QUERY_TPL = """[out:json][timeout:60];
+area[name="{area}"]->.searchArea;
+(
+  node["amenity"="restaurant"](area.searchArea);
+  node["amenity"="cafe"](area.searchArea);
+  node["amenity"="bar"](area.searchArea);
+  node["amenity"="fast_food"](area.searchArea);
+);
+out body;
+"""
+
+
+def fetch_area(area: str, city: str = "mumbai") -> list[IngestedRestaurant]:
+    query = QUERY_TPL.format(area=area)
+    with httpx.Client(timeout=90) as c:
+        r = c.post(OVERPASS_URL, data={"data": query})
+        r.raise_for_status()
+    return list(parse_osm_elements(r.json()["elements"], city=city))
+
+
+def parse_osm_elements(elements: list[dict], city: str = "mumbai") -> Iterator[IngestedRestaurant]:
+    for el in elements:
+        tags = el.get("tags") or {}
+        name = tags.get("name") or tags.get("name:en")
+        if not name:
+            continue
+        if el.get("type") != "node":
+            continue
+        cuisines = [c.strip() for c in (tags.get("cuisine") or "").split(";") if c.strip()]
+        yield IngestedRestaurant(
+            name=name,
+            area=tags.get("addr:suburb") or tags.get("addr:city") or "Unknown",
+            city=city,
+            lat=el["lat"],
+            lng=el["lon"],
+            cuisines=cuisines,
+            source="osm",
+            source_id=str(el["id"]),
+            raw=el,
+        )
