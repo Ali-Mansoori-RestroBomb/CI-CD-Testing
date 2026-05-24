@@ -1,8 +1,9 @@
 """Gemini Flash vibe enrichment.
 
-For each restaurant, feed a sample of reviews to Gemini 2.5 Flash
-and extract ambience/vibe/occasion-fit attributes. Free tier:
-~1500 req/day, ~1M tokens/day. Cost: $0 within quota.
+For each restaurant, feed a sample of reviews to Gemini and extract
+ambience/vibe/occasion-fit attributes. Using flash-lite for higher
+free-tier daily quota (1000 RPD vs 250 RPD for full flash); quality
+is still strong for short structured-extraction tasks like this.
 """
 import json
 import os
@@ -12,7 +13,7 @@ import google.generativeai as genai
 
 from src.ingest.schemas import EnrichedAttributes, EnrichmentMeta
 
-GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_MODEL = "gemini-2.5-flash-lite"
 
 _PROMPT = """You are a restaurant analyst extracting structured vibe attributes
 from review text. Given the restaurant name, area, and reviews, output strict JSON.
