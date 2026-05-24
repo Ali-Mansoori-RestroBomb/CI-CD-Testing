@@ -1,14 +1,18 @@
 "use client";
 
-import { motion, useScroll, useTransform } from "framer-motion";
+import { motion, useTransform } from "framer-motion";
 
-export default function ChapterMarker({ label, target }) {
-  const { scrollYProgress } = useScroll({ target, offset: ["start end", "start start"] });
-  const opacity = useTransform(scrollYProgress, [0, 0.5, 1], [0, 1, 0.6]);
+/**
+ * "Before" / "After" act label, pinned top-center inside the scene's sticky
+ * stage. Receives scrollYProgress as a prop — no own subscriber.
+ */
+export default function ChapterMarker({ label, scrollYProgress }) {
+  const opacity = useTransform(scrollYProgress, [0, 0.4, 0.7, 1], [0, 1, 1, 0]);
 
   return (
     <motion.div
       style={{ opacity }}
+      aria-hidden="true"
       className="absolute top-8 left-1/2 -translate-x-1/2 text-xs uppercase tracking-[0.3em] text-text-tertiary z-10"
     >
       {label}
