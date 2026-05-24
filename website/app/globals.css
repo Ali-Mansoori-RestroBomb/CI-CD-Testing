@@ -150,8 +150,6 @@ h1, h2, h3, h4, h5, h6 {
   .particles { display: none; }
 }
 
-/* Skip layout/paint for off-screen scrollytelling sections. Each section is 150vh tall. */
-.scene-section {
-  content-visibility: auto;
-  contain-intrinsic-size: 150vh;
-}
+/* Note: do NOT add `content-visibility: auto` to .scene-section — it creates a
+   containing block that breaks the `position: sticky` pinning inside PinnedScene.
+   Each scene's sticky stage is what makes the scrollytelling effect work. */
