@@ -12,14 +12,14 @@ import ChapterMarker from "./ChapterMarker";
  * Pinned-section shell. Composes ambient backdrop + foreground (video or still) +
  * particles + scrollable copy. Each section is 150vh tall, with a 100vh sticky stage.
  */
-export default function PinnedScene({ scene }) {
+export default function PinnedScene({ scene, initialVisible = false }) {
   const sectionRef = useRef(null);
 
   return (
     <section
       id={`scene-${scene.id}`}
       ref={sectionRef}
-      className="relative h-[150vh] bg-surface-base"
+      className="relative h-[150vh] bg-surface-base scene-section"
     >
       {/* SR-only h2 carries the narrative for screen readers + JS-disabled crawlers */}
       <h2 className="sr-only">{scene.narrative}</h2>
@@ -59,7 +59,7 @@ export default function PinnedScene({ scene }) {
         {scene.particles && <ParticleLayer type={scene.particles} target={sectionRef} />}
 
         {/* Copy layer */}
-        <CopyReveal target={sectionRef} className="absolute inset-0 flex items-end lg:items-center pointer-events-none">
+        <CopyReveal target={sectionRef} initialVisible={initialVisible} className="absolute inset-0 flex items-end lg:items-center pointer-events-none">
           <div className="w-full px-6 pb-24 lg:pb-0 lg:px-16 lg:max-w-md">
             {scene.diegetic && (
               <p className="text-amber-300 text-sm mb-3 font-medium tracking-wide drop-shadow-md">

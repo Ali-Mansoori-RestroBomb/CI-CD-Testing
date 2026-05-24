@@ -106,7 +106,7 @@ export default function FinaleCTA() {
         )}
 
         <div className="mt-16 flex justify-center">
-          <img src="/logo-wordmark.svg" alt="" className="h-5 text-text-tertiary" />
+          <img src="/logo-wordmark.svg" alt="" width="120" height="20" className="h-5 text-text-tertiary" />
         </div>
       </div>
     </section>

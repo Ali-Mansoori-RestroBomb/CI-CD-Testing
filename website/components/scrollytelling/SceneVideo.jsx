@@ -43,6 +43,8 @@ export default function SceneVideo({ mp4, webm, poster, alt = "" }) {
       <img
         src={poster}
         alt={alt}
+        loading="lazy"
+        decoding="async"
         className="absolute inset-0 w-full h-full object-cover"
       />
     );
@@ -55,7 +57,7 @@ export default function SceneVideo({ mp4, webm, poster, alt = "" }) {
       muted
       playsInline
       loop
-      preload="metadata"
+      preload="none"
       aria-hidden="true"
       className="absolute inset-0 w-full h-full object-cover"
     >

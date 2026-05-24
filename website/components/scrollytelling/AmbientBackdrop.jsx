@@ -24,12 +24,15 @@ export default function AmbientBackdrop({ src, type, target }) {
           muted
           playsInline
           loop
+          preload="none"
           className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-40 saturate-50 scale-110"
         />
       ) : (
         <img
           src={src}
           alt=""
+          loading="lazy"
+          decoding="async"
           className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-40 saturate-50 scale-110"
         />
       )}

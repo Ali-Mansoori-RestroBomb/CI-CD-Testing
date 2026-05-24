@@ -38,7 +38,7 @@ export default function Foot({ variant = "full" }) {
     return (
       <footer className="bg-surface-base border-t border-surface-border py-8">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-text-tertiary">
-          <img src="/logo-wordmark.svg" alt="RestroBomb" className="h-5 text-text-secondary" />
+          <img src="/logo-wordmark.svg" alt="RestroBomb" width="120" height="20" className="h-5 text-text-secondary" />
           <span>© 2026 RestroBomb</span>
           <ul className="flex gap-6">
             {LEGAL_LINKS.map((link) => (
