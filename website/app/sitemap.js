@@ -2,36 +2,57 @@ export const dynamic = 'force-static';
 
 import { BLOG_POSTS } from '@/data/blog/posts';
 
-const BASE_URL = 'https://restrobomb.com';
+const SITE = 'https://restrobomb.com';
+const LAUNCH = new Date('2026-05-24');
+
+const withAlternates = (path) => ({
+  alternates: {
+    languages: {
+      en: `${SITE}${path}`,
+      'en-IN': `${SITE}${path}`,
+    },
+  },
+});
 
 export default function sitemap() {
-  const blogPosts = Object.values(BLOG_POSTS).map((post) => ({
-    url: `${BASE_URL}/blog/${post.slug}`,
-    lastModified: post.date || '2026-04-05',
-    changeFrequency: 'monthly',
-    priority: 0.6,
-  }));
+  const staticRoutes = [
+    { path: '/', priority: 1.0, changeFrequency: 'weekly' },
+    { path: '/pricing', priority: 0.9, changeFrequency: 'weekly' },
+    { path: '/faq', priority: 0.7, changeFrequency: 'monthly' },
+    { path: '/roi-calculator', priority: 0.6, changeFrequency: 'monthly' },
+    { path: '/glossary', priority: 0.6, changeFrequency: 'monthly' },
+    { path: '/features/qr-ordering', priority: 0.8, changeFrequency: 'monthly' },
+    { path: '/features/kitchen-display', priority: 0.8, changeFrequency: 'monthly' },
+    { path: '/features/ai-engine', priority: 0.8, changeFrequency: 'monthly' },
+    { path: '/features/inventory', priority: 0.8, changeFrequency: 'monthly' },
+    { path: '/features/analytics', priority: 0.8, changeFrequency: 'monthly' },
+    { path: '/vs/petpooja', priority: 0.8, changeFrequency: 'monthly' },
+    { path: '/vs/dotpe', priority: 0.8, changeFrequency: 'monthly' },
+    { path: '/vs/posist', priority: 0.8, changeFrequency: 'monthly' },
+    { path: '/blog', priority: 0.7, changeFrequency: 'weekly' },
+    { path: '/privacy', priority: 0.3, changeFrequency: 'yearly' },
+    { path: '/terms', priority: 0.3, changeFrequency: 'yearly' },
+  ];
 
-  const staticPages = [
-    { url: BASE_URL, changeFrequency: 'weekly', priority: 1.0 },
-    { url: `${BASE_URL}/pricing`, changeFrequency: 'weekly', priority: 0.9 },
-    { url: `${BASE_URL}/roi-calculator`, changeFrequency: 'weekly', priority: 0.8 },
-    { url: `${BASE_URL}/faq`, changeFrequency: 'weekly', priority: 0.8 },
-    { url: `${BASE_URL}/blog`, changeFrequency: 'weekly', priority: 0.7 },
-    // Comparison pages (high SEO value)
-    { url: `${BASE_URL}/vs/petpooja`, changeFrequency: 'weekly', priority: 0.8 },
-    { url: `${BASE_URL}/vs/dotpe`, changeFrequency: 'weekly', priority: 0.7 },
-    { url: `${BASE_URL}/vs/posist`, changeFrequency: 'weekly', priority: 0.7 },
-    // Feature pages
-    { url: `${BASE_URL}/features/qr-ordering`, changeFrequency: 'weekly', priority: 0.7 },
-    { url: `${BASE_URL}/features/kitchen-display`, changeFrequency: 'weekly', priority: 0.7 },
-    { url: `${BASE_URL}/features/ai-engine`, changeFrequency: 'weekly', priority: 0.7 },
-    { url: `${BASE_URL}/features/inventory`, changeFrequency: 'weekly', priority: 0.6 },
-    { url: `${BASE_URL}/features/analytics`, changeFrequency: 'weekly', priority: 0.6 },
-    // Legal
-    { url: `${BASE_URL}/privacy`, changeFrequency: 'monthly', priority: 0.3 },
-    { url: `${BASE_URL}/terms`, changeFrequency: 'monthly', priority: 0.3 },
-  ].map((page) => ({ ...page, lastModified: '2026-04-05' }));
+  const blogEntries = Object.values(BLOG_POSTS).map((post) => {
+    const path = `/blog/${post.slug}`;
+    return {
+      url: `${SITE}${path}`,
+      lastModified: post.date ? new Date(post.date) : LAUNCH,
+      changeFrequency: 'monthly',
+      priority: 0.6,
+      ...withAlternates(path),
+    };
+  });
 
-  return [...staticPages, ...blogPosts];
+  return [
+    ...staticRoutes.map((r) => ({
+      url: `${SITE}${r.path}`,
+      lastModified: LAUNCH,
+      changeFrequency: r.changeFrequency,
+      priority: r.priority,
+      ...withAlternates(r.path),
+    })),
+    ...blogEntries,
+  ];
 }

@@ -56,3 +56,5 @@ User-agent: DuckAssistBot
 Allow: /
 
 Sitemap: https://restrobomb.com/sitemap.xml
+Sitemap: https://restrobomb.com/sitemap-images.xml
+Sitemap: https://restrobomb.com/sitemap-videos.xml
