@@ -1,4 +1,5 @@
-import { Instrument_Sans, DM_Sans } from "next/font/google";
+import { Instrument_Sans, DM_Sans, Anton } from "next/font/google";
+import Script from "next/script";
 import "./globals.css";
 import ClientProviders from "../components/ClientProviders";
 
@@ -11,6 +12,13 @@ const instrumentSans = Instrument_Sans({
 const dmSans = DM_Sans({
   subsets: ["latin"],
   variable: "--font-body",
+  display: "swap",
+});
+
+const anton = Anton({
+  subsets: ["latin"],
+  weight: "400",
+  variable: "--font-anton",
   display: "swap",
 });
 
@@ -56,9 +64,15 @@ export const metadata = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" className="scroll-smooth">
-      <body className={`${instrumentSans.variable} ${dmSans.variable} font-sans antialiased`}>
+    <html lang="en" className={`scroll-smooth ${instrumentSans.variable} ${dmSans.variable} ${anton.variable}`}>
+      <body className="font-sans antialiased">
         <ClientProviders>{children}</ClientProviders>
+        <Script
+          defer
+          data-domain="restrobomb.com"
+          src="https://plausible.io/js/script.js"
+          strategy="afterInteractive"
+        />
       </body>
     </html>
   );

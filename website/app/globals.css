@@ -1,6 +1,48 @@
 @import "tailwindcss";
 
-@theme inline {
+@theme {
+  /* Surfaces */
+  --color-surface-base: #050505;
+  --color-surface-raised: #0d0d0d;
+  --color-surface-border: #1f1f1f;
+  --color-surface-elevated: #161616;
+
+  /* Type */
+  --color-text-primary: #f5f5f5;
+  --color-text-secondary: #a3a3a3;
+  --color-text-tertiary: #6b6b6b;
+  --color-text-inverse: #050505;
+
+  /* Brand — tonal Before/After */
+  --color-ember-500: #d94a26;
+  --color-ember-600: #b53a1c;
+  --color-amber-500: #f59e0b;
+  --color-amber-400: #fbbf24;
+  --color-amber-300: #fcd34d;
+
+  --color-primary: var(--color-amber-500);
+  --color-primary-hover: var(--color-amber-400);
+
+  /* Semantic */
+  --color-success: #22c55e;
+  --color-danger: #ef4444;
+
+  /* Motion */
+  --ease-cinema: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-snap: cubic-bezier(0.6, 0, 0.2, 1);
+  --duration-fast: 200ms;
+  --duration-base: 480ms;
+  --duration-slow: 900ms;
+
+  /* Fonts — DM Sans and Instrument Sans are declared on <html> via next/font
+     under the legacy variable names --font-body and --font-heading. Anton is
+     newly added under --font-anton. */
+  --font-display: var(--font-anton);
+}
+
+/* Legacy tokens — kept as plain CSS custom properties for inner-page components
+   that still reference them. Migrated/deleted in a later hex-audit task. */
+:root {
   --color-primary-50: #fff7ed;
   --color-primary-100: #ffedd5;
   --color-primary-200: #fed7aa;
@@ -14,9 +56,6 @@
 
   --color-surface: #fafafa;
   --color-surface-secondary: #ffffff;
-  --color-text-primary: #1d1d1f;
-  --color-text-secondary: #6e6e73;
-  --color-text-tertiary: #86868b;
 
   --color-dark: #000000;
   --color-dark-surface: #0a0a0a;
