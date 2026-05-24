@@ -1,0 +1,72 @@
+import mongoose from 'mongoose';
+
+const { Schema } = mongoose;
+
+const FinderRestaurantSchema = new Schema(
+  {
+    finderSlug: { type: String, required: true, unique: true, index: true },
+    name: { type: String, required: true },
+    area: { type: String, required: true },
+    subArea: String,
+    city: { type: String, required: true, default: 'mumbai', index: true },
+
+    geo: {
+      type: { type: String, enum: ['Point'], default: 'Point' },
+      coordinates: { type: [Number], required: true }, // [lng, lat]
+    },
+
+    cuisines: { type: [String], default: [] },
+    priceBand: { type: String, enum: ['value', 'mid', 'premium'], required: true },
+    perHeadInr: Number,
+    dietary: { type: [String], default: [] },
+
+    attributes: {
+      ambience: { type: [String], default: [] },
+      dj: { type: Boolean, default: false },
+      liveMusic: { type: Boolean, default: false },
+      bar: { type: Boolean, default: false },
+      outdoor: { type: Boolean, default: false },
+      seatingType: String,
+      noiseLevel: { type: String, enum: ['quiet', 'moderate', 'lively'], default: 'moderate' },
+      groupFriendly: { type: Boolean, default: true },
+      _enrichment: {
+        source: String,
+        confidence: { type: Number, default: 0, min: 0, max: 1 },
+        sampledReviewIds: [String],
+        enrichedAt: Date,
+      },
+    },
+
+    openHours: [{ day: Number, open: String, close: String }],
+
+    sources: {
+      osm: { id: String, fetchedAt: Date },
+      google: { placeId: String, fetchedAt: Date, rating: Number, reviewCount: Number },
+      zomato: {
+        url: String,
+        fetchedAt: Date,
+        rating: Number,
+        reviewCount: Number,
+        facets: Schema.Types.Mixed,
+      },
+      swiggy: { url: String, fetchedAt: Date, rating: Number, reviewCount: Number },
+    },
+
+    offers: [{ source: String, text: String, validUntil: Date }],
+    posRestaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', default: null },
+    status: {
+      type: String,
+      enum: ['active', 'duplicate', 'flagged', 'hidden'],
+      default: 'active',
+      index: true,
+    },
+  },
+  { timestamps: true }
+);
+
+FinderRestaurantSchema.index({ geo: '2dsphere' });
+FinderRestaurantSchema.index({ city: 1, area: 1, priceBand: 1 });
+FinderRestaurantSchema.index({ cuisines: 1 });
+FinderRestaurantSchema.index({ status: 1, updatedAt: -1 });
+
+export default mongoose.model('FinderRestaurant', FinderRestaurantSchema);
