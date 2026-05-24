@@ -1,16 +1,16 @@
 'use client';
 
-import Navbar from '@/components/Navbar';
+import Nav from '@/components/Nav';
 import Breadcrumbs from '@/components/Breadcrumbs';
-import Footer from '@/components/Footer';
+import Foot from '@/components/Foot';
 
 export default function InnerPageLayout({ breadcrumbs = [], children }) {
   return (
     <>
-      <Navbar />
+      <Nav variant="solid" />
       <Breadcrumbs items={breadcrumbs} />
       {children}
-      <Footer />
+      <Foot variant="full" />
     </>
   );
 }

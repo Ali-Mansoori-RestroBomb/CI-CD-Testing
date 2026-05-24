@@ -1,8 +1,8 @@
-import Navbar from '@/components/Navbar';
+import Nav from '@/components/Nav';
 import Breadcrumbs from '@/components/Breadcrumbs';
 import FaqSection from '@/components/FaqSection';
 import LeadForm from '@/components/LeadForm';
-import Footer from '@/components/Footer';
+import Foot from '@/components/Foot';
 import StructuredData from '@/components/StructuredData';
 import { FAQ_CATEGORIES } from '@/data/faqs';
 
@@ -40,7 +40,7 @@ const faqPageSchema = {
 export default function FaqPage() {
   return (
     <main>
-      <Navbar />
+      <Nav variant="solid" />
       <StructuredData data={organizationSchema} />
       <StructuredData data={faqPageSchema} />
 
@@ -80,7 +80,7 @@ export default function FaqPage() {
       ))}
 
       <LeadForm />
-      <Footer />
+      <Foot variant="full" />
     </main>
   );
 }
