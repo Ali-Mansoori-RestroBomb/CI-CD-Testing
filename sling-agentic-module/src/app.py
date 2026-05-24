@@ -107,6 +107,7 @@ from src.routes.review import router as review_router
 from src.routes.stats import router as stats_router
 from src.routes.sessions import router as sessions_router
 from src.routes.expected_stock import router as expected_stock_router
+from src.routes.finder import router as finder_router
 
 app.include_router(mood_router, tags=["brain"])
 app.include_router(chat_router, tags=["brain"])
@@ -130,6 +131,7 @@ app.include_router(review_router, tags=["brain"])
 app.include_router(stats_router, tags=["brain"])
 app.include_router(sessions_router, tags=["brain"])
 app.include_router(expected_stock_router, tags=["brain"])
+app.include_router(finder_router)
 
 _ask_registered = sorted(
     {getattr(r, "path", "") for r in app.routes if getattr(r, "path", "") in ("/brain/ask", "/brain/ask/confirm")}
