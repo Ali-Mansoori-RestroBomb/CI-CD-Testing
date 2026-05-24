@@ -9,13 +9,24 @@ export async function generateMetadata({ params }) {
   const { slug } = await params;
   const post = BLOG_POSTS[slug];
   if (!post) return {};
+  const url = `https://restrobomb.com/blog/${slug}`;
   return {
     title: post.metaTitle,
     description: post.metaDescription,
+    alternates: { canonical: url },
     openGraph: {
       title: post.metaTitle,
       description: post.metaDescription,
+      url,
       type: 'article',
+      siteName: 'RestroBomb',
+      locale: 'en_IN',
+      publishedTime: post.date,
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: post.metaTitle,
+      description: post.metaDescription,
     },
   };
 }

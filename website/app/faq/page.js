@@ -4,12 +4,30 @@ import FaqSection from '@/components/FaqSection';
 import LeadForm from '@/components/LeadForm';
 import Foot from '@/components/Foot';
 import StructuredData from '@/components/StructuredData';
+import QuickAnswer from '@/components/QuickAnswer';
 import { FAQ_CATEGORIES } from '@/data/faqs';
+import { breadcrumbSchema } from '@/lib/seo/schema';
 
 export const metadata = {
-  title: 'FAQ — RestroBomb Restaurant Management Software | Common Questions',
+  title: 'RestroBomb FAQ — QR Ordering, KDS, Pricing & Setup',
   description:
-    'Frequently asked questions about RestroBomb restaurant management software. QR ordering, pricing, setup, AI features, Petpooja comparison, and more.',
+    'Answers to common RestroBomb questions: QR scan-to-order, kitchen display, AI Brain, pricing from ₹999/mo, setup time, Swiggy/Zomato sync and Petpooja migration.',
+  alternates: { canonical: 'https://restrobomb.com/faq' },
+  openGraph: {
+    title: 'RestroBomb FAQ — QR Ordering, KDS, Pricing & Setup',
+    description:
+      'Answers to common RestroBomb questions: QR ordering, KDS, AI Brain, pricing, setup, aggregator sync and migration.',
+    url: 'https://restrobomb.com/faq',
+    type: 'website',
+    siteName: 'RestroBomb',
+    locale: 'en_IN',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'RestroBomb FAQ — QR Ordering, KDS, Pricing & Setup',
+    description:
+      'Answers to common RestroBomb questions: QR ordering, KDS, AI Brain, pricing, setup, aggregator sync.',
+  },
 };
 
 const allQuestions = FAQ_CATEGORIES.flatMap((c) => c.questions);
@@ -37,12 +55,18 @@ const faqPageSchema = {
   })),
 };
 
+const breadcrumbs = breadcrumbSchema([
+  { name: 'Home', url: '/' },
+  { name: 'FAQ', url: '/faq' },
+]);
+
 export default function FaqPage() {
   return (
     <main>
       <Nav variant="solid" />
       <StructuredData data={organizationSchema} />
       <StructuredData data={faqPageSchema} />
+      <StructuredData data={breadcrumbs} />
 
       {/* Breadcrumbs bar */}
       <div className="bg-white border-b border-gray-100">
@@ -68,6 +92,13 @@ export default function FaqPage() {
           </p>
         </div>
       </section>
+
+      <div className="bg-white">
+        <QuickAnswer
+          question="What are the most common questions about RestroBomb?"
+          answer="Owners most often ask about pricing (cafés from ₹999/mo, restaurants from ₹1,799/mo), whether customers need an app (no — it's a QR-launched PWA), setup time (live the same day for most cafés), Swiggy/Zomato sync (yes, via Dyno on Growth+), and how RestroBomb compares to Petpooja, DotPe and POSist."
+        />
+      </div>
 
       {/* FAQ categories */}
       {FAQ_CATEGORIES.map((category) => (

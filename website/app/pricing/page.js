@@ -4,10 +4,13 @@ import { useSegment } from '@/context/SegmentContext';
 import { CAFE_PLANS, RESTAURANT_PLANS, CLOUD_KITCHEN_PLANS } from '@/data/pricing';
 import InnerPageLayout from '@/components/InnerPageLayout';
 import StructuredData from '@/components/StructuredData';
+import QuickAnswer from '@/components/QuickAnswer';
 import ScrollReveal from '@/components/ui/ScrollReveal';
 import Button from '@/components/ui/Button';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useState, useEffect } from 'react';
+import { breadcrumbSchema, productSchema, faqPageSchema } from '@/lib/seo/schema';
+import { PAGE_FAQS } from '@/data/page-faqs';
 
 const ALL_FEATURES = [
   { name: 'QR code ordering (PWA)', description: 'Customers scan table QR, order on PWA — no app download.', starter: true, growth: true, pro: true, enterprise: true },
@@ -81,9 +84,74 @@ export default function PricingPage() {
     },
   };
 
+  const breadcrumbs = breadcrumbSchema([
+    { name: 'Home', url: '/' },
+    { name: 'Pricing', url: '/pricing' },
+  ]);
+
+  const cafeProduct = productSchema({
+    name: 'RestroBomb for Cafés',
+    description:
+      'Café management software with QR scan-to-order, cafe-mode KDS, AI menu chat and analytics. Plans for Indian cafés and QSRs.',
+    offers: {
+      '@type': 'AggregateOffer',
+      priceCurrency: 'INR',
+      lowPrice: '999',
+      highPrice: '4999',
+      offerCount: CAFE_PLANS.length,
+      url: 'https://restrobomb.com/pricing',
+    },
+  });
+
+  const restaurantProduct = productSchema({
+    name: 'RestroBomb for Full-Service Restaurants',
+    description:
+      'Restaurant POS with QR ordering, Wave & Rail KDS modes, inventory, AI upsell and weekly digests. Built for dine-in restaurants in India.',
+    offers: {
+      '@type': 'AggregateOffer',
+      priceCurrency: 'INR',
+      lowPrice: '1799',
+      highPrice: '9599',
+      offerCount: RESTAURANT_PLANS.length,
+      url: 'https://restrobomb.com/pricing',
+    },
+  });
+
+  const cloudKitchenProduct = productSchema({
+    name: 'RestroBomb for Cloud Kitchens',
+    description:
+      'Cloud kitchen software with Swiggy / Zomato sync via Dyno, ingredient and recipe tracking, dispatch flow and analytics.',
+    offers: {
+      '@type': 'AggregateOffer',
+      priceCurrency: 'INR',
+      lowPrice: '1499',
+      highPrice: '6999',
+      offerCount: CLOUD_KITCHEN_PLANS.length,
+      url: 'https://restrobomb.com/pricing',
+    },
+  });
+
+  const pricingFaqs = (PAGE_FAQS['/pricing'] || []).map((f) => ({
+    question: f.question,
+    answer: f.answer,
+  }));
+  const faqSchema = faqPageSchema(pricingFaqs);
+
   return (
     <InnerPageLayout breadcrumbs={[{ label: 'Pricing' }]}>
       <StructuredData data={pricingSchema} />
+      <StructuredData data={breadcrumbs} />
+      <StructuredData data={cafeProduct} />
+      <StructuredData data={restaurantProduct} />
+      <StructuredData data={cloudKitchenProduct} />
+      <StructuredData data={faqSchema} />
+
+      <div className="bg-[var(--color-surface)] pt-8">
+        <QuickAnswer
+          question="How much does RestroBomb cost?"
+          answer="RestroBomb uses flat monthly pricing — no per-order commission, no annual lock-in. Café plans start at ₹999/month, full-service restaurant plans at ₹1,799/month, and cloud kitchen plans at ₹1,499/month. Higher tiers add AI features, inventory, multi-branch and white-label. Cancel anytime from your dashboard."
+        />
+      </div>
 
       {/* Hero */}
       <section className="bg-[var(--color-surface)] py-20 sm:py-28">
@@ -225,6 +293,37 @@ export default function PricingPage() {
           </ScrollReveal>
         </div>
       </section>
+
+      {/* Pricing FAQ — tail */}
+      {pricingFaqs.length > 0 && (
+        <section className="bg-white py-16 sm:py-24">
+          <div className="mx-auto max-w-3xl px-5 sm:px-6">
+            <ScrollReveal>
+              <h2 className="mb-3 text-center text-2xl sm:text-3xl font-bold text-gray-900">
+                Pricing FAQ
+              </h2>
+              <p className="mb-10 text-center text-gray-500">
+                Common questions about RestroBomb pricing and billing.
+              </p>
+            </ScrollReveal>
+            <dl className="space-y-6">
+              {pricingFaqs.map((f, i) => (
+                <div
+                  key={i}
+                  className="rounded-xl border border-gray-200 bg-gray-50 p-5 sm:p-6"
+                >
+                  <dt className="text-base sm:text-lg font-semibold text-gray-900">
+                    {f.question}
+                  </dt>
+                  <dd className="mt-2 text-sm sm:text-base text-gray-600 leading-relaxed">
+                    {f.answer}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </section>
+      )}
 
       {/* CTA */}
       <section className="bg-surface-base py-16 sm:py-24">

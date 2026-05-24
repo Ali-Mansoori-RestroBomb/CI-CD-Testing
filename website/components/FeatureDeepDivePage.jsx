@@ -6,12 +6,19 @@ import Button from '@/components/ui/Button';
 import InnerPageLayout from '@/components/InnerPageLayout';
 import FaqSection from '@/components/FaqSection';
 import StructuredData from '@/components/StructuredData';
+import QuickAnswer from '@/components/QuickAnswer';
+import { breadcrumbSchema, faqPageSchema, productSchema } from '@/lib/seo/schema';
+import { PAGE_FAQS } from '@/data/page-faqs';
 
-export default function FeatureDeepDivePage({ feature }) {
+export default function FeatureDeepDivePage({ feature, slug: slugProp }) {
   const {
-    title, heroHeadline, heroTagline, description,
+    title, heroHeadline, heroTagline, description, metaTitle, metaDescription,
     keyBenefits, howItWorks, relatedFeatures, availableOn, faqs,
   } = feature;
+
+  const slug = slugProp || feature.slug;
+  const featureUrl = `/features/${slug}`;
+  const labelFromMeta = metaTitle ? metaTitle.split('|')[0].trim() : heroHeadline;
 
   const orgSchema = {
     '@context': 'https://schema.org',
@@ -22,9 +29,40 @@ export default function FeatureDeepDivePage({ feature }) {
     areaServed: 'IN',
   };
 
+  const breadcrumbs = breadcrumbSchema([
+    { name: 'Home', url: '/' },
+    { name: 'Features', url: '/features' },
+    { name: labelFromMeta, url: featureUrl },
+  ]);
+
+  const featureProduct = productSchema({
+    name: `RestroBomb ${heroHeadline}`,
+    description: metaDescription || description,
+    offers: {
+      '@type': 'AggregateOffer',
+      priceCurrency: 'INR',
+      lowPrice: '999',
+      highPrice: '9599',
+      url: `https://restrobomb.com${featureUrl}`,
+    },
+  });
+
+  const tailFaqs = PAGE_FAQS[featureUrl] || [];
+  const faqSchema = tailFaqs.length > 0 ? faqPageSchema(tailFaqs) : null;
+
   return (
     <InnerPageLayout breadcrumbs={[{ label: 'Features', href: '/#features' }, { label: heroHeadline }]}>
       <StructuredData data={orgSchema} />
+      <StructuredData data={breadcrumbs} />
+      <StructuredData data={featureProduct} />
+      {faqSchema && <StructuredData data={faqSchema} />}
+
+      <div className="bg-[var(--color-surface)] pt-8">
+        <QuickAnswer
+          question={heroHeadline}
+          answer={metaDescription || description}
+        />
+      </div>
 
       {/* Hero */}
       <section className="bg-[var(--color-surface)] py-20 sm:py-28">
@@ -149,6 +187,37 @@ export default function FeatureDeepDivePage({ feature }) {
               title={`${heroHeadline} — FAQ`}
               subtitle="Common questions about this feature"
             />
+          </div>
+        </section>
+      )}
+
+      {/* Tail FAQ (from PAGE_FAQS) */}
+      {tailFaqs.length > 0 && (
+        <section className="bg-white py-16 sm:py-24">
+          <div className="mx-auto max-w-3xl px-5 sm:px-6">
+            <ScrollReveal>
+              <h2 className="mb-3 text-center text-2xl sm:text-3xl font-bold text-gray-900">
+                {heroHeadline} — Questions Owners Ask
+              </h2>
+              <p className="mb-10 text-center text-gray-500">
+                Quick answers about this feature.
+              </p>
+            </ScrollReveal>
+            <dl className="space-y-6">
+              {tailFaqs.map((f, i) => (
+                <div
+                  key={i}
+                  className="rounded-xl border border-gray-200 bg-gray-50 p-5 sm:p-6"
+                >
+                  <dt className="text-base sm:text-lg font-semibold text-gray-900">
+                    {f.question}
+                  </dt>
+                  <dd className="mt-2 text-sm sm:text-base text-gray-600 leading-relaxed">
+                    {f.answer}
+                  </dd>
+                </div>
+              ))}
+            </dl>
           </div>
         </section>
       )}

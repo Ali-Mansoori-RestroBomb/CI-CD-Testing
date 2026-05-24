@@ -6,34 +6,24 @@ import ScrollReveal from '@/components/ui/ScrollReveal';
 import Button from '@/components/ui/Button';
 import BlogCard from '@/components/BlogCard';
 import { BLOG_POSTS } from '@/data/blog/posts';
+import { blogPostingSchema, breadcrumbSchema } from '@/lib/seo/schema';
 
 export default function BlogLayout({ post, children }) {
   /* ---------- structured data ---------- */
-  const articleSchema = {
-    '@context': 'https://schema.org',
-    '@type': 'Article',
-    headline: post.title,
+  const articleSchema = blogPostingSchema({
+    title: post.title,
     description: post.metaDescription,
+    slug: post.slug,
     datePublished: post.dateISO,
     dateModified: post.dateISO,
-    author: {
-      '@type': 'Organization',
-      name: 'RestroBomb',
-      url: 'https://restrobomb.com',
-    },
-    publisher: {
-      '@type': 'Organization',
-      name: 'RestroBomb',
-      logo: {
-        '@type': 'ImageObject',
-        url: 'https://restrobomb.com/logo-wordmark.svg',
-      },
-    },
-    mainEntityOfPage: {
-      '@type': 'WebPage',
-      '@id': `https://restrobomb.com/blog/${post.slug}`,
-    },
-  };
+    author: 'RestroBomb Team',
+  });
+
+  const breadcrumbs = breadcrumbSchema([
+    { name: 'Home', url: '/' },
+    { name: 'Blog', url: '/blog' },
+    { name: post.title, url: `/blog/${post.slug}` },
+  ]);
 
   /* ---------- related posts ---------- */
   const relatedPosts = (post.relatedSlugs || [])
@@ -56,6 +46,7 @@ export default function BlogLayout({ post, children }) {
       breadcrumbs={[{ label: 'Blog', href: '/blog' }, { label: post.title }]}
     >
       <StructuredData data={articleSchema} />
+      <StructuredData data={breadcrumbs} />
 
       {/* ---- Article Header ---- */}
       <header className="bg-white pt-12 pb-8 sm:pt-16 sm:pb-12">

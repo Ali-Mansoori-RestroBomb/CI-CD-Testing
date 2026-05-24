@@ -5,6 +5,9 @@ import ScrollReveal from '@/components/ui/ScrollReveal';
 import Button from '@/components/ui/Button';
 import InnerPageLayout from '@/components/InnerPageLayout';
 import StructuredData from '@/components/StructuredData';
+import QuickAnswer from '@/components/QuickAnswer';
+import { breadcrumbSchema, faqPageSchema, articleSchema } from '@/lib/seo/schema';
+import { PAGE_FAQS } from '@/data/page-faqs';
 
 function StarRating({ filled = 1, total = 5 }) {
   return (
@@ -18,11 +21,14 @@ function StarRating({ filled = 1, total = 5 }) {
   );
 }
 
-export default function ComparisonDeepDive({ competitor }) {
+export default function ComparisonDeepDive({ competitor, slug: slugProp }) {
   const {
-    name, heroHeadline, heroSubtitle, realComplaints,
+    name, heroHeadline, heroSubtitle, realComplaints, metaTitle, metaDescription,
     comparisonRows, whySwitch, migrationSteps, priceRange,
   } = competitor;
+
+  const slug = slugProp || competitor.slug;
+  const vsUrl = `/vs/${slug}`;
 
   const orgSchema = {
     '@context': 'https://schema.org',
@@ -33,9 +39,49 @@ export default function ComparisonDeepDive({ competitor }) {
     areaServed: 'IN',
   };
 
+  const breadcrumbs = breadcrumbSchema([
+    { name: 'Home', url: '/' },
+    { name: 'Compare', url: '/#comparison' },
+    { name: `vs ${name}`, url: vsUrl },
+  ]);
+
+  const article = articleSchema({
+    title: metaTitle || `RestroBomb vs ${name}`,
+    description:
+      metaDescription ||
+      `Side-by-side comparison of RestroBomb and ${name}: pricing, features, reliability, and migration steps for Indian restaurants.`,
+    url: vsUrl,
+    datePublished: '2026-05-24',
+  });
+
+  const tailFaqs = PAGE_FAQS[vsUrl] || [];
+  const faqSchema = tailFaqs.length > 0 ? faqPageSchema(tailFaqs) : null;
+
+  // Build a concise QuickAnswer pulling from the first 1-2 whySwitch entries
+  const quickAnswerText = (() => {
+    const firstTwo = (whySwitch || []).slice(0, 2);
+    if (firstTwo.length === 0) {
+      return `RestroBomb is a flat-priced, cloud-native alternative to ${name} with QR ordering, KDS, AI Brain and inventory built in.`;
+    }
+    const parts = firstTwo
+      .map((w) => `${w.title.replace(/[—–]/g, '-')}: ${w.description}`)
+      .join(' ');
+    return `${parts} Plans from ₹999/mo, no commission, no lock-in.`;
+  })();
+
   return (
     <InnerPageLayout breadcrumbs={[{ label: 'Compare', href: '/#comparison' }, { label: `vs ${name}` }]}>
       <StructuredData data={orgSchema} />
+      <StructuredData data={breadcrumbs} />
+      <StructuredData data={article} />
+      {faqSchema && <StructuredData data={faqSchema} />}
+
+      <div className="bg-[var(--color-surface)] pt-8">
+        <QuickAnswer
+          question={`RestroBomb vs ${name}: which is better?`}
+          answer={quickAnswerText}
+        />
+      </div>
 
       {/* Hero */}
       <section className="bg-[var(--color-surface)] py-20 sm:py-28">
@@ -172,6 +218,37 @@ export default function ComparisonDeepDive({ competitor }) {
           </div>
         </div>
       </section>
+
+      {/* Tail FAQ (from PAGE_FAQS) */}
+      {tailFaqs.length > 0 && (
+        <section className="bg-white py-16 sm:py-24">
+          <div className="mx-auto max-w-3xl px-5 sm:px-6">
+            <ScrollReveal>
+              <h2 className="mb-3 text-center text-2xl sm:text-3xl font-bold text-gray-900">
+                RestroBomb vs {name} — FAQ
+              </h2>
+              <p className="mb-10 text-center text-gray-500">
+                Common questions about switching from {name}.
+              </p>
+            </ScrollReveal>
+            <dl className="space-y-6">
+              {tailFaqs.map((f, i) => (
+                <div
+                  key={i}
+                  className="rounded-xl border border-gray-200 bg-gray-50 p-5 sm:p-6"
+                >
+                  <dt className="text-base sm:text-lg font-semibold text-gray-900">
+                    {f.question}
+                  </dt>
+                  <dd className="mt-2 text-sm sm:text-base text-gray-600 leading-relaxed">
+                    {f.answer}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </section>
+      )}
 
       {/* CTA */}
       <section className="bg-surface-base py-16 sm:py-24">
