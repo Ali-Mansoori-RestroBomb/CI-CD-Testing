@@ -1,42 +1,29 @@
 "use client";
 
-import { motion, useScroll, useTransform } from "framer-motion";
-
 /**
- * Desktop-only blurred image backdrop that extends a scene's visual edge-to-edge.
+ * Static blurred-image backdrop. Desktop-only.
  *
- * NB: even when the scene foreground is a video, we use the still poster URL
- * for the backdrop. Decoding a duplicate copy of the video for the blurred
- * backdrop layer was the largest CPU/GPU cost on the page — dropping it to
- * a static image kept the cinematic look at a fraction of the runtime cost.
- *
- * The image still drifts (scale + y) with scroll so the backdrop doesn't read
- * as a flat decoration.
+ * No scroll-linked motion, no useScroll subscription. The browser paints
+ * this once when the scene mounts; thereafter it sits at constant opacity
+ * + scale + filter. Costs near-zero per scroll frame — purely a one-time
+ * paint cost. Restores cinematic atmosphere without the per-frame scroll
+ * tax the previous animated version had.
  */
-export default function AmbientBackdrop({ src, type, target, poster }) {
-  const { scrollYProgress } = useScroll({ target, offset: ["start end", "end start"] });
-  const scale = useTransform(scrollYProgress, [0, 1], [1, 1.04]);
-  const y = useTransform(scrollYProgress, [0, 1], ["0%", "-2%"]);
-
-  // Always use an image. For video scenes the caller passes the poster URL.
-  const imgSrc = type === "video" ? (poster || null) : src;
-
-  if (!imgSrc) return null;
-
+export default function AmbientBackdrop({ src }) {
+  if (!src) return null;
   return (
-    <motion.div
+    <div
       aria-hidden="true"
-      style={{ scale, y, willChange: "transform" }}
       className="absolute inset-0 hidden lg:block overflow-hidden pointer-events-none"
     >
       <img
-        src={imgSrc}
+        src={src}
         alt=""
         loading="lazy"
         decoding="async"
-        className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-40 saturate-50 scale-110"
+        className="absolute inset-0 w-full h-full object-cover blur-3xl opacity-30 saturate-50 scale-125"
       />
-      <div className="absolute inset-0 bg-surface-base/40" />
-    </motion.div>
+      <div className="absolute inset-0 bg-surface-base/55" />
+    </div>
   );
 }

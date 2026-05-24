@@ -2,6 +2,7 @@
 
 import { useRef } from "react";
 import { useScroll } from "framer-motion";
+import AmbientBackdrop from "./AmbientBackdrop";
 import ParticleLayer from "./ParticleLayer";
 import SceneVideo from "./SceneVideo";
 import SceneStill from "./SceneStill";
@@ -48,6 +49,9 @@ export default function PinnedScene({ scene, initialVisible = false }) {
       <h2 className="sr-only">{scene.narrative}</h2>
 
       <div className="sticky top-0 h-screen w-full overflow-hidden bg-black">
+        {/* Static blurred-image atmosphere — no scroll subscription, painted once */}
+        <AmbientBackdrop src={scene.video?.poster || scene.still?.src} />
+
         {scene.chapter && (
           <ChapterMarker
             label={scene.chapter}

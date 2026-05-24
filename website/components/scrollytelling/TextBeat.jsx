@@ -1,21 +1,30 @@
 "use client";
 
 import { motion, useTransform } from "framer-motion";
+import ScrubText from "./ScrubText";
 
 /**
  * A single staged text reveal inside a pinned scene.
  *
- * Receives scrollYProgress from the parent PinnedScene (one shared subscriber
- * per scene, not one per beat). Animation is a whole-block fade + small
- * y-translate + scale — no per-character animation, no mix-blend-mode,
- * no filter. Cheap to render, smooth at 60fps even on mid-tier Android.
+ * Two behaviors:
  *
- * range: [inStart, holdStart, holdEnd, outEnd] in 0-1 of section scroll
+ *   HERO BEAT  (size:"huge" + position:"center" + tone:"primary")
+ *     - Text starts at ~1.4× scale, shrinks down to base size as scroll
+ *       progresses — Apple's "title becomes caption" landing.
+ *     - Letters assemble with stagger via ScrubText (1 motion value/char).
+ *     - Scrim fades in AFTER text lands, so text reads clean against
+ *       video first, then crystallises.
+ *
+ *   STANDARD BEAT  (everything else)
+ *     - Whole-block fade + small y-translate. No per-char animation.
+ *     - Lightweight; ~3 motion values total.
+ *
+ * Receives scrollYProgress from parent PinnedScene (one shared subscriber).
  */
 
 const SIZE_CLASS = {
-  huge: "text-5xl sm:text-7xl lg:text-9xl leading-[0.95] tracking-tight",
-  large: "text-3xl sm:text-5xl lg:text-7xl leading-[1.05] tracking-tight",
+  huge: "text-6xl sm:text-8xl lg:text-[9rem] leading-[0.94] tracking-tight",
+  large: "text-3xl sm:text-5xl lg:text-7xl leading-[1.02] tracking-tight",
   medium: "text-xl sm:text-2xl lg:text-3xl leading-tight",
 };
 
@@ -42,10 +51,68 @@ const SCRIM_CLASS = {
 
 const SHADOW_STYLE = {
   textShadow:
-    "0 1px 0 rgba(0,0,0,0.95), 0 2px 8px rgba(0,0,0,0.92), 0 4px 28px rgba(0,0,0,0.85)",
+    "0 1px 0 rgba(0,0,0,0.95), 0 2px 8px rgba(0,0,0,0.92), 0 4px 28px rgba(0,0,0,0.85), 0 0 80px rgba(0,0,0,0.6)",
 };
 
+function isHero(beat) {
+  return beat.size === "huge" && beat.position === "center" && beat.tone !== "diegetic";
+}
+
 export default function TextBeat({ beat, scrollYProgress }) {
+  if (isHero(beat)) {
+    return <HeroBeat beat={beat} scrollYProgress={scrollYProgress} />;
+  }
+  return <StandardBeat beat={beat} scrollYProgress={scrollYProgress} />;
+}
+
+/* ── HERO BEAT ── */
+
+function HeroBeat({ beat, scrollYProgress }) {
+  const [inStart, holdStart, holdEnd, outEnd] = beat.range;
+
+  // Scale: start big (filling viewport), shrink to base size by holdStart.
+  // Just one transform on the parent <p>, very cheap.
+  const scale = useTransform(
+    scrollYProgress,
+    [inStart, holdStart, holdEnd, outEnd],
+    [1.45, 1.0, 1.0, 0.94]
+  );
+
+  // Scrim fades in slightly AFTER the text has begun assembling — so the
+  // first letters appear clean over the video before the scrim crystallises.
+  const scrimOpacity = useTransform(
+    scrollYProgress,
+    [inStart + (holdStart - inStart) * 0.4, holdStart, holdEnd, outEnd],
+    [0, 0.92, 0.92, 0]
+  );
+
+  return (
+    <>
+      <motion.div
+        style={{ opacity: scrimOpacity }}
+        aria-hidden="true"
+        className={`absolute inset-0 pointer-events-none ${SCRIM_CLASS.center}`}
+      />
+
+      <div className="absolute inset-0 flex justify-center items-center pointer-events-none px-6">
+        <motion.p
+          style={{ scale, ...SHADOW_STYLE, willChange: "transform" }}
+          className={`font-display uppercase ${SIZE_CLASS[beat.size]} ${TONE_CLASS[beat.tone]} text-center max-w-5xl`}
+        >
+          <ScrubText
+            text={beat.text}
+            scrollYProgress={scrollYProgress}
+            range={beat.range}
+          />
+        </motion.p>
+      </div>
+    </>
+  );
+}
+
+/* ── STANDARD BEAT ── */
+
+function StandardBeat({ beat, scrollYProgress }) {
   const [inStart, holdStart, holdEnd, outEnd] = beat.range;
 
   const opacity = useTransform(
@@ -68,7 +135,6 @@ export default function TextBeat({ beat, scrollYProgress }) {
 
   return (
     <>
-      {/* Scrim fades together with the text — single shared opacity value */}
       <motion.div
         style={{ opacity }}
         aria-hidden="true"
