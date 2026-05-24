@@ -1,0 +1,40 @@
+[
+  {
+    "title": "Bombay Canteen",
+    "latitude": 19.0144,
+    "longitude": 72.8260,
+    "place_id": "ChIJtest11111111111111",
+    "category": "Restaurant, Indian, Modern Indian",
+    "address": "Kamala Mills, Lower Parel, Mumbai 400013",
+    "neighborhood": "Lower Parel",
+    "rating": 4.5,
+    "reviews_count": 8543
+  },
+  {
+    "title": "Olive Bar & Kitchen",
+    "latitude": 19.0664,
+    "longitude": 72.8244,
+    "place_id": "ChIJtest22222222222222",
+    "category": "Restaurant, Mediterranean, European",
+    "address": "Pali Hill, Bandra West, Mumbai 400050",
+    "neighborhood": "Bandra West",
+    "rating": 4.3,
+    "reviews_count": 5421
+  },
+  {
+    "title": "Toto's Garage",
+    "latitude": 19.0612,
+    "longitude": 72.8348,
+    "place_id": "ChIJtest33333333333333",
+    "category": "Bar, Pub Food",
+    "address": "Hill Road, Bandra West, Mumbai 400050",
+    "neighborhood": "Bandra West",
+    "rating": 4.1,
+    "reviews_count": 2890
+  },
+  {
+    "title": "Missing Coords Place",
+    "place_id": "ChIJbroken000000",
+    "category": "Restaurant"
+  }
+]
