@@ -29,7 +29,7 @@ const FinderRestaurantSchema = new Schema(
       seatingType: String,
       noiseLevel: { type: String, enum: ['quiet', 'moderate', 'lively'], default: 'moderate' },
       groupFriendly: { type: Boolean, default: true },
-      _enrichment: {
+      enrichment: {
         source: String,
         confidence: { type: Number, default: 0, min: 0, max: 1 },
         sampledReviewIds: [String],
