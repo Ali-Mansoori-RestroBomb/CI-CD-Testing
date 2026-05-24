@@ -5,8 +5,9 @@ export function generateStaticParams() {
   return Object.keys(BLOG_POSTS).map((slug) => ({ slug }));
 }
 
-export function generateMetadata({ params }) {
-  const post = BLOG_POSTS[params.slug];
+export async function generateMetadata({ params }) {
+  const { slug } = await params;
+  const post = BLOG_POSTS[slug];
   if (!post) return {};
   return {
     title: post.metaTitle,
@@ -19,8 +20,9 @@ export function generateMetadata({ params }) {
   };
 }
 
-export default function BlogPost({ params }) {
-  const post = BLOG_POSTS[params.slug];
+export default async function BlogPost({ params }) {
+  const { slug } = await params;
+  const post = BLOG_POSTS[slug];
   if (!post) return <div>Post not found</div>;
 
   const enrichedPost = {
