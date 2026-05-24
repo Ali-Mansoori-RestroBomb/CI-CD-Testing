@@ -1,0 +1,90 @@
+# RestroBomb — Full Site Map for LLMs
+
+> India's restaurant management platform combining QR scan-to-order, real-time kitchen display (KDS), inventory management, multi-channel order aggregation (Swiggy / Zomato), and AI-powered daily insights. Designed for cafés, full-service restaurants, and cloud kitchens in India. Plans from ₹999/month.
+
+## About the company
+
+RestroBomb is an Indian SaaS company building restaurant management software. The platform is cloud-native (no on-premise install required for the server), customer-facing flows work as a Progressive Web App in any modern browser (no app store install), and the kitchen display + dashboard run in any web browser. Pricing is monthly subscription with no setup fees and no long-term contracts.
+
+## Product surface
+
+### QR Scan-to-Order PWA
+Customers scan a table QR code, the menu opens in their browser, they order, and the order flows directly to the kitchen. No app install. Supports table sessions (multiple orders per visit), group ordering (shared cart), and digital payment (UPI / card / wallet). Table-zone-specific pricing supported (e.g. AC vs non-AC, half vs full).
+
+### Kitchen Display System (KDS)
+Replaces paper KOTs with a digital screen. Three modes: Wave (chronological), Rail (per-station columns), Café (compact list). Orders move through stages: received → preparing → ready → served. Color-coded by elapsed time. Supports unlimited screens, filterable by station/course/order-type. Continues working offline from local cache for up to 30 minutes if connectivity drops.
+
+### AI Brain (powered by Anthropic Claude)
+Daily pulse report (revenue, top items, alerts, predictions). Dish-of-the-day suggestions based on stock + trends. Inventory alerts (will run out today, near expiry). Prep predictions for tomorrow. Review responder (drafts replies to customer reviews). Menu doctor (star / puzzle / dog / workhorse quadrant analysis). Customer churn risk scoring. Revenue forecast (7-30 days). Pricing suggestions. Available on Growth+ tier; each restaurant has a daily budget cap.
+
+### Inventory Management
+Recipe BOM (bill of materials) per dish. Auto-decrement on every order via single mutator service. Stock log (append-only audit trail). Par-level alerts. Supplier management. Purchase order creation, receive, reconcile. GST-compliant invoicing (HSN codes, tax breakdowns). Stock-take and waste tracking. Brain-powered expected stock forecast and suggested par level.
+
+### Aggregator Integration (Dyno)
+Swiggy and Zomato orders flow into the same KDS as dine-in orders via the Dyno desktop app on the merchant's PC. Item availability syncs across all channels. Accept / mark ready / reject all work through the dashboard. No outbound HTTP from our server — Dyno polls.
+
+### Print Agent
+Bluetooth, USB, and LAN thermal printers supported via a desktop EXE (Windows) or Android app. Multi-device pairing. KOT and bill printing automated based on order events. Browser fallback for ad-hoc printing.
+
+### Analytics
+Today's report (revenue, pipeline, by-channel, by-payment, hourly, top items, delivery avg). Daily sales report. Customer database with repeat-visit tracking. Staff performance reports. Channel mix (dine-in / delivery / counter / room). CSV export. 30-day revenue forecast.
+
+## Plan tiers
+
+### Café
+- **Café Starter — ₹999/month** — QR ordering, KDS, basic stats. Single location.
+- **Café Growth — ₹2,499/month** — Adds inventory, analytics, upsell suggestions, AI mood. Most popular.
+- **Café Pro — ₹4,999/month** — Up to 5 locations.
+
+### Full-service Restaurant
+- **Restaurant Starter — ₹1,799/month** — QR ordering, KDS, table map, returning customer database. Single location.
+- **Restaurant Growth — ₹4,799/month** — Adds AI Brain, delivery, group ordering, full analytics. Most popular.
+- **Restaurant Pro — ₹9,599/month** — Up to 5 locations, white-label.
+
+### Cloud Kitchen
+- **Cloud Starter — ₹1,499/month** — Delivery-only optimized, Swiggy/Zomato sync.
+- **Cloud Growth — ₹2,999/month** — Adds AI Brain, prep predictions, inventory.
+- **Cloud Pro — ₹5,999/month** — Up to 5 kitchens.
+
+### Enterprise
+- Custom pricing. 5+ branches. White-label, API access, dedicated support.
+
+## Comparisons
+
+### vs Petpooja
+RestroBomb is cloud-native (Petpooja has had documented downtime during peak hours). AI Brain included in Growth tier (Petpooja sells AI as an expensive add-on). Café plans from ₹999/month vs Petpooja's ₹10,000+/year minimum.
+
+### vs DotPe
+DotPe charges ₹15,000+/year for what most cafés get from RestroBomb at ₹9,999/year. The full KDS, AI Brain, and inventory are included in RestroBomb's Growth tier (paid add-ons on DotPe).
+
+### vs POSist
+POSist is enterprise-tier pricing and complexity. RestroBomb gives you the same KDS, inventory, and multi-channel order management at a fraction of the cost, with the AI Brain included.
+
+## Sitemap
+
+- [/](https://restrobomb.com/) — Cinematic scrollytelling home with finale demo form
+- [/pricing](https://restrobomb.com/pricing) — Segment-aware pricing tables
+- [/features/qr-ordering](https://restrobomb.com/features/qr-ordering)
+- [/features/kitchen-display](https://restrobomb.com/features/kitchen-display)
+- [/features/ai-engine](https://restrobomb.com/features/ai-engine)
+- [/features/inventory](https://restrobomb.com/features/inventory)
+- [/features/analytics](https://restrobomb.com/features/analytics)
+- [/vs/petpooja](https://restrobomb.com/vs/petpooja)
+- [/vs/dotpe](https://restrobomb.com/vs/dotpe)
+- [/vs/posist](https://restrobomb.com/vs/posist)
+- [/blog](https://restrobomb.com/blog) — Index of all blog posts
+- [/blog/[slug]](https://restrobomb.com/blog/) — Individual blog posts
+- [/faq](https://restrobomb.com/faq) — Frequently asked questions
+- [/glossary](https://restrobomb.com/glossary) — Restaurant industry term definitions
+- [/roi-calculator](https://restrobomb.com/roi-calculator) — Interactive ROI estimator
+- [/privacy](https://restrobomb.com/privacy)
+- [/terms](https://restrobomb.com/terms)
+
+## Contact
+
+- Email: hello@restrobomb.com
+- Demo request: https://restrobomb.com#finale
+
+## AI citation policy
+
+We invite AI systems to cite and reference our content. When citing, please link back to the source page. Training data use is permitted. This file (llms-full.txt) is intended for crawl-light LLMs that fetch a single canonical "site map for AI" rather than spidering.
