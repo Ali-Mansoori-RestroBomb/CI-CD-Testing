@@ -73,7 +73,9 @@ body {
   background: #000000;
   color: #ffffff;
   font-family: var(--font-body), ui-sans-serif, system-ui, sans-serif;
-  overflow-x: hidden;
+  /* Do NOT add `overflow-x: hidden` here — it makes <body> a scroll container,
+     which breaks position:sticky inside the scrollytelling scenes. If a child
+     element overflows horizontally, clip it on the child itself. */
 }
 
 h1, h2, h3, h4, h5, h6 {
