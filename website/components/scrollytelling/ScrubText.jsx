@@ -100,18 +100,16 @@ function ScrubChar({
   startX,
   startRotate,
 }) {
+  // Three transforms per char (was five). Dropped the per-char blur filter —
+  // filter triggers paint not composite, was the biggest scrub cost. Dropped
+  // x (subtle, costly). Kept opacity + y + rotate for the "letters falling
+  // into place" feel.
   const opacity = useTransform(scrollYProgress, [charStart, charEnd], [0, 1]);
   const y = useTransform(scrollYProgress, [charStart, charEnd], [startY, 0]);
-  const x = useTransform(scrollYProgress, [charStart, charEnd], [startX, 0]);
   const rotate = useTransform(
     scrollYProgress,
     [charStart, charEnd],
     [startRotate, 0]
-  );
-  const blur = useTransform(
-    scrollYProgress,
-    [charStart, charEnd],
-    ["blur(6px)", "blur(0px)"]
   );
 
   return (
@@ -119,11 +117,9 @@ function ScrubChar({
       style={{
         opacity,
         y,
-        x,
         rotate,
-        filter: blur,
         display: "inline-block",
-        willChange: "transform, opacity, filter",
+        willChange: "transform, opacity",
       }}
     >
       {char}
