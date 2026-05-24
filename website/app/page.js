@@ -2,6 +2,9 @@ import Nav from "@/components/Nav";
 import Foot from "@/components/Foot";
 import SmashCutBreak from "@/components/scrollytelling/SmashCutBreak";
 import FinaleCTA from "@/components/scrollytelling/FinaleCTA";
+import SmoothScroll from "@/components/scrollytelling/SmoothScroll";
+import ScrollProgress from "@/components/scrollytelling/ScrollProgress";
+import SceneCounter from "@/components/scrollytelling/SceneCounter";
 import Scene01Door from "./(home)/_scenes/Scene01Door";
 import Scene02WrongOrder from "./(home)/_scenes/Scene02WrongOrder";
 import Scene03PassFire from "./(home)/_scenes/Scene03PassFire";
@@ -138,6 +141,9 @@ export default function Home() {
       >
         Skip to demo form
       </a>
+      <SmoothScroll />
+      <ScrollProgress />
+      <SceneCounter />
       <Nav variant="transparent" />
 
       {/* Act I — Before */}

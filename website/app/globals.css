@@ -155,3 +155,30 @@ h1, h2, h3, h4, h5, h6 {
 /* Note: do NOT add `content-visibility: auto` to .scene-section — it creates a
    containing block that breaks the `position: sticky` pinning inside PinnedScene.
    Each scene's sticky stage is what makes the scrollytelling effect work. */
+
+/* GPU-promote the sticky scene stages so the browser compositor handles their
+   transform/opacity changes on a separate layer. Cuts paint cost dramatically
+   during scrub-heavy scrolling. */
+.scene-section > div {
+  will-change: transform;
+  transform: translateZ(0);
+}
+
+/* Lenis: when smooth scroll is active, html gets a class. Disable native
+   smoothing to avoid double-interpolation. */
+html.lenis,
+html.lenis body {
+  height: auto;
+}
+html.lenis {
+  scroll-behavior: auto !important;
+}
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+.lenis.lenis-smooth [data-lenis-prevent] {
+  overscroll-behavior: contain;
+}
+.lenis.lenis-stopped {
+  overflow: clip;
+}

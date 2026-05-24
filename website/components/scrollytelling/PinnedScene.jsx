@@ -47,6 +47,7 @@ export default function PinnedScene({ scene, initialVisible = false }) {
           <AmbientBackdrop
             src={scene.ambient.src}
             type={scene.ambient.type}
+            poster={scene.video?.poster || scene.still?.src}
             target={sectionRef}
           />
         )}
