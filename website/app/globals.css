@@ -145,3 +145,64 @@ h1, h2, h3, h4, h5, h6 {
 .scroll-chevron {
   animation: bounce-down 2s ease-in-out infinite;
 }
+
+.particles { mix-blend-mode: screen; }
+
+.particles--rain::before,
+.particles--rain::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(180deg, transparent 95%, rgba(180, 200, 220, 0.4) 100%);
+  background-size: 3px 80px;
+  animation: rainFall 0.6s linear infinite;
+}
+.particles--rain::after {
+  background-size: 2px 60px;
+  animation-duration: 0.4s;
+  opacity: 0.6;
+}
+
+@keyframes rainFall {
+  from { background-position: 0 0; }
+  to { background-position: 0 80px; }
+}
+
+.particles--steam {
+  background-image: radial-gradient(ellipse at 20% 80%, rgba(255, 240, 220, 0.15), transparent 50%),
+                    radial-gradient(ellipse at 70% 70%, rgba(255, 200, 180, 0.1), transparent 50%);
+  animation: steamDrift 12s ease-in-out infinite alternate;
+}
+
+@keyframes steamDrift {
+  from { background-position: 0 0, 0 0; }
+  to { background-position: 30px -40px, -20px -60px; }
+}
+
+.particles--dust {
+  background-image: radial-gradient(circle at 30% 30%, rgba(255, 220, 180, 0.04) 1px, transparent 1px);
+  background-size: 60px 60px;
+  animation: dustFloat 30s linear infinite;
+}
+
+@keyframes dustFloat {
+  from { background-position: 0 0; }
+  to { background-position: 60px 60px; }
+}
+
+.particles--lamp-flicker {
+  background: radial-gradient(circle at 50% 30%, rgba(255, 200, 100, 0.1), transparent 60%);
+  animation: lampFlicker 4s ease-in-out infinite;
+}
+
+@keyframes lampFlicker {
+  0%, 100% { opacity: 0.7; }
+  50% { opacity: 1; }
+  52% { opacity: 0.6; }
+  54% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .particles { display: none; }
+}
