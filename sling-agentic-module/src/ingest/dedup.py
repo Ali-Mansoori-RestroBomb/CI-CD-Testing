@@ -53,6 +53,7 @@ def merge_records(group: list[IngestedRestaurant]) -> dict:
     sources = {}
     for r in group:
         entry = {"fetchedAt": now}
+        raw = r.raw or {}
         if r.source == "osm":
             entry["id"] = r.source_id
         else:
@@ -60,11 +61,38 @@ def merge_records(group: list[IngestedRestaurant]) -> dict:
             entry["reviewCount"] = r.review_count
             if r.source == "google":
                 entry["placeId"] = r.source_id
+                # Persist rich gosom fields for downstream LLM enrichment + UI display.
+                entry["description"] = raw.get("description") or ""
+                entry["categories"] = raw.get("categories") or []
+                entry["priceRange"] = raw.get("price_range") or ""
+                entry["phone"] = raw.get("phone") or ""
+                entry["website"] = raw.get("web_site") or ""
+                entry["address"] = raw.get("address") or ""
+                # Top 8 reviews trimmed to text + rating.
+                reviews_raw = raw.get("user_reviews_extended") or raw.get("user_reviews") or []
+                entry["reviews"] = [
+                    {
+                        "text": ((rv.get("text") or rv.get("review") or "")[:600]),
+                        "rating": rv.get("rating"),
+                        "author": rv.get("name") or rv.get("author") or "",
+                    }
+                    for rv in reviews_raw[:8]
+                    if (rv.get("text") or rv.get("review"))
+                ]
+                # Popular-times structure is small enough to keep whole — used
+                # for occasion-fit scoring later.
+                entry["popularTimes"] = raw.get("popular_times") or {}
+                # Top 5 photo URLs only.
+                images_raw = raw.get("images") or []
+                entry["photoUrls"] = [
+                    img.get("image") for img in images_raw[:5] if img.get("image")
+                ]
+                entry["openHours"] = raw.get("open_hours") or {}
             elif r.source == "zomato":
-                entry["url"] = r.raw.get("url", "")
-                entry["facets"] = r.raw.get("facets", {})
+                entry["url"] = raw.get("url", "")
+                entry["facets"] = raw.get("facets", {})
             elif r.source == "swiggy":
-                entry["url"] = r.raw.get("url", "")
+                entry["url"] = raw.get("url", "")
         sources[r.source] = entry
 
     cuisines = sorted({c for r in group for c in r.cuisines})
