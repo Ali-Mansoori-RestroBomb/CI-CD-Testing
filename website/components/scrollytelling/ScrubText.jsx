@@ -100,24 +100,18 @@ function ScrubChar({
   startX,
   startRotate,
 }) {
-  // Three transforms per char (was five). Dropped the per-char blur filter —
-  // filter triggers paint not composite, was the biggest scrub cost. Dropped
-  // x (subtle, costly). Kept opacity + y + rotate for the "letters falling
-  // into place" feel.
+  // Two transforms per char (was five originally, then three). Just opacity
+  // + y. Letters fade up into place with stagger — visually almost identical
+  // to the rotation version but ~30% fewer motion values active during
+  // scroll. The big win for smoothness.
   const opacity = useTransform(scrollYProgress, [charStart, charEnd], [0, 1]);
   const y = useTransform(scrollYProgress, [charStart, charEnd], [startY, 0]);
-  const rotate = useTransform(
-    scrollYProgress,
-    [charStart, charEnd],
-    [startRotate, 0]
-  );
 
   return (
     <motion.span
       style={{
         opacity,
         y,
-        rotate,
         display: "inline-block",
         willChange: "transform, opacity",
       }}

@@ -21,11 +21,12 @@ export default function SmoothScroll() {
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
 
     const lenis = new Lenis({
-      lerp: 0.10,
-      duration: 1.1,
+      lerp: 0.18,
+      duration: 0.8,
       smoothWheel: true,
       wheelMultiplier: 1.0,
       touchMultiplier: 1.4,
+      syncTouch: false,
     });
 
     let rafId;

@@ -5,6 +5,7 @@ import FinaleCTA from "@/components/scrollytelling/FinaleCTA";
 import SmoothScroll from "@/components/scrollytelling/SmoothScroll";
 import ScrollProgress from "@/components/scrollytelling/ScrollProgress";
 import SceneCounter from "@/components/scrollytelling/SceneCounter";
+import LazyScene from "@/components/scrollytelling/LazyScene";
 import Scene01Door from "./(home)/_scenes/Scene01Door";
 import Scene02WrongOrder from "./(home)/_scenes/Scene02WrongOrder";
 import Scene03PassFire from "./(home)/_scenes/Scene03PassFire";
@@ -146,20 +147,23 @@ export default function Home() {
       <SceneCounter />
       <Nav variant="transparent" />
 
-      {/* Act I — Before */}
+      {/* Act I — Before. Scene 01 mounts eagerly so it can be the LCP
+          element. Scenes 2-8 defer-mount via LazyScene — each only hydrates
+          when the user gets within ~1 viewport, cutting initial JS work and
+          memory pressure dramatically. */}
       <Scene01Door />
-      <Scene02WrongOrder />
-      <Scene03PassFire />
-      <Scene04Ledger />
+      <LazyScene height="300vh"><Scene02WrongOrder /></LazyScene>
+      <LazyScene height="300vh"><Scene03PassFire /></LazyScene>
+      <LazyScene height="300vh"><Scene04Ledger /></LazyScene>
 
       {/* Act break */}
-      <SmashCutBreak />
+      <LazyScene height="200vh"><SmashCutBreak /></LazyScene>
 
       {/* Act II — After */}
-      <Scene05Scan />
-      <Scene06Kds />
-      <Scene07Brain />
-      <Scene08Chai />
+      <LazyScene height="300vh"><Scene05Scan /></LazyScene>
+      <LazyScene height="300vh"><Scene06Kds /></LazyScene>
+      <LazyScene height="300vh"><Scene07Brain /></LazyScene>
+      <LazyScene height="300vh"><Scene08Chai /></LazyScene>
 
       {/* Finale */}
       <FinaleCTA />
