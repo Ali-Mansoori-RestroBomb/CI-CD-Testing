@@ -1,4 +1,6 @@
 import Link from 'next/link';
+import Nav from '@/components/Nav';
+import Foot from '@/components/Foot';
 
 export const metadata = {
   title: 'Terms of Service — RestroBomb',
@@ -7,8 +9,10 @@ export const metadata = {
 
 export default function TermsPage() {
   return (
-    <main className="min-h-screen bg-dark text-white">
-      <div className="mx-auto max-w-3xl px-6 py-16">
+    <>
+      <Nav variant="solid" />
+      <main className="pt-16 min-h-screen bg-surface-base text-text-primary">
+        <div className="mx-auto max-w-3xl px-6 py-16">
         <Link href="/" className="text-sm text-primary-400 hover:text-primary-300 mb-8 inline-block">
           ← Back to Home
         </Link>
@@ -72,7 +76,9 @@ export default function TermsPage() {
             </p>
           </section>
         </div>
-      </div>
-    </main>
+        </div>
+      </main>
+      <Foot variant="full" />
+    </>
   );
 }
