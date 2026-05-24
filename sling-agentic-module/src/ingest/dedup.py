@@ -69,15 +69,19 @@ def merge_records(group: list[IngestedRestaurant]) -> dict:
                 entry["website"] = raw.get("web_site") or ""
                 entry["address"] = raw.get("address") or ""
                 # Top 8 reviews trimmed to text + rating.
+                # gosom's review dicts use PascalCase: Name, Description, Rating, When.
+                # Older / alternate shapes use lowercase too — accept both.
                 reviews_raw = raw.get("user_reviews_extended") or raw.get("user_reviews") or []
                 entry["reviews"] = [
                     {
-                        "text": ((rv.get("text") or rv.get("review") or "")[:600]),
-                        "rating": rv.get("rating"),
-                        "author": rv.get("name") or rv.get("author") or "",
+                        "text": (
+                            rv.get("Description") or rv.get("text") or rv.get("review") or ""
+                        )[:600],
+                        "rating": rv.get("Rating") or rv.get("rating"),
+                        "author": rv.get("Name") or rv.get("name") or rv.get("author") or "",
                     }
                     for rv in reviews_raw[:8]
-                    if (rv.get("text") or rv.get("review"))
+                    if (rv.get("Description") or rv.get("text") or rv.get("review"))
                 ]
                 # Popular-times structure is small enough to keep whole — used
                 # for occasion-fit scoring later.
