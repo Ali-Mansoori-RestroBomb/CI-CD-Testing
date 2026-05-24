@@ -1,46 +1,147 @@
 """Google Maps scraper wrapper.
 
-Calls the gosom/google-maps-scraper binary (or a Playwright fallback)
-and converts its JSON output to IngestedRestaurant.
+Calls the gosom/google-maps-scraper binary (https://github.com/gosom/google-maps-scraper)
+and converts its JSON Lines output to IngestedRestaurant.
 
 This is gray-area per Google ToS. See spec §9 risk acknowledgement.
+
+gosom output quirks:
+- Field is `longtitude` (sic) — typo upstream we have to mirror, fallback to `longitude`.
+- Rating field is `review_rating`, not `rating`. Review count is `review_count`.
+- Output is JSONL (one record per line), not a single JSON array.
 """
 import json
+import os
+import re
 import subprocess
+import tempfile
+from pathlib import Path
 from typing import Iterator
 from src.ingest.schemas import IngestedRestaurant
 
-BIN = "google-maps-scraper"  # adjust if installed elsewhere
+# Allow override via env var so the binary can live anywhere.
+BIN = os.environ.get("GOOGLE_MAPS_SCRAPER_BIN", "/Users/dashdub/go/bin/google-maps-scraper")
+
+# Address segment parsing — Indian addresses commonly end with "<neighborhood>, <city>, <state> <pincode>"
+_PINCODE_RE = re.compile(r"\b\d{6}\b")
 
 
-def scrape(query: str, limit: int = 50) -> list[IngestedRestaurant]:
-    result = subprocess.run(
-        [BIN, "-input", query, "-results", str(limit), "-json"],
-        capture_output=True, text=True, timeout=600, check=True
-    )
-    data = json.loads(result.stdout)
-    return list(parse_scraper_output(data))
+def scrape(query: str, geo: str | None = None, zoom: int = 15, exit_on_inactivity: str = "90s") -> list[IngestedRestaurant]:
+    """Run the gosom binary for a single query string and return parsed records.
+
+    geo: optional 'lat,lng' string to bias the search center.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        input_path = Path(tmp) / "queries.txt"
+        output_path = Path(tmp) / "results.json"
+        input_path.write_text(query.strip() + "\n")
+        cmd = [
+            BIN,
+            "-input", str(input_path),
+            "-results", str(output_path),
+            "-json",
+            "-zoom", str(zoom),
+            "-exit-on-inactivity", exit_on_inactivity,
+            "-c", "2",
+        ]
+        if geo:
+            cmd += ["-geo", geo]
+        subprocess.run(cmd, capture_output=True, text=True, timeout=900, check=True)
+        return list(parse_scraper_output_file(output_path))
+
+
+def parse_scraper_output_file(path: str | os.PathLike) -> Iterator[IngestedRestaurant]:
+    """Parse a JSONL file produced by gosom."""
+    items = []
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                items.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    yield from parse_scraper_output(items)
+
+
+def _area_from_address(address: str) -> str:
+    """Pick neighborhood from a full Indian address.
+    'Shop No, X, opp. Gym, Pali Naka West, Bandra West, Mumbai, Maharashtra 400050'
+      → 'Bandra West'
+    'Kamala Mills, Lower Parel, Mumbai 400013' → 'Lower Parel'
+    Heuristic: walk segments from the right; drop pincode/state/city; return first
+    non-trivial segment intact.
+    """
+    if not address:
+        return "Unknown"
+    parts = [p.strip() for p in address.split(",") if p.strip()]
+    if not parts:
+        return "Unknown"
+    skip_terms = {"mumbai", "maharashtra", "india"}
+    for p in reversed(parts):
+        # Strip pincode digits from the segment itself.
+        without_pin = _PINCODE_RE.sub("", p).strip()
+        if not without_pin:
+            continue
+        if without_pin.lower() in skip_terms:
+            continue
+        return without_pin
+    return parts[0]
+
+
+def _price_band(price_range: str | None) -> str:
+    """Map '₹400–1,200' → 'value' | 'mid' | 'premium'."""
+    if not price_range:
+        return "mid"
+    digits = re.findall(r"\d[\d,]*", price_range)
+    if not digits:
+        return "mid"
+    try:
+        low = int(digits[0].replace(",", ""))
+    except ValueError:
+        return "mid"
+    if low < 500:
+        return "value"
+    if low <= 1500:
+        return "mid"
+    return "premium"
 
 
 def parse_scraper_output(items: list[dict]) -> Iterator[IngestedRestaurant]:
     for it in items:
         name = it.get("title") or it.get("name")
-        lat, lng = it.get("latitude"), it.get("longitude")
-        if not (name and lat and lng):
+        # gosom has a typo: 'longtitude'. Also accept 'longitude' for tests.
+        lat = it.get("latitude")
+        lng = it.get("longtitude") if it.get("longtitude") is not None else it.get("longitude")
+        if not (name and lat is not None and lng is not None):
             continue
         place_id = it.get("place_id") or it.get("placeId") or it.get("data_id")
         if not place_id:
             continue
+
+        # Cuisines: prefer the `categories` list if present, else split `category` string.
+        cuisines = it.get("categories")
+        if not cuisines:
+            cuisines = [c.strip() for c in (it.get("category") or "").split(",") if c.strip()]
+        # Drop generic 'Restaurant' if there are more specific tags alongside it.
+        if len(cuisines) > 1:
+            cuisines = [c for c in cuisines if c.lower() != "restaurant"]
+
+        rating = it.get("review_rating") or it.get("rating")
+        review_count = it.get("review_count") or it.get("reviews_count") or it.get("reviewsCount")
+
         yield IngestedRestaurant(
             name=name,
-            area=it.get("neighborhood") or it.get("address", "Unknown").split(",")[0],
+            area=_area_from_address(it.get("address", "")) or it.get("neighborhood") or "Unknown",
             city="mumbai",
             lat=float(lat),
             lng=float(lng),
-            cuisines=[c.strip() for c in (it.get("category") or "").split(",") if c.strip()],
-            rating=it.get("rating"),
-            review_count=it.get("reviews_count") or it.get("reviewsCount"),
+            cuisines=cuisines,
+            price_band=_price_band(it.get("price_range")),
+            rating=float(rating) if rating else None,
+            review_count=int(review_count) if review_count else None,
             source="google",
             source_id=str(place_id),
-            raw=it
+            raw=it,
         )

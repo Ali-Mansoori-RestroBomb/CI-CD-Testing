@@ -30,7 +30,7 @@ except ImportError:
 import certifi
 from motor.motor_asyncio import AsyncIOMotorClient
 
-from src.ingest import osm_fetch, zomato_scrape
+from src.ingest import osm_fetch, zomato_scrape, google_scrape
 from src.ingest.dedup import find_matches, merge_records
 from src.ingest.persist import upsert_restaurant
 
@@ -53,25 +53,36 @@ def _serialize(records: list) -> list[dict]:
     return [r.model_dump() for r in records]
 
 
-async def scrape_area(area: str, do_zomato: bool, do_mongo: bool, db=None) -> dict:
+async def scrape_area(area: str, do_zomato: bool, do_google: bool, do_mongo: bool, db=None, do_osm: bool = True) -> dict:
     log.info("[%s] starting", area)
     records = []
     is_bbox = area.startswith("__BBOX__")
     label = area.removeprefix("__BBOX__").title() + " (bbox)" if is_bbox else area
 
     # 1. OSM (live Overpass)
-    try:
-        if is_bbox:
-            city = area.removeprefix("__BBOX__")
-            osm_records = osm_fetch.fetch_city(city)
-        else:
-            osm_records = osm_fetch.fetch_area(area, city="mumbai")
-        log.info("[%s] OSM: %d records", label, len(osm_records))
-        records += osm_records
-    except Exception as e:
-        log.warning("[%s] OSM failed: %s", label, e)
+    if do_osm:
+        try:
+            if is_bbox:
+                city = area.removeprefix("__BBOX__")
+                osm_records = osm_fetch.fetch_city(city)
+            else:
+                osm_records = osm_fetch.fetch_area(area, city="mumbai")
+            log.info("[%s] OSM: %d records", label, len(osm_records))
+            records += osm_records
+        except Exception as e:
+            log.warning("[%s] OSM failed: %s", label, e)
 
-    # 2. Zomato (Playwright — slow, may yield 0 if site layout changed)
+    # 2. Google Maps (gosom binary — slow, ~1.5s per place + ~30s query setup)
+    if do_google and not is_bbox:
+        try:
+            query = f"restaurants in {area} Mumbai"
+            google_records = google_scrape.scrape(query, zoom=15)
+            log.info("[%s] Google: %d records", label, len(google_records))
+            records += google_records
+        except Exception as e:
+            log.warning("[%s] Google failed: %s", label, e)
+
+    # 3. Zomato (Playwright — currently blocked by anti-bot, kept for future)
     if do_zomato and not is_bbox:
         try:
             slug = area.lower().replace(" ", "-")
@@ -121,7 +132,9 @@ async def main():
     g.add_argument("--area", help="Single area name (e.g. 'Bandra West')")
     g.add_argument("--areas", help="Comma-separated list of areas")
     g.add_argument("--city", help="Bbox query for a known city (e.g. 'mumbai') — much better coverage than area-name queries")
-    parser.add_argument("--no-zomato", action="store_true", help="Skip Zomato (OSM only)")
+    parser.add_argument("--no-osm", action="store_true", help="Skip OSM")
+    parser.add_argument("--no-zomato", action="store_true", help="Skip Zomato (default: skipped)")
+    parser.add_argument("--google", action="store_true", help="Enable gosom Google Maps scraper (slow, ~3-5 min per area)")
     parser.add_argument("--no-mongo", action="store_true", help="Skip Mongo upsert (JSON only)")
     args = parser.parse_args()
 
@@ -145,7 +158,14 @@ async def main():
 
     summary = []
     for area in areas:
-        s = await scrape_area(area, do_zomato=not args.no_zomato, do_mongo=not args.no_mongo, db=db)
+        s = await scrape_area(
+            area,
+            do_osm=not args.no_osm,
+            do_zomato=not args.no_zomato,
+            do_google=args.google,
+            do_mongo=not args.no_mongo,
+            db=db,
+        )
         summary.append(s)
 
     log.info("=== SUMMARY ===")
