@@ -80,63 +80,6 @@ h1, h2, h3, h4, h5, h6 {
   font-family: var(--font-heading), var(--font-body), ui-sans-serif, system-ui, sans-serif;
 }
 
-/* ── Hero grid background ── */
-.hero-grid-bg {
-  background-image:
-    linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
-  background-size: 60px 60px;
-  mask-image: radial-gradient(ellipse 60% 60% at 50% 50%, black 20%, transparent 70%);
-  -webkit-mask-image: radial-gradient(ellipse 60% 60% at 50% 50%, black 20%, transparent 70%);
-  animation: gridPulse 8s ease-in-out infinite;
-}
-@keyframes gridPulse { 0%,100% { opacity:0.6; } 50% { opacity:1; } }
-
-/* ── Floating orbs ── */
-@keyframes orbFloat1 { 0%,100% { transform:translate(0,0); } 50% { transform:translate(30px,-40px); } }
-@keyframes orbFloat2 { 0%,100% { transform:translate(0,0); } 50% { transform:translate(-20px,30px); } }
-
-/* ── Hero scan line ── */
-@keyframes scanDown {
-  0% { top:-5%; opacity:0; }
-  10% { opacity:1; }
-  90% { opacity:1; }
-  100% { top:105%; opacity:0; }
-}
-
-/* ── Badge pulse dot ── */
-@keyframes badgePulse {
-  0%,100% { opacity:1; box-shadow:0 0 0 0 rgba(234,88,12,0.4); }
-  50% { opacity:0.6; box-shadow:0 0 0 8px rgba(234,88,12,0); }
-}
-
-/* ── Matrix fall ── */
-@keyframes matrixFall {
-  0% { transform:translateY(-100%); }
-  100% { transform:translateY(200vh); }
-}
-
-/* ── Pain card glitch dot ── */
-@keyframes glitchDot {
-  0%,92%,100% { opacity:1; }
-  93% { opacity:0; transform:translateX(2px); }
-  96% { opacity:1; transform:translateX(-1px); }
-  97% { opacity:0; }
-  98% { opacity:1; transform:translateX(0); }
-}
-
-/* ── Phone mockup (updated for dark) ── */
-.phone-frame {
-  border-radius: 2rem;
-  border: 5px solid #1c1c1e;
-  overflow: hidden;
-  box-shadow: 0 40px 80px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.06);
-}
-.phone-frame-light {
-  border-color: #e0e0e0;
-  box-shadow: 0 40px 80px rgba(0,0,0,0.1), 0 0 0 1px rgba(0,0,0,0.06);
-}
-
 /* ── Scroll chevron ── */
 @keyframes bounce-down {
   0%, 100% { transform: translateY(0); opacity: 0.6; }
