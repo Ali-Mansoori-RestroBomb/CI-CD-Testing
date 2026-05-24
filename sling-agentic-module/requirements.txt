@@ -39,5 +39,9 @@ structlog>=24.0.0
 # Fuzzy string matching (restaurant dedup)
 rapidfuzz>=3.9
 
+# HTML scraping (Zomato JSON-LD parser)
+beautifulsoup4>=4.12
+playwright>=1.45
+
 # Optional: Langfuse tracing (disabled by default)
 # langfuse>=2.0.0
