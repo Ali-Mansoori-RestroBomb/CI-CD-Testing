@@ -19,7 +19,7 @@ export default function PinnedScene({ scene, initialVisible = false }) {
     <section
       id={`scene-${scene.id}`}
       ref={sectionRef}
-      className="relative h-[150vh] bg-surface-base scene-section"
+      className="relative h-[300vh] bg-surface-base scene-section"
     >
       {/* SR-only h2 carries the narrative for screen readers + JS-disabled crawlers */}
       <h2 className="sr-only">{scene.narrative}</h2>
@@ -41,9 +41,9 @@ export default function PinnedScene({ scene, initialVisible = false }) {
             {scene.kind === "video" ? (
               <SceneVideo
                 mp4={scene.video.mp4}
-                webm={scene.video.webm}
                 poster={scene.video.poster}
                 alt={scene.narrative}
+                target={sectionRef}
               />
             ) : (
               <SceneStill
