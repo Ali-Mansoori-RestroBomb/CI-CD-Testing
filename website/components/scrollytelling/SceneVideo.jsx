@@ -57,6 +57,8 @@ export default function SceneVideo({ mp4, poster, alt = "", target }) {
         videoPercentage={percentage}
         useWebCodecs={true}
         cover={true}
+        transitionSpeed={3}
+        frameThreshold={0.05}
       />
     </div>
   );

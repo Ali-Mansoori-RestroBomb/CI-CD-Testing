@@ -5,15 +5,31 @@ import AmbientBackdrop from "./AmbientBackdrop";
 import ParticleLayer from "./ParticleLayer";
 import SceneVideo from "./SceneVideo";
 import SceneStill from "./SceneStill";
-import CopyReveal from "./CopyReveal";
+import TextBeat from "./TextBeat";
 import ChapterMarker from "./ChapterMarker";
 
 /**
- * Pinned-section shell. Composes ambient backdrop + foreground (video or still) +
- * particles + scrollable copy. Each section is 150vh tall, with a 100vh sticky stage.
+ * Pinned-section shell. 300vh outer with a 100vh sticky stage inside.
+ *
+ * Stacking order (bottom → top):
+ *   1. AmbientBackdrop (desktop-only blurred extension of the foreground)
+ *   2. Foreground (9:16 video or still) — fills the centered frame
+ *   3. ParticleLayer (rain / steam / dust / lamp-flicker)
+ *   4. TextBeat[] (multi-stage staged copy reveals on scroll)
+ *
+ * The user's scroll position through the 300vh section drives every layer:
+ * - Video scrubs (SceneVideo via scrolly-video)
+ * - Still does Ken Burns (SceneStill)
+ * - Backdrop drifts (AmbientBackdrop)
+ * - Particles ramp opacity
+ * - Each TextBeat fades in/out at its own scroll window
+ *
+ * This composition (not just a video on scroll) is what makes it feel like
+ * scrollytelling and not "video that follows the wheel".
  */
 export default function PinnedScene({ scene, initialVisible = false }) {
   const sectionRef = useRef(null);
+  const beats = scene.beats || [];
 
   return (
     <section
@@ -58,19 +74,10 @@ export default function PinnedScene({ scene, initialVisible = false }) {
 
         {scene.particles && <ParticleLayer type={scene.particles} target={sectionRef} />}
 
-        {/* Copy layer */}
-        <CopyReveal target={sectionRef} initialVisible={initialVisible} className="absolute inset-0 flex items-end lg:items-center pointer-events-none">
-          <div className="w-full px-6 pb-24 lg:pb-0 lg:px-16 lg:max-w-md">
-            {scene.diegetic && (
-              <p className="text-amber-300 text-sm mb-3 font-medium tracking-wide drop-shadow-md">
-                {scene.diegetic}
-              </p>
-            )}
-            <p className="font-display text-3xl lg:text-5xl leading-tight text-text-primary drop-shadow-2xl">
-              <span className="bg-black/60 px-2 py-1 box-decoration-clone">{scene.narrative}</span>
-            </p>
-          </div>
-        </CopyReveal>
+        {/* Multi-beat staged copy reveals */}
+        {beats.map((beat, i) => (
+          <TextBeat key={i} beat={beat} target={sectionRef} />
+        ))}
       </div>
     </section>
   );
