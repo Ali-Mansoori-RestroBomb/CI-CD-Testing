@@ -1,7 +1,7 @@
 import { Instrument_Sans, DM_Sans, Anton } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
-import ClientProviders from "../components/ClientProviders";
+import { SegmentProvider } from "../context/SegmentContext";
 
 const instrumentSans = Instrument_Sans({
   subsets: ["latin"],
@@ -46,7 +46,7 @@ export const metadata = {
   openGraph: {
     title: "RestroBomb — Restaurant Management Software India | QR Ordering, KDS & AI",
     description: "QR scan-to-order, real-time kitchen display, AI-powered daily pulse & analytics. Cafe plans from ₹999/month. No app download.",
-    images: [{ url: "/logo-dark.png", width: 1200, height: 630, alt: "RestroBomb — Restaurant Management Software" }],
+    images: [{ url: "/logo-wordmark.svg", width: 1200, height: 630, alt: "RestroBomb — Restaurant Management Software" }],
     type: "website",
     siteName: "RestroBomb",
     locale: "en_IN",
@@ -66,7 +66,7 @@ export default function RootLayout({ children }) {
   return (
     <html lang="en" className={`scroll-smooth ${instrumentSans.variable} ${dmSans.variable} ${anton.variable}`}>
       <body className="font-sans antialiased">
-        <ClientProviders>{children}</ClientProviders>
+        <SegmentProvider>{children}</SegmentProvider>
         <Script
           defer
           data-domain="restrobomb.com"

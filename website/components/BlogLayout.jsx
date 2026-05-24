@@ -26,7 +26,7 @@ export default function BlogLayout({ post, children }) {
       name: 'RestroBomb',
       logo: {
         '@type': 'ImageObject',
-        url: 'https://restrobomb.com/logo-dark.png',
+        url: 'https://restrobomb.com/logo-wordmark.svg',
       },
     },
     mainEntityOfPage: {

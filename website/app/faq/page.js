@@ -19,7 +19,7 @@ const organizationSchema = {
   '@type': 'Organization',
   name: 'RestroBomb',
   url: 'https://restrobomb.com',
-  logo: 'https://restrobomb.com/logo-dark.png',
+  logo: 'https://restrobomb.com/logo-wordmark.svg',
   description:
     "India's smartest restaurant management platform. QR scan-to-order, real-time kitchen display, AI-powered upselling & analytics.",
 };
