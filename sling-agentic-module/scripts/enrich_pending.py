@@ -153,12 +153,16 @@ async def run(args):
         log.info("nothing to do")
         return
 
-    cursor = db.finderrestaurants.find(query).limit(args.limit)
+    # Materialise upfront — Atlas times out idle cursors after ~10 min, and
+    # our per-doc work (LLM call + throttle) easily exceeds that for big runs.
+    docs = await db.finderrestaurants.find(query).limit(args.limit).to_list(length=None)
+    log.info("loaded %d docs into memory; starting enrichment loop", len(docs))
+
     delay = 1.0 / max(args.rps, 0.001)
     n_done = 0
     n_ok = 0
     t0 = time.time()
-    async for doc in cursor:
+    for doc in docs:
         ok = await process_one(db, doc, dry_run=args.dry_run)
         n_done += 1
         if ok:
@@ -166,7 +170,7 @@ async def run(args):
         if n_done % 25 == 0:
             elapsed = time.time() - t0
             rate = n_done / elapsed if elapsed > 0 else 0
-            log.info("progress: %d/%d done (%.1f/s)", n_done, min(pending, args.limit), rate)
+            log.info("progress: %d/%d done (%.1f/s, %d ok)", n_done, len(docs), rate, n_ok)
         # Throttle to stay under Gemini rate limit
         await asyncio.sleep(delay)
 
