@@ -1,0 +1,146 @@
+"""Dev scrape runner — OSM + Zomato per Mumbai area → JSON files + Mongo.
+
+Usage:
+  python -m scripts.scrape_dev --area "Bandra West"
+  python -m scripts.scrape_dev --areas "Bandra West,Khar West,Lower Parel"
+  python -m scripts.scrape_dev --area "Bandra West" --no-zomato
+  python -m scripts.scrape_dev --area "Bandra West" --no-mongo
+
+Reads MONGODB_URI from env (falls back to MONGO_URL).
+JSON output: data/scraped/<area-slug>.json (one file per area).
+Mongo destination: db.finderrestaurants (whatever DB the URI selects).
+"""
+import argparse
+import asyncio
+import json
+import logging
+import os
+import re
+import sys
+from datetime import datetime
+from pathlib import Path
+
+# Load .env if python-dotenv is around; otherwise rely on already-exported vars.
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+import certifi
+from motor.motor_asyncio import AsyncIOMotorClient
+
+from src.ingest import osm_fetch, zomato_scrape
+from src.ingest.dedup import find_matches, merge_records
+from src.ingest.persist import upsert_restaurant
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger("scrape-dev")
+
+OUT_DIR = Path(__file__).resolve().parents[2] / "data" / "scraped"
+
+
+def _slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9-]", "", re.sub(r"\s+", "-", s.lower())).strip("-")
+
+
+def _mongo_uri() -> str | None:
+    return os.environ.get("MONGODB_URI") or os.environ.get("MONGO_URL")
+
+
+def _serialize(records: list) -> list[dict]:
+    """IngestedRestaurant → JSON-friendly dict."""
+    return [r.model_dump() for r in records]
+
+
+async def scrape_area(area: str, do_zomato: bool, do_mongo: bool, db=None) -> dict:
+    log.info("[%s] starting", area)
+    records = []
+
+    # 1. OSM (live Overpass)
+    try:
+        osm_records = osm_fetch.fetch_area(area, city="mumbai")
+        log.info("[%s] OSM: %d records", area, len(osm_records))
+        records += osm_records
+    except Exception as e:
+        log.warning("[%s] OSM failed: %s", area, e)
+
+    # 2. Zomato (Playwright — slow, may yield 0 if site layout changed)
+    if do_zomato:
+        try:
+            slug = area.lower().replace(" ", "-")
+            url = f"https://www.zomato.com/mumbai/{slug}-restaurants"
+            html = await zomato_scrape.scrape_with_playwright(url)
+            zomato_records = list(zomato_scrape.parse_listing_page(html, area=area))
+            log.info("[%s] Zomato: %d records (from %d-byte page)", area, len(zomato_records), len(html))
+            records += zomato_records
+        except Exception as e:
+            log.warning("[%s] Zomato failed: %s", area, e)
+
+    # 3. Dedup + merge
+    groups = find_matches(records)
+    merged = [merge_records(g) for g in groups]
+    log.info("[%s] %d raw → %d unique after dedup", area, len(records), len(merged))
+
+    # 4. JSON dump (always)
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    out_path = OUT_DIR / f"{_slug(area)}.json"
+    out_path.write_text(json.dumps({
+        "area": area,
+        "scrapedAt": datetime.utcnow().isoformat(),
+        "rawCount": len(records),
+        "uniqueCount": len(merged),
+        "restaurants": [
+            {k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in d.items()}
+            for d in merged
+        ],
+    }, indent=2, default=str))
+    log.info("[%s] wrote %s", area, out_path)
+
+    # 5. Mongo upsert
+    written = 0
+    if do_mongo and db is not None:
+        for doc in merged:
+            await upsert_restaurant(db.finderrestaurants, doc)
+            written += 1
+        log.info("[%s] upserted %d docs to Mongo", area, written)
+
+    return {"area": area, "raw": len(records), "unique": len(merged), "mongo_written": written}
+
+
+async def main():
+    parser = argparse.ArgumentParser()
+    g = parser.add_mutually_exclusive_group(required=True)
+    g.add_argument("--area", help="Single area name (e.g. 'Bandra West')")
+    g.add_argument("--areas", help="Comma-separated list of areas")
+    parser.add_argument("--no-zomato", action="store_true", help="Skip Zomato (OSM only)")
+    parser.add_argument("--no-mongo", action="store_true", help="Skip Mongo upsert (JSON only)")
+    args = parser.parse_args()
+
+    areas = [args.area] if args.area else [a.strip() for a in args.areas.split(",") if a.strip()]
+
+    db = None
+    if not args.no_mongo:
+        uri = _mongo_uri()
+        if not uri:
+            log.error("No MONGODB_URI or MONGO_URL set. Use --no-mongo or export the env var.")
+            sys.exit(2)
+        # macOS Python often lacks the system cert chain — point pymongo at certifi.
+        client = AsyncIOMotorClient(uri, tlsCAFile=certifi.where(), serverSelectionTimeoutMS=15000)
+        db = client.get_default_database()
+        # Ping to fail fast if Atlas isn't reachable.
+        await db.command("ping")
+        log.info("Mongo connected: db=%s (atlas via certifi cert chain)", db.name)
+
+    summary = []
+    for area in areas:
+        s = await scrape_area(area, do_zomato=not args.no_zomato, do_mongo=not args.no_mongo, db=db)
+        summary.append(s)
+
+    log.info("=== SUMMARY ===")
+    for s in summary:
+        log.info("  %-25s raw=%4d  unique=%4d  mongo=%4d", s["area"], s["raw"], s["unique"], s["mongo_written"])
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

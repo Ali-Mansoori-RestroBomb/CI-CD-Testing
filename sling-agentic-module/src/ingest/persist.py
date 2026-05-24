@@ -3,10 +3,13 @@ from datetime import datetime
 from motor.motor_asyncio import AsyncIOMotorCollection
 
 async def upsert_restaurant(collection: AsyncIOMotorCollection, doc: dict) -> dict:
+    # Mongo refuses the same path in $set and $setOnInsert, so pull createdAt
+    # out of the $set payload and let $setOnInsert own it (or fall back to now()).
+    created_at = doc.pop("createdAt", None) or datetime.utcnow()
     doc["updatedAt"] = datetime.utcnow()
     res = await collection.update_one(
         {"finderSlug": doc["finderSlug"]},
-        {"$set": doc, "$setOnInsert": {"createdAt": doc.get("createdAt", datetime.utcnow())}},
+        {"$set": doc, "$setOnInsert": {"createdAt": created_at}},
         upsert=True
     )
     return {

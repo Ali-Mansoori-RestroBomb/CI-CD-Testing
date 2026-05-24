@@ -4,6 +4,7 @@ from typing import Iterator
 from src.ingest.schemas import IngestedRestaurant
 
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+USER_AGENT = "Restrobomb-Finder/0.1 (contact: ops@restrobomb.com)"
 QUERY_TPL = """[out:json][timeout:60];
 area[name="{area}"]->.searchArea;
 (
@@ -18,8 +19,10 @@ out body;
 
 def fetch_area(area: str, city: str = "mumbai") -> list[IngestedRestaurant]:
     query = QUERY_TPL.format(area=area)
-    with httpx.Client(timeout=90) as c:
-        r = c.post(OVERPASS_URL, data={"data": query})
+    # Overpass requires a non-default User-Agent and the data= form body.
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    with httpx.Client(timeout=90, headers=headers) as c:
+        r = c.post(OVERPASS_URL, content=f"data={query}".encode(), headers={"Content-Type": "application/x-www-form-urlencoded"})
         r.raise_for_status()
     return list(parse_osm_elements(r.json()["elements"], city=city))
 
