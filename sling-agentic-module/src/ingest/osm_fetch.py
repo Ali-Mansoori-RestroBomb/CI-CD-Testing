@@ -19,10 +19,48 @@ out body;
 
 def fetch_area(area: str, city: str = "mumbai") -> list[IngestedRestaurant]:
     query = QUERY_TPL.format(area=area)
+    return _run_query(query, city=city)
+
+
+BBOX_QUERY_TPL = """[out:json][timeout:180];
+(
+  node["amenity"="restaurant"]({bbox});
+  node["amenity"="cafe"]({bbox});
+  node["amenity"="bar"]({bbox});
+  node["amenity"="fast_food"]({bbox});
+);
+out body;
+"""
+
+# Pre-set bboxes for common cities (south,west,north,east).
+CITY_BBOX = {
+    "mumbai": "18.85,72.75,19.32,73.05",
+}
+
+
+def fetch_bbox(bbox: str, city: str = "mumbai") -> list[IngestedRestaurant]:
+    """Fetch by raw bbox string 'south,west,north,east'. More reliable than
+    area[name] for cities where OSM area tagging is sparse."""
+    query = BBOX_QUERY_TPL.format(bbox=bbox)
+    return _run_query(query, city=city)
+
+
+def fetch_city(city: str = "mumbai") -> list[IngestedRestaurant]:
+    """Convenience: bbox for a pre-known city."""
+    if city not in CITY_BBOX:
+        raise ValueError(f"no bbox configured for city '{city}' — add to CITY_BBOX")
+    return fetch_bbox(CITY_BBOX[city], city=city)
+
+
+def _run_query(query: str, city: str) -> list[IngestedRestaurant]:
     # Overpass requires a non-default User-Agent and the data= form body.
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
-    with httpx.Client(timeout=90, headers=headers) as c:
-        r = c.post(OVERPASS_URL, content=f"data={query}".encode(), headers={"Content-Type": "application/x-www-form-urlencoded"})
+    with httpx.Client(timeout=240, headers=headers) as c:
+        r = c.post(
+            OVERPASS_URL,
+            content=f"data={query}".encode(),
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
         r.raise_for_status()
     return list(parse_osm_elements(r.json()["elements"], city=city))
 

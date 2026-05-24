@@ -56,37 +56,44 @@ def _serialize(records: list) -> list[dict]:
 async def scrape_area(area: str, do_zomato: bool, do_mongo: bool, db=None) -> dict:
     log.info("[%s] starting", area)
     records = []
+    is_bbox = area.startswith("__BBOX__")
+    label = area.removeprefix("__BBOX__").title() + " (bbox)" if is_bbox else area
 
     # 1. OSM (live Overpass)
     try:
-        osm_records = osm_fetch.fetch_area(area, city="mumbai")
-        log.info("[%s] OSM: %d records", area, len(osm_records))
+        if is_bbox:
+            city = area.removeprefix("__BBOX__")
+            osm_records = osm_fetch.fetch_city(city)
+        else:
+            osm_records = osm_fetch.fetch_area(area, city="mumbai")
+        log.info("[%s] OSM: %d records", label, len(osm_records))
         records += osm_records
     except Exception as e:
-        log.warning("[%s] OSM failed: %s", area, e)
+        log.warning("[%s] OSM failed: %s", label, e)
 
     # 2. Zomato (Playwright — slow, may yield 0 if site layout changed)
-    if do_zomato:
+    if do_zomato and not is_bbox:
         try:
             slug = area.lower().replace(" ", "-")
             url = f"https://www.zomato.com/mumbai/{slug}-restaurants"
             html = await zomato_scrape.scrape_with_playwright(url)
             zomato_records = list(zomato_scrape.parse_listing_page(html, area=area))
-            log.info("[%s] Zomato: %d records (from %d-byte page)", area, len(zomato_records), len(html))
+            log.info("[%s] Zomato: %d records (from %d-byte page)", label, len(zomato_records), len(html))
             records += zomato_records
         except Exception as e:
-            log.warning("[%s] Zomato failed: %s", area, e)
+            log.warning("[%s] Zomato failed: %s", label, e)
 
     # 3. Dedup + merge
     groups = find_matches(records)
     merged = [merge_records(g) for g in groups]
-    log.info("[%s] %d raw → %d unique after dedup", area, len(records), len(merged))
+    log.info("[%s] %d raw → %d unique after dedup", label, len(records), len(merged))
 
     # 4. JSON dump (always)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    out_path = OUT_DIR / f"{_slug(area)}.json"
+    out_slug = "mumbai-bbox" if is_bbox else _slug(area)
+    out_path = OUT_DIR / f"{out_slug}.json"
     out_path.write_text(json.dumps({
-        "area": area,
+        "area": label,
         "scrapedAt": datetime.utcnow().isoformat(),
         "rawCount": len(records),
         "uniqueCount": len(merged),
@@ -95,7 +102,7 @@ async def scrape_area(area: str, do_zomato: bool, do_mongo: bool, db=None) -> di
             for d in merged
         ],
     }, indent=2, default=str))
-    log.info("[%s] wrote %s", area, out_path)
+    log.info("[%s] wrote %s", label, out_path)
 
     # 5. Mongo upsert
     written = 0
@@ -103,9 +110,9 @@ async def scrape_area(area: str, do_zomato: bool, do_mongo: bool, db=None) -> di
         for doc in merged:
             await upsert_restaurant(db.finderrestaurants, doc)
             written += 1
-        log.info("[%s] upserted %d docs to Mongo", area, written)
+        log.info("[%s] upserted %d docs to Mongo", label, written)
 
-    return {"area": area, "raw": len(records), "unique": len(merged), "mongo_written": written}
+    return {"area": label, "raw": len(records), "unique": len(merged), "mongo_written": written}
 
 
 async def main():
@@ -113,11 +120,15 @@ async def main():
     g = parser.add_mutually_exclusive_group(required=True)
     g.add_argument("--area", help="Single area name (e.g. 'Bandra West')")
     g.add_argument("--areas", help="Comma-separated list of areas")
+    g.add_argument("--city", help="Bbox query for a known city (e.g. 'mumbai') — much better coverage than area-name queries")
     parser.add_argument("--no-zomato", action="store_true", help="Skip Zomato (OSM only)")
     parser.add_argument("--no-mongo", action="store_true", help="Skip Mongo upsert (JSON only)")
     args = parser.parse_args()
 
-    areas = [args.area] if args.area else [a.strip() for a in args.areas.split(",") if a.strip()]
+    if args.city:
+        areas = [f"__BBOX__{args.city}"]   # special marker; scrape_area treats it as bbox
+    else:
+        areas = [args.area] if args.area else [a.strip() for a in args.areas.split(",") if a.strip()]
 
     db = None
     if not args.no_mongo:
