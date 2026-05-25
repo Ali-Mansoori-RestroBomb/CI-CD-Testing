@@ -1,30 +1,38 @@
-"""Gemini Flash vibe enrichment.
+"""LLM-driven vibe enrichment for restaurant catalog docs.
 
-For each restaurant, feed a sample of reviews to Gemini and extract
-ambience/vibe/occasion-fit attributes. Using flash-lite for higher
-free-tier daily quota (1000 RPD vs 250 RPD for full flash); quality
-is still strong for short structured-extraction tasks like this.
+Provider is selected by env var ENRICH_PROVIDER:
+  - "groq"   → Groq Llama 3.3 70B (free, 30 RPM, 14400/day) — DEFAULT
+  - "gemini" → Google Gemini 2.5 Flash-lite (paid recommended; free is 20/day)
+
+Either way, returns the same EnrichedAttributes shape downstream code
+expects. Provider failures fall back to a parsefail stub so callers
+always get a writable object (never raises).
 """
 import json
 import os
 from datetime import datetime
 
-import google.generativeai as genai
-
 from src.ingest.schemas import EnrichedAttributes, EnrichmentMeta
 
-GEMINI_MODEL = "gemini-2.5-flash-lite"
+GROQ_MODEL = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash-lite")
 
-_PROMPT = """You are a restaurant analyst extracting structured vibe attributes
-from review text. Given the restaurant name, area, and reviews, output strict JSON.
+def _current_provider() -> str:
+    """Resolved fresh on each call so env-var changes take effect immediately."""
+    return os.environ.get("ENRICH_PROVIDER", "groq").lower()
 
-Restaurant: {name}
+_SYSTEM = (
+    "You are a restaurant analyst extracting structured vibe attributes "
+    "from review text. Output STRICT JSON only, no prose, no markdown fences."
+)
+
+_USER_TPL = """Restaurant: {name}
 Area: {area}
 
 Reviews:
 {reviews}
 
-Output ONLY valid JSON in this exact shape, nothing else:
+Return JSON in this exact shape:
 {{
   "ambience": ["cozy" | "lively" | "aesthetic" | "chill" | "romantic" | "classy" | "fun" | "quiet"],
   "dj": true | false,
@@ -37,54 +45,35 @@ Output ONLY valid JSON in this exact shape, nothing else:
   "confidence": 0.0 to 1.0
 }}
 
-Use 0.4-0.6 for thin signals, 0.7+ when reviews give multiple consistent cues."""
+Use 0.4-0.6 confidence for thin signals, 0.7+ when reviews give multiple consistent cues."""
 
 
 def _build_prompt(name: str, area: str, reviews: list[str]) -> str:
     review_block = "\n".join(f"- {r}" for r in reviews[:20])
-    return _PROMPT.format(name=name, area=area, reviews=review_block)
+    return _USER_TPL.format(name=name, area=area, reviews=review_block)
 
 
-def enrich_restaurant(
-    name: str,
-    area: str,
-    reviews: list[str],
-    review_ids: list[str] | None = None,
-) -> EnrichedAttributes:
-    if not reviews:
-        return EnrichedAttributes(
-            enrichment=EnrichmentMeta(
-                source=f"{GEMINI_MODEL}-noreviews",
-                confidence=0.0,
-                enriched_at=datetime.utcnow(),
-            )
-        )
-
-    api_key = os.environ.get("GEMINI_API_KEY")
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEY env var not set")
-
-    genai.configure(api_key=api_key)
-    model = genai.GenerativeModel(GEMINI_MODEL)
-    response = model.generate_content(_build_prompt(name, area, reviews))
-
+def _parse_json_response(text: str) -> dict | None:
+    """Tolerantly parse JSON from LLM output (handles markdown fences)."""
+    if not text:
+        return None
+    text = text.strip()
+    if text.startswith("```"):
+        # ```json\n...\n```
+        try:
+            text = text.split("```")[1]
+        except IndexError:
+            return None
+        text = text.lstrip("json").strip()
     try:
-        text = response.text.strip()
-        # Strip markdown fences if Gemini wrapped output
-        if text.startswith("```"):
-            text = text.split("```")[1].lstrip("json").strip()
-        data = json.loads(text)
-    except (json.JSONDecodeError, AttributeError, IndexError):
-        return EnrichedAttributes(
-            enrichment=EnrichmentMeta(
-                source=f"{GEMINI_MODEL}-parsefail",
-                confidence=0.0,
-                enriched_at=datetime.utcnow(),
-            )
-        )
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return None
 
+
+def _to_attrs(data: dict, source_tag: str, review_ids: list[str]) -> EnrichedAttributes:
     return EnrichedAttributes(
-        ambience=data.get("ambience", []),
+        ambience=data.get("ambience", []) or [],
         dj=bool(data.get("dj", False)),
         live_music=bool(data.get("live_music", False)),
         bar=bool(data.get("bar", False)),
@@ -93,9 +82,86 @@ def enrich_restaurant(
         noise_level=data.get("noise_level", "moderate"),
         group_friendly=bool(data.get("group_friendly", True)),
         enrichment=EnrichmentMeta(
-            source=f"{GEMINI_MODEL}-v1",
+            source=source_tag,
             confidence=float(data.get("confidence", 0.5)),
-            sampled_review_ids=review_ids or [],
+            sampled_review_ids=review_ids,
             enriched_at=datetime.utcnow(),
         ),
     )
+
+
+def _stub(source_tag: str) -> EnrichedAttributes:
+    return EnrichedAttributes(
+        enrichment=EnrichmentMeta(
+            source=source_tag, confidence=0.0, enriched_at=datetime.utcnow()
+        )
+    )
+
+
+# ── Provider implementations ───────────────────────────────────────────────
+
+
+def _call_groq(name: str, area: str, reviews: list[str]) -> dict | None:
+    from groq import Groq
+
+    api_key = os.environ.get("GROQ_API_KEY")
+    if not api_key:
+        raise RuntimeError("GROQ_API_KEY env var not set")
+    client = Groq(api_key=api_key)
+    resp = client.chat.completions.create(
+        model=GROQ_MODEL,
+        messages=[
+            {"role": "system", "content": _SYSTEM},
+            {"role": "user", "content": _build_prompt(name, area, reviews)},
+        ],
+        temperature=0.2,
+        response_format={"type": "json_object"},  # Groq supports OpenAI-compat JSON mode
+        max_tokens=400,
+    )
+    return _parse_json_response(resp.choices[0].message.content)
+
+
+def _call_gemini(name: str, area: str, reviews: list[str]) -> dict | None:
+    import google.generativeai as genai
+
+    api_key = os.environ.get("GEMINI_API_KEY")
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY env var not set")
+    genai.configure(api_key=api_key)
+    model = genai.GenerativeModel(GEMINI_MODEL)
+    response = model.generate_content(_SYSTEM + "\n\n" + _build_prompt(name, area, reviews))
+    return _parse_json_response(getattr(response, "text", "") or "")
+
+
+# ── Public entrypoint ──────────────────────────────────────────────────────
+
+
+def enrich_restaurant(
+    name: str,
+    area: str,
+    reviews: list[str],
+    review_ids: list[str] | None = None,
+    provider: str | None = None,
+) -> EnrichedAttributes:
+    """Enrich a restaurant from its review text. Provider falls back to env."""
+    provider = (provider or _current_provider()).lower()
+    model_tag = GROQ_MODEL if provider == "groq" else GEMINI_MODEL
+
+    if not reviews:
+        return _stub(f"{model_tag}-noreviews")
+
+    try:
+        if provider == "groq":
+            data = _call_groq(name, area, reviews)
+        elif provider == "gemini":
+            data = _call_gemini(name, area, reviews)
+        else:
+            raise RuntimeError(f"unknown ENRICH_PROVIDER: {provider}")
+    except RuntimeError:
+        # Configuration error — re-raise so caller sees it.
+        raise
+
+    if data is None:
+        return _stub(f"{model_tag}-parsefail")
+
+    return _to_attrs(data, source_tag=f"{model_tag}-v1", review_ids=review_ids or [])
