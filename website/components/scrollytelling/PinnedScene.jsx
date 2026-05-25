@@ -42,7 +42,7 @@ export default function PinnedScene({ scene }) {
       <h2 className="sr-only">{scene.narrative}</h2>
 
       <div className="sticky top-0 h-screen w-full overflow-hidden bg-black">
-        <AmbientBackdrop src={scene.image} />
+        <AmbientBackdrop chapter={scene.chapter} />
 
         {scene.chapter && (
           <ChapterMarker

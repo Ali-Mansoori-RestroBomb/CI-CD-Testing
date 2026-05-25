@@ -1,73 +1,51 @@
 "use client";
 
-import { motion, useTransform } from "framer-motion";
+import { motion, useTransform, useMotionTemplate } from "framer-motion";
 
 /**
- * Character-by-character scroll-scrubbed text reveal.
+ * Scroll-scrubbed text reveal using a single clip-path sweep.
  *
- * Each character fades in (opacity 0 → 1) at its own staggered scroll
- * window, then the whole block fades out together. ONE transform per
- * char (opacity only) — keeps the cinematic letter-assemble feel
- * without the per-char y/rotate/blur transforms that were tanking
- * scroll performance.
+ * Visual effect: text is revealed left-to-right with a smooth wipe (looks
+ * like letters appearing in sequence). Implementation cost: ONE motion
+ * value for the reveal + ONE for the fade-out wrapper. Was previously N
+ * motion values per character (one per letter); for a 50-char phrase that
+ * was 50 motion values per beat × N beats per scene = 100s per scene.
  *
- * Receives scrollYProgress from the parent (one shared subscriber).
+ * Trade-off vs per-char: slightly less "physical letter" feel (no per-letter
+ * y-translate or rotation), but smooth at any scroll speed on any hardware.
+ *
+ * Receives scrollYProgress from the parent (one shared subscriber per scene).
  */
-
 export default function ScrubText({ text, scrollYProgress, range }) {
-  const chars = Array.from(text);
   const [inStart, holdStart, holdEnd, outEnd] = range;
-  const inSpan = holdStart - inStart;
-  const N = chars.filter((c) => c !== " ").length || 1;
-  const charDuration = inSpan * 0.6;
-  const staggerSpan = inSpan - charDuration;
 
+  // Sweep from full hidden (inset 100% on the right) to fully visible (0%)
+  // across the in-window. Just one transform driving clip-path.
+  const revealPct = useTransform(
+    scrollYProgress,
+    [inStart, holdStart],
+    [100, 0]
+  );
+  const clipPath = useMotionTemplate`inset(0 ${revealPct}% 0 0)`;
+
+  // Whole-block fade for the out-window.
   const wrapperOpacity = useTransform(
     scrollYProgress,
     [holdEnd, outEnd],
     [1, 0]
   );
 
-  let visibleIdx = 0;
   return (
     <motion.span
-      style={{ opacity: wrapperOpacity, display: "inline-block" }}
+      style={{
+        opacity: wrapperOpacity,
+        clipPath,
+        WebkitClipPath: clipPath,
+        display: "inline-block",
+        willChange: "clip-path, opacity",
+      }}
     >
-      {chars.map((char, i) => {
-        if (char === " ") {
-          return (
-            <span key={i} aria-hidden="true">
-              &nbsp;
-            </span>
-          );
-        }
-        const idx = visibleIdx++;
-        const charStart = inStart + (idx / N) * staggerSpan;
-        const charEnd = charStart + charDuration;
-        return (
-          <ScrubChar
-            key={i}
-            char={char}
-            scrollYProgress={scrollYProgress}
-            charStart={charStart}
-            charEnd={charEnd}
-          />
-        );
-      })}
-    </motion.span>
-  );
-}
-
-function ScrubChar({ char, scrollYProgress, charStart, charEnd }) {
-  // ONE motion value per char. Opacity only. Letters appear in stagger
-  // — visually still reads as "letters assembling" but at a fraction
-  // of the per-frame cost of opacity + y + rotate + blur.
-  const opacity = useTransform(scrollYProgress, [charStart, charEnd], [0, 1]);
-  return (
-    <motion.span
-      style={{ opacity, display: "inline-block" }}
-    >
-      {char}
+      {text}
     </motion.span>
   );
 }

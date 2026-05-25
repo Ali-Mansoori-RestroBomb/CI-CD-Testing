@@ -159,6 +159,13 @@ h1, h2, h3, h4, h5, h6 {
   100% { transform: translateY(-30px) scale(1.15); opacity: 0; }
 }
 
+/* SceneCounter glyph pop when active scene changes */
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-fade-up { animation: fadeUp 0.4s cubic-bezier(0.22, 1, 0.36, 1); }
+
 /* Note: do NOT add `content-visibility: auto` to .scene-section — it creates a
    containing block that breaks the `position: sticky` pinning inside PinnedScene.
    Each scene's sticky stage is what makes the scrollytelling effect work. */

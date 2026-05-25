@@ -1,29 +1,31 @@
 "use client";
 
 /**
- * Static blurred-image backdrop. Desktop-only.
+ * Atmospheric backdrop behind each pinned scene.
  *
- * No scroll-linked motion, no useScroll subscription. The browser paints
- * this once when the scene mounts; thereafter it sits at constant opacity
- * + scale + filter. Costs near-zero per scroll frame — purely a one-time
- * paint cost. Restores cinematic atmosphere without the per-frame scroll
- * tax the previous animated version had.
+ * Was: a blurred + saturated + scaled COPY of the scene image.
+ * That stack (blur-3xl + saturate-50 + scale-125) ran three CSS filters on
+ * an off-screen image — a meaningful one-time paint cost per scene mount,
+ * and the kind of layer the compositor cannot promote cheaply.
+ *
+ * Now: a pure CSS radial-gradient vignette tinted to scene mood. ZERO
+ * filters, zero image decode, GPU-friendly composite layer. Atmosphere is
+ * carried by a soft amber-warm or cool-blue glow at the edges of the dark
+ * canvas, depending on the scene's chapter.
  */
-export default function AmbientBackdrop({ src }) {
-  if (!src) return null;
+export default function AmbientBackdrop({ chapter }) {
+  const isAfter = chapter === "After";
   return (
     <div
       aria-hidden="true"
-      className="absolute inset-0 hidden lg:block overflow-hidden pointer-events-none"
-    >
-      <img
-        src={src}
-        alt=""
-        loading="lazy"
-        decoding="async"
-        className="absolute inset-0 w-full h-full object-cover blur-3xl opacity-30 saturate-50 scale-125"
-      />
-      <div className="absolute inset-0 bg-surface-base/55" />
-    </div>
+      className="absolute inset-0 hidden lg:block pointer-events-none"
+      style={{
+        backgroundImage: isAfter
+          ? // After: warm amber edge-glow
+            "radial-gradient(ellipse 80% 60% at 50% 50%, transparent 0%, rgba(0,0,0,0.4) 60%, rgba(20,12,2,0.85) 100%)"
+          : // Before: cool blue-gray edge-glow
+            "radial-gradient(ellipse 80% 60% at 50% 50%, transparent 0%, rgba(0,0,0,0.5) 60%, rgba(5,8,14,0.92) 100%)",
+      }}
+    />
   );
 }
