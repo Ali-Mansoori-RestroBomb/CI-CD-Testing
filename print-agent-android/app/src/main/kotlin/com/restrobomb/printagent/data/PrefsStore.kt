@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.util.UUID
 
@@ -21,11 +20,16 @@ class PrefsStore(private val context: Context) {
     }
 
     suspend fun agentId(): String {
-        val current = context.dataStore.data.map { it[Keys.AGENT_ID] }.first()
-        if (current != null) return current
-        val fresh = UUID.randomUUID().toString()
-        context.dataStore.edit { it[Keys.AGENT_ID] = fresh }
-        return fresh
+        // Single atomic edit{} closes the TOCTOU race: two concurrent callers that both
+        // observe a missing key would otherwise each write a different UUID, with the
+        // second persisting a value that differs from what the first caller returned.
+        var result: String? = null
+        context.dataStore.edit { prefs ->
+            result = prefs[Keys.AGENT_ID] ?: UUID.randomUUID().toString().also {
+                prefs[Keys.AGENT_ID] = it
+            }
+        }
+        return result!!
     }
 
     fun agentConfig(): Flow<AgentConfig?> = context.dataStore.data.map { prefs ->

@@ -7,9 +7,14 @@ import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
+import android.os.Build
 import com.restrobomb.printagent.data.PrinterConfig
 import com.restrobomb.printagent.data.PrinterKind
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.util.UUID
 import kotlin.coroutines.resume
@@ -52,7 +57,9 @@ private class RealSppConnection(
 ) : SppConnection {
     private val stream = socket.outputStream
 
-    override suspend fun write(bytes: ByteArray) {
+    // Fix 2: OutputStream.write is blocking I/O — shift to Dispatchers.IO to avoid ANR
+    // when the JobQueueManager worker runs on lifecycleScope (Dispatchers.Main).
+    override suspend fun write(bytes: ByteArray) = withContext(Dispatchers.IO) {
         try {
             stream.write(bytes)
             stream.flush()
@@ -67,40 +74,60 @@ private class RealSppConnection(
     }
 }
 
-/** Wraps a [BluetoothGatt] as [BleConnection], chunking writes to [BLE_CHUNK_SIZE]. */
+/**
+ * Wraps a [BluetoothGatt] as [BleConnection], chunking writes to [BLE_CHUNK_SIZE].
+ *
+ * Fix 4: [write] now awaits [onCharacteristicWrite] via [CompletableDeferred] per chunk.
+ * Previously the continuation resumed immediately after [BluetoothGatt.writeCharacteristic]
+ * returned, which only means the operation was *enqueued*. The actual write completes
+ * asynchronously via the GATT callback; resuming early caused the next chunk to be queued
+ * while the first was still in-flight, corrupting any receipt larger than ~180 bytes.
+ */
 private class RealBleConnection(
     private val gatt: BluetoothGatt,
     private val characteristic: BluetoothGattCharacteristic,
 ) : BleConnection {
-    override suspend fun write(bytes: ByteArray) {
+
+    // Set by the openBle callback's onCharacteristicWrite before each chunk is enqueued.
+    // Volatile to ensure the callback thread sees updates from the coroutine thread.
+    @Volatile
+    var pendingWrite: CompletableDeferred<Int>? = null
+
+    /** Called by the GATT callback in [openBle] when a write completes. */
+    fun signalWriteComplete(status: Int) {
+        pendingWrite?.complete(status)
+    }
+
+    override suspend fun write(bytes: ByteArray) = withContext(Dispatchers.IO) {
         var offset = 0
         while (offset < bytes.size) {
             val end = minOf(offset + BLE_CHUNK_SIZE, bytes.size)
             val chunk = bytes.copyOfRange(offset, end)
-            suspendCancellableCoroutine<Unit> { cont ->
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                    val writeType =
-                        if (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0)
-                            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                        else
-                            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                    val result = gatt.writeCharacteristic(characteristic, chunk, writeType)
-                    if (result != BluetoothGatt.GATT_SUCCESS) {
-                        cont.resumeWithException(IOException("GATT write returned $result"))
-                    } else {
-                        cont.resume(Unit)
-                    }
-                } else {
-                    @Suppress("DEPRECATION")
-                    characteristic.value = chunk
-                    @Suppress("DEPRECATION")
-                    if (!gatt.writeCharacteristic(characteristic)) {
-                        cont.resumeWithException(IOException("GATT writeCharacteristic returned false"))
-                    } else {
-                        cont.resume(Unit)
-                    }
-                }
+
+            val deferred = CompletableDeferred<Int>()
+            pendingWrite = deferred
+
+            val writeType =
+                if (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0)
+                    BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                else
+                    BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+
+            val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                gatt.writeCharacteristic(characteristic, chunk, writeType) == BluetoothGatt.GATT_SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                characteristic.value = chunk
+                @Suppress("DEPRECATION")
+                gatt.writeCharacteristic(characteristic)
             }
+            if (!started) throw IOException("Failed to enqueue BLE write")
+
+            val status = withTimeoutOrNull(5_000) { deferred.await() }
+                ?: throw IOException("BLE write timeout after 5s")
+            if (status != BluetoothGatt.GATT_SUCCESS) throw IOException("BLE write failed, status=$status")
+
+            pendingWrite = null
             offset = end
         }
     }
@@ -116,33 +143,35 @@ class RealConnectionFactory(
     private val bluetoothAdapter: BluetoothAdapter,
 ) : ConnectionFactory {
 
-    override suspend fun openSpp(mac: String): SppConnection {
+    // Fix 2: socket.connect() is blocking (can take 5–30s on first-connect cold adapters).
+    // Wrapping in withContext(Dispatchers.IO) prevents ANR when the caller runs on Main.
+    override suspend fun openSpp(mac: String): SppConnection = withContext(Dispatchers.IO) {
         val device = bluetoothAdapter.getRemoteDevice(mac)
         val socket = device.createRfcommSocketToServiceRecord(SPP_UUID)
         bluetoothAdapter.cancelDiscovery()
-        return suspendCancellableCoroutine { cont ->
-            try {
-                socket.connect()
-                cont.resume(RealSppConnection(socket))
-            } catch (e: IOException) {
-                try { socket.close() } catch (_: Exception) {}
-                cont.resumeWithException(e)
-            }
+        try {
+            socket.connect()
+            RealSppConnection(socket)
+        } catch (e: IOException) {
+            try { socket.close() } catch (_: Exception) {}
+            throw e
         }
     }
 
+    // Fix 4: keep a reference to the RealBleConnection so onCharacteristicWrite can
+    // signal completion of each chunk via signalWriteComplete(status).
     override suspend fun openBle(context: Context, mac: String): BleConnection {
         val device = bluetoothAdapter.getRemoteDevice(mac)
+        var bleConnection: RealBleConnection? = null  // set after onServicesDiscovered
         return suspendCancellableCoroutine { cont ->
             var gatt: BluetoothGatt? = null
             val callback = object : BluetoothGattCallback() {
                 override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
                     if (newState == BluetoothProfile.STATE_CONNECTED) {
                         g.discoverServices()
-                    } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                        if (cont.isActive) {
-                            cont.resumeWithException(IOException("BLE disconnected, status=$status"))
-                        }
+                    } else if (newState == BluetoothProfile.STATE_DISCONNECTED &&
+                        cont.isActive) {
+                        cont.resumeWithException(IOException("BLE disconnected, status=$status"))
                     }
                 }
 
@@ -167,7 +196,18 @@ class RealConnectionFactory(
                         )
                         return
                     }
-                    if (cont.isActive) cont.resume(RealBleConnection(g, writable))
+                    val newCon = RealBleConnection(g, writable)
+                    bleConnection = newCon
+                    if (cont.isActive) cont.resume(newCon)
+                }
+
+                override fun onCharacteristicWrite(
+                    g: BluetoothGatt,
+                    ch: BluetoothGattCharacteristic,
+                    status: Int,
+                ) {
+                    // Route the async write-complete notification to the waiting chunk loop.
+                    bleConnection?.signalWriteComplete(status)
                 }
             }
 
