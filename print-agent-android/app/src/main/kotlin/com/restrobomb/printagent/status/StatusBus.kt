@@ -1,0 +1,34 @@
+package com.restrobomb.printagent.status
+
+import com.restrobomb.printagent.data.PrinterConfig
+import com.restrobomb.printagent.data.RecentPrint
+import com.restrobomb.printagent.service.SocketIoClient
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * Process-wide singleton state holder for the status screen.
+ *
+ * [PrintAgentService] writes into this object; [StatusFragment] / [StatusViewModel] read
+ * from it via the exposed [StateFlow]s.  No service binding needed — both sides run in
+ * the same process.
+ */
+object StatusBus {
+    /** Live connection state mirrored from [SocketIoClient.conn]. */
+    val conn: MutableStateFlow<SocketIoClient.ConnState> =
+        MutableStateFlow(SocketIoClient.ConnState.Disconnected)
+
+    /** Currently configured printer (null if none is paired yet). */
+    val printer: MutableStateFlow<PrinterConfig?> = MutableStateFlow(null)
+
+    /** Latest up-to-20 print results mirrored from [JobQueueManager.recent]. */
+    val recent: MutableStateFlow<List<RecentPrint>> = MutableStateFlow(emptyList())
+
+    /**
+     * Fragment sends a [Unit] here; [PrintAgentService] loops on this channel and
+     * bounces the socket when a value arrives.  [Channel.CONFLATED] ensures that rapid
+     * taps are de-duplicated — only the latest pending request is kept.
+     */
+    val reconnectRequests: Channel<Unit> = Channel(capacity = Channel.CONFLATED)
+}

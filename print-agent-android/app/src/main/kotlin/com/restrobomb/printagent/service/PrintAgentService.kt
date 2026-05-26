@@ -11,6 +11,7 @@ import com.restrobomb.printagent.R
 import com.restrobomb.printagent.RestroBombApp
 import com.restrobomb.printagent.data.PrefsStore
 import com.restrobomb.printagent.printer.BtPrinterClient
+import com.restrobomb.printagent.status.StatusBus
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -40,12 +41,18 @@ class PrintAgentService : LifecycleService() {
             val printer = prefs.printerConfig().first()
             queue.setPrinter(printer)
             queue.start()
+
+            // Mirror printer config into StatusBus so the status screen can display it.
+            StatusBus.printer.value = printer
+
             // Set up collectors BEFORE calling socket.start() so no events are missed.
             launch {
                 socket.jobs.collect { job -> queue.enqueue(job) }
             }
             launch {
+                // Mirror conn state into StatusBus and update the persistent notification.
                 socket.conn.collect { state ->
+                    StatusBus.conn.value = state
                     val text = when (state) {
                         SocketIoClient.ConnState.Connected ->
                             "Connected — ${printer?.name ?: "no printer"}"
@@ -57,6 +64,18 @@ class PrintAgentService : LifecycleService() {
                     startForeground(NOTIFICATION_ID, buildNotification(text))
                 }
             }
+            launch {
+                // Mirror recent-prints list into StatusBus.
+                queue.recent.collect { list -> StatusBus.recent.value = list }
+            }
+            launch {
+                // Reconnect requests from the status screen: bounce the socket.
+                for (req in StatusBus.reconnectRequests) {
+                    socket.stop()
+                    socket.start(agent.serverUrl, agent.agentToken, agent.agentId, "1.0.0")
+                }
+            }
+
             socket.start(agent.serverUrl, agent.agentToken, agent.agentId, "1.0.0")
         }
     }

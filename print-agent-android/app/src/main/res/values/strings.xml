@@ -15,4 +15,12 @@
     <string name="action_test_print">Test print</string>
     <string name="bt_permission_required">Bluetooth permission required. Please grant it in app settings.</string>
     <string name="open_app_settings">Open Settings</string>
+    <string name="status_connecting">Connecting…</string>
+    <string name="status_offline_prefix">Offline</string>
+    <string name="status_printer_prefix">Printer: </string>
+    <string name="status_no_printer">No printer paired</string>
+    <string name="status_recent_prints">Recent prints</string>
+    <string name="status_no_prints_yet">No prints yet</string>
+    <string name="status_test_ok">Test print sent</string>
+    <string name="status_test_fail_prefix">Test print failed: </string>
 </resources>
