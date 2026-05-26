@@ -76,20 +76,27 @@ async def _log_recommendation(
     if not (sb_url and sb_key):
         log.warning("supabase creds missing — skipping recommendation log")
         return 0
-    user_id = await _ensure_user_row(device_id)
-    sb = create_client(sb_url, sb_key)
-    res = sb.table("finder_recommendation_log").insert({
-        "user_id": user_id,
-        "query_struct": q.model_dump(),
-        "language": q.language,
-        "raw_query": q.raw,
-        "candidate_ids": [c["finderSlug"] for c in candidates],
-        "chosen_id": pick_slug,
-        "backup_ids": backup_slugs,
-        "scores": scores,
-        "confidence": confidence,
-    }).execute()
-    return res.data[0]["id"] if res.data else 0
+    # Wrap the whole Supabase round-trip — RLS / schema-cache / network blips
+    # must not 500 the recommend endpoint. The recommendation itself is the
+    # contract; the log is best-effort observability.
+    try:
+        user_id = await _ensure_user_row(device_id)
+        sb = create_client(sb_url, sb_key)
+        res = sb.table("finder_recommendation_log").insert({
+            "user_id": user_id,
+            "query_struct": q.model_dump(),
+            "language": q.language,
+            "raw_query": q.raw,
+            "candidate_ids": [c["finderSlug"] for c in candidates],
+            "chosen_id": pick_slug,
+            "backup_ids": backup_slugs,
+            "scores": scores,
+            "confidence": confidence,
+        }).execute()
+        return res.data[0]["id"] if res.data else 0
+    except Exception as e:
+        log.warning("recommendation log write failed (%s) — returning recId=0", e)
+        return 0
 
 
 async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
