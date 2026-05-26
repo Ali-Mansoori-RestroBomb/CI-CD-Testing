@@ -11,8 +11,8 @@ export default defineConfig({
         name: 'Restrobomb Finder',
         short_name: 'Finder',
         description: 'Find where to eat in Mumbai',
-        theme_color: '#ea580c',
-        background_color: '#ffffff',
+        theme_color: '#0a0a0a',
+        background_color: '#0a0a0a',
         display: 'standalone',
         orientation: 'portrait',
         start_url: '/',
@@ -24,7 +24,18 @@ export default defineConfig({
       }
     })
   ],
-  server: { port: 5180 },
+  server: {
+    port: 5180,
+    proxy: {
+      // /finder/* → Node proxy on :8000 → Sling :8080
+      '/finder': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
+    },
+  },
+  // Also align the PWA manifest background with the canvas color
+  // (the original cream-on-white was inherited from scaffold; now dark).
   build: { outDir: 'dist', sourcemap: false },
   test: {
     environment: 'jsdom',

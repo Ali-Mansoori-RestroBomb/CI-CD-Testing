@@ -1,0 +1,245 @@
+// FinderRoute — the orchestrator. Walks occasion → budget → area → loading → result.
+// Each step is full-bleed with its own accent tint.
+
+import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { useFinderSession } from '../context/FinderSessionContext'
+import { useFinderAPI } from '../hooks/useFinderAPI'
+import { OccasionPicker } from '../components/finder/OccasionPicker'
+import { BudgetSlider } from '../components/finder/BudgetSlider'
+import { AreaInput } from '../components/finder/AreaInput'
+import { RecommendationCard } from '../components/finder/RecommendationCard'
+import { BackupChips } from '../components/finder/BackupChips'
+
+const STEPS = [
+  { id: 'occasion', n: '2 / 4', label: 'occasion', accent: 'magenta' },
+  { id: 'budget',   n: '3 / 4', label: 'budget',   accent: 'flame' },
+  { id: 'area',     n: '4 / 4', label: 'where',    accent: 'cyan' },
+]
+
+export default function FinderRoute() {
+  const { state, dispatch } = useFinderSession()
+  const api = useFinderAPI()
+  const nav = useNavigate()
+  const [step, setStep] = useState(state.draft.occasion ? 'budget' : 'occasion')
+
+  async function submit() {
+    dispatch({ type: 'RECOMMEND_START' })
+    setStep('loading')
+
+    const moodPhrase = state.draft.mood.length ? `${state.draft.mood.join(' ')} ` : ''
+    const occPhrase = state.draft.occasion || ''
+    const areaPhrase = state.draft.area ? ` in ${state.draft.area}` : ''
+    const budgetPhrase =
+      state.draft.budget === 'value' ? ' under 500' :
+      state.draft.budget === 'mid'   ? ' under 1500' : ' premium'
+    const raw = `${moodPhrase}${occPhrase}${areaPhrase}${budgetPhrase}`.trim()
+    dispatch({ type: 'SET_RAW_QUERY', value: raw })
+
+    try {
+      const data = await api.post('/recommend', {
+        rawQuery: raw,
+        context: { area: state.draft.area }
+      })
+      dispatch({ type: 'RECOMMENDATION_OK', payload: data })
+      setStep('result')
+    } catch (e) {
+      dispatch({ type: 'RECOMMENDATION_ERR', error: e.message })
+      setStep('error')
+    }
+  }
+
+  // ─────────────────────────────────────── RESULT
+  if (step === 'result' && state.recommendation) {
+    return (
+      <section className="stage flex flex-col">
+        <header className="relative z-10 px-5 pt-5 flex items-center justify-between">
+          <button
+            onClick={() => { dispatch({ type: 'RESET' }); nav('/') }}
+            className="text-cream-muted text-caption font-mono uppercase tracking-[0.18em] hover:text-cream transition"
+          >
+            ← start over
+          </button>
+          <span
+            className="sticker bg-acid text-canvas"
+            style={{ '--sticker-tilt': '4deg' }}
+          >
+            ✓ found one
+          </span>
+        </header>
+
+        <div className="relative z-10 flex-1 px-5 pt-6 pb-10 max-w-xl mx-auto w-full">
+          <p className="text-micro font-mono uppercase tracking-[0.18em] text-cream-dim mb-2 px-1">
+            ↓ your spot tonight
+          </p>
+          <p className="font-mono text-caption text-cream-muted mb-6 px-1 leading-snug">
+            for <span className="text-cream">&ldquo;{state.draft.rawQuery}&rdquo;</span>
+          </p>
+
+          <RecommendationCard
+            pick={state.recommendation.pick}
+            why={state.recommendation.why}
+            confidence={state.recommendation.confidence}
+            onTag={() => { /* placeholder — feedback comes in Phase 5 */ }}
+            onShowAnother={() => { dispatch({ type: 'RESET' }); nav('/') }}
+          />
+
+          <BackupChips
+            backups={state.recommendation.backups}
+            onPick={() => { /* Phase 5 — open restaurant detail */ }}
+          />
+        </div>
+      </section>
+    )
+  }
+
+  // ─────────────────────────────────────── LOADING
+  if (step === 'loading') {
+    return (
+      <section className="stage flex flex-col items-center justify-center px-5">
+        <div className="relative">
+          <span
+            aria-hidden
+            className="absolute inset-0 bg-flame rounded-full animate-glow-pulse"
+            style={{ width: 200, height: 200, left: '50%', top: '50%', transform: 'translate(-50%,-50%)' }}
+          />
+          <div className="relative text-center stagger">
+            <p className="text-mega display tight">
+              thinking<span className="text-magenta animate-pulse">...</span>
+            </p>
+            <p className="mt-4 text-caption font-mono uppercase tracking-[0.2em] text-cream-muted">
+              reading reviews · matching mood · ranking 3,500 spots
+            </p>
+          </div>
+        </div>
+      </section>
+    )
+  }
+
+  // ─────────────────────────────────────── ERROR
+  if (step === 'error') {
+    return (
+      <section className="stage flex flex-col items-center justify-center px-5 text-center">
+        <p className="text-mega display tight text-magenta">oof.</p>
+        <p className="mt-3 text-lead text-cream-muted max-w-sm">
+          {state.error || 'something went wrong on our end.'}
+        </p>
+        <button
+          onClick={() => { setStep('area') }}
+          className="btn-pill mt-8 bg-cream text-canvas hover:bg-cream-200"
+        >
+          try again →
+        </button>
+      </section>
+    )
+  }
+
+  // ─────────────────────────────────────── INTAKE
+  const cur = STEPS.find(s => s.id === step) || STEPS[0]
+  const accentColor =
+    cur.accent === 'magenta' ? 'text-magenta' :
+    cur.accent === 'flame'   ? 'text-flame'   :
+    cur.accent === 'cyan'    ? 'text-cyan'    : 'text-cream'
+  const stickerBg =
+    cur.accent === 'magenta' ? 'bg-magenta' :
+    cur.accent === 'flame'   ? 'bg-flame'   :
+    cur.accent === 'cyan'    ? 'bg-cyan'    : 'bg-cream'
+
+  return (
+    <section className="stage flex flex-col">
+      <header className="relative z-10 px-5 pt-5 flex items-center justify-between">
+        <button
+          onClick={() => {
+            if (step === 'budget')    setStep('occasion')
+            else if (step === 'area') setStep('budget')
+            else                       nav('/')
+          }}
+          className="text-cream-muted text-caption font-mono uppercase tracking-[0.18em] hover:text-cream transition"
+        >
+          ← back
+        </button>
+        <span
+          className={`sticker ${stickerBg} text-canvas`}
+          style={{ '--sticker-tilt': '2deg' }}
+        >
+          step {cur.n} · {cur.label}
+        </span>
+      </header>
+
+      <div className="relative z-10 flex-1 flex flex-col px-5 pt-8 max-w-xl mx-auto w-full stagger">
+        {step === 'occasion' && (
+          <>
+            <h1 className="text-mega tight">
+              what&apos;s the
+              <br />
+              <span className={accentColor}>occasion</span>?
+            </h1>
+            <p className="mt-4 text-lead text-cream-muted max-w-md">
+              pick one. <span className="annotated text-acid">we&apos;ll match the vibe.</span>
+            </p>
+            <div className="mt-8">
+              <OccasionPicker
+                value={state.draft.occasion}
+                onChange={(o) => {
+                  dispatch({ type: 'SET_OCCASION', occasion: o })
+                  setTimeout(() => setStep('budget'), 250)
+                }}
+              />
+            </div>
+          </>
+        )}
+
+        {step === 'budget' && (
+          <>
+            <h1 className="text-mega tight">
+              how much
+              <br />
+              <span className={accentColor}>per head</span>?
+            </h1>
+            <p className="mt-4 text-lead text-cream-muted max-w-md">
+              rough is fine. <span className="annotated text-magenta">we&apos;ll be honest.</span>
+            </p>
+            <div className="mt-8">
+              <BudgetSlider
+                value={state.draft.budget}
+                onChange={(b) => {
+                  dispatch({ type: 'SET_BUDGET', budget: b })
+                  setTimeout(() => setStep('area'), 250)
+                }}
+              />
+            </div>
+          </>
+        )}
+
+        {step === 'area' && (
+          <>
+            <h1 className="text-mega tight">
+              where in
+              <br />
+              <span className={accentColor}>mumbai</span>?
+            </h1>
+            <p className="mt-4 text-lead text-cream-muted max-w-md">
+              area, landmark, or use your location.
+            </p>
+            <div className="mt-8">
+              <AreaInput
+                value={state.draft.area}
+                onChange={(a) => dispatch({ type: 'SET_AREA', area: a })}
+                onUseLocation={() => { /* future: reverse geocode */ }}
+              />
+            </div>
+            <div className="mt-auto pt-10 pb-8">
+              <button
+                onClick={submit}
+                disabled={!state.draft.area || state.loading}
+                className="btn-pill w-full bg-cream text-canvas hover:bg-cream-200 disabled:bg-canvas-600 disabled:text-cream-dim"
+              >
+                find me one place →
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </section>
+  )
+}

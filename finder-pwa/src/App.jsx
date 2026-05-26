@@ -1,7 +1,15 @@
+import { Routes, Route, Navigate } from 'react-router-dom'
+import WelcomeRoute from './routes/WelcomeRoute.jsx'
+import FinderRoute from './routes/FinderRoute.jsx'
+import ComingSoonRoute from './routes/ComingSoonRoute.jsx'
+
 export default function App() {
   return (
-    <main className="min-h-dvh flex items-center justify-center">
-      <h1 className="text-3xl font-bold text-primary-600">Restrobomb Finder</h1>
-    </main>
+    <Routes>
+      <Route path="/" element={<WelcomeRoute />} />
+      <Route path="/find" element={<FinderRoute />} />
+      <Route path="/coming-soon" element={<ComingSoonRoute />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
   )
 }
