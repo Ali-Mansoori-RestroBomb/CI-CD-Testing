@@ -48,6 +48,7 @@ import { restaurantPairingRouter, publicPairingRouter } from './routes/pairing.r
 import * as paymentWebhook from './controllers/payment.controller.js';
 import * as orderController from './controllers/order.controller.js';
 import { sanitizeBody } from './middleware/sanitize.js';
+import finderProxy from './routes/finder-proxy.js';
 import { requireOrderQuota } from './middleware/planFeatures.js';
 import { brain } from './services/brainClient.js';
 
@@ -224,6 +225,9 @@ const publicLimiter = rateLimit({
 app.use('/api/v1/public', publicLimiter, paymentRoutes);
 app.use('/api/v1/public', publicLimiter, upsellRoutes);
 app.use('/api/v1/public', publicLimiter, publicRoutes);
+
+// Finder proxy: /finder/* forwards to Sling (parallel namespace, not under /api/v1)
+app.use('/finder', finderProxy);
 
 app.use((req, res) => {
   res.status(404).json({ error: 'Not found' });
