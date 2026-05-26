@@ -1,1 +1,90 @@
-"""Supabase writes for vibe-tag / share / return feedback events."""
+"""Supabase writes for vibe-tag / share / return feedback events + score read."""
+import os
+from typing import Optional
+
+from src.models.finder import FeedbackRequest, FeedbackResponse, ScoreResponse
+
+SCORE_WEIGHTS = {"tag": 1, "share": 2, "return": 5}
+RATE_LIMIT_PER_HOUR = 5
+RATE_LIMIT_PER_DAY = 20
+
+_sb_client = None
+
+
+def _sb():
+    """Lazy supabase client init. Tests patch this whole function."""
+    global _sb_client
+    if _sb_client is None:
+        from supabase import create_client
+        _sb_client = create_client(
+            os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_KEY"]
+        )
+    return _sb_client
+
+
+def _ensure_user(device_id: str) -> tuple[str, int]:
+    sb = _sb()
+    sel = sb.table("finder_users").select("id, score") \
+        .eq("device_id", device_id).limit(1).execute()
+    if sel.data:
+        return sel.data[0]["id"], sel.data[0]["score"]
+    ins = sb.table("finder_users").insert({"device_id": device_id}).execute()
+    return ins.data[0]["id"], 0
+
+
+def _was_recommended(rec_id: Optional[int], restaurant_id: str) -> bool:
+    if not rec_id:
+        return False
+    sb = _sb()
+    sel = sb.table("finder_recommendation_log") \
+        .select("chosen_id, backup_ids").eq("id", rec_id).limit(1).execute()
+    if not sel.data:
+        return False
+    row = sel.data[0]
+    return restaurant_id == row.get("chosen_id") or restaurant_id in (row.get("backup_ids") or [])
+
+
+def submit_feedback(req: FeedbackRequest, device_id: str) -> FeedbackResponse:
+    sb = _sb()
+    user_id, current_score = _ensure_user(device_id)
+    was_rec = _was_recommended(req.recId, req.restaurantId)
+    weight = 1.0 if was_rec else 0.1
+
+    # Dedup: skip if this user already submitted this type for (restaurant, occasion)
+    dup = sb.table("finder_feedback_events").select("id") \
+        .eq("user_id", user_id) \
+        .eq("restaurant_id", req.restaurantId) \
+        .eq("occasion", req.occasion) \
+        .eq("type", req.type) \
+        .limit(1).execute()
+    if dup.data and len(dup.data) > 0:
+        return FeedbackResponse(ok=True, newScore=current_score)
+
+    sb.table("finder_feedback_events").insert({
+        "user_id": user_id,
+        "restaurant_id": req.restaurantId,
+        "occasion": req.occasion,
+        "type": req.type,
+        "vibe_tag": req.vibeTag,
+        "was_recommended": was_rec,
+        "source_rec_id": req.recId,
+        "weight": weight,
+    }).execute()
+
+    delta = int(SCORE_WEIGHTS[req.type] * weight) or 1
+    new_score = current_score + delta
+    sb.table("finder_users").update({"score": new_score}).eq("id", user_id).execute()
+    return FeedbackResponse(ok=True, newScore=new_score)
+
+
+def get_score(device_id: str) -> ScoreResponse:
+    sb = _sb()
+    user_id, score = _ensure_user(device_id)
+    counts_res = sb.rpc("finder_count_feedback_by_type", {"u_id": user_id}).execute()
+    counts = {row["type"]: row["count"] for row in (counts_res.data or [])}
+    return ScoreResponse(
+        score=score,
+        tagCount=counts.get("tag", 0),
+        shareCount=counts.get("share", 0),
+        returnCount=counts.get("return", 0),
+    )

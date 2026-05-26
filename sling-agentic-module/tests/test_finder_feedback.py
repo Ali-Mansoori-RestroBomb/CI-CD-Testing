@@ -1,0 +1,49 @@
+from unittest.mock import patch, MagicMock
+from fastapi.testclient import TestClient
+from src.app import app
+
+client = TestClient(app)
+
+
+@patch("src.services.finder.feedback._sb")
+def test_feedback_tag_increments_score(mock_sb):
+    fake = MagicMock()
+    # _ensure_user(): look up by device_id → finds existing user with score 4
+    fake.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [{"id": "u-1", "score": 4}]
+    # _was_recommended(): also reads from recommendation_log — return falsy first lookup so it's treated as not-recommended
+    # dedup check: no prior feedback for (user, restaurant, occasion, type)
+    # then insert + update flow
+    fake.table.return_value.insert.return_value.execute.return_value.data = [{"id": 1}]
+    fake.table.return_value.update.return_value.eq.return_value.execute.return_value.data = [{"id": "u-1", "score": 5}]
+    mock_sb.return_value = fake
+
+    res = client.post(
+        "/finder/feedback",
+        json={
+            "recId": 42, "restaurantId": "olive", "occasion": "date",
+            "type": "tag", "vibeTag": "date_night_win",
+        },
+        headers={"X-Finder-Device-Id": "dev-1"},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is True
+    assert body["newScore"] == 5
+
+
+@patch("src.services.finder.feedback._sb")
+def test_score_endpoint_returns_counts(mock_sb):
+    fake = MagicMock()
+    fake.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [{"id": "u-1", "score": 12}]
+    fake.rpc.return_value.execute.return_value.data = [
+        {"type": "tag", "count": 7},
+        {"type": "share", "count": 4},
+        {"type": "return", "count": 1},
+    ]
+    mock_sb.return_value = fake
+
+    res = client.get("/finder/score", headers={"X-Finder-Device-Id": "dev-1"})
+    body = res.json()
+    assert body["score"] == 12
+    assert body["tagCount"] == 7
+    assert body["returnCount"] == 1

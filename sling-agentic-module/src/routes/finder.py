@@ -3,9 +3,11 @@ from src.models.finder import (
     CoverageCheckRequest, CoverageCheckResponse,
     WaitlistRequest, WaitlistResponse,
     RecommendRequest, RecommendResponse,
+    FeedbackRequest, FeedbackResponse, ScoreResponse,
 )
 from src.services.finder import coverage as coverage_svc
 from src.services.finder.orchestrator import recommend as recommend_svc
+from src.services.finder.feedback import submit_feedback as feedback_svc, get_score as score_svc
 
 router = APIRouter(prefix="/finder", tags=["finder"])
 
@@ -52,3 +54,17 @@ async def recommend(
         return await recommend_svc(req, x_finder_device_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.post("/feedback", response_model=FeedbackResponse)
+async def feedback(req: FeedbackRequest, x_finder_device_id: str | None = Header(default=None)):
+    if not x_finder_device_id:
+        raise HTTPException(status_code=400, detail="X-Finder-Device-Id required")
+    return feedback_svc(req, x_finder_device_id)
+
+
+@router.get("/score", response_model=ScoreResponse)
+async def score(x_finder_device_id: str | None = Header(default=None)):
+    if not x_finder_device_id:
+        raise HTTPException(status_code=400, detail="X-Finder-Device-Id required")
+    return score_svc(x_finder_device_id)
