@@ -1,15 +1,18 @@
-// FinderRoute — the orchestrator. Walks occasion → budget → area → loading → result.
-// Each step is full-bleed with its own accent tint.
+// FinderRoute — TWO entry modes:
+//   A) /find?q=...  → fire /recommend immediately, skip structured intake
+//   B) /find        → step through occasion → budget → area → submit
+// Both arrive at the same result UI with RefineDeck for shuffle/nudges.
 
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useFinderSession } from '../context/FinderSessionContext'
-import { useFinderAPI } from '../hooks/useFinderAPI'
+import { useRecommend } from '../hooks/useRecommend'
 import { OccasionPicker } from '../components/finder/OccasionPicker'
 import { BudgetSlider } from '../components/finder/BudgetSlider'
 import { AreaInput } from '../components/finder/AreaInput'
 import { RecommendationCard } from '../components/finder/RecommendationCard'
 import { BackupChips } from '../components/finder/BackupChips'
+import { RefineDeck } from '../components/finder/RefineDeck'
 
 const STEPS = [
   { id: 'occasion', n: '2 / 4', label: 'occasion', accent: 'magenta' },
@@ -19,14 +22,31 @@ const STEPS = [
 
 export default function FinderRoute() {
   const { state, dispatch } = useFinderSession()
-  const api = useFinderAPI()
+  const { recommend } = useRecommend()
   const nav = useNavigate()
-  const [step, setStep] = useState(state.draft.occasion ? 'budget' : 'occasion')
+  const [params] = useSearchParams()
+  const directQuery = params.get('q')
 
+  // Initial step depends on entry mode
+  const [step, setStep] = useState(
+    directQuery ? 'loading'
+      : state.draft.occasion ? 'budget'
+      : 'occasion'
+  )
+
+  // Direct-query entry: fire /recommend on mount
+  useEffect(() => {
+    if (directQuery) {
+      recommend(directQuery).then((data) => {
+        setStep(data ? 'result' : 'error')
+      })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [directQuery])
+
+  // Structured-flow submit: build phrase, recommend, advance to result
   async function submit() {
-    dispatch({ type: 'RECOMMEND_START' })
     setStep('loading')
-
     const moodPhrase = state.draft.mood.length ? `${state.draft.mood.join(' ')} ` : ''
     const occPhrase = state.draft.occasion || ''
     const areaPhrase = state.draft.area ? ` in ${state.draft.area}` : ''
@@ -34,19 +54,15 @@ export default function FinderRoute() {
       state.draft.budget === 'value' ? ' under 500' :
       state.draft.budget === 'mid'   ? ' under 1500' : ' premium'
     const raw = `${moodPhrase}${occPhrase}${areaPhrase}${budgetPhrase}`.trim()
-    dispatch({ type: 'SET_RAW_QUERY', value: raw })
+    const data = await recommend(raw, { area: state.draft.area })
+    setStep(data ? 'result' : 'error')
+  }
 
-    try {
-      const data = await api.post('/recommend', {
-        rawQuery: raw,
-        context: { area: state.draft.area }
-      })
-      dispatch({ type: 'RECOMMENDATION_OK', payload: data })
-      setStep('result')
-    } catch (e) {
-      dispatch({ type: 'RECOMMENDATION_ERR', error: e.message })
-      setStep('error')
-    }
+  // Refine-deck or shuffle: rerun with an appended modifier
+  async function refine(newQuery) {
+    setStep('loading')
+    const data = await recommend(newQuery)
+    setStep(data ? 'result' : 'error')
   }
 
   // ─────────────────────────────────────── RESULT
@@ -80,13 +96,15 @@ export default function FinderRoute() {
             pick={state.recommendation.pick}
             why={state.recommendation.why}
             confidence={state.recommendation.confidence}
-            onTag={() => { /* placeholder — feedback comes in Phase 5 */ }}
-            onShowAnother={() => { dispatch({ type: 'RESET' }); nav('/') }}
+            onTag={() => { /* Phase 5 — feedback */ }}
+            onShowAnother={() => refine(`${state.draft.rawQuery} — show me a different option`)}
           />
+
+          <RefineDeck baseQuery={state.draft.rawQuery} onRefine={refine} />
 
           <BackupChips
             backups={state.recommendation.backups}
-            onPick={() => { /* Phase 5 — open restaurant detail */ }}
+            onPick={() => { /* Phase 5 — restaurant detail */ }}
           />
         </div>
       </section>
@@ -101,7 +119,7 @@ export default function FinderRoute() {
           <span
             aria-hidden
             className="absolute inset-0 bg-flame rounded-full animate-glow-pulse"
-            style={{ width: 200, height: 200, left: '50%', top: '50%', transform: 'translate(-50%,-50%)' }}
+            style={{ width: 220, height: 220, left: '50%', top: '50%', transform: 'translate(-50%,-50%)' }}
           />
           <div className="relative text-center stagger">
             <p className="text-mega display tight">
@@ -125,7 +143,7 @@ export default function FinderRoute() {
           {state.error || 'something went wrong on our end.'}
         </p>
         <button
-          onClick={() => { setStep('area') }}
+          onClick={() => nav('/')}
           className="btn-pill mt-8 bg-cream text-canvas hover:bg-cream-200"
         >
           try again →
@@ -134,7 +152,7 @@ export default function FinderRoute() {
     )
   }
 
-  // ─────────────────────────────────────── INTAKE
+  // ─────────────────────────────────────── INTAKE (structured fallback)
   const cur = STEPS.find(s => s.id === step) || STEPS[0]
   const accentColor =
     cur.accent === 'magenta' ? 'text-magenta' :

@@ -1,7 +1,6 @@
-// WelcomeRoute — two-step entry:
-//   step 1: CinematicWelcome hero
-//   step 2: MoodGrid → on confirm, push to /find for the rest of the flow
-// Geolocation auto-routes non-Mumbai users to /coming-soon.
+// WelcomeRoute — hero with free-form search + quick prompts (primary path)
+// AND a "step through it" link that drops into structured intake (mood/etc).
+// Out-of-Mumbai users auto-redirect to /coming-soon via useGeoCity.
 
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -14,26 +13,35 @@ export default function WelcomeRoute() {
   const nav = useNavigate()
   const geo = useGeoCity()
   const { state, dispatch } = useFinderSession()
-  const [step, setStep] = useState('hero')
+  const [phase, setPhase] = useState('hero')
 
-  // Out-of-area auto-redirect
   useEffect(() => {
     if (geo.state === 'ready' && !geo.isLive) {
       nav('/coming-soon', { state: { city: geo.city, message: geo.message } })
     }
   }, [geo, nav])
 
-  if (step === 'hero') {
-    return <CinematicWelcome onStart={() => setStep('mood')} city={geo.city || 'mumbai'} />
+  // Free-form / chip submission jumps straight to /find?q=...
+  function handleQuery(rawQuery) {
+    nav(`/find?q=${encodeURIComponent(rawQuery)}`)
   }
 
-  // Step 2: mood selection
+  if (phase === 'hero') {
+    return (
+      <CinematicWelcome
+        city={geo.city || 'mumbai'}
+        onSubmitQuery={handleQuery}
+        onStartGuided={() => setPhase('mood')}
+      />
+    )
+  }
+
+  // Structured-flow fallback: mood selection
   return (
     <section className="stage flex flex-col">
-      {/* Top bar — back + step indicator */}
       <header className="relative z-10 px-5 pt-5 flex items-center justify-between">
         <button
-          onClick={() => setStep('hero')}
+          onClick={() => setPhase('hero')}
           className="text-cream-muted text-caption font-mono uppercase tracking-[0.18em] hover:text-cream transition"
         >
           ← back
