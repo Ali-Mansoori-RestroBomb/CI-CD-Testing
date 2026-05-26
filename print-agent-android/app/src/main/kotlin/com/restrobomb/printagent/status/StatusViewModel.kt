@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.restrobomb.printagent.data.RecentPrint
 import com.restrobomb.printagent.service.SocketIoClient
+import com.restrobomb.printagent.update.UpdateInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -13,6 +14,7 @@ data class StatusUiState(
     val connState: SocketIoClient.ConnState = SocketIoClient.ConnState.Disconnected,
     val printerName: String? = null,
     val recentPrints: List<RecentPrint> = emptyList(),
+    val updateInfo: UpdateInfo? = null,
 )
 
 /**
@@ -35,6 +37,7 @@ class StatusViewModel : ViewModel() {
             connState = StatusBus.conn.value,
             printerName = StatusBus.printer.value?.name,
             recentPrints = StatusBus.recent.value.take(10),
+            updateInfo = StatusBus.updateAvailable.value,
         )
     )
 
@@ -58,6 +61,11 @@ class StatusViewModel : ViewModel() {
         viewModelScope.launch {
             StatusBus.recent.collect { list ->
                 _fullState.value = _fullState.value.copy(recentPrints = list.take(10))
+            }
+        }
+        viewModelScope.launch {
+            StatusBus.updateAvailable.collect { info ->
+                _fullState.value = _fullState.value.copy(updateInfo = info)
             }
         }
     }

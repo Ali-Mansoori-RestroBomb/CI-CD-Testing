@@ -17,6 +17,23 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
 
+    <!-- Update available banner — hidden by default, shown when a newer APK exists -->
+    <TextView
+        android:id="@+id/updateBanner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="@string/status_update_available"
+        android:textAppearance="@style/TextAppearance.Material3.LabelLarge"
+        android:textColor="@android:color/white"
+        android:background="#1D4ED8"
+        android:padding="12dp"
+        android:gravity="center"
+        android:visibility="gone"
+        app:layout_constraintTop_toBottomOf="@id/title"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
     <!-- Connection status row: coloured dot + label -->
     <View
         android:id="@+id/connDot"
@@ -24,7 +41,7 @@
         android:layout_height="12dp"
         android:layout_marginTop="20dp"
         android:background="@drawable/conn_dot"
-        app:layout_constraintTop_toBottomOf="@id/title"
+        app:layout_constraintTop_toBottomOf="@id/updateBanner"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintBottom_toBottomOf="@id/connLabel" />
 
@@ -35,7 +52,7 @@
         android:layout_marginTop="20dp"
         android:layout_marginStart="10dp"
         android:textAppearance="@style/TextAppearance.Material3.BodyLarge"
-        app:layout_constraintTop_toBottomOf="@id/title"
+        app:layout_constraintTop_toBottomOf="@id/updateBanner"
         app:layout_constraintStart_toEndOf="@id/connDot"
         app:layout_constraintEnd_toEndOf="parent" />
 

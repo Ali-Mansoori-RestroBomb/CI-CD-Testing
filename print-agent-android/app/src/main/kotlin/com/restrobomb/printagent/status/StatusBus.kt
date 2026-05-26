@@ -4,6 +4,7 @@ import com.restrobomb.printagent.data.PrinterConfig
 import com.restrobomb.printagent.data.RecentPrint
 import com.restrobomb.printagent.printer.BtPrinterClient
 import com.restrobomb.printagent.service.SocketIoClient
+import com.restrobomb.printagent.update.UpdateInfo
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +33,16 @@ object StatusBus {
      * taps are de-duplicated — only the latest pending request is kept.
      */
     val reconnectRequests: Channel<Unit> = Channel(capacity = Channel.CONFLATED)
+
+    /**
+     * Non-null when a newer APK is available on the server.
+     *
+     * Set by [com.restrobomb.printagent.service.PrintAgentService] on every socket
+     * connect (via [com.restrobomb.printagent.update.UpdateChecker]).
+     * Remains non-null once an update is found — it does not reset on reconnect
+     * since the version can only move forward.
+     */
+    val updateAvailable: MutableStateFlow<UpdateInfo?> = MutableStateFlow(null)
 
     /**
      * The [BtPrinterClient] owned by [PrintAgentService].

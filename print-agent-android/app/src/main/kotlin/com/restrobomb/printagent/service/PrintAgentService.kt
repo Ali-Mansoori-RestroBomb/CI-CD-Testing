@@ -6,12 +6,14 @@ import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
+import com.restrobomb.printagent.BuildConfig
 import com.restrobomb.printagent.MainActivity
 import com.restrobomb.printagent.R
 import com.restrobomb.printagent.RestroBombApp
 import com.restrobomb.printagent.data.PrefsStore
 import com.restrobomb.printagent.printer.BtPrinterClient
 import com.restrobomb.printagent.status.StatusBus
+import com.restrobomb.printagent.update.UpdateChecker
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -52,6 +54,7 @@ class PrintAgentService : LifecycleService() {
             }
             launch {
                 // Mirror conn state into StatusBus and update the persistent notification.
+                // Also fire an update check on every connect (failures are silent — null).
                 socket.conn.collect { state ->
                     StatusBus.conn.value = state
                     val text = when (state) {
@@ -63,6 +66,18 @@ class PrintAgentService : LifecycleService() {
                         SocketIoClient.ConnState.Disconnected -> "Disconnected"
                     }
                     startForeground(NOTIFICATION_ID, buildNotification(text))
+
+                    if (state is SocketIoClient.ConnState.Connected) {
+                        // Fire-and-forget: check for an APK update in the background.
+                        // UpdateChecker returns null on any error, so this is always safe.
+                        launch {
+                            val info = UpdateChecker().check(
+                                agent.serverUrl,
+                                BuildConfig.VERSION_NAME,
+                            )
+                            StatusBus.updateAvailable.value = info
+                        }
+                    }
                 }
             }
             launch {

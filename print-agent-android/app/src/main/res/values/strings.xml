@@ -23,4 +23,5 @@
     <string name="status_no_prints_yet">No prints yet</string>
     <string name="status_test_ok">Test print sent</string>
     <string name="status_test_fail_prefix">Test print failed: </string>
+    <string name="status_update_available">Update available — tap to install</string>
 </resources>

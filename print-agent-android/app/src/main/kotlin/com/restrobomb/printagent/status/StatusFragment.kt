@@ -1,7 +1,9 @@
 package com.restrobomb.printagent.status
 
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -20,6 +22,7 @@ import com.restrobomb.printagent.R
 import com.restrobomb.printagent.data.RecentPrint
 import com.restrobomb.printagent.databinding.FragmentStatusBinding
 import com.restrobomb.printagent.service.SocketIoClient
+import com.restrobomb.printagent.update.UpdateInfo
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
@@ -93,6 +96,7 @@ class StatusFragment : Fragment() {
         renderConnState(state.connState)
         renderPrinter(state.printerName)
         renderRecentPrints(state.recentPrints)
+        renderUpdateBanner(state.updateInfo)
     }
 
     private fun renderConnState(connState: SocketIoClient.ConnState) {
@@ -121,6 +125,22 @@ class StatusFragment : Fragment() {
             getString(R.string.status_printer_prefix) + printerName
         } else {
             getString(R.string.status_no_printer)
+        }
+    }
+
+    private fun renderUpdateBanner(info: UpdateInfo?) {
+        if (info == null) {
+            binding.updateBanner.visibility = View.GONE
+        } else {
+            binding.updateBanner.visibility = View.VISIBLE
+            binding.updateBanner.text =
+                getString(R.string.status_update_available) + " (${info.latestVersion})"
+            binding.updateBanner.setOnClickListener {
+                // V1: open URL in browser so the user can download and install manually.
+                // TODO(update-v2): silent install via FileProvider + ACTION_INSTALL_PACKAGE.
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl))
+                startActivity(intent)
+            }
         }
     }
 
