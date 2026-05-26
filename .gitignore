@@ -14,3 +14,8 @@ __pycache__/
 *.pyc
 .worktrees/
 .superpowers/
+
+# Android print agent
+/print-agent-android/.gradle/
+/print-agent-android/app/build/
+/print-agent-android/local.properties
