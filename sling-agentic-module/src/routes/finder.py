@@ -1,13 +1,39 @@
-"""Finder routes — citywide restaurant discovery for the public PWA."""
-
-from __future__ import annotations
-
-from fastapi import APIRouter
+from fastapi import APIRouter, Header, HTTPException
+from src.models.finder import (
+    CoverageCheckRequest, CoverageCheckResponse,
+    WaitlistRequest, WaitlistResponse,
+)
+from src.services.finder import coverage as coverage_svc
 
 router = APIRouter(prefix="/finder", tags=["finder"])
 
 
 @router.get("/healthz")
 async def healthz():
-    """Health check for the finder service."""
     return {"status": "ok", "service": "finder"}
+
+
+@router.post("/coverage/check", response_model=CoverageCheckResponse)
+async def coverage_check(req: CoverageCheckRequest):
+    if req.lat is not None and req.lng is not None:
+        city = coverage_svc.detect_city_from_geo(req.lat, req.lng)
+    else:
+        city = coverage_svc.normalise_city_hint(req.cityHint)
+    return coverage_svc.coverage_response(city)
+
+
+@router.post("/waitlist", response_model=WaitlistResponse)
+async def waitlist(
+    req: WaitlistRequest,
+    x_finder_device_id: str | None = Header(default=None),
+):
+    if not x_finder_device_id:
+        raise HTTPException(status_code=400, detail="X-Finder-Device-Id required")
+    pos = await coverage_svc.add_to_waitlist(
+        city=req.city,
+        device_id=x_finder_device_id,
+        phone=req.phone,
+        email=req.email,
+        source_query=req.sourceQuery,
+    )
+    return WaitlistResponse(ok=True, position=pos)
