@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">RestroBomb Print</string>
+    <string name="pair_title">Pair with your restaurant</string>
+    <string name="pair_instruction">Open the RestroBomb dashboard, go to Settings → Printer &amp; Agent → \"Pair new device\", and scan or type the 6-character code here.</string>
+    <string name="pair_code_hint">XXX-XXX</string>
+    <string name="pair_scan_qr">Scan QR</string>
+    <string name="pair_submit">Pair</string>
+    <string name="choose_printer_title">Pair your Bluetooth printer</string>
+    <string name="choose_printer_scan">Scan for printers</string>
+    <string name="choose_printer_test">Test print</string>
+    <string name="status_title">Counter Printer</string>
+    <string name="status_connected">Connected</string>
+    <string name="status_disconnected">Disconnected</string>
+    <string name="action_reconnect">Reconnect</string>
+    <string name="action_test_print">Test print</string>
+</resources>
