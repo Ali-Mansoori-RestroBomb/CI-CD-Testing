@@ -281,16 +281,16 @@ class BtPrinterClient private constructor(
     // ---- Probe methods -------------------------------------------------------------
 
     /**
-     * Attempts an SPP (Classic Bluetooth) connection to [mac], sends ESC/POS init,
-     * then closes. Returns true if successful.
+     * Attempts an SPP (Classic Bluetooth) connection to [mac] and immediately closes.
+     *
+     * Originally this also sent an ESC/POS init byte to verify the device speaks ESC/POS,
+     * but several real-world thermal printers (incl. FT_Vox-class units) reject a
+     * single-byte write on a fresh socket and dropped the connection — failing the probe
+     * even though the printer was fully functional. Opening the SPP RFCOMM channel is
+     * itself a sufficient signal that this device supports Classic SPP.
      */
     suspend fun probeSpp(mac: String): Boolean = try {
-        val conn = factory.openSpp(mac)
-        try {
-            conn.write(ESCPOS_INIT)
-        } finally {
-            conn.close()
-        }
+        factory.openSpp(mac).close()
         true
     } catch (_: Exception) {
         false

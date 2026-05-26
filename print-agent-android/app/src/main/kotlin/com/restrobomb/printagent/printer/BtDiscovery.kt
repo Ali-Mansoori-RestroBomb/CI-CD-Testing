@@ -48,6 +48,24 @@ class BtDiscovery(
             return@callbackFlow
         }
 
+        // --- Bonded devices first (already paired in Android Settings = real names) ---
+        // These have stable `device.name` because the bond exchanged the name once at pairing.
+        // RSSI is null since we haven't actively scanned them yet — UI sorts them at the top.
+        val canReadName = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
+            PackageManager.PERMISSION_GRANTED
+        if (canReadName) {
+            try {
+                adapter.bondedDevices?.forEach { bondedDevice ->
+                    val mac = bondedDevice.address ?: return@forEach
+                    val name = bondedDevice.name?.takeIf { it.isNotBlank() } ?: "Unknown"
+                    trySend(DiscoveredDevice(mac = mac, name = name, rssi = null, kind = PrinterKind.SPP))
+                }
+            } catch (_: SecurityException) {
+                // Permission revoked between check and access — ignore.
+            }
+        }
+
         // --- Classic SPP via BroadcastReceiver ---
         val classicReceiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context, intent: Intent) {
