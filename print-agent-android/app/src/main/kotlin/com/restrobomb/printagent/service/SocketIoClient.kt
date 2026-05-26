@@ -1,5 +1,6 @@
 package com.restrobomb.printagent.service
 
+import android.util.Log
 import io.socket.client.IO
 import io.socket.client.Socket
 import io.socket.engineio.client.transports.WebSocket
@@ -7,8 +8,13 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+private const val TAG = "SocketIoClient"
 
 class SocketIoClient(
     /**
@@ -60,6 +66,20 @@ class SocketIoClient(
         this.agentId = agentId
         this.appVersion = appVersion
 
+        // Force OkHttp underneath socket.io-client to HTTP/1.1 only. nginx-fronted
+        // Socket.IO servers advertise h2 via ALPN; the Java client's polling transport
+        // then negotiates HTTP/2 and fails the long-poll request with a vague
+        // `EngineIOException: xhr poll error` (the curl call to the same endpoint
+        // succeeds because curl falls back to HTTP/1.1 cleanly). Forcing HTTP/1.1
+        // matches what the Node socket.io-client (working EXE) and the React dashboard
+        // browsers do, since neither supports h2 long-polling.
+        val okHttp = OkHttpClient.Builder()
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .readTimeout(60, TimeUnit.SECONDS)
+            .build()
+        IO.setDefaultOkHttpCallFactory(okHttp)
+        IO.setDefaultOkHttpWebSocketFactory(okHttp)
+
         // Transports: polling first, then upgrade to websocket. This mirrors the Node
         // socket.io-client default (and the working print-agent-desktop EXE). Putting
         // websocket first makes the Java client attempt a cold WS handshake that fails
@@ -95,7 +115,20 @@ class SocketIoClient(
             }
 
             on(Socket.EVENT_CONNECT_ERROR) { args ->
-                val reason = args.firstOrNull()?.toString() ?: "connect_error"
+                val first = args.firstOrNull()
+                val reason = when (first) {
+                    is Throwable -> {
+                        // Walk the cause chain so the underlying SSL / OkHttp / IO failure
+                        // is visible — `xhr poll error` on its own is opaque.
+                        val parts = generateSequence(first as Throwable?) { it.cause }
+                            .take(4)
+                            .map { "${it.javaClass.simpleName}: ${it.message ?: "(no msg)"}" }
+                            .toList()
+                        Log.e(TAG, "Socket.IO connect_error", first)
+                        parts.joinToString(" ← ")
+                    }
+                    else -> first?.toString() ?: "connect_error"
+                }
                 _conn.value = ConnState.Failed(reason)
             }
 
