@@ -1,9 +1,86 @@
 package com.restrobomb.printagent.service
 
-import android.app.Service
+import android.app.Notification
+import android.app.PendingIntent
 import android.content.Intent
-import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.lifecycleScope
+import com.restrobomb.printagent.MainActivity
+import com.restrobomb.printagent.R
+import com.restrobomb.printagent.RestroBombApp
+import com.restrobomb.printagent.data.PrefsStore
+import com.restrobomb.printagent.printer.BtPrinterClient
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
-class PrintAgentService : Service() {
-    override fun onBind(intent: Intent?): IBinder? = null
+class PrintAgentService : LifecycleService() {
+    private lateinit var prefs: PrefsStore
+    private lateinit var btClient: BtPrinterClient
+    private lateinit var socket: SocketIoClient
+    private lateinit var queue: JobQueueManager
+
+    companion object {
+        const val NOTIFICATION_ID = 1
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = PrefsStore(applicationContext)
+        // BtPrinterClient secondary constructor: context is the only required arg; adapter,
+        // factory, and clock all have defaults derived from the system BluetoothManager.
+        btClient = BtPrinterClient(applicationContext)
+        socket = SocketIoClient()
+        queue = JobQueueManager(lifecycleScope, btClient) { jobId, ok, err ->
+            socket.emitPrintAck(jobId, ok, err)
+        }
+        startForeground(NOTIFICATION_ID, buildNotification("Starting…"))
+        lifecycleScope.launch {
+            val agent = prefs.agentConfig().first() ?: return@launch
+            val printer = prefs.printerConfig().first()
+            queue.setPrinter(printer)
+            queue.start()
+            // Set up collectors BEFORE calling socket.start() so no events are missed.
+            launch {
+                socket.jobs.collect { job -> queue.enqueue(job) }
+            }
+            launch {
+                socket.conn.collect { state ->
+                    val text = when (state) {
+                        SocketIoClient.ConnState.Connected ->
+                            "Connected — ${printer?.name ?: "no printer"}"
+                        SocketIoClient.ConnState.Connecting -> "Connecting…"
+                        is SocketIoClient.ConnState.Failed ->
+                            "Offline (${state.reason.take(40)})"
+                        SocketIoClient.ConnState.Disconnected -> "Disconnected"
+                    }
+                    startForeground(NOTIFICATION_ID, buildNotification(text))
+                }
+            }
+            socket.start(agent.serverUrl, agent.agentToken, agent.agentId, "1.0.0")
+        }
+    }
+
+    override fun onDestroy() {
+        socket.stop()
+        queue.stop()
+        btClient.closeAll()
+        super.onDestroy()
+    }
+
+    private fun buildNotification(text: String): Notification {
+        val intent = Intent(this, MainActivity::class.java)
+        val pi = PendingIntent.getActivity(
+            this, 0, intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return NotificationCompat.Builder(this, RestroBombApp.FOREGROUND_CHANNEL_ID)
+            .setContentTitle("RestroBomb Print")
+            .setContentText(text)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .build()
+    }
 }
