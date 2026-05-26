@@ -2,8 +2,10 @@ from fastapi import APIRouter, Header, HTTPException
 from src.models.finder import (
     CoverageCheckRequest, CoverageCheckResponse,
     WaitlistRequest, WaitlistResponse,
+    RecommendRequest, RecommendResponse,
 )
 from src.services.finder import coverage as coverage_svc
+from src.services.finder.orchestrator import recommend as recommend_svc
 
 router = APIRouter(prefix="/finder", tags=["finder"])
 
@@ -37,3 +39,16 @@ async def waitlist(
         source_query=req.sourceQuery,
     )
     return WaitlistResponse(ok=True, position=pos)
+
+
+@router.post("/recommend", response_model=RecommendResponse)
+async def recommend(
+    req: RecommendRequest,
+    x_finder_device_id: str | None = Header(default=None),
+):
+    if not x_finder_device_id:
+        raise HTTPException(status_code=400, detail="X-Finder-Device-Id required")
+    try:
+        return await recommend_svc(req, x_finder_device_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
