@@ -10,7 +10,6 @@ import android.widget.TextView
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.DividerItemDecoration
@@ -20,7 +19,6 @@ import com.google.android.material.snackbar.Snackbar
 import com.restrobomb.printagent.R
 import com.restrobomb.printagent.data.RecentPrint
 import com.restrobomb.printagent.databinding.FragmentStatusBinding
-import com.restrobomb.printagent.printer.BtPrinterClient
 import com.restrobomb.printagent.service.SocketIoClient
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
@@ -30,15 +28,7 @@ class StatusFragment : Fragment() {
     private var _binding: FragmentStatusBinding? = null
     private val binding get() = _binding!!
 
-    private val viewModel: StatusViewModel by viewModels(
-        factoryProducer = {
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
-                    StatusViewModel(BtPrinterClient(requireContext().applicationContext)) as T
-            }
-        }
-    )
+    private val viewModel: StatusViewModel by viewModels()
 
     private lateinit var recentAdapter: RecentPrintAdapter
 

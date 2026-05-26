@@ -2,6 +2,7 @@ package com.restrobomb.printagent.status
 
 import com.restrobomb.printagent.data.PrinterConfig
 import com.restrobomb.printagent.data.RecentPrint
+import com.restrobomb.printagent.printer.BtPrinterClient
 import com.restrobomb.printagent.service.SocketIoClient
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,4 +32,16 @@ object StatusBus {
      * taps are de-duplicated — only the latest pending request is kept.
      */
     val reconnectRequests: Channel<Unit> = Channel(capacity = Channel.CONFLATED)
+
+    /**
+     * The [BtPrinterClient] owned by [PrintAgentService].
+     *
+     * Set in [PrintAgentService.onCreate] and cleared in [PrintAgentService.onDestroy].
+     * [StatusViewModel.testPrint] reads this instead of creating its own instance, so
+     * the test-print path shares the same 5-minute keep-alive connection cache as the
+     * job queue — preventing double-socket races on single-SPP printers.
+     *
+     * Null when the service is not running.
+     */
+    var btClient: BtPrinterClient? = null
 }

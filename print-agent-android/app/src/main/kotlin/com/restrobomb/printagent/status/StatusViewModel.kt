@@ -3,7 +3,6 @@ package com.restrobomb.printagent.status
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.restrobomb.printagent.data.RecentPrint
-import com.restrobomb.printagent.printer.BtPrinterClient
 import com.restrobomb.printagent.service.SocketIoClient
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,11 +21,12 @@ data class StatusUiState(
  * Reads live state from [StatusBus] and exposes a single [fullState] flow.
  * Also owns the [testPrint] and [reconnect] actions.
  *
- * @param btClient Bluetooth printer client injected for direct test-print (bypasses queue).
+ * The Bluetooth client is NOT injected — it is read lazily from [StatusBus.btClient]
+ * at call time so the test-print path shares the same connection cache as
+ * [com.restrobomb.printagent.service.PrintAgentService]'s job queue, preventing
+ * double-socket races on single-SPP printers.
  */
-class StatusViewModel(
-    private val btClient: BtPrinterClient,
-) : ViewModel() {
+class StatusViewModel : ViewModel() {
 
     // ---- State ---------------------------------------------------------------------
 
@@ -85,10 +85,15 @@ class StatusViewModel(
             onResult(false, "No printer configured")
             return
         }
+        val client = StatusBus.btClient
+        if (client == null) {
+            onResult(false, "Service not running")
+            return
+        }
         val bytes = buildTestBytes()
         viewModelScope.launch {
             try {
-                btClient.print(cfg, bytes)
+                client.print(cfg, bytes)
                 onResult(true, null)
             } catch (e: Exception) {
                 onResult(false, e.message ?: "Print failed")

@@ -31,6 +31,7 @@ class PrintAgentService : LifecycleService() {
         // BtPrinterClient secondary constructor: context is the only required arg; adapter,
         // factory, and clock all have defaults derived from the system BluetoothManager.
         btClient = BtPrinterClient(applicationContext)
+        StatusBus.btClient = btClient
         socket = SocketIoClient()
         queue = JobQueueManager(lifecycleScope, btClient) { jobId, ok, err ->
             socket.emitPrintAck(jobId, ok, err)
@@ -81,6 +82,7 @@ class PrintAgentService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        StatusBus.btClient = null
         socket.stop()
         queue.stop()
         btClient.closeAll()
