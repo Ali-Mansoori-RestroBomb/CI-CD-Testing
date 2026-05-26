@@ -1,6 +1,7 @@
 package com.restrobomb.printagent.service
 
 import android.content.Context
+import android.util.Log
 import com.restrobomb.printagent.R
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -13,6 +14,8 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
+
+private const val TLS_TAG = "SocketIoTls"
 
 /**
  * Builds an [OkHttpClient] whose TLS trust is anchored only at the bundled
@@ -73,6 +76,22 @@ private class BundledRootTrustManager(
 
     override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
         if (chain.isNullOrEmpty()) throw CertificateException("Empty server cert chain")
+
+        // Diagnostic — dump every cert the device received before we decide anything.
+        chain.forEachIndexed { idx, cert ->
+            Log.w(
+                TLS_TAG,
+                "chain[$idx] subject=${cert.subjectX500Principal} " +
+                    "issuer=${cert.issuerX500Principal} " +
+                    "notBefore=${cert.notBefore} " +
+                    "notAfter=${cert.notAfter} " +
+                    "serial=${cert.serialNumber.toString(16)} " +
+                    "fingerprint=${cert.encoded.let { bytes ->
+                        java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+                            .joinToString("") { "%02x".format(it) }
+                    }}"
+            )
+        }
 
         // (1) Every cert in the chain must be currently valid.
         chain.forEachIndexed { idx, cert ->
