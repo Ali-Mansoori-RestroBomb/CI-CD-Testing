@@ -60,9 +60,15 @@ class SocketIoClient(
         this.agentId = agentId
         this.appVersion = appVersion
 
+        // Transports: polling first, then upgrade to websocket. This mirrors the Node
+        // socket.io-client default (and the working print-agent-desktop EXE). Putting
+        // websocket first makes the Java client attempt a cold WS handshake that fails
+        // through certain proxies (Cloudflare, DO LB) which strip / delay the Upgrade
+        // header on first contact — surfaces as `EngineIOException: websocket error`
+        // even when polling would succeed and upgrade afterwards.
         val opts = IO.Options.builder()
             .setAuth(mapOf("agentToken" to agentToken))
-            .setTransports(arrayOf(WebSocket.NAME, "polling"))
+            .setTransports(arrayOf("polling", WebSocket.NAME))
             .setReconnection(true)
             .setReconnectionDelay(1000)
             .setReconnectionDelayMax(30_000)
