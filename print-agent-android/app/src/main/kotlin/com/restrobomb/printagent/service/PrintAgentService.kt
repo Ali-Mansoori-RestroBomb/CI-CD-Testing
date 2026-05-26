@@ -34,7 +34,9 @@ class PrintAgentService : LifecycleService() {
         // factory, and clock all have defaults derived from the system BluetoothManager.
         btClient = BtPrinterClient(applicationContext)
         StatusBus.btClient = btClient
-        socket = SocketIoClient()
+        socket = SocketIoClient(
+            okHttpClient = buildHardenedOkHttpClient(applicationContext),
+        )
         queue = JobQueueManager(lifecycleScope, btClient) { jobId, ok, err ->
             socket.emitPrintAck(jobId, ok, err)
         }

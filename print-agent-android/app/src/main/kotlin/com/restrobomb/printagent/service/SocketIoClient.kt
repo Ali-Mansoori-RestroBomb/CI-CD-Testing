@@ -23,6 +23,12 @@ class SocketIoClient(
      */
     private val socketFactory: (url: String, opts: IO.Options) -> Socket =
         { url, opts -> IO.socket(url, opts) },
+    /**
+     * Optional pre-built [OkHttpClient]. Production callers pass an instance built by
+     * [buildHardenedOkHttpClient] so TLS trust uses the bundled ISRG Root X1. Tests
+     * leave this null — the FakeSocket path never opens a real connection.
+     */
+    private val okHttpClient: OkHttpClient? = null,
 ) {
     // ---- State types ---------------------------------------------------------------
 
@@ -66,14 +72,14 @@ class SocketIoClient(
         this.agentId = agentId
         this.appVersion = appVersion
 
-        // Force OkHttp underneath socket.io-client to HTTP/1.1 only. nginx-fronted
-        // Socket.IO servers advertise h2 via ALPN; the Java client's polling transport
-        // then negotiates HTTP/2 and fails the long-poll request with a vague
-        // `EngineIOException: xhr poll error` (the curl call to the same endpoint
-        // succeeds because curl falls back to HTTP/1.1 cleanly). Forcing HTTP/1.1
-        // matches what the Node socket.io-client (working EXE) and the React dashboard
-        // browsers do, since neither supports h2 long-polling.
-        val okHttp = OkHttpClient.Builder()
+        // Force OkHttp underneath socket.io-client to HTTP/1.1 only AND give it a
+        // hardened TrustManager backed by the bundled ISRG Root X1 + system CAs.
+        // See SocketIoTls.kt for the full rationale — short version: OkHttp 3.x
+        // (bundled by socket.io-client 2.1.0) doesn't honour Android's
+        // network_security_config, and the platform path-builder can pick a
+        // chain through an expired Let's Encrypt cross-sign cached in the
+        // device trust store, even though the server's current chain is fine.
+        val okHttp = okHttpClient ?: OkHttpClient.Builder()
             .protocols(listOf(Protocol.HTTP_1_1))
             .readTimeout(60, TimeUnit.SECONDS)
             .build()
