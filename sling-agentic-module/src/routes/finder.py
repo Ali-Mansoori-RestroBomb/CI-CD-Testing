@@ -8,6 +8,7 @@ from src.models.finder import (
 from src.services.finder import coverage as coverage_svc
 from src.services.finder.orchestrator import recommend as recommend_svc
 from src.services.finder.feedback import submit_feedback as feedback_svc, get_score as score_svc
+from src.services.finder.restaurant_detail import get_restaurant as get_restaurant_svc
 
 router = APIRouter(prefix="/finder", tags=["finder"])
 
@@ -68,3 +69,11 @@ async def score(x_finder_device_id: str | None = Header(default=None)):
     if not x_finder_device_id:
         raise HTTPException(status_code=400, detail="X-Finder-Device-Id required")
     return score_svc(x_finder_device_id)
+
+
+@router.get("/restaurant/{slug}")
+async def restaurant_detail(slug: str):
+    doc = await get_restaurant_svc(slug)
+    if not doc:
+        raise HTTPException(status_code=404, detail="not found")
+    return doc

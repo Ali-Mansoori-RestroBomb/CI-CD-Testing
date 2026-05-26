@@ -47,6 +47,11 @@ def _was_recommended(rec_id: Optional[int], restaurant_id: str) -> bool:
 def submit_feedback(req: FeedbackRequest, device_id: str) -> FeedbackResponse:
     sb = _sb()
     user_id, current_score = _ensure_user(device_id)
+
+    if req.type == "tag" and not _rate_limit_ok(user_id):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=429, detail="tag rate limit exceeded (5/hr, 20/day)")
+
     was_rec = _was_recommended(req.recId, req.restaurantId)
     weight = 1.0 if was_rec else 0.1
 
@@ -87,4 +92,25 @@ def get_score(device_id: str) -> ScoreResponse:
         tagCount=counts.get("tag", 0),
         shareCount=counts.get("share", 0),
         returnCount=counts.get("return", 0),
+    )
+
+
+from datetime import datetime, timedelta
+
+
+def _tag_count_window(user_id: str, hours: int) -> int:
+    """Return the number of 'tag' feedback events this user submitted in the
+    last `hours` window."""
+    sb = _sb()
+    since = (datetime.utcnow() - timedelta(hours=hours)).isoformat()
+    res = sb.table("finder_feedback_events").select("id", count="exact") \
+        .eq("user_id", user_id).eq("type", "tag").gte("created_at", since).execute()
+    return res.count or 0
+
+
+def _rate_limit_ok(user_id: str) -> bool:
+    """Return True if the user is under both 5/hr and 20/day tag-count caps."""
+    return (
+        _tag_count_window(user_id, 1) < RATE_LIMIT_PER_HOUR
+        and _tag_count_window(user_id, 24) < RATE_LIMIT_PER_DAY
     )

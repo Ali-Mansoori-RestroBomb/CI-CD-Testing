@@ -10,6 +10,8 @@ def test_feedback_tag_increments_score(mock_sb):
     fake = MagicMock()
     # _ensure_user(): look up by device_id → finds existing user with score 4
     fake.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [{"id": "u-1", "score": 4}]
+    # _rate_limit_ok(): _tag_count_window uses .count — set to 0 so rate limit passes
+    fake.table.return_value.select.return_value.eq.return_value.eq.return_value.gte.return_value.execute.return_value.count = 0
     # _was_recommended(): also reads from recommendation_log — return falsy first lookup so it's treated as not-recommended
     # dedup check: no prior feedback for (user, restaurant, occasion, type)
     # then insert + update flow
