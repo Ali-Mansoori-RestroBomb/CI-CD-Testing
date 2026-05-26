@@ -43,10 +43,20 @@ export default function FinaleCTA() {
     }
     setState("submitting");
     try {
+      // source MUST be one of the Lead model's enum values:
+      //   ['website','website_v2','manual','referral','event','social','other']
+      // Using 'website_v2' for the cinematic-scrollytelling rebuild so leads
+      // from the new site are distinguishable from legacy 'website' leads in
+      // the dashboard pipeline. (Original 'home_finale' string was rejected
+      // by Mongoose validation → 500 → lead never saved.)
       const res = await fetch(`${resolveApiBase()}/public/leads`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: trimmedName, phone: normalizedPhone, source: "home_finale" }),
+        body: JSON.stringify({
+          name: trimmedName,
+          phone: normalizedPhone,
+          source: "website_v2",
+        }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setState("success");
