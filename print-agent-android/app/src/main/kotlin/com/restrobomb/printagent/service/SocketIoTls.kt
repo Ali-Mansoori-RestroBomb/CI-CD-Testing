@@ -1,39 +1,48 @@
 package com.restrobomb.printagent.service
 
 import android.content.Context
-import android.util.Log
 import com.restrobomb.printagent.R
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
-import java.security.KeyStore
+import java.security.cert.CertificateException
+import java.security.cert.CertificateExpiredException
 import java.security.cert.CertificateFactory
+import java.security.cert.CertificateNotYetValidException
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
-import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
-private const val TAG = "SocketIoTls"
-
 /**
- * Builds an [OkHttpClient] with an explicit [X509TrustManager] backed by a [KeyStore]
- * that contains the bundled Let's Encrypt ISRG Root X1 (res/raw/isrg_root_x1.pem)
- * AND a copy of the system trust anchors.
+ * Builds an [OkHttpClient] whose TLS trust is anchored only at the bundled
+ * Let's Encrypt ISRG Root X1 (res/raw/isrg_root_x1.pem), validated by a custom
+ * [X509TrustManager] that runs the chain check ourselves.
  *
- * Why bother:
+ * Why a hand-rolled trust manager:
  *
- * OkHttp 3.x (bundled by socket.io-client-java 2.1.0) does NOT respect Android's
- * `network_security_config.xml` for its own SSLContext — that platform plumbing
- * only landed in OkHttp 4.x. On real devices we saw OkHttp's path-builder pick a
- * chain through an expired DST/cross-sign intermediate that lives in the device
- * trust store, even though the server's current leaf + R13 + ISRG Root X1 path
- * is short and fully valid. By merging the bundled (guaranteed-fresh) root with
- * the system CAs into a single in-app KeyStore, the path-builder discovers the
- * short valid path to our embedded root and ignores any stale cross-sign cached
- * in the system store.
+ * 1. OkHttp 3.x (bundled by socket.io-client-java 2.1.0) does not honour
+ *    `network_security_config.xml`.
+ * 2. `TrustManagerFactory.getInstance(...).init(myKeyStore)` on Android 7+
+ *    returns `RootTrustManager` — a platform-aware wrapper that **ignores
+ *    the KeyStore** and consults the system `NetworkSecurityConfig` instead.
+ *    The logcat from the affected device confirmed this: even after we
+ *    injected a TrustManagerFactory-derived TM into OkHttp, the validation
+ *    call chain still went `NetworkSecurityTrustManager → RootTrustManager
+ *    → Platform.checkServerTrusted` and picked the device's stale,
+ *    expired cross-signed Let's Encrypt path.
+ * 3. Implementing [X509TrustManager] directly means Conscrypt's
+ *    `Platform.checkServerTrusted` cannot match `x509tm instanceof
+ *    TrustManagerImpl`, falls through to the standard
+ *    `x509tm.checkServerTrusted(chain, authType)` call, and our code
+ *    runs verbatim — no platform interception, no stale store.
  *
- * Production-network calls outside Let's Encrypt-issued certs still validate
- * because we keep the system anchors alongside the bundled one.
+ * The validation we perform: every cert in the server-supplied chain must
+ * be currently valid (not expired / not premature) AND chain-link signatures
+ * must match AND the top of the chain must be signed by a trusted anchor.
+ * Trust anchors are the bundled ISRG Root X1 only — sufficient because every
+ * outbound HTTPS this app issues hits a Let's Encrypt-issued cert at
+ * app.restrobomb.com.
  */
 fun buildHardenedOkHttpClient(context: Context): OkHttpClient {
     val cf = CertificateFactory.getInstance("X.509")
@@ -41,33 +50,10 @@ fun buildHardenedOkHttpClient(context: Context): OkHttpClient {
         cf.generateCertificate(stream) as X509Certificate
     }
 
-    val keyStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
-        load(null, null)
-
-        // Copy system trust anchors into our merged store.
-        val systemTmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-        systemTmf.init(null as KeyStore?)
-        val systemTm = systemTmf.trustManagers.firstOrNull { it is X509TrustManager } as? X509TrustManager
-        if (systemTm != null) {
-            systemTm.acceptedIssuers.forEachIndexed { index, cert ->
-                runCatching { setCertificateEntry("system_$index", cert) }
-            }
-        } else {
-            Log.w(TAG, "No system X509TrustManager available — relying on bundled root only")
-        }
-
-        // Bundled ISRG Root X1 — wins the path-build race against any stale
-        // cross-sign sitting in the system store.
-        setCertificateEntry("isrg_root_x1", bundledRoot)
-    }
-
-    val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-    tmf.init(keyStore)
-    val trustManager = tmf.trustManagers.firstOrNull { it is X509TrustManager } as? X509TrustManager
-        ?: error("Unable to construct X509TrustManager from merged key store")
+    val trustManager = BundledRootTrustManager(arrayOf(bundledRoot))
 
     val sslContext = SSLContext.getInstance("TLS").apply {
-        init(null, arrayOf<javax.net.ssl.TrustManager>(trustManager), null)
+        init(null, arrayOf<TrustManager>(trustManager), null)
     }
 
     return OkHttpClient.Builder()
@@ -75,4 +61,58 @@ fun buildHardenedOkHttpClient(context: Context): OkHttpClient {
         .readTimeout(60, TimeUnit.SECONDS)
         .sslSocketFactory(sslContext.socketFactory, trustManager)
         .build()
+}
+
+private class BundledRootTrustManager(
+    private val anchors: Array<X509Certificate>,
+) : X509TrustManager {
+
+    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+        throw CertificateException("Client authentication is not supported")
+    }
+
+    override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+        if (chain.isNullOrEmpty()) throw CertificateException("Empty server cert chain")
+
+        // (1) Every cert in the chain must be currently valid.
+        chain.forEachIndexed { idx, cert ->
+            try {
+                cert.checkValidity()
+            } catch (e: CertificateExpiredException) {
+                throw CertificateException("chain[$idx] expired: ${e.message}", e)
+            } catch (e: CertificateNotYetValidException) {
+                throw CertificateException("chain[$idx] not yet valid: ${e.message}", e)
+            }
+        }
+
+        // (2) Each cert must be signed by the next one in the chain.
+        for (i in 0 until chain.size - 1) {
+            try {
+                chain[i].verify(chain[i + 1].publicKey)
+            } catch (e: Exception) {
+                throw CertificateException("chain[$i] not signed by chain[${i + 1}]: ${e.message}", e)
+            }
+        }
+
+        // (3) The top of the server chain must be signed by one of our trusted anchors.
+        val top = chain.last()
+        val matchedAnchor = anchors.firstOrNull { anchor ->
+            anchor.subjectX500Principal == top.issuerX500Principal &&
+                runCatching { top.verify(anchor.publicKey) }.isSuccess
+        }
+        if (matchedAnchor == null) {
+            throw CertificateException(
+                "Top of chain (issuer=${top.issuerX500Principal}) is not signed by any " +
+                    "bundled trust anchor (${anchors.joinToString { it.subjectX500Principal.toString() }})"
+            )
+        }
+        // Sanity check the anchor itself.
+        try {
+            matchedAnchor.checkValidity()
+        } catch (e: Exception) {
+            throw CertificateException("Bundled anchor expired: ${e.message}", e)
+        }
+    }
+
+    override fun getAcceptedIssuers(): Array<X509Certificate> = anchors.copyOf()
 }
