@@ -149,6 +149,14 @@ app.post(
 // Dyno aggregator webhooks: token-in-path auth (verifyDynoToken middleware).
 // Healthcheck is public; all other endpoints are gated by /:token.
 app.use('/api/v1/webhooks/aggregator', aggregatorWebhookRoutes);
+
+// Restaurant Finder pass-through proxy to Sling (:8080).
+// MUST mount before express.json() — http-proxy-middleware needs the raw
+// request stream to forward POST bodies; if express.json() runs first the
+// upstream proxy sees an empty body. Same constraint as the webhook routers
+// above.
+app.use('/finder', finderProxy);
+
 // JSON body: 1MB global; 10MB only for upload-photo (base64 images)
 app.use((req, res, next) => {
   const limit = req.originalUrl?.includes('/upload-photo') ? '10mb' : '1mb';
@@ -225,9 +233,6 @@ const publicLimiter = rateLimit({
 app.use('/api/v1/public', publicLimiter, paymentRoutes);
 app.use('/api/v1/public', publicLimiter, upsellRoutes);
 app.use('/api/v1/public', publicLimiter, publicRoutes);
-
-// Finder proxy: /finder/* forwards to Sling (parallel namespace, not under /api/v1)
-app.use('/finder', finderProxy);
 
 app.use((req, res) => {
   res.status(404).json({ error: 'Not found' });
