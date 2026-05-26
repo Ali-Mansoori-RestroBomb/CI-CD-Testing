@@ -19,3 +19,6 @@ __pycache__/
 /print-agent-android/.gradle/
 /print-agent-android/app/build/
 /print-agent-android/local.properties
+/print-agent-android/keystore.properties
+/print-agent-android/*.keystore
+/print-agent-android/restrobomb-print-agent.keystore
