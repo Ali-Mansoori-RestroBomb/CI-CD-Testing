@@ -24,7 +24,7 @@ class UpdateChecker {
     /**
      * Checks whether a newer Android APK is available on the server.
      *
-     * @param serverUrl     The paired server's base URL (e.g. "https://api.restrobomb.com").
+     * @param serverUrl     The paired server's base URL (e.g. "https://app.restrobomb.com").
      * @param currentVersion The app's current version name (e.g. BuildConfig.VERSION_NAME).
      * @return [UpdateInfo] if a strictly newer version is available, null otherwise.
      */

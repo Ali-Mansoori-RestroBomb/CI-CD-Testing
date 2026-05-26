@@ -146,7 +146,7 @@ Set them in your deploy environment (DO App Platform / systemd / etc.) and
 restart the Node server. Confirm:
 
 ```bash
-curl https://api.restrobomb.com/api/v1/print-agent/version
+curl https://app.restrobomb.com/api/v1/print-agent/version
 ```
 
 Response should include the new `android` block.
