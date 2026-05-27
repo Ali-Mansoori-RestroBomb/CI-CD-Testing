@@ -1,0 +1,186 @@
+package com.restrobomb.printagent.printer
+
+import android.content.Context
+import com.restrobomb.printagent.data.PrinterConfig
+import com.restrobomb.printagent.data.PrinterKind
+import io.mockk.mockk
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import kotlin.time.Duration.Companion.minutes
+
+// ---- Test doubles ------------------------------------------------------------------
+
+/**
+ * Tracks how many times openSpp/openBle were called.
+ * [throwOnWriteIndices] is a set of *global* write-call indices (across all connections)
+ * that should throw IOException. Index 0 = first write ever called on this factory.
+ */
+private class FakeConnectionFactory(
+    private val throwOnWriteIndices: Set<Int> = emptySet(),
+) : ConnectionFactory {
+
+    var openSppCallCount = 0
+    var openBleCallCount = 0
+
+    // Global write counter shared across all connections from this factory
+    private var globalWriteIndex = 0
+
+    private inner class FakeSppConnection : SppConnection {
+        override suspend fun write(bytes: ByteArray) {
+            val idx = globalWriteIndex++
+            if (idx in throwOnWriteIndices) {
+                throw java.io.IOException("Simulated write failure at global index $idx")
+            }
+        }
+
+        override fun close() {}
+    }
+
+    private inner class FakeBleConnection : BleConnection {
+        override suspend fun write(bytes: ByteArray) {
+            val idx = globalWriteIndex++
+            if (idx in throwOnWriteIndices) {
+                throw java.io.IOException("Simulated BLE write failure at global index $idx")
+            }
+        }
+
+        override fun close() {}
+    }
+
+    override suspend fun openSpp(mac: String): SppConnection {
+        openSppCallCount++
+        return FakeSppConnection()
+    }
+
+    override suspend fun openBle(context: Context, mac: String): BleConnection {
+        openBleCallCount++
+        return FakeBleConnection()
+    }
+}
+
+/** Controllable clock that starts at 0 and can be advanced arbitrarily. */
+private class MutableClock : Clock {
+    private var currentTimeMs = 0L
+    override fun now(): Long = currentTimeMs
+    fun advance(duration: kotlin.time.Duration) {
+        currentTimeMs += duration.inWholeMilliseconds
+    }
+}
+
+// ---- Tests -------------------------------------------------------------------------
+
+class BtPrinterClientTest {
+
+    private val cfg = PrinterConfig(mac = "AA:BB:CC:DD:EE:FF", name = "POS-58", kind = PrinterKind.SPP)
+    private val bytes = "hello".toByteArray()
+
+    @Test
+    fun `second print within 5 minutes reuses the same connection`() = runTest {
+        val factory = FakeConnectionFactory()
+        val client = BtPrinterClient(
+            context = mockk(relaxed = true),
+            bluetoothAdapter = null,
+            factory = factory,
+        )
+
+        client.print(cfg, bytes)
+        client.print(cfg, bytes)
+
+        assertEquals(
+            "Expected only one openSpp call (connection should be reused)",
+            1,
+            factory.openSppCallCount,
+        )
+    }
+
+    @Test
+    fun `print after 5 minutes reconnects`() = runTest {
+        val factory = FakeConnectionFactory()
+        val clock = MutableClock()
+        val client = BtPrinterClient(
+            context = mockk(relaxed = true),
+            bluetoothAdapter = null,
+            factory = factory,
+            clock = clock,
+        )
+
+        client.print(cfg, bytes)
+        // Advance past the 5-minute window
+        clock.advance(6.minutes)
+        client.print(cfg, bytes)
+
+        assertEquals(
+            "Expected two openSpp calls after idle eviction",
+            2,
+            factory.openSppCallCount,
+        )
+    }
+
+    @Test
+    fun `write failure drops cached connection so next print reconnects`() = runTest {
+        // Write index 0 throws; subsequent writes succeed
+        val factory = FakeConnectionFactory(throwOnWriteIndices = setOf(0))
+        val client = BtPrinterClient(
+            context = mockk(relaxed = true),
+            bluetoothAdapter = null,
+            factory = factory,
+        )
+
+        runCatching { client.print(cfg, bytes) } // first print — write fails → cache evicted
+        client.print(cfg, bytes)                  // second print — should open a fresh connection
+
+        assertEquals(
+            "Expected two openSpp calls (first dropped due to write failure)",
+            2,
+            factory.openSppCallCount,
+        )
+    }
+
+    @Test
+    fun `closeAll closes all cached connections`() = runTest {
+        val factory = FakeConnectionFactory()
+        val client = BtPrinterClient(
+            context = mockk(relaxed = true),
+            bluetoothAdapter = null,
+            factory = factory,
+        )
+
+        val cfg2 = PrinterConfig(mac = "11:22:33:44:55:66", name = "POS-80", kind = PrinterKind.SPP)
+
+        client.print(cfg, bytes)
+        client.print(cfg2, bytes)
+        // Both connections cached; closeAll should clear them
+        client.closeAll()
+
+        // After closeAll, next print should open fresh connections
+        client.print(cfg, bytes)
+        client.print(cfg2, bytes)
+
+        assertEquals(
+            "Expected 4 openSpp calls total (2 before closeAll, 2 after)",
+            4,
+            factory.openSppCallCount,
+        )
+    }
+
+    @Test
+    fun `BLE connection reuses cache within 5 minutes`() = runTest {
+        val factory = FakeConnectionFactory()
+        val cfgBle = PrinterConfig(mac = "AA:BB:CC:DD:EE:FF", name = "BLE-printer", kind = PrinterKind.BLE)
+        val client = BtPrinterClient(
+            context = mockk(relaxed = true),
+            bluetoothAdapter = null,
+            factory = factory,
+        )
+
+        client.print(cfgBle, bytes)
+        client.print(cfgBle, bytes)
+
+        assertEquals(
+            "Expected only one openBle call (BLE connection should be reused)",
+            1,
+            factory.openBleCallCount,
+        )
+    }
+}

@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { verifyToken } from '../services/auth.service.js';
 import Session from '../models/Session.js';
 import { clearAuthCookie, AUTH_COOKIE, RIDER_COOKIE } from '../services/cookieAuth.js';
