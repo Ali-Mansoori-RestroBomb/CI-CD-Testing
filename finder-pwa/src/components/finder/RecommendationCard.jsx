@@ -2,6 +2,13 @@
 // ConfidenceBadge floats over the photo edge, restaurant name + area + rating
 // compress into a tight hierarchy, "why this one" reads like a pull-quote,
 // then a full-bleed primary CTA with a secondary reload sticker beneath it.
+//
+// v2 (2026-05-28): when the matchmaker can't clear the confidence floor,
+// `pick` is null and `noMatch` carries an honest empty-state payload —
+// renders a different card with an "no strong match" sticker, the gap
+// explanation, optional alternative chips, and CTAs to refine / show
+// liveliest spots nearby. data-testid="rec-card" stays the same so the
+// existing e2e selector still finds the card.
 
 import { ConfidenceBadge } from './ConfidenceBadge'
 
@@ -13,7 +20,115 @@ const PLACEHOLDER_GRADIENTS = [
   'linear-gradient(160deg, #c4ff00 0%, #00d9ff 50%, #ff007a 110%)',
 ]
 
-export function RecommendationCard({ pick, why, confidence, onShowAnother, onTag }) {
+export function RecommendationCard({
+  pick,
+  why,
+  confidence,
+  onShowAnother,
+  onTag,
+  // v2 no-match props (only used when pick is null)
+  noMatch,
+  alternatives,
+  rawQuery,
+  area,
+  onRefine,
+  onShowLiveliest,
+  onPickAlternative,
+}) {
+  // ── No-match empty state ──────────────────────────────────────────────
+  if (!pick && noMatch) {
+    return (
+      <article
+        data-testid="rec-card"
+        data-state="no-match"
+        className="relative surface overflow-hidden"
+      >
+        {/* Sticker rail across the top — magenta accent, brutal */}
+        <div className="relative px-5 pt-6 pb-3 flex items-center gap-3 flex-wrap">
+          <span
+            className="sticker bg-magenta text-canvas"
+            style={{ '--sticker-tilt': '-5deg' }}
+          >
+            ↺ no strong match
+          </span>
+          <span className="font-mono text-micro uppercase tracking-[0.16em] text-cream-dim">
+            honest mode · on
+          </span>
+        </div>
+
+        {/* Magenta accent stroke divider */}
+        <div aria-hidden className="mx-5 h-px bg-gradient-to-r from-magenta via-magenta/60 to-transparent" />
+
+        <div className="px-5 pt-6 pb-7 stagger">
+          {/* The honest headline — lowercase display */}
+          <h2 className="display text-h1 tight leading-[0.95] mt-0 lowercase">
+            {noMatch.headline}
+          </h2>
+
+          {/* Subline — smaller, mono, cream-muted */}
+          <p className="mt-4 text-caption font-mono uppercase tracking-[0.14em] text-cream-muted leading-relaxed">
+            {noMatch.subline}
+          </p>
+
+          {/* Echoed query — so the user knows we heard them */}
+          {rawQuery && (
+            <p className="mt-5 font-mono text-micro uppercase tracking-[0.16em] text-cream-dim">
+              ↑ from your search · &ldquo;{rawQuery}&rdquo;
+            </p>
+          )}
+
+          {/* Alternative mini-chips — horizontal stack */}
+          {alternatives?.length > 0 && (
+            <div className="mt-6">
+              <p className="font-mono text-micro uppercase tracking-[0.18em] text-cream-dim mb-3">
+                closest matches anyway →
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {alternatives.slice(0, 3).map((alt) => (
+                  <button
+                    key={alt.slug}
+                    onClick={() => onPickAlternative?.(alt)}
+                    className="min-h-[44px] px-3 rounded-pill bg-canvas-700 hover:bg-canvas-600 border border-canvas-500 hover:border-magenta text-cream-muted hover:text-cream text-caption font-mono uppercase tracking-[0.12em] transition flex items-center gap-2"
+                  >
+                    <span className="text-cream">{alt.name}</span>
+                    {alt.rating != null && (
+                      <span className="opacity-60">· ★ {alt.rating.toFixed(1)}</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Primary CTA — refine */}
+          <button
+            onClick={onRefine}
+            data-testid="refine-search"
+            className="btn-pill mt-8 w-full bg-flame text-canvas hover:bg-flame-500 shadow-glow-flame text-lg"
+          >
+            refine my search →
+          </button>
+
+          {/* Secondary CTA — show liveliest in <area> */}
+          <button
+            onClick={onShowLiveliest}
+            data-testid="show-liveliest"
+            className="mt-3 w-full min-h-[48px] rounded-card bg-canvas-700 hover:bg-canvas-600 border border-canvas-500 hover:border-cyan text-cream-muted hover:text-cream transition flex items-center justify-center gap-2 px-3"
+          >
+            <span className="text-lg">↯</span>
+            <span className="text-caption font-mono uppercase tracking-[0.16em] text-center">
+              show me the liveliest spots
+              {area ? <> in <span className="text-cream">{area}</span></> : <> nearby</>}
+            </span>
+          </button>
+        </div>
+      </article>
+    )
+  }
+
+  // ── Normal "we have a pick" state ─────────────────────────────────────
+  if (!pick) return null
+
   const heroBg = pick.photoUrl
     ? `url("${pick.photoUrl}")`
     : PLACEHOLDER_GRADIENTS[(pick.name || '').length % PLACEHOLDER_GRADIENTS.length]

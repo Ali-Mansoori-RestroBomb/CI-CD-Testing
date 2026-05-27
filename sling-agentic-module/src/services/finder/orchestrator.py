@@ -1,4 +1,10 @@
-"""End-to-end /finder/recommend orchestration."""
+"""End-to-end /finder/recommend orchestration.
+
+v2 (2026-05-28): after scoring, checks the confidence floor. If the top
+pick can't clear the floor in strict-mode queries, the response flips to
+a no_match shape (pick=null, no_match payload, alternatives list) so the
+PWA can render an honest empty state instead of a misleading default.
+"""
 import logging
 import os
 
@@ -6,9 +12,11 @@ import certifi
 from motor.motor_asyncio import AsyncIOMotorClient
 
 from src.models.finder import (
-    RecommendRequest, RecommendResponse, RestaurantOut, StructuredQuery,
+    NoMatchPayload, RecommendRequest, RecommendResponse, RestaurantOut,
+    StructuredQuery,
 )
 from src.services.finder.catalog import loosen_and_retry
+from src.services.finder.confidence import explain_no_match, has_acceptable_match
 from src.services.finder.explainer import explain
 from src.services.finder.query_understanding import understand
 from src.services.finder.scoring import score_candidates
@@ -64,10 +72,11 @@ async def _log_recommendation(
     device_id: str,
     q: StructuredQuery,
     candidates: list[dict],
-    pick_slug: str,
+    pick_slug: str | None,
     backup_slugs: list[str],
     scores: dict,
     confidence: str,
+    no_match: bool = False,
 ) -> int:
     """Write the recommendation event to finder_recommendation_log. Returns recId."""
     from supabase import create_client
@@ -82,7 +91,7 @@ async def _log_recommendation(
     try:
         user_id = await _ensure_user_row(device_id)
         sb = create_client(sb_url, sb_key)
-        res = sb.table("finder_recommendation_log").insert({
+        payload = {
             "user_id": user_id,
             "query_struct": q.model_dump(),
             "language": q.language,
@@ -92,7 +101,13 @@ async def _log_recommendation(
             "backup_ids": backup_slugs,
             "scores": scores,
             "confidence": confidence,
-        }).execute()
+        }
+        # Best-effort — only attach the no_match flag if the column exists
+        # (older Supabase deployments won't have it; the insert just ignores
+        # unknown keys when schema-cache is fresh, otherwise errors are caught).
+        if no_match:
+            payload["no_match"] = True
+        res = sb.table("finder_recommendation_log").insert(payload).execute()
         return res.data[0]["id"] if res.data else 0
     except Exception as e:
         log.warning("recommendation log write failed (%s) — returning recId=0", e)
@@ -110,11 +125,40 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
         raise ValueError("no candidates even after loosening")
 
     ranked = score_candidates(docs, q)
-    pick = ranked[0]
+    top = ranked[0]
+    top_score = top["_score"]["score"]
+
+    scores_summary = {r["finderSlug"]: r["_score"] for r in ranked[:10]}
+
+    # ── Confidence floor — refuse to return weak picks in strict mode ─────
+    if not has_acceptable_match(top_score, q.strict_mode):
+        no_match = explain_no_match(q)
+        alternatives = ranked[:3]
+        rec_id = await _log_recommendation(
+            device_id,
+            q,
+            ranked,
+            None,  # no pick
+            [a["finderSlug"] for a in alternatives],
+            scores_summary,
+            "no_match",
+            no_match=True,
+        )
+        return RecommendResponse(
+            pick=None,
+            backups=[],
+            why="",
+            confidence="no_match",  # type: ignore[arg-type]
+            query_struct=q,
+            recId=rec_id,
+            no_match=NoMatchPayload(**no_match),
+            alternatives=[_to_out(a) for a in alternatives],
+        )
+
+    pick = top
     backups = ranked[1:3]
     why = explain(pick, q)
 
-    scores_summary = {r["finderSlug"]: r["_score"] for r in ranked[:10]}
     rec_id = await _log_recommendation(
         device_id,
         q,

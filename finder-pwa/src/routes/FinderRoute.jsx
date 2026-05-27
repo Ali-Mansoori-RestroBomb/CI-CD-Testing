@@ -69,6 +69,10 @@ export default function FinderRoute() {
   if (step === 'result' && state.recommendation) {
     const rawQ = state.draft.rawQuery || ''
     const echo = rawQ.length > 56 ? rawQ.slice(0, 54).trim() + '…' : rawQ
+    const rec = state.recommendation
+    const isNoMatch = !rec.pick && rec.no_match
+    const area = state.draft.area || rec.query_struct?.area || null
+
     return (
       <section className="stage flex flex-col">
         <header className="relative z-10 px-5 pt-4 flex items-center justify-between">
@@ -78,41 +82,74 @@ export default function FinderRoute() {
           >
             ← start over
           </button>
-          <span
-            className="sticker bg-acid text-canvas"
-            style={{ '--sticker-tilt': '4deg' }}
-          >
-            ✓ found one
-          </span>
+          {isNoMatch ? (
+            <span
+              className="sticker bg-magenta text-canvas"
+              style={{ '--sticker-tilt': '-4deg' }}
+            >
+              ⚠ honest result
+            </span>
+          ) : (
+            <span
+              className="sticker bg-acid text-canvas"
+              style={{ '--sticker-tilt': '4deg' }}
+            >
+              ✓ found one
+            </span>
+          )}
         </header>
 
         <div className="relative z-10 flex-1 px-5 pt-3 pb-10 max-w-xl mx-auto w-full">
           {/* Compressed query echo — small, top, contextual */}
           <p className="font-mono text-micro uppercase tracking-[0.18em] text-cream-dim mb-1 px-1">
-            ↓ your spot · for
+            {isNoMatch ? '↓ your search · for' : '↓ your spot · for'}
           </p>
           <p className="font-mono text-caption text-cream mb-5 px-1 leading-snug truncate">
             &ldquo;{echo}&rdquo;
           </p>
 
           <RecommendationCard
-            pick={state.recommendation.pick}
-            why={state.recommendation.why}
-            confidence={state.recommendation.confidence}
-            onTag={() => nav(`/r/${state.recommendation.pick.slug}`, {
-              state: { recId: state.recommendation.recId, why: state.recommendation.why }
+            pick={rec.pick}
+            why={rec.why}
+            confidence={rec.confidence}
+            onTag={() => rec.pick && nav(`/r/${rec.pick.slug}`, {
+              state: { recId: rec.recId, why: rec.why }
             })}
             onShowAnother={() => refine(`${state.draft.rawQuery} — show me a different option`)}
-          />
-
-          <RefineDeck baseQuery={state.draft.rawQuery} onRefine={refine} />
-
-          <BackupChips
-            backups={state.recommendation.backups}
-            onPick={(b) => nav(`/r/${b.slug}`, {
-              state: { recId: state.recommendation.recId }
+            noMatch={rec.no_match}
+            alternatives={rec.alternatives}
+            rawQuery={state.draft.rawQuery}
+            area={area}
+            onRefine={() => {
+              // Send the user back home with their query prefilled so they
+              // can edit + retry. We stash the query on the draft state.
+              nav(`/?q=${encodeURIComponent(state.draft.rawQuery || '')}`)
+            }}
+            onShowLiveliest={() => {
+              // Re-fire with a looser, lively-spot query — drops the
+              // dish/activity tokens so the matcher is in loose mode.
+              const loose = area
+                ? `liveliest spots in ${area}`
+                : 'liveliest spots nearby'
+              refine(loose)
+            }}
+            onPickAlternative={(alt) => nav(`/r/${alt.slug}`, {
+              state: { recId: rec.recId }
             })}
           />
+
+          {!isNoMatch && (
+            <>
+              <RefineDeck baseQuery={state.draft.rawQuery} onRefine={refine} />
+
+              <BackupChips
+                backups={rec.backups}
+                onPick={(b) => nav(`/r/${b.slug}`, {
+                  state: { recId: rec.recId }
+                })}
+              />
+            </>
+          )}
         </div>
       </section>
     )
