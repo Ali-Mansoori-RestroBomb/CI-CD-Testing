@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Header, HTTPException
+import os
+from fastapi import APIRouter, Depends, Header, HTTPException
 from src.models.finder import (
     CoverageCheckRequest, CoverageCheckResponse,
     WaitlistRequest, WaitlistResponse,
@@ -9,6 +10,13 @@ from src.services.finder import coverage as coverage_svc
 from src.services.finder.orchestrator import recommend as recommend_svc
 from src.services.finder.feedback import submit_feedback as feedback_svc, get_score as score_svc
 from src.services.finder.restaurant_detail import get_restaurant as get_restaurant_svc
+from src.services.finder.admin import kpi_summary
+
+
+def _require_admin(x_finder_admin_token: str | None = Header(default=None)):
+    expected = os.environ.get("FINDER_ADMIN_TOKEN")
+    if not expected or x_finder_admin_token != expected:
+        raise HTTPException(status_code=403, detail="admin only")
 
 router = APIRouter(prefix="/finder", tags=["finder"])
 
@@ -77,3 +85,8 @@ async def restaurant_detail(slug: str):
     if not doc:
         raise HTTPException(status_code=404, detail="not found")
     return doc
+
+
+@router.get("/admin/kpi", dependencies=[Depends(_require_admin)])
+async def admin_kpi():
+    return kpi_summary()
