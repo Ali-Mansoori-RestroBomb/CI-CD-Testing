@@ -131,11 +131,16 @@ async def run(args):
     await db.command("ping")
     log.info("Mongo connected: db=%s", db.name)
 
-    # Build query: missing enrichment.enrichedAt
+    # Build query: missing enrichment.enriched_at
+    # Field is snake_case in Mongo because Pydantic EnrichedAttributes uses
+    # snake_case attrs and we write attrs.model_dump() directly (no by_alias).
+    # An earlier version of this query used camelCase enrichedAt and matched
+    # ZERO docs on the existence check — making the runner re-enrich every
+    # Google doc repeatedly. Don't make that mistake again.
     query: dict = {
         "$or": [
-            {"attributes.enrichment.enrichedAt": {"$exists": False}},
-            {"attributes.enrichment.enrichedAt": None},
+            {"attributes.enrichment.enriched_at": {"$exists": False}},
+            {"attributes.enrichment.enriched_at": None},
         ],
         "status": "active",
     }
