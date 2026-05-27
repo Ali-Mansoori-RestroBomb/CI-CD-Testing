@@ -1,15 +1,23 @@
 import { Routes, Route, Navigate } from 'react-router-dom'
+import { Header } from './components/common/Header'
 import WelcomeRoute from './routes/WelcomeRoute.jsx'
 import FinderRoute from './routes/FinderRoute.jsx'
 import ComingSoonRoute from './routes/ComingSoonRoute.jsx'
+import RestaurantRoute from './routes/RestaurantRoute.jsx'
+import MeRoute from './routes/MeRoute.jsx'
 
 export default function App() {
   return (
-    <Routes>
-      <Route path="/" element={<WelcomeRoute />} />
-      <Route path="/find" element={<FinderRoute />} />
-      <Route path="/coming-soon" element={<ComingSoonRoute />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+    <>
+      <Header />
+      <Routes>
+        <Route path="/" element={<WelcomeRoute />} />
+        <Route path="/find" element={<FinderRoute />} />
+        <Route path="/r/:slug" element={<RestaurantRoute />} />
+        <Route path="/me" element={<MeRoute />} />
+        <Route path="/coming-soon" element={<ComingSoonRoute />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </>
   )
 }

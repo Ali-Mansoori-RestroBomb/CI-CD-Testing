@@ -96,7 +96,9 @@ export default function FinderRoute() {
             pick={state.recommendation.pick}
             why={state.recommendation.why}
             confidence={state.recommendation.confidence}
-            onTag={() => { /* Phase 5 — feedback */ }}
+            onTag={() => nav(`/r/${state.recommendation.pick.slug}`, {
+              state: { recId: state.recommendation.recId, why: state.recommendation.why }
+            })}
             onShowAnother={() => refine(`${state.draft.rawQuery} — show me a different option`)}
           />
 
@@ -104,7 +106,9 @@ export default function FinderRoute() {
 
           <BackupChips
             backups={state.recommendation.backups}
-            onPick={() => { /* Phase 5 — restaurant detail */ }}
+            onPick={(b) => nav(`/r/${b.slug}`, {
+              state: { recId: state.recommendation.recId }
+            })}
           />
         </div>
       </section>

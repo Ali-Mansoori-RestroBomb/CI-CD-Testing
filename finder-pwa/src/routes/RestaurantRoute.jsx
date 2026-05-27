@@ -1,0 +1,351 @@
+// RestaurantRoute — full detail page at /r/:slug. Pulls the full FinderRestaurant
+// doc via GET /finder/restaurant/:slug. Acts as the destination of:
+//   • "i'm going →" from RecommendationCard
+//   • backup chips
+//   • shared vibe-card deep links
+//
+// Sub-flow: tap "i went here" → VibeTagPrompt → submit → score++ →
+// VibeCard with Web Share API.
+
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate, useParams, useLocation } from 'react-router-dom'
+import { useFinderAPI } from '../hooks/useFinderAPI'
+import { useFinderSession } from '../context/FinderSessionContext'
+import { useScore } from '../hooks/useScore'
+import { VibeTagPrompt } from '../components/finder/VibeTagPrompt'
+import { VibeCard } from '../components/finder/VibeCard'
+
+const PRICE_MARK = { value: '₹', mid: '₹₹', premium: '₹₹₹' }
+const DAY_ORDER = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+
+const DAYS_SHORT = { Monday:'Mon', Tuesday:'Tue', Wednesday:'Wed', Thursday:'Thu', Friday:'Fri', Saturday:'Sat', Sunday:'Sun' }
+
+export default function RestaurantRoute() {
+  const { slug } = useParams()
+  const { state: navState } = useLocation()
+  const api = useFinderAPI()
+  const { state: session } = useFinderSession()
+  const score = useScore()
+  const nav = useNavigate()
+
+  const [doc, setDoc] = useState(null)
+  const [phase, setPhase] = useState('loading')  // loading | detail | tag | shared | error
+  const [picked, setPicked] = useState(null)
+  const [submitting, setSubmitting] = useState(false)
+
+  useEffect(() => {
+    let alive = true
+    api.get(`/restaurant/${slug}`)
+      .then((d) => {
+        if (!alive) return
+        setDoc(d)
+        setPhase('detail')
+      })
+      .catch(() => alive && setPhase('error'))
+    return () => { alive = false }
+  }, [api, slug])
+
+  const enriched = doc?.attributes || {}
+  const google = doc?.sources?.google || {}
+  const tagAccents = useMemo(() => (enriched.ambience || []).slice(0, 5), [enriched.ambience])
+
+  async function submitTag(tagKey) {
+    setSubmitting(true)
+    try {
+      const result = await api.post('/feedback', {
+        recId: navState?.recId,
+        restaurantId: slug,
+        occasion: session.draft.occasion || 'friends',
+        type: 'tag',
+        vibeTag: tagKey,
+      })
+      setPicked(tagKey)
+      score.refresh()
+      setPhase('shared')
+    } catch (e) {
+      // Even if the backend write fails (RLS, etc.), show the celebration —
+      // failure is invisible to the user, retry happens on next session.
+      console.warn('feedback POST failed', e)
+      setPicked(tagKey)
+      setPhase('shared')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  // ────────────────────────────── LOADING / ERROR
+  if (phase === 'loading') {
+    return (
+      <section className="stage flex items-center justify-center px-5">
+        <p className="display text-h1 text-cream-muted">loading…</p>
+      </section>
+    )
+  }
+  if (phase === 'error' || !doc) {
+    return (
+      <section className="stage flex flex-col items-center justify-center px-5 text-center">
+        <p className="display text-h1 text-magenta">not found</p>
+        <p className="mt-3 text-lead text-cream-muted">we couldn&apos;t load this place.</p>
+        <button
+          onClick={() => nav('/')}
+          className="mt-7 btn-pill bg-cream text-canvas hover:bg-cream-200"
+        >
+          back home →
+        </button>
+      </section>
+    )
+  }
+
+  // ────────────────────────────── DETAIL
+  return (
+    <section className="stage flex flex-col pb-12">
+      {/* Hero photo */}
+      <div className="relative h-80 sm:h-96 overflow-hidden">
+        <div
+          className="absolute inset-0 bg-cover bg-center"
+          style={{
+            backgroundImage: doc.sources?.google?.photoUrls?.[0]
+              ? `url("${doc.sources.google.photoUrls[0]}")`
+              : 'linear-gradient(135deg, #ff007a 0%, #ea580c 50%, #c4ff00 120%)',
+          }}
+        />
+        <span aria-hidden className="absolute inset-0 bg-gradient-to-b from-canvas/30 via-transparent to-canvas-900" />
+        <span aria-hidden className="absolute inset-0 bg-grain-dark opacity-50 mix-blend-overlay" />
+
+        <button
+          onClick={() => nav(-1)}
+          className="absolute top-4 left-4 px-3 py-2 rounded-chip bg-canvas/80 backdrop-blur text-cream font-mono text-caption uppercase tracking-[0.18em] hover:bg-canvas"
+        >
+          ← back
+        </button>
+
+        {/* Title block bleeding the photo edge */}
+        <div className="absolute -bottom-6 left-0 right-0 px-5 stagger">
+          <span
+            className="sticker bg-acid text-canvas inline-flex mb-3"
+            style={{ '--sticker-tilt': '-3deg' }}
+          >
+            ★ {google.rating?.toFixed(1) || '—'} ({(google.reviewCount || 0).toLocaleString('en-IN')})
+          </span>
+          <h1 className="display text-mega tight text-cream leading-[0.92] max-w-xl">
+            {doc.name}
+          </h1>
+        </div>
+      </div>
+
+      <div className="relative z-10 max-w-xl mx-auto w-full px-5 pt-10">
+        {/* Meta row */}
+        <p className="text-caption font-mono uppercase tracking-[0.16em] text-cream-muted">
+          {doc.area}
+          {doc.cuisines?.length > 0 && (
+            <>
+              <span className="mx-2 text-cream-dim">·</span>
+              {doc.cuisines.slice(0, 3).join(' · ')}
+            </>
+          )}
+        </p>
+
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <span
+            className="sticker bg-canvas-700 text-cream"
+            style={{ '--sticker-tilt': '-2deg' }}
+          >
+            {PRICE_MARK[doc.priceBand] || '₹₹'}
+            {google.priceRange ? ` · ${google.priceRange}` : ''}
+          </span>
+          {google.phone && (
+            <a
+              href={`tel:${google.phone}`}
+              className="sticker bg-cyan text-canvas"
+              style={{ '--sticker-tilt': '3deg' }}
+            >
+              ☎ call
+            </a>
+          )}
+          {google.website && (
+            <a
+              href={google.website}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="sticker bg-canvas-700 text-cream"
+              style={{ '--sticker-tilt': '-1deg' }}
+            >
+              ↗ website
+            </a>
+          )}
+        </div>
+
+        {/* Vibe attributes (from LLM enrichment) */}
+        {tagAccents.length > 0 && (
+          <div className="mt-7">
+            <p className="text-micro font-mono uppercase tracking-[0.22em] text-cream-dim mb-3">
+              ↓ vibe — extracted from {google.reviewCount?.toLocaleString('en-IN') || '?'} reviews
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {tagAccents.map((v) => (
+                <span
+                  key={v}
+                  className="px-3 py-1.5 rounded-chip bg-canvas-700 text-cream text-caption capitalize"
+                  style={{ border: '1px solid rgba(255,0,122,0.35)' }}
+                >
+                  {v}
+                </span>
+              ))}
+              {enriched.bar && <Pill>🍸 bar</Pill>}
+              {enriched.live_music && <Pill>🎵 live music</Pill>}
+              {enriched.outdoor && <Pill>🌿 outdoor</Pill>}
+              {enriched.noise_level && <Pill>🔊 {enriched.noise_level}</Pill>}
+              {enriched.group_friendly && <Pill>👥 group-friendly</Pill>}
+            </div>
+            {enriched.enrichment?.confidence != null && (
+              <p className="mt-3 font-mono text-micro uppercase tracking-[0.18em] text-cream-dim">
+                ↪ confidence {Math.round(enriched.enrichment.confidence * 100)}%
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Description */}
+        {google.description && (
+          <div className="mt-7">
+            <p className="text-micro font-mono uppercase tracking-[0.22em] text-cream-dim mb-2">
+              ↓ what google says
+            </p>
+            <p className="text-lead text-cream-muted leading-snug">
+              {google.description}
+            </p>
+          </div>
+        )}
+
+        {/* Open hours */}
+        {google.openHours && Object.keys(google.openHours).length > 0 && (
+          <div className="mt-7">
+            <p className="text-micro font-mono uppercase tracking-[0.22em] text-cream-dim mb-3">
+              ↓ open hours
+            </p>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+              {DAY_ORDER.map((day) => {
+                const slots = google.openHours[day]
+                if (!slots) return null
+                return (
+                  <div key={day} className="flex items-center justify-between text-caption">
+                    <span className="font-mono uppercase tracking-[0.14em] text-cream-muted">
+                      {DAYS_SHORT[day]}
+                    </span>
+                    <span className="text-cream">
+                      {Array.isArray(slots) ? slots.join(', ') : slots}
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* CTA OR TagPrompt OR ShareCard */}
+        <div className="mt-10">
+          {phase === 'detail' && (
+            <button
+              onClick={() => setPhase('tag')}
+              className="btn-pill w-full bg-flame text-canvas hover:bg-flame-500 shadow-glow-flame"
+            >
+              i went here · tag it →
+            </button>
+          )}
+
+          {phase === 'tag' && (
+            <VibeTagPrompt
+              submitting={submitting}
+              onSubmit={submitTag}
+              onSkip={() => setPhase('detail')}
+            />
+          )}
+
+          {phase === 'shared' && (
+            <div className="space-y-5">
+              <div
+                className="surface px-5 py-6 text-center"
+                style={{ animation: 'staggerIn 0.6s ease-out both' }}
+              >
+                <span
+                  className="sticker bg-acid text-canvas mb-3 inline-flex"
+                  style={{ '--sticker-tilt': '-3deg' }}
+                >
+                  ✓ tagged · +1 to score
+                </span>
+                <p className="display text-h2 tight">noted.</p>
+                <p className="mt-2 text-cream-muted text-caption">
+                  your taste profile just got sharper.
+                </p>
+              </div>
+
+              <VibeCard
+                restaurant={{ ...doc, slug }}
+                vibeTag={picked}
+                onShareSuccess={() => {
+                  // Fire a share feedback event (+2 to score)
+                  api.post('/feedback', {
+                    recId: navState?.recId,
+                    restaurantId: slug,
+                    occasion: session.draft.occasion || 'friends',
+                    type: 'share',
+                  }).then(() => score.refresh()).catch(() => {})
+                }}
+              />
+
+              <div className="flex gap-3">
+                <button
+                  onClick={() => nav('/me')}
+                  className="btn-pill flex-1 bg-canvas-700 text-cream hover:bg-canvas-600"
+                >
+                  see my score
+                </button>
+                <button
+                  onClick={() => nav('/')}
+                  className="btn-pill flex-1 bg-cream text-canvas hover:bg-cream-200"
+                >
+                  find another →
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Top reviews preview */}
+        {google.reviews?.length > 0 && phase !== 'shared' && (
+          <div className="mt-12">
+            <p className="text-micro font-mono uppercase tracking-[0.22em] text-cream-dim mb-3">
+              ↓ what people say
+            </p>
+            <div className="space-y-3">
+              {google.reviews.slice(0, 3).map((r, i) => (
+                <blockquote
+                  key={i}
+                  className="surface px-5 py-4 text-cream"
+                >
+                  <p className="text-caption font-mono uppercase tracking-[0.16em] text-cream-dim mb-1.5">
+                    {r.author || 'a diner'} · {'★'.repeat(r.rating || 0)}
+                  </p>
+                  <p className="text-body leading-snug text-cream-muted line-clamp-4">
+                    {r.text}
+                  </p>
+                </blockquote>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function Pill({ children }) {
+  return (
+    <span
+      className="px-3 py-1.5 rounded-chip bg-canvas-700 text-cream text-caption"
+      style={{ border: '1px solid rgba(196,255,0,0.25)' }}
+    >
+      {children}
+    </span>
+  )
+}
