@@ -30,10 +30,12 @@ export default function QsrPosPage() {
   const [orderMode, setOrderMode] = useState('spot');
   const [flashTableLabel, setFlashTableLabel] = useState('');
   const [cartSheetOpen, setCartSheetOpen] = useState(false);
+  const [query, setQuery] = useState('');
 
   const isCafe = restaurant?.segment === 'cafe';
   const labels = getLabels(restaurant?.segment);
   const captureCustomer = restaurant?.settings?.fastPos?.captureCustomer ?? true;
+  const showImages = restaurant?.settings?.fastPos?.showImages ?? false;
 
   useEffect(() => {
     if (!restaurantId) return;
@@ -73,10 +75,14 @@ export default function QsrPosPage() {
 
   const filteredItems = useMemo(() => {
     const available = menuItems.filter((i) => i.isAvailable !== false);
+    const q = query.trim().toLowerCase();
+    if (q) {
+      return available.filter((i) => i.name?.toLowerCase().includes(q));
+    }
     if (activeCategory === 'All') return available;
     if (activeCategory === 'Combos') return available.filter((i) => i.isCombo);
     return available.filter((i) => i.category === activeCategory);
-  }, [menuItems, activeCategory]);
+  }, [menuItems, activeCategory, query]);
 
   const addToCart = useCallback((item, variantKey, variantLabel, price) => {
     setCart((prev) => {
@@ -407,6 +413,37 @@ export default function QsrPosPage() {
           )}
 
           <div className="shrink-0 border-b bg-white px-3 py-2 sm:px-4">
+            <div className="relative">
+              <svg
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400"
+                viewBox="0 0 20 20"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path fillRule="evenodd" d="M9 3a6 6 0 104.472 10.03l3.249 3.248a1 1 0 001.414-1.414l-3.248-3.249A6 6 0 009 3zm-4 6a4 4 0 118 0 4 4 0 01-8 0z" clipRule="evenodd" />
+              </svg>
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search menu items…"
+                autoComplete="off"
+                className="w-full rounded-lg border border-gray-200 bg-gray-50 py-2 pl-9 pr-9 text-sm focus:border-primary-400 focus:bg-white focus:outline-none"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label="Clear search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600"
+                >
+                  <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor"><path d="M6 6l8 8M14 6l-8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="shrink-0 border-b bg-white px-3 py-2 sm:px-4">
             <div className="flex items-center gap-2 overflow-x-auto">
               {categories.map((cat) => (
                 <button
@@ -445,26 +482,46 @@ export default function QsrPosPage() {
 
           <div className="flex min-h-0 flex-1">
             <div className="flex-1 overflow-y-auto p-3 pb-24 sm:p-4 md:pb-4">
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4">
-                {filteredItems.map((item, idx) => (
-                  <button
-                    key={item._id}
-                    onClick={() => handleItemClick(item)}
-                    className="relative flex flex-col items-center rounded-xl border bg-white p-3 text-center shadow-sm transition hover:shadow-md sm:p-4"
-                  >
-                    {item.priceVariants?.length > 0 && (
-                      <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-blue-500" />
-                    )}
-                    {item.isCombo && (
-                      <span className="absolute left-2 top-2 rounded bg-orange-500 px-1.5 py-0.5 text-[10px] font-bold text-white">COMBO</span>
-                    )}
-                    <span className={`mb-0.5 h-2.5 w-2.5 rounded-full ${item.isVeg ? 'bg-green-500' : 'bg-red-500'}`} />
-                    <span className="line-clamp-2 text-sm font-semibold text-gray-800">{item.name}</span>
-                    <span className="mt-1 text-base font-bold text-gray-900">₹{item.price}</span>
-                    <span className="mt-1 hidden text-xs text-gray-400 sm:inline">{idx + 1}</span>
-                  </button>
-                ))}
-              </div>
+              {filteredItems.length === 0 ? (
+                <p className="mt-8 text-center text-sm text-gray-400">
+                  {query ? `No items match "${query}"` : 'No items in this category'}
+                </p>
+              ) : (
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4">
+                  {filteredItems.map((item, idx) => (
+                    <button
+                      key={item._id}
+                      onClick={() => handleItemClick(item)}
+                      className="relative flex flex-col items-center rounded-xl border bg-white p-3 text-center shadow-sm transition hover:shadow-md sm:p-4"
+                    >
+                      {item.priceVariants?.length > 0 && (
+                        <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-blue-500" />
+                      )}
+                      {item.isCombo && (
+                        <span className="absolute left-2 top-2 rounded bg-orange-500 px-1.5 py-0.5 text-[10px] font-bold text-white">COMBO</span>
+                      )}
+                      {showImages && (
+                        item.imageUrl ? (
+                          <img
+                            src={item.imageUrl}
+                            alt=""
+                            loading="lazy"
+                            className="mb-2 h-16 w-16 rounded-lg object-cover sm:h-20 sm:w-20"
+                          />
+                        ) : (
+                          <div className="mb-2 flex h-16 w-16 items-center justify-center rounded-lg bg-gray-100 text-[10px] uppercase tracking-wide text-gray-400 sm:h-20 sm:w-20">
+                            No image
+                          </div>
+                        )
+                      )}
+                      <span className={`mb-0.5 h-2.5 w-2.5 rounded-full ${item.isVeg ? 'bg-green-500' : 'bg-red-500'}`} />
+                      <span className="line-clamp-2 text-sm font-semibold text-gray-800">{item.name}</span>
+                      <span className="mt-1 text-base font-bold text-gray-900">₹{item.price}</span>
+                      <span className="mt-1 hidden text-xs text-gray-400 sm:inline">{idx + 1}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="hidden w-80 shrink-0 flex-col border-l bg-white md:flex">

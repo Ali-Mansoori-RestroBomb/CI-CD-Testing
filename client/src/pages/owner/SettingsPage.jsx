@@ -125,6 +125,9 @@ export default function SettingsPage() {
   const [fastPosCaptureCustomer, setFastPosCaptureCustomer] = useState(
     restaurant?.settings?.fastPos?.captureCustomer ?? true
   );
+  const [fastPosShowImages, setFastPosShowImages] = useState(
+    restaurant?.settings?.fastPos?.showImages ?? false
+  );
   const [fastPosSaving, setFastPosSaving] = useState(false);
 
   useEffect(() => {
@@ -141,6 +144,7 @@ export default function SettingsPage() {
       setKotEnabled(restaurant.settings.kot?.enabled !== false);
       setTableSessionIdleTimeoutMinutes(restaurant.settings.tableSessionIdleTimeoutMinutes ?? 0);
       setFastPosCaptureCustomer(restaurant.settings.fastPos?.captureCustomer ?? true);
+      setFastPosShowImages(restaurant.settings.fastPos?.showImages ?? false);
     }
   }, [restaurant?.settings]);
 
@@ -271,40 +275,79 @@ export default function SettingsPage() {
             Counter-style quick order screen for cafe and QSR counters.
           </p>
 
-          <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4">
-            <input
-              type="checkbox"
-              className="mt-0.5 h-4 w-4"
-              checked={fastPosCaptureCustomer}
-              disabled={fastPosSaving}
-              onChange={(e) => {
-                const next = e.target.checked;
-                setFastPosCaptureCustomer(next);
-                setError('');
-                setFastPosSaving(true);
-                axios
-                  .patch('/restaurants/me', {
-                    settings: { fastPos: { captureCustomer: next } },
-                  })
-                  .then(() => {
-                    setSuccess('Fast POS settings saved');
-                    refetch();
-                    setTimeout(() => setSuccess(''), 2000);
-                  })
-                  .catch((err) => {
-                    setFastPosCaptureCustomer(!next);
-                    setError(err.response?.data?.error || 'Failed to save');
-                  })
-                  .finally(() => setFastPosSaving(false));
-              }}
-            />
-            <span>
-              <span className="block text-sm font-medium text-gray-800">Capture customer name &amp; phone</span>
-              <span className="block text-xs text-gray-500">
-                Shows a name + phone row at the top of Fast POS. Turn off for high-volume counters where typing slows staff down.
+          <div className="space-y-3">
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4"
+                checked={fastPosCaptureCustomer}
+                disabled={fastPosSaving}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  const prev = fastPosCaptureCustomer;
+                  setFastPosCaptureCustomer(next);
+                  setError('');
+                  setFastPosSaving(true);
+                  axios
+                    .patch('/restaurants/me', {
+                      settings: { fastPos: { captureCustomer: next, showImages: fastPosShowImages } },
+                    })
+                    .then(() => {
+                      setSuccess('Fast POS settings saved');
+                      refetch();
+                      setTimeout(() => setSuccess(''), 2000);
+                    })
+                    .catch((err) => {
+                      setFastPosCaptureCustomer(prev);
+                      setError(err.response?.data?.error || 'Failed to save');
+                    })
+                    .finally(() => setFastPosSaving(false));
+                }}
+              />
+              <span>
+                <span className="block text-sm font-medium text-gray-800">Capture customer name &amp; phone</span>
+                <span className="block text-xs text-gray-500">
+                  Shows a name + phone row at the top of Fast POS. Turn off for high-volume counters where typing slows staff down.
+                </span>
               </span>
-            </span>
-          </label>
+            </label>
+
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4"
+                checked={fastPosShowImages}
+                disabled={fastPosSaving}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  const prev = fastPosShowImages;
+                  setFastPosShowImages(next);
+                  setError('');
+                  setFastPosSaving(true);
+                  axios
+                    .patch('/restaurants/me', {
+                      settings: { fastPos: { captureCustomer: fastPosCaptureCustomer, showImages: next } },
+                    })
+                    .then(() => {
+                      setSuccess('Fast POS settings saved');
+                      refetch();
+                      setTimeout(() => setSuccess(''), 2000);
+                    })
+                    .catch((err) => {
+                      setFastPosShowImages(prev);
+                      setError(err.response?.data?.error || 'Failed to save');
+                    })
+                    .finally(() => setFastPosSaving(false));
+                }}
+              />
+              <span>
+                <span className="block text-sm font-medium text-gray-800">Show item images on tiles</span>
+                <span className="block text-xs text-gray-500">
+                  Adds a thumbnail to each menu tile. Best for visual menus; turn off for dense, text-only counters.
+                </span>
+              </span>
+            </label>
+          </div>
         </Card>
       )}
 
