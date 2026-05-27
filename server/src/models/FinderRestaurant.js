@@ -28,12 +28,23 @@ const FinderRestaurantSchema = new Schema(
       outdoor: { type: Boolean, default: false },
       seatingType: String,
       noiseLevel: { type: String, enum: ['quiet', 'moderate', 'lively'], default: 'moderate' },
-      groupFriendly: { type: Boolean, default: true },
+      groupFriendly: { type: Boolean, default: false },
+      // ── v2 additions (2026-05-28) — deeper signal for the matchmaker ─────
+      // NB: enricher writes snake_case (Pydantic .model_dump()), so the
+      // Mongo paths are signature_dishes / specialty_cuisine. Keep both
+      // declarations here in snake_case to avoid a silent rename on read.
+      signature_dishes: { type: [String], default: [] },
+      activities: { type: [String], default: [] },
+      audience: { type: [String], default: [] },
+      specialty_cuisine: { type: String, default: null },
       enrichment: {
         source: String,
         confidence: { type: Number, default: 0, min: 0, max: 1 },
         sampledReviewIds: [String],
         enrichedAt: Date,
+        // schema_version gates re-enrichment runs; bumped to "v2" on every
+        // successful enrich_redo pass.
+        schema_version: { type: String, default: null },
       },
     },
 
