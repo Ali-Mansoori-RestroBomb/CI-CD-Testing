@@ -1,8 +1,9 @@
 """LLM-driven vibe enrichment for restaurant catalog docs.
 
 Provider is selected by env var ENRICH_PROVIDER:
-  - "groq"   → Groq Llama 3.3 70B (free, 30 RPM, 14400/day) — DEFAULT
-  - "gemini" → Google Gemini 2.5 Flash-lite (paid recommended; free is 20/day)
+  - "anthropic" → Claude Haiku via the brain's existing ANTHROPIC_API_KEY
+  - "groq"      → Groq Llama 3.3 70B (free, 30 RPM, 14400/day)
+  - "gemini"    → Google Gemini 2.5 Flash-lite (paid recommended; free is 20/day)
 
 Either way, returns the same EnrichedAttributes shape downstream code
 expects. Provider failures fall back to a parsefail stub so callers
@@ -14,6 +15,7 @@ from datetime import datetime
 
 from src.ingest.schemas import EnrichedAttributes, EnrichmentMeta
 
+ANTHROPIC_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001")
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash-lite")
 
@@ -133,6 +135,23 @@ def _call_gemini(name: str, area: str, reviews: list[str]) -> dict | None:
     return _parse_json_response(getattr(response, "text", "") or "")
 
 
+def _call_anthropic(name: str, area: str, reviews: list[str]) -> dict | None:
+    import anthropic
+
+    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    if not api_key:
+        raise RuntimeError("ANTHROPIC_API_KEY env var not set")
+    client = anthropic.Anthropic(api_key=api_key)
+    msg = client.messages.create(
+        model=ANTHROPIC_MODEL,
+        max_tokens=400,
+        system=_SYSTEM,
+        messages=[{"role": "user", "content": _build_prompt(name, area, reviews)}],
+    )
+    text = "".join(block.text for block in msg.content if hasattr(block, "text"))
+    return _parse_json_response(text)
+
+
 # ── Public entrypoint ──────────────────────────────────────────────────────
 
 
@@ -145,13 +164,19 @@ def enrich_restaurant(
 ) -> EnrichedAttributes:
     """Enrich a restaurant from its review text. Provider falls back to env."""
     provider = (provider or _current_provider()).lower()
-    model_tag = GROQ_MODEL if provider == "groq" else GEMINI_MODEL
+    model_tag = (
+        ANTHROPIC_MODEL if provider == "anthropic"
+        else GROQ_MODEL if provider == "groq"
+        else GEMINI_MODEL
+    )
 
     if not reviews:
         return _stub(f"{model_tag}-noreviews")
 
     try:
-        if provider == "groq":
+        if provider == "anthropic":
+            data = _call_anthropic(name, area, reviews)
+        elif provider == "groq":
             data = _call_groq(name, area, reviews)
         elif provider == "gemini":
             data = _call_gemini(name, area, reviews)
