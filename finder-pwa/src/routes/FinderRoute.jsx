@@ -67,12 +67,14 @@ export default function FinderRoute() {
 
   // ─────────────────────────────────────── RESULT
   if (step === 'result' && state.recommendation) {
+    const rawQ = state.draft.rawQuery || ''
+    const echo = rawQ.length > 56 ? rawQ.slice(0, 54).trim() + '…' : rawQ
     return (
       <section className="stage flex flex-col">
-        <header className="relative z-10 px-5 pt-5 flex items-center justify-between">
+        <header className="relative z-10 px-5 pt-4 flex items-center justify-between">
           <button
             onClick={() => { dispatch({ type: 'RESET' }); nav('/') }}
-            className="text-cream-muted text-caption font-mono uppercase tracking-[0.18em] hover:text-cream transition"
+            className="min-h-[44px] px-1 -mx-1 text-cream-muted text-caption font-mono uppercase tracking-[0.18em] hover:text-cream transition flex items-center"
           >
             ← start over
           </button>
@@ -84,12 +86,13 @@ export default function FinderRoute() {
           </span>
         </header>
 
-        <div className="relative z-10 flex-1 px-5 pt-6 pb-10 max-w-xl mx-auto w-full">
-          <p className="text-micro font-mono uppercase tracking-[0.18em] text-cream-dim mb-2 px-1">
-            ↓ your spot tonight
+        <div className="relative z-10 flex-1 px-5 pt-3 pb-10 max-w-xl mx-auto w-full">
+          {/* Compressed query echo — small, top, contextual */}
+          <p className="font-mono text-micro uppercase tracking-[0.18em] text-cream-dim mb-1 px-1">
+            ↓ your spot · for
           </p>
-          <p className="font-mono text-caption text-cream-muted mb-6 px-1 leading-snug">
-            for <span className="text-cream">&ldquo;{state.draft.rawQuery}&rdquo;</span>
+          <p className="font-mono text-caption text-cream mb-5 px-1 leading-snug truncate">
+            &ldquo;{echo}&rdquo;
           </p>
 
           <RecommendationCard

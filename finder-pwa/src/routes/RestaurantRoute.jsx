@@ -118,8 +118,8 @@ export default function RestaurantRoute() {
   // ────────────────────────────── DETAIL
   return (
     <section className="stage flex flex-col pb-12">
-      {/* Hero photo */}
-      <div className="relative h-80 sm:h-96 overflow-hidden">
+      {/* Hero photo — slightly shorter on phone to leave room for content */}
+      <div className="relative h-72 sm:h-96 overflow-hidden">
         <div
           className="absolute inset-0 bg-cover bg-center"
           style={{
@@ -128,31 +128,32 @@ export default function RestaurantRoute() {
               : 'linear-gradient(135deg, #ff007a 0%, #ea580c 50%, #c4ff00 120%)',
           }}
         />
-        <span aria-hidden className="absolute inset-0 bg-gradient-to-b from-canvas/30 via-transparent to-canvas-900" />
+        <span aria-hidden className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-canvas/60 to-transparent" />
+        <span aria-hidden className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-b from-transparent to-canvas-900" />
         <span aria-hidden className="absolute inset-0 bg-grain-dark opacity-50 mix-blend-overlay" />
 
         <button
           onClick={() => nav(-1)}
-          className="absolute top-4 left-4 px-3 py-2 rounded-chip bg-canvas/80 backdrop-blur text-cream font-mono text-caption uppercase tracking-[0.18em] hover:bg-canvas"
+          className="absolute top-4 left-4 min-h-[44px] px-3 rounded-chip bg-canvas/80 backdrop-blur text-cream font-mono text-caption uppercase tracking-[0.18em] hover:bg-canvas flex items-center"
         >
           ← back
         </button>
 
         {/* Title block bleeding the photo edge */}
-        <div className="absolute -bottom-6 left-0 right-0 px-5 stagger">
+        <div className="absolute -bottom-5 left-0 right-0 px-5 stagger">
           <span
             className="sticker bg-acid text-canvas inline-flex mb-3"
             style={{ '--sticker-tilt': '-3deg' }}
           >
             ★ {google.rating?.toFixed(1) || '—'} ({(google.reviewCount || 0).toLocaleString('en-IN')})
           </span>
-          <h1 className="display text-mega tight text-cream leading-[0.92] max-w-xl">
+          <h1 className="display text-h1 sm:text-mega tight text-cream leading-[0.95] max-w-xl">
             {doc.name}
           </h1>
         </div>
       </div>
 
-      <div className="relative z-10 max-w-xl mx-auto w-full px-5 pt-10">
+      <div className="relative z-10 max-w-xl mx-auto w-full px-5 pt-9">
         {/* Meta row */}
         <p className="text-caption font-mono uppercase tracking-[0.16em] text-cream-muted">
           {doc.area}
@@ -175,7 +176,7 @@ export default function RestaurantRoute() {
           {google.phone && (
             <a
               href={`tel:${google.phone}`}
-              className="sticker bg-cyan text-canvas"
+              className="sticker bg-cyan text-canvas !py-2 !px-3"
               style={{ '--sticker-tilt': '3deg' }}
             >
               ☎ call
@@ -186,7 +187,7 @@ export default function RestaurantRoute() {
               href={google.website}
               target="_blank"
               rel="noopener noreferrer"
-              className="sticker bg-canvas-700 text-cream"
+              className="sticker bg-canvas-700 text-cream !py-2 !px-3"
               style={{ '--sticker-tilt': '-1deg' }}
             >
               ↗ website

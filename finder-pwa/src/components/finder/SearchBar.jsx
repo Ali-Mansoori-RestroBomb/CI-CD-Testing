@@ -6,15 +6,16 @@
 
 import { useEffect, useRef, useState } from 'react'
 
+// Short enough to fit at 390px without clipping (≤ 22 chars).
 const PLACEHOLDERS = [
-  'cozy date in bandra under 1500…',
-  'where to drink in andheri tonight…',
-  'rainy day comfort food, anywhere…',
-  'rooftop dinner with a view…',
-  'vegetarian thali, cheap, fast…',
-  'romantic spot, no DJ, no chaos…',
-  '1am hunger near khar…',
-  'first salary celebration, mumbai…',
+  'late-night chai?',
+  'lazy sunday lunch?',
+  'first-date safe?',
+  'bday for 6 of us?',
+  'rooftop, big view?',
+  'cheap veg thali?',
+  '1am khar craving?',
+  'rainy comfort food?',
 ]
 
 function useCyclingPlaceholder() {
@@ -100,8 +101,8 @@ export function SearchBar({ value, onChange, onSubmit, autoFocus = false }) {
 
       <div
         className={[
-          'relative flex items-center gap-2 bg-canvas-700 backdrop-blur',
-          'pl-5 pr-2 py-1',
+          'relative flex items-center gap-1.5 bg-canvas-700 backdrop-blur',
+          'pl-4 pr-1.5 py-1',
         ].join(' ')}
         style={{ borderRadius: 24 }}
       >
@@ -114,7 +115,7 @@ export function SearchBar({ value, onChange, onSubmit, autoFocus = false }) {
           onBlur={() => setFocused(false)}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
-          className="flex-1 bg-transparent outline-none py-4 text-cream placeholder:text-cream-dim display text-h2 lowercase placeholder:font-display tight"
+          className="flex-1 min-w-0 bg-transparent outline-none py-4 text-cream placeholder:text-cream-dim display lowercase placeholder:font-display tight text-[22px] sm:text-h2"
         />
 
         {canVoice && (
@@ -122,13 +123,13 @@ export function SearchBar({ value, onChange, onSubmit, autoFocus = false }) {
             onClick={toggleVoice}
             aria-label={listening ? 'stop listening' : 'voice input'}
             className={[
-              'shrink-0 size-12 rounded-full flex items-center justify-center transition-all',
+              'shrink-0 size-11 rounded-full flex items-center justify-center transition-all',
               listening
                 ? 'bg-cyan text-canvas shadow-glow-cyan animate-pulse'
                 : 'bg-canvas-600 text-cream hover:bg-canvas-500',
             ].join(' ')}
           >
-            <span className="text-xl">{listening ? '◉' : '🎤'}</span>
+            <span className="text-lg">{listening ? '◉' : '🎤'}</span>
           </button>
         )}
 
@@ -137,13 +138,13 @@ export function SearchBar({ value, onChange, onSubmit, autoFocus = false }) {
           disabled={!value.trim()}
           aria-label="search"
           className={[
-            'shrink-0 size-12 rounded-full flex items-center justify-center transition-all',
+            'shrink-0 size-11 rounded-full flex items-center justify-center transition-all',
             value.trim()
               ? 'bg-flame text-canvas hover:bg-flame-500 shadow-glow-flame'
               : 'bg-canvas-600 text-cream-dim',
           ].join(' ')}
         >
-          <span className="text-xl font-bold">→</span>
+          <span className="text-lg font-bold">→</span>
         </button>
       </div>
 

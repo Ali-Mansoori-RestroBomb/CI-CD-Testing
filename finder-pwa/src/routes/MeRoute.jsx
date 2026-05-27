@@ -19,24 +19,34 @@ export default function MeRoute() {
           ↓ you · taste profile
         </p>
 
-        {/* Score hero */}
-        <div className="mt-2 flex items-baseline gap-4">
+        {/* Score hero — glow + tagline */}
+        <div className="mt-3 relative">
           <span
-            className="display tight text-cream leading-none"
-            style={{
-              fontSize: 'clamp(96px, 28vw, 200px)',
-              fontVariationSettings: "'wdth' 80, 'opsz' 96",
-            }}
-          >
-            {s.score}
-          </span>
-          <span className="text-acid display text-h2 lowercase tight">
-            points
-          </span>
+            aria-hidden
+            className="absolute -inset-6 bg-magenta opacity-20 blur-3xl rounded-full pointer-events-none"
+          />
+          <div className="relative flex items-baseline gap-4">
+            <span
+              className="display tight text-cream leading-none"
+              style={{
+                fontSize: 'clamp(112px, 32vw, 220px)',
+                fontVariationSettings: "'wdth' 80, 'opsz' 96",
+                textShadow: '0 0 40px rgba(255, 0, 122, 0.35)',
+              }}
+            >
+              {s.score}
+            </span>
+            <span className="text-acid display text-h2 lowercase tight">
+              points
+            </span>
+          </div>
+          <p className="relative mt-1 text-caption font-mono uppercase tracking-[0.18em] text-cream-dim">
+            ↑ {isEmpty ? 'tag your first spot to start' : 'your taste, in numbers'}
+          </p>
         </div>
 
         {/* Stats grid */}
-        <div className="mt-8 grid grid-cols-3 gap-2.5">
+        <div className="mt-7 grid grid-cols-3 gap-2.5">
           <Stat label="tags"    value={s.tagCount}    accent="magenta" />
           <Stat label="shares"  value={s.shareCount}  accent="flame" />
           <Stat label="returns" value={s.returnCount} accent="acid" />
@@ -45,7 +55,7 @@ export default function MeRoute() {
         {/* Empty state when no activity */}
         {isEmpty ? (
           <div
-            className="mt-8 surface px-5 py-8 text-center"
+            className="mt-8 surface px-5 py-7 text-center"
             style={{ animation: 'staggerIn 0.6s ease-out both' }}
           >
             <span
@@ -63,9 +73,11 @@ export default function MeRoute() {
             </p>
             <Link
               to="/"
-              className="mt-6 inline-flex btn-pill bg-flame text-canvas hover:bg-flame-500 shadow-glow-flame"
+              className="mt-6 inline-flex items-center gap-2 min-h-[52px] px-6 rounded-chip bg-canvas-700 hover:bg-canvas-600 border border-magenta text-cream transition"
+              style={{ boxShadow: '0 0 0 1px rgba(255, 0, 122, 0.25), 0 8px 24px -8px rgba(255, 0, 122, 0.4)' }}
             >
-              find a place →
+              <span className="display text-h3 lowercase tight">find a place</span>
+              <span className="text-magenta text-xl">→</span>
             </Link>
           </div>
         ) : (
@@ -103,11 +115,18 @@ export default function MeRoute() {
           </p>
           <button
             disabled
-            className="w-full px-5 py-4 rounded-card bg-canvas-700 text-cream-muted text-left border border-canvas-500"
+            className="w-full min-h-[68px] px-5 py-4 rounded-card bg-canvas-800 text-left border border-cyan/30 hover:border-cyan/50 transition flex items-center justify-between gap-3"
           >
-            <span className="display text-h3 lowercase tight">save my profile</span>
-            <span className="block text-caption font-mono text-cream-dim mt-1">
-              google / apple sign-in · coming soon
+            <span className="flex-1">
+              <span className="display text-h3 lowercase tight text-cream block">
+                save my profile
+              </span>
+              <span className="block text-micro font-mono uppercase tracking-[0.18em] text-cyan/80 mt-1">
+                google / apple · soon
+              </span>
+            </span>
+            <span className="sticker bg-canvas-700 text-cyan shrink-0" style={{ '--sticker-tilt': '-2deg' }}>
+              ⌖ wip
             </span>
           </button>
         </div>
@@ -127,16 +146,23 @@ function Stat({ label, value, accent }) {
   const bar = accent === 'magenta' ? 'bg-magenta'
             : accent === 'flame'   ? 'bg-flame'
             : 'bg-acid'
+  const accentText = accent === 'magenta' ? 'text-magenta'
+                   : accent === 'flame'   ? 'text-flame'
+                   : 'text-acid'
   return (
-    <div className="relative surface px-4 py-5">
-      <span className={`absolute top-0 left-0 w-10 h-1 ${bar}`} />
+    <button
+      type="button"
+      className="relative surface px-4 py-5 text-left min-h-[92px] hover:-translate-y-0.5 active:scale-[0.98] transition will-change-transform overflow-hidden"
+      aria-label={`${label}: ${value || 0}`}
+    >
+      <span className={`absolute top-0 left-0 w-12 h-1 ${bar}`} />
       <p className="display text-h1 tight tabular-nums leading-none">
         {value || 0}
       </p>
-      <p className="mt-2 text-micro font-mono uppercase tracking-[0.18em] text-cream-dim">
+      <p className={`mt-3 text-micro font-mono uppercase tracking-[0.18em] ${value > 0 ? accentText : 'text-cream-dim'}`}>
         {label}
       </p>
-    </div>
+    </button>
   )
 }
 

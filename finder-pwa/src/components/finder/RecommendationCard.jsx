@@ -1,6 +1,7 @@
 // RecommendationCard — the payoff scene. Hero photo at top (or fallback gradient),
-// ConfidenceBadge floats over the photo edge, restaurant name fills the card,
-// "why this one" reads like a pull-quote, rating/review/price stickers in a row.
+// ConfidenceBadge floats over the photo edge, restaurant name + area + rating
+// compress into a tight hierarchy, "why this one" reads like a pull-quote,
+// then a full-bleed primary CTA with a secondary reload sticker beneath it.
 
 import { ConfidenceBadge } from './ConfidenceBadge'
 
@@ -19,15 +20,20 @@ export function RecommendationCard({ pick, why, confidence, onShowAnother, onTag
 
   return (
     <article data-testid="rec-card" className="relative surface overflow-hidden">
-      {/* Hero photo / gradient */}
+      {/* Hero photo / gradient — full-bleed, gradient mask top + bottom */}
       <div
-        className="relative h-56 sm:h-64 bg-cover bg-center"
+        className="relative h-52 sm:h-64 bg-cover bg-center"
         style={{ backgroundImage: heroBg }}
       >
-        {/* Dark gradient veil at bottom for legibility */}
+        {/* Top gradient veil for legibility against a sticker overlay (if any) */}
         <span
           aria-hidden
-          className="absolute inset-0 bg-gradient-to-b from-transparent via-transparent to-canvas-900"
+          className="absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-canvas/40 to-transparent"
+        />
+        {/* Bottom gradient veil — fades into card body */}
+        <span
+          aria-hidden
+          className="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-b from-transparent to-canvas-900"
         />
         {/* Scanline grain */}
         <span
@@ -41,13 +47,15 @@ export function RecommendationCard({ pick, why, confidence, onShowAnother, onTag
         </div>
       </div>
 
-      {/* Body */}
-      <div className="px-5 pt-8 pb-6 stagger">
-        <h2 className="display text-mega tight leading-[0.92] mt-0">
+      {/* Body — compressed rhythm */}
+      <div className="px-5 pt-7 pb-6 stagger">
+        {/* Name */}
+        <h2 className="display text-h1 tight leading-[0.95] mt-0">
           {pick.name}
         </h2>
 
-        <p className="mt-3 text-caption font-mono uppercase tracking-[0.16em] text-cream-muted">
+        {/* Meta row — area · cuisine (one line, compressed) */}
+        <p className="mt-2 text-caption font-mono uppercase tracking-[0.14em] text-cream-muted truncate">
           {pick.area}
           {pick.cuisines?.length > 0 && (
             <>
@@ -57,8 +65,8 @@ export function RecommendationCard({ pick, why, confidence, onShowAnother, onTag
           )}
         </p>
 
-        {/* Rating + price stickers */}
-        <div className="mt-5 flex flex-wrap items-center gap-2">
+        {/* Rating + price — tight sticker row */}
+        <div className="mt-4 flex flex-wrap items-center gap-2">
           {pick.rating != null && (
             <span
               className="sticker bg-canvas-600 text-cream"
@@ -80,7 +88,7 @@ export function RecommendationCard({ pick, why, confidence, onShowAnother, onTag
         </div>
 
         {/* The "why this one" — pull-quote style */}
-        <blockquote className="mt-7 relative pl-5 border-l-2 border-magenta">
+        <blockquote className="mt-6 relative pl-5 border-l-2 border-magenta">
           <span
             aria-hidden
             className="absolute -left-2 -top-3 text-magenta text-5xl font-display leading-none select-none"
@@ -92,22 +100,25 @@ export function RecommendationCard({ pick, why, confidence, onShowAnother, onTag
           </p>
         </blockquote>
 
-        {/* Action row */}
-        <div className="mt-7 flex items-center gap-3">
-          <button
-            onClick={onTag}
-            className="btn-pill bg-flame text-canvas hover:bg-flame-500 shadow-glow-flame flex-1"
-          >
-            i&apos;m going →
-          </button>
-          <button
-            onClick={onShowAnother}
-            className="btn-pill bg-canvas-600 text-cream hover:bg-canvas-500 shrink-0 !px-5"
-            aria-label="show another"
-          >
-            ↻
-          </button>
-        </div>
+        {/* Primary CTA — full width, dominant */}
+        <button
+          onClick={onTag}
+          data-testid="im-going"
+          className="btn-pill mt-7 w-full bg-flame text-canvas hover:bg-flame-500 shadow-glow-flame text-lg"
+        >
+          i&apos;m going →
+        </button>
+
+        {/* Secondary "show another" — feels like a real alt, not subordinate */}
+        <button
+          onClick={onShowAnother}
+          className="mt-3 w-full min-h-[48px] rounded-card bg-canvas-700 hover:bg-canvas-600 border border-canvas-500 hover:border-cyan text-cream-muted hover:text-cream transition flex items-center justify-center gap-2"
+        >
+          <span className="text-lg">↻</span>
+          <span className="text-caption font-mono uppercase tracking-[0.18em]">
+            show another
+          </span>
+        </button>
       </div>
     </article>
   )
