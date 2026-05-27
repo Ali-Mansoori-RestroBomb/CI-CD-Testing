@@ -18,7 +18,7 @@ export function RecommendationCard({ pick, why, confidence, onShowAnother, onTag
     : PLACEHOLDER_GRADIENTS[(pick.name || '').length % PLACEHOLDER_GRADIENTS.length]
 
   return (
-    <article className="relative surface overflow-hidden">
+    <article data-testid="rec-card" className="relative surface overflow-hidden">
       {/* Hero photo / gradient */}
       <div
         className="relative h-56 sm:h-64 bg-cover bg-center"

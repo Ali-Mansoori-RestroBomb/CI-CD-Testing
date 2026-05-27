@@ -107,6 +107,7 @@ export function SearchBar({ value, onChange, onSubmit, autoFocus = false }) {
       >
         <input
           ref={inputRef}
+          data-testid="search-input"
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onFocus={() => setFocused(true)}

@@ -20,6 +20,7 @@ export function QuickPrompts({ onPick }) {
         {PRESETS.map((p, i) => (
           <button
             key={p.q}
+            data-testid="quick-prompt"
             onClick={() => onPick(p.q)}
             className={[
               'group shrink-0 snap-start relative',

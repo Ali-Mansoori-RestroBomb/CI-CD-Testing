@@ -50,6 +50,7 @@ export function VibeTagPrompt({ onSubmit, onSkip, submitting = false }) {
           return (
             <button
               key={t.key}
+              data-testid="vibe-tag"
               onClick={() => setPicked(t.key)}
               aria-pressed={on}
               className={[
