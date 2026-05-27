@@ -7,14 +7,16 @@
 // Sub-flow: tap "i went here" → VibeTagPrompt → submit → score++ →
 // VibeCard with Web Share API.
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useLocation } from 'react-router-dom'
 import { useFinderAPI } from '../hooks/useFinderAPI'
 import { useFinderSession } from '../context/FinderSessionContext'
 import { useScore } from '../hooks/useScore'
+import { useFinderAuth } from '../hooks/useFinderAuth'
 import { VibeTagPrompt } from '../components/finder/VibeTagPrompt'
 import { VibeCard } from '../components/finder/VibeCard'
 import { PhotoGallery } from '../components/finder/PhotoGallery'
+import { LoginPrompt, isDismissed } from '../components/finder/LoginPrompt'
 
 const PRICE_MARK = { value: '₹', mid: '₹₹', premium: '₹₹₹' }
 const DAY_ORDER = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
@@ -29,10 +31,14 @@ export default function RestaurantRoute() {
   const score = useScore()
   const nav = useNavigate()
 
+  const { user } = useFinderAuth()
+
   const [doc, setDoc] = useState(null)
   const [phase, setPhase] = useState('loading')  // loading | detail | tag | shared | error
   const [picked, setPicked] = useState(null)
   const [submitting, setSubmitting] = useState(false)
+  const [showLogin, setShowLogin] = useState(false)
+  const loginTimerRef = useRef(null)
 
   useEffect(() => {
     let alive = true
@@ -63,16 +69,28 @@ export default function RestaurantRoute() {
       setPicked(tagKey)
       score.refresh()
       setPhase('shared')
+      maybeScheduleLoginPrompt()
     } catch (e) {
       // Even if the backend write fails (RLS, etc.), show the celebration —
       // failure is invisible to the user, retry happens on next session.
       console.warn('feedback POST failed', e)
       setPicked(tagKey)
       setPhase('shared')
+      maybeScheduleLoginPrompt()
     } finally {
       setSubmitting(false)
     }
   }
+
+  function maybeScheduleLoginPrompt() {
+    if (user) return               // already signed in
+    if (isDismissed()) return      // user dismissed within 30 days
+    // Let the celebration land first, then slide the modal in.
+    loginTimerRef.current = setTimeout(() => setShowLogin(true), 1200)
+  }
+
+  // Clean up any pending timer on unmount.
+  useEffect(() => () => { clearTimeout(loginTimerRef.current) }, [])
 
   // ────────────────────────────── LOADING / ERROR
   if (phase === 'loading') {
@@ -339,6 +357,10 @@ export default function RestaurantRoute() {
           </div>
         )}
       </div>
+
+      {showLogin && (
+        <LoginPrompt onDismiss={() => setShowLogin(false)} />
+      )}
     </section>
   )
 }

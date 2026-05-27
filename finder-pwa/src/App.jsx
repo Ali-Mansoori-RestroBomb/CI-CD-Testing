@@ -5,6 +5,7 @@ import FinderRoute from './routes/FinderRoute.jsx'
 import ComingSoonRoute from './routes/ComingSoonRoute.jsx'
 import RestaurantRoute from './routes/RestaurantRoute.jsx'
 import MeRoute from './routes/MeRoute.jsx'
+import AuthCallback from './routes/AuthCallback.jsx'
 
 export default function App() {
   return (
@@ -16,6 +17,7 @@ export default function App() {
         <Route path="/r/:slug" element={<RestaurantRoute />} />
         <Route path="/me" element={<MeRoute />} />
         <Route path="/coming-soon" element={<ComingSoonRoute />} />
+        <Route path="/auth/callback" element={<AuthCallback />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </>
