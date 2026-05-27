@@ -14,6 +14,7 @@ import { useFinderSession } from '../context/FinderSessionContext'
 import { useScore } from '../hooks/useScore'
 import { VibeTagPrompt } from '../components/finder/VibeTagPrompt'
 import { VibeCard } from '../components/finder/VibeCard'
+import { PhotoGallery } from '../components/finder/PhotoGallery'
 
 const PRICE_MARK = { value: '₹', mid: '₹₹', premium: '₹₹₹' }
 const DAY_ORDER = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
@@ -216,6 +217,9 @@ export default function RestaurantRoute() {
             </p>
           </div>
         )}
+
+        {/* Photo gallery — 2nd through Nth photo as side-scroll rail */}
+        <PhotoGallery photos={google.photoUrls} name={doc.name} />
 
         {/* Open hours */}
         {google.openHours && Object.keys(google.openHours).length > 0 && (

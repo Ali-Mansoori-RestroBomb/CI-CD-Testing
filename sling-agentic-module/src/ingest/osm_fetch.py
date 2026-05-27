@@ -32,9 +32,12 @@ BBOX_QUERY_TPL = """[out:json][timeout:180];
 out body;
 """
 
-# Pre-set bboxes for common cities (south,west,north,east).
+# Pre-set bboxes (south, west, north, east).
+# "mumbai" now covers the full Mumbai Metropolitan Region: Mumbai city +
+# Thane + Vasai/Virar + Mira-Bhayander. Users in any of these geolocate
+# as "mumbai" for v0; we can split into separate city facets later.
 CITY_BBOX = {
-    "mumbai": "18.85,72.75,19.32,73.05",
+    "mumbai": "18.85,72.75,19.55,73.15",
 }
 
 

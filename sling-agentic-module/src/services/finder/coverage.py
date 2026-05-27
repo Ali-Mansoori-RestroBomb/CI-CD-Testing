@@ -3,8 +3,11 @@ import os
 from datetime import datetime
 from motor.motor_asyncio import AsyncIOMotorClient
 
-# Mumbai rough bounding box (south, north, west, east)
-MUMBAI_BBOX = (18.85, 19.32, 72.75, 73.05)
+# Mumbai Metropolitan Region bounding box (south, north, west, east).
+# Covers Mumbai city + Thane + Vasai/Virar + Mira-Bhayander. Users in any
+# of these geolocate as "mumbai" for v0; we can split into separate
+# city facets later if regional dynamics start to matter.
+MUMBAI_BBOX = (18.85, 19.55, 72.75, 73.15)
 LIVE_CITIES = {"mumbai"}
 
 

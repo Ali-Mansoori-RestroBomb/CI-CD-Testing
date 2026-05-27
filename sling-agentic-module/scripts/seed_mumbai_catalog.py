@@ -26,10 +26,25 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("seed")
 
 MUMBAI_AREAS = [
+    # South + central Mumbai
+    "Colaba", "Fort", "Marine Lines",
+    "Lower Parel", "Worli", "Dadar West", "Matunga",
+    # Western suburbs
     "Bandra West", "Bandra East", "Khar West", "Santacruz West", "Juhu",
-    "Andheri West", "Andheri East", "Powai", "Vile Parle", "Goregaon",
-    "Lower Parel", "Worli", "Colaba", "Fort", "Marine Lines",
-    "Dadar West", "Matunga", "Sion", "Chembur", "Kurla",
+    "Andheri West", "Andheri East", "Vile Parle", "Goregaon",
+    # Central / eastern suburbs
+    "Powai", "Sion", "Chembur", "Kurla",
+    # MMR expansion — Thane + Vasai/Virar + Mira-Bhayander
+    "Thane West", "Thane East", "Naupada", "Ghodbunder Road",
+    "Mira Road", "Bhayander West", "Bhayander East", "Naigaon",
+    "Vasai West", "Vasai Road", "Virar West",
+]
+
+# New MMR areas — useful if you want to scrape just the expansion delta
+MMR_NEW_AREAS = [
+    "Thane West", "Thane East", "Naupada", "Ghodbunder Road",
+    "Mira Road", "Bhayander West", "Bhayander East", "Naigaon",
+    "Vasai West", "Vasai Road", "Virar West",
 ]
 
 async def seed_area(db, area: str, limit: int = 200):

@@ -16,18 +16,31 @@ export function BackupChips({ backups, onPick }) {
             key={b.slug}
             onClick={() => onPick(b)}
             className={[
-              'group relative flex items-center gap-3 p-4 rounded-card text-left',
+              'group relative flex items-center gap-3 p-3 pr-4 rounded-card text-left',
               'bg-canvas-700 hover:bg-canvas-600 transition',
               'border-l-2 border-transparent hover:border-cyan',
             ].join(' ')}
           >
+            {/* Photo thumbnail (or gradient fallback) */}
             <span
-              className="display text-mega tight text-canvas-500 group-hover:text-cyan transition"
               aria-hidden
-              style={{ fontVariationSettings: "'wdth' 72, 'opsz' 96" }}
+              className="relative shrink-0 size-16 rounded-card overflow-hidden bg-canvas-600"
+              style={{
+                backgroundImage: b.photoUrl
+                  ? `url("${b.photoUrl}")`
+                  : `linear-gradient(135deg, #ff007a, #ea580c ${30 + i * 20}%, #c4ff00)`,
+                backgroundSize: 'cover',
+                backgroundPosition: 'center',
+              }}
             >
-              {String(i + 2).padStart(2, '0')}
+              <span
+                className="absolute bottom-0.5 left-1 display text-h3 tight text-cream"
+                style={{ fontVariationSettings: "'wdth' 72, 'opsz' 96", textShadow: '0 1px 2px rgba(0,0,0,0.6)' }}
+              >
+                {String(i + 2).padStart(2, '0')}
+              </span>
             </span>
+
             <div className="flex-1 min-w-0">
               <p className="display text-h3 lowercase tight truncate">
                 {b.name}
