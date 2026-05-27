@@ -21,7 +21,15 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <uses-feature android:name="android.hardware.bluetooth" android:required="true" />
+    <!--
+      required="false" on bluetooth + bluetooth_le so the APK installs on POS-grade
+      tablets whose firmware doesn't advertise the Classic Bluetooth feature flag
+      even when the chipset works. Without this, PackageInstaller refuses the
+      install on those devices and downstream Play Protect renders the failure
+      as a generic "Google stopped" dialog. Our code already handles missing /
+      partial BT support gracefully (the "no printers found" Scan result).
+    -->
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
