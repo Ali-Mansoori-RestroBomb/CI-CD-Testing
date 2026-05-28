@@ -37,8 +37,8 @@ from src.ingest.promo_filter import is_promoted
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("seed")
 
-# Tier-1 (30 areas) — depth scrape at limit=500. These are the destinations
-# where people go LOOKING for "the" place — exhaustive coverage matters most.
+# Tier-1 (36 areas) — depth scrape at limit=500. Destinations where people go
+# LOOKING for "the" place — exhaustive coverage matters most.
 TIER_1_AREAS = [
     # Bandra cluster
     "Bandra West", "Bandra East", "Khar West", "Khar Danda", "Pali Hill",
@@ -49,19 +49,32 @@ TIER_1_AREAS = [
     "Andheri West", "Andheri East", "Versova", "JVPD", "Juhu", "Lokhandwala",
     # Powai
     "Powai", "Hiranandani",
-    # South Mumbai
+    # South Mumbai — including the Bohri/Mughlai biryani capital
     "Colaba", "Fort", "Nariman Point", "Cuffe Parade", "Marine Lines", "Churchgate",
+    "Mohammed Ali Road", "Bhendi Bazaar",
     # Western suburbs mid
     "Vile Parle", "Santacruz West", "Dadar West", "Dadar East",
+    # Andheri-Powai corporate belt — office lunch demand is huge here
+    "Sakinaka", "MIDC",
     # MMR cluster heads
     "Thane West", "Vasai West",
 ]
 
-# Tier-2 (~50 areas) — standard scrape at limit=200.
+# Tier-2 (100 areas) — standard scrape at limit=200.
 TIER_2_AREAS = [
     # South Mumbai gaps
     "Charni Road", "Grant Road", "Mumbai Central", "Byculla", "Sandhurst Road",
     "Masjid Bunder", "Chhatrapati Shivaji Terminus",
+    # South Mumbai supplementary — Mazgaon/Tardeo/Dockyard/Antop Hill/Marine Drive
+    "Mazgaon", "Tardeo", "Marine Drive", "Dockyard Road", "Antop Hill",
+    # Bandra finer splits — Linking Road / Hill Road / Bandstand / Mount Mary
+    "Linking Road", "Hill Road", "Bandstand", "Mount Mary", "Pali Naka",
+    "Khar Road",
+    # West coast clusters — Versova / Madh / Lokhandwala
+    "7 Bungalows", "Yari Road", "4 Bungalows", "Lokhandwala Complex",
+    "Madh Island",
+    # Andheri-Powai corporate (tier-2 supporting)
+    "Marol", "Chandivali", "IIT Powai",
     # Western Line north
     "Mahim", "Jogeshwari", "Goregaon West", "Goregaon East", "Malad West",
     "Malad East", "Kandivali West", "Kandivali East", "Borivali West",
@@ -72,13 +85,24 @@ TIER_2_AREAS = [
     "Vidyavihar", "Ghatkopar West", "Ghatkopar East", "Vikhroli", "Kanjurmarg",
     "Bhandup", "Nahur", "Mulund West", "Mulund East",
     # Harbour Line
-    "Sewri", "Wadala", "Reay Road", "Cotton Green", "Chembur", "Govandi", "Mankhurd",
-    # Navi Mumbai (entirely missing today)
-    "Vashi", "Sanpada", "Jui Nagar", "Nerul", "Belapur", "Kharghar", "Panvel",
-    # MMR continued
-    "Thane East", "Naupada", "Ghodbunder Road", "Mira Road",
-    "Bhayander West", "Bhayander East", "Naigaon", "Vasai Road", "Virar West",
-    "Virar East",
+    "Sewri", "Wadala", "Reay Road", "Cotton Green", "Tilak Nagar",
+    "Chembur", "Govandi", "Mankhurd",
+    # Navi Mumbai (deeper coverage — north to south)
+    "Airoli", "Ghansoli", "Rabale", "Koparkhairane", "Turbhe",
+    "Vashi", "Sanpada", "Jui Nagar", "Nerul", "Seawoods",
+    "Belapur", "Kharghar", "Kamothe", "Kalamboli",
+    "New Panvel", "Old Panvel", "Panvel", "Ulwe",
+    # MMR continued — Thane
+    "Thane East", "Naupada", "Ghodbunder Road",
+    # Thane district eastern suburbs (close-in only)
+    "Mumbra", "Diva", "Kalwa",
+    # Mira-Bhayander finer
+    "Mira Road", "Mira Road East", "Kashimira",
+    "Bhayander West", "Bhayander East", "Bhayandar Pada", "Uttan",
+    # Vasai-Virar finer
+    "Naigaon", "Vasai Road", "Vasai East",
+    "Nala Sopara", "Nalasopara West", "Nalasopara East",
+    "Virar West", "Virar East",
 ]
 
 # Combined ordered list — tier-1 first so the most important areas land earliest.
