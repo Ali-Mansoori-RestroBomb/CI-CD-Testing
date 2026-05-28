@@ -122,7 +122,23 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
     db = _db()
     docs, base_conf = await loosen_and_retry(db, q, limit=100)
     if not docs:
-        raise ValueError("no candidates even after loosening")
+        # Empty candidate pool — data-coverage gap in this area (e.g. Borivali has
+        # 1 doc, BKC has 2). Don't crash with a 5xx; return the same honest
+        # no_match shape the confidence floor uses. The PWA renders this cleanly.
+        no_match = explain_no_match(q)
+        rec_id = await _log_recommendation(
+            device_id, q, [], None, [], {}, "no_match", no_match=True,
+        )
+        return RecommendResponse(
+            pick=None,
+            backups=[],
+            why="",
+            confidence="no_match",  # type: ignore[arg-type]
+            query_struct=q,
+            recId=rec_id,
+            no_match=NoMatchPayload(**no_match),
+            alternatives=[],
+        )
 
     ranked = score_candidates(docs, q)
     top = ranked[0]

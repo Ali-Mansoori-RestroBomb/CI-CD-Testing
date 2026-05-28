@@ -162,8 +162,11 @@ def score_one(doc: dict, q: StructuredQuery) -> dict:
     social = 0
     base_score = fit * quality * (1 + personal + social)
 
-    # v2 — explicit-token components are additive on top of the multiplicative base
-    vibe_components = _vibe_components(enrichment, q)
+    # v2 — explicit-token components are additive on top of the multiplicative base.
+    # The new vibe fields (signature_dishes, activities, audience, specialty_cuisine)
+    # live on attributes.* (alongside attributes.enrichment metadata), not inside
+    # attributes.enrichment.* — so we pass attrs, not enrichment.
+    vibe_components = _vibe_components(attrs, q)
     vibe_total = sum(vibe_components.values())
 
     score = base_score + vibe_total
