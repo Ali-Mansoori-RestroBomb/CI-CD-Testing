@@ -43,6 +43,25 @@ rapidfuzz>=3.9
 beautifulsoup4>=4.12
 playwright>=1.45
 
+# Multi-source Restaurant Finder ingestion (Task 55 — v0-ranking-spec)
+# - cloudscraper: tier-1 Cloudflare bypass (fastest, no browser)
+# - playwright-stealth: tier-2 stealth browser (slower but robust)
+# - scrapegraphai: LLM-driven DOM-resilient extraction from raw HTML
+#     NOTE: SGAI 1.76 has a transitive incompat with our pinned
+#     langchain-community (0.4.x dropped ChatOllama from chat_models).
+#     The Zomato pipeline degrades to a pure-Python JSON-LD parser when
+#     SGAI fails to import — that path is verified working on current
+#     Zomato listing pages (2026-05-28). Fix in a follow-up by either
+#     downgrading langchain-community or replacing SGAI with a thin
+#     in-house LLM extractor.
+# - instagrapi: Instagram hashtag/location organic-buzz signal
+# - apify-client: per-area Apify Zomato actor fallback ($3 spend cap)
+scrapegraphai>=1.20.0
+playwright-stealth>=2.0.0
+cloudscraper>=1.2.71
+instagrapi>=2.1.0
+apify-client>=1.7.0
+
 # Gemini LLM (vibe enrichment for Restaurant Finder)
 google-generativeai>=0.7
 
