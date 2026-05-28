@@ -1,25 +1,36 @@
-"""End-to-end /finder/recommend orchestration.
+"""End-to-end /finder/recommend orchestration — v3 (2026-05-28).
 
-v2 (2026-05-28): after scoring, checks the confidence floor. If the top
-pick can't clear the floor in strict-mode queries, the response flips to
-a no_match shape (pick=null, no_match payload, alternatives list) so the
-PWA can render an honest empty state instead of a misleading default.
+Two-phase ranking per docs/finder/v0-ranking-spec.md:
+
+  Phase A — Layer 1 hard-constraint Mongo filter. Survivors only.
+            If 0 survivors, walk the relaxation hierarchy:
+              budget +50% → seating +mixed → group ±2 → specialty broaden
+            Area is NEVER relaxed.
+
+  Phase B — Layer 2 trust + Layer 3 Indian-context scoring among survivors.
+            If the top score can't clear the strict-mode floor, return
+            a clean no_match with alternatives.
+
+  Response — always carries `near_miss` (3 honourable mentions) and
+             `relaxed` (which constraints were dropped).
 """
 import logging
 import os
+from typing import Any
 
 import certifi
-from motor.motor_asyncio import AsyncIOMotorClient
+from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
 
 from src.models.finder import (
-    NoMatchPayload, RecommendRequest, RecommendResponse, RestaurantOut,
-    StructuredQuery,
+    NearMissCandidate, NoMatchPayload, RecommendRequest, RecommendResponse,
+    RestaurantOut, StructuredQuery,
 )
-from src.services.finder.catalog import loosen_and_retry
 from src.services.finder.confidence import explain_no_match, has_acceptable_match
 from src.services.finder.explainer import explain
 from src.services.finder.query_understanding import understand
-from src.services.finder.scoring import score_candidates
+from src.services.finder.scoring import (
+    reset_first_party_cache, score_candidates,
+)
 
 log = logging.getLogger("finder.orchestrator")
 
@@ -51,6 +62,221 @@ def _to_out(doc: dict) -> RestaurantOut:
         reviewCount=g.get("reviewCount"),
         photoUrl=photo_urls[0] if photo_urls else None,
     )
+
+
+# ── Layer 1 — base filter + relaxation hierarchy ──────────────────────
+
+
+# Umbrella mapping for specialty cuisines (used for relax_specialty).
+# TODO(v0-launch): expand from real specialty cluster analysis in Task 59.
+SPECIALTY_UMBRELLA = {
+    "malvani": ["malvani", "goan", "mangalorean", "coastal-indian"],
+    "goan": ["goan", "malvani", "coastal-indian"],
+    "mangalorean": ["mangalorean", "malvani", "coastal-indian"],
+    "mughlai": ["mughlai", "awadhi", "lucknowi"],
+    "awadhi": ["awadhi", "mughlai", "lucknowi"],
+    "bohri": ["bohri", "mughlai"],
+    "iranian-cafe": ["iranian-cafe", "parsi"],
+    "parsi": ["parsi", "iranian-cafe"],
+    "south-indian": ["south-indian", "chettinad", "hyderabadi"],
+    "chettinad": ["chettinad", "south-indian"],
+    "punjabi-dhaba": ["punjabi-dhaba", "north-indian"],
+}
+
+
+def build_base_filter(q: StructuredQuery) -> dict[str, Any]:
+    """Translate the StructuredQuery into a Mongo filter that enforces
+    Layer 1 hard constraints. Soft signals (mood, cuisine, audience) are
+    scored later — they DON'T filter here."""
+    f: dict[str, Any] = {"city": "mumbai", "status": "active"}
+
+    # Area — case-insensitive substring on area or subArea. NEVER relaxed.
+    if q.area:
+        f["$or"] = [
+            {"area": {"$regex": q.area, "$options": "i"}},
+            {"subArea": {"$regex": q.area, "$options": "i"}},
+        ]
+
+    # Budget — perHeadInr ≤ budget × 1.2 tolerance. Allow docs with no perHeadInr
+    # through (data-coverage gap shouldn't drop everything).
+    if q.budget_max_per_head_inr:
+        ceiling = int(q.budget_max_per_head_inr * 1.2)
+        f["$and"] = f.get("$and", []) + [{
+            "$or": [
+                {"perHeadInr": {"$lte": ceiling}},
+                {"perHeadInr": {"$exists": False}},
+                {"perHeadInr": None},
+            ]
+        }]
+    if q.budget_min_per_head_inr:
+        floor_ = int(q.budget_min_per_head_inr * 0.8)
+        f["$and"] = f.get("$and", []) + [{
+            "$or": [
+                {"perHeadInr": {"$gte": floor_}},
+                {"perHeadInr": {"$exists": False}},
+                {"perHeadInr": None},
+            ]
+        }]
+
+    # Seating — attributes.seating_type ∈ requested set. Allow nulls through.
+    if q.seating_required:
+        f["$and"] = f.get("$and", []) + [{
+            "$or": [
+                {"attributes.seating_type": {"$in": q.seating_required}},
+                {"attributes.seating_type": {"$exists": False}},
+                {"attributes.seating_type": None},
+            ]
+        }]
+
+    # Dietary strict — query set ⊆ doc.dietary_nuance set.
+    # Mongo $all = doc.dietary_nuance ⊇ query (i.e. doc contains every requested tag).
+    if q.dietary_strict:
+        f["attributes.dietary_nuance"] = {"$all": q.dietary_strict}
+
+    # Group size — doc.group_size_max ≥ requested. TODO(v0-launch): no such field
+    # exists on attributes today; treat as advisory. When schema gains it, switch
+    # to a hard filter.
+    # if q.group_size_exact:
+    #     f["attributes.group_size_max"] = {"$gte": q.group_size_exact}
+
+    return f
+
+
+def relax_budget(filt: dict[str, Any], factor: float = 1.5) -> dict[str, Any]:
+    """Expand every budget ceiling clause by `factor` (default 1.5 → +50%)."""
+    new_f = _deepcopy_filter(filt)
+    for clause in new_f.get("$and", []):
+        if not (isinstance(clause, dict) and clause.get("$or")):
+            continue
+        for sub in clause["$or"]:
+            ph = sub.get("perHeadInr") if isinstance(sub, dict) else None
+            if isinstance(ph, dict) and "$lte" in ph:
+                sub["perHeadInr"] = {"$lte": int(ph["$lte"] * factor)}
+    return new_f
+
+
+def relax_seating(filt: dict[str, Any]) -> dict[str, Any]:
+    """Add 'mixed' to the accepted seating_type values."""
+    new_f = _deepcopy_filter(filt)
+    new_and: list[dict[str, Any]] = []
+    for clause in new_f.get("$and", []):
+        if isinstance(clause, dict) and clause.get("$or"):
+            for sub in clause["$or"]:
+                st = sub.get("attributes.seating_type") if isinstance(sub, dict) else None
+                if isinstance(st, dict) and "$in" in st:
+                    if "mixed" not in st["$in"]:
+                        st["$in"] = list(st["$in"]) + ["mixed"]
+        new_and.append(clause)
+    if new_and:
+        new_f["$and"] = new_and
+    return new_f
+
+
+def relax_group_size(filt: dict[str, Any]) -> dict[str, Any]:
+    """Group size isn't a hard filter today; this is a no-op placeholder
+    so the relaxation hierarchy still reports the step when it's tried."""
+    # TODO(v0-launch): once attributes.group_size_max exists, expand the $gte by 2.
+    return _deepcopy_filter(filt)
+
+
+def relax_specialty(filt: dict[str, Any], q: StructuredQuery) -> dict[str, Any]:
+    """Broaden specialty_cuisine to the umbrella set (malvani → coastal-indian).
+
+    The base filter doesn't gate on specialty_cuisine today (it's a soft
+    signal in scoring) so this is also mostly a no-op for filter purposes —
+    we add it explicitly to widen the candidate pool when other relaxations
+    haven't helped.
+    """
+    new_f = _deepcopy_filter(filt)
+    if q.specialty_cuisine_token:
+        umbrella = SPECIALTY_UMBRELLA.get(q.specialty_cuisine_token, [q.specialty_cuisine_token])
+        # Add as a positive widener: docs whose specialty_cuisine ∈ umbrella OR null.
+        new_f["$and"] = new_f.get("$and", []) + [{
+            "$or": [
+                {"attributes.specialty_cuisine": {"$in": umbrella}},
+                {"attributes.specialty_cuisine": {"$exists": False}},
+                {"attributes.specialty_cuisine": None},
+            ]
+        }]
+    return new_f
+
+
+def _deepcopy_filter(f: dict[str, Any]) -> dict[str, Any]:
+    """Cheap deep copy for our filter dicts (small, JSON-shaped)."""
+    import copy
+    return copy.deepcopy(f)
+
+
+async def _find_with_filter(
+    db: AsyncIOMotorDatabase, filt: dict[str, Any], limit: int = 100
+) -> list[dict]:
+    cursor = db.finderrestaurants.find(filt).limit(limit)
+    return await cursor.to_list(length=limit)
+
+
+# ── Confidence label derivation ────────────────────────────────────────
+
+
+def derive_confidence(score_breakdown: dict, relaxed_steps: list[str]) -> str:
+    """Pick one of: high-trust-multi-source | high-trust-single-source |
+    low-match | no_match | verified | community-light | public-only.
+
+    v3 confidence labels per spec — but we keep the existing Confidence Literal
+    in models/finder.py for backward compat, so callers map to one of:
+      verified | community-light | public-only | low-match | no_match
+    """
+    if relaxed_steps:
+        return "low-match"
+    # Heuristic: cross_source_consensus ≥ 0.66 (≥2 sources) + first_party_lift > 0
+    # → 'verified' (our closest analogue to high-trust-multi-source).
+    comps = score_breakdown.get("breakdown", {})
+    consensus = comps.get("cross_source_consensus", 0.0)
+    first_party = comps.get("first_party_lift", 0.0)
+    if consensus >= 0.66 and first_party > 0:
+        return "verified"
+    if consensus >= 0.66:
+        return "community-light"
+    return "public-only"
+
+
+def explain_why_not_top(rec: dict, top: dict, q: StructuredQuery) -> str:
+    """One-liner explaining the gap between this near-miss and the chosen top."""
+    bits: list[str] = []
+    rec_attrs = rec.get("attributes") or {}
+    top_attrs = top.get("attributes") or {}
+    rec_breakdown = (rec.get("_score") or {}).get("breakdown", {})
+    top_breakdown = (top.get("_score") or {}).get("breakdown", {})
+
+    # Budget — would be relaxable
+    rec_phi = rec.get("perHeadInr")
+    if q.budget_max_per_head_inr and rec_phi and rec_phi > int(q.budget_max_per_head_inr * 1.2):
+        bits.append(f"budget ≤ ₹{rec_phi}")
+
+    # Specialty
+    if (
+        q.specialty_cuisine_token
+        and rec_attrs.get("specialty_cuisine") != q.specialty_cuisine_token
+    ):
+        rec_spec = rec_attrs.get("specialty_cuisine") or "no specialty tag"
+        bits.append(f"specialty is {rec_spec}, you asked for {q.specialty_cuisine_token}")
+
+    # Dish coverage diff
+    rec_dm = rec_breakdown.get("dish_match", 0.0)
+    top_dm = top_breakdown.get("dish_match", 0.0)
+    if rec_dm < top_dm:
+        bits.append("fewer dish matches than the top pick")
+
+    # Negative signals
+    rec_neg = rec_breakdown.get("negative_signal_count", 0.0)
+    if rec_neg >= 2:
+        bits.append("multiple negative reviews flagged")
+
+    if not bits:
+        return "close but lower trust score"
+    return "; ".join(bits)
+
+
+# ── Supabase logging (unchanged) ───────────────────────────────────────
 
 
 async def _ensure_user_row(device_id: str) -> str:
@@ -85,9 +311,6 @@ async def _log_recommendation(
     if not (sb_url and sb_key):
         log.warning("supabase creds missing — skipping recommendation log")
         return 0
-    # Wrap the whole Supabase round-trip — RLS / schema-cache / network blips
-    # must not 500 the recommend endpoint. The recommendation itself is the
-    # contract; the log is best-effort observability.
     try:
         user_id = await _ensure_user_row(device_id)
         sb = create_client(sb_url, sb_key)
@@ -102,9 +325,6 @@ async def _log_recommendation(
             "scores": scores,
             "confidence": confidence,
         }
-        # Best-effort — only attach the no_match flag if the column exists
-        # (older Supabase deployments won't have it; the insert just ignores
-        # unknown keys when schema-cache is fresh, otherwise errors are caught).
         if no_match:
             payload["no_match"] = True
         res = sb.table("finder_recommendation_log").insert(payload).execute()
@@ -114,82 +334,123 @@ async def _log_recommendation(
         return 0
 
 
+def _no_match_response(
+    q: StructuredQuery,
+    rec_id: int,
+    *,
+    alternatives: list[dict] | None = None,
+    relaxed: list[str] | None = None,
+) -> RecommendResponse:
+    """Build the no_match response shape (pick=null + payload)."""
+    nm = explain_no_match(q)
+    alts = alternatives or []
+    return RecommendResponse(
+        pick=None,
+        backups=[],
+        why="",
+        confidence="no_match",  # type: ignore[arg-type]
+        query_struct=q,
+        recId=rec_id,
+        no_match=NoMatchPayload(**nm),
+        alternatives=[_to_out(a) for a in alts],
+        near_miss=[],
+        relaxed=relaxed or [],
+    )
+
+
+# ── Main entry ────────────────────────────────────────────────────────
+
+
 async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
+    # New request → clear the in-process first_party_lift cache
+    reset_first_party_cache()
+
     q = understand(req.rawQuery)
     if not q.area and req.context.area:
         q = q.model_copy(update={"area": req.context.area})
 
     db = _db()
-    docs, base_conf = await loosen_and_retry(db, q, limit=100)
+
+    # Phase A — hard filter pass
+    base_filter = build_base_filter(q)
+    docs = await _find_with_filter(db, base_filter, limit=100)
+
+    relaxed_steps: list[str] = []
+
     if not docs:
-        # Empty candidate pool — data-coverage gap in this area (e.g. Borivali has
-        # 1 doc, BKC has 2). Don't crash with a 5xx; return the same honest
-        # no_match shape the confidence floor uses. The PWA renders this cleanly.
-        no_match = explain_no_match(q)
+        # Walk the relaxation hierarchy. Drop ONE constraint at a time.
+        relaxations: list[tuple[str, dict[str, Any]]] = []
+        if q.budget_max_per_head_inr:
+            relaxations.append(("budget +50%", relax_budget(base_filter, factor=1.5)))
+        if q.seating_required:
+            relaxations.append(("seating += mixed", relax_seating(base_filter)))
+        if q.group_size_exact:
+            relaxations.append(("group ±2", relax_group_size(base_filter)))
+        if q.specialty_cuisine_token:
+            relaxations.append(("specialty broadened", relax_specialty(base_filter, q)))
+
+        for step_name, relaxed_filter in relaxations:
+            docs = await _find_with_filter(db, relaxed_filter, limit=100)
+            if docs:
+                relaxed_steps.append(step_name)
+                break
+
+    if not docs:
+        # Honest empty state — no candidates even after relaxation.
         rec_id = await _log_recommendation(
             device_id, q, [], None, [], {}, "no_match", no_match=True,
         )
-        return RecommendResponse(
-            pick=None,
-            backups=[],
-            why="",
-            confidence="no_match",  # type: ignore[arg-type]
-            query_struct=q,
-            recId=rec_id,
-            no_match=NoMatchPayload(**no_match),
-            alternatives=[],
-        )
+        return _no_match_response(q, rec_id, alternatives=[], relaxed=relaxed_steps)
 
+    # Phase B — trust + Indian context scoring among survivors
     ranked = score_candidates(docs, q)
     top = ranked[0]
-    top_score = top["_score"]["score"]
+    top_score_val = top["_score"]["score"]
 
     scores_summary = {r["finderSlug"]: r["_score"] for r in ranked[:10]}
 
-    # ── Confidence floor — refuse to return weak picks in strict mode ─────
-    if not has_acceptable_match(top_score, q.strict_mode):
-        no_match = explain_no_match(q)
+    # Confidence floor — strict-mode queries demand a real positive signal
+    if not has_acceptable_match(top_score_val, q.strict_mode):
         alternatives = ranked[:3]
         rec_id = await _log_recommendation(
-            device_id,
-            q,
-            ranked,
-            None,  # no pick
+            device_id, q, ranked, None,
             [a["finderSlug"] for a in alternatives],
-            scores_summary,
-            "no_match",
-            no_match=True,
+            scores_summary, "no_match", no_match=True,
         )
-        return RecommendResponse(
-            pick=None,
-            backups=[],
-            why="",
-            confidence="no_match",  # type: ignore[arg-type]
-            query_struct=q,
-            recId=rec_id,
-            no_match=NoMatchPayload(**no_match),
-            alternatives=[_to_out(a) for a in alternatives],
+        return _no_match_response(
+            q, rec_id, alternatives=alternatives, relaxed=relaxed_steps,
         )
 
     pick = top
     backups = ranked[1:3]
+    near_miss = [
+        NearMissCandidate(
+            slug=r["finderSlug"],
+            name=r["name"],
+            area=r.get("area", ""),
+            would_match_if=explain_why_not_top(r, top, q),
+            score=r["_score"]["score"],
+        )
+        for r in ranked[3:6]  # 3 honourable mentions below the top 3
+    ]
+
+    confidence = derive_confidence(top["_score"], relaxed_steps)
     why = explain(pick, q)
 
     rec_id = await _log_recommendation(
-        device_id,
-        q,
-        ranked,
+        device_id, q, ranked,
         pick["finderSlug"],
         [b["finderSlug"] for b in backups],
-        scores_summary,
-        base_conf,
+        scores_summary, confidence,
     )
 
     return RecommendResponse(
         pick=_to_out(pick),
         backups=[_to_out(b) for b in backups],
         why=why,
-        confidence=base_conf,  # type: ignore[arg-type]
+        confidence=confidence,  # type: ignore[arg-type]
         query_struct=q,
         recId=rec_id,
+        near_miss=near_miss,
+        relaxed=relaxed_steps,
     )

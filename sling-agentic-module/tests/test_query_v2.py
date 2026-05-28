@@ -83,11 +83,18 @@ def test_pure_generic_query_strict_mode_off():
     assert q.specialty_cuisine_token is None
 
 
-# ── Scorer — v2 components ────────────────────────────────────────────
+# ── Scorer — v3 components ────────────────────────────────────────────
+# Wave 3 (2026-05-28) moved v2 fields from attributes.enrichment.* to
+# attributes.* top-level (where EnrichedAttributes.model_dump() now lives,
+# alongside attributes.enrichment metadata). Tests updated accordingly.
+# The v3 ranking formula also dropped per-activity scoring weight in favour
+# of dish/specialty/dietary/occasion_fit — see docs/finder/v0-ranking-spec.md.
 
 
 def _doc(name, *, signature_dishes=None, activities=None, audience=None,
-         specialty_cuisine=None, ambience=None, rating=4.0, review_count=500):
+         specialty_cuisine=None, ambience=None, rating=4.0, review_count=500,
+         dietary_nuance=None, indian_occasions=None, negative_signals=None,
+         reviewer_cohort_quality=0.5):
     return {
         "name": name,
         "finderSlug": name.lower(),
@@ -95,33 +102,19 @@ def _doc(name, *, signature_dishes=None, activities=None, audience=None,
             "ambience": ambience or [],
             "noiseLevel": "moderate",
             "groupFriendly": True,
-            "enrichment": {
-                "confidence": 0.8,
-                "signature_dishes": signature_dishes or [],
-                "activities": activities or [],
-                "audience": audience or [],
-                "specialty_cuisine": specialty_cuisine,
-            },
+            # v3 fields at attributes top-level
+            "signature_dishes": signature_dishes or [],
+            "activities": activities or [],
+            "audience": audience or [],
+            "specialty_cuisine": specialty_cuisine,
+            "dietary_nuance": dietary_nuance or [],
+            "indian_occasions": indian_occasions or [],
+            "negative_signals": negative_signals or [],
+            "reviewer_cohort_quality": reviewer_cohort_quality,
+            "enrichment": {"confidence": 0.8},
         },
         "sources": {"google": {"rating": rating, "reviewCount": review_count}},
     }
-
-
-def test_score_activity_match_dominates():
-    q = StructuredQuery(
-        raw="karaoke",
-        activity_tokens=["karaoke_night"],
-        strict_mode=True,
-    )
-    karaoke_doc = _doc("KaraokeBar", activities=["karaoke_night", "dj_night"])
-    plain_doc = _doc("PlainTakeaway")
-
-    s_k = score_one(karaoke_doc, q)
-    s_p = score_one(plain_doc, q)
-    assert s_k["score"] > s_p["score"]
-    # The karaoke doc gets +3.0 from activity_hit; the plain doc gets -3.0 (strict miss)
-    assert s_k["score"] >= STRICT_MIN_SCORE
-    assert s_p["score"] < STRICT_MIN_SCORE
 
 
 def test_score_dish_match_helps():
@@ -139,7 +132,7 @@ def test_score_dish_match_helps():
     s_n = score_one(no_data, q)
 
     assert s_m["score"] > s_o["score"]  # match wins
-    # Punjabi doc gets +2.5 dish_hit; other_dishes gets -1.0 strict miss.
+    # Matching dish + default 0.5 cohort_quality + 0.5 recency easily clears 1.0
     assert s_m["score"] >= STRICT_MIN_SCORE
 
 
@@ -157,27 +150,25 @@ def test_score_specialty_match():
     assert s_m["score"] > s_o["score"]
 
 
-def test_score_audience_softer_signal_no_penalty():
+def test_score_occasion_fit_via_v3():
+    """v3 replaces per-activity scoring with the Indian-occasion fit signal."""
     q = StructuredQuery(
-        raw="networking",
-        audience_tokens=["networking_crowd"],
+        raw="cricket match",
+        indian_occasion="cricket_match_screening",
         strict_mode=True,
     )
-    networking = _doc("BkcSpot", audience=["networking_crowd", "after_office_crowd"])
-    families = _doc("FamilySpot", audience=["families"])
-
-    s_n = score_one(networking, q)
-    s_f = score_one(families, q)
-    # Networking wins, but families shouldn't be heavily penalised (no audience penalty)
-    assert s_n["score"] > s_f["score"]
+    cricket = _doc("SportsBar", indian_occasions=["cricket_match_screening", "post_clubbing"])
+    plain = _doc("PlainTakeaway")
+    s_c = score_one(cricket, q)
+    s_p = score_one(plain, q)
+    assert s_c["score"] > s_p["score"]
 
 
-def test_v1_doc_no_crash_no_score():
-    """A doc with no v2 enrichment fields (only schema_version absent) must
-    not crash the scorer, and contributes zero vibe_total."""
+def test_v1_doc_no_crash():
+    """A doc with no v3 enrichment fields must not crash the scorer."""
     q = StructuredQuery(
-        raw="karaoke",
-        activity_tokens=["karaoke_night"],
+        raw="malvani",
+        specialty_cuisine_token="malvani",
         strict_mode=True,
     )
     v1_doc = {
@@ -187,13 +178,14 @@ def test_v1_doc_no_crash_no_score():
             "ambience": ["cozy"],
             "noiseLevel": "moderate",
             "groupFriendly": True,
-            "enrichment": {"confidence": 0.8},  # no signature_dishes/activities/etc.
+            "enrichment": {"confidence": 0.8},  # no v3 fields
         },
         "sources": {"google": {"rating": 4.0, "reviewCount": 500}},
     }
     s = score_one(v1_doc, q)
-    # Strict-mode penalty applies (activity_tokens asked, doc has none)
-    assert s["score"] < STRICT_MIN_SCORE
+    # Must not throw. Score is finite. Specialty match component should be 0.
+    assert isinstance(s["score"], float)
+    assert s["breakdown"]["specialty_match"] == 0.0
 
 
 # ── Confidence floor ──────────────────────────────────────────────────

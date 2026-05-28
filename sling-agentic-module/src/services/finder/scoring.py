@@ -1,13 +1,21 @@
 """Deterministic ranking for v0 — no LLM in the scoring path.
 
-v2 (2026-05-28): scores on enrichment.signature_dishes / activities /
-audience / specialty_cuisine in addition to ambience/bar/etc. Strict
-mode (set when query has dish/activity/audience tokens) applies
-negative penalties when the doc clearly doesn't match the asked-for
-signal — so the confidence floor can reject weak picks rather than
-defaulting to "any place in this area".
+v3 (2026-05-28): two-phase ranking per docs/finder/v0-ranking-spec.md.
+Layer 1 (hard constraints) lives in the orchestrator's Mongo filter —
+this module only scores the SURVIVORS. Layer 2 (trust) and Layer 3
+(Indian context) are computed here as an additive sum, deliberately
+small components so a single matching activity / specialty can move
+a doc above the confidence floor.
+
+Reads v3 fields from `doc["attributes"][...]` (NOT
+`doc["attributes"]["enrichment"][...]`) — `attach_enrichment` writes
+the full EnrichedAttributes dump at attributes top-level, with the
+enrichment-metadata blob at attributes.enrichment.
 """
+from datetime import datetime, timedelta, timezone
 import math
+import os
+
 from src.models.finder import StructuredQuery
 
 
@@ -22,26 +30,78 @@ OCCASION_WEIGHTS = {
 
 NICE_AMBIENCE = {"cozy", "aesthetic", "romantic", "classy", "chill"}
 
-# v2 component weights — tuned for matchmaker confidence floor (see confidence.py).
-# Bonuses are large enough that a single dish/activity hit pulls a doc above the
-# strict-mode threshold; penalties are large enough that a strict-mode query against
-# a doc with v2 data but no overlap nets negative and falls below the floor.
-SIGNATURE_DISH_HIT = 2.5            # per overlapping dish
-SIGNATURE_DISH_MISS_PENALTY = -1.0  # strict mode + doc has dishes but no overlap
+# ── Layer 2 — Trust scoring weights (per spec) ─────────────────────────
+DISH_MATCH_WEIGHT = 3.0
+SPECIALTY_MATCH_WEIGHT = 2.5
+REVIEW_SPECIFICITY_WEIGHT = 2.0
+CROSS_SOURCE_CONSENSUS_WEIGHT = 1.5
+ORGANIC_BUZZ_WEIGHT = 1.5
+RECENCY_FACTOR_WEIGHT = 1.0
+FIRST_PARTY_LIFT_WEIGHT = 2.0
+PROMO_PENALTY = -2.0
+GENERIC_REVIEWS_PENALTY = -1.0
+SINGLE_SOURCE_PENALTY = -0.5
 
-ACTIVITY_HIT = 3.0                  # per overlapping activity
-ACTIVITY_STRICT_MISS_PENALTY = -3.0 # strict mode + asked for activity, doc has none/different
+# ── Layer 3 — Indian context weights (per spec) ────────────────────────
+OCCASION_FIT_WEIGHT = 1.5
+DIETARY_FIT_WEIGHT = 1.0
+COHORT_QUALITY_WEIGHT = 1.0
+SPECIALTY_STRENGTH_WEIGHT = 1.5
+NEGATIVE_SIGNAL_PENALTY = -1.5
 
-AUDIENCE_HIT = 1.5                  # per overlapping audience (no penalty — softer signal)
+# In-process per-request cache for first_party_lift Supabase counts.
+# Same doc may be scored many times for the same query (rare in v0 but
+# scoring is called for every doc in a candidate set, and the orchestrator
+# may call it more than once across relaxations). The cache is cleared by
+# the orchestrator at the top of each /finder/recommend call.
+_first_party_cache: dict[str, float] = {}
 
-SPECIALTY_HIT = 2.0                 # exact specialty match
-SPECIALTY_STRICT_MISS_PENALTY = -1.5  # strict mode + asked for specialty, doc differs
+
+def reset_first_party_cache() -> None:
+    """Orchestrator calls this once per /finder/recommend request."""
+    _first_party_cache.clear()
+
+
+def _first_party_lift(slug: str) -> float:
+    """Supabase count of finder_feedback_events for this slug, scaled to
+    0..3.0. Cached per request to avoid repeated round-trips.
+
+    Returns 0.0 on any failure — first-party data is a bonus signal,
+    never a blocker.
+    """
+    if slug in _first_party_cache:
+        return _first_party_cache[slug]
+
+    try:
+        sb_url = os.environ.get("SUPABASE_URL")
+        sb_key = os.environ.get("SUPABASE_SERVICE_KEY")
+        if not (sb_url and sb_key):
+            _first_party_cache[slug] = 0.0
+            return 0.0
+        from supabase import create_client
+        sb = create_client(sb_url, sb_key)
+        res = (
+            sb.table("finder_feedback_events")
+            .select("id", count="exact")
+            .eq("restaurant_id", slug)
+            .execute()
+        )
+        n = res.count or 0
+        val = min(3.0, n / 10.0)
+    except Exception:
+        # Network / RLS / schema-cache miss — never block scoring.
+        val = 0.0
+
+    _first_party_cache[slug] = val
+    return val
 
 
 def occasion_fit(attrs: dict, occasion: str | None) -> float:
     """Return a 0..1 fit score for a restaurant given the occasion.
 
     Inputs use camelCase keys from Mongo (noiseLevel, groupFriendly).
+    Kept for legacy callers that score base vibe outside the v3 trust
+    layer — the orchestrator no longer multiplies by this.
     """
     if not occasion:
         occasion = "friends"  # neutral default
@@ -68,8 +128,9 @@ def occasion_fit(attrs: dict, occasion: str | None) -> float:
 def blended_public_quality(sources: dict) -> float:
     """Weighted mean public-quality score across google/zomato/swiggy.
 
-    Per-source contribution: rating_normalised × log-saturation(reviewCount).
-    Weights are log(1+reviewCount). Returns 0..1.
+    Kept for diagnostic / legacy reasons — v3 no longer multiplies the
+    final score by this; quality enters via review_specificity and
+    cross_source_consensus instead.
     """
     contribs = []
     weights = []
@@ -91,99 +152,168 @@ def blended_public_quality(sources: dict) -> float:
     return sum(c * w for c, w in zip(contribs, weights)) / sum(weights)
 
 
-def _vibe_components(enrichment: dict, q: StructuredQuery) -> dict[str, float]:
-    """Score the v2 enrichment fields against query tokens. Empty/missing v1 docs
-    contribute zero (no score, no penalty).
+def _count_sources_with_data(sources: dict) -> int:
+    """Return how many of {google, zomato, instagram} have meaningful data."""
+    n = 0
+    for src in ("google", "zomato", "instagram"):
+        s = sources.get(src) or {}
+        if not s:
+            continue
+        # Any of these signals: rating, reviewCount > 0, mentions
+        if (
+            s.get("rating")
+            or (s.get("reviewCount") or 0) > 0
+            or (s.get("mentions") or 0) > 0
+            or s.get("organic_mentions_90d")
+        ):
+            n += 1
+    return n
 
-    Returns a dict of component_name -> signed score. Sum is added to the
-    main score post-multiplier so a single strong signal can move a doc up.
+
+def _recency_factor(sources: dict) -> float:
+    """1.0 if google.fetchedAt is within 180 days, else 0.5.
+
+    Approximate stand-in for true per-review recency (review-text mining
+    is v1 work). If we have no fetchedAt at all, treat as 'stale'.
     """
-    components: dict[str, float] = {}
+    g = sources.get("google") or {}
+    fetched = g.get("fetchedAt")
+    if not fetched:
+        return 0.5
+    try:
+        # MongoDB BSON datetime comes back as a datetime; ISO string also possible.
+        if isinstance(fetched, str):
+            # Trim trailing 'Z' / fractional seconds for fromisoformat
+            s = fetched.replace("Z", "+00:00")
+            dt = datetime.fromisoformat(s)
+        elif isinstance(fetched, datetime):
+            dt = fetched
+        else:
+            return 0.5
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        age = datetime.now(timezone.utc) - dt
+        return 1.0 if age <= timedelta(days=180) else 0.5
+    except Exception:
+        return 0.5
 
-    # signature_dishes — set of lowercase dish strings
-    if q.signature_dish_tokens:
-        doc_dishes = {d.lower() for d in (enrichment.get("signature_dishes") or []) if d}
-        query_dishes = {d.lower() for d in q.signature_dish_tokens if d}
-        overlap = doc_dishes & query_dishes
-        if overlap:
-            components["signature_dish"] = SIGNATURE_DISH_HIT * len(overlap)
-        elif doc_dishes and q.strict_mode:
-            # Doc has dish data and none match → bad fit
-            components["signature_dish"] = SIGNATURE_DISH_MISS_PENALTY
-        # else: no doc data, no signal either way → 0 contribution
 
-    # activities — closed vocab
-    if q.activity_tokens:
-        doc_acts = {a for a in (enrichment.get("activities") or []) if a}
-        query_acts = set(q.activity_tokens)
-        overlap = doc_acts & query_acts
-        if overlap:
-            components["activity"] = ACTIVITY_HIT * len(overlap)
-        elif q.strict_mode:
-            # In strict mode (user asked for karaoke), missing activities is fatal
-            components["activity"] = ACTIVITY_STRICT_MISS_PENALTY
+def _score_components(attrs: dict, sources: dict, q: StructuredQuery, slug: str) -> dict[str, float]:
+    """Compute the raw component dict for one doc."""
+    comps: dict[str, float] = {}
 
-    # audience — closed vocab, softer signal
-    if q.audience_tokens:
-        doc_aud = {a for a in (enrichment.get("audience") or []) if a}
-        query_aud = set(q.audience_tokens)
-        overlap = doc_aud & query_aud
-        if overlap:
-            components["audience"] = AUDIENCE_HIT * len(overlap)
-        # No penalty — audience tags are softer than activities
+    # Layer 2 — Trust ─────────────────────────────────────────────────
+    doc_dishes = {d.lower() for d in (attrs.get("signature_dishes") or []) if d}
+    query_dishes = {d.lower() for d in (q.signature_dish_tokens or []) if d}
+    comps["dish_match"] = float(len(doc_dishes & query_dishes))
 
-    # specialty_cuisine — single string
-    if q.specialty_cuisine_token:
-        doc_specialty = enrichment.get("specialty_cuisine")
-        if doc_specialty == q.specialty_cuisine_token:
-            components["specialty"] = SPECIALTY_HIT
-        elif q.strict_mode and doc_specialty is not None:
-            # Doc has a specialty but it doesn't match the ask
-            components["specialty"] = SPECIALTY_STRICT_MISS_PENALTY
+    doc_specialty = attrs.get("specialty_cuisine")
+    comps["specialty_match"] = 1.0 if (
+        q.specialty_cuisine_token and doc_specialty == q.specialty_cuisine_token
+    ) else 0.0
 
-    return components
+    # review_specificity — approximate from signature_dishes density vs review count
+    g = sources.get("google") or {}
+    rc = g.get("reviewCount") or 0
+    sig_count = len(doc_dishes)
+    review_spec = min(1.0, (sig_count / max(rc, 1)) * 100.0) if rc > 0 else 0.0
+    comps["review_specificity"] = review_spec
+
+    # cross_source_consensus — sources / 3
+    src_count = _count_sources_with_data(sources)
+    comps["cross_source_consensus"] = min(src_count, 3) / 3.0
+
+    # organic_buzz — instagram organic mentions (placeholder, Task 55 lands data)
+    insta = (sources.get("instagram") or {})
+    organic_mentions = insta.get("organic_mentions_90d") or 0
+    comps["organic_buzz"] = math.log1p(organic_mentions) if organic_mentions else 0.0
+
+    # recency_factor — within 180 days = 1.0, else 0.5
+    comps["recency_factor"] = _recency_factor(sources)
+
+    # first_party_lift — Supabase finder_feedback_events count / 10, capped at 3
+    comps["first_party_lift"] = _first_party_lift(slug)
+
+    # Penalties
+    g_is_sponsored = bool(g.get("is_sponsored"))
+    z_is_promoted = bool((sources.get("zomato") or {}).get("is_promoted"))
+    comps["promo_penalty"] = 1.0 if (g_is_sponsored or z_is_promoted) else 0.0
+
+    comps["generic_reviews"] = 1.0 if (rc > 1000 and review_spec < 0.05) else 0.0
+
+    comps["single_source_only"] = 1.0 if src_count == 1 else 0.0
+
+    # Layer 3 — Indian context ────────────────────────────────────────
+    doc_occ = attrs.get("indian_occasions") or []
+    comps["occasion_fit"] = 1.0 if (q.indian_occasion and q.indian_occasion in doc_occ) else 0.0
+
+    doc_diet = set(attrs.get("dietary_nuance") or [])
+    qd = set(q.dietary_strict or [])
+    comps["dietary_fit"] = 1.0 if (qd and qd.issubset(doc_diet)) else 0.0
+
+    cohort_q = attrs.get("reviewer_cohort_quality")
+    comps["cohort_quality"] = float(cohort_q) if cohort_q is not None else 0.5
+
+    # specialty_strength keyed on the queried specialty (0..1)
+    strength_map = attrs.get("specialty_strength") or {}
+    if q.specialty_cuisine_token and isinstance(strength_map, dict):
+        comps["specialty_strength"] = float(strength_map.get(q.specialty_cuisine_token, 0.0))
+    else:
+        comps["specialty_strength"] = 0.0
+
+    # negative_signal_count — cap at 3 so one disastrous place doesn't dominate
+    neg = attrs.get("negative_signals") or []
+    comps["negative_signal_count"] = float(min(len(neg), 3))
+
+    return comps
 
 
 def score_one(doc: dict, q: StructuredQuery) -> dict:
-    """Compute the full score for one restaurant doc against a query.
+    """v3 trust + Indian context scorer.
 
-    v0 ranking: fit × quality × (1 + 0 + 0) — personalization + social = 0.
-    v2 (additive): + sum(vibe_components) for explicit query-token matches.
+    Returns {"score": float, "breakdown": {component_name: raw_value, ...}}
+    plus weighted partials for explainability.
     """
     attrs = doc.get("attributes") or {}
-    enrichment = attrs.get("enrichment") or {}
-    enrich_conf = enrichment.get("confidence", 0.5)
-    # Fit is discounted by how confident the LLM was — noisy attrs don't dominate
-    fit = occasion_fit(attrs, q.occasion) * enrich_conf
-    public_q = blended_public_quality(doc.get("sources") or {})
-    # v0: w = 0 → quality = public_q (no first-party signal yet)
-    quality = public_q
-    personal = 0
-    social = 0
-    base_score = fit * quality * (1 + personal + social)
+    sources = doc.get("sources") or {}
+    slug = doc.get("finderSlug") or ""
 
-    # v2 — explicit-token components are additive on top of the multiplicative base.
-    # The new vibe fields (signature_dishes, activities, audience, specialty_cuisine)
-    # live on attributes.* (alongside attributes.enrichment metadata), not inside
-    # attributes.enrichment.* — so we pass attrs, not enrichment.
-    vibe_components = _vibe_components(attrs, q)
-    vibe_total = sum(vibe_components.values())
+    comps = _score_components(attrs, sources, q, slug)
 
-    score = base_score + vibe_total
+    trust = (
+        DISH_MATCH_WEIGHT * comps["dish_match"]
+        + SPECIALTY_MATCH_WEIGHT * comps["specialty_match"]
+        + REVIEW_SPECIFICITY_WEIGHT * comps["review_specificity"]
+        + CROSS_SOURCE_CONSENSUS_WEIGHT * comps["cross_source_consensus"]
+        + ORGANIC_BUZZ_WEIGHT * comps["organic_buzz"]
+        + RECENCY_FACTOR_WEIGHT * comps["recency_factor"]
+        + FIRST_PARTY_LIFT_WEIGHT * comps["first_party_lift"]
+        + PROMO_PENALTY * comps["promo_penalty"]
+        + GENERIC_REVIEWS_PENALTY * comps["generic_reviews"]
+        + SINGLE_SOURCE_PENALTY * comps["single_source_only"]
+    )
 
-    out = {
+    indian_context = (
+        OCCASION_FIT_WEIGHT * comps["occasion_fit"]
+        + DIETARY_FIT_WEIGHT * comps["dietary_fit"]
+        + COHORT_QUALITY_WEIGHT * comps["cohort_quality"]
+        + SPECIALTY_STRENGTH_WEIGHT * comps["specialty_strength"]
+        + NEGATIVE_SIGNAL_PENALTY * comps["negative_signal_count"]
+    )
+
+    raw_score = trust + indian_context
+
+    # Apply enrichment confidence multiplier — noisy enrichments dampen.
+    enrich_conf = (attrs.get("enrichment") or {}).get("confidence", 0.5)
+    score = raw_score * max(0.3, float(enrich_conf or 0.5))
+
+    return {
         "score": score,
-        "base_score": base_score,
-        "fit": fit,
-        "quality": quality,
-        "public_q": public_q,
+        "trust": trust,
+        "indian_context": indian_context,
         "enrichment_conf": enrich_conf,
-        "vibe_total": vibe_total,
+        "breakdown": comps,
     }
-    # Merge per-component breakdown — useful for debugging in recommendation_log
-    for k, v in vibe_components.items():
-        out[f"comp_{k}"] = v
-    return out
 
 
 def score_candidates(docs: list[dict], q: StructuredQuery) -> list[dict]:

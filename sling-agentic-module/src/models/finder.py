@@ -51,6 +51,53 @@ class StructuredQuery(BaseModel):
             "matcher must score those fields or refuse to return."
         ),
     )
+    # ── v3 additions (2026-05-28) — Layer 1 hard constraints + Indian context ──
+    # See docs/finder/v0-ranking-spec.md.
+    budget_max_per_head_inr: Optional[int] = Field(
+        default=None,
+        description=(
+            "Hard upper bound on per-head price in INR. Applied as Mongo "
+            "filter with +20% tolerance. E.g. 'under 1000' → 1000."
+        ),
+    )
+    budget_min_per_head_inr: Optional[int] = Field(
+        default=None,
+        description="Hard lower bound on per-head price in INR.",
+    )
+    seating_required: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Closed vocab — pick zero or more of: indoor, outdoor, rooftop, "
+            "al_fresco, garden, sea_facing. Filter at Layer 1."
+        ),
+    )
+    group_size_exact: Optional[int] = Field(
+        default=None,
+        description=(
+            "Hard group-size requirement (e.g. 'for 6 people' → 6). Distinct "
+            "from the existing soft `group_size` field."
+        ),
+    )
+    dietary_strict: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Closed vocab matching enrichment.dietary_nuance: pure_veg, "
+            "jain_available, halal_certified, sattvic, no_onion_garlic, "
+            "eggless_desserts, vegan_options."
+        ),
+    )
+    indian_occasion: Optional[str] = Field(
+        default=None,
+        description=(
+            "One of the 14 indian_occasions vocab values (family_with_elders, "
+            "office_lunch, first_date, anniversary_couple, kids_birthday, "
+            "late_night_solo, cricket_match_screening, etc.)."
+        ),
+    )
+    must_be_open_now: bool = Field(
+        default=False,
+        description="True if query implies 'right now / tonight / open now'.",
+    )
 
 class Context(BaseModel):
     lat: Optional[float] = None
@@ -78,6 +125,17 @@ class NoMatchPayload(BaseModel):
     subline: str
 
 
+class NearMissCandidate(BaseModel):
+    """A doc that didn't make the top pick but is close — surfaced as an
+    'honourable mention' alongside the pick. The PWA can render these as
+    'also worth a look' cards."""
+    slug: str
+    name: str
+    area: str
+    would_match_if: str  # human-readable, e.g. "budget ≤ ₹1500"
+    score: Optional[float] = None
+
+
 class RecommendResponse(BaseModel):
     pick: Optional[RestaurantOut] = None
     backups: list[RestaurantOut] = Field(default_factory=list)
@@ -88,6 +146,16 @@ class RecommendResponse(BaseModel):
     # Populated only when matchmaker can't clear the confidence floor.
     no_match: Optional[NoMatchPayload] = None
     alternatives: list[RestaurantOut] = Field(default_factory=list)
+    # v3 — Layer 1 relaxation hierarchy reporting + honourable mentions.
+    near_miss: list[NearMissCandidate] = Field(default_factory=list)
+    relaxed: list[str] = Field(
+        default_factory=list,
+        description=(
+            "What constraints had to be relaxed to find candidates. "
+            "Examples: 'budget +50%', 'seating += mixed', 'group ±2', "
+            "'specialty broadened'. Area is NEVER relaxed."
+        ),
+    )
 
 class FeedbackRequest(BaseModel):
     recId: Optional[int] = None

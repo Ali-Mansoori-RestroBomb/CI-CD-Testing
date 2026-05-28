@@ -114,6 +114,192 @@ AUDIENCE_RULES = [
     (r"\btourists?\b", "tourists"),
 ]
 
+# ── v3 (2026-05-28) — Layer 1 hard-constraint extractors ────────────────
+
+# Budget: catch "1000 rupees", "Rs 800", "₹500", "under 1k", "below 1500/-"
+# We require some budget-y context (preposition or suffix) OR a currency marker,
+# otherwise random integers like "1am" or "for 6" would falsely register.
+# "k" suffix gets its own narrow pattern so we accept "1k" / "1.5k" / "2k" but
+# don't pollute the others with a 1-digit match.
+BUDGET_K_PATTERN = re.compile(
+    r"\b(?:under|below|less\s+than|max|upto|up\s+to|approx|around|about|~)?\s*"
+    r"(?:rs\.?|inr|rupees?|₹)?\s*(\d{1,3})\s*k\b",
+    re.IGNORECASE,
+)
+BUDGET_CONTEXT_PATTERN = re.compile(
+    r"\b(?:under|below|less\s+than|max|upto|up\s+to|approx|around|about|~)\s*"
+    r"(?:rs\.?|inr|rupees?|₹)?\s*(\d{2,5})\b",
+    re.IGNORECASE,
+)
+BUDGET_CURRENCY_PATTERN = re.compile(
+    r"(?:rs\.?|inr|₹)\s*(\d{2,5})\b",
+    re.IGNORECASE,
+)
+BUDGET_SUFFIX_PATTERN = re.compile(
+    r"\b(\d{2,5})\s*(?:rs|rupees?|inr|/-)\b",
+    re.IGNORECASE,
+)
+
+
+def _rules_budget(s: str) -> int | None:
+    """Extract a budget cap in INR from the query. Returns None if no
+    confident budget mention is found.
+
+    Heuristic: number must appear next to a budget keyword or currency
+    marker to avoid false positives on things like "1am hunger" or
+    "table for 6". 'k' suffix multiplies by 1000 (e.g. "1k" → 1000)."""
+    s_low = s.lower()
+
+    # Try the "k" multiplier first — it's the only path where a 1-digit number
+    # is allowed.
+    mk = BUDGET_K_PATTERN.search(s_low)
+    if mk:
+        n = int(mk.group(1)) * 1000
+        if 50 <= n <= 50000:
+            return n
+
+    for pat in (BUDGET_CONTEXT_PATTERN, BUDGET_CURRENCY_PATTERN, BUDGET_SUFFIX_PATTERN):
+        m = pat.search(s_low)
+        if m:
+            n = int(m.group(1))
+            # Sanity bounds — drop nonsense
+            if 50 <= n <= 50000:
+                return n
+    return None
+
+
+# Seating: closed vocab matching enrichment.seating_type values
+SEATING_KEYWORDS = {
+    # multi-word first (matched as substring) so single-word patterns can't shadow
+    "ac seating": "indoor",
+    "open air": "outdoor",
+    "al fresco": "al_fresco",
+    "sea facing": "sea_facing",
+    "sea view": "sea_facing",
+    "seafront": "sea_facing",
+    "rooftop": "rooftop",
+    "terrace": "rooftop",
+    "indoor": "indoor",
+    "indoors": "indoor",
+    "outdoor": "outdoor",
+    "outdoors": "outdoor",
+    "garden": "garden",
+}
+
+
+def _rules_seating(s: str) -> list[str]:
+    s_low = s.lower()
+    out: list[str] = []
+    for kw, tag in SEATING_KEYWORDS.items():
+        if kw in s_low and tag not in out:
+            out.append(tag)
+    return out
+
+
+# Group size — "for 6 people", "table for 4", "party of 8"
+GROUP_SIZE_PATTERN = re.compile(
+    r"\b(?:for|group\s+of|party\s+of|family\s+of|bachelor\s+for|table\s+for)\s+(\d+)\b",
+    re.IGNORECASE,
+)
+
+
+def _rules_group_size(s: str) -> int | None:
+    m = GROUP_SIZE_PATTERN.search(s)
+    if m:
+        n = int(m.group(1))
+        if 1 <= n <= 50:
+            return n
+    return None
+
+
+# Dietary strict — closed vocab matching enrichment.dietary_nuance
+DIETARY_KEYWORDS = [
+    # Multi-word first so they win the dispatch order
+    ("no onion no garlic", "no_onion_garlic"),
+    ("no onion garlic", "no_onion_garlic"),
+    ("pure veg", "pure_veg"),
+    ("vegetarian only", "pure_veg"),
+    ("eggless desserts", "eggless_desserts"),
+    ("eggless", "eggless_desserts"),
+    ("jain", "jain_available"),
+    ("halal", "halal_certified"),
+    ("sattvic", "sattvic"),
+    ("satvik", "sattvic"),
+    ("noog", "no_onion_garlic"),
+    ("vegan", "vegan_options"),
+]
+
+
+def _rules_dietary_strict(s: str) -> list[str]:
+    s_low = s.lower()
+    out: list[str] = []
+    for kw, tag in DIETARY_KEYWORDS:
+        if kw in s_low and tag not in out:
+            out.append(tag)
+    return out
+
+
+# Indian-occasion regex/keyword map — closed vocab matching enrichment.indian_occasions
+INDIAN_OCCASION_RULES = [
+    # family_with_elders
+    (r"\bfamily\s+with\s+parents?\b|\bwith\s+(?:my\s+)?parents?\b|\btook\s+parents?\b|"
+     r"\bfamily\s+dinner\b|\bdinner\s+with\s+family\b|\bwith\s+elders?\b|\bfamily\s+lunch\b",
+     "family_with_elders"),
+    # office_lunch
+    (r"\boffice\s+lunch\b|\bteam\s+lunch\b|\bcorporate\s+lunch\b|\bclient\s+lunch\b|\bwork\s+lunch\b",
+     "office_lunch"),
+    # first_date
+    (r"\bfirst\s+date\b|\bearly\s+date\b", "first_date"),
+    # anniversary_couple
+    (r"\banniversary\b|\bcouples?\s+anniversary\b|\bwedding\s+anniversary\b", "anniversary_couple"),
+    # kids_birthday
+    (r"\bkids?['’]?\s+birthday\b|\bchild(?:ren)?['’]?s?\s+birthday\b|\bsons?['’]?\s+birthday\b|"
+     r"\bdaughters?['’]?\s+birthday\b|\bbirthday\s+party\s+for\s+kid",
+     "kids_birthday"),
+    # late_night_solo
+    (r"\blate\s+night\b|\b1\s*am\b|\b2\s*am\b|\bmidnight\b|\bafter\s+midnight\b", "late_night_solo"),
+    # cricket_match_screening
+    (r"\bcricket\b|\bmatch\s+screening\b|\bipl\b|\bworld\s+cup\b|\bwatch\s+(?:the\s+)?match\b",
+     "cricket_match_screening"),
+    # brother_sister_hangout
+    (r"\bbrother\s+sister\b|\bsibling\s+hangout\b|\brakhi\b", "brother_sister_hangout"),
+    # bachelor_bachelorette
+    (r"\bbachelor\s+party\b|\bbachelorette\b|\bhen\s+party\b|\bstag\s+night\b", "bachelor_bachelorette"),
+    # pre_wedding_family_meet
+    (r"\bpre[- ]?wedding\b|\bfamily\s+meet\b|\bsangeet\b|\bmehendi\s+lunch\b", "pre_wedding_family_meet"),
+    # post_clubbing
+    (r"\bpost[- ]?clubbing\b|\bafter\s+(?:the\s+)?club\b|\bafter[- ]?party\b", "post_clubbing"),
+    # casual_friends_catchup
+    (r"\bfriends?\s+catch[- ]?up\b|\bcasual\s+catch[- ]?up\b|\bhang\s+out\s+with\s+friends\b",
+     "casual_friends_catchup"),
+    # sunday_brunch_family
+    (r"\bsunday\s+brunch\b|\bfamily\s+brunch\b|\bbrunch\s+(?:with\s+)?family\b", "sunday_brunch_family"),
+    # ladies_lunch_only
+    (r"\bladies\s+lunch\b|\bgirls?['’]?\s+lunch\b|\bgirl\s+gang\s+lunch\b|\bkitty\s+party\b",
+     "ladies_lunch_only"),
+]
+
+
+def _rules_indian_occasion(s: str) -> str | None:
+    s_low = s.lower()
+    for pattern, tag in INDIAN_OCCASION_RULES:
+        if re.search(pattern, s_low):
+            return tag
+    return None
+
+
+# Must-be-open-now
+MUST_BE_OPEN_NOW_PATTERN = re.compile(
+    r"\b(right\s+now|tonight|currently|open\s+now|late\s+night|"
+    r"1\s*am|2\s*am|midnight)\b",
+    re.IGNORECASE,
+)
+
+
+def _rules_must_be_open_now(s: str) -> bool:
+    return bool(MUST_BE_OPEN_NOW_PATTERN.search(s))
+
+
 # Specialty cuisine tokens
 SPECIALTY_RULES = [
     (r"\bmalvani\b", "malvani"),
@@ -195,6 +381,13 @@ def understand(raw: str) -> StructuredQuery:
     rule_activities = _rules_apply(ACTIVITY_RULES, raw)
     rule_audience = _rules_apply(AUDIENCE_RULES, raw)
     rule_specialty = _rules_specialty(raw)
+    # v3 — Layer 1 hard constraints. Rules-only, no Claude needed.
+    rule_budget = _rules_budget(raw)
+    rule_seating = _rules_seating(raw)
+    rule_group_size_exact = _rules_group_size(raw)
+    rule_dietary_strict = _rules_dietary_strict(raw)
+    rule_indian_occasion = _rules_indian_occasion(raw)
+    rule_must_be_open_now = _rules_must_be_open_now(raw)
 
     try:
         api_key = os.environ.get("ANTHROPIC_API_KEY", "")
@@ -221,7 +414,16 @@ def understand(raw: str) -> StructuredQuery:
         # vibe, not a hard demand for a venue tagged `couples`). Keeping
         # audience out of strict-mode prevents perfectly-good loose queries
         # from being rejected by the confidence floor.
-        strict = bool(dishes or activities or specialty)
+        # v3: budget/seating/group/dietary/indian_occasion also flip strict
+        # — these are explicit hard constraints, not vibes.
+        strict = bool(
+            dishes or activities or specialty
+            or rule_budget is not None
+            or rule_seating
+            or rule_group_size_exact is not None
+            or rule_dietary_strict
+            or rule_indian_occasion
+        )
 
         return StructuredQuery(
             raw=raw,
@@ -237,6 +439,13 @@ def understand(raw: str) -> StructuredQuery:
             audience_tokens=audience,
             specialty_cuisine_token=specialty,
             strict_mode=strict,
+            # v3 fields
+            budget_max_per_head_inr=rule_budget,
+            seating_required=rule_seating,
+            group_size_exact=rule_group_size_exact,
+            dietary_strict=rule_dietary_strict,
+            indian_occasion=rule_indian_occasion,
+            must_be_open_now=rule_must_be_open_now,
         )
     except Exception as e:
         log.warning("claude failed (%s) — falling back to rules", e)
@@ -246,6 +455,12 @@ def understand(raw: str) -> StructuredQuery:
             rule_activities=rule_activities,
             rule_audience=rule_audience,
             rule_specialty=rule_specialty,
+            rule_budget=rule_budget,
+            rule_seating=rule_seating,
+            rule_group_size_exact=rule_group_size_exact,
+            rule_dietary_strict=rule_dietary_strict,
+            rule_indian_occasion=rule_indian_occasion,
+            rule_must_be_open_now=rule_must_be_open_now,
         )
 
 
@@ -279,6 +494,12 @@ def _rule_based_parse(
     rule_activities: list[str] | None = None,
     rule_audience: list[str] | None = None,
     rule_specialty: str | None = None,
+    rule_budget: int | None = None,
+    rule_seating: list[str] | None = None,
+    rule_group_size_exact: int | None = None,
+    rule_dietary_strict: list[str] | None = None,
+    rule_indian_occasion: str | None = None,
+    rule_must_be_open_now: bool | None = None,
 ) -> StructuredQuery:
     s = raw.lower()
     mood = [m for m, words in MOOD_WORDS.items() if any(w in s for w in words)]
@@ -323,9 +544,31 @@ def _rule_based_parse(
     activities = rule_activities if rule_activities is not None else _rules_apply(ACTIVITY_RULES, raw)
     audience = rule_audience if rule_audience is not None else _rules_apply(AUDIENCE_RULES, raw)
     specialty = rule_specialty if rule_specialty is not None else _rules_specialty(raw)
+    budget = rule_budget if rule_budget is not None else _rules_budget(raw)
+    seating = rule_seating if rule_seating is not None else _rules_seating(raw)
+    group_size_exact = (
+        rule_group_size_exact if rule_group_size_exact is not None else _rules_group_size(raw)
+    )
+    dietary_strict = (
+        rule_dietary_strict if rule_dietary_strict is not None else _rules_dietary_strict(raw)
+    )
+    indian_occasion = (
+        rule_indian_occasion if rule_indian_occasion is not None else _rules_indian_occasion(raw)
+    )
+    must_be_open_now = (
+        rule_must_be_open_now if rule_must_be_open_now is not None else _rules_must_be_open_now(raw)
+    )
 
     # Audience is a softer signal — see notes in understand() above.
-    strict = bool(dishes or activities or specialty)
+    # v3: budget/seating/group/dietary/indian_occasion also flip strict.
+    strict = bool(
+        dishes or activities or specialty
+        or budget is not None
+        or seating
+        or group_size_exact is not None
+        or dietary_strict
+        or indian_occasion
+    )
 
     return StructuredQuery(
         raw=raw,
@@ -341,4 +584,10 @@ def _rule_based_parse(
         audience_tokens=audience,
         specialty_cuisine_token=specialty,
         strict_mode=strict,
+        budget_max_per_head_inr=budget,
+        seating_required=seating,
+        group_size_exact=group_size_exact,
+        dietary_strict=dietary_strict,
+        indian_occasion=indian_occasion,
+        must_be_open_now=must_be_open_now,
     )

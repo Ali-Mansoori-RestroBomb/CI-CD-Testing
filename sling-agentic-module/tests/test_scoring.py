@@ -37,7 +37,11 @@ def test_blended_public_quality_handles_missing_sources():
     assert blended_public_quality({"google": {"rating": None, "reviewCount": 0}}) == 0.0
 
 
-def test_score_one_returns_zero_for_zero_quality():
+def test_score_one_is_finite_with_no_public_quality():
+    """v3 (2026-05-28): score is no longer multiplied by public_quality —
+    Layer 2 components (recency, cohort_quality, etc.) make a positive
+    contribution even for docs with no Google/Zomato data. The score must
+    still be a finite float, not NaN."""
     doc = {
         "attributes": {
             "ambience": ["cozy"], "noiseLevel": "quiet",
@@ -46,7 +50,11 @@ def test_score_one_returns_zero_for_zero_quality():
         },
         "sources": {},
         "name": "X",
+        "finderSlug": "x",
     }
     q = StructuredQuery(raw="x", occasion="date")
     s = score_one(doc, q)
-    assert s["score"] == 0
+    assert isinstance(s["score"], float)
+    # cohort_quality default 0.5 × 1.0 weight + recency 0.5 × 1.0 → ~1.0 raw,
+    # damped by enrichment_conf 0.8 → ~0.8.
+    assert 0.0 <= s["score"] < 2.0
