@@ -10,9 +10,7 @@ import PageHeader from '../../components/ui/PageHeader.jsx';
 import EmptyState from '../../components/ui/EmptyState.jsx';
 import { SkeletonCard } from '../../components/ui/Skeleton.jsx';
 import { IconOrders } from '../../components/icons/index.jsx';
-import { isBluetoothSupported, printEscPosViaBluetooth } from '../../services/bluetoothPrinter.js';
-import { isWebUsbSupported, printEscPosViaUsb } from '../../services/webUsbPrinter.js';
-import { printOrderReceiptViaBrowser } from '../../services/browserPrinter.js';
+import { dispatchPrint } from '../../services/printDispatcher.js';
 import OrderDetailDrawer from './OrderDetailDrawer.jsx';
 import KotReprintMenu from '../../components/owner/KotReprintMenu.jsx';
 import useAggregatorRing from '../../hooks/useAggregatorRing.js';
@@ -210,62 +208,24 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
 
   const printerType = restaurant?.settings?.printerType || 'none';
 
-  const printLanEscpos = async (orderId, type) => {
-    const key = `${orderId}-lan-${type}`;
-    setPrintBusyKey(key); setError('');
-    try { await axios.post(`/restaurants/${restaurantId}/orders/print`, { orderId, type }); }
-    catch (err) { setError(err.response?.data?.error || 'LAN print failed'); }
-    finally { setPrintBusyKey(''); }
-  };
-
-  const printBluetoothEscpos = async (orderId, type) => {
-    if (!isBluetoothSupported()) { setError('Web Bluetooth not supported. Use Chrome/Edge.'); return; }
-    const key = `${orderId}-bt-${type}`;
-    setPrintBusyKey(key); setError('');
-    try {
-      const { data } = await axios.get(`/restaurants/${restaurantId}/orders/${orderId}/receipt-escpos`, { params: { type }, responseType: 'arraybuffer' });
-      await printEscPosViaBluetooth(data);
-    } catch (err) { setError(typeof err.response?.data?.error === 'string' ? err.response.data.error : 'Bluetooth print failed'); }
-    finally { setPrintBusyKey(''); }
-  };
-
-  const printUsbEscpos = async (orderId, type) => {
-    if (!isWebUsbSupported()) { setError('WebUSB not supported. Use Chrome/Edge over HTTPS.'); return; }
-    const key = `${orderId}-usb-${type}`;
-    setPrintBusyKey(key); setError('');
-    try {
-      const { data } = await axios.get(`/restaurants/${restaurantId}/orders/${orderId}/receipt-escpos`, { params: { type }, responseType: 'arraybuffer' });
-      await printEscPosViaUsb(data);
-    } catch (err) { setError(typeof err.response?.data?.error === 'string' ? err.response.data.error : 'USB print failed'); }
-    finally { setPrintBusyKey(''); }
-  };
-
-  const printBrowserReceipt = (order, type) => {
-    setError('');
-    try { printOrderReceiptViaBrowser(order, restaurant, type); }
-    catch (err) { setError(err.message || 'Print failed'); }
-  };
-
   const renderPrintButtons = (order) => {
     const buttons = [];
-    const addBtn = (label, handler, key) => buttons.push(
-      <button key={key} disabled={!!printBusyKey} onClick={(e) => { e.stopPropagation(); handler(); }}
+    const addBtn = (label, type, key) => buttons.push(
+      <button key={key} disabled={!!printBusyKey} onClick={(e) => {
+        e.stopPropagation();
+        setPrintBusyKey(key);
+        setError('');
+        dispatchPrint({ restaurant, order, type, source: 'receipt-print' })
+          .catch((err) => setError(err.message || 'Print failed'))
+          .finally(() => setPrintBusyKey(''));
+      }}
         className="rounded-full bg-black/[0.04] px-3 py-1 text-[11px] font-medium text-gray-500 transition hover:bg-black/[0.06] disabled:opacity-50">
         {printBusyKey === key ? 'Printing…' : label}
       </button>
     );
     if (printerType !== 'none') {
-      if (printerType === 'lan') {
-        addBtn('Print receipt', () => printLanEscpos(order._id, 'order'), `${order._id}-lan-order`);
-        addBtn('Print bill', () => printLanEscpos(order._id, 'bill'), `${order._id}-lan-bill`);
-      } else if (printerType === 'browser') {
-        addBtn('Print receipt', () => printBrowserReceipt(order, 'order'), `${order._id}-br-order`);
-        addBtn('Print bill', () => printBrowserReceipt(order, 'bill'), `${order._id}-br-bill`);
-      } else if (printerType === 'usb') {
-        addBtn('Print (USB)', () => printUsbEscpos(order._id, 'order'), `${order._id}-usb-order`);
-      } else if (printerType === 'local') {
-        addBtn('Print (BT)', () => printBluetoothEscpos(order._id, 'order'), `${order._id}-bt-order`);
-      }
+      addBtn('Print receipt', 'order', `${order._id}-print-order`);
+      addBtn('Print bill', 'bill', `${order._id}-print-bill`);
     }
     buttons.push(
       <KotReprintMenu

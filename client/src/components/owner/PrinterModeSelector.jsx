@@ -23,7 +23,7 @@ export default function PrinterModeSelector({ restaurant, onSettingsSaved }) {
   async function saveMode(next) {
     setBusy(true);
     try {
-      await axios.patch('/restaurants/me/settings', { printerType: next });
+      await axios.patch('/restaurants/me', { settings: { printerType: next } });
       setMode(next);
       onSettingsSaved?.();
     } catch (err) {

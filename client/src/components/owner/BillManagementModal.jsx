@@ -2,9 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
-import { isBluetoothSupported, printEscPosViaBluetooth } from '../../services/bluetoothPrinter.js';
-import { isWebUsbSupported, printEscPosViaUsb } from '../../services/webUsbPrinter.js';
-import { printInvoiceViaBrowser } from '../../services/browserPrinter.js';
+import { dispatchPrint } from '../../services/printDispatcher.js';
 import Button from '../ui/Button.jsx';
 import Input from '../ui/Input.jsx';
 import Alert from '../ui/Alert.jsx';
@@ -712,53 +710,9 @@ export default function BillManagementModal({ restaurantId, table, onClose, onRe
                       customerName: guestName.trim() || bill.customerName,
                       customerPhone: guestPhone.trim() || bill.customerPhone,
                     };
-                    if (printerType === 'browser') {
-                      try {
-                        printInvoiceViaBrowser(billForPrint, restaurant);
-                        done();
-                      } catch (err) {
-                        setError(err.message || 'Print failed');
-                      } finally {
-                        setPrintLoading(false);
-                      }
-                      return;
-                    }
-                    if (printerType === 'usb') {
-                      if (!isWebUsbSupported()) {
-                        setError('WebUSB is not supported in this browser. Use Chrome or Edge over HTTPS.');
-                        setPrintLoading(false);
-                        return;
-                      }
-                      axios
-                        .get(`/restaurants/${restaurantId}/tables/${tableId}/invoice-escpos`, {
-                          responseType: 'arraybuffer',
-                        })
-                        .then(({ data }) => printEscPosViaUsb(data))
-                        .then(done)
-                        .catch((err) => setError(err.response?.data?.error || err.message || 'Print failed'))
-                        .finally(() => setPrintLoading(false));
-                      return;
-                    }
-                    if (printerType === 'local') {
-                      if (!isBluetoothSupported()) {
-                        setError('Web Bluetooth is not supported. Use Chrome or Edge.');
-                        setPrintLoading(false);
-                        return;
-                      }
-                      axios
-                        .get(`/restaurants/${restaurantId}/tables/${tableId}/invoice-escpos`, {
-                          responseType: 'arraybuffer',
-                        })
-                        .then(({ data }) => printEscPosViaBluetooth(data))
-                        .then(done)
-                        .catch((err) => setError(err.response?.data?.error || err.message || 'Print failed'))
-                        .finally(() => setPrintLoading(false));
-                      return;
-                    }
-                    axios
-                      .post(`/restaurants/${restaurantId}/tables/${tableId}/print-invoice`)
+                    dispatchPrint({ restaurant, bill: billForPrint, type: 'invoice', source: 'invoice-print' })
                       .then(done)
-                      .catch((err) => setError(err.response?.data?.error || 'Print failed'))
+                      .catch((err) => setError(err.message || 'Print failed'))
                       .finally(() => setPrintLoading(false));
                   }}
                 >

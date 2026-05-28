@@ -180,6 +180,7 @@ const RestaurantSchema = new Schema(
       },
       fastPos: {
         captureCustomer: { type: Boolean, default: true },
+        showImages: { type: Boolean, default: false },
       },
       frequentItemIds: { type: [Schema.Types.ObjectId], default: undefined },
       /** Short notice on customer menu (e.g. Ask Your Restaurant broadcast). Max 500 chars. */
