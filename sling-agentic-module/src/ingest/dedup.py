@@ -1,9 +1,18 @@
-"""Cross-source dedup: group same restaurant across OSM/Google/Zomato/Swiggy.
+"""Cross-source dedup: group same restaurant across Google / Zomato / Instagram.
 
-Match heuristic: name similarity (rapidfuzz token_set_ratio >= 80)
-AND geo distance < 150m. Both must hold.
+Primary heuristic: name similarity (rapidfuzz token_set_ratio >= 80) AND
+geo distance < 150m. Both must hold.
+
+Geo-fallback (added 2026-05-28): Zomato listing pages don't embed coords
+in their JSON-LD, so Zomato records arrive with lat=0/lng=0. The haversine
+check from (0,0) to any Mumbai coord is thousands of km → would never
+dedup. When EITHER side has coords at (0,0) we fall back to name +
+same-area matching (token_set_ratio >= 85 + identical normalized area).
+This keeps Zomato records merging cleanly with Google docs the scrape
+landed earlier without weakening dedup for properly-geocoded pairs.
 """
 import math
+import re
 from typing import Iterable
 from datetime import datetime
 from rapidfuzz import fuzz
@@ -20,7 +29,36 @@ def haversine_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     return 2 * EARTH_R_M * math.asin(math.sqrt(a))
 
 
+def _has_real_coords(r: IngestedRestaurant) -> bool:
+    """True when both lat and lng are non-zero. Zomato JSON-LD parser
+    returns (0, 0) when the listing page lacks geo — we use this to gate
+    the haversine vs name+area fallback."""
+    return bool(r.lat) and bool(r.lng) and not (r.lat == 0.0 and r.lng == 0.0)
+
+
+def _norm_area(s: str | None) -> str:
+    """Lowercase + strip punctuation/spaces for area equality checks.
+    Bandra-West / bandra west / Bandra,West all normalise to 'bandrawest'."""
+    if not s:
+        return ""
+    return re.sub(r"[^a-z0-9]", "", s.lower())
+
+
 def _is_match(a: IngestedRestaurant, b: IngestedRestaurant) -> bool:
+    # Geo-fallback path: when EITHER side lacks real coords, fall back to
+    # name + same-area matching with a stricter name threshold.
+    if not (_has_real_coords(a) and _has_real_coords(b)):
+        area_a = _norm_area(a.area)
+        area_b = _norm_area(b.area)
+        # Require non-empty equal area + tighter name similarity. Without
+        # geo we can't rely on proximity to disambiguate two places that
+        # share a name across town, so the area match has to carry that
+        # weight.
+        if not area_a or area_a != area_b:
+            return False
+        return fuzz.token_set_ratio(a.name.lower(), b.name.lower()) >= 85
+
+    # Normal path: both have real coords → 150m haversine + 80 name match.
     if haversine_m(a.lat, a.lng, b.lat, b.lng) > 150:
         return False
     if fuzz.token_set_ratio(a.name.lower(), b.name.lower()) < 80:
