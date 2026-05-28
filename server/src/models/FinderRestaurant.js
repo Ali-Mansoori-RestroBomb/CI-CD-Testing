@@ -37,13 +37,21 @@ const FinderRestaurantSchema = new Schema(
       activities: { type: [String], default: [] },
       audience: { type: [String], default: [] },
       specialty_cuisine: { type: String, default: null },
+      // ── v3 additions (2026-05-28) — Indian context layer for fair ranking.
+      // See docs/finder/v0-ranking-spec.md for the full algorithm.
+      dietary_nuance: { type: [String], default: [] },
+      indian_occasions: { type: [String], default: [] },
+      negative_signals: { type: [String], default: [] },
+      // Sparse map cuisine→confidence 0..1. Mongoose Mixed lets it stay loose.
+      specialty_strength: { type: mongoose.Schema.Types.Mixed, default: {} },
+      reviewer_cohort_quality: { type: Number, default: 0.5, min: 0, max: 1 },
       enrichment: {
         source: String,
         confidence: { type: Number, default: 0, min: 0, max: 1 },
         sampledReviewIds: [String],
         enrichedAt: Date,
-        // schema_version gates re-enrichment runs; bumped to "v2" on every
-        // successful enrich_redo pass.
+        // schema_version gates re-enrichment runs. v3 = Wave 3 Indian-context
+        // schema. enrich_redo.py filters for schema_version != current.
         schema_version: { type: String, default: null },
       },
     },

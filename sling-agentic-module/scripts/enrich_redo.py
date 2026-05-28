@@ -5,11 +5,12 @@ that have NEVER been enriched (missing `enriched_at`), this runner targets
 docs that have ALREADY been enriched but on an OLD prompt schema, i.e.
 
     attributes.enrichment.enriched_at IS set
-    AND attributes.enrichment.schema_version != "v2"
+    AND attributes.enrichment.schema_version != SCHEMA_VERSION
 
 Each successful re-enrich bumps `attributes.enrichment.schema_version`
-to "v2", so the query naturally drains as the loop runs — re-running the
-script is idempotent.
+to the current value, so the query naturally drains as the loop runs —
+re-running the script is idempotent. As of v0 launch, SCHEMA_VERSION is
+"v3" (Wave 3 — Indian context layer).
 
 Usage (same flags as enrich_pending.py):
   python -m scripts.enrich_redo --google-only --limit 800 --rps 4
@@ -39,7 +40,7 @@ from src.ingest.persist import attach_enrichment
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("enrich_redo")
 
-SCHEMA_VERSION = "v2"
+SCHEMA_VERSION = "v3"
 
 
 def _mongo_uri() -> str | None:

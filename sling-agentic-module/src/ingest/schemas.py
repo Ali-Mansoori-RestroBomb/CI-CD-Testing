@@ -13,7 +13,7 @@ class EnrichmentMeta(BaseModel):
     confidence: float = 0.0
     sampled_review_ids: list[str] = Field(default_factory=list)
     enriched_at: Optional[datetime] = None
-    schema_version: str = "v2"
+    schema_version: str = "v3"
 
 
 class EnrichedAttributes(BaseModel):
@@ -58,6 +58,60 @@ class EnrichedAttributes(BaseModel):
             "Granular cuisine beyond high-level Google category. E.g. 'malvani', "
             "'south-indian', 'mughlai', 'goan', 'iranian-cafe', 'bohri', "
             "'punjabi-dhaba'. Null if no clear specialty."
+        ),
+    )
+    # ── v3 additions (2026-05-28) — Indian context layer for fair ranking ──
+    # The matchmaker uses these to rank by Indian-specific signals that
+    # globally-trained LLMs and Google's algorithm both miss. See
+    # docs/finder/v0-ranking-spec.md for the full algorithm and weights.
+    dietary_nuance: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Indian dietary attributes. CLOSED vocabulary — pick zero or more of: "
+            "pure_veg, jain_available, halal_certified, sattvic, no_onion_garlic, "
+            "eggless_desserts, vegan_options, lacto_vegetarian, brahmin_style, "
+            "has_meat_options. Default empty — only tag what reviews verify."
+        ),
+    )
+    indian_occasions: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Indian dining occasions this place fits well. CLOSED vocabulary — "
+            "pick zero or more of: family_with_elders, brother_sister_hangout, "
+            "office_lunch, bachelor_bachelorette, pre_wedding_family_meet, "
+            "kids_birthday, anniversary_couple, first_date, late_night_solo, "
+            "post_clubbing, casual_friends_catchup, cricket_match_screening, "
+            "sunday_brunch_family, ladies_lunch_only. Max 5 entries."
+        ),
+    )
+    negative_signals: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Issues reviews complain about. CLOSED vocabulary — pick zero or more "
+            "of: slow_service, expensive_for_quality, stomach_upset_reports, "
+            "rude_staff, no_parking, too_loud_for_conversation, crowded_weekends, "
+            "inconsistent_quality, owner_changed_decline, closed_unannounced, "
+            "hygiene_concerns. Only tag if MULTIPLE reviews independently mention "
+            "the issue — single-reviewer gripes don't count."
+        ),
+    )
+    specialty_strength: dict[str, float] = Field(
+        default_factory=dict,
+        description=(
+            "Confidence per claimed cuisine, 0.0-1.0. Mined from how specifically "
+            "reviews praise that cuisine. E.g. {'malvani': 0.92, 'chinese': 0.31} "
+            "means reviews strongly verify the Malvani but barely mention Chinese. "
+            "Defaults to empty when reviews don't mention specific cuisines."
+        ),
+    )
+    reviewer_cohort_quality: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Fraction of reviews from trusted reviewer cohorts (Zomato Foodie "
+            "Level 7+, Google Local Guide tier 5+, verified critics) vs first-time "
+            "reviewers. Anti-review-farming signal. 0.5 default = mixed/unknown."
         ),
     )
     enrichment: EnrichmentMeta = Field(default_factory=EnrichmentMeta)
