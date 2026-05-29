@@ -8,7 +8,7 @@ function bufInit() { return Buffer.from(`${ESC}@`, 'binary'); }
 function bufAlign(n) { return Buffer.from(`${ESC}a${String.fromCharCode(n)}`, 'binary'); }
 function bufBold(on) { return Buffer.from(`${ESC}E${on ? '\x01' : '\x00'}`, 'binary'); }
 function bufLine(text) {
-  const s = String(text ?? '').replace(/[^\x20-\x7E\n\r₹]/g, '?');
+  const s = String(text ?? '').replace(/[^\x20-\x7E\n\r]/g, '?');
   return Buffer.from(`${s}\n`, 'utf8');
 }
 function bufCut() { return Buffer.from(`${GS}V\x00`, 'binary'); }

@@ -45,7 +45,7 @@ export function bufInverse(on) {
 }
 
 function bufLine(text) {
-  const s = String(text ?? '').replace(/[^\x20-\x7E\n\r\u20B9]/g, '?');
+  const s = String(text ?? '').replace(/[^\x20-\x7E\n\r]/g, '?');
   return Buffer.from(`${s}\n`, 'utf8');
 }
 
@@ -55,7 +55,7 @@ function bufCut() {
 
 function currencyLabel(restaurant) {
   const c = restaurant?.settings?.currency;
-  if (c === 'INR' || !c) return '\u20B9';
+  if (c === 'INR' || !c) return 'Rs.';
   return `${c} `;
 }
 

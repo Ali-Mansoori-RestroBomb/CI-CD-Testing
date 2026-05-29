@@ -173,26 +173,39 @@ export function startSetupServer(onComplete) {
     const platform = 'windows';
     const appVersion = pkg.version;
 
+    const claimUrl = `${serverUrl}/api/v1/print-agent/pair/claim`;
+    console.log(`[setup] claiming pairing code at ${claimUrl} (agentId=${agentId}, codeLen=${rawCode.length})`);
+
     try {
-      const claimRes = await fetch(`${serverUrl}/api/v1/print-agent/pair/claim`, {
+      const claimRes = await fetch(claimUrl, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ code: rawCode, agentId, platform, appVersion }),
       });
-      const body = await claimRes.json().catch(() => ({}));
+      const rawText = await claimRes.text();
+      let body = {};
+      try { body = JSON.parse(rawText); } catch { /* non-json */ }
+
+      console.log(`[setup] claim response: status=${claimRes.status} body=${rawText.slice(0, 300)}`);
+
       if (!claimRes.ok) {
-        return res.status(claimRes.status).json({ error: body?.error || 'claim_failed' });
+        return res.status(claimRes.status).json({ error: body?.error || `claim_failed_${claimRes.status}`, detail: rawText.slice(0, 300) });
       }
       if (!body?.token) {
-        return res.status(502).json({ error: 'no_token_in_response' });
+        return res.status(502).json({ error: 'no_token_in_response', detail: rawText.slice(0, 300) });
       }
+      // Trust the URL the operator typed/scanned (`serverUrl` from the wizard
+      // request) over `body.serverUrl` from the response. If the cloud's
+      // PUBLIC_API_BASE_URL env var is misconfigured the response will carry
+      // the wrong host and the agent will fail to socket-connect afterward.
       writeConfig({
         agentToken: body.token,
-        serverUrl: body.serverUrl || serverUrl,
+        serverUrl,
       });
       res.json({ ok: true });
     } catch (err) {
-      res.status(502).json({ error: err.message || 'fetch_failed' });
+      console.error(`[setup] claim fetch threw: ${err?.code || ''} ${err?.message || err}`);
+      res.status(502).json({ error: err.message || 'fetch_failed', code: err?.code || null });
     }
   });
 

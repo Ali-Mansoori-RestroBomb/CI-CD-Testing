@@ -10,7 +10,25 @@ const pkg = require('../package.json');
 
 export const agentEvents = new EventEmitter();
 
+const HEARTBEAT_MS = 30 * 1000;
+
 let socket = null;
+let heartbeatTimer = null;
+
+function sendHello(s, agentId) {
+  s.emit('agent:hello', {
+    agentId,
+    version: pkg.version,
+    printerKeys: Object.keys(readConfigWithPrinters().printers || {}),
+  });
+}
+
+function stopHeartbeat() {
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+}
 
 /**
  * Handle one inbound print:job. Exported for unit testing.

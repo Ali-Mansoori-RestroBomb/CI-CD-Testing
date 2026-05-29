@@ -9,7 +9,7 @@ const APP_DIR = process.env.RESTROBOMB_AGENT_DIR_OVERRIDE || path.join(
 const CONFIG_PATH = path.join(APP_DIR, 'config.json');
 
 const DEFAULT_CONFIG = {
-  serverUrl: process.env.RESTROBOMB_SERVER_URL || process.env.RESTROBOMB_DEFAULT_SERVER_URL || 'https://api.restrobomb.com',
+  serverUrl: process.env.RESTROBOMB_SERVER_URL || process.env.RESTROBOMB_DEFAULT_SERVER_URL || 'https://app.restrobomb.com',
   agentToken: '',
   printer: {
     type: 'windows',

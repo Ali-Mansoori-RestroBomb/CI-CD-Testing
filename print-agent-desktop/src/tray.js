@@ -1,10 +1,13 @@
-import SysTray from 'systray2';
 import { agentEvents } from './agent.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
+import { createRequire } from 'module';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const _require = createRequire(import.meta.url);
+const _systray = _require('systray2');
+const SysTray = _systray.default || _systray;
 
 let tray = null;
 let currentStatus = 'Disconnected';
@@ -21,6 +24,7 @@ export function startTray({ onOpenSettings, onRestart, onQuit }) {
   const icon = loadIconBase64();
 
   const config = {
+    copyDir: true,
     menu: {
       icon,
       title: '',
