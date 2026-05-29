@@ -37,7 +37,7 @@ const handleUpload = (req, res, next) => {
   });
 };
 router.post('/imports', requireOwnerOrManager, handleUpload, auditMiddleware('import.start'), ctrl.postImport);
-router.post('/agent/imports', requireConnectAgent, upload.array('files', 10), auditMiddleware('import.start'), ctrl.postAgentImport);
+router.post('/agent/imports', requireConnectAgent, handleUpload, auditMiddleware('import.start'), ctrl.postAgentImport);
 router.get('/agent/imports/:id', requireConnectAgent, ctrl.getAgentImport);
 router.get('/imports/:id', requireOwnerOrManager, auditMiddleware('read.import'), ctrl.getImport);
 router.get('/imports/:id/stream', requireOwnerOrManager, ctrl.streamImport);
