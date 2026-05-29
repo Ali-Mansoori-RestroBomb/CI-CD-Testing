@@ -63,10 +63,16 @@ const websiteUrls = (process.env.WEBSITE_URL || '')
   .split(',')
   .map((u) => u.trim())
   .filter(Boolean);
+/** FINDER_URL: the consumer Finder PWA origin(s) (e.g. https://finder.restrobomb.com). Comma-separate if needed. */
+const finderUrls = (process.env.FINDER_URL || '')
+  .split(',')
+  .map((u) => u.trim())
+  .filter(Boolean);
 const allowedOrigins = [
   process.env.CLIENT_URL,
   process.env.PWA_URL,
   ...websiteUrls,
+  ...finderUrls,
   ...(process.env.NODE_ENV !== 'production'
     ? [...ALLOWED_PORTS.map((p) => `http://localhost:${p}`), ...ALLOWED_PORTS.map((p) => `http://127.0.0.1:${p}`)]
     : []),
@@ -155,7 +161,21 @@ app.use('/api/v1/webhooks/aggregator', aggregatorWebhookRoutes);
 // request stream to forward POST bodies; if express.json() runs first the
 // upstream proxy sees an empty body. Same constraint as the webhook routers
 // above.
-app.use('/finder', finderProxy);
+//
+// These endpoints are anonymous/public and each /recommend triggers ~2 Claude
+// Haiku calls in Sling, so they MUST be rate-limited here — they sit before the
+// global `limiter` (mount order), which would otherwise never see them.
+// Keyed on IP (the X-Finder-Device-Id header is client-controlled/spoofable).
+// express-rate-limit does NOT read the body, so this is safe before express.json().
+const finderMax = Math.max(20, parseInt(process.env.RATE_LIMIT_FINDER_MAX, 10) || 60);
+const finderLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: finderMax,
+  message: { error: 'Too many requests' },
+  standardHeaders: true,
+  skip: (req) => req.path === '/healthz' || req.path === '/status',
+});
+app.use('/finder', finderLimiter, finderProxy);
 
 // JSON body: 1MB global; 10MB only for upload-photo (base64 images)
 app.use((req, res, next) => {
