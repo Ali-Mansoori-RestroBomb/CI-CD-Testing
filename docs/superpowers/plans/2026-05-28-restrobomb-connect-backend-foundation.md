@@ -26,7 +26,7 @@
 ```bash
 cd server
 npm install --save multer@^1.4.5-lts.1 csv-parse@^5.5.0 csv-stringify@^6.4.6 exceljs@^4.4.0 papaparse@^5.4.1 archiver@^7.0.1
-npm install --save-dev mongodb-memory-server@^9.2.0
+npm install --save-dev mongodb-memory-server@^11.0.1
 ```
 
 Note: `exceljs` replaces `xlsx` (SheetJS) — `xlsx@0.18.5` is the last npm release and carries unfixed prototype-pollution + ReDoS CVEs that have no patched upstream. `exceljs` provides equivalent functionality without known high-severity advisories.
