@@ -229,3 +229,65 @@ test('POST /imports/:id/confirm on mapping status transitions to ingesting and c
   expect(updated.status).toBe('ingesting');
   expect(runImport).toHaveBeenCalledWith({ importId: ci._id });
 });
+
+// ─── Task 38: DELETE /imports/:id with rollback ───────────────────────────────
+
+test('DELETE /imports/:id on terminal status returns 409', async () => {
+  await ConnectImport.deleteMany({});
+  const rid = new mongoose.Types.ObjectId();
+  for (const status of ['completed', 'failed', 'cancelled']) {
+    const ci = await ConnectImport.create({ restaurantId: rid, uploadedByUserId: new mongoose.Types.ObjectId(), status });
+    const app = makeApp();
+    const res = await request(app)
+      .delete(`/api/v1/connect/imports/${ci._id}`)
+      .set('x-test-rid', String(rid));
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('WRONG_STATUS');
+  }
+});
+
+test('DELETE /imports/:id on non-terminal status rolls back and cancels', async () => {
+  await ConnectImport.deleteMany({});
+  const rid = new mongoose.Types.ObjectId();
+  const ci = await ConnectImport.create({ restaurantId: rid, uploadedByUserId: new mongoose.Types.ObjectId(), status: 'parsing' });
+  const app = makeApp();
+  const res = await request(app)
+    .delete(`/api/v1/connect/imports/${ci._id}`)
+    .set('x-test-rid', String(rid));
+  expect(res.status).toBe(200);
+  expect(res.body.ok).toBe(true);
+  expect(res.body.status).toBe('cancelled');
+  const updated = await ConnectImport.findById(ci._id);
+  expect(updated.status).toBe('cancelled');
+  expect(updated.cancelRequested).toBe(true);
+});
+
+test('DELETE /imports/:id on ingesting status sets cancelRequested (no rollback)', async () => {
+  await ConnectImport.deleteMany({});
+  const rid = new mongoose.Types.ObjectId();
+  const ci = await ConnectImport.create({ restaurantId: rid, uploadedByUserId: new mongoose.Types.ObjectId(), status: 'ingesting' });
+  const app = makeApp();
+  const res = await request(app)
+    .delete(`/api/v1/connect/imports/${ci._id}`)
+    .set('x-test-rid', String(rid));
+  expect(res.status).toBe(200);
+  expect(res.body.ok).toBe(true);
+  // status stays ingesting (runner polls cancelRequested)
+  expect(res.body.status).toBe('ingesting');
+  const updated = await ConnectImport.findById(ci._id);
+  expect(updated.cancelRequested).toBe(true);
+});
+
+test('DELETE /imports/:id returns 404 for foreign restaurant', async () => {
+  await ConnectImport.deleteMany({});
+  const ci = await ConnectImport.create({
+    restaurantId: new mongoose.Types.ObjectId(),
+    uploadedByUserId: new mongoose.Types.ObjectId(),
+    status: 'parsing',
+  });
+  const app = makeApp();
+  const res = await request(app)
+    .delete(`/api/v1/connect/imports/${ci._id}`)
+    .set('x-test-rid', String(new mongoose.Types.ObjectId()));
+  expect(res.status).toBe(404);
+});

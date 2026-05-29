@@ -3,6 +3,7 @@ import ConnectImport from '../models/ConnectImport.js';
 import { runImport } from '../services/connect/runner.service.js';
 import { progressBus } from '../services/connect/progressBus.js';
 import { validateMapping } from '../services/connect/manualMapping.service.js';
+import { rollbackImport } from '../services/connect/ingest.service.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 
@@ -120,7 +121,21 @@ export async function postConfirm(req, res) {
   runImport({ importId: ci._id }).catch(() => {});
   res.json({ ok: true });
 }
-export async function deleteImport(req, res) { res.status(501).end(); }
+export async function deleteImport(req, res) {
+  const ci = await ConnectImport.findById(req.params.id);
+  if (!ci || String(ci.restaurantId) !== String(req.user.restaurantId)) return res.status(404).end();
+  if (['completed', 'failed', 'cancelled'].includes(ci.status)) {
+    return res.status(409).json({ error: 'cannot cancel terminal state', code: 'WRONG_STATUS' });
+  }
+  ci.cancelRequested = true;
+  await ci.save();
+  if (['uploading', 'parsing', 'mapping'].includes(ci.status)) {
+    await rollbackImport(ci._id);
+    ci.status = 'cancelled';
+    await ci.save();
+  }
+  res.json({ ok: true, status: ci.status });
+}
 export async function getFirstPulse(req, res) { res.status(501).json({ error: 'Not implemented yet', code: 'NOT_IMPLEMENTED' }); }
 export async function getDpa(req, res) { res.status(501).json({ error: 'Not implemented yet', code: 'NOT_IMPLEMENTED' }); }
 export async function postGrievance(req, res) { res.status(501).end(); }
