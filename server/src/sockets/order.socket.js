@@ -267,6 +267,21 @@ export function attachOrderSocket(io) {
   });
 }
 
+/**
+ * Emit `order:new` to the kitchen/staff room for a restaurant.
+ * Guard: imported orders (dataOrigin.kind !== 'native') are silently skipped —
+ * they must not trigger kitchen alerts or print jobs on historical data import.
+ *
+ * @param {import('socket.io').Server} io
+ * @param {string} restaurantId
+ * @param {object} order  plain object (call .toObject() before passing)
+ */
+export function emitOrderNew(io, restaurantId, order) {
+  if (order?.dataOrigin?.kind && order.dataOrigin.kind !== 'native') return;
+  if (!io || !restaurantId) return;
+  io.to(`restaurant:${restaurantId}`).emit('order:new', order);
+}
+
 /** Emit waitlist update to restaurant room and optionally to a specific entry room. */
 export function emitWaitlistUpdate(io, restaurantId, payload) {
   if (!io) return;
