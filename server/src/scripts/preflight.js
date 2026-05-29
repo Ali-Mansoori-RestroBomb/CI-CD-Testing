@@ -76,6 +76,18 @@ async function main() {
     console.log('  ⚠ CLAUDE_API_KEY — not set, brain LLM features will use fallbacks');
   }
 
+  // Connect (Spec A) — BRAIN_INTERNAL_KEY is required in production
+  if (!process.env.BRAIN_INTERNAL_KEY) {
+    if (process.env.NODE_ENV === 'production') {
+      console.log('  ✗ BRAIN_INTERNAL_KEY — missing (required in production for Node ↔ Sling internal calls)');
+      failures++;
+    } else {
+      console.log('  ⚠ BRAIN_INTERNAL_KEY — not set (required in production; generate: openssl rand -hex 32)');
+    }
+  } else {
+    console.log('  ✓ BRAIN_INTERNAL_KEY');
+  }
+
   // ── 2. App import (catches syntax errors, missing deps) ───
   console.log('\n── App Import ──');
   let app;
