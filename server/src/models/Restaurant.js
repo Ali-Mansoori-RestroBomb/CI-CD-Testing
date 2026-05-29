@@ -381,9 +381,13 @@ const RestaurantSchema = new Schema(
       totalRowsImported: { type: Number, default: 0 },
     },
 
+    /** Paired Connect extension instances.
+     *  TODO(connect-v2): tokens are stored plaintext to mirror the existing printAgents[] pattern.
+     *  Plan: introduce `tokenHash: String` (sha256 of the token), index by hash, drop plaintext.
+     *  Until then: never log this field, exclude from JSON serializers, and rotate on any leak signal. */
     connectAgents: [{
-      token: { type: String },
-      agentId: String,
+      token: { type: String, required: true },
+      agentId: { type: String, required: true },
       platform: { type: String, enum: ['chrome', 'edge', 'firefox', 'safari'] },
       version: String,
       posSource: String,
@@ -430,14 +434,22 @@ const RestaurantSchema = new Schema(
  *  Sparse — only restaurants with paired devices are indexed. */
 RestaurantSchema.index({ 'printAgents.token': 1 }, { sparse: true });
 
-/** Connect: sparse multikey index on connectAgents[].token for agent auth lookup. */
-RestaurantSchema.index({ 'connectAgents.token': 1 }, { sparse: true });
+/** Connect: unique multikey index on connectAgents[].token — collisions across tenants must fail loudly at write time. */
+RestaurantSchema.index({ 'connectAgents.token': 1 }, { unique: true, sparse: true });
 
-/** Connect: partial unique index on primary phone number — only when a trial has been started.
- *  Note: cannot mix partialFilterExpression + sparse; partial filter alone provides sparse-like semantics. */
+/** Connect: partial unique index on primary phone number — only when a trial has been started AND a phone is present.
+ *  Note: cannot mix partialFilterExpression + sparse; partial filter alone provides sparse-like semantics.
+ *  $type: 'string' guards against null phones colliding with each other (would otherwise create a first-writer-wins DoS). */
 RestaurantSchema.index(
   { 'connect.primaryPhoneNumber': 1 },
-  { name: 'connect_primaryPhone_partial', partialFilterExpression: { 'connect.trial.startedAt': { $exists: true } }, unique: true }
+  {
+    name: 'connect_primaryPhone_partial',
+    partialFilterExpression: {
+      'connect.trial.startedAt': { $exists: true },
+      'connect.primaryPhoneNumber': { $type: 'string' },
+    },
+    unique: true,
+  }
 );
 
 /** Drop invalid / partial GeoJSON so inserts (e.g. superadmin create) do not fail on 2dsphere. */

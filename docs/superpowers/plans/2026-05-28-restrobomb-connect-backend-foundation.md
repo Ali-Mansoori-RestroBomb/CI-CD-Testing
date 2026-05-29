@@ -299,31 +299,31 @@ git add server/src/models/Restaurant.js server/src/models/__tests__/Restaurant.c
 git commit -m "feat(connect): add Restaurant.connect subdoc + connectAgents[]"
 ```
 
-### Task 6: Create AuditLog model
+### Task 6: Create ConnectAuditLog model
 
 **Files:**
-- Create: `server/src/models/AuditLog.js`
-- Test: `server/src/models/__tests__/AuditLog.test.js`
+- Create: `server/src/models/ConnectAuditLog.js`
+- Test: `server/src/models/__tests__/ConnectAuditLog.test.js`
 
 - [ ] **Step 1: Write failing test**
 
 ```js
-// server/src/models/__tests__/AuditLog.test.js
+// server/src/models/__tests__/ConnectAuditLog.test.js
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
-import AuditLog from '../AuditLog.js';
+import ConnectAuditLog from '../ConnectAuditLog.js';
 
 let mongo;
 beforeAll(async () => { mongo = await MongoMemoryServer.create(); await mongoose.connect(mongo.getUri()); });
 afterAll(async () => { await mongoose.disconnect(); await mongo.stop(); });
 
-test('AuditLog creates a row', async () => {
-  const l = await AuditLog.create({ timestamp: new Date(), restaurantId: new mongoose.Types.ObjectId(), actorType: 'user', action: 'read.orders' });
+test('ConnectAuditLog creates a row', async () => {
+  const l = await ConnectAuditLog.create({ timestamp: new Date(), restaurantId: new mongoose.Types.ObjectId(), actorType: 'user', action: 'read.orders' });
   expect(l.action).toBe('read.orders');
 });
 
-test('AuditLog has TTL of 400 days on timestamp', async () => {
-  const indexes = await AuditLog.collection.indexes();
+test('ConnectAuditLog has TTL of 400 days on timestamp', async () => {
+  const indexes = await ConnectAuditLog.collection.indexes();
   const ttlIdx = indexes.find(i => i.expireAfterSeconds);
   expect(ttlIdx).toBeDefined();
   expect(ttlIdx.expireAfterSeconds).toBe(400 * 24 * 60 * 60);
@@ -332,16 +332,16 @@ test('AuditLog has TTL of 400 days on timestamp', async () => {
 
 - [ ] **Step 2: Run, expect FAIL**
 
-Run: `cd server && npx vitest run src/models/__tests__/AuditLog.test.js`
+Run: `cd server && npx vitest run src/models/__tests__/ConnectAuditLog.test.js`
 Expected: FAIL — module not found.
 
 - [ ] **Step 3: Create model**
 
 ```js
-// server/src/models/AuditLog.js
+// server/src/models/ConnectAuditLog.js
 import mongoose from 'mongoose';
 
-const AuditLogSchema = new mongoose.Schema({
+const ConnectAuditLogSchema = new mongoose.Schema({
   timestamp: { type: Date, default: Date.now, required: true },
   restaurantId: { type: mongoose.Schema.Types.ObjectId, index: true },
   actorType: { type: String, enum: ['user','system','brain','cron'], required: true },
@@ -354,10 +354,10 @@ const AuditLogSchema = new mongoose.Schema({
   metadata: mongoose.Schema.Types.Mixed
 }, { collection: 'auditlogs' });
 
-AuditLogSchema.index({ timestamp: 1 }, { expireAfterSeconds: 400 * 24 * 60 * 60 });
-AuditLogSchema.index({ restaurantId: 1, timestamp: -1 });
+ConnectAuditLogSchema.index({ timestamp: 1 }, { expireAfterSeconds: 400 * 24 * 60 * 60 });
+ConnectAuditLogSchema.index({ restaurantId: 1, timestamp: -1 });
 
-export default mongoose.model('AuditLog', AuditLogSchema);
+export default mongoose.model('ConnectAuditLog', ConnectAuditLogSchema);
 ```
 
 - [ ] **Step 4: Run, expect PASS**
@@ -367,8 +367,8 @@ Run same test. Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add server/src/models/AuditLog.js server/src/models/__tests__/AuditLog.test.js
-git commit -m "feat(connect): add AuditLog model with 400-day TTL"
+git add server/src/models/ConnectAuditLog.js server/src/models/__tests__/ConnectAuditLog.test.js
+git commit -m "feat(connect): add ConnectAuditLog model with 400-day TTL"
 ```
 
 ### Task 7: Create ConnectImport model
@@ -741,7 +741,7 @@ git commit -m "fix(connect): stockMutator + notifications skip imported flows"
 ```js
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
-import AuditLog from '../../models/AuditLog.js';
+import ConnectAuditLog from '../../models/ConnectAuditLog.js';
 import { auditWrite } from '../audit.service.js';
 
 let mongo;
@@ -750,14 +750,14 @@ afterAll(async () => { await mongoose.disconnect(); await mongo.stop(); });
 
 test('auditWrite inserts a log', async () => {
   await auditWrite({ restaurantId: new mongoose.Types.ObjectId(), action: 'read.orders', actorType: 'user' });
-  const count = await AuditLog.countDocuments();
+  const count = await ConnectAuditLog.countDocuments();
   expect(count).toBe(1);
 });
 
 test('auditWrite redacts forbidden keys from metadata', async () => {
   await auditWrite({ restaurantId: new mongoose.Types.ObjectId(), action: 'auth.login', actorType: 'user',
     metadata: { token: 'SECRET', cookie: 'C', authorization: 'A', password: 'P', durationMs: 5 } });
-  const last = await AuditLog.findOne().sort('-timestamp');
+  const last = await ConnectConnectAuditLog.findOne().sort('-timestamp');
   expect(last.metadata.token).toBeUndefined();
   expect(last.metadata.cookie).toBeUndefined();
   expect(last.metadata.authorization).toBeUndefined();
@@ -772,7 +772,7 @@ test('auditWrite redacts forbidden keys from metadata', async () => {
 
 ```js
 // server/src/services/audit.service.js
-import AuditLog from '../models/AuditLog.js';
+import ConnectAuditLog from '../models/ConnectAuditLog.js';
 
 const FORBIDDEN_META_KEYS = new Set(['token','password','cookie','authorization','secret','apiKey','api_key']);
 
@@ -788,7 +788,7 @@ function redact(metadata) {
 
 export async function auditWrite({ restaurantId, action, actorType, actorId, targetEntity, targetCount, ip, userAgent, metadata }) {
   try {
-    await AuditLog.create({
+    await ConnectAuditLog.create({
       timestamp: new Date(),
       restaurantId, action, actorType, actorId, targetEntity, targetCount, ip, userAgent,
       metadata: redact(metadata)
@@ -2470,7 +2470,7 @@ git commit -m "feat(connect): first-Pulse deterministic aggregation"
 
 ```js
 import GrievanceTicket from '../models/GrievanceTicket.js';
-import AuditLog from '../models/AuditLog.js';
+import ConnectAuditLog from '../models/ConnectAuditLog.js';
 import fs from 'node:fs';
 import { sendEmail } from '../services/email.service.js';
 
@@ -2505,7 +2505,7 @@ export async function postTelemetry(req, res) {
   if (!Array.isArray(events) || events.length > 100) return res.status(400).end();
   // events stored in AuditLog with action='extension.telemetry'
   for (const e of events) {
-    await AuditLog.create({
+    await ConnectAuditLog.create({
       timestamp: new Date(e.timestamp || Date.now()),
       restaurantId: req.user?.restaurantId ?? null,
       actorType: 'system',
@@ -2517,7 +2517,7 @@ export async function postTelemetry(req, res) {
 }
 
 export async function getSyncStatus(req, res) {
-  const recent = await AuditLog.find({ restaurantId: req.user.restaurantId, action: 'import.completed' })
+  const recent = await ConnectAuditLog.find({ restaurantId: req.user.restaurantId, action: 'import.completed' })
     .sort('-timestamp').limit(5);
   res.json({ recent: recent.map(r => ({ at: r.timestamp, count: r.targetCount, posSource: r.metadata?.posSource })) });
 }
