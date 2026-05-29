@@ -10,6 +10,12 @@ import { buildFirstPulse } from '../services/connect/firstPulse.service.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+// Root of the monorepo: server/src/controllers → ../../.. → repo root
+const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 
 export async function postConsent(req, res) {
   const { type, version, acceptedFromUrl } = req.body;
@@ -149,7 +155,7 @@ export async function getDpa(req, res) {
   const version = req.query.version || 'v0.1';
   const safeVersion = String(version).replace(/[^a-z0-9.\-]/gi, '');
   try {
-    const md = fs.readFileSync(path.resolve('docs/legal', `dpa-${safeVersion}.md`), 'utf8');
+    const md = fs.readFileSync(path.join(REPO_ROOT, 'docs', 'legal', `dpa-${safeVersion}.md`), 'utf8');
     res.setHeader('X-DPA-Version', safeVersion);
     res.type('text/markdown').send(md);
   } catch {
