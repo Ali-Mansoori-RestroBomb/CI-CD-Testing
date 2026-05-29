@@ -1,0 +1,68 @@
+# sling-agentic-module/tests/test_boundary.py
+import pytest
+from datetime import datetime, timezone
+from src.services.boundary import (
+    anonymise_for_training, BoundaryViolation, K_ANONYMITY_MIN,
+    CanonicalOrder, CanonicalOrderLine, Aggregate
+)
+
+def make_order(rid='r1', placed_at=None, item='i1', cat='C', qty=1, price=100.0, channel='dinein', source='petpooja'):
+    return CanonicalOrder(
+        restaurant_id=rid,
+        placed_at=placed_at or datetime(2026, 5, 28, 14, 0, 0, tzinfo=timezone.utc),
+        channel=channel,
+        source_pos=source,
+        lines=[CanonicalOrderLine(item_id=item, category=cat, qty=qty, unit_price=price, line_total=qty*price)],
+    )
+
+class TestBoundaryStripsAllForbiddenFields:
+    @pytest.mark.parametrize("field", [
+        "customer_name", "customer_phone", "customer_email", "customer_address",
+        "customer_id", "order_id", "order_notes", "delivery_address", "rider_phone",
+        "upi_id", "card_last4", "customer_dob",
+    ])
+    def test_input_with_forbidden_field_raises(self, field):
+        order = make_order()
+        setattr(order, field, "tainted")
+        with pytest.raises(BoundaryViolation):
+            anonymise_for_training([order])
+
+class TestBoundaryKAnonymity:
+    def test_bucket_with_k_minus_1_orders_is_dropped(self):
+        orders = [make_order() for _ in range(K_ANONYMITY_MIN - 1)]
+        assert anonymise_for_training(orders) == []
+
+    def test_bucket_with_k_orders_is_kept(self):
+        orders = [make_order() for _ in range(K_ANONYMITY_MIN)]
+        out = anonymise_for_training(orders)
+        assert len(out) == 1
+        assert out[0].qty_sum == K_ANONYMITY_MIN
+
+class TestBoundaryTimeTruncation:
+    def test_minute_and_second_are_zeroed(self):
+        orders = [make_order(placed_at=datetime(2026, 5, 28, 14, 37, 22, tzinfo=timezone.utc)) for _ in range(K_ANONYMITY_MIN)]
+        out = anonymise_for_training(orders)
+        assert out[0].hour_bucket.minute == 0
+        assert out[0].hour_bucket.second == 0
+
+class TestBoundaryOutputSchema:
+    def test_output_rows_contain_no_diner_identifying_columns(self):
+        orders = [make_order() for _ in range(K_ANONYMITY_MIN * 5)]
+        out = anonymise_for_training(orders)
+        for agg in out:
+            assert not hasattr(agg, 'customer_id')
+            assert not hasattr(agg, 'order_id')
+            assert not hasattr(agg, 'phone')
+            assert not hasattr(agg, 'name')
+
+class TestBoundaryDeterminism:
+    def test_same_input_produces_same_output(self):
+        orders = [make_order() for _ in range(K_ANONYMITY_MIN)]
+        assert anonymise_for_training(orders) == anonymise_for_training(orders)
+
+class TestBoundaryCrossRestaurant:
+    def test_mixed_restaurant_batch_rejected(self):
+        orders = [make_order(rid='r1') for _ in range(K_ANONYMITY_MIN)] + \
+                 [make_order(rid='r2') for _ in range(K_ANONYMITY_MIN)]
+        with pytest.raises(BoundaryViolation, match='multi-restaurant'):
+            anonymise_for_training(orders)
