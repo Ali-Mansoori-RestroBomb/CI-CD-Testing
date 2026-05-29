@@ -226,10 +226,20 @@ SPECIALTY_UMBRELLA = {
 }
 
 
-def build_base_filter(q: StructuredQuery) -> dict[str, Any]:
+def build_base_filter(
+    q: StructuredQuery,
+    user_lat: float | None = None,
+    user_lng: float | None = None,
+) -> dict[str, Any]:
     """Translate the StructuredQuery into a Mongo filter that enforces
     Layer 1 hard constraints. Soft signals (mood, cuisine, audience) are
-    scored later — they DON'T filter here."""
+    scored later — they DON'T filter here.
+
+    v3.2b: When the query is AREA-LESS and the request supplies user
+    lat/lng, add a bounding-box filter so the candidate pool only
+    includes places within ~8km. This prevents "biryani near me" at
+    Borivali from returning Thane (the soft distance penalty alone
+    can't beat very-high-trust far places)."""
     f: dict[str, Any] = {"city": "mumbai", "status": "active"}
 
     # Area — case-insensitive substring on area or subArea. NEVER relaxed.
@@ -313,6 +323,29 @@ def build_base_filter(q: StructuredQuery) -> dict[str, Any]:
             # Match docs that satisfy ANY of these specific-attribute filters.
             # Use $and to combine with existing $or area patterns cleanly.
             f["$and"] = f.get("$and", []) + [{"$or": attr_or_clauses}]
+
+        # v3.2b — area-less + user location → hard radius cutoff at 8km.
+        # Without this, very-high-trust far places (e.g. Thane biryani)
+        # beat closer mediocre places when the user explicitly asked for
+        # "near me". The soft distance penalty can't fight raw trust score.
+        if user_lat is not None and user_lng is not None:
+            from src.services.finder.scoring import DISTANCE_HARD_RADIUS_KM
+            # Approximate bounding box for ~8km at Mumbai's latitude.
+            # 1° lat = 111 km. 1° lng at 19°N = ~105 km.
+            lat_delta = DISTANCE_HARD_RADIUS_KM / 111.0
+            import math as _math
+            lng_delta = DISTANCE_HARD_RADIUS_KM / (111.0 * _math.cos(_math.radians(user_lat)))
+            # geo.coordinates is GeoJSON ordering: [lng, lat]
+            f["$and"] = f.get("$and", []) + [{
+                "geo.coordinates.0": {  # longitude
+                    "$gte": user_lng - lng_delta,
+                    "$lte": user_lng + lng_delta,
+                },
+                "geo.coordinates.1": {  # latitude
+                    "$gte": user_lat - lat_delta,
+                    "$lte": user_lat + lat_delta,
+                },
+            }]
 
     return f
 
@@ -546,8 +579,9 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
 
     db = _db()
 
-    # Phase A — hard filter pass
-    base_filter = build_base_filter(q)
+    # Phase A — hard filter pass.
+    # Pass user lat/lng so area-less queries hard-cutoff at 8km radius.
+    base_filter = build_base_filter(q, user_lat=req.context.lat, user_lng=req.context.lng)
     docs = await _find_with_filter(db, base_filter, limit=100)
 
     relaxed_steps: list[str] = []

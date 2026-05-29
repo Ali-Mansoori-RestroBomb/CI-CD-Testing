@@ -51,16 +51,21 @@ NEGATIVE_SIGNAL_PENALTY = -1.5
 
 # ── v3.2 (2026-05-29) — Near-me location-aware weighting ───────────────
 # In Mumbai, 5km = 1 hour in traffic. Users care a lot about proximity.
-# Formula:
+# Formula (within the hard radius — beyond 8km docs are HARD-EXCLUDED at
+# the Mongo filter level by build_base_filter, not penalised here):
 #   within 1km          → +1.0 (strong boost — walk-friendly)
 #   1 to 3km            → 0    (neutral — short ride)
-#   3 to 10km           → -0.5 × (distance_km - 3)
-#   beyond 10km         → -3.5 (capped — basically unsearchable)
-# Applied only when the request includes context.lat/lng (else no-op).
+#   3 to 8km            → -1.0 × (distance_km - 3)  (steeper than v3.2a)
+#   beyond 8km          → soft penalty for area-named queries (not relaxed)
+# Calibration note (v3.2b): v3.2a had per-km -0.5 with -3.5 cap which let
+# high-trust far places (Thane biryani) beat close mediocre places when
+# user was at Borivali. Steepened to -1.0/km AND added hard radius cutoff
+# in orchestrator.build_base_filter for area-less queries.
 DISTANCE_NEAR_BOOST = 1.0       # within 1km
 DISTANCE_NEUTRAL_KM = 3.0       # tolerance — no penalty under this
-DISTANCE_FAR_PENALTY_PER_KM = -0.5
-DISTANCE_MAX_PENALTY = -3.5     # cap so distance can't dominate quality
+DISTANCE_FAR_PENALTY_PER_KM = -1.0
+DISTANCE_MAX_PENALTY = -6.0     # cap so distance can't dominate quality
+DISTANCE_HARD_RADIUS_KM = 8.0   # area-less queries hard-exclude beyond this
 
 # In-process per-request cache for first_party_lift Supabase counts.
 # Same doc may be scored many times for the same query (rare in v0 but
