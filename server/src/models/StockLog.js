@@ -20,6 +20,10 @@ const StockLogSchema = new Schema(
     referenceId: { type: Schema.Types.ObjectId },
     note: { type: String, maxlength: 500 },
     performedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    /** Connect: POS-provided reference ID used for dedup during ingest. */
+    externalRefId: { type: String, index: true },
+    /** Connect: movement timestamp from source system (distinct from MongoDB createdAt). */
+    timestamp: { type: Date },
     /** Connect: origin of this row — 'native' (PWA/POS) or imported from a third-party POS. */
     dataOrigin: {
       kind: { type: String, enum: ['native', 'petpooja', 'tmbill', 'dotpe', 'posist', 'ristro365'], default: 'native', index: true },

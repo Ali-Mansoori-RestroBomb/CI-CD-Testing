@@ -11,6 +11,8 @@ const ConnectImportSchema = new mongoose.Schema({
     size: Number,
     sha256: String,
     entityType: { type: String, enum: ['orders', 'menu', 'customers', 'inventory'] },
+    localPath: { type: String },
+    mime: { type: String },
   }],
   mapping: mongoose.Schema.Types.Mixed,
   status: {

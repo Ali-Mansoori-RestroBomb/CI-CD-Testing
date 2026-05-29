@@ -96,6 +96,8 @@ const MenuItemSchema = new Schema(
       swiggyItemId: { type: String },
       zomatoItemId: { type: String },
     },
+    /** Connect: POS-provided item ID used for dedup during ingest. */
+    externalItemId: { type: String, index: true },
     /** Connect: origin of this row — 'native' (PWA/POS) or imported from a third-party POS. */
     dataOrigin: {
       kind: { type: String, enum: ['native', 'petpooja', 'tmbill', 'dotpe', 'posist', 'ristro365'], default: 'native', index: true },
