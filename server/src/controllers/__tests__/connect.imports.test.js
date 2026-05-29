@@ -100,3 +100,56 @@ test('GET /imports/:id returns 404 for non-existent id', async () => {
     .set('x-test-rid', String(new mongoose.Types.ObjectId()));
   expect(res.status).toBe(404);
 });
+
+// ─── Task 36: GET /imports/:id/stream SSE ─────────────────────────────────────
+
+test('SSE stream emits the current phase immediately on connect', async () => {
+  await ConnectImport.deleteMany({});
+  const rid = new mongoose.Types.ObjectId();
+  const ci = await ConnectImport.create({ restaurantId: rid, uploadedByUserId: new mongoose.Types.ObjectId(), status: 'ingesting' });
+
+  // Direct unit-test approach: mock req/res to verify res.write was called
+  const mockRes = {
+    status: 404,
+    headersSent: false,
+    writtenData: [],
+    writeHead(code, headers) { this.status = code; },
+    write(chunk) { this.writtenData.push(chunk); },
+    end() {},
+  };
+  const mockReq = { params: { id: String(ci._id) }, user: { restaurantId: String(rid) }, on: () => {} };
+
+  const { streamImport } = await import('../../controllers/connect.controller.js');
+  await streamImport(mockReq, mockRes);
+
+  const written = mockRes.writtenData.join('');
+  expect(written).toContain('"phase":"ingesting"');
+  expect(written).toContain('event: progress');
+});
+
+test('SSE stream returns 404 for foreign restaurant', async () => {
+  await ConnectImport.deleteMany({});
+  const ci = await ConnectImport.create({
+    restaurantId: new mongoose.Types.ObjectId(),
+    uploadedByUserId: new mongoose.Types.ObjectId(),
+    status: 'ingesting',
+  });
+  const ended = { called: false };
+  const mockRes = {
+    statusCode: 200,
+    writeHead() {},
+    write() {},
+    status(code) { this.statusCode = code; return this; },
+    end() { ended.called = true; },
+  };
+  const mockReq = {
+    params: { id: String(ci._id) },
+    user: { restaurantId: String(new mongoose.Types.ObjectId()) },
+    on: () => {},
+  };
+
+  const { streamImport } = await import('../../controllers/connect.controller.js');
+  await streamImport(mockReq, mockRes);
+  expect(mockRes.statusCode).toBe(404);
+  expect(ended.called).toBe(true);
+});

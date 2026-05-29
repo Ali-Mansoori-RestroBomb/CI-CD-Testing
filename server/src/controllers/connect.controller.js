@@ -1,6 +1,7 @@
 import Restaurant from '../models/Restaurant.js';
 import ConnectImport from '../models/ConnectImport.js';
 import { runImport } from '../services/connect/runner.service.js';
+import { progressBus } from '../services/connect/progressBus.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 
@@ -79,7 +80,23 @@ export async function getImport(req, res) {
     completedAt: ci.completedAt,
   });
 }
-export async function streamImport(req, res) { res.status(501).end(); }
+export async function streamImport(req, res) {
+  const ci = await ConnectImport.findById(req.params.id);
+  if (!ci || String(ci.restaurantId) !== String(req.user.restaurantId)) return res.status(404).end();
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    'Connection': 'keep-alive',
+  });
+  const send = ({ event, data }) => {
+    res.write(`event: ${event}\n`);
+    res.write(`data: ${JSON.stringify(data)}\n\n`);
+  };
+  const handler = (m) => send(m);
+  progressBus.on(String(req.params.id), handler);
+  send({ event: 'progress', data: { phase: ci.status, counts: ci.counts } });
+  req.on('close', () => progressBus.off(String(req.params.id), handler));
+}
 export async function postMapping(req, res) { res.status(501).end(); }
 export async function postConfirm(req, res) { res.status(501).end(); }
 export async function deleteImport(req, res) { res.status(501).end(); }
