@@ -27,9 +27,11 @@ export default defineConfig({
   server: {
     port: 5180,
     proxy: {
-      // /finder/* → Node proxy on :8000 → Sling :8080
+      // /finder/* → Node proxy → Sling :8080. The Node server's default PORT
+      // is 5000 (see server/.env.example); override here via FINDER_PROXY_TARGET
+      // if you run it elsewhere (audit L4 — was hardcoded to :8000).
       '/finder': {
-        target: 'http://127.0.0.1:8000',
+        target: process.env.FINDER_PROXY_TARGET || 'http://127.0.0.1:5000',
         changeOrigin: true,
       },
     },
