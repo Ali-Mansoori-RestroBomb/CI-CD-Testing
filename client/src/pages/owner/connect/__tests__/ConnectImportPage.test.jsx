@@ -46,3 +46,32 @@ test('on upload 412 (DPA not accepted) redirects to consent', async () => {
   await userEvent.click(screen.getByRole('button', { name: /start import/i }));
   await waitFor(() => expect(screen.getByRole('link', { name: /complete the agreement/i })).toBeInTheDocument());
 });
+
+test('on completed event, shows total rows', async () => {
+  let progressCallback;
+  api.uploadImport.mockResolvedValue({ importId: 'imp_1', status: 'parsing' });
+  api.subscribeProgress.mockImplementation((id, cb) => { progressCallback = cb; return () => {}; });
+
+  renderPage();
+  const file = new File(['a,b\n1,2'], 'orders.csv', { type: 'text/csv' });
+  await userEvent.upload(screen.getByTestId('file-input'), file);
+  await userEvent.click(screen.getByRole('button', { name: /start import/i }));
+  await waitFor(() => expect(api.subscribeProgress).toHaveBeenCalled());
+
+  progressCallback({ event: 'completed', data: { importId: 'imp_1', totalRows: 1500, redirectTo: '/connect/first-pulse' } });
+  await waitFor(() => expect(screen.getByText(/1,500/)).toBeInTheDocument());
+});
+
+test('shows running counter from progress events', async () => {
+  let progressCallback;
+  api.uploadImport.mockResolvedValue({ importId: 'imp_1', status: 'parsing' });
+  api.subscribeProgress.mockImplementation((id, cb) => { progressCallback = cb; return () => {}; });
+
+  renderPage();
+  await userEvent.upload(screen.getByTestId('file-input'), new File(['x'], 'orders.csv'));
+  await userEvent.click(screen.getByRole('button', { name: /start import/i }));
+  await waitFor(() => expect(api.subscribeProgress).toHaveBeenCalled());
+
+  progressCallback({ event: 'progress', data: { phase: 'ingesting', entity: 'orders', done: 18402, total: 47193 } });
+  await waitFor(() => expect(screen.getByText(/18,402 of 47,193/)).toBeInTheDocument());
+});

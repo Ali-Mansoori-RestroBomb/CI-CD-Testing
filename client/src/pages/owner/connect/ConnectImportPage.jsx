@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import UploadDropzone from './UploadDropzone.jsx';
 import { uploadImport, subscribeProgress } from '../../../api/connect.js';
 
@@ -13,6 +13,7 @@ const PHASE_LABELS = {
 };
 
 export default function ConnectImportPage() {
+  const navigate = useNavigate();
   const [files, setFiles] = useState([]);
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState(null);
@@ -35,8 +36,9 @@ export default function ConnectImportPage() {
           setProgress(data);
         } else if (event === 'completed') {
           setPhase('completed');
-          setProgress(data);
+          setProgress(data.totalRows != null ? { done: data.totalRows, total: data.totalRows } : data);
           unsub();
+          setTimeout(() => navigate(data.redirectTo || '/connect/first-pulse'), 1200);
         } else if (event === 'failed') {
           setError(data.error || 'Import failed.');
           unsub();
