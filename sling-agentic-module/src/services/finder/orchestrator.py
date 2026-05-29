@@ -620,6 +620,28 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
         user_lat=req.context.lat,
         user_lng=req.context.lng,
     )
+
+    # v3.2 — Open-now post-filter (A2.2). When user said "tonight", "right
+    # now", "open now", "1 am", etc., we drop ranked picks that are
+    # explicitly closed. Docs with missing/unparseable hours stay (better to
+    # show a "maybe open" place than to drop 7% of the catalog).
+    if q.must_be_open_now:
+        from src.services.finder.open_hours import is_open_at
+        kept: list[dict] = []
+        for r in ranked:
+            hours = (r.get("sources") or {}).get("google", {}).get("openHours")
+            open_status = is_open_at(hours)
+            if open_status is False:
+                continue   # explicitly closed — drop
+            kept.append(r)  # True or None — keep
+        ranked = kept
+        if not ranked:
+            # Everything in the candidate pool is closed right now.
+            rec_id = await _log_recommendation(
+                device_id, q, [], None, [], {}, "no_match", no_match=True,
+            )
+            return _no_match_response(q, rec_id, alternatives=[], relaxed=relaxed_steps + ["open_now"])
+
     top = ranked[0]
     top_score_val = top["_score"]["score"]
 
