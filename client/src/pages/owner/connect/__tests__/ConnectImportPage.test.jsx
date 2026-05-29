@@ -1,0 +1,48 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { vi, test, expect, beforeEach } from 'vitest';
+
+vi.mock('../../../../api/connect.js', () => ({
+  uploadImport: vi.fn(),
+  getImport: vi.fn(),
+  subscribeProgress: vi.fn(() => () => {}),
+}));
+import * as api from '../../../../api/connect.js';
+import ConnectImportPage from '../ConnectImportPage.jsx';
+
+beforeEach(() => {
+  api.uploadImport.mockReset();
+  api.getImport.mockReset();
+  api.subscribeProgress.mockReset();
+  api.subscribeProgress.mockReturnValue(() => {});
+});
+
+function renderPage() {
+  return render(<MemoryRouter><ConnectImportPage /></MemoryRouter>);
+}
+
+test('"Start import" button disabled until files chosen', async () => {
+  renderPage();
+  expect(screen.getByRole('button', { name: /start import/i })).toBeDisabled();
+});
+
+test('"Start import" calls uploadImport with files and shows parsing state', async () => {
+  api.uploadImport.mockResolvedValue({ importId: 'imp_1', status: 'parsing' });
+  renderPage();
+  const input = screen.getByTestId('file-input');
+  const file = new File(['a,b\n1,2'], 'orders.csv', { type: 'text/csv' });
+  await userEvent.upload(input, file);
+  await userEvent.click(screen.getByRole('button', { name: /start import/i }));
+  await waitFor(() => expect(api.uploadImport).toHaveBeenCalled());
+  expect(screen.getByText(/Parsing your file/i)).toBeInTheDocument();
+});
+
+test('on upload 412 (DPA not accepted) redirects to consent', async () => {
+  api.uploadImport.mockRejectedValue({ response: { status: 412, data: { code: 'DPA_NOT_ACCEPTED' } } });
+  renderPage();
+  const input = screen.getByTestId('file-input');
+  await userEvent.upload(input, new File(['x'], 'orders.csv', { type: 'text/csv' }));
+  await userEvent.click(screen.getByRole('button', { name: /start import/i }));
+  await waitFor(() => expect(screen.getByRole('link', { name: /complete the agreement/i })).toBeInTheDocument());
+});
