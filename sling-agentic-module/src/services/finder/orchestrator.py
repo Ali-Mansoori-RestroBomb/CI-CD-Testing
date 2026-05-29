@@ -92,6 +92,7 @@ def _booking_urls(doc: dict) -> BookingUrls:
     sources = doc.get("sources") or {}
     google = sources.get("google") or {}
     zomato = sources.get("zomato") or {}
+    eazydiner = sources.get("eazydiner") or {}
 
     name = doc.get("name", "")
     area = doc.get("area", "")
@@ -138,6 +139,14 @@ def _booking_urls(doc: dict) -> BookingUrls:
         q = quote_plus(f"{name} {area}".strip())
         zomato_search = f"https://www.zomato.com/mumbai/restaurants?q={q}"
 
+    # ── EazyDiner direct (when match_eazydiner.py matched a page) ──
+    eazydiner_url = None
+    ed_rel = eazydiner.get("url")
+    if ed_rel:
+        eazydiner_url = (
+            f"https://www.eazydiner.com{ed_rel}" if ed_rel.startswith("/") else ed_rel
+        )
+
     # ── EazyDiner search fallback ──────────────────────────────────
     eazydiner_search = None
     if name:
@@ -161,6 +170,7 @@ def _booking_urls(doc: dict) -> BookingUrls:
         directions=directions,
         zomato=zomato_url,
         zomato_search=zomato_search,
+        eazydiner=eazydiner_url,
         eazydiner_search=eazydiner_search,
         whatsapp_share=whatsapp_share,
         google_maps=google_maps,

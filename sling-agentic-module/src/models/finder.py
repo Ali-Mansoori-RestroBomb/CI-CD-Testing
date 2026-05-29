@@ -149,6 +149,7 @@ class BookingUrls(BaseModel):
     directions: Optional[str] = None       # Google Maps directions deep link
     zomato: Optional[str] = None           # zomato.com/mumbai/<slug>/info — direct page (high quality)
     zomato_search: Optional[str] = None    # zomato.com search fallback (when no direct URL)
+    eazydiner: Optional[str] = None        # eazydiner.com direct page (match_eazydiner.py) — high quality
     eazydiner_search: Optional[str] = None # EazyDiner search fallback
     whatsapp_share: Optional[str] = None   # wa.me/?text=... preformatted share link
     google_maps: Optional[str] = None      # Plain Google Maps place link

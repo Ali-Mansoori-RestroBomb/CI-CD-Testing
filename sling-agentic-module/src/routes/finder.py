@@ -1,3 +1,4 @@
+import hmac
 import os
 from fastapi import APIRouter, Depends, Header, HTTPException
 from src.models.finder import (
@@ -16,7 +17,9 @@ from src.services.finder.trending import get_trending as trending_svc
 
 def _require_admin(x_finder_admin_token: str | None = Header(default=None)):
     expected = os.environ.get("FINDER_ADMIN_TOKEN")
-    if not expected or x_finder_admin_token != expected:
+    # Constant-time compare to avoid a timing oracle on the token (audit M7).
+    # Fails closed when the env var is unset.
+    if not expected or not hmac.compare_digest(x_finder_admin_token or "", expected):
         raise HTTPException(status_code=403, detail="admin only")
 
 router = APIRouter(prefix="/finder", tags=["finder"])

@@ -198,6 +198,7 @@ Additive bonus/penalty on top of `trust_score`.
 
 ```python
 indian_score = trust_score
+    + 3.0 × activity_match          # |query.activity_tokens ∩ doc.activities|  (v3.1)
     + 1.5 × occasion_fit            # query.indian_occasion ∈ doc.indian_occasions
     + 1.0 × dietary_fit             # query.dietary_strict ⊆ doc.dietary_nuance
     + 0.5 × area_personality_fit    # doc fits area's food personality
@@ -206,6 +207,13 @@ indian_score = trust_score
 
     − 1.5 × negative_signals        # per-signal penalty (capped)
 ```
+
+> **activity_match (v3.1, 2026-05-29)** — added after the "karaoke in Mira
+> Bhayandar → Tibs Frankie" failure. Weighted at +3.0 (parity with dish_match)
+> because an explicit activity ask ("cricket", "karaoke", "live music") is as
+> hard a signal as a dish ask: a venue tagged `activities=['sports_screening']`
+> must outrank a generic restaurant for "watch the match" queries. Implemented
+> in `scoring.py` (`comps["activity_match"]`); documented here per audit M11.
 
 ### Indian-specific enrichment fields (Wave 3 — schema_version: "v3")
 

@@ -1,4 +1,10 @@
-"""FinderRestaurant catalog queries against MongoDB."""
+"""FinderRestaurant catalog queries against MongoDB.
+
+NOTE: This is a legacy candidate-filter path. The live /finder/recommend flow
+uses orchestrator.build_base_filter; this module is retained only for
+tests/test_catalog.py. Kept here (not deleted) for that reason.
+"""
+import re
 from typing import Any
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from src.models.finder import StructuredQuery
@@ -13,10 +19,13 @@ def _build_query(q: StructuredQuery) -> dict[str, Any]:
     if q.dietary:
         filt["dietary"] = {"$in": q.dietary}
     if q.area:
-        # Soft area filter — case-insensitive substring match against area or subArea
+        # Soft area filter — case-insensitive substring match against area or
+        # subArea. re.escape the user-supplied area to prevent ReDoS / regex
+        # injection (audit M6); q.area can originate from arbitrary user text.
+        area_rx = re.escape(q.area)
         filt["$or"] = [
-            {"area": {"$regex": q.area, "$options": "i"}},
-            {"subArea": {"$regex": q.area, "$options": "i"}},
+            {"area": {"$regex": area_rx, "$options": "i"}},
+            {"subArea": {"$regex": area_rx, "$options": "i"}},
         ]
     return filt
 
