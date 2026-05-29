@@ -47,6 +47,7 @@ import superadminAggregatorRoutes from './routes/superadmin.aggregator.routes.js
 import { restaurantPairingRouter, publicPairingRouter } from './routes/pairing.routes.js';
 import connectRoutes from './routes/connect.routes.js';
 import connectPairingRoutes, { claimRouter as connectPairClaimRouter } from './routes/connectPairing.routes.js';
+import brainExtensionRoutes from './routes/brainExtension.routes.js';
 import * as paymentWebhook from './controllers/payment.controller.js';
 import * as orderController from './controllers/order.controller.js';
 import { sanitizeBody } from './middleware/sanitize.js';
@@ -207,6 +208,7 @@ app.use('/api/v1/restaurants', inventoryRoutes);
 app.use('/api/v1/restaurants', unifiedInventoryRoutes);
 app.use('/api/v1/restaurants', todayReportRoutes);
 app.use('/api/v1/restaurants', brainRoutes);
+app.use('/api/v1/restaurants/:rid/brain', brainExtensionRoutes);
 app.use('/api/v1/restaurants', comboTemplateRoutes);
 app.use('/api/v1/restaurants', qsrAiRoutes);
 app.use('/api/v1/restaurants', customerRoutes);
