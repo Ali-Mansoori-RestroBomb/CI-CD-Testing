@@ -96,6 +96,12 @@ const MenuItemSchema = new Schema(
       swiggyItemId: { type: String },
       zomatoItemId: { type: String },
     },
+    /** Connect: origin of this menu item — native or imported from a third-party POS. */
+    source: {
+      kind: { type: String, enum: ['native', 'petpooja', 'tmbill', 'dotpe', 'posist', 'ristro365'], default: 'native', index: true },
+      importId: { type: Schema.Types.ObjectId, ref: 'ConnectImport', index: true },
+      importedAt: { type: Date },
+    },
   },
   { timestamps: true }
 );
