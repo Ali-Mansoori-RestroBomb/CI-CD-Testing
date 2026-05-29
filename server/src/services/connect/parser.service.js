@@ -9,23 +9,40 @@ export async function parseFile({ filepath, mime, maxRows }) {
 
 function parseCsvFile(filepath, maxRows) {
   return new Promise((resolve, reject) => {
-    const headers = [];
-    const rows = [];
-    let count = 0;
-    const stream = fs.createReadStream(filepath)
-      .pipe(parseCsv({ columns: true, skip_empty_lines: true, relax_column_count: true, bom: true }))
-      .on('headers', (h) => headers.push(...h))
-      .on('data', (row) => {
-        if (count === 0 && headers.length === 0) headers.push(...Object.keys(row));
-        count++;
-        if (count > maxRows) {
-          stream.destroy();
-          return reject(new Error('IMPORT_ROW_BUDGET_EXCEEDED'));
+    /** All raw records including the header row (columns:false so we see every row). */
+    const allRecords = [];
+    let rejected = false;
+    const safeReject = (err) => { if (!rejected) { rejected = true; fileStream.destroy(); reject(err); } };
+
+    const fileStream = fs.createReadStream(filepath);
+    fileStream.on('error', safeReject);
+
+    // Use columns:false so the header row is the first data record — that way we always
+    // capture it even when there are no subsequent data rows.
+    const csvStream = parseCsv({ columns: false, skip_empty_lines: true, relax_column_count: true, bom: true });
+    fileStream.pipe(csvStream);
+
+    csvStream
+      .on('data', (record) => {
+        // +1 to account for the header row itself being included in allRecords
+        if (allRecords.length > maxRows) {
+          safeReject(new Error('IMPORT_ROW_BUDGET_EXCEEDED'));
+          return;
         }
-        rows.push(row);
+        allRecords.push(record);
       })
-      .on('end', () => resolve({ headers, rows }))
-      .on('error', reject);
+      .on('end', () => {
+        if (rejected) return;
+        if (allRecords.length === 0) { resolve({ headers: [], rows: [] }); return; }
+        const headers = allRecords[0]; // first row is always the header
+        const rows = allRecords.slice(1).map((record) => {
+          const obj = {};
+          headers.forEach((h, i) => { obj[h] = record[i] ?? ''; });
+          return obj;
+        });
+        resolve({ headers, rows });
+      })
+      .on('error', safeReject);
   });
 }
 

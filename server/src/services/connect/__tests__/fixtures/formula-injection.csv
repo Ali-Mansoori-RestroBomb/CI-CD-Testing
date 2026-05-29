@@ -1,0 +1,2 @@
+a,b,c
+"=SYSTEM(""ls"")","normal","=CMD|/C calc"
