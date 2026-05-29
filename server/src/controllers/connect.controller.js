@@ -1,11 +1,15 @@
 import Restaurant from '../models/Restaurant.js';
 import ConnectImport from '../models/ConnectImport.js';
+import ConnectAuditLog from '../models/ConnectAuditLog.js';
+import GrievanceTicket from '../models/GrievanceTicket.js';
 import { runImport } from '../services/connect/runner.service.js';
 import { progressBus } from '../services/connect/progressBus.js';
 import { validateMapping } from '../services/connect/manualMapping.service.js';
 import { rollbackImport } from '../services/connect/ingest.service.js';
+import { buildFirstPulse } from '../services/connect/firstPulse.service.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 
 export async function postConsent(req, res) {
   const { type, version, acceptedFromUrl } = req.body;
@@ -136,8 +140,53 @@ export async function deleteImport(req, res) {
   }
   res.json({ ok: true, status: ci.status });
 }
-export async function getFirstPulse(req, res) { res.status(501).json({ error: 'Not implemented yet', code: 'NOT_IMPLEMENTED' }); }
-export async function getDpa(req, res) { res.status(501).json({ error: 'Not implemented yet', code: 'NOT_IMPLEMENTED' }); }
-export async function postGrievance(req, res) { res.status(501).end(); }
-export async function postTelemetry(req, res) { res.status(501).end(); }
-export async function getSyncStatus(req, res) { res.status(501).end(); }
+export async function getFirstPulse(req, res) {
+  const pulse = await buildFirstPulse(req.user.restaurantId);
+  res.json(pulse);
+}
+
+export async function getDpa(req, res) {
+  const version = req.query.version || 'v0.1';
+  const safeVersion = String(version).replace(/[^a-z0-9.\-]/gi, '');
+  try {
+    const md = fs.readFileSync(path.resolve('docs/legal', `dpa-${safeVersion}.md`), 'utf8');
+    res.setHeader('X-DPA-Version', safeVersion);
+    res.type('text/markdown').send(md);
+  } catch {
+    res.status(404).json({ error: 'unknown version', code: 'DPA_VERSION_UNKNOWN' });
+  }
+}
+
+export async function postGrievance(req, res) {
+  const { subject, body, classification } = req.body;
+  if (!subject || !body) return res.status(400).json({ error: 'subject and body required', code: 'BAD_REQUEST' });
+  const t = await GrievanceTicket.create({
+    restaurantId: req.user.restaurantId,
+    openedByUserId: req.user.id,
+    subject, body,
+    dpdpClassification: classification || 'general',
+  });
+  res.json({ ticketId: t._id });
+}
+
+export async function postTelemetry(req, res) {
+  const events = req.body?.events;
+  if (!Array.isArray(events) || events.length > 100) return res.status(400).end();
+  for (const e of events) {
+    await ConnectAuditLog.create({
+      timestamp: new Date(e.timestamp || Date.now()),
+      restaurantId: req.user?.restaurantId ?? null,
+      actorType: 'system',
+      action: `extension.${e.name}`,
+      metadata: { ...e.props, _source: 'extension' },
+    }).catch(() => {});
+  }
+  res.json({ accepted: events.length });
+}
+
+export async function getSyncStatus(req, res) {
+  const recent = await ConnectAuditLog.find({ restaurantId: req.user.restaurantId, action: 'import.completed' })
+    .sort('-timestamp')
+    .limit(5);
+  res.json({ recent: recent.map((r) => ({ at: r.timestamp, count: r.targetCount, posSource: r.metadata?.posSource })) });
+}
