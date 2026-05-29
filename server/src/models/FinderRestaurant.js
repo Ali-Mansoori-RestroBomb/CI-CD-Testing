@@ -23,16 +23,19 @@ const FinderRestaurantSchema = new Schema(
     attributes: {
       ambience: { type: [String], default: [] },
       dj: { type: Boolean, default: false },
-      liveMusic: { type: Boolean, default: false },
+      // NB: the enricher writes snake_case (Pydantic .model_dump()) and the
+      // Sling ranking path reads attributes.seating_type / live_music /
+      // noise_level / group_friendly. These were declared camelCase here,
+      // which silently mismatched the actual Mongo paths (audit M4). Aligned
+      // to snake_case so the Node model reflects the real document shape.
+      live_music: { type: Boolean, default: false },
       bar: { type: Boolean, default: false },
       outdoor: { type: Boolean, default: false },
-      seatingType: String,
-      noiseLevel: { type: String, enum: ['quiet', 'moderate', 'lively'], default: 'moderate' },
-      groupFriendly: { type: Boolean, default: false },
+      seating_type: String,
+      noise_level: { type: String, enum: ['quiet', 'moderate', 'lively'], default: 'moderate' },
+      group_friendly: { type: Boolean, default: false },
       // ── v2 additions (2026-05-28) — deeper signal for the matchmaker ─────
-      // NB: enricher writes snake_case (Pydantic .model_dump()), so the
-      // Mongo paths are signature_dishes / specialty_cuisine. Keep both
-      // declarations here in snake_case to avoid a silent rename on read.
+      // (signature_dishes / specialty_cuisine etc. already snake_case below.)
       signature_dishes: { type: [String], default: [] },
       activities: { type: [String], default: [] },
       audience: { type: [String], default: [] },

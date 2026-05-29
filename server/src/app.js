@@ -175,7 +175,20 @@ const finderLimiter = rateLimit({
   standardHeaders: true,
   skip: (req) => req.path === '/healthz' || req.path === '/status',
 });
-app.use('/finder', finderLimiter, finderProxy);
+// Finder payloads are tiny query JSON. Since this mounts before express.json()
+// (the proxy needs the raw stream), there's no global body cap here — add a
+// best-effort Content-Length guard so an oversized POST isn't streamed to
+// Sling (audit M8). Chunked uploads without Content-Length still stream, but
+// the common abuse case (a large declared body) is rejected cheaply.
+const FINDER_MAX_BODY = 32 * 1024; // 32KB
+function finderBodyGuard(req, res, next) {
+  const len = parseInt(req.headers['content-length'] || '0', 10);
+  if (len > FINDER_MAX_BODY) {
+    return res.status(413).json({ error: 'payload too large' });
+  }
+  next();
+}
+app.use('/finder', finderLimiter, finderBodyGuard, finderProxy);
 
 // JSON body: 1MB global; 10MB only for upload-photo (base64 images)
 app.use((req, res, next) => {
