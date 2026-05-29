@@ -366,6 +366,7 @@ export async function sendToPrinter(restaurantId, host, port, buffer, label, opt
  * @param {object|string} restaurantOrName lean restaurant (name + settings) or legacy string name only
  */
 export async function printOrderReceipt(order, restaurantOrName) {
+  if (order?.dataOrigin?.kind && order.dataOrigin.kind !== 'native') return null;
   let restaurant = restaurantOrName;
   if (typeof restaurantOrName === 'string') {
     restaurant = { name: restaurantOrName, settings: {} };
