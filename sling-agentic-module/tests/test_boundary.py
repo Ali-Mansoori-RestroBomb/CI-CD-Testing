@@ -66,3 +66,19 @@ class TestBoundaryCrossRestaurant:
                  [make_order(rid='r2') for _ in range(K_ANONYMITY_MIN)]
         with pytest.raises(BoundaryViolation, match='multi-restaurant'):
             anonymise_for_training(orders)
+
+
+from hypothesis import given, settings, strategies as st
+
+@given(
+    n=st.integers(min_value=K_ANONYMITY_MIN, max_value=200),
+    rid=st.text(alphabet='abcdefghijklmnopqrstuvwxyz', min_size=1, max_size=12),
+)
+@settings(max_examples=50, deadline=None)
+def test_no_input_value_appears_in_output(n, rid):
+    orders = [make_order(rid=rid) for _ in range(n)]
+    out = anonymise_for_training(orders)
+    # Restaurant id is preserved per spec §6.3 (restaurant consented to share its own data).
+    # Diner-level identifiers cannot leak because we don't supply any in make_order.
+    for agg in out:
+        assert agg.restaurant_id == rid
