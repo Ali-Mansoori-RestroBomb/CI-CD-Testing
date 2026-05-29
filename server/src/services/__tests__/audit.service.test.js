@@ -79,3 +79,41 @@ test('auditWrite swallows DB errors silently (never blocks request path)', async
   // Reconnect for any subsequent tests
   await mongoose.connect(mongo.getUri());
 });
+
+// ─── Edge cases ───────────────────────────────────────────────────────────────
+
+test('auditWrite with metadata: null → succeeds, metadata stored as null', async () => {
+  await auditWrite({ restaurantId: new mongoose.Types.ObjectId(), action: 'test.null_meta', actorType: 'system', metadata: null });
+  const log = await ConnectAuditLog.findOne({ action: 'test.null_meta' });
+  expect(log).toBeTruthy();
+  expect(log.metadata == null).toBe(true);
+});
+
+test('auditWrite with 15-level deep object → depth cap at level 6, deeper levels become "[depth-cap]"', async () => {
+  // Build a 15-level deep object: { a: { a: { a: ... } } }
+  let deepObj = { leaf: 'value' };
+  for (let i = 0; i < 14; i++) deepObj = { child: deepObj };
+
+  await auditWrite({ restaurantId: new mongoose.Types.ObjectId(), action: 'test.deep_meta', actorType: 'system', metadata: deepObj });
+  const log = await ConnectAuditLog.findOne({ action: 'test.deep_meta' });
+  expect(log).toBeTruthy();
+
+  // Traverse 6 levels: child.child.child.child.child.child should be '[depth-cap]'
+  let val = log.metadata;
+  for (let i = 0; i < 6; i++) {
+    if (val && typeof val === 'object' && val.child !== undefined) {
+      val = val.child;
+    } else {
+      break;
+    }
+  }
+  // At depth 6 we should hit '[depth-cap]'
+  expect(val).toBe('[depth-cap]');
+});
+
+test('auditWrite with restaurantId: null → still writes, restaurantId stored as null', async () => {
+  await auditWrite({ restaurantId: null, action: 'test.null_rid', actorType: 'system' });
+  const log = await ConnectAuditLog.findOne({ action: 'test.null_rid' });
+  expect(log).toBeTruthy();
+  expect(log.restaurantId == null).toBe(true);
+});

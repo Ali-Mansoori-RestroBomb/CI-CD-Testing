@@ -42,3 +42,35 @@ test('middleware reads actorType, actorId, ip, userAgent from req', async () => 
   expect(call.actorId).toBe('u1');
   expect(call.userAgent).toBe('TestAgent/1.0');
 });
+
+// ─── Edge cases ───────────────────────────────────────────────────────────────
+
+test('middleware on 5xx response → audit NOT written', async () => {
+  const app = express();
+  app.get('/x', auditMiddleware('read.orders'), (_req, res) => res.status(500).end());
+  await request(app).get('/x');
+  await new Promise(r => setImmediate(r));
+  expect(auditWrite).not.toHaveBeenCalled();
+});
+
+test('middleware on 4xx response → audit IS written (only 5xx skipped)', async () => {
+  const app = express();
+  app.get('/x', auditMiddleware('read.orders'), (_req, res) => res.status(404).json({ error: 'not found' }));
+  await request(app).get('/x');
+  await new Promise(r => setImmediate(r));
+  expect(auditWrite).toHaveBeenCalledWith(expect.objectContaining({
+    action: 'read.orders',
+    metadata: expect.objectContaining({ statusCode: 404 }),
+  }));
+});
+
+test('middleware with no req.user → actorType is "system"', async () => {
+  const app = express();
+  // No user attached — should fall through to 'system'
+  app.get('/x', auditMiddleware('system.action'), (_req, res) => res.json({ ok: true }));
+  await request(app).get('/x').expect(200);
+  await new Promise(r => setImmediate(r));
+  const call = auditWrite.mock.calls[0][0];
+  expect(call.actorType).toBe('system');
+  expect(call.actorId).toBeUndefined();
+});
