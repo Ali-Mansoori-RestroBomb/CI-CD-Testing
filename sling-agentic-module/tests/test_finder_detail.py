@@ -29,16 +29,16 @@ def test_restaurant_detail_404(mock_db):
 
 
 def test_rate_limit_allows_under_threshold(monkeypatch):
-    def fake_count(user_id, hours):
+    def fake_count(user_id, hours, ftype):
         # 2/hr, 5/day — both under their limits (5/hr, 20/day)
         return 2 if hours == 1 else 5
-    monkeypatch.setattr("src.services.finder.feedback._tag_count_window", fake_count)
-    assert _rate_limit_ok("u-1") is True
+    monkeypatch.setattr("src.services.finder.feedback._event_count_window", fake_count)
+    assert _rate_limit_ok("u-1", "tag") is True
 
 
 def test_rate_limit_blocks_hourly(monkeypatch):
     monkeypatch.setattr(
-        "src.services.finder.feedback._tag_count_window",
-        lambda u, h: 6,  # 6/hr — over the 5/hr cap
+        "src.services.finder.feedback._event_count_window",
+        lambda u, h, t: 6,  # 6/hr — over the 5/hr cap
     )
-    assert _rate_limit_ok("u-1") is False
+    assert _rate_limit_ok("u-1", "share") is False

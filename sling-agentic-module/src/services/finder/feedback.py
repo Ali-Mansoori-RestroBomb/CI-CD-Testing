@@ -48,9 +48,11 @@ def submit_feedback(req: FeedbackRequest, device_id: str) -> FeedbackResponse:
     sb = _sb()
     user_id, current_score = _ensure_user(device_id)
 
-    if req.type == "tag" and not _rate_limit_ok(user_id):
+    # Rate-limit ALL feedback types, not just tag — share (2pts) and return
+    # (5pts) are higher-value and were previously unlimited (audit 2026-05-30).
+    if not _rate_limit_ok(user_id, req.type):
         from fastapi import HTTPException
-        raise HTTPException(status_code=429, detail="tag rate limit exceeded (5/hr, 20/day)")
+        raise HTTPException(status_code=429, detail=f"{req.type} rate limit exceeded (5/hr, 20/day)")
 
     was_rec = _was_recommended(req.recId, req.restaurantId)
     weight = 1.0 if was_rec else 0.1
@@ -95,22 +97,24 @@ def get_score(device_id: str) -> ScoreResponse:
     )
 
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 
-def _tag_count_window(user_id: str, hours: int) -> int:
-    """Return the number of 'tag' feedback events this user submitted in the
-    last `hours` window."""
+def _event_count_window(user_id: str, hours: int, ftype: str) -> int:
+    """Return the number of `ftype` feedback events this user submitted in the
+    last `hours` window. Uses a tz-aware UTC cutoff to match the timestamptz
+    column."""
     sb = _sb()
-    since = (datetime.utcnow() - timedelta(hours=hours)).isoformat()
+    since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
     res = sb.table("finder_feedback_events").select("id", count="exact") \
-        .eq("user_id", user_id).eq("type", "tag").gte("created_at", since).execute()
+        .eq("user_id", user_id).eq("type", ftype).gte("created_at", since).execute()
     return res.count or 0
 
 
-def _rate_limit_ok(user_id: str) -> bool:
-    """Return True if the user is under both 5/hr and 20/day tag-count caps."""
+def _rate_limit_ok(user_id: str, ftype: str) -> bool:
+    """Return True if the user is under both 5/hr and 20/day caps for this
+    feedback type."""
     return (
-        _tag_count_window(user_id, 1) < RATE_LIMIT_PER_HOUR
-        and _tag_count_window(user_id, 24) < RATE_LIMIT_PER_DAY
+        _event_count_window(user_id, 1, ftype) < RATE_LIMIT_PER_HOUR
+        and _event_count_window(user_id, 24, ftype) < RATE_LIMIT_PER_DAY
     )

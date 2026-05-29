@@ -81,11 +81,18 @@ def reset_first_party_cache() -> None:
 
 
 def _first_party_lift(slug: str) -> float:
-    """Supabase count of finder_feedback_events for this slug, scaled to
-    0..3.0. Cached per request to avoid repeated round-trips.
+    """First-party signal for this slug, scaled to 0..3.0. Cached per request
+    to avoid repeated round-trips.
 
-    Returns 0.0 on any failure — first-party data is a bonus signal,
-    never a blocker.
+    Counts DISTINCT users (not raw events): the device-id is client-controlled
+    and spoofable, so counting raw events let an attacker rotate the header to
+    mint unlimited "tags" and push any restaurant to #1, defeating the
+    rank-by-trust-not-money principle (audit 2026-05-30, finding C2). Distinct
+    users + the Node IP rate-limiter bound this; true protection needs
+    OAuth-linked identities (Phase 6).
+
+    Returns 0.0 on any failure — first-party data is a bonus signal, never a
+    blocker.
     """
     if slug in _first_party_cache:
         return _first_party_cache[slug]
@@ -100,12 +107,13 @@ def _first_party_lift(slug: str) -> float:
         sb = create_client(sb_url, sb_key)
         res = (
             sb.table("finder_feedback_events")
-            .select("id", count="exact")
+            .select("user_id")
             .eq("restaurant_id", slug)
+            .limit(2000)
             .execute()
         )
-        n = res.count or 0
-        val = min(3.0, n / 10.0)
+        distinct_users = len({r.get("user_id") for r in (res.data or []) if r.get("user_id")})
+        val = min(3.0, distinct_users / 10.0)
     except Exception:
         # Network / RLS / schema-cache miss — never block scoring.
         val = 0.0
@@ -230,11 +238,20 @@ def _score_components(attrs: dict, sources: dict, q: StructuredQuery, slug: str)
         q.specialty_cuisine_token and doc_specialty == q.specialty_cuisine_token
     ) else 0.0
 
-    # review_specificity — approximate from signature_dishes density vs review count
+    # review_specificity — the spec wants "% of reviews that name a signature
+    # dish", which needs review-text mining (roadmap A1.4, not yet built).
+    # Until then we use signature-dish DENSITY as a monotonic proxy: a place
+    # known for several specific dishes is more "specific" than one with none.
+    # NOTE (audit 2026-05-30): the previous formula was `min(1, sig/rc * 100)`
+    # which divided by reviewCount and so INVERTED the signal — it rewarded
+    # obscure low-review places and penalised popular ones, and made the
+    # generic_reviews anti-SEO penalty effectively dead. Replaced with a
+    # review-count-independent density proxy. This shifts ranking slightly;
+    # re-run the smoke test after this change.
     g = sources.get("google") or {}
     rc = g.get("reviewCount") or 0
     sig_count = len(doc_dishes)
-    review_spec = min(1.0, (sig_count / max(rc, 1)) * 100.0) if rc > 0 else 0.0
+    review_spec = min(1.0, sig_count / 5.0)
     comps["review_specificity"] = review_spec
 
     # cross_source_consensus — sources / 3
@@ -257,7 +274,9 @@ def _score_components(attrs: dict, sources: dict, q: StructuredQuery, slug: str)
     z_is_promoted = bool((sources.get("zomato") or {}).get("is_promoted"))
     comps["promo_penalty"] = 1.0 if (g_is_sponsored or z_is_promoted) else 0.0
 
-    comps["generic_reviews"] = 1.0 if (rc > 1000 and review_spec < 0.05) else 0.0
+    # generic_reviews — the SEO-farm pattern: lots of reviews, zero identifiable
+    # signature dishes. (Re-derived alongside the review_specificity fix above.)
+    comps["generic_reviews"] = 1.0 if (rc > 1000 and sig_count == 0) else 0.0
 
     comps["single_source_only"] = 1.0 if src_count == 1 else 0.0
 
@@ -312,11 +331,12 @@ def _distance_factor(doc: dict, user_lat: float | None, user_lng: float | None) 
     score component (positive = boost, negative = penalty) and distance_km
     is the haversine distance (or None when unknown).
 
-    Formula per the spec:
-      0 <= d < 1km    → +1.0
-      1 <= d < 3km    → 0
-      3 <= d < 10km   → -0.5 × (d - 3)
-      d >= 10km       → -3.5 (capped)
+    Formula (v3.2b calibration — see the DISTANCE_* constants above; this
+    intentionally diverges from the original v0 spec which used -0.5/km):
+      0 <= d < 1km    → +1.0   (DISTANCE_NEAR_BOOST)
+      1 <= d < 3km    → 0       (within DISTANCE_NEUTRAL_KM)
+      3 <= d         → -1.0 × (d - 3), capped at -6.0  (DISTANCE_MAX_PENALTY)
+    Area-less queries also hard-exclude beyond 8km at the Mongo-filter level.
     """
     if user_lat is None or user_lng is None:
         return 0.0, None

@@ -168,11 +168,17 @@ async def get_trending(
             return cached[1][:limit]
 
     db = _db()
+    # Mirror the /recommend base filter (orchestrator.build_base_filter):
+    # city + status + has-google. Audit finding H2: the previous hard
+    # `attributes.enrichment.schema_version: {$exists}` gate returned 0 docs
+    # whenever enrichment lagged ingestion (the cold-start launch state),
+    # leaving the landing screen empty while /recommend still worked on the
+    # same catalog. Enrichment is a soft signal in _trending_score (defaults
+    # to 0.5 confidence), so it must not be a hard filter here.
     base_q: dict = {
+        "city": "mumbai",
         "status": "active",
         "sources.google": {"$exists": True},
-        # Skip docs with no enrichment — they aren't recommendable yet.
-        "attributes.enrichment.schema_version": {"$exists": True},
     }
     if area:
         # Use the same spelling tolerance as the recommend orchestrator

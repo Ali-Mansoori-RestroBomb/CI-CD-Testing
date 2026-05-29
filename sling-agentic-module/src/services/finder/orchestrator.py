@@ -52,6 +52,16 @@ def _db():
     return _mongo_client.get_default_database()
 
 
+# A2.3 — city-wide sentinels. When the parser captures one of these AS the
+# area, it means "search all of Mumbai", not a specific neighbourhood. Note
+# "navi mumbai"/"thane"/etc. are real regions and deliberately NOT here.
+_CITY_WIDE_SENTINELS = {
+    "mumbai", "bombay", "mumbai city", "bombay city",
+    "all over mumbai", "across mumbai", "all of mumbai", "whole of mumbai",
+    "anywhere in mumbai", "anywhere", "mmr",
+}
+
+
 def _clean_phone_for_tel(phone: str | None) -> str | None:
     """Convert a free-form phone string to a tel:-compatible value.
 
@@ -610,7 +620,19 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
     # understand() does a blocking Anthropic call; run it off the event loop
     # so concurrent requests don't serialize behind a single sync round-trip.
     q = await asyncio.to_thread(understand, req.rawQuery)
-    if not q.area and req.context.area:
+
+    # A2.3 — city-wide search (audit finding H3). "best biryani in Mumbai"
+    # parses "mumbai" AS the area, producing an unmatchable area:regex("mumbai")
+    # filter (areas are suburbs like "Bandra West") → no_match. When the parsed
+    # area IS the city itself, clear it so build_base_filter applies no area
+    # constraint and ranks city-wide (distance penalty still applies if the
+    # request carries lat/lng). Also skip the GPS-area fallback below so an
+    # explicit "in Mumbai" intent isn't overridden by the user's location.
+    city_wide = bool(q.area and q.area.strip().lower() in _CITY_WIDE_SENTINELS)
+    if city_wide:
+        q = q.model_copy(update={"area": None})
+
+    if not city_wide and not q.area and req.context.area:
         q = q.model_copy(update={"area": req.context.area})
 
     # v3.2b — A3.1 session memory + follow-up merge.
