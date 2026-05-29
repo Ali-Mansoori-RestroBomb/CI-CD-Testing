@@ -64,8 +64,21 @@ function inferEntityType(name) {
   return 'orders';
 }
 
-// 501 stubs — filled in subsequent tasks
-export async function getImport(req, res) { res.status(501).json({ error: 'Not implemented yet', code: 'NOT_IMPLEMENTED' }); }
+export async function getImport(req, res) {
+  const ci = await ConnectImport.findById(req.params.id);
+  if (!ci || String(ci.restaurantId) !== String(req.user.restaurantId)) {
+    return res.status(404).json({ error: 'not_found', code: 'NOT_FOUND' });
+  }
+  res.json({
+    importId: ci._id,
+    status: ci.status,
+    posSource: ci.posSource,
+    counts: ci.counts,
+    errors: (ci.errors || []).slice(0, 100),
+    uploadedAt: ci.uploadedAt,
+    completedAt: ci.completedAt,
+  });
+}
 export async function streamImport(req, res) { res.status(501).end(); }
 export async function postMapping(req, res) { res.status(501).end(); }
 export async function postConfirm(req, res) { res.status(501).end(); }

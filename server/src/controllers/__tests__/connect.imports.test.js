@@ -65,3 +65,38 @@ test('POST /consent (dpa) marks restaurant accepted', async () => {
   const updated = await Restaurant.findById(r._id);
   expect(updated.connect.dpa.version).toBe('v0.1');
 });
+
+// ─── Task 35: GET /imports/:id ────────────────────────────────────────────────
+
+test('GET /imports/:id returns 404 for foreign restaurant', async () => {
+  await ConnectImport.deleteMany({});
+  const ci = await ConnectImport.create({
+    restaurantId: new mongoose.Types.ObjectId(),
+    uploadedByUserId: new mongoose.Types.ObjectId(),
+    status: 'completed',
+  });
+  const app = makeApp();
+  const res = await request(app)
+    .get(`/api/v1/connect/imports/${ci._id}`)
+    .set('x-test-rid', String(new mongoose.Types.ObjectId()));
+  expect(res.status).toBe(404);
+});
+
+test('GET /imports/:id returns status for own restaurant', async () => {
+  await ConnectImport.deleteMany({});
+  const rid = new mongoose.Types.ObjectId();
+  const ci = await ConnectImport.create({ restaurantId: rid, uploadedByUserId: new mongoose.Types.ObjectId(), status: 'ingesting' });
+  const app = makeApp();
+  const res = await request(app).get(`/api/v1/connect/imports/${ci._id}`).set('x-test-rid', String(rid));
+  expect(res.status).toBe(200);
+  expect(res.body.status).toBe('ingesting');
+  expect(res.body.importId).toBeTruthy();
+});
+
+test('GET /imports/:id returns 404 for non-existent id', async () => {
+  const app = makeApp();
+  const res = await request(app)
+    .get(`/api/v1/connect/imports/${new mongoose.Types.ObjectId()}`)
+    .set('x-test-rid', String(new mongoose.Types.ObjectId()));
+  expect(res.status).toBe(404);
+});
