@@ -86,6 +86,89 @@ DISH_DICTIONARY = [
     "shrikhand", "thali", "veg thali", "non-veg thali",
     # Continental misc
     "burger", "sandwich", "fries", "wings",
+    # ── v3.2 (2026-05-29) — comprehensive Indian dish expansion ─────────────
+    # Indo-Chinese (massive in India)
+    "manchurian", "gobi manchurian", "chicken manchurian", "paneer manchurian",
+    "hakka noodles", "schezwan noodles", "schezwan rice", "triple schezwan",
+    "crispy chilli chicken", "crispy chilli paneer", "chilli chicken", "chilli paneer",
+    "american chopsuey", "chowmein", "fried rice", "spring rolls",
+    "pan fried noodles", "chinese bhel", "soyabean chilly", "soya chilly",
+    "veg manchurian", "drums of heaven", "garlic chicken", "garlic noodles",
+    # South Indian extended
+    "mysore masala", "mysore masala dosa", "ghee roast", "ghee roast dosa",
+    "set dosa", "paper dosa", "ravva dosa", "rava dosa", "neer dosa", "podi dosa",
+    "uttappam", "medu vada", "sambar vada", "rasam vada", "curd rice",
+    "lemon rice", "tamarind rice", "puliyodarai", "bisi bele bath",
+    "kerala parotta", "malabar parotta", "appam stew", "ishtu",
+    "puttu kadala", "puttu", "kothu parotta", "chicken chettinad",
+    "hyderabadi biryani", "lucknowi biryani", "kolhapuri biryani",
+    # Maharashtrian extended
+    "misal", "sabudana khichdi", "sabudana vada", "modak", "ukadiche modak",
+    "puran poli", "kothimbir wadi", "bharli vangi", "thalipeeth",
+    "jhunka bhakri", "kanda poha", "poha", "tawa pulao", "anda burji",
+    # Punjabi / North Indian extended
+    "chole bhature", "chole kulche", "rajma chawal", "rajma", "kadhi chawal",
+    "makke ki roti", "sarson da saag", "amritsari fish", "amritsari macchi",
+    "tandoori paneer", "paneer pasanda", "navratan korma", "lal maas",
+    "dal tadka", "dal fry", "dum aloo", "kashmiri dum aloo",
+    # Street food extended
+    "samosa", "kachori", "raj kachori", "dahi vada", "papdi chaat",
+    "dahi puri", "ragda pattice", "chakli", "khakra", "khichu",
+    "kanji vada", "moong dal chilla", "besan chilla",
+    # Mughlai extended
+    "nihari", "paya", "pasanda", "shahi tukda", "sheer kurma",
+    "haleem", "kheema", "chicken haleem", "mutton haleem",
+    # Bohri specific
+    "bohri thali", "kheema samosa", "dabba gosht", "mawa cake", "malido",
+    # Goan / Coastal extended
+    "vindaloo", "sorpotel", "recheado", "fish recheado", "prawn balchao",
+    "xacuti", "cafreal", "mango fish curry", "konkani fish curry",
+    "konkani thali", "kolhapuri chicken", "kolhapuri mutton",
+    # Bengali
+    "macher jhol", "ilish", "ilish bhapa", "kosha mangsho", "prawn malai curry",
+    "chingri malai", "luchi alur dum", "luchi", "sandesh", "rasgulla",
+    "mishti doi", "bhapa sandesh", "rasmalai",
+    # Gujarati / Marwari
+    "dhokla", "khaman", "khaman dhokla", "fafda", "fafda jalebi", "khandvi",
+    "undhiyu", "thepla", "theplas", "gujarati kadhi", "kadhi",
+    "handvo", "muthia", "patra", "kaju katli", "mohanthal",
+    # Kashmiri
+    "rogan josh", "yakhni pulao", "gushtaba", "kahwa", "shab deg",
+    "kashmiri rogan", "kashmiri lamb",
+    # Sindhi
+    "sindhi kadhi", "sindhi biryani", "papad pani",
+    # Drinks (chai/lassi/sherbet)
+    "masala chai", "cutting chai", "kadak chai", "irani chai", "butter chai",
+    "tandoori chai", "elaichi chai", "ginger chai", "adrak chai",
+    "lassi", "sweet lassi", "salted lassi", "mango lassi", "rose lassi",
+    "thandai", "rose thandai", "bhang thandai",
+    "kokum sherbet", "nimbu pani", "jaljeera", "aam panna", "aam ras",
+    "chaas", "buttermilk", "rose milk", "falooda", "kulfi falooda",
+    # Mocktails / juices commonly searched
+    "virgin mojito", "kala khatta", "sol kadhi",
+    # Indo-Western fusion / modern
+    "masala maggi", "cheese maggi", "tandoori pizza", "desi pizza",
+    "indian taco", "kathi taco", "bao", "indian bao", "chicken bao",
+    # Modern healthy / Gen Z
+    "smoothie bowl", "acai bowl", "buddha bowl", "quinoa salad",
+    "avocado toast", "poke bowl", "protein bowl",
+    # Continental extended
+    "garlic bread", "risotto", "carbonara", "tiramisu", "ravioli", "gnocchi",
+    "bruschetta", "focaccia", "calzone", "stromboli",
+    # Mexican specifics
+    "burrito", "quesadilla", "nachos", "enchilada", "fajita", "guacamole",
+    # Levantine / Middle Eastern
+    "hummus", "falafel", "shawarma", "kebab platter", "pita", "tabbouleh",
+    "baba ghanoush",
+    # Japanese / Korean / Pan-Asian extended
+    "tonkatsu", "katsu curry", "udon", "soba", "tempura", "teriyaki",
+    "bibimbap", "kimchi", "korean bbq", "korean fried chicken",
+    "pho", "banh mi", "pad thai", "tom yum", "green curry", "red curry",
+    "thai basil", "khao soi",
+    # Sweets extended
+    "ras malai", "gulab jamun", "imarti", "jangiri", "kaju katli",
+    "soan papdi", "patishapta", "malpua", "puran poli", "halwa",
+    "carrot halwa", "moong dal halwa", "gajar ka halwa", "halwa puri",
 ]
 
 # Activity verbs / nouns → closed vocab tag
@@ -243,6 +326,159 @@ def _rules_bar_required(s: str) -> bool:
     return bool(BAR_REQUIRED_PATTERN.search(s))
 
 
+# v3.2 — Hookah / shisha detection. Mumbai's hookah-lounge scene is its
+# own segment; users explicitly search for it. We map to bar_required=True
+# (hookah venues are almost always bars too) AND set strict_mode so the
+# matchmaker prefers bar-style venues over coffee shops.
+HOOKAH_PATTERN = re.compile(
+    r"\b(?:hookah|sheesha|shisha|huk{1,2}a|flavou?red\s+hookah|hookah\s+lounge|"
+    r"sheesha\s+bar)\b",
+    re.IGNORECASE,
+)
+
+
+def _rules_hookah(s: str) -> bool:
+    return bool(HOOKAH_PATTERN.search(s))
+
+
+# v3.2 — Time-of-day signal. Maps natural phrasings to a coarse window so
+# the orchestrator can later filter on openHours when that data lands.
+# For v0 we just surface the parsed signal; openHours filter is v0.1.
+TIME_WINDOW_RULES = [
+    (r"\bbreakfast\b|\bbf\b|\bearly\s+morning\b|\b7\s*am\b|\b8\s*am\b", "breakfast"),
+    (r"\bbrunch\b|\blate\s+breakfast\b|\b11\s*am\b", "brunch"),
+    (r"\blunch\b|\bafternoon\b|\b1\s*pm\b|\b2\s*pm\b", "lunch"),
+    (r"\btea\s+time\b|\bhigh\s+tea\b|\b4\s*pm\b|\b5\s*pm\b", "tea_time"),
+    (r"\bhappy\s+hours?\b", "happy_hour"),
+    (r"\bearly\s+dinner\b|\b6\s*pm\b|\b7\s*pm\b", "early_dinner"),
+    (r"\bdinner\b|\b8\s*pm\b|\b9\s*pm\b", "dinner"),
+    (r"\blate\s+dinner\b|\bafter\s*10\b|\bafter\s*11\b|\b11\s*pm\b", "late_dinner"),
+    (r"\bmidnight\b|\bafter\s*midnight\b|\b1\s*am\b|\b2\s*am\b|\b3\s*am\b",
+     "midnight_snack"),
+]
+
+
+def _rules_time_window(s: str) -> str | None:
+    s_low = s.lower()
+    for pattern, tag in TIME_WINDOW_RULES:
+        if re.search(pattern, s_low):
+            return tag
+    return None
+
+
+# v3.2 — Expanded mood vocabulary. The original 8 words were Gen-X-leaning;
+# Gen Z queries use very different language. This list maps real user
+# vocabulary to the closed mood set we already use in scoring.
+EXTENDED_MOOD_RULES = [
+    # ambience expansions
+    (r"\bvibey\b|\bgood\s+vibes\b|\bvibe(\s+check)?\b|\bvibing\b", "lively"),
+    (r"\baesthetic\b|\binstagrammable\b|\binsta[- ]?worthy\b|\bgram[- ]?worthy\b|\bartsy\b|\bbohemian\b|\bquirky\b", "aesthetic"),
+    (r"\bswanky\b|\bswank\b|\bluxe\b|\bluxurious\b|\bupscale\b|\bhigh[- ]?end\b|\bbougie\b|\bboujee\b|\bfancy\b", "classy"),
+    (r"\bold[- ]?school\b|\bnostalgic\b|\bvintage\b|\bretro\b|\bclassic\b", "classy"),
+    (r"\bhidden\s+gem\b|\bhole[- ]?in[- ]?the[- ]?wall\b|\bunderrated\b|\bunderground\b|\bsecret\s+spot\b", "chill"),
+    (r"\brustic\b|\bearthy\b|\bhomely\b|\bcomfort\b|\bmaa\s+ka\s+pyaar\b|\bmom['’]?s\s+cooking\b", "cozy"),
+    (r"\bbuzzing\b|\bhappening\b|\btrending\b|\bhot\s+spot\b|\bnew\s+spot\b", "lively"),
+    (r"\bedgy\b|\btrendy\b|\bmodern\b|\bcontemporary\b", "aesthetic"),
+    (r"\bchill\s*ax\b|\blaid[- ]?back\b|\bmellow\b|\beasy[- ]?going\b", "chill"),
+    (r"\bdim\s+lit\b|\bdimly\s+lit\b|\bcandle\s*lit\b|\bcandlelight\b|\bmoody\b|\bintimate\b", "romantic"),
+    (r"\bfine\s+din(?:ing)?\b|\bmichelin\b|\bchef['’]?s\s+table\b|\btasting\s+menu\b", "classy"),
+]
+
+
+# v3.2 — Expanded audience rules to catch Gen Z / Indian-specific terms.
+EXTENDED_AUDIENCE_RULES = [
+    (r"\binfluencer(s)?\b|\bcontent\s+creator(s)?\b|\bvlogger(s)?\b", "young_professionals"),
+    (r"\bbollywood\b|\bcelebs?\b|\bstars?\s+spotted\b|\bcelebrity\b", "young_professionals"),
+    (r"\bdiplomat\b|\bembassy\b|\bnri\b|\binternational\s+crowd\b", "expats"),
+    (r"\bsquad\b|\bcrew\b|\bwhole\s+gang\b|\bbros?\b|\bbros?\s+night\b", "large_groups"),
+    (r"\bsiblings?\b|\bcousins?\b|\bclassmates?\b", "casual_friends_catchup_audience"),
+    (r"\bsolo\b|\balone\b|\bby\s+myself\b|\bjust\s+me\b", "solo"),
+    (r"\bdate\s+night\b|\blovers?\b|\bcouple\s+goals\b", "couples"),
+    (r"\bkids?\s+friendly\b|\bplay\s+area\b|\bbaby\s+chair\b|\bfor\s+children\b", "families"),
+    (r"\bcollege\s+kids?\b|\bcollege\s+crowd\b|\buniversity\s+crowd\b", "students"),
+]
+
+
+# v3.2 — Expanded Indian-occasion rules
+EXTENDED_INDIAN_OCCASION_RULES = [
+    (r"\bengagement\b|\broka\b|\bsangeet\b|\bmehendi\b", "pre_wedding_family_meet"),
+    (r"\bpromotion\s+(?:party|celebration|treat)?\b|\bbonus\s+(?:party|treat)?\b",
+     "casual_friends_catchup"),
+    (r"\bfarewell\b|\bsend[- ]?off\b|\bwelcome\s+back\b", "casual_friends_catchup"),
+    (r"\breunion\b|\balumni\s+meet\b|\bschool\s+reunion\b", "casual_friends_catchup"),
+    (r"\bbirthday\s+(?:dinner|treat|party|bash)\b", "casual_friends_catchup"),
+    (r"\bbusiness\s+(?:dinner|meeting|lunch)\b|\bclient\s+meeting\b|\binterview\s+meet\b",
+     "office_lunch"),
+    (r"\binvestor\s+meeting\b|\bpitch\s+meeting\b", "office_lunch"),
+    (r"\bgirls?\s+night\s+out\b|\bgno\b|\bladies?\s+night\b|\bgirl\s+gang\b",
+     "ladies_lunch_only"),
+    (r"\bboys?\s+night\b|\bbachelor\s+night\b|\bstag\b", "bachelor_bachelorette"),
+    (r"\bafter\s+gym\b|\bpost\s+workout\b", "casual_friends_catchup"),
+    (r"\bvalentine['’]?s?\b|\bvalentines?\s+day\b", "anniversary_couple"),
+]
+
+
+# v3.2 — Festival-specific signal (advisory for v0; full festival-aware
+# ranking is v0.1).
+FESTIVAL_RULES = [
+    (r"\bdiwali\b|\bdeepavali\b", "diwali"),
+    (r"\beid\b|\bramzan\b|\bramadan\b|\biftar\b", "eid_ramzan"),
+    (r"\bholi\b", "holi"),
+    (r"\bchristmas\b|\bx[- ]?mas\b", "christmas"),
+    (r"\bganesh\s+chaturthi\b|\bganpati\b", "ganesh_chaturthi"),
+    (r"\bnavratri\b|\bnavaratri\b", "navratri"),
+    (r"\bkarwa\s+chauth\b", "karwa_chauth"),
+    (r"\bnew\s+year['’]?s?\s+eve\b|\bnye\b", "new_year"),
+]
+
+
+def _rules_festival(s: str) -> str | None:
+    s_low = s.lower()
+    for pattern, tag in FESTIVAL_RULES:
+        if re.search(pattern, s_low):
+            return tag
+    return None
+
+
+def _rules_mood_extended(s: str) -> list[str]:
+    """Apply v3.2 mood expansions on top of whatever Claude/base parser found.
+    Returns a list of mood tokens that map into the existing closed mood vocab
+    (cozy/lively/aesthetic/chill/romantic/classy/fun/quiet)."""
+    s_low = s.lower()
+    out: list[str] = []
+    for pattern, tag in EXTENDED_MOOD_RULES:
+        if re.search(pattern, s_low) and tag not in out:
+            out.append(tag)
+    return out
+
+
+def _rules_audience_extended(s: str) -> list[str]:
+    """Same idea — augment audience extractions with Gen Z / Indian terms."""
+    s_low = s.lower()
+    out: list[str] = []
+    # Only emit values that exist in the closed audience vocab — the special
+    # 'solo' and 'casual_friends_catchup_audience' tags are markers only
+    # (no closed-vocab match), so we drop them at the boundary.
+    VALID_AUDIENCE = {
+        "young_professionals", "expats", "large_groups", "couples",
+        "families", "students", "tourists", "networking_crowd",
+        "after_office_crowd",
+    }
+    for pattern, tag in EXTENDED_AUDIENCE_RULES:
+        if re.search(pattern, s_low) and tag in VALID_AUDIENCE and tag not in out:
+            out.append(tag)
+    return out
+
+
+def _rules_indian_occasion_extended(s: str) -> str | None:
+    """Apply v3.2 extra occasion patterns. Falls through to None when no match."""
+    s_low = s.lower()
+    for pattern, tag in EXTENDED_INDIAN_OCCASION_RULES:
+        if re.search(pattern, s_low):
+            return tag
+    return None
+
+
 # Dietary strict — closed vocab matching enrichment.dietary_nuance
 DIETARY_KEYWORDS = [
     # Multi-word first so they win the dispatch order
@@ -360,6 +596,30 @@ SPECIALTY_RULES = [
     (r"\bgujarati\b", "gujarati"),
     (r"\bkashmiri\b|\bwazwan\b", "kashmiri"),
     (r"\bsindhi\b", "sindhi"),
+    # v3.2 — more regional Indian specialties commonly mentioned
+    (r"\bandhra\b|\bandhra\s+style\b|\btelugu\s+food\b", "andhra"),
+    (r"\bkolhapuri\b", "kolhapuri"),
+    (r"\bmappila\b|\bmoplah\b|\bkerala\s+muslim\b", "mappila"),
+    (r"\banglo[- ]?indian\b", "anglo-indian"),
+    (r"\bkonkani\b", "konkani"),
+    (r"\bmangalorean\b", "mangalorean"),
+    (r"\budupi\b", "south-indian-udupi"),
+    (r"\bkarnataka\b|\bkannada\b", "karnataka"),
+    (r"\bnepalese\b|\bnewari\b|\bnepali\s+food\b", "nepalese"),
+    (r"\bassamese\b|\bnortheast\b|\bnaga\b|\bmanipuri\b", "northeast-indian"),
+    (r"\bindo[- ]?chinese\b|\bdesi\s+chinese\b", "indo-chinese"),
+    (r"\bmod[- ]?indian\b|\bmodern\s+indian\b|\bprogressive\s+indian\b|\bcontemporary\s+indian\b", "modern-indian"),
+    # International expansion
+    (r"\bvietnamese\b|\bvietnam\s+food\b", "vietnamese"),
+    (r"\blebanese\b|\blebanon\b", "lebanese"),
+    (r"\bturkish\b|\bturkey\s+food\b", "turkish"),
+    (r"\bafghani\b|\bafghan\s+food\b", "afghani"),
+    (r"\bpersian\b|\bpersia\s+food\b", "persian"),
+    (r"\bburmese\b|\bmyanmar\b", "burmese"),
+    (r"\bfilipino\b", "filipino"),
+    (r"\bgerman\b|\bbavarian\b", "german"),
+    (r"\bfrench\s+bistro\b|\bfrench\b", "french-bistro"),
+    (r"\bspanish\b|\btapas\b", "spanish-tapas"),
 ]
 
 
@@ -431,6 +691,20 @@ def understand(raw: str) -> StructuredQuery:
     rule_must_be_open_now = _rules_must_be_open_now(raw)
     # v3.1 — bar/pub/drinks detection
     rule_bar_required = _rules_bar_required(raw)
+    # v3.2 — hookah, time-of-day, festival, extended mood/audience/occasion
+    rule_hookah = _rules_hookah(raw)
+    rule_time_window = _rules_time_window(raw)
+    rule_festival = _rules_festival(raw)
+    rule_mood_ext = _rules_mood_extended(raw)
+    rule_audience_ext = _rules_audience_extended(raw)
+    rule_indian_occasion_ext = _rules_indian_occasion_extended(raw)
+    # Hookah implies bar venue — Mumbai's hookah lounges all have bars too
+    if rule_hookah:
+        rule_bar_required = True
+    # Use whichever Indian occasion rule fired (base or extended). Base wins
+    # if both have a hit because base rules tend to be more specific (e.g.
+    # "kids birthday" → kids_birthday vs the extended "birthday → casual").
+    rule_indian_occasion = rule_indian_occasion or rule_indian_occasion_ext
 
     try:
         api_key = os.environ.get("ANTHROPIC_API_KEY", "")
@@ -449,8 +723,12 @@ def understand(raw: str) -> StructuredQuery:
         # Merge: rules take precedence (deterministic), Claude augments
         dishes = _merge_lists(rule_dishes, [d.lower() for d in (data.get("signature_dish_tokens") or [])])
         activities = _merge_lists(rule_activities, data.get("activity_tokens") or [])
-        audience = _merge_lists(rule_audience, data.get("audience_tokens") or [])
+        # v3.2 — fold extended audience tokens into the rules-side
+        audience = _merge_lists(_merge_lists(rule_audience, rule_audience_ext),
+                                data.get("audience_tokens") or [])
         specialty = rule_specialty or data.get("specialty_cuisine_token") or None
+        # v3.2 — fold extended mood tokens into whatever Claude returned
+        merged_mood = _merge_lists(rule_mood_ext, data.get("mood") or [])
 
         # Strict mode demands a HARD ask — dish / activity / specialty.
         # Audience alone is a softer signal (a "date night" query is generic
@@ -474,7 +752,7 @@ def understand(raw: str) -> StructuredQuery:
         return StructuredQuery(
             raw=raw,
             language=data.get("language", "en"),
-            mood=data.get("mood", []),
+            mood=merged_mood,
             cuisine=data.get("cuisine", []),
             budget_band=data.get("budget_band", "mid"),
             occasion=data.get("occasion"),
@@ -583,11 +861,36 @@ def _rule_based_parse(
         budget_band = "premium"
 
     area = None
-    m = re.search(r"\bin\s+([a-z][a-z\s]{1,20}?)(?:\s+(?:under|for|with|near|$)|$)", s)
-    if m:
-        area = m.group(1).strip().title()
+    # v3.2 — Hinglish-aware area extraction patterns. Indians say:
+    #   • "in [area]" — English
+    #   • "[area] mein" / "me" / "mei" — Hinglish suffix
+    #   • "[area] ke paas" / "ke aas paas" — Hinglish "near"
+    #   • "near [area]" / "around [area]" — English
+    #   • "[area] mein/me kuch" — preposition mid-sentence
+    for pat in (
+        r"\bin\s+([a-z][a-z\s]{1,20}?)(?:\s+(?:under|for|with|near|me(?:in)?|kuch|kahan|$)|$)",
+        r"\bnear\s+([a-z][a-z\s]{1,20}?)(?:\s+(?:under|for|with|me(?:in)?|kuch|$)|$)",
+        r"\baround\s+([a-z][a-z\s]{1,20}?)(?:\s+(?:under|for|with|me(?:in)?|kuch|$)|$)",
+        # Hinglish: "[area] mein/me/mei" — most common in casual Indian text
+        r"\b([a-z][a-z\s]{2,20}?)\s+m(?:e|ein|ei)\s+(?:kuch|kahan|jaa|jaane|le|chal|mil|biryani|khana|date|cocktails|cricket|hookah|lunch|dinner|breakfast|brunch|family|office|cafe|pub|bar|spot|jagah|acha|achha|famous|best|night|kuch)\b",
+        r"\b([a-z][a-z\s]{2,20}?)\s+ke\s+paas\b",
+    ):
+        m = re.search(pat, s)
+        if m:
+            cand = m.group(1).strip()
+            # Filter out garbage that isn't an area (stopwords like 'mood', 'feeling')
+            if cand and cand not in {"mood", "feeling", "the", "a", "an", "just", "me",
+                                     "kuch", "jaa", "khana", "chai", "pub", "spot",
+                                     "acha", "achha", "best", "famous", "yaar", "boss",
+                                     "bhai", "kuchh", "cafe"}:
+                area = cand.title()
+                break
 
-    lang = "hi-en" if re.search(r"[a-z]+(naa|hai|toh|ke|saath|chalo|dosto)", s) else "en"
+    lang = "hi-en" if re.search(
+        r"\b(yaar|boss|bhai|kahan|kaha|mein|milega|khana|khaana|acha|achha|"
+        r"kuch|jaa|chaiye|chahiye|le\s+ja|suggest\s+karo|bata|dosto|dost)\b",
+        s,
+    ) else "en"
 
     # If rule lists weren't precomputed (e.g. test calling directly), compute now
     dishes = rule_dishes if rule_dishes is not None else _rules_dish_tokens(raw)
