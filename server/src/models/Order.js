@@ -64,12 +64,8 @@ const OrderSchema = new Schema(
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer' },
     customerName: { type: String },
     customerPhone: { type: String },
-    /** Connect: origin of this order — native (PWA/POS) or imported from a third-party POS. */
-    source: {
-      kind: { type: String, enum: ['native', 'petpooja', 'tmbill', 'dotpe', 'posist', 'ristro365'], default: 'native', index: true },
-      importId: { type: mongoose.Schema.Types.ObjectId, ref: 'ConnectImport', index: true },
-      importedAt: { type: Date },
-    },
+    /** Order source for cloud kitchens: direct (PWA), swiggy, zomato, other. */
+    source: { type: String, enum: ['direct', 'swiggy', 'zomato', 'other'], default: 'direct' },
     delivery: {
       address: { type: String },
       landmark: { type: String },
