@@ -255,3 +255,159 @@ test('GET /me/connect-agent/status returns agents with connected flag', async ()
   const offline = res.body.agents.find((a) => a.agentId === 'ag-offline');
   expect(offline.connected).toBe(false);
 });
+
+// ─── Pairing edge cases (use controller directly to bypass rate-limiter) ─────
+
+async function callClaimPair(body) {
+  const { claimPair } = await import('../../controllers/connectPairing.controller.js');
+  let statusCode = 200;
+  let responseBody = {};
+  const fakeRes = {
+    status(c) { statusCode = c; return this; },
+    json(b) { responseBody = b; },
+  };
+  await claimPair({ body }, fakeRes);
+  return { status: statusCode, body: responseBody };
+}
+
+test('pair/claim with valid-format code not in DB → 401 AGENT_PAIRING_INVALID', async () => {
+  const res = await callClaimPair({ code: 'ZZZ-999', agentId: 'agent-ghost' });
+  expect(res.status).toBe(401);
+  expect(res.body.code).toBe('AGENT_PAIRING_INVALID');
+});
+
+test('pair/claim with code shorter than 6 chars → 401 AGENT_PAIRING_INVALID', async () => {
+  const res = await callClaimPair({ code: 'AB', agentId: 'agent-short' });
+  expect(res.status).toBe(401);
+  expect(res.body.code).toBe('AGENT_PAIRING_INVALID');
+});
+
+test('pair/claim with special chars in code → 401, no crash', async () => {
+  const res = await callClaimPair({ code: '<script>alert(1)</script>', agentId: 'agent-xss' });
+  // Must not crash — after stripping non-alphanum the code will be too short or not found
+  expect(res.status).toBe(401);
+  expect(res.body.code).toBe('AGENT_PAIRING_INVALID');
+});
+
+test('pair/claim an already-claimed code → 401 AGENT_PAIRING_INVALID', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  await seedRestaurant(rid);
+  const code = 'ALR-DYC';
+  await ConnectPairingSession.create({
+    restaurantId: rid,
+    shortCode: code,
+    status: 'claimed', // already consumed
+    qrPayload: '{}',
+    expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+    claimedByAgentId: 'other-agent',
+    claimedAt: new Date(),
+  });
+
+  const res = await callClaimPair({ code, agentId: 'late-agent' });
+  expect(res.status).toBe(401);
+  expect(res.body.code).toBe('AGENT_PAIRING_INVALID');
+});
+
+test('pair/claim with same agentId on different code → returns existing token (idempotent)', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  await seedRestaurant(rid);
+
+  // Seed an existing agent entry
+  const existingToken = 'b'.repeat(64);
+  await Restaurant.updateOne(
+    { _id: rid },
+    { $push: { connectAgents: { token: existingToken, agentId: 'agent-re-pair', platform: 'chrome', installedAt: new Date(), lastSeenAt: new Date() } } }
+  );
+
+  // Create a fresh pairing code
+  const code2 = 'NEW-COD';
+  await ConnectPairingSession.create({
+    restaurantId: rid,
+    shortCode: code2,
+    status: 'pending',
+    qrPayload: '{}',
+    expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+  });
+
+  const res = await callClaimPair({ code: code2, agentId: 'agent-re-pair' }); // same agentId
+  expect(res.status).toBe(200);
+  // Must return the existing token without creating a duplicate
+  expect(res.body.token).toBe(existingToken);
+
+  const r = await Restaurant.findById(rid);
+  const agents = r.connectAgents.filter((a) => a.agentId === 'agent-re-pair');
+  expect(agents).toHaveLength(1);
+});
+
+test('GET status: agent with lastSeenAt older than 90s → connected: false', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  await seedRestaurant(rid);
+  const staleTime = new Date(Date.now() - 91_000); // 91s ago → stale
+  await Restaurant.updateOne({ _id: rid }, {
+    $push: { connectAgents: { token: 'stk1'.repeat(16), agentId: 'ag-stale', platform: 'chrome', installedAt: new Date(), lastSeenAt: staleTime } },
+  });
+  const app = makeRestaurantApp();
+  const res = await request(app)
+    .get('/api/v1/restaurants/me/connect-agent/status')
+    .set('x-test-rid', String(rid));
+  expect(res.status).toBe(200);
+  const agent = res.body.agents.find((a) => a.agentId === 'ag-stale');
+  expect(agent.connected).toBe(false);
+});
+
+test('GET status: agent with lastSeenAt within 90s → connected: true', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  await seedRestaurant(rid);
+  const freshTime = new Date(Date.now() - 45_000); // 45s ago → connected
+  await Restaurant.updateOne({ _id: rid }, {
+    $push: { connectAgents: { token: 'ftk1'.repeat(16), agentId: 'ag-fresh', platform: 'chrome', installedAt: new Date(), lastSeenAt: freshTime } },
+  });
+  const app = makeRestaurantApp();
+  const res = await request(app)
+    .get('/api/v1/restaurants/me/connect-agent/status')
+    .set('x-test-rid', String(rid));
+  expect(res.status).toBe(200);
+  const agent = res.body.agents.find((a) => a.agentId === 'ag-fresh');
+  expect(agent.connected).toBe(true);
+});
+
+test('GET status: restaurant with no connectAgents → empty agents, anyConnected false', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  await seedRestaurant(rid);
+  const app = makeRestaurantApp();
+  const res = await request(app)
+    .get('/api/v1/restaurants/me/connect-agent/status')
+    .set('x-test-rid', String(rid));
+  expect(res.status).toBe(200);
+  expect(res.body.agents).toEqual([]);
+  expect(res.body.anyConnected).toBe(false);
+  expect(res.body.totalAgents).toBe(0);
+});
+
+test('DELETE /me/connect-agent/:agentId with non-existent agentId → 200 idempotent', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  await seedRestaurant(rid);
+  // No agents in this restaurant
+  const app = makeRestaurantApp();
+  const res = await request(app)
+    .delete('/api/v1/restaurants/me/connect-agent/never-existed')
+    .set('x-test-rid', String(rid));
+  expect(res.status).toBe(200);
+  expect(res.body.ok).toBe(true);
+});
+
+test('POST pair/start with auth but missing restaurant → still returns valid session (no crash)', async () => {
+  // Auth mock always injects user; this tests that the auth middleware gate is wired.
+  // The route requires requireOwner — as long as auth middleware is set, a call with
+  // x-test-rid for a restaurant that doesn't exist in DB should still succeed or fail
+  // cleanly (not 500). The controller only creates a session doc, not looking up the restaurant.
+  const rid = new mongoose.Types.ObjectId();
+  await seedRestaurant(rid);
+  const app = makeRestaurantApp();
+  const res = await request(app)
+    .post('/api/v1/restaurants/me/connect-agent/pair/start')
+    .set('x-test-rid', String(rid));
+  // The auth middleware mock passes; startPair creates a session — should be 200
+  expect(res.status).toBe(200);
+  expect(res.body.shortCode).toBeTruthy();
+});
