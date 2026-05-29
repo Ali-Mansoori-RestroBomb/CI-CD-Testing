@@ -239,7 +239,12 @@ def _area_spelling_pattern(area: str) -> str:
         (r"goregaon|gorgaon|goregaoun", r"goreg[ao]on"),
         # Lower Parel / Worli / Mahalakshmi typo variants
         (r"mahalaxmi|mahalakshmi", r"mahala[xks]+hmi"),
-        (r"lower\s+parel|parel|lp\b", r"(?:lower\s+parel|parel)"),
+        # Lower Parel and Parel are DISTINCT neighbourhoods — never widen one
+        # into the other (audit M12). Most-specific first; bare "parel" anchors
+        # to the start of the area field so it won't substring-match "Lower
+        # Parel". Area is never relaxed, so this separation must hold.
+        (r"lower\s+parel|\blp\b", r"lower\s+parel"),
+        (r"^parel\b", r"^parel"),
         # Powai variants
         (r"powai|hiranandani", r"(?:powai|hiranandani)"),
         # Versova/Juhu/JVPD/Lokhandwala
@@ -301,10 +306,16 @@ def build_base_filter(
     # tags inconsistently. Normalise to a pattern that matches both.
     if q.area:
         area_pattern = _area_spelling_pattern(q.area)
-        f["$or"] = [
-            {"area": {"$regex": area_pattern, "$options": "i"}},
-            {"subArea": {"$regex": area_pattern, "$options": "i"}},
-        ]
+        # Push the area OR-clause into $and rather than a top-level $or, so a
+        # second top-level $or added later (e.g. the area-less attr narrowing)
+        # can never silently clobber the area constraint (audit M13). Area is
+        # NEVER relaxed.
+        f["$and"] = f.get("$and", []) + [{
+            "$or": [
+                {"area": {"$regex": area_pattern, "$options": "i"}},
+                {"subArea": {"$regex": area_pattern, "$options": "i"}},
+            ]
+        }]
 
     # Budget — perHeadInr ≤ budget × 1.2 tolerance. Allow docs with no perHeadInr
     # through (data-coverage gap shouldn't drop everything).
@@ -317,15 +328,10 @@ def build_base_filter(
                 {"perHeadInr": None},
             ]
         }]
-    if q.budget_min_per_head_inr:
-        floor_ = int(q.budget_min_per_head_inr * 0.8)
-        f["$and"] = f.get("$and", []) + [{
-            "$or": [
-                {"perHeadInr": {"$gte": floor_}},
-                {"perHeadInr": {"$exists": False}},
-                {"perHeadInr": None},
-            ]
-        }]
+    # NOTE: budget_min_per_head_inr is reserved on the model but no parser path
+    # populates it yet, so there is intentionally no min-budget filter here
+    # (audit M14 — removed the dead branch that implied min-budget coverage).
+    # When a "above ₹X / premium-only" extractor lands, re-add the floor clause.
 
     # Seating — attributes.seating_type ∈ requested set. Allow nulls through.
     if q.seating_required:
@@ -460,6 +466,35 @@ def relax_specialty(filt: dict[str, Any], q: StructuredQuery) -> dict[str, Any]:
                 {"attributes.specialty_cuisine": None},
             ]
         }]
+    return new_f
+
+
+def relax_distance(
+    filt: dict[str, Any],
+    user_lat: float | None,
+    user_lng: float | None,
+    radius_km: float = 15.0,
+) -> dict[str, Any]:
+    """Widen the area-less near-me bounding box from the hard 8km cutoff to
+    `radius_km` (audit M10 / A4.3). NEVER relaxes a named area — this only
+    touches the geo bounding-box clause that build_base_filter adds for
+    AREA-LESS queries with user lat/lng. The soft distance penalty in scoring
+    still applies, so widening just lets 8–15km places into the pool to be
+    ranked (and penalised) rather than hard-excluded."""
+    new_f = _deepcopy_filter(filt)
+    if user_lat is None or user_lng is None:
+        return new_f
+    import math as _math
+    lat_delta = radius_km / 111.0
+    lng_delta = radius_km / (111.0 * _math.cos(_math.radians(user_lat)))
+    for clause in new_f.get("$and", []):
+        if isinstance(clause, dict) and "geo.coordinates.0" in clause:
+            clause["geo.coordinates.0"] = {
+                "$gte": user_lng - lng_delta, "$lte": user_lng + lng_delta,
+            }
+            clause["geo.coordinates.1"] = {
+                "$gte": user_lat - lat_delta, "$lte": user_lat + lat_delta,
+            }
     return new_f
 
 
@@ -680,6 +715,14 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
         relaxations: list[tuple[str, dict[str, Any]]] = []
         if q.budget_max_per_head_inr:
             relaxations.append(("budget +50%", relax_budget(base_filter, factor=1.5)))
+        # A4.3 (audit M10) — for area-less near-me queries that hard-cut at 8km
+        # and found nothing, widen to 15km BEFORE loosening softer constraints.
+        # Never triggers for area-named queries (no geo bbox clause to widen).
+        if q.area is None and req.context.lat is not None and req.context.lng is not None:
+            relaxations.append((
+                "distance widened to 15km",
+                relax_distance(base_filter, req.context.lat, req.context.lng, 15.0),
+            ))
         if q.seating_required:
             relaxations.append(("seating += mixed", relax_seating(base_filter)))
         if q.group_size_exact:

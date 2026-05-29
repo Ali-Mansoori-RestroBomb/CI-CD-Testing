@@ -291,6 +291,26 @@ async def get_recent_picks(session_id: str | None, n: int = 3) -> list[str]:
     return out
 
 
+_indexes_ensured = False
+
+
+async def _ensure_indexes() -> None:
+    """Create the finder_sessions TTL index once (audit L2). Auto-purges
+    abandoned sessions 7 days after last activity — well beyond the 24h
+    follow-up window, so it never interferes with active conversations; it
+    just bounds unbounded growth. Idempotent + best-effort."""
+    global _indexes_ensured
+    if _indexes_ensured:
+        return
+    try:
+        await _db().finder_sessions.create_index(
+            "updatedAt", expireAfterSeconds=7 * 24 * 3600,
+        )
+    except Exception:
+        pass
+    _indexes_ensured = True
+
+
 async def append_to_session(
     session_id: str,
     device_id: str,
@@ -302,6 +322,7 @@ async def append_to_session(
     Trims to SESSION_HISTORY_MAX entries to keep document size bounded."""
     if not session_id:
         return
+    await _ensure_indexes()
     entry = {
         "ts": datetime.now(timezone.utc),
         "raw": raw,
