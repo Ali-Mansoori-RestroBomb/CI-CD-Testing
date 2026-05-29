@@ -577,6 +577,27 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
     if not q.area and req.context.area:
         q = q.model_copy(update={"area": req.context.area})
 
+    # v3.2b — A3.1 session memory + follow-up merge.
+    # When sessionId is provided and the raw query reads like a refinement
+    # ("cheaper", "in X instead", "different one"), merge it with the
+    # previous turn's parsed query. Fresh queries pass through unchanged.
+    if req.sessionId:
+        from src.services.finder.session import (
+            detect_followup_signals, is_followup, merge_with_previous,
+            get_last_query, get_recent_picks,
+        )
+        signals = detect_followup_signals(req.rawQuery)
+        if is_followup(req.rawQuery, signals):
+            previous = await get_last_query(req.sessionId)
+            if previous:
+                q = merge_with_previous(q, previous, signals)
+                log.info(
+                    "session follow-up detected sid=%s signals=%s merged area=%s "
+                    "dish=%s budget=%s",
+                    req.sessionId[:8], signals, q.area,
+                    q.signature_dish_tokens, q.budget_max_per_head_inr,
+                )
+
     db = _db()
 
     # Phase A — hard filter pass.
@@ -681,6 +702,15 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
         [b["finderSlug"] for b in backups],
         scores_summary, confidence,
     )
+
+    # v3.2b — write back to session (A3.1) so follow-up queries can refer
+    # back to the previous turn. Fails silently on Mongo error — session
+    # memory is a nice-to-have, never block scoring.
+    if req.sessionId:
+        from src.services.finder.session import append_to_session
+        await append_to_session(
+            req.sessionId, device_id, req.rawQuery, q, pick["finderSlug"],
+        )
 
     return RecommendResponse(
         pick=_to_out(pick),

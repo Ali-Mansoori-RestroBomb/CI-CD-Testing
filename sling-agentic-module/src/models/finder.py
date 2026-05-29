@@ -128,6 +128,15 @@ class Context(BaseModel):
 class RecommendRequest(BaseModel):
     rawQuery: str = Field(..., min_length=1)
     context: Context = Field(default_factory=Context)
+    sessionId: Optional[str] = Field(
+        default=None,
+        description=(
+            "Optional session identifier. When provided, the server tracks the "
+            "last N queries in finder_sessions and merges follow-up intents "
+            "('cheaper', 'in Lower Parel instead', 'different one') with the "
+            "previous query. Generated client-side; server doesn't validate it."
+        ),
+    )
 
 class BookingUrls(BaseModel):
     """All action-sheet URLs the PWA needs to render Call/Book/Directions/
