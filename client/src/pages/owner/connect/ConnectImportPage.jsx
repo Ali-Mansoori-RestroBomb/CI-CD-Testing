@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import UploadDropzone from './UploadDropzone.jsx';
-import { uploadImport, subscribeProgress } from '../../../api/connect.js';
+import MappingPreview from './MappingPreview.jsx';
+import { uploadImport, subscribeProgress, submitMapping, confirmImport } from '../../../api/connect.js';
 
 const PHASE_LABELS = {
   uploading: 'Uploading…',
@@ -21,6 +22,8 @@ export default function ConnectImportPage() {
   const [importId, setImportId] = useState(null);
   const [error, setError] = useState(null);
   const [needsConsent, setNeedsConsent] = useState(false);
+  const [preview, setPreview] = useState(null);
+  const [overrideMap, setOverrideMap] = useState({});
 
   async function handleStart() {
     setBusy(true);
@@ -34,6 +37,7 @@ export default function ConnectImportPage() {
         if (event === 'progress') {
           setPhase(data.phase);
           setProgress(data);
+          if (data.phase === 'mapping_required') setPreview(data);
         } else if (event === 'completed') {
           setPhase('completed');
           setProgress(data.totalRows != null ? { done: data.totalRows, total: data.totalRows } : data);
@@ -50,6 +54,21 @@ export default function ConnectImportPage() {
       } else {
         setError(e?.response?.data?.error || 'Upload failed. Please try again.');
       }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConfirmMapping() {
+    setBusy(true);
+    try {
+      if (Object.keys(overrideMap).length) {
+        await submitMapping(importId, { orders: overrideMap });
+      }
+      await confirmImport(importId);
+      setPreview(null);
+    } catch (e) {
+      setError(e?.response?.data?.error || 'Could not confirm mapping.');
     } finally {
       setBusy(false);
     }
@@ -114,6 +133,14 @@ export default function ConnectImportPage() {
             <p className="text-sm text-slate-600 mt-1">{progress.done.toLocaleString()} of {progress.total.toLocaleString()} rows</p>
           )}
         </div>
+      )}
+
+      {preview && (
+        <MappingPreview
+          preview={preview}
+          onChange={setOverrideMap}
+          onConfirm={handleConfirmMapping}
+        />
       )}
     </div>
   );
