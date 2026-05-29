@@ -47,10 +47,14 @@ function walk(dir) {
     const p = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+      // Test directories are not user-facing — they often hold negative
+      // assertions that the brand names DON'T render to the owner.
+      if (entry.name === '__tests__' || entry.name === '__mocks__') continue;
       walk(p);
       continue;
     }
     if (!/\.(js|jsx|ts|tsx|md|html|json|svelte|vue)$/i.test(entry.name)) continue;
+    if (/\.test\.(js|jsx|ts|tsx)$/i.test(entry.name)) continue;
     if (WHITELIST_PATH_FRAGMENTS.some((w) => p.includes(w))) continue;
 
     const text = fs.readFileSync(p, 'utf8').toLowerCase();
