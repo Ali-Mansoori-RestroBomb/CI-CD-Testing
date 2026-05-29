@@ -6,7 +6,7 @@
 
 **Architecture:** Node/Express extends existing Mongo models with a `source` tag and adds `/api/v1/connect/*` routes. Sling adds a single auditable `boundary.py` function that anonymises imported data into a Supabase `training_aggregates` table. POS detector framework supports 5 vendors at launch. New ingest is async (in-process job + Mongo-backed progress + SSE).
 
-**Tech Stack:** Node 20 + Express + Mongoose + Socket.IO (existing) · FastAPI + asyncpg + pydantic + pytest (existing) · multer + csv-parse + xlsx (new server deps) · happy-dom + Vitest + Supertest + mongodb-memory-server (test).
+**Tech Stack:** Node 20 + Express + Mongoose + Socket.IO (existing) · FastAPI + asyncpg + pydantic + pytest (existing) · multer + csv-parse + exceljs (new server deps; exceljs replaces xlsx, which has unfixed prototype-pollution + ReDoS CVEs) · happy-dom + Vitest + Supertest + mongodb-memory-server (test).
 
 **Spec:** `docs/superpowers/specs/2026-05-28-restrobomb-connect-ingest-foundation-design.md`
 
@@ -25,14 +25,25 @@
 
 ```bash
 cd server
-npm install --save multer@^1.4.5-lts.1 csv-parse@^5.5.0 xlsx@^0.20.2 papaparse@^5.4.1 zip-stream@^6.0.1 archiver@^7.0.1
+npm install --save multer@^1.4.5-lts.1 csv-parse@^5.5.0 csv-stringify@^6.4.6 exceljs@^4.4.0 papaparse@^5.4.1 archiver@^7.0.1
 npm install --save-dev mongodb-memory-server@^9.2.0
 ```
 
-- [ ] **Step 2: Verify no high/critical audit issues**
+Note: `exceljs` replaces `xlsx` (SheetJS) — `xlsx@0.18.5` is the last npm release and carries unfixed prototype-pollution + ReDoS CVEs that have no patched upstream. `exceljs` provides equivalent functionality without known high-severity advisories.
 
-Run: `npm audit --omit=dev`
-Expected: 0 high, 0 critical. If present, address before continuing.
+- [ ] **Step 2: Verify no NEW high/critical audit issues**
+
+Run before-and-after diff. The repo already has 16 pre-existing high-severity vulns transitively via `cashfree-pg` → `axios` that are not addressable here. The gate for this task is: **our newly-added deps must not increase the high/critical count**.
+
+```bash
+# Before installing, capture baseline:
+npm audit --omit=dev --json | jq '.metadata.vulnerabilities.high' > /tmp/audit-before.txt
+# (After installing the deps above)
+npm audit --omit=dev --json | jq '.metadata.vulnerabilities.high' > /tmp/audit-after.txt
+diff /tmp/audit-before.txt /tmp/audit-after.txt && echo "OK: no new high vulns"
+```
+
+Expected: diff returns nothing (count unchanged). If new highs appear, identify which new dep introduced them and either pin to an unaffected version or escalate.
 
 - [ ] **Step 3: Commit**
 
@@ -1728,7 +1739,7 @@ test('throws on too many rows', async () => {
 ```js
 // server/src/services/connect/parser.service.js
 import { parse as parseCsv } from 'csv-parse';
-import { read as readXlsx, utils as xlsxUtils } from 'xlsx';
+import ExcelJS from 'exceljs';
 import fs from 'node:fs';
 
 export async function parseFile({ filepath, mime, maxRows }) {
@@ -1758,13 +1769,23 @@ function parseCsvFile(filepath, maxRows) {
   });
 }
 
-function parseXlsx(filepath, maxRows) {
-  const wb = readXlsx(filepath, { type: 'file' });
-  const sheet = wb.Sheets[wb.SheetNames[0]];
-  const json = xlsxUtils.sheet_to_json(sheet, { defval: null });
-  if (json.length > maxRows) throw new Error('IMPORT_ROW_BUDGET_EXCEEDED');
-  const headers = json[0] ? Object.keys(json[0]) : [];
-  return { headers, rows: json };
+async function parseXlsx(filepath, maxRows) {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.readFile(filepath);
+  const sheet = wb.worksheets[0];
+  if (!sheet || sheet.rowCount === 0) return { headers: [], rows: [] };
+  if (sheet.rowCount - 1 > maxRows) throw new Error('IMPORT_ROW_BUDGET_EXCEEDED');
+  const headerRow = sheet.getRow(1);
+  const headers = headerRow.values.slice(1).map(v => (v == null ? '' : String(v)));   // exceljs values are 1-indexed
+  const rows = [];
+  sheet.eachRow({ includeEmpty: false }, (row, idx) => {
+    if (idx === 1) return;
+    const obj = {};
+    const vals = row.values.slice(1);
+    headers.forEach((h, i) => { obj[h] = vals[i] ?? null; });
+    rows.push(obj);
+  });
+  return { headers, rows };
 }
 ```
 
