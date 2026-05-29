@@ -27,12 +27,6 @@ const CustomerSchema = new Schema(
         timestamp: { type: Date, default: Date.now },
       },
     ],
-    /** Connect: origin of this customer record — native or imported from a third-party POS. */
-    source: {
-      kind: { type: String, enum: ['native', 'petpooja', 'tmbill', 'dotpe', 'posist', 'ristro365'], default: 'native', index: true },
-      importId: { type: Schema.Types.ObjectId, ref: 'ConnectImport', index: true },
-      importedAt: { type: Date },
-    },
   },
   { timestamps: true }
 );

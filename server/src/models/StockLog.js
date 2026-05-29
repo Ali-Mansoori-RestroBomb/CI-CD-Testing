@@ -20,12 +20,6 @@ const StockLogSchema = new Schema(
     referenceId: { type: Schema.Types.ObjectId },
     note: { type: String, maxlength: 500 },
     performedBy: { type: Schema.Types.ObjectId, ref: 'User' },
-    /** Connect: origin of this stock movement — native or imported from a third-party POS. */
-    source: {
-      kind: { type: String, enum: ['native', 'petpooja', 'tmbill', 'dotpe', 'posist', 'ristro365'], default: 'native', index: true },
-      importId: { type: Schema.Types.ObjectId, ref: 'ConnectImport', index: true },
-      importedAt: { type: Date },
-    },
   },
   { timestamps: true }
 );
