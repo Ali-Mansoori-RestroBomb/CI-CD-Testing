@@ -67,6 +67,42 @@ def _to_out(doc: dict) -> RestaurantOut:
 # ── Layer 1 — base filter + relaxation hierarchy ──────────────────────
 
 
+# v3.1 — Common Indian area-name spelling variants. Google Maps tags
+# inconsistently (Bhayander vs Bhayandar, Bandstand vs Band Stand). When a
+# user types one variant, the regex below matches either form by inserting
+# alternation at the ambiguous character class.
+def _area_spelling_pattern(area: str) -> str:
+    """Return a regex that matches common Indian-area spelling variants.
+
+    Examples:
+      'mira bhayander' → 'mira\\s+bhayand[ae]r' (matches both 'bhayander'
+       and 'bhayandar' since Google Maps + community use both)
+      'bandstand'      → 'band\\s*stand' (matches both 'Bandstand' and
+       'Band Stand')
+
+    Falls through to a literal regex-escaped string when no known variant
+    rule applies.
+    """
+    import re as _re
+    s = area.lower().strip()
+
+    # Apply variant substitutions on the lowercased input, then re-escape.
+    SUBSTITUTIONS = [
+        (r"bhayand[ae]r", r"bhayand[ae]r"),
+        (r"bhayand[ae]r", r"bhayand[ae]r"),
+        (r"khar\s*danda", r"khar\\s*danda"),
+        (r"band\s*stand", r"band\\s*stand"),
+        (r"bkc|bandra\s*kurla\s*(complex)?", r"(?:bkc|bandra[\\s-]+kurla(?:\\s+complex)?)"),
+        (r"jvpd", r"(?:jvpd|juhu)"),  # JVPD scheme is in Juhu area
+    ]
+    # If input has a known ambiguous variant, return the alt pattern. Otherwise,
+    # escape literally so unrelated regex chars don't blow up.
+    for trigger, replacement in SUBSTITUTIONS:
+        if _re.search(trigger, s):
+            return replacement
+    return _re.escape(area)
+
+
 # Umbrella mapping for specialty cuisines (used for relax_specialty).
 # TODO(v0-launch): expand from real specialty cluster analysis in Task 59.
 SPECIALTY_UMBRELLA = {
@@ -91,10 +127,13 @@ def build_base_filter(q: StructuredQuery) -> dict[str, Any]:
     f: dict[str, Any] = {"city": "mumbai", "status": "active"}
 
     # Area — case-insensitive substring on area or subArea. NEVER relaxed.
+    # v3.1: Indian area names have common spelling variants that Google Maps
+    # tags inconsistently. Normalise to a pattern that matches both.
     if q.area:
+        area_pattern = _area_spelling_pattern(q.area)
         f["$or"] = [
-            {"area": {"$regex": q.area, "$options": "i"}},
-            {"subArea": {"$regex": q.area, "$options": "i"}},
+            {"area": {"$regex": area_pattern, "$options": "i"}},
+            {"subArea": {"$regex": area_pattern, "$options": "i"}},
         ]
 
     # Budget — perHeadInr ≤ budget × 1.2 tolerance. Allow docs with no perHeadInr
@@ -138,6 +177,12 @@ def build_base_filter(q: StructuredQuery) -> dict[str, Any]:
     # to a hard filter.
     # if q.group_size_exact:
     #     f["attributes.group_size_max"] = {"$gte": q.group_size_exact}
+
+    # v3.1 — bar_required. Hard filter on attributes.bar=True.
+    # NEVER relaxed (pub queries must return pub-type venues, not random
+    # places with thin signal).
+    if q.bar_required:
+        f["attributes.bar"] = True
 
     return f
 

@@ -196,20 +196,51 @@ def _rules_seating(s: str) -> list[str]:
     return out
 
 
-# Group size — "for 6 people", "table for 4", "party of 8"
+# Group size — "for 6 people", "table for 4", "party of 8", plus the v3.1
+# additions: "4 friends", "4 of us", "we are 4", "X people", "X guys",
+# "X girls" — common natural-language phrasings real users send.
 GROUP_SIZE_PATTERN = re.compile(
     r"\b(?:for|group\s+of|party\s+of|family\s+of|bachelor\s+for|table\s+for)\s+(\d+)\b",
+    re.IGNORECASE,
+)
+GROUP_SIZE_FRIENDS_PATTERN = re.compile(
+    # "4 friends", "4 of us", "4 of my friends", "4 people", "4 guys",
+    # "4 girls", "4 colleagues". The leading digit must be a small number to
+    # avoid swallowing year/budget mentions.
+    r"\b(\d{1,2})\s+(?:friends?|of\s+us|of\s+my\s+friends?|people|guys?|girls?|gals?|colleagues?|cousins?|mates?)\b",
+    re.IGNORECASE,
+)
+GROUP_SIZE_WE_ARE_PATTERN = re.compile(
+    # "we are 4", "we're 4", "there are 4 of us"
+    r"\b(?:we\s+(?:are|'re)|there\s+are)\s+(\d{1,2})(?:\s+of\s+us)?\b",
     re.IGNORECASE,
 )
 
 
 def _rules_group_size(s: str) -> int | None:
-    m = GROUP_SIZE_PATTERN.search(s)
-    if m:
-        n = int(m.group(1))
-        if 1 <= n <= 50:
-            return n
+    for pat in (GROUP_SIZE_PATTERN, GROUP_SIZE_FRIENDS_PATTERN, GROUP_SIZE_WE_ARE_PATTERN):
+        m = pat.search(s)
+        if m:
+            n = int(m.group(1))
+            if 1 <= n <= 50:
+                return n
     return None
+
+
+# v3.1 — Bar / pub / drinks detection. Anything in this list means the user
+# wants a venue with `attributes.bar = True` — applied as a hard Mongo filter.
+# Kept conservative: "drinks" alone is ambiguous (could mean soft drinks),
+# so we require a stronger signal: pub/bar/lounge/cocktails/beer/etc.
+BAR_REQUIRED_PATTERN = re.compile(
+    r"\b(?:pub|bar|lounge|sports\s+bar|cocktail|cocktails|drinks\s+(?:and|with)|"
+    r"happy\s+hour|beer|wine|whisky|whiskey|scotch|cocktails?\s+menu|"
+    r"speakeasy|micro\s*brewery|brewpub|gastropub|booze)\b",
+    re.IGNORECASE,
+)
+
+
+def _rules_bar_required(s: str) -> bool:
+    return bool(BAR_REQUIRED_PATTERN.search(s))
 
 
 # Dietary strict — closed vocab matching enrichment.dietary_nuance
@@ -227,6 +258,16 @@ DIETARY_KEYWORDS = [
     ("satvik", "sattvic"),
     ("noog", "no_onion_garlic"),
     ("vegan", "vegan_options"),
+    # v3.1 (2026-05-29) — non-veg signal. Users who say "non veg" want meat
+    # options available; "veg" alone is too ambiguous (could mean "I'm OK
+    # with veg" or "must be veg") so we don't tag it here — pure_veg already
+    # covers the strict case.
+    ("non vegetarian", "has_meat_options"),
+    ("non-vegetarian", "has_meat_options"),
+    ("non veg", "has_meat_options"),
+    ("non-veg", "has_meat_options"),
+    ("meat options", "has_meat_options"),
+    ("with meat", "has_meat_options"),
 ]
 
 
@@ -388,6 +429,8 @@ def understand(raw: str) -> StructuredQuery:
     rule_dietary_strict = _rules_dietary_strict(raw)
     rule_indian_occasion = _rules_indian_occasion(raw)
     rule_must_be_open_now = _rules_must_be_open_now(raw)
+    # v3.1 — bar/pub/drinks detection
+    rule_bar_required = _rules_bar_required(raw)
 
     try:
         api_key = os.environ.get("ANTHROPIC_API_KEY", "")
@@ -416,6 +459,8 @@ def understand(raw: str) -> StructuredQuery:
         # from being rejected by the confidence floor.
         # v3: budget/seating/group/dietary/indian_occasion also flip strict
         # — these are explicit hard constraints, not vibes.
+        # v3.1: bar_required is also a hard ask — when user says "pub" they
+        # mean a venue with attributes.bar=True; never relaxed.
         strict = bool(
             dishes or activities or specialty
             or rule_budget is not None
@@ -423,6 +468,7 @@ def understand(raw: str) -> StructuredQuery:
             or rule_group_size_exact is not None
             or rule_dietary_strict
             or rule_indian_occasion
+            or rule_bar_required
         )
 
         return StructuredQuery(
@@ -446,6 +492,8 @@ def understand(raw: str) -> StructuredQuery:
             dietary_strict=rule_dietary_strict,
             indian_occasion=rule_indian_occasion,
             must_be_open_now=rule_must_be_open_now,
+            # v3.1
+            bar_required=rule_bar_required,
         )
     except Exception as e:
         log.warning("claude failed (%s) — falling back to rules", e)
@@ -461,6 +509,7 @@ def understand(raw: str) -> StructuredQuery:
             rule_dietary_strict=rule_dietary_strict,
             rule_indian_occasion=rule_indian_occasion,
             rule_must_be_open_now=rule_must_be_open_now,
+            rule_bar_required=rule_bar_required,
         )
 
 
@@ -500,6 +549,7 @@ def _rule_based_parse(
     rule_dietary_strict: list[str] | None = None,
     rule_indian_occasion: str | None = None,
     rule_must_be_open_now: bool | None = None,
+    rule_bar_required: bool | None = None,
 ) -> StructuredQuery:
     s = raw.lower()
     mood = [m for m, words in MOOD_WORDS.items() if any(w in s for w in words)]
@@ -558,9 +608,13 @@ def _rule_based_parse(
     must_be_open_now = (
         rule_must_be_open_now if rule_must_be_open_now is not None else _rules_must_be_open_now(raw)
     )
+    bar_required = (
+        rule_bar_required if rule_bar_required is not None else _rules_bar_required(raw)
+    )
 
     # Audience is a softer signal — see notes in understand() above.
     # v3: budget/seating/group/dietary/indian_occasion also flip strict.
+    # v3.1: bar_required is a hard ask too.
     strict = bool(
         dishes or activities or specialty
         or budget is not None
@@ -568,6 +622,7 @@ def _rule_based_parse(
         or group_size_exact is not None
         or dietary_strict
         or indian_occasion
+        or bar_required
     )
 
     return StructuredQuery(
@@ -590,4 +645,5 @@ def _rule_based_parse(
         dietary_strict=dietary_strict,
         indian_occasion=indian_occasion,
         must_be_open_now=must_be_open_now,
+        bar_required=bar_required,
     )

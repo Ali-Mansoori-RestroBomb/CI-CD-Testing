@@ -247,6 +247,15 @@ def _score_components(attrs: dict, sources: dict, q: StructuredQuery, slug: str)
     doc_occ = attrs.get("indian_occasions") or []
     comps["occasion_fit"] = 1.0 if (q.indian_occasion and q.indian_occasion in doc_occ) else 0.0
 
+    # v3.1 — Activity match bonus. When the query mentions a specific
+    # activity (cricket/karaoke/live music), docs whose enrichment tagged
+    # them with that activity should outrank generic ones. This is what
+    # closes the Worli-cricket gap — TAP Resto Bar has activities=
+    # ['sports_screening'], a generic Asian restaurant doesn't.
+    doc_acts = set(attrs.get("activities") or [])
+    qa = set(q.activity_tokens or [])
+    comps["activity_match"] = float(len(qa & doc_acts))
+
     doc_diet = set(attrs.get("dietary_nuance") or [])
     qd = set(q.dietary_strict or [])
     comps["dietary_fit"] = 1.0 if (qd and qd.issubset(doc_diet)) else 0.0
@@ -299,6 +308,9 @@ def score_one(doc: dict, q: StructuredQuery) -> dict:
         + COHORT_QUALITY_WEIGHT * comps["cohort_quality"]
         + SPECIALTY_STRENGTH_WEIGHT * comps["specialty_strength"]
         + NEGATIVE_SIGNAL_PENALTY * comps["negative_signal_count"]
+        # v3.1 — heavy bonus for activity match. Same weight as dish match
+        # because "cricket screening" is as specific an ask as "dal makhani".
+        + 3.0 * comps["activity_match"]
     )
 
     raw_score = trust + indian_context

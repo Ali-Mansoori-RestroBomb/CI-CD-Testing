@@ -98,6 +98,15 @@ class StructuredQuery(BaseModel):
         default=False,
         description="True if query implies 'right now / tonight / open now'.",
     )
+    # ── v3.1 (2026-05-29) — drinking + non-veg + group-of-friends gaps ──
+    bar_required: bool = Field(
+        default=False,
+        description=(
+            "True when the query asks for a pub / bar / cocktails / drinks / "
+            "lounge / sports-bar venue. Hard-filtered on attributes.bar=True at "
+            "Layer 1 (never relaxed)."
+        ),
+    )
 
 class Context(BaseModel):
     lat: Optional[float] = None
