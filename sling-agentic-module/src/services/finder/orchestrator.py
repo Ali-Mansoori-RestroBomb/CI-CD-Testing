@@ -193,13 +193,43 @@ def _area_spelling_pattern(area: str) -> str:
     s = area.lower().strip()
 
     # Apply variant substitutions on the lowercased input, then re-escape.
+    # v3.2c — expanded to cover the common Mumbai naming inconsistencies.
     SUBSTITUTIONS = [
-        (r"bhayand[ae]r", r"bhayand[ae]r"),
-        (r"bhayand[ae]r", r"bhayand[ae]r"),
-        (r"khar\s*danda", r"khar\\s*danda"),
-        (r"band\s*stand", r"band\\s*stand"),
-        (r"bkc|bandra\s*kurla\s*(complex)?", r"(?:bkc|bandra[\\s-]+kurla(?:\\s+complex)?)"),
-        (r"jvpd", r"(?:jvpd|juhu)"),  # JVPD scheme is in Juhu area
+        # Mira-Bhayander cluster (Google tags both spellings inconsistently)
+        (r"bhayand[ae]r|mira\s+(bhayand[ae]r|road)", r"(?:bhayand[ae]r|mira(?:\s+road)?)"),
+        # Bandra family
+        (r"bandra\s*kurla|bkc", r"(?:bkc|bandra[\s-]+kurla(?:\s+complex)?|bandra\s+east)"),
+        (r"bandstand|band\s+stand", r"band\s*stand"),
+        (r"bandra\s+west|bandra\s+w\b|bandra-west", r"bandra[\s\-]*west"),
+        (r"bandra\s+east|bandra\s+e\b|bandra-east", r"bandra[\s\-]*east"),
+        # Khar family
+        (r"khar\s*danda|khardanda", r"khar[\s-]*danda"),
+        (r"khar\s+west|khar\s+w\b|khar-west", r"khar[\s\-]*west"),
+        (r"khar\s+east|khar\s+e\b|khar-east", r"khar[\s\-]*east"),
+        # Vile Parle / Parle
+        (r"vile\s+parle|parle(?:\s+east|\s+west)?", r"vile\s+parle"),
+        # Bandra/Andheri W/E common abbreviations
+        (r"andheri\s+west|andheri\s+w\b|andheri-west", r"andheri[\s\-]*west"),
+        (r"andheri\s+east|andheri\s+e\b|andheri-east", r"andheri[\s\-]*east"),
+        (r"borivali|borivli", r"boriv[ai]li"),
+        (r"goregaon|gorgaon|goregaoun", r"goreg[ao]on"),
+        # Lower Parel / Worli / Mahalakshmi typo variants
+        (r"mahalaxmi|mahalakshmi", r"mahala[xks]+hmi"),
+        (r"lower\s+parel|parel|lp\b", r"(?:lower\s+parel|parel)"),
+        # Powai variants
+        (r"powai|hiranandani", r"(?:powai|hiranandani)"),
+        # Versova/Juhu/JVPD/Lokhandwala
+        (r"jvpd|juhu", r"(?:jvpd|juhu)"),
+        (r"lokhandwala|lokhand", r"lokhand(?:wala)?"),
+        (r"versova|7\s+bungalows|four\s+bungalows", r"(?:versova|[47]\s+bungalows)"),
+        # Navi Mumbai
+        (r"navi\s+mumbai|new\s+mumbai", r"navi\s+mumbai"),
+        (r"vashi|sanpada|kopar", r"(?:vashi|sanpada|kopar)"),
+        # Marine Lines / Drive / Fort family
+        (r"marine\s+(lines|drive)|m\s*lines", r"marine\s+(?:lines|drive)"),
+        # Kemps Corner / Walkeshwar variants
+        (r"kemps?\s+corner", r"kemps?\s+corner"),
+        (r"colaba|cuffe\s+parade", r"(?:colaba|cuffe\s+parade)"),
     ]
     # If input has a known ambiguous variant, return the alt pattern. Otherwise,
     # escape literally so unrelated regex chars don't blow up.

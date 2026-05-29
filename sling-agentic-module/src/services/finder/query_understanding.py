@@ -314,8 +314,15 @@ def _rules_group_size(s: str) -> int | None:
 # wants a venue with `attributes.bar = True` — applied as a hard Mongo filter.
 # Kept conservative: "drinks" alone is ambiguous (could mean soft drinks),
 # so we require a stronger signal: pub/bar/lounge/cocktails/beer/etc.
+#
+# v3.2c — added "with drinks", "for drinks", "have drinks" patterns to
+# catch "family dinner with drinks in Andheri" type queries where the
+# user obviously wants a venue serving alcohol but the original pattern
+# (drinks AND/WITH X) missed it because "with" came BEFORE "drinks".
 BAR_REQUIRED_PATTERN = re.compile(
-    r"\b(?:pub|bar|lounge|sports\s+bar|cocktail|cocktails|drinks\s+(?:and|with)|"
+    r"\b(?:pub|bar|lounge|sports\s+bar|cocktail|cocktails|"
+    r"(?:with|for|have|having|grab(?:bing)?|order(?:ing)?|order\s+some)\s+(?:a\s+)?(?:few\s+)?drinks?|"
+    r"drinks\s+(?:and|with)|"
     r"happy\s+hour|beer|wine|whisky|whiskey|scotch|cocktails?\s+menu|"
     r"speakeasy|micro\s*brewery|brewpub|gastropub|booze)\b",
     re.IGNORECASE,

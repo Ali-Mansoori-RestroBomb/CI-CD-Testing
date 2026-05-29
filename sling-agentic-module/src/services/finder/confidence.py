@@ -60,10 +60,14 @@ def _humanise_token(t: str) -> str:
 
 
 def explain_no_match(q: StructuredQuery) -> dict[str, str]:
-    """Generate an honest empty-state response based on what the query asked for.
+    """Generate an honest empty-state response with actionable next steps.
 
-    Returns a dict with `headline` (the gap we lack data on) and `subline`
-    (what to do next). The PWA renders these verbatim.
+    Returns a dict with `headline` (what's missing) and `subline` (specific
+    things the user can do — drop a filter, change area, etc.). The PWA
+    renders these verbatim.
+
+    v3.2c (A4.4) — the subline now names the specific constraint to relax
+    rather than generic 'refine and try again' copy.
     """
     missing: list[str] = []
 
@@ -75,12 +79,42 @@ def explain_no_match(q: StructuredQuery) -> dict[str, str]:
     if q.specialty_cuisine_token:
         missing.append(f"{q.specialty_cuisine_token} cuisine")
 
+    # Build the actionable subline based on what constraints are active.
+    # Prioritise the most-likely-relaxable constraint first.
+    suggestions: list[str] = []
+    if q.budget_max_per_head_inr:
+        suggestions.append(f"raise the budget above ₹{q.budget_max_per_head_inr}")
+    if q.seating_required:
+        seat_label = " or ".join(q.seating_required).replace("_", " ")
+        suggestions.append(f"drop the {seat_label} filter")
+    if q.dietary_strict:
+        diet_label = " + ".join(t.replace("_", " ") for t in q.dietary_strict)
+        suggestions.append(f"loosen the {diet_label} filter")
+    if q.bar_required:
+        suggestions.append("try a restaurant without a full bar")
+    if q.area and (q.signature_dish_tokens or q.specialty_cuisine_token):
+        suggestions.append(f"try a different area than {q.area}")
+    if q.must_be_open_now:
+        suggestions.append("try a different time of day")
+
     if missing:
         focus = " · ".join(missing)
         area_clause = f" in {q.area}" if q.area else " in this area"
+        subline = (
+            "try: " + " · ".join(suggestions[:2])
+            if suggestions
+            else "try a different area or drop a filter"
+        )
         return {
             "headline": f"we don't have great {focus} data{area_clause} yet",
-            "subline": "here are the closest matches on general vibe — or refine and try again",
+            "subline": subline,
+        }
+
+    # No specific missing-attribute story — fall back to constraint-driven copy
+    if suggestions:
+        return {
+            "headline": "no great match for these exact constraints",
+            "subline": "try: " + " · ".join(suggestions[:2]),
         }
     return {
         "headline": "no great match for this exact vibe",
