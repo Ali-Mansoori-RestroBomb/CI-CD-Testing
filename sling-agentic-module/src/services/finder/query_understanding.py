@@ -772,6 +772,8 @@ def understand(raw: str) -> StructuredQuery:
             must_be_open_now=rule_must_be_open_now,
             # v3.1
             bar_required=rule_bar_required,
+            # v3.2b
+            festival_token=rule_festival,
         )
     except Exception as e:
         log.warning("claude failed (%s) — falling back to rules", e)
@@ -949,4 +951,5 @@ def _rule_based_parse(
         indian_occasion=indian_occasion,
         must_be_open_now=must_be_open_now,
         bar_required=bar_required,
+        festival_token=_rules_festival(raw),
     )

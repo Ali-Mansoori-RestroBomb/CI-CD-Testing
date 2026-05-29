@@ -107,6 +107,17 @@ class StructuredQuery(BaseModel):
             "Layer 1 (never relaxed)."
         ),
     )
+    # ── v3.2b (2026-05-29) — festival/season awareness ──
+    festival_token: Optional[str] = Field(
+        default=None,
+        description=(
+            "Festival mentioned in the query (e.g. 'diwali', 'eid_ramzan', "
+            "'holi', 'christmas'). When set, the scorer applies a +0.6 to "
+            "+1.5 boost to docs whose enrichment matches the festival's "
+            "associated cuisine/dish/dietary attributes. See "
+            "services/finder/calendar.py for the mapping."
+        ),
+    )
 
 class Context(BaseModel):
     lat: Optional[float] = None

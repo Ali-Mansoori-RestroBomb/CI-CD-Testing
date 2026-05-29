@@ -376,6 +376,16 @@ def score_one(
     comps["distance_factor"] = dist_factor
     comps["distance_km"] = distance_km
 
+    # v3.2b — festival boost. When user explicitly named a festival OR
+    # we're currently inside a festival window, boost matching docs.
+    # Explicit query festival takes precedence; falls back to the active
+    # window otherwise.
+    from src.services.finder.calendar import current_festival, festival_boost_for_doc
+    festival_key = q.festival_token or current_festival()
+    festival_factor = festival_boost_for_doc(festival_key, attrs)
+    comps["festival_boost"] = festival_factor
+    comps["festival_key"] = festival_key
+
     trust = (
         DISH_MATCH_WEIGHT * comps["dish_match"]
         + SPECIALTY_MATCH_WEIGHT * comps["specialty_match"]
@@ -411,12 +421,18 @@ def score_one(
     # of how confident the LLM was about the place's vibe.
     score += dist_factor
 
+    # v3.2b — festival boost also added post-confidence. Calendar-aware
+    # signal is real signal — shouldn't get dampened by LLM uncertainty.
+    score += festival_factor
+
     return {
         "score": score,
         "trust": trust,
         "indian_context": indian_context,
         "distance_factor": dist_factor,
         "distance_km": distance_km,
+        "festival_boost": festival_factor,
+        "festival_key": festival_key,
         "enrichment_conf": enrich_conf,
         "breakdown": comps,
     }
