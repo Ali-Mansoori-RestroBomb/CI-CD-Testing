@@ -23,9 +23,9 @@ test('returns zero totals for empty restaurant', async () => {
 test('aggregates revenue + topItem + busiestDay + busiestHour', async () => {
   const rid = new mongoose.Types.ObjectId();
   await Order.create([
-    { restaurantId: rid, orderNumber: 'O1', orderType: 'dine_in', total: 100, items: [{ name: 'Tea', quantity: 2, price: 50 }], createdAt: new Date('2026-05-04T08:00:00Z') }, // Mon 8am UTC
-    { restaurantId: rid, orderNumber: 'O2', orderType: 'dine_in', total: 200, items: [{ name: 'Tea', quantity: 1, price: 200 }], createdAt: new Date('2026-05-05T20:00:00Z') }, // Tue 8pm UTC
-    { restaurantId: rid, orderNumber: 'O3', orderType: 'dine_in', total: 300, items: [{ name: 'Coffee', quantity: 1, price: 300 }], createdAt: new Date('2026-05-05T20:30:00Z') }, // Tue 8pm UTC
+    { restaurantId: rid, orderNumber: 'O1', orderType: 'dine_in', externalOrderId: 'EXT-1', total: 100, items: [{ name: 'Tea', quantity: 2, price: 50 }], createdAt: new Date('2026-05-04T08:00:00Z') }, // Mon 8am UTC
+    { restaurantId: rid, orderNumber: 'O2', orderType: 'dine_in', externalOrderId: 'EXT-2', total: 200, items: [{ name: 'Tea', quantity: 1, price: 200 }], createdAt: new Date('2026-05-05T20:00:00Z') }, // Tue 8pm UTC
+    { restaurantId: rid, orderNumber: 'O3', orderType: 'dine_in', externalOrderId: 'EXT-3', total: 300, items: [{ name: 'Coffee', quantity: 1, price: 300 }], createdAt: new Date('2026-05-05T20:30:00Z') }, // Tue 8pm UTC
   ]);
   const out = await buildFirstPulse(rid);
   expect(out.revenueTotal).toBe(600);
