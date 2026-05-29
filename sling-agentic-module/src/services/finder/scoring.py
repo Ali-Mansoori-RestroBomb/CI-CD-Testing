@@ -49,6 +49,19 @@ COHORT_QUALITY_WEIGHT = 1.0
 SPECIALTY_STRENGTH_WEIGHT = 1.5
 NEGATIVE_SIGNAL_PENALTY = -1.5
 
+# ── v3.2 (2026-05-29) — Near-me location-aware weighting ───────────────
+# In Mumbai, 5km = 1 hour in traffic. Users care a lot about proximity.
+# Formula:
+#   within 1km          → +1.0 (strong boost — walk-friendly)
+#   1 to 3km            → 0    (neutral — short ride)
+#   3 to 10km           → -0.5 × (distance_km - 3)
+#   beyond 10km         → -3.5 (capped — basically unsearchable)
+# Applied only when the request includes context.lat/lng (else no-op).
+DISTANCE_NEAR_BOOST = 1.0       # within 1km
+DISTANCE_NEUTRAL_KM = 3.0       # tolerance — no penalty under this
+DISTANCE_FAR_PENALTY_PER_KM = -0.5
+DISTANCE_MAX_PENALTY = -3.5     # cap so distance can't dominate quality
+
 # In-process per-request cache for first_party_lift Supabase counts.
 # Same doc may be scored many times for the same query (rare in v0 but
 # scoring is called for every doc in a candidate set, and the orchestrator
@@ -277,17 +290,86 @@ def _score_components(attrs: dict, sources: dict, q: StructuredQuery, slug: str)
     return comps
 
 
-def score_one(doc: dict, q: StructuredQuery) -> dict:
-    """v3 trust + Indian context scorer.
+def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """Great-circle distance between two lat/lng points in kilometres."""
+    R = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lng2 - lng1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * R * math.asin(math.sqrt(a))
+
+
+def _distance_factor(doc: dict, user_lat: float | None, user_lng: float | None) -> tuple[float, float | None]:
+    """v3.2 — distance-based score adjustment when user location is known.
+
+    Returns (factor_value, distance_km) where factor_value is the additive
+    score component (positive = boost, negative = penalty) and distance_km
+    is the haversine distance (or None when unknown).
+
+    Formula per the spec:
+      0 <= d < 1km    → +1.0
+      1 <= d < 3km    → 0
+      3 <= d < 10km   → -0.5 × (d - 3)
+      d >= 10km       → -3.5 (capped)
+    """
+    if user_lat is None or user_lng is None:
+        return 0.0, None
+
+    geo = doc.get("geo") or {}
+    coords = geo.get("coordinates") if isinstance(geo, dict) else None
+    if not coords or len(coords) != 2:
+        return 0.0, None
+
+    lng, lat = coords  # GeoJSON ordering
+    if not (isinstance(lat, (int, float)) and isinstance(lng, (int, float))):
+        return 0.0, None
+    if lat == 0.0 or lng == 0.0:
+        # Zomato-only docs (with lat=0 from JSON-LD parser) — skip distance
+        return 0.0, None
+
+    d_km = _haversine_km(user_lat, user_lng, lat, lng)
+
+    if d_km < 1.0:
+        return DISTANCE_NEAR_BOOST, d_km
+    if d_km < DISTANCE_NEUTRAL_KM:
+        return 0.0, d_km
+    raw_penalty = DISTANCE_FAR_PENALTY_PER_KM * (d_km - DISTANCE_NEUTRAL_KM)
+    return max(DISTANCE_MAX_PENALTY, raw_penalty), d_km
+
+
+def score_one(
+    doc: dict,
+    q: StructuredQuery,
+    user_lat: float | None = None,
+    user_lng: float | None = None,
+) -> dict:
+    """v3 trust + Indian context scorer (v3.2 adds distance factor).
 
     Returns {"score": float, "breakdown": {component_name: raw_value, ...}}
     plus weighted partials for explainability.
+
+    Distance factor only applies when the query is AREA-LESS (user said
+    "near me" / "best biryani" without an area). When the user explicitly
+    named an area ("biryani in andheri"), they've already accepted the
+    distance — penalising it would create no_match for legitimate
+    cross-area queries. Boost still applies (within 1km is always a win).
     """
     attrs = doc.get("attributes") or {}
     sources = doc.get("sources") or {}
     slug = doc.get("finderSlug") or ""
 
     comps = _score_components(attrs, sources, q, slug)
+
+    # v3.2 distance factor:
+    # - If user named an area → only the +1km boost applies (no penalty)
+    # - If query is area-less → full +1km boost / -0.5/km penalty applies
+    dist_factor, distance_km = _distance_factor(doc, user_lat, user_lng)
+    if q.area and dist_factor < 0:
+        # User explicitly chose this area — don't penalise distance.
+        dist_factor = 0.0
+    comps["distance_factor"] = dist_factor
+    comps["distance_km"] = distance_km
 
     trust = (
         DISH_MATCH_WEIGHT * comps["dish_match"]
@@ -319,20 +401,36 @@ def score_one(doc: dict, q: StructuredQuery) -> dict:
     enrich_conf = (attrs.get("enrichment") or {}).get("confidence", 0.5)
     score = raw_score * max(0.3, float(enrich_conf or 0.5))
 
+    # v3.2 — distance factor is added AFTER the confidence multiplier so
+    # it doesn't get dampened. Being 500m away is a strong signal regardless
+    # of how confident the LLM was about the place's vibe.
+    score += dist_factor
+
     return {
         "score": score,
         "trust": trust,
         "indian_context": indian_context,
+        "distance_factor": dist_factor,
+        "distance_km": distance_km,
         "enrichment_conf": enrich_conf,
         "breakdown": comps,
     }
 
 
-def score_candidates(docs: list[dict], q: StructuredQuery) -> list[dict]:
-    """Score every candidate and return sorted descending."""
+def score_candidates(
+    docs: list[dict],
+    q: StructuredQuery,
+    user_lat: float | None = None,
+    user_lng: float | None = None,
+) -> list[dict]:
+    """Score every candidate and return sorted descending.
+
+    user_lat/user_lng come from the RecommendRequest.context — when present,
+    proximity boosts apply.
+    """
     enriched = []
     for d in docs:
-        s = score_one(d, q)
+        s = score_one(d, q, user_lat=user_lat, user_lng=user_lng)
         enriched.append({**d, "_score": s})
     enriched.sort(key=lambda d: d["_score"]["score"], reverse=True)
     return enriched

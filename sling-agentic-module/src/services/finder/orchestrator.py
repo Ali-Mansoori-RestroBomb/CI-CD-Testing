@@ -290,6 +290,30 @@ def build_base_filter(q: StructuredQuery) -> dict[str, Any]:
     if q.bar_required:
         f["attributes.bar"] = True
 
+    # v3.2 — When query is area-less but has specific dish/activity/specialty
+    # tokens, narrow the candidate pool at Mongo level. Otherwise the limit=100
+    # returns 100 random docs and the scorer can't find the actual matches
+    # buried elsewhere in the catalog. With area present, the area filter
+    # already does this narrowing implicitly.
+    if not q.area:
+        attr_or_clauses: list[dict] = []
+        if q.signature_dish_tokens:
+            attr_or_clauses.append(
+                {"attributes.signature_dishes": {"$in": q.signature_dish_tokens}}
+            )
+        if q.activity_tokens:
+            attr_or_clauses.append(
+                {"attributes.activities": {"$in": q.activity_tokens}}
+            )
+        if q.specialty_cuisine_token:
+            attr_or_clauses.append(
+                {"attributes.specialty_cuisine": q.specialty_cuisine_token}
+            )
+        if attr_or_clauses:
+            # Match docs that satisfy ANY of these specific-attribute filters.
+            # Use $and to combine with existing $or area patterns cleanly.
+            f["$and"] = f.get("$and", []) + [{"$or": attr_or_clauses}]
+
     return f
 
 
@@ -553,8 +577,15 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
         )
         return _no_match_response(q, rec_id, alternatives=[], relaxed=relaxed_steps)
 
-    # Phase B — trust + Indian context scoring among survivors
-    ranked = score_candidates(docs, q)
+    # Phase B — trust + Indian context scoring among survivors.
+    # v3.2: pass user lat/lng so near-me boost / distance penalty kick in
+    # when the PWA sends device location. Anonymous queries (no location)
+    # get a 0 distance factor — no behavioural change.
+    ranked = score_candidates(
+        docs, q,
+        user_lat=req.context.lat,
+        user_lng=req.context.lng,
+    )
     top = ranked[0]
     top_score_val = top["_score"]["score"]
 
