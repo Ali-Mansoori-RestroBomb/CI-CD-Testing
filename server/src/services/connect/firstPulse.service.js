@@ -1,6 +1,9 @@
 import Order from '../../models/Order.js';
+import mongoose from 'mongoose';
 
 export async function buildFirstPulse(restaurantId) {
+  // Aggregation pipelines don't auto-cast strings → ObjectId; coerce once here.
+  restaurantId = mongoose.Types.ObjectId.isValid(restaurantId) ? new mongoose.Types.ObjectId(restaurantId) : restaurantId;
   const [totals, topItem, busiestDay, busiestHour] = await Promise.all([
     aggregateTotals(restaurantId),
     findTopItem(restaurantId),
