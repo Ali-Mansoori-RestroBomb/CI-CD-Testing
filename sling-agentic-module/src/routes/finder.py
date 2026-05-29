@@ -11,6 +11,7 @@ from src.services.finder.orchestrator import recommend as recommend_svc
 from src.services.finder.feedback import submit_feedback as feedback_svc, get_score as score_svc
 from src.services.finder.restaurant_detail import get_restaurant as get_restaurant_svc
 from src.services.finder.admin import kpi_summary
+from src.services.finder.trending import get_trending as trending_svc
 
 
 def _require_admin(x_finder_admin_token: str | None = Header(default=None)):
@@ -85,6 +86,34 @@ async def restaurant_detail(slug: str):
     if not doc:
         raise HTTPException(status_code=404, detail="not found")
     return doc
+
+
+@router.get("/trending")
+async def trending(
+    area: str | None = None,
+    limit: int = 10,
+    lat: float | None = None,
+    lng: float | None = None,
+):
+    """Cold-start landing data. Returns top `limit` (default 10) trending
+    picks weighted by community tags + cross-source presence + freshness +
+    enrichment quality + festival calendar.
+
+    Query params:
+      area  — optional area filter (Bandra, Andheri, etc.)
+      limit — max picks to return (default 10, cap 50)
+      lat   — user latitude for proximity-aware ordering
+      lng   — user longitude for proximity-aware ordering
+
+    Cached for 1 hour per (area or "ALL") when lat/lng absent.
+    """
+    if limit < 1 or limit > 50:
+        limit = 10
+    return {
+        "picks": await trending_svc(
+            area=area, limit=limit, user_lat=lat, user_lng=lng,
+        ),
+    }
 
 
 @router.get("/admin/kpi", dependencies=[Depends(_require_admin)])
