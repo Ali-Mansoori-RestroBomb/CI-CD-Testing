@@ -71,3 +71,36 @@ test('printOrderReceipt runs for orders with no dataOrigin (legacy rows)', async
   await printOrderReceipt(order, baseRestaurant);
   expect(PrintJob.create).toHaveBeenCalled();
 });
+
+// ─── Parametrised over all 5 imported dataOrigin.kind values ─────────────────
+
+const IMPORTED_KINDS = ['petpooja', 'tmbill', 'dotpe', 'posist', 'ristro365'];
+
+for (const kind of IMPORTED_KINDS) {
+  test(`printOrderReceipt skips for dataOrigin.kind = '${kind}'`, async () => {
+    vi.clearAllMocks();
+    const order = {
+      _id: `skip-${kind}`,
+      dataOrigin: { kind },
+      orderNumber: `ORD-SKIP-${kind}`,
+      items: [{ name: 'X', quantity: 1, price: 10 }],
+      total: 10,
+    };
+    await printOrderReceipt(order, baseRestaurant);
+    expect(PrintJob.create).not.toHaveBeenCalled();
+  });
+}
+
+test('printOrderReceipt with dataOrigin.kind = "native" (explicit) → NOT skipped', async () => {
+  vi.clearAllMocks();
+  const order = { _id: 'native-e', dataOrigin: { kind: 'native' }, orderNumber: 'ORD-NAT', items: [{ name: 'X', quantity: 1, price: 10 }], total: 10 };
+  await printOrderReceipt(order, baseRestaurant);
+  expect(PrintJob.create).toHaveBeenCalled();
+});
+
+test('printOrderReceipt with dataOrigin undefined (legacy data) → NOT skipped', async () => {
+  vi.clearAllMocks();
+  const order = { _id: 'legacy-e', orderNumber: 'ORD-LEG', items: [{ name: 'X', quantity: 1, price: 10 }], total: 10 };
+  await printOrderReceipt(order, baseRestaurant);
+  expect(PrintJob.create).toHaveBeenCalled();
+});

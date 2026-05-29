@@ -19,17 +19,18 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+const restaurant = {
+  _id: 'r',
+  name: 'Test Restaurant',
+  settings: { kot: { enabled: true }, printerType: 'agent' },
+};
+
 test('printOrderKOT skips orders with dataOrigin.kind != native', async () => {
   const order = {
     _id: 'x',
     dataOrigin: { kind: 'petpooja' },
     items: [{ name: 'Butter Chicken', quantity: 1 }],
     kotPrints: [],
-  };
-  const restaurant = {
-    _id: 'r',
-    name: 'Test Restaurant',
-    settings: { kot: { enabled: true }, printerType: 'agent' },
   };
   await printOrderKOT(order, restaurant, { triggeredBy: 'test' });
   expect(queuePrintJob).not.toHaveBeenCalled();
@@ -42,11 +43,6 @@ test('printOrderKOT runs for native orders', async () => {
     items: [{ name: 'Dal Makhani', quantity: 2 }],
     kotPrints: [],
   };
-  const restaurant = {
-    _id: 'r',
-    name: 'Test Restaurant',
-    settings: { kot: { enabled: true }, printerType: 'agent' },
-  };
   await printOrderKOT(order, restaurant, { triggeredBy: 'test' });
   expect(queuePrintJob).toHaveBeenCalled();
 });
@@ -58,11 +54,33 @@ test('printOrderKOT runs for orders with no dataOrigin (legacy rows)', async () 
     items: [{ name: 'Naan', quantity: 1 }],
     kotPrints: [],
   };
-  const restaurant = {
-    _id: 'r',
-    name: 'Test Restaurant',
-    settings: { kot: { enabled: true }, printerType: 'agent' },
-  };
+  await printOrderKOT(order, restaurant, { triggeredBy: 'test' });
+  expect(queuePrintJob).toHaveBeenCalled();
+});
+
+// ─── Parametrised over all 5 imported dataOrigin.kind values ─────────────────
+
+const IMPORTED_KINDS = ['petpooja', 'tmbill', 'dotpe', 'posist', 'ristro365'];
+
+for (const kind of IMPORTED_KINDS) {
+  test(`printOrderKOT skips orders with dataOrigin.kind = '${kind}'`, async () => {
+    vi.clearAllMocks();
+    const order = { _id: `skip-${kind}`, dataOrigin: { kind }, items: [{ name: 'X', quantity: 1 }], kotPrints: [] };
+    await printOrderKOT(order, restaurant, { triggeredBy: 'test' });
+    expect(queuePrintJob).not.toHaveBeenCalled();
+  });
+}
+
+test('printOrderKOT with dataOrigin.kind = "native" (explicit) → NOT skipped', async () => {
+  vi.clearAllMocks();
+  const order = { _id: 'native-explicit', dataOrigin: { kind: 'native' }, items: [{ name: 'Y', quantity: 1 }], kotPrints: [] };
+  await printOrderKOT(order, restaurant, { triggeredBy: 'test' });
+  expect(queuePrintJob).toHaveBeenCalled();
+});
+
+test('printOrderKOT with dataOrigin undefined (legacy data) → NOT skipped', async () => {
+  vi.clearAllMocks();
+  const order = { _id: 'legacy-data', items: [{ name: 'Z', quantity: 1 }], kotPrints: [] };
   await printOrderKOT(order, restaurant, { triggeredBy: 'test' });
   expect(queuePrintJob).toHaveBeenCalled();
 });

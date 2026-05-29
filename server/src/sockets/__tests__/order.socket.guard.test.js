@@ -70,3 +70,33 @@ test('emitOrderNew emits order:new for orders with no dataOrigin (legacy rows)',
   expect(io.to).toHaveBeenCalledWith('restaurant:restaurant1');
   expect(io.emit).toHaveBeenCalledWith('order:new', order);
 });
+
+// ─── Parametrised over all 5 imported dataOrigin.kind values ─────────────────
+
+const IMPORTED_KINDS = ['petpooja', 'tmbill', 'dotpe', 'posist', 'ristro365'];
+
+for (const kind of IMPORTED_KINDS) {
+  test(`emitOrderNew does not emit for imported order (${kind})`, () => {
+    const io = makeIo();
+    const order = { _id: `skip-${kind}`, dataOrigin: { kind }, orderNumber: `ORD-${kind.toUpperCase()}` };
+    emitOrderNew(io, 'restaurant1', order);
+    expect(io.to).not.toHaveBeenCalled();
+    expect(io.emit).not.toHaveBeenCalled();
+  });
+}
+
+test('emitOrderNew with dataOrigin.kind = "native" (explicit) → DOES emit', () => {
+  const io = makeIo();
+  const order = { _id: 'native-emit', dataOrigin: { kind: 'native' }, orderNumber: 'ORD-NAT' };
+  emitOrderNew(io, 'restaurant1', order);
+  expect(io.to).toHaveBeenCalledWith('restaurant:restaurant1');
+  expect(io.emit).toHaveBeenCalledWith('order:new', order);
+});
+
+test('emitOrderNew with dataOrigin undefined (legacy) → DOES emit', () => {
+  const io = makeIo();
+  const order = { _id: 'legacy-emit', orderNumber: 'ORD-LEGACY' };
+  emitOrderNew(io, 'restaurant1', order);
+  expect(io.to).toHaveBeenCalledWith('restaurant:restaurant1');
+  expect(io.emit).toHaveBeenCalledWith('order:new', order);
+});
