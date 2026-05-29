@@ -1,7 +1,43 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import DpaModal from './DpaModal.jsx';
+import MinorAttestationModal from './MinorAttestationModal.jsx';
+import { acceptConsent } from '../../../api/connect.js';
+
+const DPA_TEXT = `[Loading the DPA text from /connect/consent/dpa?version=v0.1 is the next step.
+For now, this placeholder ensures the layout is correct. The owner sees this exact string until the fetch lands.]`;
 
 export default function ConnectConsentPage() {
-  const [step] = useState(1);
+  const navigate = useNavigate();
+  const [step, setStep] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  async function handleDpaAccept() {
+    setBusy(true);
+    setError(null);
+    try {
+      await acceptConsent({ type: 'dpa', version: 'v0.1' });
+      setStep(2);
+    } catch (e) {
+      setError(e?.response?.data?.error || 'Could not accept agreement. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleMinorAccept() {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await acceptConsent({ type: 'minor_attestation', version: 'v0.1' });
+      navigate(res?.next || '/connect/import');
+    } catch (e) {
+      setError(e?.response?.data?.error || 'Could not save your confirmation. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-10">
@@ -11,7 +47,26 @@ export default function ConnectConsentPage() {
         We help your restaurant by reading data from your existing POS — only when you say so, only what you ask for.
         Read and accept the terms below to continue.
       </p>
-      <div data-testid="consent-body" className="mt-8" />
+
+      {error && (
+        <div role="alert" className="mt-6 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-sm">
+          {error}
+        </div>
+      )}
+
+      {step === 1 && (
+        <DpaModal
+          text={DPA_TEXT}
+          onAccept={busy ? () => {} : handleDpaAccept}
+          onCancel={() => navigate('/dashboard')}
+        />
+      )}
+      {step === 2 && (
+        <MinorAttestationModal
+          onAccept={busy ? () => {} : handleMinorAccept}
+          onCancel={() => navigate('/dashboard')}
+        />
+      )}
     </div>
   );
 }
