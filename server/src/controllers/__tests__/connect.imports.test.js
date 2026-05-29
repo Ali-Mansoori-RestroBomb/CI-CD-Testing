@@ -291,3 +291,164 @@ test('DELETE /imports/:id returns 404 for foreign restaurant', async () => {
     .set('x-test-rid', String(new mongoose.Types.ObjectId()));
   expect(res.status).toBe(404);
 });
+
+// ─── Edge cases ───────────────────────────────────────────────────────────────
+
+test('POST /imports with NO files attached → 400 NO_FILES (fixed)', async () => {
+  await Restaurant.deleteMany({});
+  const r = await Restaurant.create({ name: 'R', owner: { name: 'n', email: 'e@t.c', phone: '1', passwordHash: 'h' } });
+  const app = makeApp();
+  // No .attach() call — no files
+  const res = await request(app)
+    .post('/api/v1/connect/imports')
+    .set('x-test-rid', String(r._id))
+    .set('Content-Type', 'multipart/form-data');
+  expect(res.status).toBe(400);
+  expect(res.body.code).toBe('NO_FILES');
+});
+
+test('POST /imports with .exe file → 400 INVALID_FILE_TYPE (multer fileFilter)', async () => {
+  await Restaurant.deleteMany({});
+  const r = await Restaurant.create({ name: 'R', owner: { name: 'n', email: 'ex@t.c', phone: '1', passwordHash: 'h' } });
+  const app = makeApp();
+  const res = await request(app)
+    .post('/api/v1/connect/imports')
+    .set('x-test-rid', String(r._id))
+    .attach('files', Buffer.from('malicious'), 'payload.exe');
+  expect(res.status).toBe(400);
+  expect(res.body.code).toBe('INVALID_FILE_TYPE');
+});
+
+test('GET /imports/:id with malformed ObjectId → 404 (no 500 crash)', async () => {
+  const app = makeApp();
+  const res = await request(app)
+    .get('/api/v1/connect/imports/not-an-id')
+    .set('x-test-rid', String(new mongoose.Types.ObjectId()));
+  expect(res.status).toBe(404);
+});
+
+test('POST /imports/:id/mapping for OTHER restaurant import → 404', async () => {
+  await ConnectImport.deleteMany({});
+  const foreignRid = new mongoose.Types.ObjectId();
+  const ci = await ConnectImport.create({ restaurantId: foreignRid, uploadedByUserId: new mongoose.Types.ObjectId(), status: 'mapping' });
+  const app = makeApp();
+  const res = await request(app)
+    .post(`/api/v1/connect/imports/${ci._id}/mapping`)
+    .set('x-test-rid', String(new mongoose.Types.ObjectId())) // different restaurant
+    .send({ mapping: { orders: { col_a: 'order_id', col_b: 'placed_at', col_c: 'total' } } });
+  expect(res.status).toBe(404);
+});
+
+test('POST /imports/:id/confirm for OTHER restaurant import → 404', async () => {
+  await ConnectImport.deleteMany({});
+  const foreignRid = new mongoose.Types.ObjectId();
+  const ci = await ConnectImport.create({ restaurantId: foreignRid, uploadedByUserId: new mongoose.Types.ObjectId(), status: 'mapping' });
+  const app = makeApp();
+  const res = await request(app)
+    .post(`/api/v1/connect/imports/${ci._id}/confirm`)
+    .set('x-test-rid', String(new mongoose.Types.ObjectId())) // different restaurant
+    .send({});
+  expect(res.status).toBe(404);
+});
+
+test('POST /imports/:id/mapping on completed import → 409 WRONG_STATUS', async () => {
+  await ConnectImport.deleteMany({});
+  const rid = new mongoose.Types.ObjectId();
+  const ci = await ConnectImport.create({ restaurantId: rid, uploadedByUserId: new mongoose.Types.ObjectId(), status: 'completed' });
+  const app = makeApp();
+  const res = await request(app)
+    .post(`/api/v1/connect/imports/${ci._id}/mapping`)
+    .set('x-test-rid', String(rid))
+    .send({ mapping: { orders: { col_a: 'order_id', col_b: 'placed_at', col_c: 'total' } } });
+  expect(res.status).toBe(409);
+  expect(res.body.code).toBe('WRONG_STATUS');
+});
+
+test('DELETE /imports/:id when in ingesting status → cancelRequested=true, no immediate rollback', async () => {
+  await ConnectImport.deleteMany({});
+  const rid = new mongoose.Types.ObjectId();
+  const ci = await ConnectImport.create({ restaurantId: rid, uploadedByUserId: new mongoose.Types.ObjectId(), status: 'ingesting' });
+  const app = makeApp();
+  const res = await request(app)
+    .delete(`/api/v1/connect/imports/${ci._id}`)
+    .set('x-test-rid', String(rid));
+  expect(res.status).toBe(200);
+  const updated = await ConnectImport.findById(ci._id);
+  expect(updated.cancelRequested).toBe(true);
+  // Status stays 'ingesting' — runner checks cancelRequested and handles cleanup
+  expect(updated.status).toBe('ingesting');
+});
+
+test('POST /consent with invalid type → 400 BAD_TYPE', async () => {
+  const app = makeApp();
+  const res = await request(app)
+    .post('/api/v1/connect/consent')
+    .set('x-test-rid', String(new mongoose.Types.ObjectId()))
+    .send({ type: 'unknown_type', version: 'v0.1' });
+  expect(res.status).toBe(400);
+  expect(res.body.code).toBe('BAD_TYPE');
+});
+
+test('POST /consent without any body → 400 BAD_TYPE (type undefined not in allowed list)', async () => {
+  const app = makeApp();
+  const res = await request(app)
+    .post('/api/v1/connect/consent')
+    .set('x-test-rid', String(new mongoose.Types.ObjectId()))
+    .send({});
+  expect(res.status).toBe(400);
+  expect(res.body.code).toBe('BAD_TYPE');
+});
+
+test('POST /grievance without body → 400 BAD_REQUEST', async () => {
+  const app = makeApp();
+  const res = await request(app)
+    .post('/api/v1/connect/grievance')
+    .set('x-test-rid', String(new mongoose.Types.ObjectId()))
+    .send({});
+  expect(res.status).toBe(400);
+  expect(res.body.code).toBe('BAD_REQUEST');
+});
+
+test('POST /grievance cross-tenant: ticket created for AUTHENTICATED user restaurant, not body', async () => {
+  await Restaurant.deleteMany({});
+  const myRid = new mongoose.Types.ObjectId();
+  const otherRid = new mongoose.Types.ObjectId();
+  const app = makeApp();
+  // x-test-rid is myRid (authenticated user); body could theoretically contain otherRid
+  const res = await request(app)
+    .post('/api/v1/connect/grievance')
+    .set('x-test-rid', String(myRid))
+    .send({ subject: 'Test', body: 'Body text', restaurantId: String(otherRid) });
+  expect(res.status).toBe(200);
+  const GrievanceTicket = (await import('../../models/GrievanceTicket.js')).default;
+  const ticket = await GrievanceTicket.findById(res.body.ticketId);
+  // Must use the authenticated restaurant, not otherRid from body
+  expect(String(ticket.restaurantId)).toBe(String(myRid));
+});
+
+test('POST /telemetry with events: not-an-array → 400', async () => {
+  const app = makeApp();
+  const res = await request(app)
+    .post('/api/v1/connect/telemetry')
+    .send({ events: 'not-an-array' });
+  expect(res.status).toBe(400);
+});
+
+test('POST /telemetry with 101 events → 400 (cap is 100)', async () => {
+  const app = makeApp();
+  const events = Array.from({ length: 101 }, (_, i) => ({ name: `e${i}`, props: {} }));
+  const res = await request(app)
+    .post('/api/v1/connect/telemetry')
+    .send({ events });
+  expect(res.status).toBe(400);
+});
+
+test('GET /sync-status with no prior imports → recent: []', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  const app = makeApp();
+  const res = await request(app)
+    .get('/api/v1/connect/sync-status')
+    .set('x-test-rid', String(rid));
+  expect(res.status).toBe(200);
+  expect(res.body.recent).toEqual([]);
+});

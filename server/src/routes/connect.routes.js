@@ -4,13 +4,38 @@ import { requireOwnerOrManager } from '../middleware/auth.middleware.js';
 import { auditMiddleware } from '../middleware/audit.middleware.js';
 import * as ctrl from '../controllers/connect.controller.js';
 
-const upload = multer({ dest: 'uploads/connect-imports/', limits: { fileSize: 100 * 1024 * 1024, files: 10 } });
+const ALLOWED_EXTS = /\.(csv|xlsx|xls|tsv|txt)$/i;
+function fileFilter(_req, file, cb) {
+  if (ALLOWED_EXTS.test(file.originalname)) {
+    cb(null, true);
+  } else {
+    const err = new Error('INVALID_FILE_TYPE');
+    err.code = 'INVALID_FILE_TYPE';
+    cb(err, false);
+  }
+}
+const upload = multer({ dest: 'uploads/connect-imports/', limits: { fileSize: 100 * 1024 * 1024, files: 10 }, fileFilter });
 const router = Router();
 
 router.post('/consent', requireOwnerOrManager, auditMiddleware('consent.received'), ctrl.postConsent);
 router.get('/consent/dpa', auditMiddleware('read.consent.dpa'), ctrl.getDpa);
 
-router.post('/imports', requireOwnerOrManager, upload.array('files', 10), auditMiddleware('import.start'), ctrl.postImport);
+const handleUpload = (req, res, next) => {
+  upload.array('files', 10)(req, res, (err) => {
+    if (err) {
+      if (err.code === 'INVALID_FILE_TYPE') {
+        return res.status(400).json({ error: err.message, code: 'INVALID_FILE_TYPE' });
+      }
+      // multer throws "Multipart: Boundary not found" when no files/boundary
+      if (err.message && err.message.includes('Boundary not found')) {
+        return res.status(400).json({ error: 'no files attached', code: 'NO_FILES' });
+      }
+      return res.status(400).json({ error: err.message, code: 'UPLOAD_ERROR' });
+    }
+    next();
+  });
+};
+router.post('/imports', requireOwnerOrManager, handleUpload, auditMiddleware('import.start'), ctrl.postImport);
 router.get('/imports/:id', requireOwnerOrManager, auditMiddleware('read.import'), ctrl.getImport);
 router.get('/imports/:id/stream', requireOwnerOrManager, ctrl.streamImport);
 router.post('/imports/:id/mapping', requireOwnerOrManager, auditMiddleware('import.mapping'), ctrl.postMapping);

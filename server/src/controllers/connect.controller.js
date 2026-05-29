@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Restaurant from '../models/Restaurant.js';
 import ConnectImport from '../models/ConnectImport.js';
 import ConnectAuditLog from '../models/ConnectAuditLog.js';
@@ -31,6 +32,9 @@ export async function postConsent(req, res) {
 }
 
 export async function postImport(req, res) {
+  if (!req.files || req.files.length === 0) {
+    return res.status(400).json({ error: 'no files attached', code: 'NO_FILES' });
+  }
   const r = await Restaurant.findById(req.user.restaurantId);
   if (!r?.connect?.dpa?.acceptedAt) return res.status(412).json({ error: 'DPA not accepted', code: 'DPA_NOT_ACCEPTED' });
   if (!r?.connect?.minorAttestation?.acceptedAt) return res.status(412).json({ error: 'Minor attestation required', code: 'MINOR_ATTESTATION_REQUIRED' });
@@ -78,6 +82,9 @@ function inferEntityType(name) {
 }
 
 export async function getImport(req, res) {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(404).json({ error: 'not_found', code: 'NOT_FOUND' });
+  }
   const ci = await ConnectImport.findById(req.params.id);
   if (!ci || String(ci.restaurantId) !== String(req.user.restaurantId)) {
     return res.status(404).json({ error: 'not_found', code: 'NOT_FOUND' });
