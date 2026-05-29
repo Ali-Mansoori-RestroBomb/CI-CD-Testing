@@ -1,0 +1,77 @@
+import Restaurant from '../models/Restaurant.js';
+import ConnectImport from '../models/ConnectImport.js';
+import { runImport } from '../services/connect/runner.service.js';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+
+export async function postConsent(req, res) {
+  const { type, version, acceptedFromUrl } = req.body;
+  if (!['dpa', 'minor_attestation'].includes(type)) {
+    return res.status(400).json({ error: 'bad type', code: 'BAD_TYPE' });
+  }
+  const update = type === 'dpa'
+    ? { 'connect.dpa': { acceptedAt: new Date(), version, acceptedByUserId: req.user.id, ipAddress: req.ip } }
+    : { 'connect.minorAttestation': { acceptedAt: new Date(), version, acceptedByUserId: req.user.id } };
+  await Restaurant.updateOne({ _id: req.user.restaurantId }, { $set: update });
+  const next = type === 'dpa' ? '/connect/minor-attestation' : '/connect/import';
+  res.json({ ok: true, next });
+}
+
+export async function postImport(req, res) {
+  const r = await Restaurant.findById(req.user.restaurantId);
+  if (!r?.connect?.dpa?.acceptedAt) return res.status(412).json({ error: 'DPA not accepted', code: 'DPA_NOT_ACCEPTED' });
+  if (!r?.connect?.minorAttestation?.acceptedAt) return res.status(412).json({ error: 'Minor attestation required', code: 'MINOR_ATTESTATION_REQUIRED' });
+
+  const files = (req.files || []).map((f) => ({
+    name: f.originalname,
+    size: f.size,
+    mime: f.mimetype,
+    localPath: f.path,
+    sha256: sha256OfFile(f.path),
+    entityType: inferEntityType(f.originalname),
+  }));
+
+  const existing = await ConnectImport.findOne({
+    restaurantId: req.user.restaurantId,
+    status: 'completed',
+    'files.sha256': { $in: files.map((f) => f.sha256) },
+  }).sort('-uploadedAt');
+  if (existing) {
+    return res.json({ importId: existing._id, code: 'IMPORT_DUPLICATE_FILE', alreadyImportedAt: existing.completedAt });
+  }
+
+  const ci = await ConnectImport.create({
+    restaurantId: req.user.restaurantId,
+    uploadedByUserId: req.user.id,
+    files,
+    status: 'uploading',
+  });
+  runImport({ importId: ci._id }).catch(() => {});
+  res.json({ importId: ci._id, status: 'parsing' });
+}
+
+function sha256OfFile(p) {
+  const data = fs.readFileSync(p);
+  return crypto.createHash('sha256').update(data).digest('hex');
+}
+
+function inferEntityType(name) {
+  const n = name.toLowerCase();
+  if (n.includes('order')) return 'orders';
+  if (n.includes('menu') || n.includes('item')) return 'menu';
+  if (n.includes('customer') || n.includes('client')) return 'customers';
+  if (n.includes('inventor') || n.includes('stock')) return 'inventory';
+  return 'orders';
+}
+
+// 501 stubs — filled in subsequent tasks
+export async function getImport(req, res) { res.status(501).json({ error: 'Not implemented yet', code: 'NOT_IMPLEMENTED' }); }
+export async function streamImport(req, res) { res.status(501).end(); }
+export async function postMapping(req, res) { res.status(501).end(); }
+export async function postConfirm(req, res) { res.status(501).end(); }
+export async function deleteImport(req, res) { res.status(501).end(); }
+export async function getFirstPulse(req, res) { res.status(501).json({ error: 'Not implemented yet', code: 'NOT_IMPLEMENTED' }); }
+export async function getDpa(req, res) { res.status(501).json({ error: 'Not implemented yet', code: 'NOT_IMPLEMENTED' }); }
+export async function postGrievance(req, res) { res.status(501).end(); }
+export async function postTelemetry(req, res) { res.status(501).end(); }
+export async function getSyncStatus(req, res) { res.status(501).end(); }
