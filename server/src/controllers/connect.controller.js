@@ -2,6 +2,7 @@ import Restaurant from '../models/Restaurant.js';
 import ConnectImport from '../models/ConnectImport.js';
 import { runImport } from '../services/connect/runner.service.js';
 import { progressBus } from '../services/connect/progressBus.js';
+import { validateMapping } from '../services/connect/manualMapping.service.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 
@@ -97,8 +98,28 @@ export async function streamImport(req, res) {
   send({ event: 'progress', data: { phase: ci.status, counts: ci.counts } });
   req.on('close', () => progressBus.off(String(req.params.id), handler));
 }
-export async function postMapping(req, res) { res.status(501).end(); }
-export async function postConfirm(req, res) { res.status(501).end(); }
+export async function postMapping(req, res) {
+  const ci = await ConnectImport.findById(req.params.id);
+  if (!ci || String(ci.restaurantId) !== String(req.user.restaurantId)) return res.status(404).end();
+  if (ci.status !== 'mapping') return res.status(409).json({ error: 'wrong status', code: 'WRONG_STATUS' });
+  for (const [entityType, m] of Object.entries(req.body.mapping || {})) {
+    const v = validateMapping(m, entityType);
+    if (!v.ok) return res.status(422).json({ error: 'mapping incomplete', code: 'IMPORT_MAPPING_INCOMPLETE', missing: v.missing, entityType });
+  }
+  ci.mapping = req.body.mapping;
+  await ci.save();
+  res.json({ ok: true });
+}
+
+export async function postConfirm(req, res) {
+  const ci = await ConnectImport.findById(req.params.id);
+  if (!ci || String(ci.restaurantId) !== String(req.user.restaurantId)) return res.status(404).end();
+  if (ci.status !== 'mapping') return res.status(409).json({ error: 'wrong status', code: 'WRONG_STATUS' });
+  ci.status = 'ingesting';
+  await ci.save();
+  runImport({ importId: ci._id }).catch(() => {});
+  res.json({ ok: true });
+}
 export async function deleteImport(req, res) { res.status(501).end(); }
 export async function getFirstPulse(req, res) { res.status(501).json({ error: 'Not implemented yet', code: 'NOT_IMPLEMENTED' }); }
 export async function getDpa(req, res) { res.status(501).json({ error: 'Not implemented yet', code: 'NOT_IMPLEMENTED' }); }

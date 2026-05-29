@@ -24,6 +24,7 @@ vi.mock('../../middleware/auth.middleware.js', () => ({
 
 import connectRoutes from '../../routes/connect.routes.js';
 import { runImport } from '../../services/connect/runner.service.js';
+import { progressBus } from '../../services/connect/progressBus.js';
 
 let mongo;
 beforeAll(async () => { mongo = await MongoMemoryServer.create(); await mongoose.connect(mongo.getUri()); });
@@ -152,4 +153,79 @@ test('SSE stream returns 404 for foreign restaurant', async () => {
   await streamImport(mockReq, mockRes);
   expect(mockRes.statusCode).toBe(404);
   expect(ended.called).toBe(true);
+});
+
+// ─── Task 37: POST /imports/:id/mapping + /confirm ────────────────────────────
+
+test('POST /imports/:id/mapping with wrong status returns 409', async () => {
+  await ConnectImport.deleteMany({});
+  const rid = new mongoose.Types.ObjectId();
+  const ci = await ConnectImport.create({ restaurantId: rid, uploadedByUserId: new mongoose.Types.ObjectId(), status: 'ingesting' });
+  const app = makeApp();
+  const res = await request(app)
+    .post(`/api/v1/connect/imports/${ci._id}/mapping`)
+    .set('x-test-rid', String(rid))
+    .send({ mapping: { orders: { order_id: 'order_id', placed_at: 'placed_at', total: 'total' } } });
+  expect(res.status).toBe(409);
+  expect(res.body.code).toBe('WRONG_STATUS');
+});
+
+test('POST /imports/:id/mapping with missing required columns returns 422', async () => {
+  await ConnectImport.deleteMany({});
+  const rid = new mongoose.Types.ObjectId();
+  const ci = await ConnectImport.create({ restaurantId: rid, uploadedByUserId: new mongoose.Types.ObjectId(), status: 'mapping' });
+  const app = makeApp();
+  const res = await request(app)
+    .post(`/api/v1/connect/imports/${ci._id}/mapping`)
+    .set('x-test-rid', String(rid))
+    .send({ mapping: { orders: { col_a: 'order_id' } } }); // missing placed_at and total
+  expect(res.status).toBe(422);
+  expect(res.body.code).toBe('IMPORT_MAPPING_INCOMPLETE');
+  expect(res.body.missing).toContain('placed_at');
+});
+
+test('POST /imports/:id/mapping with valid mapping saves and returns ok', async () => {
+  await ConnectImport.deleteMany({});
+  const rid = new mongoose.Types.ObjectId();
+  const ci = await ConnectImport.create({ restaurantId: rid, uploadedByUserId: new mongoose.Types.ObjectId(), status: 'mapping' });
+  const app = makeApp();
+  const validMapping = { orders: { col_order_id: 'order_id', col_date: 'placed_at', col_total: 'total' } };
+  const res = await request(app)
+    .post(`/api/v1/connect/imports/${ci._id}/mapping`)
+    .set('x-test-rid', String(rid))
+    .send({ mapping: validMapping });
+  expect(res.status).toBe(200);
+  expect(res.body.ok).toBe(true);
+  const updated = await ConnectImport.findById(ci._id);
+  expect(updated.mapping).toBeTruthy();
+});
+
+test('POST /imports/:id/confirm on wrong status returns 409', async () => {
+  await ConnectImport.deleteMany({});
+  const rid = new mongoose.Types.ObjectId();
+  const ci = await ConnectImport.create({ restaurantId: rid, uploadedByUserId: new mongoose.Types.ObjectId(), status: 'parsing' });
+  const app = makeApp();
+  const res = await request(app)
+    .post(`/api/v1/connect/imports/${ci._id}/confirm`)
+    .set('x-test-rid', String(rid))
+    .send({});
+  expect(res.status).toBe(409);
+  expect(res.body.code).toBe('WRONG_STATUS');
+});
+
+test('POST /imports/:id/confirm on mapping status transitions to ingesting and calls runImport', async () => {
+  await ConnectImport.deleteMany({});
+  vi.clearAllMocks();
+  const rid = new mongoose.Types.ObjectId();
+  const ci = await ConnectImport.create({ restaurantId: rid, uploadedByUserId: new mongoose.Types.ObjectId(), status: 'mapping' });
+  const app = makeApp();
+  const res = await request(app)
+    .post(`/api/v1/connect/imports/${ci._id}/confirm`)
+    .set('x-test-rid', String(rid))
+    .send({});
+  expect(res.status).toBe(200);
+  expect(res.body.ok).toBe(true);
+  const updated = await ConnectImport.findById(ci._id);
+  expect(updated.status).toBe('ingesting');
+  expect(runImport).toHaveBeenCalledWith({ importId: ci._id });
 });
