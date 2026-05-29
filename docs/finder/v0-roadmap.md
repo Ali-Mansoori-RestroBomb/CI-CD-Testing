@@ -48,6 +48,45 @@
 
 ---
 
+## Audit & status correction (2026-05-30)
+
+A full 5-agent code audit (frontend · Node · Sling · data · spec) corrected
+several Phase-A "done" markers that were overstated, and fixed the highest-
+severity findings. **Verified reality after the 2026-05-30 fix pass:**
+
+- **A2.3 city-wide search** — now IMPLEMENTED (was MISSING). `_CITY_WIDE_SENTINELS`
+  in `orchestrator.py` clears a parsed "mumbai"/"bombay" area so the query ranks
+  city-wide. Verified live: "best biryani in mumbai" now returns picks.
+- **A1.4 recency-from-reviews** — still NOT done. `scoring._recency_factor` uses
+  `google.fetchedAt` (scrape time), the exact proxy A1.4 was meant to replace.
+  Needs `reviews[].time` mining; do not treat as shipped.
+- **A1.3 Worli/BKC targeted re-enrich** — no script/run artifact exists; unverified.
+- **A4.3 distance-in-relaxation** — NOT implemented; distance is a soft score
+  factor + hard 8km cutoff only, never part of the relaxation hierarchy.
+- **A1.2 booking URLs** — implemented differently (query-time `_booking_urls`,
+  no `backfill_zomato_urls.py`); matched EazyDiner direct URLs are still unused.
+
+**Fixed on 2026-05-30 (commits on this branch):**
+- C1 — `/finder/*` now rate-limited at the Node proxy (was unthrottled; each
+  `/recommend` fires 2 Haiku calls).
+- C2 — first-party lift now counts DISTINCT users + all feedback types rate-
+  limited (device-id was a spoofable ranking lever).
+- H1 — migration `00014` lets no-match recommendations log (CHECK + column).
+  **Must be applied to Supabase.**
+- H2 — `/finder/trending` no longer hard-filters on enrichment (was returning 0
+  whenever enrichment lagged ingestion).
+- H3 — A2.3 city-wide sentinel (above).
+- H5 — restaurant page now renders the B1 Action Sheet from `bookingUrls`.
+- H6/H7 — distance-penalty docstring reconciled; `review_specificity` formula
+  fixed (was inverted by ÷reviewCount).
+
+Still open (Medium/Low — see audit report): sessionId never sent from PWA,
+no-match "refine" CTA drops the query, `near_miss`/`relaxed` unconsumed, Node
+`seatingType` schema drift, `/restaurant/{slug}` over-exposes the raw doc, no
+TTL index on `finder_sessions`.
+
+---
+
 ## PHASE A — Engine 75% → 100% (Weeks 1-2)
 
 **Total: ~28-30 hours · ~$6 cash · zero new dependencies**

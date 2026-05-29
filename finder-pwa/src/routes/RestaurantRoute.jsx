@@ -56,6 +56,37 @@ export default function RestaurantRoute() {
   const google = doc?.sources?.google || {}
   const tagAccents = useMemo(() => (enriched.ambience || []).slice(0, 5), [enriched.ambience])
 
+  // B1 Action Sheet — render from the backend-computed bookingUrls (audit H5:
+  // the backend ships tel/directions/zomato/eazydiner/whatsapp but the PWA
+  // was ignoring them). Buttons whose URL is null are hidden. Smart ordering:
+  // Call first when available; EazyDiner only surfaced for premium places.
+  const actions = useMemo(() => {
+    const bk = doc?.bookingUrls || {}
+    const out = []
+    if (bk.tel) out.push({ key: 'call', href: bk.tel, label: '☎ call', primary: true, tilt: 3 })
+    if (bk.directions) out.push({ key: 'dir', href: bk.directions, ext: true, label: '🗺 directions', tilt: -1 })
+    const zomato = bk.zomato || bk.zomato_search
+    if (zomato) out.push({ key: 'zomato', href: zomato, ext: true, label: '🍽 zomato', tilt: 2 })
+    if (doc?.priceBand === 'premium' && bk.eazydiner_search)
+      out.push({ key: 'eazy', href: bk.eazydiner_search, ext: true, label: '🍽 eazydiner', tilt: -2 })
+    if (bk.whatsapp_share)
+      out.push({ key: 'share', href: bk.whatsapp_share, ext: true, label: '↗ share', tilt: 2, onShare: true })
+    if (doc?.sources?.google?.website)
+      out.push({ key: 'web', href: doc.sources.google.website, ext: true, label: '↗ website', tilt: -1 })
+    return out
+  }, [doc])
+
+  // WhatsApp share is also a first-party signal (+2). Fire-and-forget so a
+  // failed write never blocks the outbound share link.
+  function fireShareFeedback() {
+    api.post('/feedback', {
+      recId: navState?.recId,
+      restaurantId: slug,
+      occasion: session.draft.occasion || 'friends',
+      type: 'share',
+    }).then(() => score.refresh()).catch(() => {})
+  }
+
   async function submitTag(tagKey) {
     setSubmitting(true)
     try {
@@ -173,26 +204,19 @@ export default function RestaurantRoute() {
             {PRICE_MARK[doc.priceBand] || '₹₹'}
             {google.priceRange ? ` · ${google.priceRange}` : ''}
           </span>
-          {google.phone && (
+          {actions.map((a) => (
             <a
-              href={`tel:${google.phone}`}
-              className="sticker bg-cyan text-canvas !py-2 !px-3"
-              style={{ '--sticker-tilt': '3deg' }}
+              key={a.key}
+              href={a.href}
+              target={a.ext ? '_blank' : undefined}
+              rel={a.ext ? 'noopener noreferrer' : undefined}
+              onClick={a.onShare ? fireShareFeedback : undefined}
+              className={`sticker !py-2 !px-3 ${a.primary ? 'bg-cyan text-canvas' : 'bg-canvas-700 text-cream'}`}
+              style={{ '--sticker-tilt': `${a.tilt}deg` }}
             >
-              ☎ call
+              {a.label}
             </a>
-          )}
-          {google.website && (
-            <a
-              href={google.website}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="sticker bg-canvas-700 text-cream !py-2 !px-3"
-              style={{ '--sticker-tilt': '-1deg' }}
-            >
-              ↗ website
-            </a>
-          )}
+          ))}
         </div>
 
         {/* Vibe attributes (from LLM enrichment) */}
