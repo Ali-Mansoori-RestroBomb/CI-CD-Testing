@@ -193,6 +193,12 @@ const OrderSchema = new Schema(
     dynoStatusCode: { type: Number, default: 0 },
     dynoStatusResponse: { type: Schema.Types.Mixed },
     dynoStatusUpdatedAt: { type: Date },
+    /** Connect: origin of this row — 'native' (PWA/POS) or imported from a third-party POS. */
+    dataOrigin: {
+      kind: { type: String, enum: ['native', 'petpooja', 'tmbill', 'dotpe', 'posist', 'ristro365'], default: 'native', index: true },
+      importId: { type: Schema.Types.ObjectId, ref: 'ConnectImport', index: true },
+      importedAt: { type: Date },
+    },
   },
   { timestamps: true }
 );
