@@ -1,5 +1,4 @@
 """City coverage check + waitlist insert."""
-import os
 from datetime import datetime
 from motor.motor_asyncio import AsyncIOMotorClient
 
@@ -39,9 +38,12 @@ _client_singleton: AsyncIOMotorClient | None = None
 def _db():
     global _client_singleton
     if _client_singleton is None:
-        import certifi
-        uri = os.environ.get("MONGODB_URI") or os.environ.get("MONGO_URL", "mongodb://localhost:27017/restrobomb")
-        _client_singleton = AsyncIOMotorClient(uri, tlsCAFile=certifi.where())
+        from src.config.settings import settings
+
+        kwargs = {"serverSelectionTimeoutMS": 5000}
+        if getattr(settings, "mongodb_tls_skip_verify", False):
+            kwargs["tlsAllowInvalidCertificates"] = True
+        _client_singleton = AsyncIOMotorClient(settings.mongodb_uri, **kwargs)
     return _client_singleton.get_default_database()
 
 

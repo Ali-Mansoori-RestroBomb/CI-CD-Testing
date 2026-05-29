@@ -19,7 +19,6 @@ import logging
 import os
 from typing import Any
 
-import certifi
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
 
 from src.models.finder import (
@@ -41,11 +40,15 @@ _mongo_client: AsyncIOMotorClient | None = None
 def _db():
     global _mongo_client
     if _mongo_client is None:
-        uri = (
-            os.environ.get("MONGODB_URI")
-            or os.environ.get("MONGO_URL", "mongodb://localhost:27017/restrobomb")
-        )
-        _mongo_client = AsyncIOMotorClient(uri, tlsCAFile=certifi.where())
+        # Use the shared settings (pydantic loads .env); reading os.environ
+        # directly silently fell back to localhost:27017 and forcing TLS on it
+        # hung every request. Mirror config/database.init_mongodb's TLS handling.
+        from src.config.settings import settings
+
+        kwargs = {"serverSelectionTimeoutMS": 5000}
+        if getattr(settings, "mongodb_tls_skip_verify", False):
+            kwargs["tlsAllowInvalidCertificates"] = True
+        _mongo_client = AsyncIOMotorClient(settings.mongodb_uri, **kwargs)
     return _mongo_client.get_default_database()
 
 

@@ -23,7 +23,6 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-import certifi
 from motor.motor_asyncio import AsyncIOMotorClient
 
 from src.services.finder.calendar import (
@@ -42,11 +41,12 @@ _client: AsyncIOMotorClient | None = None
 def _db():
     global _client
     if _client is None:
-        uri = (
-            os.environ.get("MONGODB_URI")
-            or os.environ.get("MONGO_URL", "mongodb://localhost:27017/restrobomb")
-        )
-        _client = AsyncIOMotorClient(uri, tlsCAFile=certifi.where())
+        from src.config.settings import settings
+
+        kwargs = {"serverSelectionTimeoutMS": 5000}
+        if getattr(settings, "mongodb_tls_skip_verify", False):
+            kwargs["tlsAllowInvalidCertificates"] = True
+        _client = AsyncIOMotorClient(settings.mongodb_uri, **kwargs)
     return _client.get_default_database()
 
 
