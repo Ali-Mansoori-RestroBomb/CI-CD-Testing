@@ -138,6 +138,21 @@ export default function FinderRoute() {
             })}
           />
 
+          {/* Relaxation transparency (audit M3): tell the user which
+              constraints we loosened to surface this pick. Area is never
+              relaxed, so this is always honest about budget/seating/etc. */}
+          {!isNoMatch && rec.relaxed?.length > 0 && (
+            <div
+              className="mt-5 rounded-2xl bg-canvas-700 px-4 py-3"
+              style={{ border: '1px solid rgba(255,122,0,0.3)' }}
+            >
+              <p className="font-mono text-micro uppercase tracking-[0.18em] text-flame mb-1">
+                ↪ we widened your search to find this
+              </p>
+              <p className="text-caption text-cream-muted">{rec.relaxed.join(' · ')}</p>
+            </div>
+          )}
+
           {!isNoMatch && (
             <>
               <RefineDeck baseQuery={state.draft.rawQuery} onRefine={refine} />
@@ -148,6 +163,35 @@ export default function FinderRoute() {
                   state: { recId: rec.recId }
                 })}
               />
+
+              {/* Honourable mentions (audit M3): close near-misses + why they
+                  didn't win, each tappable through to the detail page. */}
+              {rec.near_miss?.length > 0 && (
+                <div className="mt-7">
+                  <p className="font-mono text-micro uppercase tracking-[0.22em] text-cream-dim mb-3">
+                    ↓ also worth a look
+                  </p>
+                  <div className="flex flex-col gap-2">
+                    {rec.near_miss.map((nm) => (
+                      <button
+                        key={nm.slug}
+                        onClick={() => nav(`/r/${nm.slug}`, { state: { recId: rec.recId } })}
+                        className="text-left rounded-2xl bg-canvas-700 px-4 py-3 hover:bg-canvas-600 transition min-h-[44px]"
+                      >
+                        <p className="text-cream">
+                          {nm.name}
+                          {nm.area && <span className="text-cream-dim text-caption"> · {nm.area}</span>}
+                        </p>
+                        {nm.would_match_if && (
+                          <p className="font-mono text-micro text-cream-dim mt-0.5">
+                            would fit if · {nm.would_match_if}
+                          </p>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </>
           )}
         </div>

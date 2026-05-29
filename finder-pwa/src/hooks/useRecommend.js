@@ -5,6 +5,7 @@
 import { useCallback } from 'react'
 import { useFinderAPI } from './useFinderAPI'
 import { useFinderSession } from '../context/FinderSessionContext'
+import { finderStorage } from '../storage/finderStorage'
 
 export function useRecommend() {
   const api = useFinderAPI()
@@ -20,6 +21,9 @@ export function useRecommend() {
         const data = await api.post('/recommend', {
           rawQuery: q,
           context: contextOverride || { area: state.draft.area || undefined },
+          // A3.1 — lets the backend merge follow-up refinements with the
+          // previous query in this tab's conversation.
+          sessionId: finderStorage.getSessionId(),
         })
         dispatch({ type: 'RECOMMENDATION_OK', payload: data })
         return data

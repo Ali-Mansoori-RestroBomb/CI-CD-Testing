@@ -13,8 +13,8 @@ function isReturning() {
   catch { return false }
 }
 
-export function CinematicWelcome({ onSubmitQuery, onStartGuided, city = 'mumbai' }) {
-  const [q, setQ] = useState('')
+export function CinematicWelcome({ onSubmitQuery, onStartGuided, city = 'mumbai', initialQuery = '' }) {
+  const [q, setQ] = useState(initialQuery)
   const [returning, setReturning] = useState(true)
 
   // Resolve on mount so SSR / tests with no localStorage default to "returning".

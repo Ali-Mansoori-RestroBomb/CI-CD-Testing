@@ -3,7 +3,7 @@
 // Out-of-Mumbai users auto-redirect to /coming-soon via useGeoCity.
 
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { CinematicWelcome } from '../components/finder/CinematicWelcome'
 import { MoodGrid } from '../components/finder/MoodGrid'
 import { useGeoCity } from '../hooks/useGeoCity'
@@ -14,6 +14,11 @@ export default function WelcomeRoute() {
   const geo = useGeoCity()
   const { state, dispatch } = useFinderSession()
   const [phase, setPhase] = useState('hero')
+  // The no-match "refine my search" CTA routes here with ?q=… — prefill the
+  // search box so the user can edit + retry instead of losing their query
+  // (audit M2: previously navigated to / which ignored the param).
+  const [params] = useSearchParams()
+  const initialQuery = params.get('q') || ''
 
   useEffect(() => {
     if (geo.state === 'ready' && !geo.isLive) {
@@ -30,6 +35,7 @@ export default function WelcomeRoute() {
     return (
       <CinematicWelcome
         city={geo.city || 'mumbai'}
+        initialQuery={initialQuery}
         onSubmitQuery={handleQuery}
         onStartGuided={() => setPhase('mood')}
       />

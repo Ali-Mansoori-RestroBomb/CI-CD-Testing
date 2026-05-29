@@ -67,8 +67,9 @@ export default function RestaurantRoute() {
     if (bk.directions) out.push({ key: 'dir', href: bk.directions, ext: true, label: '🗺 directions', tilt: -1 })
     const zomato = bk.zomato || bk.zomato_search
     if (zomato) out.push({ key: 'zomato', href: zomato, ext: true, label: '🍽 zomato', tilt: 2 })
-    if (doc?.priceBand === 'premium' && bk.eazydiner_search)
-      out.push({ key: 'eazy', href: bk.eazydiner_search, ext: true, label: '🍽 eazydiner', tilt: -2 })
+    const eazy = bk.eazydiner || bk.eazydiner_search
+    if (doc?.priceBand === 'premium' && eazy)
+      out.push({ key: 'eazy', href: eazy, ext: true, label: '🍽 eazydiner', tilt: -2 })
     if (bk.whatsapp_share)
       out.push({ key: 'share', href: bk.whatsapp_share, ext: true, label: '↗ share', tilt: 2, onShare: true })
     if (doc?.sources?.google?.website)
