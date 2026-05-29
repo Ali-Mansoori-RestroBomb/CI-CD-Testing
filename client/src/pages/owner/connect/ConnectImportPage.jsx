@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import UploadDropzone from './UploadDropzone.jsx';
 import MappingPreview from './MappingPreview.jsx';
-import { uploadImport, subscribeProgress, submitMapping, confirmImport } from '../../../api/connect.js';
+import { uploadImport, subscribeProgress, submitMapping, confirmImport, cancelImport } from '../../../api/connect.js';
 
 const PHASE_LABELS = {
   uploading: 'Uploading…',
@@ -131,6 +131,15 @@ export default function ConnectImportPage() {
           <p className="font-medium text-slate-800">{PHASE_LABELS[phase] || phase}</p>
           {progress?.done != null && progress?.total != null && (
             <p className="text-sm text-slate-600 mt-1">{progress.done.toLocaleString()} of {progress.total.toLocaleString()} rows</p>
+          )}
+          {importId && phase !== 'completed' && (
+            <button
+              type="button"
+              onClick={async () => { try { await cancelImport(importId); } catch {} }}
+              className="mt-3 px-3 py-1 rounded-lg border border-slate-300 text-sm text-slate-700"
+            >
+              Cancel import
+            </button>
           )}
         </div>
       )}

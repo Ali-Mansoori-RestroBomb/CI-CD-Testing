@@ -7,6 +7,9 @@ vi.mock('../../../../api/connect.js', () => ({
   uploadImport: vi.fn(),
   getImport: vi.fn(),
   subscribeProgress: vi.fn(() => () => {}),
+  submitMapping: vi.fn(),
+  confirmImport: vi.fn(),
+  cancelImport: vi.fn(),
 }));
 import * as api from '../../../../api/connect.js';
 import ConnectImportPage from '../ConnectImportPage.jsx';
@@ -74,4 +77,20 @@ test('shows running counter from progress events', async () => {
 
   progressCallback({ event: 'progress', data: { phase: 'ingesting', entity: 'orders', done: 18402, total: 47193 } });
   await waitFor(() => expect(screen.getByText(/18,402 of 47,193/)).toBeInTheDocument());
+});
+
+test('shows Cancel button during ingest, calls cancelImport on click', async () => {
+  api.uploadImport.mockResolvedValue({ importId: 'imp_1', status: 'parsing' });
+  let progressCallback;
+  api.subscribeProgress.mockImplementation((id, cb) => { progressCallback = cb; return () => {}; });
+
+  renderPage();
+  await userEvent.upload(screen.getByTestId('file-input'), new File(['x'], 'orders.csv'));
+  await userEvent.click(screen.getByRole('button', { name: /start import/i }));
+  await waitFor(() => expect(api.subscribeProgress).toHaveBeenCalled());
+
+  progressCallback({ event: 'progress', data: { phase: 'ingesting', done: 100, total: 1000 } });
+  const cancelBtn = await screen.findByRole('button', { name: /Cancel import/i });
+  await userEvent.click(cancelBtn);
+  expect(api.cancelImport).toHaveBeenCalledWith('imp_1');
 });
