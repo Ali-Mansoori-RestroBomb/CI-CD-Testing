@@ -81,6 +81,36 @@ function inferEntityType(name) {
   return 'orders';
 }
 
+export async function postAgentImport(req, res) {
+  const r = req.restaurant; // set by requireConnectAgent
+  if (!r?.connect?.dpa?.acceptedAt) return res.status(412).json({ error: 'DPA not accepted', code: 'DPA_NOT_ACCEPTED' });
+  if (!r?.connect?.minorAttestation?.acceptedAt) return res.status(412).json({ error: 'Minor attestation required', code: 'MINOR_ATTESTATION_REQUIRED' });
+
+  const files = (req.files || []).map((f) => ({
+    name: f.originalname,
+    size: f.size,
+    mime: f.mimetype,
+    localPath: f.path,
+    sha256: sha256OfFile(f.path),
+    entityType: inferEntityType(f.originalname),
+  }));
+  if (files.length === 0) return res.status(400).json({ error: 'No files', code: 'NO_FILES' });
+
+  const existing = await ConnectImport.findOne({
+    restaurantId: r._id, status: 'completed', 'files.sha256': { $in: files.map((f) => f.sha256) },
+  }).sort('-uploadedAt');
+  if (existing) return res.json({ importId: existing._id, code: 'IMPORT_DUPLICATE_FILE', alreadyImportedAt: existing.completedAt });
+
+  const ci = await ConnectImport.create({
+    restaurantId: r._id,
+    uploadedByUserId: null,
+    files,
+    status: 'uploading',
+  });
+  runImport({ importId: ci._id }).catch(() => {});
+  res.json({ importId: ci._id, status: 'parsing' });
+}
+
 export async function getImport(req, res) {
   if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
     return res.status(404).json({ error: 'not_found', code: 'NOT_FOUND' });

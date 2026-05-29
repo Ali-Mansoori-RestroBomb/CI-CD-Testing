@@ -2,6 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { requireOwnerOrManager } from '../middleware/auth.middleware.js';
 import { auditMiddleware } from '../middleware/audit.middleware.js';
+import { requireConnectAgent } from '../middleware/connectAgent.middleware.js';
 import * as ctrl from '../controllers/connect.controller.js';
 
 const ALLOWED_EXTS = /\.(csv|xlsx|xls|tsv|txt)$/i;
@@ -36,6 +37,7 @@ const handleUpload = (req, res, next) => {
   });
 };
 router.post('/imports', requireOwnerOrManager, handleUpload, auditMiddleware('import.start'), ctrl.postImport);
+router.post('/agent/imports', requireConnectAgent, upload.array('files', 10), auditMiddleware('import.start'), ctrl.postAgentImport);
 router.get('/imports/:id', requireOwnerOrManager, auditMiddleware('read.import'), ctrl.getImport);
 router.get('/imports/:id/stream', requireOwnerOrManager, ctrl.streamImport);
 router.post('/imports/:id/mapping', requireOwnerOrManager, auditMiddleware('import.mapping'), ctrl.postMapping);
