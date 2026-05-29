@@ -14,6 +14,7 @@ Two-phase ranking per docs/finder/v0-ranking-spec.md:
   Response — always carries `near_miss` (3 honourable mentions) and
              `relaxed` (which constraints were dropped).
 """
+import asyncio
 import logging
 import os
 from typing import Any
@@ -603,7 +604,9 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
     # New request → clear the in-process first_party_lift cache
     reset_first_party_cache()
 
-    q = understand(req.rawQuery)
+    # understand() does a blocking Anthropic call; run it off the event loop
+    # so concurrent requests don't serialize behind a single sync round-trip.
+    q = await asyncio.to_thread(understand, req.rawQuery)
     if not q.area and req.context.area:
         q = q.model_copy(update={"area": req.context.area})
 
@@ -724,7 +727,8 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
     ]
 
     confidence = derive_confidence(top["_score"], relaxed_steps)
-    why = explain(pick, q)
+    # explain() also does a blocking Anthropic call — offload it too.
+    why = await asyncio.to_thread(explain, pick, q)
 
     rec_id = await _log_recommendation(
         device_id, q, ranked,

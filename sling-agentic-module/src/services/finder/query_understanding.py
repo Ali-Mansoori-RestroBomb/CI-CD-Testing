@@ -22,6 +22,21 @@ from src.models.finder import StructuredQuery
 log = logging.getLogger("finder.query_understanding")
 MODEL = "claude-haiku-4-5-20251001"
 
+# Module-level singleton client. Rebuilding the client (and its connection
+# pool) on every request is wasteful under load. timeout + max_retries bound
+# the call so a slow/rate-limited Anthropic response can't hang the worker.
+_client: anthropic.Anthropic | None = None
+
+
+def _get_client() -> anthropic.Anthropic:
+    global _client
+    if _client is None:
+        api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+        _client = anthropic.Anthropic(
+            api_key=api_key or "placeholder", timeout=8.0, max_retries=1
+        )
+    return _client
+
 _SYS = """You extract structured search intent from a diner's natural-language query.
 The user may write in English, Hindi, or Hinglish (code-mixed). Always normalise to English in your output.
 
@@ -714,8 +729,7 @@ def understand(raw: str) -> StructuredQuery:
     rule_indian_occasion = rule_indian_occasion or rule_indian_occasion_ext
 
     try:
-        api_key = os.environ.get("ANTHROPIC_API_KEY", "")
-        client = anthropic.Anthropic(api_key=api_key or "placeholder")
+        client = _get_client()
         msg = client.messages.create(
             model=MODEL,
             max_tokens=600,

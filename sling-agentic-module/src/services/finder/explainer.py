@@ -13,11 +13,23 @@ from src.models.finder import StructuredQuery
 log = logging.getLogger("finder.explainer")
 MODEL = "claude-haiku-4-5-20251001"
 
+# Singleton, bounded client — see query_understanding._get_client for rationale.
+_client: anthropic.Anthropic | None = None
+
+
+def _get_client() -> anthropic.Anthropic:
+    global _client
+    if _client is None:
+        api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+        _client = anthropic.Anthropic(
+            api_key=api_key or "placeholder", timeout=8.0, max_retries=1
+        )
+    return _client
+
 
 def explain(doc: dict, q: StructuredQuery) -> str:
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
     try:
-        client = anthropic.Anthropic(api_key=api_key or "placeholder")
+        client = _get_client()
         sys = (
             "You are Restrobomb's friendly recommender. In one short sentence "
             "(max 22 words), tell a Gen Z diner why this restaurant fits their query. "
