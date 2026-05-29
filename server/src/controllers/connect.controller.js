@@ -111,6 +111,21 @@ export async function postAgentImport(req, res) {
   res.json({ importId: ci._id, status: 'parsing' });
 }
 
+export async function getAgentImport(req, res) {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(404).json({ error: 'not_found', code: 'NOT_FOUND' });
+  }
+  const ci = await ConnectImport.findById(req.params.id);
+  if (!ci || String(ci.restaurantId) !== String(req.restaurant._id)) {
+    return res.status(404).json({ error: 'not_found', code: 'NOT_FOUND' });
+  }
+  res.json({
+    importId: ci._id, status: ci.status, posSource: ci.posSource,
+    counts: ci.counts, errors: (ci.errors || []).slice(0, 100),
+    uploadedAt: ci.uploadedAt, completedAt: ci.completedAt,
+  });
+}
+
 export async function getImport(req, res) {
   if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
     return res.status(404).json({ error: 'not_found', code: 'NOT_FOUND' });
