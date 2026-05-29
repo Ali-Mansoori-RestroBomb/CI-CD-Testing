@@ -23,4 +23,9 @@ async def get_restaurant(slug: str) -> dict | None:
     if not doc:
         return None
     doc["_id"] = str(doc["_id"])
+    # v3.2 — attach bookingUrls for the action sheet. Same builder the
+    # recommend response uses so the PWA renders the same buttons on the
+    # detail page as on the recommendation card.
+    from src.services.finder.orchestrator import _booking_urls
+    doc["bookingUrls"] = _booking_urls(doc).model_dump(exclude_none=True)
     return doc

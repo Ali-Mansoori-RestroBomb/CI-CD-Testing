@@ -118,6 +118,22 @@ class RecommendRequest(BaseModel):
     rawQuery: str = Field(..., min_length=1)
     context: Context = Field(default_factory=Context)
 
+class BookingUrls(BaseModel):
+    """All action-sheet URLs the PWA needs to render Call/Book/Directions/
+    Share buttons. Computed at query time from doc.sources data — no Mongo
+    backfill needed for the search-fallback URLs.
+
+    Fields are Optional so PWA can hide buttons whose URL is None.
+    """
+    tel: Optional[str] = None              # tel:+91xxxxxxxxxx (Call)
+    directions: Optional[str] = None       # Google Maps directions deep link
+    zomato: Optional[str] = None           # zomato.com/mumbai/<slug>/info — direct page (high quality)
+    zomato_search: Optional[str] = None    # zomato.com search fallback (when no direct URL)
+    eazydiner_search: Optional[str] = None # EazyDiner search fallback
+    whatsapp_share: Optional[str] = None   # wa.me/?text=... preformatted share link
+    google_maps: Optional[str] = None      # Plain Google Maps place link
+
+
 class RestaurantOut(BaseModel):
     slug: str
     name: str
@@ -128,6 +144,8 @@ class RestaurantOut(BaseModel):
     rating: Optional[float] = None
     reviewCount: Optional[int] = None
     photoUrl: Optional[str] = None
+    # v3.2 (2026-05-29) — action-sheet URLs for Phase B1
+    bookingUrls: Optional[BookingUrls] = None
 
 class NoMatchPayload(BaseModel):
     headline: str

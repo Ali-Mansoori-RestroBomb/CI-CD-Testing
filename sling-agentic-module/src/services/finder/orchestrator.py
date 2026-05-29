@@ -22,8 +22,8 @@ import certifi
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
 
 from src.models.finder import (
-    NearMissCandidate, NoMatchPayload, RecommendRequest, RecommendResponse,
-    RestaurantOut, StructuredQuery,
+    BookingUrls, NearMissCandidate, NoMatchPayload, RecommendRequest,
+    RecommendResponse, RestaurantOut, StructuredQuery,
 )
 from src.services.finder.confidence import explain_no_match, has_acceptable_match
 from src.services.finder.explainer import explain
@@ -48,6 +48,111 @@ def _db():
     return _mongo_client.get_default_database()
 
 
+def _clean_phone_for_tel(phone: str | None) -> str | None:
+    """Convert a free-form phone string to a tel:-compatible value.
+
+    Strips spaces, dashes, parens; keeps + and digits. Returns None for
+    empty or junk input (length < 7 after cleaning).
+    """
+    if not phone or not isinstance(phone, str):
+        return None
+    cleaned = "".join(c for c in phone if c.isdigit() or c == "+")
+    if len(cleaned) < 7:
+        return None
+    return cleaned
+
+
+def _booking_urls(doc: dict) -> BookingUrls:
+    """Build all action-sheet URLs from a doc's source data.
+
+    Computed at query time — no Mongo backfill needed for the search-fallback
+    URLs. The PWA renders each button only if the corresponding field is set.
+
+    Direct URLs (high quality, ~10% coverage): zomato (from scrape)
+    Search-fallback URLs (always present): zomato_search, eazydiner_search
+    Coords-dependent: directions, google_maps
+    Phone-dependent: tel
+    """
+    from urllib.parse import quote_plus
+
+    sources = doc.get("sources") or {}
+    google = sources.get("google") or {}
+    zomato = sources.get("zomato") or {}
+
+    name = doc.get("name", "")
+    area = doc.get("area", "")
+    finder_slug = doc.get("finderSlug", "")
+
+    # ── Tap-to-call ────────────────────────────────────────────────
+    tel = None
+    phone_clean = _clean_phone_for_tel(google.get("phone"))
+    if phone_clean:
+        tel = f"tel:{phone_clean}"
+
+    # ── Google Maps directions + plain place link ──────────────────
+    directions = None
+    google_maps = None
+    geo = doc.get("geo") or {}
+    coords = geo.get("coordinates") if isinstance(geo, dict) else None
+    place_id = google.get("placeId")
+    if coords and len(coords) == 2:
+        lng, lat = coords
+        # Directions deep link — opens Google Maps Navigation
+        directions = f"https://www.google.com/maps/dir/?api=1&destination={lat},{lng}"
+        if place_id:
+            directions += f"&destination_place_id={place_id}"
+        # Plain place link (for "view on map" type CTA)
+        google_maps = f"https://www.google.com/maps/search/?api=1&query={lat},{lng}"
+        if place_id:
+            google_maps += f"&query_place_id={place_id}"
+    elif place_id:
+        # No coords but have placeId — search-by-placeId still works
+        directions = f"https://www.google.com/maps/place/?q=place_id:{place_id}"
+        google_maps = directions
+
+    # ── Zomato direct (when scrape captured it) ────────────────────
+    zomato_url = None
+    z_rel = zomato.get("url")
+    if z_rel:
+        # Zomato's JSON-LD parser stored a relative path like
+        # /mumbai/anant-ashram-1-vile-parle-west/info — prepend domain.
+        zomato_url = f"https://www.zomato.com{z_rel}" if z_rel.startswith("/") else z_rel
+
+    # ── Zomato search fallback (always available — search by name+area) ──
+    zomato_search = None
+    if name:
+        q = quote_plus(f"{name} {area}".strip())
+        zomato_search = f"https://www.zomato.com/mumbai/restaurants?q={q}"
+
+    # ── EazyDiner search fallback ──────────────────────────────────
+    eazydiner_search = None
+    if name:
+        q = quote_plus(name)
+        eazydiner_search = f"https://www.eazydiner.com/mumbai/restaurants?q={q}"
+
+    # ── WhatsApp share — pre-filled with our finder deep link ──────
+    whatsapp_share = None
+    if name and finder_slug:
+        # Cleaner to use a generic restrobomb.com/r/<slug> URL; the PWA can
+        # also generate this on the client. Server-side version here is the
+        # canonical one used in vibe-card share text.
+        msg = quote_plus(
+            f"Check this out on Restrobomb Finder: {name} ({area}) — "
+            f"https://finder.restrobomb.com/r/{finder_slug}"
+        )
+        whatsapp_share = f"https://wa.me/?text={msg}"
+
+    return BookingUrls(
+        tel=tel,
+        directions=directions,
+        zomato=zomato_url,
+        zomato_search=zomato_search,
+        eazydiner_search=eazydiner_search,
+        whatsapp_share=whatsapp_share,
+        google_maps=google_maps,
+    )
+
+
 def _to_out(doc: dict) -> RestaurantOut:
     g = (doc.get("sources") or {}).get("google") or {}
     photo_urls = g.get("photoUrls") or []
@@ -61,6 +166,7 @@ def _to_out(doc: dict) -> RestaurantOut:
         rating=g.get("rating"),
         reviewCount=g.get("reviewCount"),
         photoUrl=photo_urls[0] if photo_urls else None,
+        bookingUrls=_booking_urls(doc),
     )
 
 
