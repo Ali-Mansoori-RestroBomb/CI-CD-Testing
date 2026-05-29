@@ -65,7 +65,7 @@ The PRD describes ~10 sub-systems spanning multiple months. **This spec covers S
 | D3 | **One trial per phone number** | Phone-based, not GSTIN-based. Easier to register, addresses unregistered businesses. |
 | D4 | **No card at signup. Soft-wall banner asks for payment at Day 30.** | Lowest friction; ToS §6.5-compliant (no auto-conversion without explicit consent). |
 | D5 | **Top 5 POS CSV detectors at launch** | Petpooja, TmBill, DotPe, Posist/Restroworks, Ristro365. Covers ~90% of Indian mid-format restaurants. |
-| D6 | **Extend existing Mongo collections with a `source` tag** | Imported rows live alongside native rows in Order/MenuItem/Customer. Brain unchanged. Operational flows (KOT, kitchen socket, stock-mutator) skip non-native rows. |
+| D6 | **Extend existing Mongo collections with a `dataOrigin` tag** | Imported rows live alongside native rows in Order/MenuItem/Customer. Brain unchanged. Operational flows (KOT, kitchen socket, stock-mutator) skip non-native rows. |
 | D7 | **Foundation + Commercial split, then per-POS automator follow-ons** | Spec A bundles the legally-mandatory foundation. Spec B = remaining automators. Spec C = commercial wrapper. |
 | D8 | **One MV3 Chrome extension with modular per-POS content scripts** | Not five extensions. Shared services, single Web Store listing. |
 | D9 | **Re-use the print-agent pairing protocol** for the extension | Mirror `printAgents[]` → `connectAgents[]`. Cloned endpoints with `kind=connect`. |
@@ -109,10 +109,10 @@ server/src/
 │   ├── ConnectImport.js                     NEW
 │   ├── GrievanceTicket.js                   NEW
 │   ├── Restaurant.js                        EXTEND — connect, connectAgents
-│   ├── Order.js, MenuItem.js, Customer.js   EXTEND — source subdoc
+│   ├── Order.js, MenuItem.js, Customer.js   EXTEND — dataOrigin subdoc
 │   └── …
 └── scripts/
-    └── migrate-add-source-field.js          NEW
+    └── migrate-add-data-origin-field.js          NEW
 
 sling-agentic-module/src/
 ├── services/
@@ -244,24 +244,24 @@ Restaurant-specific (Mongo)               Training aggregates (Supabase)
 | CanonicalInventoryMovement | `item_id`, `qty_in`, `qty_out`, `timestamp` | Restaurant-specific |
 | CanonicalAggregate | `restaurant_id`, `hour_bucket`, `item_id`, `category`, `qty_sum`, `revenue_sum`, `day_of_week`, `channel`, `source_pos`, `weather_bucket?` | **Training only** |
 
-### 4.2 `source` subdoc — extension of Order, MenuItem, Customer, Ingredient-movement
+### 4.2 `dataOrigin` subdoc — extension of Order, MenuItem, Customer, Ingredient-movement
 
 ```js
-source: {
-  kind: { type: String, enum: ['native', 'petpooja', 'tmbill', 'dotpe', 'posist', 'ristro365'], default: 'native', index: true },
+dataOrigin: {
+  kind: { type: String, enum: [native (no quotes), 'tmbill', 'dotpe', 'posist', 'ristro365'], default: 'native', index: true },
   importId: { type: ObjectId, ref: 'ConnectImport', index: true },
   importedAt: { type: Date }
 }
 ```
 
 **Operational-flow guards** (added to existing controllers/services):
-- `kot.service.js` — skip orders where `source.kind !== 'native'`
+- `kot.service.js` — skip orders where `dataOrigin.kind !== 'native'`
 - `printer.service.js` (queue) — skip imported orders
 - `order.socket.js` — don't emit `order:new` for imported orders
 - `stockMutator.service.js` — imported `InventoryMovement` rows skip `recomputeAvailability`
 - Whatsapp/email/SMS notification senders — skip imported
 
-**Migration:** `migrate-add-source-field.js` backfills `source.kind = 'native'` on all existing rows. Idempotent.
+**Migration:** `migrate-add-data-origin-field.js` backfills `dataOrigin.kind = 'native'` on all existing rows. Idempotent.
 
 ### 4.3 `Restaurant.connect` subdoc
 
@@ -384,9 +384,9 @@ Deliberately absent columns: `customer_id`, `order_id`, `phone`, `name`, `email`
 
 ### 4.6 Indexes added
 
-- `Order.{ restaurantId, placedAt, 'source.kind' }`
-- `MenuItem.{ restaurantId, 'source.kind' }`
-- `Customer.{ restaurantId, phone, 'source.kind' }`
+- `Order.{ restaurantId, placedAt, 'dataOrigin.kind' }`
+- `MenuItem.{ restaurantId, 'dataOrigin.kind' }`
+- `Customer.{ restaurantId, phone, 'dataOrigin.kind' }`
 - `AuditLog.{ restaurantId, timestamp }`
 - `ConnectImport.{ restaurantId, uploadedAt }`
 - `GrievanceTicket.{ restaurantId, status, openedAt }`
@@ -469,10 +469,10 @@ Per D10, the detected POS name is not surfaced in any UI string — the dashboar
      a. Stream rows (~1000 / chunk)
      b. Normaliser → canonical
      c. Mongo bulkWrite() with upsert keys:
-          orders:     (restaurantId, source.kind, externalOrderId)
-          menuItems:  (restaurantId, source.kind, externalItemId)
+          orders:     (restaurantId, dataOrigin.kind, externalOrderId)
+          menuItems:  (restaurantId, dataOrigin.kind, externalItemId)
           customers:  (restaurantId, phone)
-          inventory:  (restaurantId, source.kind, externalRefId, timestamp)
+          inventory:  (restaurantId, dataOrigin.kind, externalRefId, timestamp)
      d. Every 1000 rows: update ConnectImport.counts; emit SSE
 3. After Mongo writes complete:
      a. POST sling/internal/connect/aggregate { importId }
@@ -501,7 +501,7 @@ data: {"importId":"...","totalRows":47193,"redirectTo":"/connect/first-pulse"}
 | File parse error | Status `failed`, reason recorded, first 100 row errors stored. |
 | Bulk-write conflict | `bulkWrite({ ordered: false })` continues past failures; logged in `errors[]` capped at 100. |
 | Sling boundary call fails | Mongo data committed; status `completed_partial`; aggregation retries via cron (5 min, max 3). Restaurant-specific pulse works; cross-restaurant features wait. |
-| Owner cancels mid-ingest | `DELETE` sets `cancelled` flag; ingest function checks each batch; rolls back via `deleteMany({ 'source.importId': importId })`. |
+| Owner cancels mid-ingest | `DELETE` sets `cancelled` flag; ingest function checks each batch; rolls back via `deleteMany({ 'dataOrigin.importId': importId })`. |
 
 ---
 
@@ -701,7 +701,7 @@ GET /api/v1/restaurants/me/data/export?entities=orders,menu,customers,inventory&
 
 - Auth: `requireOwner`
 - Streamed zip with one CSV per entity (or `format=jsonl`)
-- Includes both native and imported data; each row carries `source.kind`
+- Includes both native and imported data; each row carries `dataOrigin.kind`
 - Rate-limited: 1 export per restaurant per 24h via Redis key `export:rate:{restaurantId}`
 - Available during active/trial/grace/suspended states; 410 Gone after termination + 30 days
 - Audit: `action: 'export.full'`
@@ -1036,7 +1036,7 @@ async function runBackgroundSync(opts) {
 
 ### 12.3 Server-side — no new code
 
-`(restaurantId, source.kind, externalOrderId)` upsert key dedupes overlapping syncs. Boundary runs on new rows only.
+`(restaurantId, dataOrigin.kind, externalOrderId)` upsert key dedupes overlapping syncs. Boundary runs on new rows only.
 
 ### 12.4 Politeness limits
 
@@ -1199,7 +1199,7 @@ Carried forward from PRD §13 + raised during brainstorming:
 7. **Sub-processor list** — initial set assumed (AWS/GCP, MongoDB Atlas, Supabase, DO Spaces, Anthropic, WhatsApp BSP); legal to confirm
 8. **Grievance officer name + postal address** — placeholder in PP; ops to staff
 9. **Hindi translation of install consent + DPA + minor attestation** — translation pass before launch
-10. **Existing brain Pulse orchestrator** — verify it doesn't filter on `source.kind === 'native'` (probably doesn't; small implementation-time check)
+10. **Existing brain Pulse orchestrator** — verify it doesn't filter on `dataOrigin.kind === 'native'` (probably doesn't; small implementation-time check)
 
 ---
 

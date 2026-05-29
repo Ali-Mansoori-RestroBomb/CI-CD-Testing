@@ -4,7 +4,7 @@
 
 **Goal:** Ship the server + Sling backend foundation for Restrobomb Connect — ingest endpoints, canonical schema, two-pipeline boundary, audit log, legal consent endpoints, and the first-Pulse API. Plan 2 (frontend) and Plan 3 (Chrome extension) build on this.
 
-**Architecture:** Node/Express extends existing Mongo models with a `source` tag and adds `/api/v1/connect/*` routes. Sling adds a single auditable `boundary.py` function that anonymises imported data into a Supabase `training_aggregates` table. POS detector framework supports 5 vendors at launch. New ingest is async (in-process job + Mongo-backed progress + SSE).
+**Architecture:** Node/Express extends existing Mongo models with a `dataOrigin` tag and adds `/api/v1/connect/*` routes. Sling adds a single auditable `boundary.py` function that anonymises imported data into a Supabase `training_aggregates` table. POS detector framework supports 5 vendors at launch. New ingest is async (in-process job + Mongo-backed progress + SSE).
 
 **Tech Stack:** Node 20 + Express + Mongoose + Socket.IO (existing) · FastAPI + asyncpg + pydantic + pytest (existing) · multer + csv-parse + exceljs (new server deps; exceljs replaces xlsx, which has unfixed prototype-pollution + ReDoS CVEs) · happy-dom + Vitest + Supertest + mongodb-memory-server (test).
 
@@ -82,16 +82,16 @@ git commit -m "chore(connect): add hypothesis for boundary fuzz tests"
 
 ## Phase 1 — Database Models
 
-### Task 3: Add `source` subdoc to Order model
+### Task 3: Add `dataOrigin` subdoc to Order model
 
 **Files:**
 - Modify: `server/src/models/Order.js`
-- Test: `server/src/models/__tests__/Order.source.test.js`
+- Test: `server/src/models/__tests__/Order.dataOrigin.test.js`
 
 - [ ] **Step 1: Write failing test**
 
 ```js
-// server/src/models/__tests__/Order.source.test.js
+// server/src/models/__tests__/Order.dataOrigin.test.js
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import Order from '../Order.js';
@@ -102,18 +102,18 @@ afterAll(async () => { await mongoose.disconnect(); await mongo.stop(); });
 
 test('Order.source defaults to native', async () => {
   const o = await Order.create({ restaurantId: new mongoose.Types.ObjectId(), orderNumber: 'ORD-1', items: [] });
-  expect(o.source.kind).toBe('native');
+  expect(o.dataOrigin.kind).toBe('native');
 });
 
 test('Order.source accepts imported kinds', async () => {
-  const o = await Order.create({ restaurantId: new mongoose.Types.ObjectId(), orderNumber: 'ORD-2', items: [], source: { kind: 'petpooja' } });
-  expect(o.source.kind).toBe('petpooja');
+  const o = await Order.create({ restaurantId: new mongoose.Types.ObjectId(), orderNumber: 'ORD-2', items: [], dataOrigin: { kind: 'petpooja' } });
+  expect(o.dataOrigin.kind).toBe('petpooja');
 });
 ```
 
 - [ ] **Step 2: Run, expect FAIL**
 
-Run: `cd server && npx vitest run src/models/__tests__/Order.source.test.js`
+Run: `cd server && npx vitest run src/models/__tests__/Order.dataOrigin.test.js`
 Expected: FAIL — Order has no `source` field.
 
 - [ ] **Step 3: Add `source` to Order schema**
@@ -121,7 +121,7 @@ Expected: FAIL — Order has no `source` field.
 In `server/src/models/Order.js`, add to the schema definition:
 
 ```js
-source: {
+dataOrigin: {
   kind: { type: String, enum: ['native','petpooja','tmbill','dotpe','posist','ristro365'], default: 'native', index: true },
   importId: { type: mongoose.Schema.Types.ObjectId, ref: 'ConnectImport', index: true },
   importedAt: { type: Date }
@@ -135,20 +135,20 @@ Run same vitest command. Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add server/src/models/Order.js server/src/models/__tests__/Order.source.test.js
-git commit -m "feat(connect): add source subdoc to Order model"
+git add server/src/models/Order.js server/src/models/__tests__/Order.dataOrigin.test.js
+git commit -m "feat(connect): add dataOrigin subdoc to Order model"
 ```
 
-### Task 4: Add `source` subdoc to MenuItem, Customer, and Ingredient (inventory movements)
+### Task 4: Add `dataOrigin` subdoc to MenuItem, Customer, and Ingredient (inventory movements)
 
 **Files:**
 - Modify: `server/src/models/MenuItem.js`, `server/src/models/Customer.js`, `server/src/models/StockLog.js`
-- Test: `server/src/models/__tests__/source.shared.test.js`
+- Test: `server/src/models/__tests__/dataOrigin.shared.test.js`
 
 - [ ] **Step 1: Write failing tests**
 
 ```js
-// server/src/models/__tests__/source.shared.test.js
+// server/src/models/__tests__/dataOrigin.shared.test.js
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import MenuItem from '../MenuItem.js';
@@ -163,18 +163,18 @@ test.each([
   ['MenuItem', MenuItem, { restaurantId: new mongoose.Types.ObjectId(), name: 'X', category: 'C', price: 100 }],
   ['Customer', Customer, { restaurantId: new mongoose.Types.ObjectId(), phone: '+91 9999999999' }],
   ['StockLog', StockLog, { restaurantId: new mongoose.Types.ObjectId(), ingredientId: new mongoose.Types.ObjectId(), type: 'consumption', quantity: -1, referenceType: 'order' }],
-])('%s has source subdoc defaulting to native', async (_, Model, fields) => {
+])('%s has dataOrigin subdoc defaulting to native', async (_, Model, fields) => {
   const doc = await Model.create(fields);
-  expect(doc.source.kind).toBe('native');
+  expect(doc.dataOrigin.kind).toBe('native');
 });
 ```
 
 - [ ] **Step 2: Run, expect FAIL**
 
-Run: `cd server && npx vitest run src/models/__tests__/source.shared.test.js`
+Run: `cd server && npx vitest run src/models/__tests__/dataOrigin.shared.test.js`
 Expected: FAIL (source missing on these models).
 
-- [ ] **Step 3: Add `source` subdoc to each model**
+- [ ] **Step 3: Add `dataOrigin` subdoc to each model**
 
 In `MenuItem.js`, `Customer.js`, and `StockLog.js`, append the same subdoc definition used in Task 3 to the schema.
 
@@ -185,8 +185,8 @@ Run same test. Expected: all 3 pass.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add server/src/models/MenuItem.js server/src/models/Customer.js server/src/models/StockLog.js server/src/models/__tests__/source.shared.test.js
-git commit -m "feat(connect): add source subdoc to MenuItem, Customer, StockLog"
+git add server/src/models/MenuItem.js server/src/models/Customer.js server/src/models/StockLog.js server/src/models/__tests__/dataOrigin.shared.test.js
+git commit -m "feat(connect): add dataOrigin subdoc to MenuItem, Customer, StockLog"
 ```
 
 ### Task 5: Extend Restaurant model with `connect` and `connectAgents[]`
@@ -518,16 +518,16 @@ git add server/src/models/GrievanceTicket.js server/src/models/__tests__/Grievan
 git commit -m "feat(connect): add GrievanceTicket model"
 ```
 
-### Task 9: Backfill migration for `source.kind = 'native'`
+### Task 9: Backfill migration for `dataOrigin.kind = 'native'`
 
 **Files:**
-- Create: `server/src/scripts/migrate-add-source-field.js`
+- Create: `server/src/scripts/migrate-add-data-origin-field.js`
 
 - [ ] **Step 1: Write migration**
 
 ```js
-// server/src/scripts/migrate-add-source-field.js
-// Idempotent migration: backfill source.kind='native' on Orders, MenuItems, Customers, StockLogs.
+// server/src/scripts/migrate-add-data-origin-field.js
+// Idempotent migration: backfill dataOrigin.kind='native' on Orders, MenuItems, Customers, StockLogs.
 // Safe to re-run; only touches documents missing the field.
 
 import 'dotenv/config';
@@ -539,8 +539,8 @@ import StockLog from '../models/StockLog.js';
 
 async function backfill(Model, name) {
   const res = await Model.updateMany(
-    { 'source.kind': { $exists: false } },
-    { $set: { 'source.kind': 'native' } }
+    { 'dataOrigin.kind': { $exists: false } },
+    { $set: { 'dataOrigin.kind': 'native' } }
   );
   console.log(`${name}: matched=${res.matchedCount} modified=${res.modifiedCount}`);
 }
@@ -558,14 +558,14 @@ async function backfill(Model, name) {
 
 - [ ] **Step 2: Dry-run on a test DB**
 
-Run: `cd server && MONGODB_URI=mongodb://localhost:27017/restrobomb-migration-test node src/scripts/migrate-add-source-field.js`
+Run: `cd server && MONGODB_URI=mongodb://localhost:27017/restrobomb-migration-test node src/scripts/migrate-add-data-origin-field.js`
 Expected: completes with counts printed.
 
 - [ ] **Step 3: Commit**
 
 ```bash
-git add server/src/scripts/migrate-add-source-field.js
-git commit -m "feat(connect): add backfill migration for source.kind"
+git add server/src/scripts/migrate-add-data-origin-field.js
+git commit -m "feat(connect): add backfill migration for dataOrigin.kind"
 ```
 
 ---
@@ -588,8 +588,8 @@ import { printOrderKOT } from '../kot.service.js';
 vi.mock('../printer.service.js', () => ({ queuePrintJob: vi.fn() }));
 import { queuePrintJob } from '../printer.service.js';
 
-test('printOrderKOT skips orders with source.kind != native', async () => {
-  const order = { _id: 'x', source: { kind: 'petpooja' }, items: [{ name: 'x', quantity: 1 }] };
+test('printOrderKOT skips orders with dataOrigin.kind != native', async () => {
+  const order = { _id: 'x', dataOrigin: { kind: 'petpooja' }, items: [{ name: 'x', quantity: 1 }] };
   const restaurant = { _id: 'r', settings: { kot: { enabled: true }, printerType: 'agent' } };
   await printOrderKOT(order, restaurant, { triggeredBy: 'test' });
   expect(queuePrintJob).not.toHaveBeenCalled();
@@ -597,7 +597,7 @@ test('printOrderKOT skips orders with source.kind != native', async () => {
 
 test('printOrderKOT runs for native orders', async () => {
   queuePrintJob.mockClear();
-  const order = { _id: 'y', source: { kind: 'native' }, items: [{ name: 'x', quantity: 1 }] };
+  const order = { _id: 'y', dataOrigin: { kind: 'native' }, items: [{ name: 'x', quantity: 1 }] };
   const restaurant = { _id: 'r', settings: { kot: { enabled: true }, printerType: 'agent' } };
   await printOrderKOT(order, restaurant, { triggeredBy: 'test' });
   expect(queuePrintJob).toHaveBeenCalled();
@@ -611,7 +611,7 @@ test('printOrderKOT runs for native orders', async () => {
 ```js
 // server/src/services/kot.service.js — at the start of printOrderKOT
 export async function printOrderKOT(order, restaurant, { triggeredBy } = {}) {
-  if (order?.source?.kind && order.source.kind !== 'native') return;   // skip imported orders
+  if (order?.source?.kind && order.dataOrigin.kind !== 'native') return;   // skip imported orders
   // ...existing implementation
 }
 ```
@@ -636,7 +636,7 @@ git commit -m "fix(connect): kot.service skips imported orders"
 ```js
 import { test, expect, vi } from 'vitest';
 // Mock PrintJob model + agent socket emit; load printer.service.js
-// Assertion: printOrderReceipt({ source: { kind: 'petpooja' }}, ...) does not create PrintJob.
+// Assertion: printOrderReceipt({ dataOrigin: { kind: 'petpooja' }}, ...) does not create PrintJob.
 ```
 
 - [ ] **Step 2: Run, expect FAIL**
@@ -644,7 +644,7 @@ import { test, expect, vi } from 'vitest';
 - [ ] **Step 3: Add guard at the top of `printOrderReceipt(order, restaurant, opts)`**
 
 ```js
-if (order?.source?.kind && order.source.kind !== 'native') return null;
+if (order?.source?.kind && order.dataOrigin.kind !== 'native') return null;
 ```
 
 - [ ] **Step 4: Run, expect PASS**
@@ -671,12 +671,12 @@ import { emitOrderNew } from '../order.socket.js';
 const ioMock = { to: vi.fn().mockReturnThis(), emit: vi.fn() };
 
 test('emitOrderNew skipped for imported source', () => {
-  emitOrderNew(ioMock, { _id: '1', restaurantId: 'r', source: { kind: 'dotpe' } });
+  emitOrderNew(ioMock, { _id: '1', restaurantId: 'r', dataOrigin: { kind: 'dotpe' } });
   expect(ioMock.emit).not.toHaveBeenCalled();
 });
 
 test('emitOrderNew runs for native source', () => {
-  emitOrderNew(ioMock, { _id: '1', restaurantId: 'r', source: { kind: 'native' } });
+  emitOrderNew(ioMock, { _id: '1', restaurantId: 'r', dataOrigin: { kind: 'native' } });
   expect(ioMock.emit).toHaveBeenCalled();
 });
 ```
@@ -687,7 +687,7 @@ test('emitOrderNew runs for native source', () => {
 
 ```js
 export function emitOrderNew(io, order) {
-  if (order?.source?.kind && order.source.kind !== 'native') return;
+  if (order?.source?.kind && order.dataOrigin.kind !== 'native') return;
   io.to(`restaurant:${order.restaurantId}`).emit('order:new', order);
 }
 ```
@@ -713,9 +713,9 @@ git commit -m "fix(connect): order.socket skips imported orders"
 
 - [ ] **Step 3: Add guards**
 
-In `stockMutator.service.js`, `updateIngredientStock` skips `recomputeAvailability()` when caller passes `opts.source.kind !== 'native'`. Caller in `inventory.service.js:deductRecipeStock` passes `opts.source` from the order.
+In `stockMutator.service.js`, `updateIngredientStock` skips `recomputeAvailability()` when caller passes `opts.dataOrigin.kind !== 'native'`. Caller in `inventory.service.js:deductRecipeStock` passes `opts.source` from the order.
 
-In notification senders, skip sending if `opts?.order?.source?.kind && opts.order.source.kind !== 'native'`.
+In notification senders, skip sending if `opts?.order?.source?.kind && opts.order.dataOrigin.kind !== 'native'`.
 
 - [ ] **Step 4: Run, expect PASS**
 
@@ -1278,7 +1278,7 @@ def _check_auth(request: Request, x_brain_internal_key: str | None) -> None:
 async def aggregate(req: AggregateRequest, request: Request, x_brain_internal_key: str = Header(default=None)):
     _check_auth(request, x_brain_internal_key)
     db = mongo_client()
-    orders_cursor = db.orders.find({"source.importId": req.importId})
+    orders_cursor = db.orders.find({"dataOrigin.importId": req.importId})
     canonical: list[CanonicalOrder] = []
     async for o in orders_cursor:
         lines = [
@@ -1657,7 +1657,7 @@ test('normalise wires detector mapper + restaurant context', () => {
     externalOrderId: 'PJ-1',
     total: 100,
     restaurantId: 'rest_1',
-    source: { kind: 'petpooja', importId: 'imp_1' }
+    dataOrigin: { kind: 'petpooja', importId: 'imp_1' }
   });
 });
 ```
@@ -1686,7 +1686,7 @@ export function normalise({ detector, entityType, rows, restaurantId, importId, 
   return baseRecords.map(record => ({
     ...record,
     restaurantId,
-    source: { kind: detector.meta.name, importId, importedAt: now }
+    dataOrigin: { kind: detector.meta.name, importId, importedAt: now }
   }));
 }
 ```
@@ -1804,7 +1804,7 @@ git commit -m "feat(connect): CSV/XLSX parser with row-budget cap"
 - Create: `server/src/services/connect/ingest.service.js`
 - Test: `server/src/services/connect/__tests__/ingest.test.js`
 
-- [ ] **Step 1: Write failing test** (using `mongodb-memory-server`; assert bulk write upserts on `(restaurantId, source.kind, externalOrderId)` for orders; re-ingest is idempotent; counts returned)
+- [ ] **Step 1: Write failing test** (using `mongodb-memory-server`; assert bulk write upserts on `(restaurantId, dataOrigin.kind, externalOrderId)` for orders; re-ingest is idempotent; counts returned)
 
 - [ ] **Step 2: Run, expect FAIL**
 
@@ -1825,7 +1825,7 @@ export async function ingestOrders(records, { onProgress } = {}) {
     const chunk = records.slice(i, i + CHUNK);
     const ops = chunk.map(rec => ({
       updateOne: {
-        filter: { restaurantId: rec.restaurantId, 'source.kind': rec.source.kind, externalOrderId: rec.externalOrderId },
+        filter: { restaurantId: rec.restaurantId, 'dataOrigin.kind': rec.dataOrigin.kind, externalOrderId: rec.externalOrderId },
         update: { $setOnInsert: { ...rec, orderNumber: rec.externalOrderId } },
         upsert: true
       }
@@ -1843,7 +1843,7 @@ export async function ingestMenu(records, { onProgress } = {}) {
     const chunk = records.slice(i, i + CHUNK);
     const ops = chunk.map(rec => ({
       updateOne: {
-        filter: { restaurantId: rec.restaurantId, 'source.kind': rec.source.kind, externalItemId: rec.externalItemId },
+        filter: { restaurantId: rec.restaurantId, 'dataOrigin.kind': rec.dataOrigin.kind, externalItemId: rec.externalItemId },
         update: { $setOnInsert: rec },
         upsert: true
       }
@@ -1862,7 +1862,7 @@ export async function ingestCustomers(records, { onProgress } = {}) {
     const ops = chunk.map(rec => ({
       updateOne: {
         filter: { restaurantId: rec.restaurantId, phone: rec.phone },
-        update: { $setOnInsert: rec, $set: { 'source.kind': rec.source.kind } },
+        update: { $setOnInsert: rec, $set: { 'dataOrigin.kind': rec.dataOrigin.kind } },
         upsert: true
       }
     }));
@@ -1879,7 +1879,7 @@ export async function ingestInventory(records, { onProgress } = {}) {
     const chunk = records.slice(i, i + CHUNK);
     const ops = chunk.map(rec => ({
       updateOne: {
-        filter: { restaurantId: rec.restaurantId, 'source.kind': rec.source.kind, externalRefId: rec.externalRefId, timestamp: rec.timestamp },
+        filter: { restaurantId: rec.restaurantId, 'dataOrigin.kind': rec.dataOrigin.kind, externalRefId: rec.externalRefId, timestamp: rec.timestamp },
         update: { $setOnInsert: rec },
         upsert: true
       }
@@ -1893,9 +1893,9 @@ export async function ingestInventory(records, { onProgress } = {}) {
 
 export async function rollbackImport(importId) {
   await Promise.all([
-    Order.deleteMany({ 'source.importId': importId }),
-    MenuItem.deleteMany({ 'source.importId': importId }),
-    StockLog.deleteMany({ 'source.importId': importId }),
+    Order.deleteMany({ 'dataOrigin.importId': importId }),
+    MenuItem.deleteMany({ 'dataOrigin.importId': importId }),
+    StockLog.deleteMany({ 'dataOrigin.importId': importId }),
     // Customers are not rolled back (they may have native data; phone-key dedupes)
   ]);
 }
@@ -2546,7 +2546,7 @@ git commit -m "feat(connect): DPA public endpoint + grievance + telemetry + sync
 // - returns 401 if not owner
 // - returns zip with orders.csv, menu.csv, customers.csv, inventory.csv, imports.csv
 // - rate-limited: 2nd call within 24h returns 429 EXPORT_RATE_LIMITED
-// - source.kind included in each row
+// - dataOrigin.kind included in each row
 // - audit log action='export.full' written
 ```
 
@@ -2826,7 +2826,7 @@ git commit -m "feat(connect): /brain/extension/{pulse,alerts,forecast,ask} endpo
 // 5. Wait for `completed` event
 // 6. GET /first-pulse → assert revenueTotal > 0, topItem defined
 // 7. Assert AuditLog has entries for: consent.dpa, consent.minor_attestation, import.start, import.completed, read.first_pulse
-// 8. Assert Mongo Order count matches CSV row count (with source.kind='petpooja')
+// 8. Assert Mongo Order count matches CSV row count (with dataOrigin.kind='petpooja')
 // 9. Assert the mock Sling received a POST to /internal/connect/aggregate with the correct X-Brain-Internal-Key
 ```
 
@@ -2943,7 +2943,7 @@ Spec coverage check:
 
 Placeholder scan: ✅ no TBDs; all code blocks complete; Tasks 25-28 (TmBill/DotPe/Posist/Ristro365 detectors) are deliberately templated against Task 24 because they share the pattern but need real sample data — engineer fills them in with the same TDD shape.
 
-Type consistency: ✅ `source.kind` enum aligns across Order, MenuItem, Customer, StockLog. `CanonicalOrder` Python class fields match Node-side normaliser outputs. Pairing endpoint shapes mirror the existing print-agent ones documented in CLAUDE.md.
+Type consistency: ✅ `dataOrigin.kind` enum aligns across Order, MenuItem, Customer, StockLog. `CanonicalOrder` Python class fields match Node-side normaliser outputs. Pairing endpoint shapes mirror the existing print-agent ones documented in CLAUDE.md.
 
 Plan is ready.
 
