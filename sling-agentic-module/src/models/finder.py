@@ -167,6 +167,12 @@ class RestaurantOut(BaseModel):
     photoUrl: Optional[str] = None
     # v3.2 (2026-05-29) — action-sheet URLs for Phase B1
     bookingUrls: Optional[BookingUrls] = None
+    # Concierge v2 (2026-05-31) — rich-card real-data fields.
+    signatureDishes: list[str] = Field(default_factory=list)
+    whyLine: Optional[str] = None
+    # Set only on alternates: one-word reason this differs from the hero
+    # ("cheaper" / "fancier" / a cuisine). None on the hero pick.
+    reason: Optional[str] = None
 
 class NoMatchPayload(BaseModel):
     headline: str
