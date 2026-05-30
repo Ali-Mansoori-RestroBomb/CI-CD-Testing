@@ -193,6 +193,13 @@ const OrderSchema = new Schema(
     dynoStatusCode: { type: Number, default: 0 },
     dynoStatusResponse: { type: Schema.Types.Mixed },
     dynoStatusUpdatedAt: { type: Date },
+    /**
+     * Connect: true business timestamp of the order (when the customer actually placed it).
+     * Set by POS mappers (e.g. petpooja mapOrders, manualMapping.service) from the source record.
+     * May be absent on native (PWA/POS) orders — consumers should fall back to `createdAt` when null.
+     * Indexed to support firstPulse aggregations and analytics over imported historical data.
+     */
+    placedAt: { type: Date, index: true },
     /** Connect: origin of this row — 'native' (PWA/POS) or imported from a third-party POS. */
     dataOrigin: {
       kind: { type: String, enum: ['native', 'petpooja', 'tmbill', 'dotpe', 'posist', 'ristro365'], default: 'native', index: true },
