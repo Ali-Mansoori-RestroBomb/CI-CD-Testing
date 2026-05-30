@@ -13,3 +13,67 @@ def test_restaurant_out_has_card_fields_with_defaults():
     assert r2.signatureDishes == ["Dal Makhani"]
     assert r2.whyLine == "known for Dal Makhani"
     assert r2.reason == "cheaper"
+
+
+from src.services.finder.card_enrich import why_line, diverse_alternates, _clean_cuisine
+
+
+def _doc(slug, price="mid", rating=None, cuisines=None, dishes=None, ambience=None, area="Bandra"):
+    return {
+        "finderSlug": slug, "name": slug, "area": area, "priceBand": price,
+        "cuisines": cuisines or [],
+        "sources": {"google": {"rating": rating}},
+        "attributes": {"signature_dishes": dishes or [], "ambience": ambience or []},
+    }
+
+
+def test_clean_cuisine_strips_generic_suffix():
+    assert _clean_cuisine(["North Indian restaurant"]) == "North Indian"
+    assert _clean_cuisine(["Restaurant", "Punjabi restaurant"]) == "Punjabi"
+    assert _clean_cuisine([]) == "spot"
+
+
+def test_why_line_prefers_dish_then_ambience_then_rating_then_price():
+    assert why_line(_doc("a", rating=4.3, cuisines=["North Indian restaurant"],
+                         dishes=["Dal Makhani"])) == "known for Dal Makhani, 4.3★ in Bandra"
+    assert why_line(_doc("b", rating=4.1, cuisines=["Cafe"], ambience=["cozy"])) \
+        == "cozy Cafe in Bandra, 4.1★"
+    assert why_line(_doc("c", rating=4.0, cuisines=["Bar"])) == "Bar in Bandra, 4.0★"
+    assert why_line(_doc("d", cuisines=["Pizza restaurant"])) == "Pizza in Bandra, mid-priced"
+
+
+def test_why_line_never_asserts_missing_fields():
+    line = why_line(_doc("e", cuisines=["Chinese restaurant"]))
+    assert "★" not in line and "known for" not in line
+
+
+def test_diverse_alternates_picks_differing_axes_and_tags_reason():
+    hero = _doc("hero", price="mid", rating=4.2, cuisines=["North Indian restaurant"])
+    cands = [
+        _doc("cheap", price="value", rating=4.0, cuisines=["North Indian restaurant"]),
+        _doc("posh", price="premium", rating=4.6, cuisines=["North Indian restaurant"]),
+        _doc("thai", price="mid", rating=4.1, cuisines=["Thai restaurant"]),
+        _doc("samey", price="mid", rating=4.1, cuisines=["North Indian restaurant"]),
+    ]
+    out = diverse_alternates(hero, cands, k=3)
+    assert len(out) == 3
+    reasons = [c["_alt_reason"] for c in out]
+    assert reasons[0] == "cheaper"
+    assert reasons[1] == "fancier"
+    assert reasons[2] == "Thai"
+
+
+def test_diverse_alternates_falls_back_to_rank_order_when_nothing_differs():
+    hero = _doc("hero", price="mid", rating=4.2, cuisines=["North Indian restaurant"])
+    cands = [_doc(f"same{i}", price="mid", rating=4.0, cuisines=["North Indian restaurant"])
+             for i in range(3)]
+    out = diverse_alternates(hero, cands, k=3)
+    assert len(out) == 3
+    assert all(c["_alt_reason"] == "also good" for c in out)
+
+
+def test_diverse_alternates_handles_fewer_than_k():
+    hero = _doc("hero")
+    out = diverse_alternates(hero, [_doc("only", price="value")], k=3)
+    assert len(out) == 1
+    assert out[0]["_alt_reason"] == "cheaper"

@@ -1,0 +1,87 @@
+"""Deterministic card enrichment for the concierge — no LLM, no I/O.
+
+`why_line()` composes a one-line 'why' from real structured fields only (never
+asserts a dish/review the doc doesn't have). `diverse_alternates()` selects
+backups that differ from the hero on one axis (cheaper / fancier / cuisine) so
+the alternates feel meaningful rather than next-in-rank.
+"""
+import logging
+
+log = logging.getLogger("finder.card_enrich")
+
+_PRICE_TIER = {"value": 0, "mid": 1, "premium": 2}
+
+
+def _clean_cuisine(cuisines: list[str]) -> str:
+    """First usable cuisine label, with the generic Google ' restaurant'
+    suffix stripped. Falls back to 'spot'."""
+    for c in cuisines or []:
+        c = (c or "").strip()
+        if not c:
+            continue
+        label = c[: -len(" restaurant")] if c.lower().endswith(" restaurant") else c
+        if label and label.strip().lower() not in ("", "restaurant", "food"):
+            return label.strip()
+    return "spot"
+
+
+def why_line(doc: dict) -> str:
+    """One-line 'why', composed only from fields the doc actually has."""
+    g = (doc.get("sources") or {}).get("google") or {}
+    attrs = doc.get("attributes") or {}
+    area = doc.get("area") or "Mumbai"
+    rating = g.get("rating")
+    price = doc.get("priceBand") or "mid"
+    cuisine = _clean_cuisine(doc.get("cuisines") or [])
+    dishes = [d for d in (attrs.get("signature_dishes") or []) if isinstance(d, str) and d.strip()]
+    ambience = [a for a in (attrs.get("ambience") or []) if isinstance(a, str) and a.strip()]
+    rating_bit = f", {rating}★" if rating else ""
+    if dishes:
+        return f"known for {dishes[0]}{rating_bit} in {area}"
+    if ambience:
+        return f"{ambience[0]} {cuisine} in {area}{rating_bit}"
+    if rating:
+        return f"{cuisine} in {area}, {rating}★"
+    return f"{cuisine} in {area}, {price}-priced"
+
+
+def diverse_alternates(hero: dict, candidates: list[dict], k: int = 3) -> list[dict]:
+    """Pick up to k candidates that each differ from `hero` on one axis,
+    tagging `doc['_alt_reason']`. Distinct reasons are preferred. Falls back to
+    rank order ('also good') when nothing differs, logging that it did so the
+    narrowing isn't silent."""
+    hero_tier = _PRICE_TIER.get(hero.get("priceBand"), 1)
+    hero_rating = ((hero.get("sources") or {}).get("google") or {}).get("rating") or 0
+    hero_cuisines = {c.lower() for c in (hero.get("cuisines") or [])}
+
+    chosen: list[dict] = []
+    used: set[str] = set()
+    for c in candidates:
+        if len(chosen) >= k:
+            break
+        tier = _PRICE_TIER.get(c.get("priceBand"), 1)
+        rating = ((c.get("sources") or {}).get("google") or {}).get("rating") or 0
+        cuisines = {x.lower() for x in (c.get("cuisines") or [])}
+        reason = None
+        if tier < hero_tier:
+            reason = "cheaper"
+        elif tier > hero_tier and rating >= hero_rating:
+            reason = "fancier"
+        elif cuisines and not (cuisines & hero_cuisines):
+            reason = _clean_cuisine(c.get("cuisines") or [])
+        if reason and reason not in used:
+            c["_alt_reason"] = reason
+            used.add(reason)
+            chosen.append(c)
+
+    if len(chosen) < k:
+        chosen_ids = {id(x) for x in chosen}
+        for c in candidates:
+            if len(chosen) >= k:
+                break
+            if id(c) in chosen_ids:
+                continue
+            c["_alt_reason"] = "also good"
+            chosen.append(c)
+            log.info("diverse_alternates fell back to rank order for %s", c.get("finderSlug"))
+    return chosen[:k]
