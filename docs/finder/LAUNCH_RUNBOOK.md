@@ -34,7 +34,34 @@ The Node API server scales independently — run it in cluster mode
 (`npm run dev:cluster` pattern / multiple replicas). It's a thin proxy; it's not
 the bottleneck.
 
-## 💸 Budget launch (recommended if Anthropic spend is a concern)
+## 🧠 Cheap LLM that keeps Hinglish quality (recommended)
+
+You stay fully AI-native but route the high-volume **parse + explain** to a
+cheap model, keeping the **chat concierge** on Anthropic. Tested on 20 labeled
+Hinglish queries (`scripts/eval_hinglish.py`):
+
+| Model | Hinglish accuracy | $/M in·out |
+|---|---|---|
+| Haiku 4.5 | 92% | $1 / $5 |
+| **gpt-4o-mini** | **92%** (ties Haiku) | **$0.15 / $0.60** ← use this |
+| Groq Llama 3.3 70B | 54–65% | ~$0.6 / $0.8 (rejected — drops the area) |
+
+Production env for the Sling workers (parse/explain → gpt-4o-mini, ~7× cheaper):
+```bash
+FINDER_LLM_PROVIDER=openai
+FINDER_LLM_MODEL=gpt-4o-mini
+OPENAI_COMPAT_API_BASE=https://api.openai.com/v1
+OPENAI_COMPAT_API_KEY=sk-...           # your OpenAI key (NOT in git)
+FINDER_LLM_PARSE=fallback              # rules first; gpt-4o-mini only for hard queries
+```
+The chat concierge keeps using Anthropic (Haiku/Sonnet) via the brain's normal
+config. Estimated cost at 1k/min + rules-first: **~$950/month** (vs ~$8–28k on
+all-Haiku), and OpenAI has no $500/mo hard cap like Anthropic Tier 2.
+
+Re-test any model anytime: `python -m scripts.eval_hinglish` (see the script
+header for per-provider env).
+
+## 💸 Zero-spend fallback (if you want $0 LLM cost)
 
 The paid Haiku calls only AUGMENT a free, built-in deterministic rules parser +
 rule-based explainer. For a zero-cost launch, turn the LLM off:
@@ -66,7 +93,10 @@ risk, and can dial quality up post-launch once you see real traffic + revenue.
 | Var | Default | Purpose |
 |---|---|---|
 | `ENABLE_CRON` | `true` | Set `false` on all but one Sling process |
-| `FINDER_LLM_PARSE` | `always` | `off` (rules only, $0) / `fallback` (Haiku only for hard queries) / `always` |
+| `FINDER_LLM_PROVIDER` | `anthropic` | `openai` to route parse/explain to gpt-4o-mini/Groq/etc. |
+| `FINDER_LLM_MODEL` | Haiku | model id for the chosen provider (e.g. `gpt-4o-mini`) |
+| `OPENAI_COMPAT_API_BASE` / `_KEY` | — | endpoint + key when `FINDER_LLM_PROVIDER=openai` |
+| `FINDER_LLM_PARSE` | `always` | `off` (rules only, $0) / `fallback` (LLM only for hard queries) / `always` |
 | `FINDER_LLM_EXPLAIN` | `always` | `off` (rules "why" line, $0) / `always` |
 | `FINDER_LLM_MAX_RETRIES` | `0` | **Keep 0 for launch** — fail fast on 429 → rules fallback, no thread-pool meltdown |
 | `FINDER_LLM_TIMEOUT` | `8` | Per-Haiku-call timeout (seconds) |
