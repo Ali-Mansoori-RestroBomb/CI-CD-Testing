@@ -95,3 +95,30 @@ def test_loop_emits_card_then_done():
         kinds = [e.event for e in events]
         assert "card" in kinds and kinds[-1] == "done"
     asyncio.run(go())
+
+
+def test_propose_replies_emits_chips_and_ends_turn():
+    """When the model calls propose_replies, the loop emits the message as a
+    token, a `chips` event, then done — and never hits find_restaurants."""
+    call = MagicMock(tool_calls=[{
+        "name": "propose_replies",
+        "args": {"message": "creamy like — which vibe?",
+                 "chips": ["Dal Makhani", "Pasta", "Thick shake"]},
+        "id": "p1"}], content="")
+    fake_model = MagicMock()
+    fake_model.bind_tools.return_value = fake_model
+    fake_model.ainvoke = AsyncMock(side_effect=[call])
+    find_mock = AsyncMock()
+
+    async def go():
+        with patch("src.services.finder.concierge.build_concierge_llm", return_value=fake_model), \
+             patch("src.services.finder.concierge.find_restaurants", new=find_mock):
+            events = [e async for e in run_concierge("something creamy in bandra", [], None, "d1", None)]
+        find_mock.assert_not_called()
+        kinds = [e.event for e in events]
+        assert "chips" in kinds
+        assert kinds[-1] == "done"
+        chips_ev = next(e for e in events if e.event == "chips")
+        import json as _j
+        assert _j.loads(chips_ev.data)["chips"] == ["Dal Makhani", "Pasta", "Thick shake"]
+    asyncio.run(go())

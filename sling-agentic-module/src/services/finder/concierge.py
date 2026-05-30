@@ -50,7 +50,7 @@ async def run_concierge(message, history, context, device_id, session_id):
     """Async generator of ServerSentEvent. context: dict|None with lat/lng."""
     model_id = pick_model(message)
     yield sse_event("status", {"state": "thinking", "model": model_id})
-    model = build_concierge_llm(model_id).bind_tools([_lc_find, _lc_details])
+    model = build_concierge_llm(model_id).bind_tools([_lc_find, _lc_details, _lc_propose])
 
     ctx = context or {}
     msgs = [SystemMessage(content=_SYS)]
@@ -79,8 +79,19 @@ async def run_concierge(message, history, context, device_id, session_id):
                 yield sse_event("token", {"text": resp.content})
             yield sse_event("done", {})
             return
+        terminal = False
         for call in resp.tool_calls:
             name, args, cid = call["name"], call.get("args", {}), call.get("id")
+            if name == "propose_replies":
+                msg = (args.get("message") or "").strip()
+                chips = [c for c in (args.get("chips") or []) if isinstance(c, str) and c.strip()][:4]
+                if msg:
+                    yield sse_event("token", {"text": msg})
+                if chips:
+                    yield sse_event("chips", {"chips": chips})
+                msgs.append(ToolMessage(content=json.dumps({"shown": True}), tool_call_id=cid))
+                terminal = True
+                continue
             yield sse_event("status", {"state": "searching"})
             if name == "find_restaurants":
                 eff_area = args.get("area") or ctx.get("area")
@@ -113,6 +124,9 @@ async def run_concierge(message, history, context, device_id, session_id):
                 msgs.append(ToolMessage(content=json.dumps(summary, default=str), tool_call_id=cid))
             else:
                 msgs.append(ToolMessage(content=json.dumps({"error": "unknown tool"}), tool_call_id=cid))
+        if terminal:
+            yield sse_event("done", {})
+            return
     # Loop exhausted without a final text turn — never leave the UI with an empty
     # assistant bubble. If we surfaced a pick, point at it; otherwise apologise.
     yield sse_event("token", {"text": (
@@ -140,4 +154,14 @@ def _lc_find(query: str, area: str | None = None, budget_max: int | None = None,
 @_tool("restaurant_details")
 def _lc_details(slug: str) -> str:
     """Get details (vibe, hours, rating) for one restaurant by its slug."""
+    return ""  # executed inline in run_concierge
+
+
+@_tool("propose_replies")
+def _lc_propose(message: str, chips: list[str]) -> str:
+    """Ask the diner a question or offer next-step suggestions as tappable chips.
+    Use to disambiguate a vague term (e.g. 'creamy' -> Dal Makhani / Pasta /
+    Thick shake) or to offer the next useful refinement after a pick (cheaper /
+    spicier / keep it veg). `message` is your short question or comment; `chips`
+    are 2-4 short tap options. This ends your turn and waits for the diner."""
     return ""  # executed inline in run_concierge
