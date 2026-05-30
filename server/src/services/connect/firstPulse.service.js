@@ -1,14 +1,22 @@
 import Order from '../../models/Order.js';
+import Restaurant from '../../models/Restaurant.js';
 import mongoose from 'mongoose';
 
 export async function buildFirstPulse(restaurantId) {
   // Aggregation pipelines don't auto-cast strings → ObjectId; coerce once here.
   restaurantId = mongoose.Types.ObjectId.isValid(restaurantId) ? new mongoose.Types.ObjectId(restaurantId) : restaurantId;
+
+  // Load the restaurant's IANA timezone so day-of-week and hour bucketing
+  // reflect the owner's local wall-clock time, not UTC.  All Indian restaurants
+  // are Asia/Kolkata (UTC+5:30); this also supports any future non-IST tenant.
+  const rDoc = await Restaurant.findById(restaurantId).select('settings.timezone').lean();
+  const timezone = rDoc?.settings?.timezone || 'Asia/Kolkata';
+
   const [totals, topItem, busiestDay, busiestHour] = await Promise.all([
     aggregateTotals(restaurantId),
     findTopItem(restaurantId),
-    findBusiestDay(restaurantId),
-    findBusiestHour(restaurantId),
+    findBusiestDay(restaurantId, timezone),
+    findBusiestHour(restaurantId, timezone),
   ]);
   let forecast = null;
   try {
@@ -45,20 +53,20 @@ async function findTopItem(rid) {
   return r ? { name: r._id, count: r.count } : null;
 }
 
-async function findBusiestDay(rid) {
+async function findBusiestDay(rid, timezone) {
   const r = await Order.aggregate([
     { $match: { restaurantId: rid } },
-    { $group: { _id: { $dayOfWeek: effectiveTs }, count: { $sum: 1 } } },
+    { $group: { _id: { $dayOfWeek: { date: effectiveTs, timezone } }, count: { $sum: 1 } } },
     { $sort: { count: -1 } }, { $limit: 1 },
   ]);
   if (!r.length) return null;
   return ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][r[0]._id - 1];
 }
 
-async function findBusiestHour(rid) {
+async function findBusiestHour(rid, timezone) {
   const r = await Order.aggregate([
     { $match: { restaurantId: rid } },
-    { $group: { _id: { $hour: effectiveTs }, count: { $sum: 1 } } },
+    { $group: { _id: { $hour: { date: effectiveTs, timezone } }, count: { $sum: 1 } } },
     { $sort: { count: -1 } }, { $limit: 1 },
   ]);
   return r.length ? r[0]._id : null;
