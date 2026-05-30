@@ -8,6 +8,7 @@ import { progressBus } from '../services/connect/progressBus.js';
 import { validateMapping } from '../services/connect/manualMapping.service.js';
 import { rollbackImport } from '../services/connect/ingest.service.js';
 import { buildFirstPulse } from '../services/connect/firstPulse.service.js';
+import { auditWrite } from '../services/audit.service.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { createReadStream } from 'node:fs';
@@ -219,7 +220,51 @@ export async function deleteImport(req, res) {
   res.json({ ok: true, status: ci.status });
 }
 export async function getFirstPulse(req, res) {
-  const pulse = await buildFirstPulse(req.user.restaurantId);
+  const [pulse] = await Promise.all([
+    buildFirstPulse(req.user.restaurantId),
+    // Best-effort activation event — fires ONCE per restaurant on first First-Pulse.
+    // Runs concurrently with the pulse build and is wrapped in try/catch so any
+    // failure here is silent and never delays or breaks the response.
+    (async () => {
+      try {
+        const restaurantId = req.user.restaurantId;
+        // Guard: only emit if we haven't already recorded activation for this restaurant.
+        const alreadyActivated = await ConnectAuditLog.findOne(
+          { restaurantId, action: 'connect.activation' },
+          { _id: 1 },
+        ).lean();
+        if (!alreadyActivated) {
+          // Find the earliest import.completed (or import.start as fallback) to anchor
+          // the time-to-activate measurement.
+          const firstImport = await ConnectAuditLog.findOne(
+            { restaurantId, action: { $in: ['import.completed', 'import.start'] } },
+            { timestamp: 1, action: 1 },
+          ).sort({ timestamp: 1 }).lean();
+
+          if (firstImport) {
+            const now = Date.now();
+            const timeToActivateMs = now - new Date(firstImport.timestamp).getTime();
+            await auditWrite({
+              restaurantId,
+              action: 'connect.activation',
+              actorType: 'user',
+              actorId: req.user.id,
+              metadata: {
+                timeToActivateMs,
+                // Store as ISO string — redact() converts Date objects to {} (empty
+                // BSON doc) since Date has no enumerable own properties.
+                firstImportAt: new Date(firstImport.timestamp).toISOString(),
+                firstImportAction: firstImport.action,
+              },
+            });
+          }
+        }
+      } catch (err) {
+        // Activation audit failure must never bubble — pulse response is unaffected.
+        console.error('connect.activation.audit.failed', err?.message);
+      }
+    })(),
+  ]);
   res.json(pulse);
 }
 
