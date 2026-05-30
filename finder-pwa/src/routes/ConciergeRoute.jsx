@@ -29,7 +29,9 @@ export default function ConciergeRoute() {
     track('concierge_message', { query: t })
     // History = every non-card turn (cards aren't replayed to the LLM). Keep
     // empty-string assistant turns so an errored turn still appears in context.
-    const history = msgs.filter(m => !m.card).map(m => ({ role: m.role, content: m.content || '' }))
+    // Cap at the last 12 turns — the backend ConciergeRequest enforces max_length=12
+    // (and only uses the last 6), so an uncapped history 422s on long conversations.
+    const history = msgs.filter(m => !m.card).map(m => ({ role: m.role, content: m.content || '' })).slice(-12)
     setMsgs(m => [...m, { role: 'user', content: t }, { role: 'assistant', content: '' }])
     const ctx = {
       ...(geo.lat && geo.lng ? { lat: geo.lat, lng: geo.lng } : {}),

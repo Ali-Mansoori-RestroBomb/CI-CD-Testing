@@ -122,3 +122,24 @@ def test_propose_replies_emits_chips_and_ends_turn():
         import json as _j
         assert _j.loads(chips_ev.data)["chips"] == ["Dal Makhani", "Pasta", "Thick shake"]
     asyncio.run(go())
+
+
+def test_empty_propose_replies_does_not_terminate_blank():
+    """An empty propose_replies (no message, no chips) must NOT end the turn with
+    a blank bubble — the loop continues so the next iteration can produce a reply."""
+    empty = MagicMock(tool_calls=[{"name": "propose_replies", "args": {"message": "", "chips": []}, "id": "e1"}], content="")
+    final = MagicMock(tool_calls=[], content="Here's a real answer.")
+    fake_model = MagicMock()
+    fake_model.bind_tools.return_value = fake_model
+    fake_model.ainvoke = AsyncMock(side_effect=[empty, final])
+
+    async def go():
+        with patch("src.services.finder.concierge.build_concierge_llm", return_value=fake_model):
+            events = [e async for e in run_concierge("hi", [], None, "d1", None)]
+        kinds = [e.event for e in events]
+        assert "chips" not in kinds
+        assert kinds[-1] == "done"
+        # the final real text turn was reached, not a blank terminal
+        toks = [e for e in events if e.event == "token"]
+        assert any("real answer" in e.data for e in toks)
+    asyncio.run(go())

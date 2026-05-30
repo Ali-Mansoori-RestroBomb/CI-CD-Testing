@@ -113,8 +113,13 @@ async def run_concierge(message, history, context, device_id, session_id):
                     yield sse_event("token", {"text": msg})
                 if chips:
                     yield sse_event("chips", {"chips": chips})
-                msgs.append(ToolMessage(content=json.dumps({"shown": True}), tool_call_id=cid))
-                terminal = True
+                shown = bool(msg or chips)
+                msgs.append(ToolMessage(content=json.dumps({"shown": shown}), tool_call_id=cid))
+                # Only end the turn if we actually showed something. An empty
+                # propose_replies must not strand the UI on a blank bubble — let the
+                # loop continue so the model produces a real reply next iteration.
+                if shown:
+                    terminal = True
                 continue
             yield sse_event("status", {"state": "searching"})
             if name == "find_restaurants":
