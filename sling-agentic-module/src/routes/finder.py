@@ -3,13 +3,16 @@ import hmac
 import os
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException
+from sse_starlette.sse import EventSourceResponse
 from src.models.finder import (
     CoverageCheckRequest, CoverageCheckResponse,
     WaitlistRequest, WaitlistResponse,
     RecommendRequest, RecommendResponse,
     FeedbackRequest, FeedbackResponse, ScoreResponse,
     EventBatch, EventAck,
+    ConciergeRequest,
 )
+from src.services.finder.concierge import run_concierge
 from src.services.finder import coverage as coverage_svc
 from src.services.finder.orchestrator import recommend as recommend_svc
 from src.services.finder.feedback import submit_feedback as feedback_svc, get_score as score_svc
@@ -108,6 +111,17 @@ async def events(batch: EventBatch, x_finder_device_id: str | None = Header(defa
     } for e in batch.events]
     n = await asyncio.to_thread(record_events_sync, rows)
     return EventAck(ok=True, accepted=n)
+
+
+@router.post("/concierge")
+async def concierge(req: ConciergeRequest, x_finder_device_id: str | None = Header(default=None)):
+    """Phase B2 — streaming AI concierge (SSE). Anonymous, device-id scoped."""
+    device_id = x_finder_device_id or "anon"
+    ctx = req.context.model_dump(exclude_none=True) if req.context else {}
+    history = [t.model_dump() for t in req.history]
+    return EventSourceResponse(
+        run_concierge(req.message, history, ctx, device_id, req.sessionId)
+    )
 
 
 @router.get("/restaurant/{slug}")
