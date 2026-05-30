@@ -1,40 +1,93 @@
 # sling-agentic-module/src/services/boundary.py
+"""Two-pipeline anonymisation boundary for Restrobomb Connect.
+
+This module is the SINGLE code path that produces rows for the
+`training_aggregates` Supabase table (spec §6.1). Everything that crosses from
+restaurant-specific data into the shared training pool MUST pass through
+`anonymise_for_training`.
+
+Safety design (spec §6.2 / §6.3):
+
+- **Closed allowlist input.** `CanonicalOrder` / `CanonicalOrderLine` are pydantic
+  models with `extra='forbid'`. Constructing either with ANY field not declared
+  here raises `pydantic.ValidationError`. This flips the guarantee from
+  "reject 12 known-bad fields" (a denylist a future POS adapter could route
+  around by inventing a new identifier like `loyalty_card_id`) to
+  "reject anything not known-good". Only the fields enumerated on these models
+  can ever reach the aggregator.
+
+- **UTC hour truncation.** `placed_at` is normalised to UTC and truncated to the
+  hour before bucketing. Naive (tz-unaware) datetimes are rejected
+  (`BoundaryViolation('naive_datetime')`) so callers must be explicit about
+  timezone — an IST 14:37 and a UTC 14:37 must not land in the same bucket.
+
+What the suppression threshold guarantees — and what it does NOT
+----------------------------------------------------------------
+The boundary cannot count distinct DINERS: by design no diner identifier is ever
+an input field (that is the whole point of the allowlist). What we can count is
+distinct ORDERS in a (restaurant, hour, item, category, channel) bucket.
+
+`MIN_BUCKET_ORDERS` is therefore an **order-count suppression floor**, NOT
+per-diner k-anonymity. A bucket is dropped unless it contains at least
+`MIN_BUCKET_ORDERS` distinct orders. This reduces re-identification risk from
+low-count cells (a single highly-specific order in an otherwise empty hour), but
+it does NOT guarantee that the orders in a kept bucket came from `MIN_BUCKET_ORDERS`
+distinct people — five orders could in principle come from one regular customer.
+We additionally drop a bucket where a single order constitutes the entire bucket
+revenue, to cut the most obvious single-actor cells.
+
+See spec §6 for the auditable description (the ToS §8.3 wording calls this
+"k-anonymity"; see the TODO near the threshold — this naming needs counsel sign-off).
+"""
 from __future__ import annotations
-from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from collections import defaultdict
 from typing import Optional
 
-K_ANONYMITY_MIN = 5
+from pydantic import BaseModel, ConfigDict, field_validator
 
-FORBIDDEN_INPUT_FIELDS = frozenset({
-    "customer_name", "customer_phone", "customer_email", "customer_address",
-    "customer_id", "order_id", "order_notes", "delivery_address", "rider_phone",
-    "upi_id", "card_last4", "customer_dob",
-})
+BOUNDARY_VERSION = "v1.0"
+
+# Minimum distinct ORDERS required to emit a bucket. This is an order-count
+# suppression floor, not per-diner k-anonymity (see module docstring).
+MIN_BUCKET_ORDERS = 5
+
+# Backward-compat alias. Several callers/tests still import K_ANONYMITY_MIN.
+# TODO(dpdpa-counsel): reconcile ToS §8.3 "k-anonymity" wording with the actual
+# order-count suppression this enforces; the boundary cannot count distinct diners.
+K_ANONYMITY_MIN = MIN_BUCKET_ORDERS
+
 
 class BoundaryViolation(Exception):
-    """Raised when input contains forbidden identifying fields or crosses safety invariants."""
+    """Raised when input crosses a safety invariant (e.g. naive datetime, multi-restaurant batch)."""
 
-@dataclass
-class CanonicalOrderLine:
+
+class CanonicalOrderLine(BaseModel):
+    # Closed allowlist: any field not declared here is rejected at construction.
+    model_config = ConfigDict(extra="forbid")
+
     item_id: str
     category: str
     qty: int
     unit_price: float
     line_total: float
 
-@dataclass
-class CanonicalOrder:
+
+class CanonicalOrder(BaseModel):
+    # Closed allowlist: any field not declared here is rejected at construction.
+    model_config = ConfigDict(extra="forbid")
+
     restaurant_id: str
     placed_at: datetime
     channel: str
     source_pos: str
-    lines: list[CanonicalOrderLine] = field(default_factory=list)
+    lines: list[CanonicalOrderLine] = []
     weather_bucket: Optional[str] = None
 
-@dataclass(frozen=True)
-class Aggregate:
+
+class Aggregate(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
     restaurant_id: str
     hour_bucket: datetime
     item_id: str
@@ -46,13 +99,14 @@ class Aggregate:
     weather_bucket: Optional[str]
     source_pos: str
 
-def _truncate_hour(dt: datetime) -> datetime:
-    return dt.replace(minute=0, second=0, microsecond=0)
 
-def _assert_no_forbidden_fields(o: CanonicalOrder) -> None:
-    for f in FORBIDDEN_INPUT_FIELDS:
-        if hasattr(o, f):
-            raise BoundaryViolation(f"forbidden_field:{f}")
+def _truncate_hour(dt: datetime) -> datetime:
+    """Normalise to UTC and truncate to the hour. Rejects naive datetimes."""
+    if dt.tzinfo is None or dt.tzinfo.utcoffset(dt) is None:
+        raise BoundaryViolation("naive_datetime")
+    dt_utc = dt.astimezone(timezone.utc)
+    return dt_utc.replace(minute=0, second=0, microsecond=0)
+
 
 def anonymise_for_training(orders: list[CanonicalOrder]) -> list[Aggregate]:
     if not orders:
@@ -60,8 +114,6 @@ def anonymise_for_training(orders: list[CanonicalOrder]) -> list[Aggregate]:
     rids = {o.restaurant_id for o in orders}
     if len(rids) > 1:
         raise BoundaryViolation("multi-restaurant batch")
-    for o in orders:
-        _assert_no_forbidden_fields(o)
 
     # group by (restaurant_id, hour_bucket, item_id, category, channel)
     buckets: dict[tuple, list[tuple[CanonicalOrder, CanonicalOrderLine]]] = defaultdict(list)
@@ -74,8 +126,18 @@ def anonymise_for_training(orders: list[CanonicalOrder]) -> list[Aggregate]:
     out: list[Aggregate] = []
     for key, members in buckets.items():
         distinct_orders = {id(m[0]) for m in members}
-        if len(distinct_orders) < K_ANONYMITY_MIN:
+        # Order-count suppression floor (NOT per-diner k-anonymity — see docstring).
+        if len(distinct_orders) < MIN_BUCKET_ORDERS:
             continue
+        revenue_sum = sum(line.line_total for _, line in members)
+        # Concentration guard: drop a bucket if a single order is the entire
+        # bucket revenue (the most obvious single-actor cell). Cheap, defensible.
+        if revenue_sum > 0:
+            per_order_rev: dict[int, float] = defaultdict(float)
+            for o, line in members:
+                per_order_rev[id(o)] += line.line_total
+            if max(per_order_rev.values()) >= revenue_sum:
+                continue
         rid, hour_bucket, item_id, category, channel = key
         out.append(Aggregate(
             restaurant_id=rid,
@@ -83,7 +145,7 @@ def anonymise_for_training(orders: list[CanonicalOrder]) -> list[Aggregate]:
             item_id=item_id,
             item_category=category,
             qty_sum=sum(line.qty for _, line in members),
-            revenue_sum=sum(line.line_total for _, line in members),
+            revenue_sum=revenue_sum,
             day_of_week=hour_bucket.weekday(),
             channel=channel,
             weather_bucket=members[0][0].weather_bucket,

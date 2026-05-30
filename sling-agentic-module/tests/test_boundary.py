@@ -1,19 +1,24 @@
 # sling-agentic-module/tests/test_boundary.py
 import pytest
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+from pydantic import ValidationError
 from src.services.boundary import (
-    anonymise_for_training, BoundaryViolation, K_ANONYMITY_MIN,
+    anonymise_for_training, BoundaryViolation, K_ANONYMITY_MIN, MIN_BUCKET_ORDERS,
     CanonicalOrder, CanonicalOrderLine, Aggregate
 )
 
-def make_order(rid='r1', placed_at=None, item='i1', cat='C', qty=1, price=100.0, channel='dinein', source='petpooja'):
-    return CanonicalOrder(
+def make_order(rid='r1', placed_at=None, item='i1', cat='C', qty=1, price=100.0,
+               channel='dinein', source='petpooja', extra=None):
+    kwargs = dict(
         restaurant_id=rid,
         placed_at=placed_at or datetime(2026, 5, 28, 14, 0, 0, tzinfo=timezone.utc),
         channel=channel,
         source_pos=source,
         lines=[CanonicalOrderLine(item_id=item, category=cat, qty=qty, unit_price=price, line_total=qty*price)],
     )
+    if extra:
+        kwargs.update(extra)
+    return CanonicalOrder(**kwargs)
 
 class TestBoundaryStripsAllForbiddenFields:
     @pytest.mark.parametrize("field", [
@@ -22,10 +27,28 @@ class TestBoundaryStripsAllForbiddenFields:
         "upi_id", "card_last4", "customer_dob",
     ])
     def test_input_with_forbidden_field_raises(self, field):
-        order = make_order()
-        setattr(order, field, "tainted")
-        with pytest.raises(BoundaryViolation):
-            anonymise_for_training([order])
+        # With a closed-allowlist input model, even the historically-named
+        # forbidden fields are rejected at construction time.
+        with pytest.raises((BoundaryViolation, ValidationError)):
+            make_order(extra={field: "tainted"})
+
+    def test_unlisted_identifier_field_is_rejected(self):
+        # THE KEY TEST: a brand-new identifier a future POS adapter might set,
+        # NOT in any denylist, must still be rejected by the closed allowlist.
+        with pytest.raises((BoundaryViolation, ValidationError)):
+            make_order(extra={"loyalty_card_id": "LC-12345"})
+
+    @pytest.mark.parametrize("field", ["gstin", "waiter_id", "remarks", "table_number"])
+    def test_other_unlisted_identifiers_rejected(self, field):
+        with pytest.raises((BoundaryViolation, ValidationError)):
+            make_order(extra={field: "x"})
+
+    def test_unlisted_field_on_line_is_rejected(self):
+        with pytest.raises((BoundaryViolation, ValidationError)):
+            CanonicalOrderLine(
+                item_id="i1", category="C", qty=1, unit_price=10.0, line_total=10.0,
+                cook_name="ramesh",
+            )
 
 class TestBoundaryKAnonymity:
     def test_bucket_with_k_minus_1_orders_is_dropped(self):
@@ -40,10 +63,28 @@ class TestBoundaryKAnonymity:
 
 class TestBoundaryTimeTruncation:
     def test_minute_and_second_are_zeroed(self):
-        orders = [make_order(placed_at=datetime(2026, 5, 28, 14, 37, 22, tzinfo=timezone.utc)) for _ in range(K_ANONYMITY_MIN)]
+        orders = [make_order(placed_at=datetime(2026, 5, 28, 14, 37, 22, tzinfo=timezone.utc)) for _ in range(MIN_BUCKET_ORDERS)]
         out = anonymise_for_training(orders)
         assert out[0].hour_bucket.minute == 0
         assert out[0].hour_bucket.second == 0
+
+    def test_aware_non_utc_truncates_to_utc(self):
+        # 14:37 at +05:30 (IST) is 09:07 UTC → bucket hour must be 09:00 UTC, not 14:00.
+        ist = timezone(timedelta(hours=5, minutes=30))
+        ist_time = datetime(2026, 5, 28, 14, 37, 22, tzinfo=ist)
+        orders = [make_order(placed_at=ist_time) for _ in range(MIN_BUCKET_ORDERS)]
+        out = anonymise_for_training(orders)
+        assert out[0].hour_bucket.hour == 9
+        assert out[0].hour_bucket.minute == 0
+        # Result is UTC-aware
+        assert out[0].hour_bucket.utcoffset() == timedelta(0)
+
+    def test_naive_datetime_rejected(self):
+        # Naive datetimes are ambiguous; the boundary forces callers to be explicit.
+        naive = datetime(2026, 5, 28, 14, 0, 0)  # no tzinfo
+        orders = [make_order(placed_at=naive) for _ in range(MIN_BUCKET_ORDERS)]
+        with pytest.raises(BoundaryViolation, match="naive_datetime"):
+            anonymise_for_training(orders)
 
 class TestBoundaryOutputSchema:
     def test_output_rows_contain_no_diner_identifying_columns(self):
