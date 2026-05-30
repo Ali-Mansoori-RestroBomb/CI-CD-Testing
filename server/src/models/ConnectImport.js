@@ -33,6 +33,8 @@ const ConnectImportSchema = new mongoose.Schema({
   errors: [{ row: Number, file: String, reason: String }],
   cancelRequested: { type: Boolean, default: false },
   completedAt: Date,
+  /** Persisted preview payload for manual-mapping imports so a reconnecting client can GET it. */
+  preview: mongoose.Schema.Types.Mixed,
 }, { timestamps: true });
 
 ConnectImportSchema.index({ restaurantId: 1, uploadedAt: -1 });

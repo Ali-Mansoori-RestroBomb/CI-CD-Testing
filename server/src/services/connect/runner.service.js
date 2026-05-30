@@ -11,6 +11,9 @@ import { callSlingAggregate } from './slingClient.js';
 
 const ENTITY_ORDER = ['menu', 'customers', 'orders', 'inventory'];
 
+/** Synthetic detector used when the owner supplies a manual column mapping. */
+const MANUAL_DETECTOR = { meta: { name: 'other', version: '1.0.0' } };
+
 /** Map entityType → ConnectImport.counts field name */
 const COUNT_FIELD = {
   orders: 'ordersIngested',
@@ -41,12 +44,25 @@ export async function runImport({ importId }) {
     const detection = await detect({ headers: primary.headers, rows: primary.rows.slice(0, 50) });
 
     if (!detection.detector && !ci.mapping) {
+      // Build a preview so the client can render the column-mapping UI.
+      const preview = {
+        files: parsedFiles.map((f) => ({
+          name: f.name,
+          entityType: f.entityType,
+          rowCount: f.rows.length,
+          columnMapping: (f.headers || []).map((h) => ({ source: h, canonical: null })),
+          samplePreview: f.rows.slice(0, 5),
+        })),
+      };
       ci.status = 'mapping';
+      ci.preview = preview;
       await ci.save();
-      emit(importId, 'progress', { phase: 'mapping_required', detection });
+      emit(importId, 'progress', { phase: 'mapping_required', preview });
       return;
     }
-    const usedDetector = detection.detector ?? detectors.find((d) => d.meta.name === ci.posSource);
+    // On the manual path ci.mapping is truthy — use the synthetic detector so
+    // normalise() receives a valid detector.meta.name ('other') and can tag dataOrigin.
+    const usedDetector = detection.detector ?? (ci.mapping ? MANUAL_DETECTOR : detectors.find((d) => d.meta.name === ci.posSource));
 
     ci.posSource = usedDetector.meta.name;
     ci.detectorVersion = `${usedDetector.meta.name}-${usedDetector.meta.version}`;
