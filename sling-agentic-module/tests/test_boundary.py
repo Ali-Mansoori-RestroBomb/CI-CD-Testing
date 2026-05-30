@@ -50,16 +50,37 @@ class TestBoundaryStripsAllForbiddenFields:
                 cook_name="ramesh",
             )
 
-class TestBoundaryKAnonymity:
-    def test_bucket_with_k_minus_1_orders_is_dropped(self):
-        orders = [make_order() for _ in range(K_ANONYMITY_MIN - 1)]
+class TestBoundaryMinBucketOrders:
+    def test_bucket_below_min_orders_is_dropped(self):
+        orders = [make_order() for _ in range(MIN_BUCKET_ORDERS - 1)]
         assert anonymise_for_training(orders) == []
 
-    def test_bucket_with_k_orders_is_kept(self):
-        orders = [make_order() for _ in range(K_ANONYMITY_MIN)]
+    def test_bucket_at_min_orders_is_kept(self):
+        orders = [make_order() for _ in range(MIN_BUCKET_ORDERS)]
         out = anonymise_for_training(orders)
         assert len(out) == 1
-        assert out[0].qty_sum == K_ANONYMITY_MIN
+        assert out[0].qty_sum == MIN_BUCKET_ORDERS
+
+    def test_threshold_counts_orders_not_diners(self):
+        # HONEST SEMANTICS: the floor is on distinct ORDER count, not distinct
+        # diners. 5 orders pass even though the boundary cannot know whether they
+        # came from 5 people or 1 regular. Documented so no one mistakes this for
+        # per-diner k-anonymity (see boundary.py module docstring + counsel TODO).
+        orders = [make_order(price=100.0) for _ in range(MIN_BUCKET_ORDERS)]
+        out = anonymise_for_training(orders)
+        assert len(out) == 1
+
+    def test_backward_compat_alias(self):
+        # K_ANONYMITY_MIN remains importable and equals MIN_BUCKET_ORDERS.
+        assert K_ANONYMITY_MIN == MIN_BUCKET_ORDERS
+
+    def test_single_order_owns_entire_revenue_is_dropped(self):
+        # Concentration guard: a bucket where one order is the whole revenue
+        # (the others contributing zero) is the most obvious single-actor cell.
+        orders = [make_order(price=0.0) for _ in range(MIN_BUCKET_ORDERS - 1)]
+        orders.append(make_order(price=500.0))
+        out = anonymise_for_training(orders)
+        assert out == []
 
 class TestBoundaryTimeTruncation:
     def test_minute_and_second_are_zeroed(self):

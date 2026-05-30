@@ -570,6 +570,18 @@ def anonymise_for_training(orders):
 
 Trade-off: small/quiet hours are dropped from training. Restaurant's own pulse/forecast uses full restaurant-specific data, never the aggregate — so dropping has no effect on per-restaurant features.
 
+> **Implementation note (2026-05-30) — honest semantics.** The constant is named
+> `MIN_BUCKET_ORDERS` in `boundary.py` (with a backward-compat alias
+> `K_ANONYMITY_MIN`). It is an **order-count suppression floor, NOT per-diner
+> k-anonymity.** Because every diner identifier is a forbidden input (§6.2), the
+> boundary cannot count distinct diners — it can only count distinct orders in a
+> `(restaurant, hour, item, category, channel)` bucket. A kept bucket of 5 orders
+> may, in principle, be 5 orders from one regular customer. We additionally drop
+> any bucket where a single order constitutes the entire bucket revenue (the most
+> obvious single-actor cell). **`TODO(dpdpa-counsel)`:** reconcile the ToS §8.3
+> "k-anonymity" wording with this order-count suppression before relying on the
+> term in legal copy.
+
 ### 6.5 When the boundary runs
 
 - **Per import** — Node calls `POST /internal/connect/aggregate { importId }` after ingest completes
