@@ -253,7 +253,9 @@ def _area_spelling_pattern(area: str) -> str:
         (r"versova|7\s+bungalows|four\s+bungalows", r"(?:versova|[47]\s+bungalows)"),
         # Navi Mumbai
         (r"navi\s+mumbai|new\s+mumbai", r"navi\s+mumbai"),
-        (r"vashi|sanpada|kopar", r"(?:vashi|sanpada|kopar)"),
+        # NB: bare "kopar" substring-matched "GhatKOPAR" — leaked Vashi/Sanpada/
+        # Kharkopar (Navi Mumbai) into Ghatkopar. Anchor to Kopar Khairane.
+        (r"vashi|sanpada|kopar\s*khairane", r"(?:vashi|sanpada|kopar\s*khairane)"),
         # Marine Lines / Drive / Fort family
         (r"marine\s+(lines|drive)|m\s*lines", r"marine\s+(?:lines|drive)"),
         # Kemps Corner / Walkeshwar variants
