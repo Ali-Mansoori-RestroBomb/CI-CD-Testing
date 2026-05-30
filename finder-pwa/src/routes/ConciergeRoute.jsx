@@ -1,7 +1,8 @@
-// /chat — AI Concierge. Streaming chat with inline recommendation cards.
+// /chat — AI Concierge. Streaming chat with inline cards + tappable chips.
 import { useEffect, useRef, useState } from 'react'
 import { useConciergeStream } from '../hooks/useConciergeStream'
 import { ConciergeCard } from '../components/finder/ConciergeCard'
+import { ChipRow } from '../components/finder/ChipRow'
 import { useGeoCity } from '../hooks/useGeoCity'
 import { track } from '../lib/track'
 
@@ -9,6 +10,7 @@ export default function ConciergeRoute() {
   const { send, streaming } = useConciergeStream()
   const geo = useGeoCity()
   const [input, setInput] = useState('')
+  const [chips, setChips] = useState([])
   // msgs: {role:'user'|'assistant', content?, card?}
   const [msgs, setMsgs] = useState([{ role: 'assistant', content: "Hey — what are you in the mood for? I'll find you a spot." }])
   const endRef = useRef(null)
@@ -16,16 +18,15 @@ export default function ConciergeRoute() {
   useEffect(() => { track('concierge_opened', {}) }, [])
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [msgs])
 
-  async function submit(e) {
-    e?.preventDefault()
-    const text = input.trim()
-    if (!text || streaming) return
-    setInput('')
-    track('concierge_message', { query: text })
+  async function sendMessage(text) {
+    const t = (text || '').trim()
+    if (!t || streaming) return
+    setChips([])                       // a new turn supersedes the old chips
+    track('concierge_message', { query: t })
     // History = every non-card turn (cards aren't replayed to the LLM). Keep
     // empty-string assistant turns so an errored turn still appears in context.
     const history = msgs.filter(m => !m.card).map(m => ({ role: m.role, content: m.content || '' }))
-    setMsgs(m => [...m, { role: 'user', content: text }, { role: 'assistant', content: '' }])
+    setMsgs(m => [...m, { role: 'user', content: t }, { role: 'assistant', content: '' }])
     const ctx = (geo.lat && geo.lng) ? { lat: geo.lat, lng: geo.lng } : {}
     // Replace the last message immutably — never mutate the committed state object.
     const patchLast = (patch) => setMsgs(m => {
@@ -34,7 +35,7 @@ export default function ConciergeRoute() {
       c[c.length - 1] = { ...last, ...patch(last) }
       return c
     })
-    await send({ message: text, history, context: ctx }, {
+    await send({ message: t, history, context: ctx }, {
       token: ({ text }) => patchLast((last) => ({ content: (last.content || '') + text })),
       // Insert the card BEFORE the trailing assistant text bubble so the bubble
       // stays last and keeps receiving token text (the reply references the card).
@@ -43,8 +44,16 @@ export default function ConciergeRoute() {
         c.splice(Math.max(0, c.length - 1), 0, { role: 'assistant', card: rec })
         return c
       }),
+      chips: ({ chips }) => setChips(Array.isArray(chips) ? chips : []),
       error: ({ message }) => patchLast(() => ({ content: message })),
     })
+  }
+
+  function submit(e) {
+    e?.preventDefault()
+    const text = input
+    setInput('')
+    sendMessage(text)
   }
 
   return (
@@ -60,6 +69,7 @@ export default function ConciergeRoute() {
             </div>)}
         <div ref={endRef} />
       </div>
+      <ChipRow chips={chips} onTap={sendMessage} disabled={streaming} />
       <form onSubmit={submit} className="px-5 py-3 flex gap-2 max-w-xl mx-auto w-full">
         <input value={input} onChange={e => setInput(e.target.value)} disabled={streaming}
           placeholder="cozy date night in bandra…" aria-label="Message the concierge"
