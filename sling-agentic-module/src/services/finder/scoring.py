@@ -15,9 +15,36 @@ enrichment-metadata blob at attributes.enrichment.
 from datetime import datetime, timedelta, timezone
 import math
 import os
+import re
 import time
 
 from src.models.finder import StructuredQuery
+
+
+# "rooftop" isn't a structured enrichment attribute, but ~66 Mumbai docs carry
+# it in the name/description. Match against that text so rooftop queries return
+# actual rooftop venues instead of no_match (audit 2026-05-30 engine gap).
+_ROOFTOP_QUERY_RE = re.compile(
+    r"\b(?:rooftop|roof\s*top|terrace|al\s*fresco|open[\s-]*air|sky\s*bar|sky\s*lounge|sky\s*deck)\b",
+    re.IGNORECASE,
+)
+_ROOFTOP_DOC_RE = re.compile(
+    r"rooftop|roof\s*top|terrace|al\s*fresco|sky\s*(?:bar|lounge|deck|view)|"
+    r"open[\s-]*air|skyline|panoramic",
+    re.IGNORECASE,
+)
+
+
+def _rooftop_boost(doc: dict, q: StructuredQuery) -> float:
+    if not (q.raw and _ROOFTOP_QUERY_RE.search(q.raw)):
+        return 0.0
+    g = (doc.get("sources") or {}).get("google") or {}
+    hay = f"{doc.get('name', '')} {g.get('description', '')}"
+    if _ROOFTOP_DOC_RE.search(hay):
+        return 2.5  # explicit rooftop ask + this place reads as one
+    if (doc.get("attributes") or {}).get("outdoor"):
+        return 0.8  # outdoor is a weak proxy
+    return 0.0
 
 
 OCCASION_WEIGHTS = {
@@ -469,6 +496,10 @@ def score_one(
     # signal is real signal — shouldn't get dampened by LLM uncertainty.
     score += festival_factor
 
+    # Rooftop ask → boost venues that read as rooftop (post-confidence).
+    rooftop_factor = _rooftop_boost(doc, q)
+    score += rooftop_factor
+
     return {
         "score": score,
         "trust": trust,
@@ -477,6 +508,7 @@ def score_one(
         "distance_km": distance_km,
         "festival_boost": festival_factor,
         "festival_key": festival_key,
+        "rooftop_boost": rooftop_factor,
         "enrichment_conf": enrich_conf,
         "breakdown": comps,
     }

@@ -855,7 +855,7 @@ def _understand_impl(raw: str) -> StructuredQuery:
             # Fall back to deterministic rules area when the model omits it —
             # area is the most important field and cheap models drop it on
             # Hinglish ("borivali mein...", "dadar mein...").
-            area=data.get("area") or _rules_area(raw),
+            area=_clean_area(data.get("area")) or _rules_area(raw),
             dietary=data.get("dietary") or [],
             signature_dish_tokens=dishes,
             activity_tokens=activities,
@@ -917,6 +917,34 @@ _AREA_STOPWORDS = {
 }
 
 
+_NON_AREA = {
+    "me", "my", "myself", "near me", "my location", "here", "nearby",
+    "current location", "my area", "around me", "close by",
+}
+# Trailing intent/time phrases that aren't part of an area name.
+_AREA_TAIL_RE = re.compile(
+    r"\s+(?:open\s+now|right\s+now|open|tonight|now|today|please|asap)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _clean_area(a: Optional[str]) -> Optional[str]:
+    """Reject 'near me'-style non-areas and strip trailing intent words.
+    Fixes e.g. 'coffee shop near me open now' parsing area='me open now'
+    (a model OR the rules regex can produce this)."""
+    if not a:
+        return None
+    s = a.strip()
+    prev = None
+    while prev != s:  # strip repeated tails ("... open now")
+        prev = s
+        s = _AREA_TAIL_RE.sub("", s).strip()
+    low = s.lower()
+    if not low or low in _NON_AREA or low.split()[0] in {"me", "my", "myself"}:
+        return None
+    return s.title()
+
+
 def _rules_area(raw: str) -> Optional[str]:
     """Deterministic, Hinglish-aware area extraction (in X / X mein / X ke paas
     / near X). Used both by the rules parser AND as a fallback in the LLM path
@@ -928,7 +956,7 @@ def _rules_area(raw: str) -> Optional[str]:
         if m:
             cand = m.group(1).strip()
             if cand and cand not in _AREA_STOPWORDS:
-                return cand.title()
+                return _clean_area(cand)
     return None
 
 

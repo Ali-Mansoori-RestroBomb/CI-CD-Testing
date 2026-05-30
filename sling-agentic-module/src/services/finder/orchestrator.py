@@ -259,6 +259,14 @@ def _area_spelling_pattern(area: str) -> str:
         # Kemps Corner / Walkeshwar variants
         (r"kemps?\s+corner", r"kemps?\s+corner"),
         (r"colaba|cuffe\s+parade", r"(?:colaba|cuffe\s+parade)"),
+        # Landmark → area-cluster aliases. Famous food streets that aren't a
+        # catalog "area" — map to the suburbs their restaurants actually live in.
+        # (Mohammed Ali Road biryani/kebab places are tagged Kalbadevi/Mandvi/
+        # Masjid Bandar/Umerkhadi/Bhendi Bazaar, never "Mohammed Ali Road".)
+        (r"mohamm?[ae]d\s+ali|minara\s+masjid|bhendi\s+baz|null\s+baz",
+         r"(?:kalbadevi|mandvi|masjid\s*bandar|umerkhadi|bhendi\s*baz|minara|null\s+baz|mumbai\s+central)"),
+        (r"linking\s+road|hill\s+road", r"bandra"),
+        (r"carter\s+road", r"bandra"),
     ]
     # If input has a known ambiguous variant, return the alt pattern. Otherwise,
     # escape literally so unrelated regex chars don't blow up.
@@ -791,8 +799,15 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
 
     scores_summary = {r["finderSlug"]: r["_score"] for r in ranked[:10]}
 
-    # Confidence floor — strict-mode queries demand a real positive signal
-    if not has_acceptable_match(top_score_val, q.strict_mode):
+    # Confidence floor — demand a real positive signal ONLY for SOFT asks
+    # (dish/specialty/activity are soft-scored, so a no-signal top pick would be
+    # a guess). Hard-filter asks (bar/seating/dietary) already guarantee every
+    # survivor matches, so a "bar in Worli" should return the best bar, not
+    # no_match (audit 2026-05-30 — bar-only queries were over-rejecting).
+    floor_strict = bool(
+        q.signature_dish_tokens or q.specialty_cuisine_token or q.activity_tokens
+    )
+    if not has_acceptable_match(top_score_val, floor_strict):
         alternatives = ranked[:3]
         rec_id = await _log_recommendation(
             device_id, q, ranked, None,
