@@ -117,6 +117,17 @@ risk, and can dial quality up post-launch once you see real traffic + revenue.
 | `FINDER_FP_TTL` | `300` | First-party cache TTL (seconds); shared across requests |
 | `RATE_LIMIT_FINDER_MAX` | `60` | Node per-IP /finder cap per minute |
 | `FINDER_URL` | — | Set to the Finder PWA origin for prod CORS |
+| `CONCIERGE_MODEL` | `gpt-4o-mini` | Cheap default chat model for `/finder/concierge`. `claude-*` → Anthropic; anything else → OpenAI-compatible (`OPENAI_COMPAT_API_BASE`/`_KEY`). |
+| `CONCIERGE_MODEL_SMART` | `claude-haiku-4-5-20251001` | Escalation model for hard turns (long / multi-constraint). |
+| `CONCIERGE_MAX_TOKENS` | `700` | Max output tokens per concierge reply. |
+
+> **Concierge keys:** the Anthropic branch reads `settings.anthropic_api_key`
+> (from `.env`, loaded by pydantic-settings), so a `claude-*` `CONCIERGE_MODEL`
+> needs `ANTHROPIC_API_KEY` in Sling's `.env`. The OpenAI-compatible branch reads
+> `OPENAI_COMPAT_API_BASE`/`OPENAI_COMPAT_API_KEY` from the process env (same as the
+> finder hot-path parse/explain). The Node→Sling proxy gives `/finder/concierge`
+> a 120s timeout (vs 15s for the fast endpoints) so a streaming multi-tool turn
+> isn't severed mid-conversation.
 
 ## Why it won't fall over (the resilience design)
 
