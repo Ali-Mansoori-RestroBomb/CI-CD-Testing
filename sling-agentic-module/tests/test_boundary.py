@@ -4,7 +4,7 @@ from datetime import datetime, timezone, timedelta
 from pydantic import ValidationError
 from src.services.boundary import (
     anonymise_for_training, BoundaryViolation, K_ANONYMITY_MIN, MIN_BUCKET_ORDERS,
-    CanonicalOrder, CanonicalOrderLine, Aggregate
+    CanonicalOrder, CanonicalOrderLine, Aggregate, map_mongo_orders_to_canonical,
 )
 
 def make_order(rid='r1', placed_at=None, item='i1', cat='C', qty=1, price=100.0,
@@ -128,6 +128,83 @@ class TestBoundaryCrossRestaurant:
                  [make_order(rid='r2') for _ in range(K_ANONYMITY_MIN)]
         with pytest.raises(BoundaryViolation, match='multi-restaurant'):
             anonymise_for_training(orders)
+
+
+class TestMapMongoOrdersToCanonical:
+    def _mongo_doc(self, **over):
+        doc = {
+            "restaurantId": "r1",
+            "placedAt": datetime(2026, 5, 28, 14, 37, 0, tzinfo=timezone.utc),
+            "orderType": "dine_in",
+            "dataOrigin": {"kind": "petpooja", "importId": "imp1"},
+            "items": [
+                {"menuItemId": "i1", "name": "Dosa", "price": 100.0, "quantity": 2, "category": "Tiffin"},
+            ],
+        }
+        doc.update(over)
+        return doc
+
+    def test_maps_basic_fields(self):
+        out = map_mongo_orders_to_canonical([self._mongo_doc()])
+        assert len(out) == 1
+        o = out[0]
+        assert o.restaurant_id == "r1"
+        assert o.source_pos == "petpooja"
+        assert o.channel == "dine_in"
+        assert len(o.lines) == 1
+        line = o.lines[0]
+        assert line.item_id == "i1"
+        assert line.category == "Tiffin"
+        assert line.qty == 2
+        assert line.unit_price == 100.0
+        assert line.line_total == 200.0
+
+    def test_extra_identifier_fields_do_not_leak(self):
+        # A Mongo doc carrying diner PII must NOT leak: the mapper only copies
+        # safe fields, so the resulting CanonicalOrder has none of them.
+        doc = self._mongo_doc(
+            customerPhone="9999999999",
+            customerName="Asha",
+            loyaltyId="LC-1",
+            deliveryAddress="12 MG Road",
+        )
+        doc["items"][0]["instructions"] = "no onion, call 99999"
+        out = map_mongo_orders_to_canonical([doc])
+        assert len(out) == 1
+        o = out[0]
+        # CanonicalOrder is extra='forbid'; constructed only with safe fields.
+        dumped = o.model_dump()
+        flat = str(dumped)
+        assert "9999999999" not in flat
+        assert "Asha" not in flat
+        assert "LC-1" not in flat
+        assert "MG Road" not in flat
+        assert "no onion" not in flat
+
+    def test_falls_back_to_createdAt_when_placedAt_missing(self):
+        doc = self._mongo_doc()
+        del doc["placedAt"]
+        doc["createdAt"] = datetime(2026, 5, 28, 10, 5, 0, tzinfo=timezone.utc)
+        out = map_mongo_orders_to_canonical([doc])
+        assert out[0].placed_at == datetime(2026, 5, 28, 10, 5, 0, tzinfo=timezone.utc)
+
+    def test_skips_lines_without_item_id(self):
+        doc = self._mongo_doc()
+        doc["items"] = [{"name": "ghost", "price": 1.0, "quantity": 1}]
+        out = map_mongo_orders_to_canonical([doc])
+        # order with no mappable lines is dropped
+        assert out == []
+
+    def test_objectid_item_id_stringified(self):
+        class FakeOID:
+            def __str__(self):
+                return "507f1f77bcf86cd799439011"
+        doc = self._mongo_doc()
+        doc["restaurantId"] = FakeOID()
+        doc["items"][0]["menuItemId"] = FakeOID()
+        out = map_mongo_orders_to_canonical([doc])
+        assert out[0].restaurant_id == "507f1f77bcf86cd799439011"
+        assert out[0].lines[0].item_id == "507f1f77bcf86cd799439011"
 
 
 from hypothesis import given, settings, strategies as st

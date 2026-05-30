@@ -108,6 +108,59 @@ def _truncate_hour(dt: datetime) -> datetime:
     return dt_utc.replace(minute=0, second=0, microsecond=0)
 
 
+def map_mongo_orders_to_canonical(docs: list[dict]) -> list[CanonicalOrder]:
+    """Map raw Mongo order documents to CanonicalOrder, copying ONLY safe fields.
+
+    This is the explicit, field-by-field bridge from operational Mongo docs into
+    the boundary's closed-allowlist input. It deliberately does NOT splat the
+    Mongo doc: any diner identifier the doc carries (customerPhone, customerName,
+    loyaltyId, deliveryAddress, per-line instructions, ...) is simply never read.
+    Even if a future field were copied by mistake, CanonicalOrder's extra='forbid'
+    would reject it — this mapper is the first line of defence, the model the second.
+
+    Orders with no mappable lines (missing item_id) are dropped.
+    """
+    out: list[CanonicalOrder] = []
+    for doc in docs:
+        rid = doc.get("restaurantId")
+        if rid is None:
+            continue
+        placed_at = doc.get("placedAt") or doc.get("createdAt")
+        if placed_at is None:
+            continue
+        # channel: prefer cloud-kitchen source, else orderType, else 'unknown'
+        channel = doc.get("orderType") or doc.get("source") or "unknown"
+        data_origin = doc.get("dataOrigin") or {}
+        source_pos = data_origin.get("kind") or "unknown"
+
+        lines: list[CanonicalOrderLine] = []
+        for item in (doc.get("items") or []):
+            raw_item_id = item.get("menuItemId") or item.get("itemId") or item.get("id")
+            if raw_item_id is None:
+                continue
+            qty = int(item.get("quantity") or 0)
+            unit_price = float(item.get("price") or 0.0)
+            category = item.get("category")
+            lines.append(CanonicalOrderLine(
+                item_id=str(raw_item_id),
+                category=str(category) if category is not None else "uncategorized",
+                qty=qty,
+                unit_price=unit_price,
+                line_total=round(unit_price * qty, 2),
+            ))
+        if not lines:
+            continue
+
+        out.append(CanonicalOrder(
+            restaurant_id=str(rid),
+            placed_at=placed_at,
+            channel=str(channel),
+            source_pos=str(source_pos),
+            lines=lines,
+        ))
+    return out
+
+
 def anonymise_for_training(orders: list[CanonicalOrder]) -> list[Aggregate]:
     if not orders:
         return []
