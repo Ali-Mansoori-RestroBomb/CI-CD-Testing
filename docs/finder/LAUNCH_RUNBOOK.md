@@ -34,11 +34,40 @@ The Node API server scales independently — run it in cluster mode
 (`npm run dev:cluster` pattern / multiple replicas). It's a thin proxy; it's not
 the bottleneck.
 
+## 💸 Budget launch (recommended if Anthropic spend is a concern)
+
+The paid Haiku calls only AUGMENT a free, built-in deterministic rules parser +
+rule-based explainer. For a zero-cost launch, turn the LLM off:
+
+```bash
+ENABLE_CRON=false FINDER_LLM_PARSE=off FINDER_LLM_EXPLAIN=off \
+  uvicorn src.app:app --host 0.0.0.0 --port 8080 --workers 4
+```
+
+- **$0 Anthropic cost** — the finder makes **zero** API calls, so you stay on
+  **any tier (even Free)**; no rate-limit, no $500/mo spend-cap risk.
+- **~80% of LLM quality** — pure rules parsing (≈ the v3.2 smoke-test level) +
+  templated "why" lines. The gap is mainly some Hinglish/ambiguous queries.
+- **Flip the LLM on later via env** (no redeploy) when revenue allows:
+  `FINDER_LLM_PARSE=fallback` (Haiku only for queries rules can't parse — cheap
+  middle ground) or `=always` (full quality).
+- Safety backstop: set a low **customer spend limit** in the Anthropic console
+  (e.g. $20) so you can never overspend even if the LLM is on.
+
+Throughput is identical to LLM-on (the floor is the per-request analytics
+write, not the LLM): ~14 req/s/worker → run ≥2 workers for 1k/min.
+
+**Recommendation for 3–6 June:** launch with `FINDER_LLM_PARSE=off`
+(or `fallback`) + `FINDER_LLM_EXPLAIN=off`. You stay on Tier 2 with no spend
+risk, and can dial quality up post-launch once you see real traffic + revenue.
+
 ## Env knobs (all have safe defaults)
 
 | Var | Default | Purpose |
 |---|---|---|
 | `ENABLE_CRON` | `true` | Set `false` on all but one Sling process |
+| `FINDER_LLM_PARSE` | `always` | `off` (rules only, $0) / `fallback` (Haiku only for hard queries) / `always` |
+| `FINDER_LLM_EXPLAIN` | `always` | `off` (rules "why" line, $0) / `always` |
 | `FINDER_LLM_MAX_RETRIES` | `0` | **Keep 0 for launch** — fail fast on 429 → rules fallback, no thread-pool meltdown |
 | `FINDER_LLM_TIMEOUT` | `8` | Per-Haiku-call timeout (seconds) |
 | `FINDER_FP_TTL` | `300` | First-party cache TTL (seconds); shared across requests |
