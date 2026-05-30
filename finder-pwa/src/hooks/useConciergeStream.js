@@ -38,6 +38,13 @@ export function useConciergeStream() {
         headers: { 'Content-Type': 'application/json', 'x-finder-device-id': finderStorage.getDeviceId() || '' },
         body: JSON.stringify({ message, history, context, sessionId: finderStorage.getSessionId() }),
       })
+      // A non-2xx (429 rate-limit, 422 validation, 502 proxy) returns a JSON body,
+      // not an SSE stream — surface it instead of silently parsing it as frames.
+      if (!res.ok || !res.body) {
+        const msg = res.status === 429 ? 'Too many messages — give it a sec.' : 'Could not reach the concierge — try again?'
+        handlers.error?.({ message: msg })
+        return
+      }
       const reader = res.body.getReader()
       const dec = new TextDecoder()
       let buf = ''

@@ -12,6 +12,17 @@ from src.services.finder.concierge_tools import find_restaurants, restaurant_det
 
 log = logging.getLogger("finder.concierge")
 
+
+def _as_int(v):
+    """LLM tool-call args sometimes arrive as strings ('800'). Coerce to int for
+    budget_max; return None on anything non-numeric so the engine ignores it."""
+    if v is None:
+        return None
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        return None
+
 _SYS = (
     "You are Restrobomb's restaurant concierge for Mumbai. Help a diner decide "
     "where to eat. ALWAYS use the find_restaurants tool to get a real pick — never "
@@ -44,6 +55,7 @@ async def run_concierge(message, history, context, device_id, session_id):
     msgs.append(HumanMessage(content=message))
 
     seen_slugs: set[str] = set()  # de-dup cards across re-searches within one turn
+    emitted_pick = False          # did the UI get at least one card this turn?
     for _ in range(4):
         try:
             resp = await model.ainvoke(msgs)
@@ -64,10 +76,11 @@ async def run_concierge(message, history, context, device_id, session_id):
                 summary, full = await find_restaurants(
                     args.get("query", message), device_id=device_id, sessionId=session_id,
                     area=args.get("area"), lat=ctx.get("lat") or args.get("lat"),
-                    lng=ctx.get("lng") or args.get("lng"), budget_max=args.get("budget_max"))
+                    lng=ctx.get("lng") or args.get("lng"), budget_max=_as_int(args.get("budget_max")))
                 pick = full.get("pick")
                 if pick and pick.get("slug") not in seen_slugs:
                     seen_slugs.add(pick.get("slug"))
+                    emitted_pick = True
                     yield sse_event("card", full)
                 msgs.append(ToolMessage(content=json.dumps(summary, default=str), tool_call_id=cid))
             elif name == "restaurant_details":
@@ -75,6 +88,13 @@ async def run_concierge(message, history, context, device_id, session_id):
                 msgs.append(ToolMessage(content=json.dumps(summary, default=str), tool_call_id=cid))
             else:
                 msgs.append(ToolMessage(content=json.dumps({"error": "unknown tool"}), tool_call_id=cid))
+    # Loop exhausted without a final text turn — never leave the UI with an empty
+    # assistant bubble. If we surfaced a pick, point at it; otherwise apologise.
+    yield sse_event("token", {"text": (
+        "Here's what I found above — tap a card to see more."
+        if emitted_pick else
+        "I couldn't pin down a spot for that — try naming an area or a cuisine?"
+    )})
     yield sse_event("done", {})
 
 

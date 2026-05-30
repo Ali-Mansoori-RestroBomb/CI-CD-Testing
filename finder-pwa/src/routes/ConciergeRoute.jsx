@@ -22,13 +22,22 @@ export default function ConciergeRoute() {
     if (!text || streaming) return
     setInput('')
     track('concierge_message', { query: text })
-    const history = msgs.filter(m => m.content).map(m => ({ role: m.role, content: m.content }))
+    // History = every non-card turn (cards aren't replayed to the LLM). Keep
+    // empty-string assistant turns so an errored turn still appears in context.
+    const history = msgs.filter(m => !m.card).map(m => ({ role: m.role, content: m.content || '' }))
     setMsgs(m => [...m, { role: 'user', content: text }, { role: 'assistant', content: '' }])
     const ctx = (geo.lat && geo.lng) ? { lat: geo.lat, lng: geo.lng } : {}
+    // Replace the last message immutably — never mutate the committed state object.
+    const patchLast = (patch) => setMsgs(m => {
+      const c = [...m]
+      const last = c[c.length - 1]
+      c[c.length - 1] = { ...last, ...patch(last) }
+      return c
+    })
     await send({ message: text, history, context: ctx }, {
-      token: ({ text }) => setMsgs(m => { const c = [...m]; c[c.length - 1].content += text; return c }),
+      token: ({ text }) => patchLast((last) => ({ content: (last.content || '') + text })),
       card: (rec) => setMsgs(m => [...m, { role: 'assistant', card: rec }]),
-      error: ({ message }) => setMsgs(m => { const c = [...m]; c[c.length - 1].content = message; return c }),
+      error: ({ message }) => patchLast(() => ({ content: message })),
     })
   }
 
