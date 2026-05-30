@@ -1,9 +1,21 @@
 import { Router } from 'express';
 import multer from 'multer';
+import rateLimit from 'express-rate-limit';
 import { requireOwnerOrManager } from '../middleware/auth.middleware.js';
 import { auditMiddleware } from '../middleware/audit.middleware.js';
 import { requireConnectAgent } from '../middleware/connectAgent.middleware.js';
 import * as ctrl from '../controllers/connect.controller.js';
+
+// 5 imports/hour per restaurant (keyed by restaurantId or agentRestaurant) or IP
+const importLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => String(req.user?.restaurantId || req.restaurant?._id || req.ip),
+  handler: (_req, res) =>
+    res.status(429).json({ error: 'Too many imports, please wait', code: 'IMPORT_RATE_LIMITED' }),
+});
 
 const ALLOWED_EXTS = /\.(csv|xlsx|xls|tsv|txt)$/i;
 function fileFilter(_req, file, cb) {
@@ -36,8 +48,8 @@ const handleUpload = (req, res, next) => {
     next();
   });
 };
-router.post('/imports', requireOwnerOrManager, handleUpload, auditMiddleware('import.start'), ctrl.postImport);
-router.post('/agent/imports', requireConnectAgent, handleUpload, auditMiddleware('import.start'), ctrl.postAgentImport);
+router.post('/imports', requireOwnerOrManager, importLimiter, handleUpload, auditMiddleware('import.start'), ctrl.postImport);
+router.post('/agent/imports', requireConnectAgent, importLimiter, handleUpload, auditMiddleware('import.start'), ctrl.postAgentImport);
 router.get('/agent/imports/:id', requireConnectAgent, ctrl.getAgentImport);
 router.get('/imports/:id', requireOwnerOrManager, auditMiddleware('read.import'), ctrl.getImport);
 router.get('/imports/:id/stream', requireOwnerOrManager, ctrl.streamImport);
