@@ -37,6 +37,15 @@ _client: anthropic.Anthropic | None = None
 _LLM_TIMEOUT = float(os.environ.get("FINDER_LLM_TIMEOUT", "8"))
 _LLM_MAX_RETRIES = int(os.environ.get("FINDER_LLM_MAX_RETRIES", "0"))
 
+# Cost control for launch. The deterministic rules parser handles most queries
+# for free; the Haiku call only AUGMENTS it. Gate the paid call:
+#   off      → never call Haiku — pure rules, $0 (stays on any Anthropic tier)
+#   fallback → call Haiku only when rules extracted nothing useful (cheap)
+#   always   → Haiku augments every query (best quality, full cost)
+# Default "always" preserves behaviour; set FINDER_LLM_PARSE=off for a zero-cost
+# launch and flip it back later via env (no redeploy).
+_LLM_PARSE_MODE = os.environ.get("FINDER_LLM_PARSE", "always").lower()
+
 
 def _get_client() -> anthropic.Anthropic:
     global _client
@@ -762,6 +771,36 @@ def _understand_impl(raw: str) -> StructuredQuery:
     # "kids birthday" → kids_birthday vs the extended "birthday → casual").
     rule_indian_occasion = rule_indian_occasion or rule_indian_occasion_ext
 
+    def _rules_only() -> StructuredQuery:
+        return _rule_based_parse(
+            raw,
+            rule_dishes=rule_dishes,
+            rule_activities=rule_activities,
+            rule_audience=rule_audience,
+            rule_specialty=rule_specialty,
+            rule_budget=rule_budget,
+            rule_seating=rule_seating,
+            rule_group_size_exact=rule_group_size_exact,
+            rule_dietary_strict=rule_dietary_strict,
+            rule_indian_occasion=rule_indian_occasion,
+            rule_must_be_open_now=rule_must_be_open_now,
+            rule_bar_required=rule_bar_required,
+        )
+
+    # Cost gate (FINDER_LLM_PARSE). Skip the paid Haiku call when configured.
+    if _LLM_PARSE_MODE == "off":
+        return _rules_only()
+    if _LLM_PARSE_MODE == "fallback":
+        import re as _re
+        rules_strong = bool(
+            rule_dishes or rule_specialty or rule_activities or rule_bar_required
+            or rule_indian_occasion or rule_seating or rule_dietary_strict
+            or rule_budget is not None
+            or _re.search(r"\b(in|near|around|mein|me)\s+[a-z]", raw.lower())
+        )
+        if rules_strong:
+            return _rules_only()
+
     try:
         client = _get_client()
         msg = client.messages.create(
@@ -832,20 +871,7 @@ def _understand_impl(raw: str) -> StructuredQuery:
         )
     except Exception as e:
         log.warning("claude failed (%s) — falling back to rules", e)
-        return _rule_based_parse(
-            raw,
-            rule_dishes=rule_dishes,
-            rule_activities=rule_activities,
-            rule_audience=rule_audience,
-            rule_specialty=rule_specialty,
-            rule_budget=rule_budget,
-            rule_seating=rule_seating,
-            rule_group_size_exact=rule_group_size_exact,
-            rule_dietary_strict=rule_dietary_strict,
-            rule_indian_occasion=rule_indian_occasion,
-            rule_must_be_open_now=rule_must_be_open_now,
-            rule_bar_required=rule_bar_required,
-        )
+        return _rules_only()
 
 
 MOOD_WORDS = {

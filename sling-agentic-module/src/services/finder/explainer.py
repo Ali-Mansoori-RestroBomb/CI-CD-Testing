@@ -19,6 +19,10 @@ MODEL = "claude-haiku-4-5-20251001"
 _client: anthropic.Anthropic | None = None
 _LLM_TIMEOUT = float(os.environ.get("FINDER_LLM_TIMEOUT", "8"))
 _LLM_MAX_RETRIES = int(os.environ.get("FINDER_LLM_MAX_RETRIES", "0"))
+# Cost gate: "off" → use the free rule-based explainer (no Haiku call); "always"
+# → Haiku writes the one-liner. The "why" line is cosmetic, so "off" is a cheap
+# launch win that drops ~half the LLM requests.
+_LLM_EXPLAIN_MODE = os.environ.get("FINDER_LLM_EXPLAIN", "always").lower()
 
 # Bounded LRU cache keyed on (slug, normalized query, language). The same top
 # pick for the same query yields the same one-liner, so popular queries skip
@@ -56,6 +60,8 @@ def explain(doc: dict, q: StructuredQuery) -> str:
 
 
 def _explain_impl(doc: dict, q: StructuredQuery) -> str:
+    if _LLM_EXPLAIN_MODE == "off":
+        return _rule_based_explain(doc, q)
     try:
         client = _get_client()
         sys = (
