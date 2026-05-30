@@ -10,11 +10,14 @@ import { rollbackImport } from '../services/connect/ingest.service.js';
 import { buildFirstPulse } from '../services/connect/firstPulse.service.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const MAX_TOTAL_IMPORT_BYTES = 100 * 1024 * 1024; // 100 MB total per session
 // Root of the monorepo: server/src/controllers → ../../.. → repo root
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 
@@ -35,18 +38,24 @@ export async function postImport(req, res) {
   if (!req.files || req.files.length === 0) {
     return res.status(400).json({ error: 'no files attached', code: 'NO_FILES' });
   }
+  const totalBytes = (req.files || []).reduce((sum, f) => sum + f.size, 0);
+  if (totalBytes > MAX_TOTAL_IMPORT_BYTES) {
+    // best-effort cleanup before rejecting
+    for (const f of req.files) fs.unlink(f.path, () => {});
+    return res.status(413).json({ error: 'Combined file size exceeds 100 MB limit', code: 'IMPORT_FILE_TOO_LARGE' });
+  }
   const r = await Restaurant.findById(req.user.restaurantId);
   if (!r?.connect?.dpa?.acceptedAt) return res.status(412).json({ error: 'DPA not accepted', code: 'DPA_NOT_ACCEPTED' });
   if (!r?.connect?.minorAttestation?.acceptedAt) return res.status(412).json({ error: 'Minor attestation required', code: 'MINOR_ATTESTATION_REQUIRED' });
 
-  const files = (req.files || []).map((f) => ({
+  const files = await Promise.all((req.files || []).map(async (f) => ({
     name: f.originalname,
     size: f.size,
     mime: f.mimetype,
     localPath: f.path,
-    sha256: sha256OfFile(f.path),
+    sha256: await sha256OfFile(f.path),
     entityType: inferEntityType(f.originalname),
-  }));
+  })));
 
   const existing = await ConnectImport.findOne({
     restaurantId: req.user.restaurantId,
@@ -68,8 +77,13 @@ export async function postImport(req, res) {
 }
 
 function sha256OfFile(p) {
-  const data = fs.readFileSync(p);
-  return crypto.createHash('sha256').update(data).digest('hex');
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const s = createReadStream(p);
+    s.on('error', reject);
+    s.on('data', (chunk) => hash.update(chunk));
+    s.on('end', () => resolve(hash.digest('hex')));
+  });
 }
 
 function inferEntityType(name) {
@@ -86,15 +100,21 @@ export async function postAgentImport(req, res) {
   if (!r?.connect?.dpa?.acceptedAt) return res.status(412).json({ error: 'DPA not accepted', code: 'DPA_NOT_ACCEPTED' });
   if (!r?.connect?.minorAttestation?.acceptedAt) return res.status(412).json({ error: 'Minor attestation required', code: 'MINOR_ATTESTATION_REQUIRED' });
 
-  const files = (req.files || []).map((f) => ({
+  if (!req.files || req.files.length === 0) return res.status(400).json({ error: 'No files', code: 'NO_FILES' });
+  const totalBytes = (req.files || []).reduce((sum, f) => sum + f.size, 0);
+  if (totalBytes > MAX_TOTAL_IMPORT_BYTES) {
+    for (const f of req.files) fs.unlink(f.path, () => {});
+    return res.status(413).json({ error: 'Combined file size exceeds 100 MB limit', code: 'IMPORT_FILE_TOO_LARGE' });
+  }
+
+  const files = await Promise.all((req.files || []).map(async (f) => ({
     name: f.originalname,
     size: f.size,
     mime: f.mimetype,
     localPath: f.path,
-    sha256: sha256OfFile(f.path),
+    sha256: await sha256OfFile(f.path),
     entityType: inferEntityType(f.originalname),
-  }));
-  if (files.length === 0) return res.status(400).json({ error: 'No files', code: 'NO_FILES' });
+  })));
 
   const existing = await ConnectImport.findOne({
     restaurantId: r._id, status: 'completed', 'files.sha256': { $in: files.map((f) => f.sha256) },
