@@ -46,6 +46,7 @@ import aggregatorWebhookRoutes from './routes/aggregator.webhook.routes.js';
 import superadminAggregatorRoutes from './routes/superadmin.aggregator.routes.js';
 import { restaurantPairingRouter, publicPairingRouter } from './routes/pairing.routes.js';
 import connectRoutes from './routes/connect.routes.js';
+import connectFunnelRoutes from './routes/connectFunnel.routes.js';
 import connectPairingRoutes, { claimRouter as connectPairClaimRouter } from './routes/connectPairing.routes.js';
 import brainExtensionRoutes from './routes/brainExtension.routes.js';
 import * as paymentWebhook from './controllers/payment.controller.js';
@@ -220,6 +221,7 @@ app.use('/api/v1/restaurants', connectPairingRoutes);
 app.use('/api/v1/connect-agent', connectPairClaimRouter);
 app.use('/api/v1/superadmin', superadminRoutes);
 app.use('/api/v1/superadmin', superadminAggregatorRoutes);
+app.use('/api/v1/superadmin/connect', connectFunnelRoutes);
 app.post('/api/v1/orders', requireOrderQuota(), orderController.createOrder);
 const publicMax = Math.max(30, parseInt(process.env.RATE_LIMIT_PUBLIC_MAX, 10) || 200);
 const publicLimiter = rateLimit({
