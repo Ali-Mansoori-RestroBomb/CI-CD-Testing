@@ -104,3 +104,51 @@ async def seed_area_categories(db, area: str, force: bool = False) -> int:
         total += written
         log.info("[%s/%s] %d scraped -> %d upserted", area, cat, len(records), written)
     return total
+
+
+def pilot_areas() -> list[str]:
+    return list(PILOT_AREAS)
+
+
+async def main() -> None:
+    parser = argparse.ArgumentParser(description="Backfill missing Google categories.")
+    parser.add_argument("--area", help="Single area to backfill")
+    parser.add_argument("--pilot", action="store_true", help="Run all PILOT_AREAS (MMR + dense)")
+    parser.add_argument("--force", action="store_true", help="Re-run already-checkpointed pairs")
+    parser.add_argument("--list-pilot", action="store_true", help="Print the pilot area list and exit")
+    args = parser.parse_args()
+
+    if args.list_pilot:
+        print(f"{len(PILOT_AREAS)} pilot areas:")
+        for a in PILOT_AREAS:
+            print(" ", a)
+        return
+
+    # Sling keeps MONGODB_URI in .env (pydantic-settings), not os.environ — fall
+    # back to settings so the runner works without an explicit export.
+    mongo_uri = os.environ.get("MONGODB_URI") or os.environ.get("MONGO_URL")
+    if not mongo_uri:
+        from src.config.settings import settings
+        mongo_uri = settings.mongodb_uri
+    if not mongo_uri:
+        parser.error("MONGODB_URI not set")
+    client = AsyncIOMotorClient(mongo_uri, tlsCAFile=certifi.where())
+    db = client.get_default_database()
+
+    areas = PILOT_AREAS if args.pilot else ([args.area] if args.area else None)
+    if not areas:
+        parser.error("specify --area, --pilot, or --list-pilot")
+
+    grand = 0
+    for area in areas:
+        try:
+            n = await seed_area_categories(db, area, force=args.force)
+            grand += n
+            log.info("[%s] done, %d upserted", area, n)
+        except Exception as e:
+            log.error("[%s] crashed: %s", area, e)
+    log.info("category backfill complete: %d areas, %d total upserts", len(areas), grand)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
