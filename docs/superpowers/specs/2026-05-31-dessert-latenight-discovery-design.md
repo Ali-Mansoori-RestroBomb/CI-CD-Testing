@@ -50,10 +50,25 @@ Scrape the missing Google categories per area, alongside the existing
 "restaurants" query, through the **same dedup + enrich + persist** pipeline (so no
 new storage path, and overlaps merge cleanly into existing docs).
 
-- **New category queries** (module-level list, ordered by night-craving value):
-  `ice cream · dessert · falooda · ice cream cake · cafe · bakery · juice and
-  shakes · sweet shop`. Each runs as `f"{q} in {area} mumbai"` via the existing
-  `google_scrape.scrape`.
+- **New category queries** (module-level list). Dessert/sweet is the headline, but
+  the single-"restaurants" scrape missed *every* non-"restaurant" Google place-type,
+  so the list covers all measured gaps (counts = current Mumbai-wide coverage):
+  - **Sweet/dessert:** `ice cream` · `dessert` · `falooda` · `ice cream cake` ·
+    `cafe` · `coffee shop` · `bakery` · `juice and shakes` · `sweet shop` (ice
+    cream 0.5%, falooda 0%, sweets 0%, coffee chains thin — Starbucks=1).
+  - **Street food:** `street food` · `chaat` · `vada pav` · `pav bhaji` (18 docs /
+    0% today — the biggest single gap; *the* Mumbai night food).
+  - **Quick eats:** `sandwich and rolls` · `frankie` · `pizza` · `food court` (rolls
+    1%, food court 0%, Domino's=9).
+  - **Value / home-style:** `thali` · `mess and tiffin` (13 docs / 0%).
+  - **Nightlife:** `hookah lounge` (6 docs / 0%).
+
+  Each runs as `f"{q} in {area} mumbai"` via the existing `google_scrape.scrape`.
+  The list lives in `DESSERT_CATEGORY_QUERIES` (kept that name for continuity even
+  though it now spans more than dessert) and is easy to trim/extend after the pilot
+  shows which queries gosom returns well. Adequately-covered types are deliberately
+  excluded (bar/pub/lounge 14%, burger/QSR 14%, seafood 5%, south indian 7%,
+  biryani 2%) — re-scraping them adds cost without coverage.
 - **Pilot first.** A curated `DESSERT_PILOT_AREAS` list — **all MMR areas** (Mira
   Road, Mira Road East, Kashimira, Bhayander West/East, Bhayandar Pada, Uttan,
   Naigaon, Vasai West/Road, Virar West, Nalasopara, Thane West/East, Ghodbunder
@@ -71,9 +86,12 @@ new storage path, and overlaps merge cleanly into existing docs).
   `finder_ingest_runs` collection keyed by `{area, category}` with a completed
   timestamp) lets a long batch resume after interruption and skip done pairs;
   `--force` re-runs them.
-- **Cost/scale.** ~8 category queries × ~37 pilot areas ≈ 300 scrapes (hours of
-  gosom run time). Structured area-by-area so MMR lands first; logs per
+- **Cost/scale.** ~20 category queries × ~37 pilot areas ≈ 750 scrapes (several
+  hours of gosom run time). Structured area-by-area so MMR lands first; logs per
   (area, category) with counts so coverage is observable, never silently partial.
+  The checkpoint makes it interruptible; if total time is a concern the
+  lower-value queries (food court, hookah, mess) can be dropped from the pilot and
+  added in the citywide pass.
 - **Acceptance:** after the pilot run, Mira/Bhayander ice-cream/dessert/falooda
   docs go from 9 to a meaningful number (target: the chains the user named —
   Naturals, Baskin Robbins, Frozen Bottle, a falooda spot — present where they
@@ -95,6 +113,10 @@ venues instead of falling through to trust-rank and returning a fine-dining plac
   and the doc reads as a dessert venue (same shape/magnitude as `_flavor_boost`),
   added post-confidence in `score_one`, surfaced in the breakdown as
   `sweet_boost`.
+- The same boost pattern extends to a **street-food intent** (`chaat / vada pav /
+  pav bhaji / street food` → boost chaat/street-food cuisines) if the pilot shows
+  those queries also fall through to trust-rank; included here as a fast follow
+  once the Stage-A data lands, not a separate stage.
 
 ### Stage C — Time-awareness + over-disambiguation polish
 
