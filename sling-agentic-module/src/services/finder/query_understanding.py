@@ -839,13 +839,19 @@ def _understand_impl(raw: str) -> StructuredQuery:
 
         return StructuredQuery(
             raw=raw,
-            language=data.get("language", "en"),
+            # `... or default` (not `.get(k, default)`): cheap models often
+            # return explicit null for empty list/string fields, which would
+            # fail validation and dump the whole parse to rules. Coerce here.
+            language=data.get("language") or "en",
             mood=merged_mood,
-            cuisine=data.get("cuisine", []),
-            budget_band=data.get("budget_band", "mid"),
+            cuisine=data.get("cuisine") or [],
+            budget_band=data.get("budget_band") or "mid",
             occasion=data.get("occasion"),
-            area=data.get("area"),
-            dietary=data.get("dietary", []),
+            # Fall back to deterministic rules area when the model omits it —
+            # area is the most important field and cheap models drop it on
+            # Hinglish ("borivali mein...", "dadar mein...").
+            area=data.get("area") or _rules_area(raw),
+            dietary=data.get("dietary") or [],
             signature_dish_tokens=dishes,
             activity_tokens=activities,
             audience_tokens=audience,
@@ -890,6 +896,35 @@ CUISINE_HINTS = [
     "asian", "chinese", "italian", "indian", "mexican", "japanese",
     "thai", "continental", "south indian", "north indian", "pan asian",
 ]
+
+
+_AREA_PATTERNS = (
+    r"\bin\s+([a-z][a-z\s]{1,20}?)(?:\s+(?:under|for|with|near|me(?:in)?|kuch|kahan|$)|$)",
+    r"\bnear\s+([a-z][a-z\s]{1,20}?)(?:\s+(?:under|for|with|me(?:in)?|kuch|$)|$)",
+    r"\baround\s+([a-z][a-z\s]{1,20}?)(?:\s+(?:under|for|with|me(?:in)?|kuch|$)|$)",
+    r"\b([a-z][a-z\s]{2,20}?)\s+m(?:e|ein|ei)\s+(?:kuch|kahan|jaa|jaane|le|chal|mil|biryani|khana|date|cocktails|cricket|hookah|lunch|dinner|breakfast|brunch|family|office|cafe|pub|bar|spot|jagah|acha|achha|famous|best|night|kuch)\b",
+    r"\b([a-z][a-z\s]{2,20}?)\s+ke\s+paas\b",
+)
+_AREA_STOPWORDS = {
+    "mood", "feeling", "the", "a", "an", "just", "me", "kuch", "jaa", "khana",
+    "chai", "pub", "spot", "acha", "achha", "best", "famous", "yaar", "boss",
+    "bhai", "kuchh", "cafe",
+}
+
+
+def _rules_area(raw: str) -> Optional[str]:
+    """Deterministic, Hinglish-aware area extraction (in X / X mein / X ke paas
+    / near X). Used both by the rules parser AND as a fallback in the LLM path
+    so a model that whiffs on the neighbourhood (common on cheap models for
+    Hinglish) still gets the area from rules."""
+    s = (raw or "").lower()
+    for pat in _AREA_PATTERNS:
+        m = re.search(pat, s)
+        if m:
+            cand = m.group(1).strip()
+            if cand and cand not in _AREA_STOPWORDS:
+                return cand.title()
+    return None
 
 
 def _rule_based_parse(
@@ -937,31 +972,7 @@ def _rule_based_parse(
     elif "fine din" in s or "premium" in s or "luxury" in s:
         budget_band = "premium"
 
-    area = None
-    # v3.2 — Hinglish-aware area extraction patterns. Indians say:
-    #   • "in [area]" — English
-    #   • "[area] mein" / "me" / "mei" — Hinglish suffix
-    #   • "[area] ke paas" / "ke aas paas" — Hinglish "near"
-    #   • "near [area]" / "around [area]" — English
-    #   • "[area] mein/me kuch" — preposition mid-sentence
-    for pat in (
-        r"\bin\s+([a-z][a-z\s]{1,20}?)(?:\s+(?:under|for|with|near|me(?:in)?|kuch|kahan|$)|$)",
-        r"\bnear\s+([a-z][a-z\s]{1,20}?)(?:\s+(?:under|for|with|me(?:in)?|kuch|$)|$)",
-        r"\baround\s+([a-z][a-z\s]{1,20}?)(?:\s+(?:under|for|with|me(?:in)?|kuch|$)|$)",
-        # Hinglish: "[area] mein/me/mei" — most common in casual Indian text
-        r"\b([a-z][a-z\s]{2,20}?)\s+m(?:e|ein|ei)\s+(?:kuch|kahan|jaa|jaane|le|chal|mil|biryani|khana|date|cocktails|cricket|hookah|lunch|dinner|breakfast|brunch|family|office|cafe|pub|bar|spot|jagah|acha|achha|famous|best|night|kuch)\b",
-        r"\b([a-z][a-z\s]{2,20}?)\s+ke\s+paas\b",
-    ):
-        m = re.search(pat, s)
-        if m:
-            cand = m.group(1).strip()
-            # Filter out garbage that isn't an area (stopwords like 'mood', 'feeling')
-            if cand and cand not in {"mood", "feeling", "the", "a", "an", "just", "me",
-                                     "kuch", "jaa", "khana", "chai", "pub", "spot",
-                                     "acha", "achha", "best", "famous", "yaar", "boss",
-                                     "bhai", "kuchh", "cafe"}:
-                area = cand.title()
-                break
+    area = _rules_area(raw)
 
     lang = "hi-en" if re.search(
         r"\b(yaar|boss|bhai|kahan|kaha|mein|milega|khana|khaana|acha|achha|"
