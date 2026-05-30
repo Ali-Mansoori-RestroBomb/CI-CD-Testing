@@ -36,7 +36,13 @@ export default function ConciergeRoute() {
     })
     await send({ message: text, history, context: ctx }, {
       token: ({ text }) => patchLast((last) => ({ content: (last.content || '') + text })),
-      card: (rec) => setMsgs(m => [...m, { role: 'assistant', card: rec }]),
+      // Insert the card BEFORE the trailing assistant text bubble so the bubble
+      // stays last and keeps receiving token text (the reply references the card).
+      card: (rec) => setMsgs(m => {
+        const c = [...m]
+        c.splice(Math.max(0, c.length - 1), 0, { role: 'assistant', card: rec })
+        return c
+      }),
       error: ({ message }) => patchLast(() => ({ content: message })),
     })
   }

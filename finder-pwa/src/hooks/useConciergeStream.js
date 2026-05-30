@@ -7,7 +7,11 @@ const BASE = import.meta.env.VITE_FINDER_API || ''
 
 export function parseSse(buf) {
   const events = []
-  let rest = buf
+  // sse-starlette frames with CRLF (`event: x\r\ndata: y\r\n\r\n`). Normalise to
+  // \n so frame-splitting on \n\n works — without this, no events ever parse in
+  // the browser. The full accumulated buffer is reprocessed each call, so a CRLF
+  // split across two network chunks still resolves correctly.
+  let rest = buf.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
   let idx
   while ((idx = rest.indexOf('\n\n')) !== -1) {
     const block = rest.slice(0, idx)

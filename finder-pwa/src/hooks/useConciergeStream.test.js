@@ -16,4 +16,14 @@ describe('parseSse', () => {
     expect(events.length).toBe(1)
     expect(rest).toContain('done')
   })
+  it('parses CRLF (\\r\\n) framing that sse-starlette emits', () => {
+    // The real server frames with \r\n\r\n — parseSse must normalise it.
+    const buf = 'event: card\r\ndata: {"pick":{"slug":"x"}}\r\n\r\nevent: token\r\ndata: {"text":"hi"}\r\n\r\n'
+    const { events, rest } = parseSse(buf)
+    expect(events).toEqual([
+      { event: 'card', data: { pick: { slug: 'x' } } },
+      { event: 'token', data: { text: 'hi' } },
+    ])
+    expect(rest).toBe('')
+  })
 })
