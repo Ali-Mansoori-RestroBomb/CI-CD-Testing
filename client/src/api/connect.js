@@ -5,6 +5,14 @@ export async function acceptConsent({ type, version }) {
   return data;
 }
 
+export async function getDpaText(version = 'v0.1') {
+  const { data } = await axios.get(`/connect/consent/dpa?version=${encodeURIComponent(version)}`, {
+    responseType: 'text',
+    transformResponse: [(d) => d],
+  });
+  return data;
+}
+
 export async function uploadImport(files) {
   const fd = new FormData();
   for (const f of files) fd.append('files', f);

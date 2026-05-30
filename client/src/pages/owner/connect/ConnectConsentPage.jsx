@@ -1,17 +1,22 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import DpaModal from './DpaModal.jsx';
 import MinorAttestationModal from './MinorAttestationModal.jsx';
-import { acceptConsent } from '../../../api/connect.js';
-
-const DPA_TEXT = `[Loading the DPA text from /connect/consent/dpa?version=v0.1 is the next step.
-For now, this placeholder ensures the layout is correct. The owner sees this exact string until the fetch lands.]`;
+import { acceptConsent, getDpaText } from '../../../api/connect.js';
 
 export default function ConnectConsentPage() {
   const navigate = useNavigate();
   const [step, setStep] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const [dpaText, setDpaText] = useState(null);
+  const [dpaError, setDpaError] = useState(false);
+
+  useEffect(() => {
+    getDpaText('v0.1')
+      .then((text) => setDpaText(text))
+      .catch(() => setDpaError(true));
+  }, []);
 
   async function handleDpaAccept() {
     setBusy(true);
@@ -54,9 +59,21 @@ export default function ConnectConsentPage() {
         </div>
       )}
 
-      {step === 1 && (
+      {step === 1 && dpaError && (
+        <div role="alert" className="mt-6 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-sm">
+          Could not load the agreement — please try again.
+        </div>
+      )}
+
+      {step === 1 && !dpaError && !dpaText && (
+        <div className="mt-6 text-sm text-slate-500" aria-live="polite">
+          Loading agreement…
+        </div>
+      )}
+
+      {step === 1 && !dpaError && dpaText && (
         <DpaModal
-          text={DPA_TEXT}
+          text={dpaText}
           onAccept={busy ? () => {} : handleDpaAccept}
           onCancel={() => navigate('/dashboard')}
         />
