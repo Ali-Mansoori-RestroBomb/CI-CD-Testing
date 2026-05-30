@@ -101,6 +101,7 @@ export default function RestaurantRoute() {
 
   async function submitTag(tagKey) {
     setSubmitting(true)
+    track('i_went_here', { restaurantId: slug, area: doc?.area, vibeTag: tagKey })
     try {
       const result = await api.post('/feedback', {
         recId: navState?.recId,
@@ -342,6 +343,7 @@ export default function RestaurantRoute() {
                 restaurant={{ ...doc, slug }}
                 vibeTag={picked}
                 onShareSuccess={() => {
+                  track('vibe_card_shared', { restaurantId: slug, area: doc?.area })
                   // Fire a share feedback event (+2 to score)
                   api.post('/feedback', {
                     recId: navState?.recId,

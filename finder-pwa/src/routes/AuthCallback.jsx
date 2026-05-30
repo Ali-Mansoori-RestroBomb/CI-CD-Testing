@@ -8,6 +8,7 @@
 import { useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase, isSupabaseConfigured } from '../lib/supabase'
+import { track } from '../lib/track'
 
 export default function AuthCallback() {
   const nav = useNavigate()
@@ -19,7 +20,8 @@ export default function AuthCallback() {
     }
 
     // getSession() resolves once the client has parsed + stored the hash tokens.
-    supabase.auth.getSession().then(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      if (data?.session) track('login_completed', {})
       nav('/', { replace: true })
     })
   }, [nav])

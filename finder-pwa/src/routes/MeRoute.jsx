@@ -5,12 +5,15 @@
 //   • "save your profile" CTA (placeholder for Phase 6 OAuth)
 // Empty state when score=0 is its own designed scene, not a hand-wave.
 
+import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { useScore } from '../hooks/useScore'
+import { track } from '../lib/track'
 
 export default function MeRoute() {
   const s = useScore()
   const isEmpty = s.score === 0 && s.tagCount === 0
+  useEffect(() => { track('score_viewed', { score: s.score, tags: s.tagCount }) }, [])
 
   return (
     <section className="stage flex flex-col">

@@ -4,6 +4,7 @@
 import { useState } from 'react'
 import { useLocation, Link } from 'react-router-dom'
 import { useFinderAPI } from '../hooks/useFinderAPI'
+import { track } from '../lib/track'
 
 export default function ComingSoonRoute() {
   const { state } = useLocation()
@@ -19,6 +20,7 @@ export default function ComingSoonRoute() {
     setError('')
     try {
       await api.post('/waitlist', { city, phone })
+      track('waitlist_joined', { area: city })
       setSubmitted(true)
     } catch (err) {
       setError(err.message)

@@ -9,8 +9,10 @@
 // When Supabase is not configured (dev without .env), renders a single
 // "login coming soon" pill in place of the OAuth buttons.
 
+import { useEffect } from 'react'
 import { isSupabaseConfigured } from '../../lib/supabase'
 import { useFinderAuth } from '../../hooks/useFinderAuth'
+import { track } from '../../lib/track'
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000
 
@@ -57,6 +59,7 @@ function AppleIcon() {
 
 export function LoginPrompt({ onDismiss }) {
   const { signInWithGoogle, signInWithApple } = useFinderAuth()
+  useEffect(() => { track('login_prompt_shown', {}) }, [])
 
   function dismiss() {
     try {

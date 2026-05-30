@@ -5,6 +5,7 @@
 // • Animated acid-green scanning border on focus
 
 import { useEffect, useRef, useState } from 'react'
+import { track } from '../../lib/track'
 
 // Short enough to fit at 390px without clipping (≤ 22 chars).
 const PLACEHOLDERS = [
@@ -66,6 +67,7 @@ export function SearchBar({ value, onChange, onSubmit, autoFocus = false }) {
     }
     rec.onend = () => setListening(false)
     rec.onerror = () => setListening(false)
+    track('voice_used', {})
     rec.start()
     setListening(true)
   }

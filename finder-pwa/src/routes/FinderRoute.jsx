@@ -13,6 +13,7 @@ import { AreaInput } from '../components/finder/AreaInput'
 import { RecommendationCard } from '../components/finder/RecommendationCard'
 import { BackupChips } from '../components/finder/BackupChips'
 import { RefineDeck } from '../components/finder/RefineDeck'
+import { track } from '../lib/track'
 
 const STEPS = [
   { id: 'occasion', n: '2 / 4', label: 'occasion', accent: 'magenta' },
@@ -112,20 +113,27 @@ export default function FinderRoute() {
             pick={rec.pick}
             why={rec.why}
             confidence={rec.confidence}
-            onTag={() => rec.pick && nav(`/r/${rec.pick.slug}`, {
-              state: { recId: rec.recId, why: rec.why }
-            })}
-            onShowAnother={() => refine(`${state.draft.rawQuery} — show me a different option`)}
+            onTag={() => {
+              if (!rec.pick) return
+              track('im_going', { restaurantId: rec.pick.slug, area, recId: rec.recId })
+              nav(`/r/${rec.pick.slug}`, { state: { recId: rec.recId, why: rec.why } })
+            }}
+            onShowAnother={() => {
+              track('show_another', { restaurantId: rec.pick?.slug, area })
+              refine(`${state.draft.rawQuery} — show me a different option`)
+            }}
             noMatch={rec.no_match}
             alternatives={rec.alternatives}
             rawQuery={state.draft.rawQuery}
             area={area}
             onRefine={() => {
+              track('refine_used', { kind: 'edit', area })
               // Send the user back home with their query prefilled so they
               // can edit + retry. We stash the query on the draft state.
               nav(`/?q=${encodeURIComponent(state.draft.rawQuery || '')}`)
             }}
             onShowLiveliest={() => {
+              track('refine_used', { kind: 'liveliest', area })
               // Re-fire with a looser, lively-spot query — drops the
               // dish/activity tokens so the matcher is in loose mode.
               const loose = area
@@ -133,9 +141,10 @@ export default function FinderRoute() {
                 : 'liveliest spots nearby'
               refine(loose)
             }}
-            onPickAlternative={(alt) => nav(`/r/${alt.slug}`, {
-              state: { recId: rec.recId }
-            })}
+            onPickAlternative={(alt) => {
+              track('alternative_clicked', { restaurantId: alt.slug, area })
+              nav(`/r/${alt.slug}`, { state: { recId: rec.recId } })
+            }}
           />
 
           {/* Relaxation transparency (audit M3): tell the user which
@@ -155,13 +164,17 @@ export default function FinderRoute() {
 
           {!isNoMatch && (
             <>
-              <RefineDeck baseQuery={state.draft.rawQuery} onRefine={refine} />
+              <RefineDeck
+                baseQuery={state.draft.rawQuery}
+                onRefine={(q) => { track('refine_used', { kind: 'deck', area }); refine(q) }}
+              />
 
               <BackupChips
                 backups={rec.backups}
-                onPick={(b) => nav(`/r/${b.slug}`, {
-                  state: { recId: rec.recId }
-                })}
+                onPick={(b) => {
+                  track('backup_clicked', { restaurantId: b.slug, area })
+                  nav(`/r/${b.slug}`, { state: { recId: rec.recId } })
+                }}
               />
 
               {/* Honourable mentions (audit M3): close near-misses + why they
@@ -175,7 +188,10 @@ export default function FinderRoute() {
                     {rec.near_miss.map((nm) => (
                       <button
                         key={nm.slug}
-                        onClick={() => nav(`/r/${nm.slug}`, { state: { recId: rec.recId } })}
+                        onClick={() => {
+                          track('near_miss_clicked', { restaurantId: nm.slug, area })
+                          nav(`/r/${nm.slug}`, { state: { recId: rec.recId } })
+                        }}
                         className="text-left rounded-2xl bg-canvas-700 px-4 py-3 hover:bg-canvas-600 transition min-h-[44px]"
                       >
                         <p className="text-cream">

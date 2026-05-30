@@ -5,6 +5,7 @@
 // Tap a card → fires /recommend (skips the structured intake entirely).
 
 import { useState } from 'react'
+import { track } from '../../lib/track'
 
 const PRESETS = [
   { emoji: '🌶️', label: 'surprise me',   q: 'surprise me with a great spot in mumbai',            tilt: -2, glow: 'shadow-glow-flame'   },
@@ -32,7 +33,7 @@ export function QuickPrompts({ onPick }) {
           <button
             key={p.q}
             data-testid="quick-prompt"
-            onClick={() => onPick(p.q)}
+            onClick={() => { track('quick_prompt_tapped', { query: p.q }); onPick(p.q) }}
             className={[
               'group relative min-h-[88px] py-3 px-4 rounded-card',
               'bg-canvas-700 text-cream hover:bg-canvas-600 transition-all duration-300',

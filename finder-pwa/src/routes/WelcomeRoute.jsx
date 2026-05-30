@@ -8,6 +8,7 @@ import { CinematicWelcome } from '../components/finder/CinematicWelcome'
 import { MoodGrid } from '../components/finder/MoodGrid'
 import { useGeoCity } from '../hooks/useGeoCity'
 import { useFinderSession } from '../context/FinderSessionContext'
+import { track } from '../lib/track'
 
 export default function WelcomeRoute() {
   const nav = useNavigate()
@@ -22,6 +23,7 @@ export default function WelcomeRoute() {
 
   useEffect(() => {
     if (geo.state === 'ready' && !geo.isLive) {
+      track('coverage_miss', { area: geo.city })
       nav('/coming-soon', { state: { city: geo.city, message: geo.message } })
     }
   }, [geo, nav])
