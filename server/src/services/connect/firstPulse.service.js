@@ -19,10 +19,16 @@ export async function buildFirstPulse(restaurantId) {
   return { ...totals, topItem, busiestDay, busiestHour, forecast };
 }
 
+// Use the real business timestamp when available (imported orders have placedAt),
+// falling back to createdAt for native orders that don't carry placedAt.
+// Do NOT filter by dataOrigin — blending native + imported is correct; re-imports
+// are deduplicated by the ingest upsert key so there is no double-counting.
+const effectiveTs = { $ifNull: ['$placedAt', '$createdAt'] };
+
 async function aggregateTotals(rid) {
   const [r] = await Order.aggregate([
     { $match: { restaurantId: rid } },
-    { $group: { _id: null, revenue: { $sum: '$total' }, orders: { $sum: 1 }, minDate: { $min: '$createdAt' }, maxDate: { $max: '$createdAt' } } },
+    { $group: { _id: null, revenue: { $sum: '$total' }, orders: { $sum: 1 }, minDate: { $min: effectiveTs }, maxDate: { $max: effectiveTs } } },
   ]);
   if (!r) return { revenueTotal: 0, orderCount: 0, daysCovered: 0 };
   const days = Math.max(1, Math.ceil((r.maxDate - r.minDate) / (1000 * 60 * 60 * 24)));
@@ -42,7 +48,7 @@ async function findTopItem(rid) {
 async function findBusiestDay(rid) {
   const r = await Order.aggregate([
     { $match: { restaurantId: rid } },
-    { $group: { _id: { $dayOfWeek: '$createdAt' }, count: { $sum: 1 } } },
+    { $group: { _id: { $dayOfWeek: effectiveTs }, count: { $sum: 1 } } },
     { $sort: { count: -1 } }, { $limit: 1 },
   ]);
   if (!r.length) return null;
@@ -52,7 +58,7 @@ async function findBusiestDay(rid) {
 async function findBusiestHour(rid) {
   const r = await Order.aggregate([
     { $match: { restaurantId: rid } },
-    { $group: { _id: { $hour: '$createdAt' }, count: { $sum: 1 } } },
+    { $group: { _id: { $hour: effectiveTs }, count: { $sum: 1 } } },
     { $sort: { count: -1 } }, { $limit: 1 },
   ]);
   return r.length ? r[0]._id : null;
