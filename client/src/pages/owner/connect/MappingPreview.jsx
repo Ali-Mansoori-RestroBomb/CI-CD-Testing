@@ -14,11 +14,8 @@ const CANONICAL_OPTIONS = [
 export default function MappingPreview({ preview, onConfirm, onChange }) {
   if (!preview?.files?.length) return null;
 
-  const overrides = {};
-
   function handleSelect(srcCol, canonical) {
-    overrides[srcCol] = canonical || null;
-    onChange({ ...overrides });
+    onChange((prev) => ({ ...prev, [srcCol]: canonical || null }));
   }
 
   return (
