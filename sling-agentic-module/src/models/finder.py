@@ -124,6 +124,10 @@ class Context(BaseModel):
     lng: Optional[float] = None
     area: Optional[str] = None
     groupSize: Optional[int] = None
+    # Concierge v2 — the card already on screen, so the model can answer "is IT
+    # good for kids?" via restaurant_details(slug) instead of re-searching.
+    # Shape: {"slug": str, "name": str}. Ignored by the recommend engine.
+    lastPick: Optional[dict] = None
 
 class RecommendRequest(BaseModel):
     rawQuery: str = Field(..., min_length=1)

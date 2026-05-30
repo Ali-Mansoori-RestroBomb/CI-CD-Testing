@@ -14,6 +14,10 @@ export default function ConciergeRoute() {
   // msgs: {role:'user'|'assistant', content?, card?}
   const [msgs, setMsgs] = useState([{ role: 'assistant', content: "Hey — what are you in the mood for? I'll find you a spot." }])
   const endRef = useRef(null)
+  // The card currently on screen, so the next turn can answer "is IT good for
+  // kids?" — a ref because the card handler sets it mid-send and the following
+  // send must read the latest value (state would be stale in the closure).
+  const lastPickRef = useRef(null)
 
   useEffect(() => { track('concierge_opened', {}) }, [])
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [msgs])
@@ -27,7 +31,10 @@ export default function ConciergeRoute() {
     // empty-string assistant turns so an errored turn still appears in context.
     const history = msgs.filter(m => !m.card).map(m => ({ role: m.role, content: m.content || '' }))
     setMsgs(m => [...m, { role: 'user', content: t }, { role: 'assistant', content: '' }])
-    const ctx = (geo.lat && geo.lng) ? { lat: geo.lat, lng: geo.lng } : {}
+    const ctx = {
+      ...(geo.lat && geo.lng ? { lat: geo.lat, lng: geo.lng } : {}),
+      ...(lastPickRef.current?.slug ? { lastPick: lastPickRef.current } : {}),
+    }
     // Replace the last message immutably — never mutate the committed state object.
     const patchLast = (patch) => setMsgs(m => {
       const c = [...m]
@@ -39,11 +46,14 @@ export default function ConciergeRoute() {
       token: ({ text }) => patchLast((last) => ({ content: (last.content || '') + text })),
       // Insert the card BEFORE the trailing assistant text bubble so the bubble
       // stays last and keeps receiving token text (the reply references the card).
-      card: (rec) => setMsgs(m => {
-        const c = [...m]
-        c.splice(Math.max(0, c.length - 1), 0, { role: 'assistant', card: rec })
-        return c
-      }),
+      card: (rec) => {
+        lastPickRef.current = rec?.pick ? { slug: rec.pick.slug, name: rec.pick.name } : lastPickRef.current
+        setMsgs(m => {
+          const c = [...m]
+          c.splice(Math.max(0, c.length - 1), 0, { role: 'assistant', card: rec })
+          return c
+        })
+      },
       chips: ({ chips }) => setChips(Array.isArray(chips) ? chips : []),
       error: ({ message }) => patchLast(() => ({ content: message })),
     })

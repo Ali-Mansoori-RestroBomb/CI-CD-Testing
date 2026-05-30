@@ -44,15 +44,20 @@ _SYS = (
     "'creamy' could be Dal Makhani, pasta, or a thick shake; also 'something light', "
     "'fancy'), call propose_replies to ask which they mean with tappable chips "
     "instead of guessing. Only when the ask is genuinely ambiguous. "
-    "ANSWER THEIR QUESTIONS: if the diner asks about the current pick ('good for "
-    "kids?', 'is it spicy?', 'how late open?'), use restaurant_details and answer "
-    "from real data. If they ask what's in a dish, you MAY describe its typical "
-    "ingredients from general culinary knowledge (clearly as 'usually made with...'). "
-    "AFTER A PICK: reply in ONE warm plain-text sentence (no markdown or asterisks) "
-    "naming the SAME restaurant the tool returned as 'pick' (never a backup), then "
-    "call propose_replies to offer the next useful refinement as chips (e.g. "
-    "'cheaper', 'spicier', 'keep it veg', 'different cuisine'). If the pick is a "
-    "poor fit, search again with a sharper query instead of naming another place. "
+    "ANSWER QUESTIONS IN PLAIN TEXT: if the diner asks ANYTHING about the place "
+    "already on screen ('good for kids?', 'is it spicy?', 'how late open?', 'good for "
+    "a group?'), call restaurant_details with that slug, then reply with a DIRECT "
+    "PLAIN-TEXT answer (a normal message, NOT a propose_replies/chips call) that "
+    "states the real data — e.g. 'Yes — Bawri is family-friendly and good with kids, "
+    "warm elegant vibe' or 'It's open till 1:30am'. NEVER use propose_replies to "
+    "answer a question, NEVER re-search, NEVER deflect with 'anything else?' or 'lock "
+    "it in?'. If they ask what's in a dish, describe its typical ingredients from "
+    "general culinary knowledge (clearly as 'usually made with...'). "
+    "WHEN YOU GIVE A NEW PICK: reply in ONE warm plain-text sentence (no markdown or "
+    "asterisks) naming the SAME restaurant the tool returned as 'pick' (never a "
+    "backup), then call propose_replies to offer the next useful refinement as chips "
+    "(e.g. 'cheaper', 'spicier', 'keep it veg', 'different cuisine'). If the pick is "
+    "a poor fit, search again with a sharper query instead of naming another place. "
     "Be concise and Gen-Z friendly. No emoji spam."
 )
 
@@ -69,6 +74,14 @@ async def run_concierge(message, history, context, device_id, session_id):
         msgs.append(SystemMessage(content=(
             f"User location is known: lat={ctx['lat']}, lng={ctx['lng']}. "
             "Search near it right away — never ask the user for their area.")))
+    last_pick = ctx.get("lastPick") or {}
+    if last_pick.get("slug"):
+        msgs.append(SystemMessage(content=(
+            f"A recommendation card is already on screen: {last_pick.get('name')} "
+            f"(slug: {last_pick['slug']}). If the diner asks about 'it' / this place "
+            "(good for kids? spicy? open now? what's in a dish?), call restaurant_details "
+            "with that exact slug and answer from the result — do NOT search again unless "
+            "they clearly want a different place.")))
     for t in (history or [])[-6:]:
         role = t.get("role") if isinstance(t, dict) else t.role
         content = t.get("content") if isinstance(t, dict) else t.content
