@@ -256,3 +256,42 @@ class AuthLinkResponse(BaseModel):
     userId: str
     score: int
     linkedAt: str
+
+
+# ── Phase D1 — event stream ────────────────────────────────────────────
+# Closed taxonomy. The PWA may only emit these; the backend drops unknowns.
+EventType = Literal[
+    "app_open", "session_start",
+    "search_submitted", "quick_prompt_tapped", "voice_used", "structured_step",
+    "recommend_shown", "no_match", "refine_used", "show_another",
+    "backup_clicked", "alternative_clicked", "near_miss_clicked",
+    "restaurant_viewed", "action_call", "action_directions", "action_zomato",
+    "action_eazydiner", "action_whatsapp_share", "action_website", "im_going",
+    "i_went_here", "vibe_card_shared", "score_viewed",
+    "trending_viewed", "trending_clicked",
+    "coverage_miss", "waitlist_joined", "login_prompt_shown", "login_completed",
+]
+
+
+class EventIn(BaseModel):
+    type: EventType
+    sessionId: Optional[str] = None
+    restaurantId: Optional[str] = None
+    area: Optional[str] = None
+    cuisines: Optional[list[str]] = None
+    query: Optional[str] = Field(default=None, max_length=400)
+    source: Optional[str] = None
+    props: dict = Field(default_factory=dict)
+    ts: Optional[int] = None  # client epoch ms (advisory)
+
+
+class EventBatch(BaseModel):
+    # deviceId carried in the body so navigator.sendBeacon (no custom headers)
+    # works; the route prefers the X-Finder-Device-Id header when present.
+    deviceId: Optional[str] = None
+    events: list[EventIn] = Field(default_factory=list, max_length=100)
+
+
+class EventAck(BaseModel):
+    ok: bool
+    accepted: int

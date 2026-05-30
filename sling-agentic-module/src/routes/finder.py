@@ -1,11 +1,14 @@
+import asyncio
 import hmac
 import os
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException
 from src.models.finder import (
     CoverageCheckRequest, CoverageCheckResponse,
     WaitlistRequest, WaitlistResponse,
     RecommendRequest, RecommendResponse,
     FeedbackRequest, FeedbackResponse, ScoreResponse,
+    EventBatch, EventAck,
 )
 from src.services.finder import coverage as coverage_svc
 from src.services.finder.orchestrator import recommend as recommend_svc
@@ -81,6 +84,30 @@ async def score(x_finder_device_id: str | None = Header(default=None)):
     if not x_finder_device_id:
         raise HTTPException(status_code=400, detail="X-Finder-Device-Id required")
     return score_svc(x_finder_device_id)
+
+
+@router.post("/events", response_model=EventAck)
+async def events(batch: EventBatch, x_finder_device_id: str | None = Header(default=None)):
+    """Phase D1 — batched behavioural events from the PWA (fire-and-forget).
+    Validated against the closed EventType vocab; written to finder_events.
+    Device id is anonymous; rate-limited at the Node proxy."""
+    from src.services.finder.events import record_events_sync
+    now = datetime.now(timezone.utc).isoformat()
+    device_id = x_finder_device_id or batch.deviceId
+    rows = [{
+        "device_id": device_id,
+        "session_id": e.sessionId,
+        "event_type": e.type,
+        "restaurant_id": e.restaurantId,
+        "area": e.area,
+        "cuisines": e.cuisines,
+        "query": e.query,
+        "props": e.props or {},
+        "source": e.source,
+        "created_at": now,
+    } for e in batch.events]
+    n = await asyncio.to_thread(record_events_sync, rows)
+    return EventAck(ok=True, accepted=n)
 
 
 @router.get("/restaurant/{slug}")

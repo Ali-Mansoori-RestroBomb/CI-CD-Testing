@@ -17,6 +17,7 @@ import { VibeTagPrompt } from '../components/finder/VibeTagPrompt'
 import { VibeCard } from '../components/finder/VibeCard'
 import { PhotoGallery } from '../components/finder/PhotoGallery'
 import { LoginPrompt, isDismissed } from '../components/finder/LoginPrompt'
+import { track } from '../lib/track'
 
 const PRICE_MARK = { value: '₹', mid: '₹₹', premium: '₹₹₹' }
 const DAY_ORDER = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
@@ -47,6 +48,10 @@ export default function RestaurantRoute() {
         if (!alive) return
         setDoc(d)
         setPhase('detail')
+        track('restaurant_viewed', {
+          restaurantId: slug, area: d?.area, cuisines: d?.cuisines,
+          recId: navState?.recId, source: navState?.recId ? 'recommend' : 'direct',
+        })
       })
       .catch(() => alive && setPhase('error'))
     return () => { alive = false }
@@ -63,19 +68,25 @@ export default function RestaurantRoute() {
   const actions = useMemo(() => {
     const bk = doc?.bookingUrls || {}
     const out = []
-    if (bk.tel) out.push({ key: 'call', href: bk.tel, label: '☎ call', primary: true, tilt: 3 })
-    if (bk.directions) out.push({ key: 'dir', href: bk.directions, ext: true, label: '🗺 directions', tilt: -1 })
+    if (bk.tel) out.push({ key: 'call', ev: 'action_call', href: bk.tel, label: '☎ call', primary: true, tilt: 3 })
+    if (bk.directions) out.push({ key: 'dir', ev: 'action_directions', href: bk.directions, ext: true, label: '🗺 directions', tilt: -1 })
     const zomato = bk.zomato || bk.zomato_search
-    if (zomato) out.push({ key: 'zomato', href: zomato, ext: true, label: '🍽 zomato', tilt: 2 })
+    if (zomato) out.push({ key: 'zomato', ev: 'action_zomato', href: zomato, ext: true, label: '🍽 zomato', tilt: 2 })
     const eazy = bk.eazydiner || bk.eazydiner_search
     if (doc?.priceBand === 'premium' && eazy)
-      out.push({ key: 'eazy', href: eazy, ext: true, label: '🍽 eazydiner', tilt: -2 })
+      out.push({ key: 'eazy', ev: 'action_eazydiner', href: eazy, ext: true, label: '🍽 eazydiner', tilt: -2 })
     if (bk.whatsapp_share)
-      out.push({ key: 'share', href: bk.whatsapp_share, ext: true, label: '↗ share', tilt: 2, onShare: true })
+      out.push({ key: 'share', ev: 'action_whatsapp_share', href: bk.whatsapp_share, ext: true, label: '↗ share', tilt: 2, onShare: true })
     if (doc?.sources?.google?.website)
-      out.push({ key: 'web', href: doc.sources.google.website, ext: true, label: '↗ website', tilt: -1 })
+      out.push({ key: 'web', ev: 'action_website', href: doc.sources.google.website, ext: true, label: '↗ website', tilt: -1 })
     return out
   }, [doc])
+
+  // Action-sheet tap → analytics (+ first-party share signal for WhatsApp).
+  function onAction(a) {
+    track(a.ev, { restaurantId: slug, area: doc?.area })
+    if (a.onShare) fireShareFeedback()
+  }
 
   // WhatsApp share is also a first-party signal (+2). Fire-and-forget so a
   // failed write never blocks the outbound share link.
@@ -211,7 +222,7 @@ export default function RestaurantRoute() {
               href={a.href}
               target={a.ext ? '_blank' : undefined}
               rel={a.ext ? 'noopener noreferrer' : undefined}
-              onClick={a.onShare ? fireShareFeedback : undefined}
+              onClick={() => onAction(a)}
               className={`sticker !py-2 !px-3 ${a.primary ? 'bg-cyan text-canvas' : 'bg-canvas-700 text-cream'}`}
               style={{ '--sticker-tilt': `${a.tilt}deg` }}
             >

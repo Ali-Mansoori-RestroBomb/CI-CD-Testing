@@ -6,6 +6,7 @@ import { useCallback } from 'react'
 import { useFinderAPI } from './useFinderAPI'
 import { useFinderSession } from '../context/FinderSessionContext'
 import { finderStorage } from '../storage/finderStorage'
+import { track } from '../lib/track'
 
 export function useRecommend() {
   const api = useFinderAPI()
@@ -17,6 +18,7 @@ export function useRecommend() {
       if (!q) return null
       dispatch({ type: 'RECOMMEND_START' })
       dispatch({ type: 'SET_RAW_QUERY', value: q })
+      track('search_submitted', { query: q, area: state.draft.area || undefined })
       try {
         const data = await api.post('/recommend', {
           rawQuery: q,
@@ -24,6 +26,15 @@ export function useRecommend() {
           // A3.1 — lets the backend merge follow-up refinements with the
           // previous query in this tab's conversation.
           sessionId: finderStorage.getSessionId(),
+        })
+        const pick = data?.pick
+        track(pick ? 'recommend_shown' : 'no_match', {
+          query: q,
+          area: data?.query_struct?.area || state.draft.area || undefined,
+          restaurantId: pick?.slug || undefined,
+          cuisines: pick?.cuisines || undefined,
+          confidence: data?.confidence,
+          relaxed: data?.relaxed?.length || 0,
         })
         dispatch({ type: 'RECOMMENDATION_OK', payload: data })
         return data
