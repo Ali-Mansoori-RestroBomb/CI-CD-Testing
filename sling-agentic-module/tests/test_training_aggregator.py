@@ -50,3 +50,44 @@ async def test_aggregate_and_persist_writes_when_above_k():
     assert 'DELETE FROM training_aggregates' in fake.calls[0][1][0]
     assert fake.calls[1][0] == 'executemany'
     assert 'INSERT INTO training_aggregates' in fake.calls[1][1][0]
+
+
+@pytest.mark.asyncio
+async def test_summary_has_audit_keys_for_mixed_input():
+    # Mixed input: one item meets the floor (kept), another is below it (dropped).
+    fake = FakeSupabase()
+    kept = [
+        CanonicalOrder(
+            restaurant_id='r1',
+            placed_at=datetime(2026, 5, 28, 14, 0, 0, tzinfo=timezone.utc),
+            channel='dinein', source_pos='petpooja',
+            lines=[CanonicalOrderLine(item_id='kept', category='c1', qty=1, unit_price=10.0, line_total=10.0)],
+        )
+        for _ in range(K_ANONYMITY_MIN)
+    ]
+    dropped = [
+        CanonicalOrder(
+            restaurant_id='r1',
+            placed_at=datetime(2026, 5, 28, 14, 0, 0, tzinfo=timezone.utc),
+            channel='dinein', source_pos='petpooja',
+            lines=[CanonicalOrderLine(item_id='dropped', category='c1', qty=1, unit_price=10.0, line_total=10.0)],
+        )
+        for _ in range(K_ANONYMITY_MIN - 1)
+    ]
+    out = await aggregate_and_persist(kept + dropped, fake)
+    assert out['inputOrderCount'] == (K_ANONYMITY_MIN * 2) - 1
+    assert out['writtenAggregates'] == 1
+    # dropped orders = the K-1 orders whose only line never made it into a written bucket
+    assert out['droppedBySuppression'] == K_ANONYMITY_MIN - 1
+    assert out['boundaryVersion'] == 'v1.0'
+    assert out['importId'] is None
+
+
+@pytest.mark.asyncio
+async def test_summary_below_threshold_drops_all():
+    fake = FakeSupabase()
+    out = await aggregate_and_persist(_make_orders(K_ANONYMITY_MIN - 1), fake, import_id='imp42')
+    assert out['writtenAggregates'] == 0
+    assert out['inputOrderCount'] == K_ANONYMITY_MIN - 1
+    assert out['droppedBySuppression'] == K_ANONYMITY_MIN - 1
+    assert out['importId'] == 'imp42'
