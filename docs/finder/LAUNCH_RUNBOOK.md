@@ -46,22 +46,36 @@ Hinglish queries (`scripts/eval_hinglish.py`):
 | **gpt-4o-mini** | **92%** (ties Haiku) | **$0.15 / $0.60** ← use this |
 | Groq Llama 3.3 70B | 54–65% | ~$0.6 / $0.8 (rejected — drops the area) |
 
-Production env for the Sling workers (parse/explain → gpt-4o-mini, ~7× cheaper):
+**Production env (RECOMMENDED) — every query goes to ChatGPT first, rules are
+the automatic safety net:**
 ```bash
 FINDER_LLM_PROVIDER=openai
 FINDER_LLM_MODEL=gpt-4o-mini
 OPENAI_COMPAT_API_BASE=https://api.openai.com/v1
 OPENAI_COMPAT_API_KEY=sk-...           # your OpenAI key (NOT in git)
-FINDER_LLM_PARSE=fallback              # rules first; gpt-4o-mini only for hard queries
+FINDER_LLM_PARSE=always                # LLM-first; rules ONLY on LLM error (max_retries=0)
 ```
-The chat concierge keeps using Anthropic (Haiku/Sonnet) via the brain's normal
-config. Estimated cost at 1k/min + rules-first: **~$950/month** (vs ~$8–28k on
-all-Haiku), and OpenAI has no $500/mo hard cap like Anthropic Tier 2.
+Why `always`, not `fallback`: the end-to-end smoke (`scripts/smoke_engine.py`)
+scored **100% pass / 95% area** on `always` vs lower area accuracy on `fallback`
+(in fallback, Hinglish "andheri **mein** biryani" skipped the LLM and picked the
+wrong neighbourhood). With `max_retries=0`, a throttle/error still degrades to
+the deterministic rules parser instantly — so rules are the LAST fallback, never
+the first choice. The chat concierge stays on Anthropic.
+
+Estimated cost at 1k/min on `always`: **~$500/month** (parse+explain), vs
+~$8–28k all-Haiku. OpenAI has no $500/mo hard cap like Anthropic Tier 2. Drop to
+`FINDER_LLM_PARSE=fallback` only if you need to cut cost further (accepts a small
+Hinglish-area quality hit).
 
 Re-test any model anytime: `python -m scripts.eval_hinglish` (see the script
 header for per-provider env).
 
-## 💸 Zero-spend fallback (if you want $0 LLM cost)
+## 💸 Emergency $0-LLM lever (NOT the default — break-glass only)
+
+> Not recommended for normal operation — we're AI-native, every query should hit
+> the LLM. This is a kill-switch if the OpenAI bill or an outage forces it:
+> `FINDER_LLM_PARSE=off` + `FINDER_LLM_EXPLAIN=off` runs pure rules (~80% quality,
+> $0). Flip it back the moment the situation clears.
 
 The paid Haiku calls only AUGMENT a free, built-in deterministic rules parser +
 rule-based explainer. For a zero-cost launch, turn the LLM off:
