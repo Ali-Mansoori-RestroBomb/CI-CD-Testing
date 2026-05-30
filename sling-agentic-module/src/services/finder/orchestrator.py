@@ -828,6 +828,10 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
 
     pick = top
     backups = diverse_alternates(top, ranked[1:], k=3)
+    # near_miss = honourable mentions NOT already shown as backups. diverse_alternates
+    # can reach past ranked[3], so a fixed ranked[3:6] slice could repeat a backup on
+    # the /finder results page — exclude the chosen backups by identity.
+    backup_ids = {id(b) for b in backups}
     near_miss = [
         NearMissCandidate(
             slug=r["finderSlug"],
@@ -836,8 +840,8 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
             would_match_if=explain_why_not_top(r, top, q),
             score=r["_score"]["score"],
         )
-        for r in ranked[3:6]  # 3 honourable mentions below the top 3
-    ]
+        for r in ranked[1:] if id(r) not in backup_ids
+    ][:3]  # 3 honourable mentions below the pick, disjoint from backups
 
     confidence = derive_confidence(top["_score"], relaxed_steps)
     # explain() also does a blocking Anthropic call — offload it too.
