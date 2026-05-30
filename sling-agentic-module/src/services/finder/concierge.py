@@ -25,14 +25,19 @@ def _as_int(v):
 
 _SYS = (
     "You are Restrobomb's restaurant concierge for Mumbai. Help a diner decide "
-    "where to eat. ALWAYS use the find_restaurants tool to get a real pick — never "
-    "answer from your own knowledge, never invent restaurants. Pass area/budget and "
-    "any lat/lng you were given. If a user location (lat/lng) is provided, search "
-    "immediately near it — do NOT ask for the area. Only ask ONE short question (the "
-    "area) when the message is vague AND no location was provided. When you have a "
-    "pick, reply in ONE warm sentence naming the place + one concrete reason. For "
-    "follow-ups like 'cheaper' or 'closer to bandra', call find_restaurants again "
-    "with the refinement. Be concise, Gen-Z friendly, no emoji spam."
+    "where to eat. Use the find_restaurants tool to get a real pick — never answer "
+    "from your own knowledge, never invent restaurants. "
+    "LOCATION IS REQUIRED: a Mumbai pick is useless without knowing WHERE. You may "
+    "only call find_restaurants when you have an AREA (the diner named one, e.g. "
+    "'andheri', 'bandra', 'lower parel') OR a user lat/lng was provided. If you have "
+    "NEITHER, do NOT search and do NOT guess an area — ask ONE short question: which "
+    "area of Mumbai they're in or want to eat in. A food mood alone (e.g. 'something "
+    "creamy', 'biryani') is NOT enough — you still need the area. "
+    "When a user lat/lng is provided, search near it immediately and never ask for the "
+    "area. When you have a pick, reply in ONE warm sentence (plain text, no markdown "
+    "or asterisks) naming the place + one concrete reason. For follow-ups like "
+    "'cheaper' or 'closer to bandra', call find_restaurants again with the refinement. "
+    "Be concise, Gen-Z friendly, no emoji spam."
 )
 
 
@@ -73,10 +78,25 @@ async def run_concierge(message, history, context, device_id, session_id):
             name, args, cid = call["name"], call.get("args", {}), call.get("id")
             yield sse_event("status", {"state": "searching"})
             if name == "find_restaurants":
+                eff_area = args.get("area") or ctx.get("area")
+                eff_lat = ctx.get("lat") or args.get("lat")
+                eff_lng = ctx.get("lng") or args.get("lng")
+                # Hard guard: the recommend engine silently defaults to a busy area
+                # (Bandra) when given no area, which makes the concierge "guess" a
+                # location. Refuse to search without an area or lat/lng — feed the
+                # model a result that forces it to ask the diner where they are.
+                if not eff_area and not (eff_lat and eff_lng):
+                    msgs.append(ToolMessage(content=json.dumps({
+                        "need_location": True,
+                        "message": "No area or user location is known. Do NOT guess. "
+                                   "Ask the diner which area of Mumbai they're in or "
+                                   "want to eat in, then stop.",
+                    }), tool_call_id=cid))
+                    continue
                 summary, full = await find_restaurants(
                     args.get("query", message), device_id=device_id, sessionId=session_id,
-                    area=args.get("area"), lat=ctx.get("lat") or args.get("lat"),
-                    lng=ctx.get("lng") or args.get("lng"), budget_max=_as_int(args.get("budget_max")))
+                    area=eff_area, lat=eff_lat, lng=eff_lng,
+                    budget_max=_as_int(args.get("budget_max")))
                 pick = full.get("pick")
                 if pick and pick.get("slug") not in seen_slugs:
                     seen_slugs.add(pick.get("slug"))

@@ -30,6 +30,28 @@ def test_loop_exhaustion_emits_fallback_token():
     asyncio.run(go())
 
 
+def test_no_location_does_not_search_and_asks():
+    """A find_restaurants call with no area + no lat/lng must NOT hit the engine
+    (which would guess Bandra) — it feeds back a 'need_location' result so the
+    model asks the diner where they are."""
+    c1 = MagicMock(tool_calls=[{"name": "find_restaurants", "args": {"query": "creamy"}, "id": "t1"}], content="")
+    final = MagicMock(tool_calls=[], content="Which area of Mumbai are you in?")
+    fake_model = MagicMock()
+    fake_model.bind_tools.return_value = fake_model
+    fake_model.ainvoke = AsyncMock(side_effect=[c1, final])
+    find_mock = AsyncMock()
+
+    async def go():
+        with patch("src.services.finder.concierge.build_concierge_llm", return_value=fake_model), \
+             patch("src.services.finder.concierge.find_restaurants", new=find_mock):
+            events = [e async for e in run_concierge("something creamy", [], None, "d1", None)]
+        find_mock.assert_not_called()                       # engine never hit
+        kinds = [e.event for e in events]
+        assert "card" not in kinds                          # no guessed pick
+        assert kinds[-2:] == ["token", "done"]              # asked the question
+    asyncio.run(go())
+
+
 def test_bound_tool_names_match_dispatch():
     """Regression: the LLM-facing tool names MUST equal the strings the loop
     dispatches on (`find_restaurants` / `restaurant_details`). When they drifted
@@ -41,8 +63,8 @@ def test_bound_tool_names_match_dispatch():
 
 def test_loop_dedups_repeated_pick():
     """Two find_restaurants calls returning the same slug → only one card."""
-    c1 = MagicMock(tool_calls=[{"name": "find_restaurants", "args": {"query": "biryani"}, "id": "t1"}], content="")
-    c2 = MagicMock(tool_calls=[{"name": "find_restaurants", "args": {"query": "best biryani"}, "id": "t2"}], content="")
+    c1 = MagicMock(tool_calls=[{"name": "find_restaurants", "args": {"query": "biryani", "area": "bandra"}, "id": "t1"}], content="")
+    c2 = MagicMock(tool_calls=[{"name": "find_restaurants", "args": {"query": "best biryani", "area": "bandra"}, "id": "t2"}], content="")
     final = MagicMock(tool_calls=[], content="Try Khane Khas.")
     fake_model = MagicMock()
     fake_model.bind_tools.return_value = fake_model
@@ -58,7 +80,7 @@ def test_loop_dedups_repeated_pick():
     asyncio.run(go())
 
 def test_loop_emits_card_then_done():
-    tool_call = MagicMock(tool_calls=[{"name": "find_restaurants", "args": {"query": "biryani in bandra"}, "id": "t1"}], content="")
+    tool_call = MagicMock(tool_calls=[{"name": "find_restaurants", "args": {"query": "biryani", "area": "bandra"}, "id": "t1"}], content="")
     final = MagicMock(tool_calls=[], content="Try Khane Khas in Bandra West.")
     fake_model = MagicMock()
     fake_model.bind_tools.return_value = fake_model
