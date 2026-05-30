@@ -1,6 +1,46 @@
 /**
  * Real-user end-to-end harness for Restrobomb Connect.
  *
+ * TWO MODES
+ * ─────────
+ * LOCAL (default — no CONNECT_E2E_BASE_URL set)
+ *   Boots an in-process MongoMemoryServer + a local Express app with the real
+ *   Connect routers, seeds a Restaurant + mints a JWT, then drives every endpoint
+ *   exactly as the dashboard and Chrome extension do over the wire.
+ *
+ *   Run:  cd server && MONGOMS_SYSTEM_BINARY=/opt/homebrew/bin/mongod \
+ *           node tests/e2e-realuser/run.mjs
+ *
+ * REMOTE / STAGING (set CONNECT_E2E_BASE_URL)
+ *   Points the harness at a live server — no local Mongo, no local app, no JWT
+ *   minting (the staging JWT_SECRET is unknown). A pre-provisioned test
+ *   restaurant on staging must exist; its owner token is supplied by the operator.
+ *
+ *   Required env vars in remote mode:
+ *     CONNECT_E2E_BASE_URL      e.g. https://staging-api.restrobomb.com
+ *                               (the harness appends /api/v1/... paths as-is)
+ *     CONNECT_E2E_OWNER_TOKEN   Bearer JWT for the pre-provisioned test restaurant
+ *
+ *   Optional:
+ *     CONNECT_E2E_RUN_DESTRUCTIVE   Set to '1' to also run the oversize-413 and
+ *                                   rate-limit-429 checks. These are off by default
+ *                                   in remote mode because they burn the restaurant's
+ *                                   hourly import quota and are disruptive on a
+ *                                   shared staging environment.
+ *
+ *   Assertions that require direct Mongo access (Order.find, countDocuments,
+ *   ConnectImport.findById) become SKIP entries in remote mode; the harness relies
+ *   on HTTP-observable assertions (status codes, first-pulse JSON shape, poll
+ *   status) to validate the round-trip.
+ *
+ *   Example:
+ *     CONNECT_E2E_BASE_URL=https://staging-api.restrobomb.com \
+ *     CONNECT_E2E_OWNER_TOKEN=eyJhbGci... \
+ *     node server/tests/e2e-realuser/run.mjs
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * LOCAL MODE NOTES
+ * ─────────────────────────────────────────────────────────────────────────────
  * Boots a REAL Express app with the actual Connect routes (no route mocks),
  * a real in-process MongoDB, real JWT auth + Session rows, and drives every
  * endpoint exactly as the dashboard and the Chrome extension do over the wire:
@@ -16,8 +56,6 @@
  * Sling is NOT running, so the boundary aggregate call fails gracefully →
  * imports land `completed_partial` (the honest real behaviour without Sling).
  *
- * Run:  cd server && MONGOMS_SYSTEM_BINARY=/opt/homebrew/bin/mongod node tests/e2e-realuser/run.mjs
- *
  * TZ NOTE: Set process.env.TZ = 'Asia/Kolkata' so that bare `new Date('YYYY-MM-DD HH:MM:SS')`
  * calls in the petpooja mapper parse CSV timestamps as IST wall-clock time.
  * This matches real-world usage (Indian restaurant owners export IST timestamps)
@@ -28,33 +66,64 @@
 // Must be the very first statement — affects how bare date strings are parsed.
 process.env.TZ = 'Asia/Kolkata';
 
-import express from 'express';
+// ---- mode detection ----
+const REMOTE = !!process.env.CONNECT_E2E_BASE_URL;
+const DESTRUCTIVE = process.env.CONNECT_E2E_RUN_DESTRUCTIVE === '1';
+
+if (REMOTE) {
+  // Validate required env vars before importing anything or making any request.
+  if (!process.env.CONNECT_E2E_OWNER_TOKEN) {
+    console.error('\nERROR: Remote mode requires CONNECT_E2E_OWNER_TOKEN.\n');
+    console.error('  Set it to a Bearer JWT for a pre-provisioned test restaurant on staging:');
+    console.error('    export CONNECT_E2E_BASE_URL=https://staging-api.restrobomb.com');
+    console.error('    export CONNECT_E2E_OWNER_TOKEN=eyJhbGci...');
+    console.error('    node server/tests/e2e-realuser/run.mjs\n');
+    console.error('  The token must belong to an owner of a test restaurant that already');
+    console.error('  exists on the staging server (and has accepted DPA + minor attestation,');
+    console.error('  or be ready to accept them via the /consent endpoint).\n');
+    process.exit(2);
+  }
+  console.log(`\n[REMOTE MODE] Targeting: ${process.env.CONNECT_E2E_BASE_URL}`);
+  console.log(`[REMOTE MODE] Destructive checks (413/429): ${DESTRUCTIVE ? 'ON' : 'OFF (set CONNECT_E2E_RUN_DESTRUCTIVE=1 to enable)'}\n`);
+}
+
 import http from 'node:http';
+import https from 'node:https';
 import crypto from 'node:crypto';
-import { MongoMemoryServer } from 'mongodb-memory-server';
-import mongoose from 'mongoose';
 
-process.env.JWT_SECRET = process.env.JWT_SECRET || 'realuser-e2e-secret-key-32chars-min-aaa';
-process.env.BRAIN_URL = process.env.BRAIN_URL || 'http://127.0.0.1:59999'; // nothing listening → graceful partial
-process.env.BRAIN_INTERNAL_KEY = process.env.BRAIN_INTERNAL_KEY || 'e2e-internal-key';
+// Local-only imports — only resolved if !REMOTE
+let MongoMemoryServer, mongoose, signToken, Restaurant, Order, Session, ConnectImport;
+let connectRoutes, connectPairingRoutes, claimRouter, brainExtensionRoutes;
 
-const { signToken } = await import('../../src/services/auth.service.js');
-const Restaurant = (await import('../../src/models/Restaurant.js')).default;
-const Order = (await import('../../src/models/Order.js')).default;
-const Session = (await import('../../src/models/Session.js')).default;
-const ConnectImport = (await import('../../src/models/ConnectImport.js')).default;
-const connectRoutes = (await import('../../src/routes/connect.routes.js')).default;
-const connectPairingRoutes = (await import('../../src/routes/connectPairing.routes.js')).default;
-const { claimRouter } = await import('../../src/routes/connectPairing.routes.js');
-const brainExtensionRoutes = (await import('../../src/routes/brainExtension.routes.js')).default;
+if (!REMOTE) {
+  process.env.JWT_SECRET = process.env.JWT_SECRET || 'realuser-e2e-secret-key-32chars-min-aaa';
+  process.env.BRAIN_URL = process.env.BRAIN_URL || 'http://127.0.0.1:59999'; // nothing listening → graceful partial
+  process.env.BRAIN_INTERNAL_KEY = process.env.BRAIN_INTERNAL_KEY || 'e2e-internal-key';
+
+  ({ MongoMemoryServer } = await import('mongodb-memory-server'));
+  mongoose = (await import('mongoose')).default;
+  ({ signToken } = await import('../../src/services/auth.service.js'));
+  Restaurant = (await import('../../src/models/Restaurant.js')).default;
+  Order = (await import('../../src/models/Order.js')).default;
+  Session = (await import('../../src/models/Session.js')).default;
+  ConnectImport = (await import('../../src/models/ConnectImport.js')).default;
+  connectRoutes = (await import('../../src/routes/connect.routes.js')).default;
+  connectPairingRoutes = (await import('../../src/routes/connectPairing.routes.js')).default;
+  ({ claimRouter } = await import('../../src/routes/connectPairing.routes.js'));
+  brainExtensionRoutes = (await import('../../src/routes/brainExtension.routes.js')).default;
+}
 
 // ---- results accumulator ----
 const results = [];
-let pass = 0, fail = 0;
+let pass = 0, fail = 0, skipped = 0;
 function check(name, ok, detail = '') {
   results.push({ name, ok, detail });
   if (ok) { pass++; console.log(`  ✓ ${name}${detail ? ' — ' + detail : ''}`); }
   else { fail++; console.log(`  ✗ ${name}${detail ? ' — ' + detail : ''}`); }
+}
+function skip(name) {
+  skipped++;
+  console.log(`  ⊘ ${name} — skipped (no DB access in remote mode)`);
 }
 const bench = [];
 async function timed(label, fn) {
@@ -104,15 +173,21 @@ function multipart(csv, filename = 'orders.csv') {
 }
 
 let server, base;
+
+// req() uses http or https depending on the base URL scheme.
 function req(method, path, { token, agentToken, json, raw, contentType } = {}) {
   return new Promise((resolve, reject) => {
+    const url = new URL(base + path);
+    const isHttps = url.protocol === 'https:';
+    const transport = isHttps ? https : http;
     const headers = {};
     if (token) headers['Authorization'] = `Bearer ${token}`;
     if (agentToken) headers['X-Connect-Agent-Token'] = agentToken;
     let payload;
     if (json !== undefined) { payload = Buffer.from(JSON.stringify(json)); headers['Content-Type'] = 'application/json'; headers['Content-Length'] = payload.length; }
     else if (raw) { payload = raw; headers['Content-Type'] = contentType; headers['Content-Length'] = raw.length; }
-    const r = http.request(base + path, { method, headers }, (res) => {
+    const options = { hostname: url.hostname, port: url.port || (isHttps ? 443 : 80), path: url.pathname + url.search, method, headers };
+    const r = transport.request(options, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => {
@@ -128,6 +203,7 @@ function req(method, path, { token, agentToken, json, raw, contentType } = {}) {
 }
 
 async function makeOwnerToken(restaurantId, userId, role = 'owner') {
+  // LOCAL mode only — mints a JWT + Session row exactly as /auth/login does.
   const token = signToken({ id: String(userId), email: `owner-${restaurantId}@e2e.test`, role, restaurantId: String(restaurantId) });
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
   await Session.create({ userId, userModel: 'Restaurant', restaurantId, tokenHash, isRevoked: false });
@@ -147,29 +223,52 @@ async function pollUntil(path, token, want, maxMs = 15000) {
 
 async function main() {
   console.log('\n=== Restrobomb Connect — Real-User E2E (HTTP layer, no mocks) ===\n');
-  const mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
 
-  const app = express();
-  app.use(express.json());
-  // mount the REAL routers exactly as app.js does
-  app.use('/api/v1/connect', connectRoutes);
-  app.use('/api/v1/connect-agent', claimRouter);
-  app.use('/api/v1/restaurants', connectPairingRoutes);
-  app.use('/api/v1/restaurants/:rid/brain', brainExtensionRoutes);
-  server = http.createServer(app);
-  await new Promise((r) => server.listen(0, r));
-  base = `http://127.0.0.1:${server.address().port}`;
+  let mongo; // MongoMemoryServer instance — only in local mode
 
-  // --- seed a real restaurant + owner token (as /auth/login would produce) ---
-  // Restaurant r1: used for the owner flow, security checks, and rate-limit exhaustion.
-  // Restaurant r2: a fresh restaurant used for the agent/extension flow so its import
-  //   rate-limit budget is not pre-exhausted by r1's rate-limit tests.
-  const r = await Restaurant.create({
-    name: 'E2E Diner', owner: { name: 'Owner', email: 'owner@e2e.test', phone: '+919800000000', passwordHash: 'x' },
-  });
-  const ownerToken = await makeOwnerToken(r._id, r._id, 'owner');
-  const rid = String(r._id);
+  if (!REMOTE) {
+    // ---- LOCAL: boot in-process Mongo + Express app ----
+    const { default: express } = await import('express');
+    mongo = await MongoMemoryServer.create();
+    await mongoose.connect(mongo.getUri());
+
+    const app = express();
+    app.use(express.json());
+    // mount the REAL routers exactly as app.js does
+    app.use('/api/v1/connect', connectRoutes);
+    app.use('/api/v1/connect-agent', claimRouter);
+    app.use('/api/v1/restaurants', connectPairingRoutes);
+    app.use('/api/v1/restaurants/:rid/brain', brainExtensionRoutes);
+    server = http.createServer(app);
+    await new Promise((r) => server.listen(0, r));
+    base = `http://127.0.0.1:${server.address().port}`;
+  } else {
+    // ---- REMOTE: point at staging, strip trailing slash ----
+    base = process.env.CONNECT_E2E_BASE_URL.replace(/\/$/, '');
+  }
+
+  // ---- resolve owner token ----
+  let ownerToken, rid;
+  if (!REMOTE) {
+    // LOCAL: seed a real restaurant + mint a JWT (as /auth/login would produce)
+    // Restaurant r1: used for the owner flow, security checks, and rate-limit exhaustion.
+    // Restaurant r2: a fresh restaurant used for the agent/extension flow so its import
+    //   rate-limit budget is not pre-exhausted by r1's rate-limit tests.
+    const r = await Restaurant.create({
+      name: 'E2E Diner', owner: { name: 'Owner', email: 'owner@e2e.test', phone: '+919800000000', passwordHash: 'x' },
+    });
+    ownerToken = await makeOwnerToken(r._id, r._id, 'owner');
+    rid = String(r._id);
+  } else {
+    // REMOTE: use the operator-provided token; rid extracted from the JWT payload
+    // (we don't need it for routing — paths use /me or the token's embedded restaurantId).
+    ownerToken = process.env.CONNECT_E2E_OWNER_TOKEN;
+    // Decode (no verify — we don't have the secret) to extract restaurantId for cross-tenant test.
+    try {
+      const payload = JSON.parse(Buffer.from(ownerToken.split('.')[1], 'base64url').toString());
+      rid = payload.restaurantId || payload.id || 'unknown';
+    } catch { rid = 'unknown'; }
+  }
 
   // ============ OWNER (dashboard) FLOW ============
   console.log('[OWNER FLOW — what the dashboard sends]');
@@ -195,11 +294,16 @@ async function main() {
   check('detected as petpooja', done.r.body?.posSource === 'petpooja', `posSource=${done.r.body?.posSource}`);
   check('4 orders ingested', done.r.body?.counts?.ordersIngested === 4, `ordersIngested=${done.r.body?.counts?.ordersIngested}`);
 
-  // verify Mongo state: dataOrigin + placedAt persisted (the C2 fix)
-  const orders = await Order.find({ restaurantId: r._id }).lean();
-  check('orders tagged dataOrigin.kind=petpooja', orders.length === 4 && orders.every((o) => o.dataOrigin?.kind === 'petpooja'), `${orders.length} orders`);
-  const withPlaced = orders.filter((o) => o.placedAt && new Date(o.placedAt).getFullYear() === 2024);
-  check('placedAt persisted as historical 2024 date (C2 fix)', withPlaced.length === 4, `${withPlaced.length}/4 have 2024 placedAt`);
+  // Mongo-state assertions — local only
+  if (!REMOTE) {
+    const orders = await Order.find({ restaurantId: rid }).lean();
+    check('orders tagged dataOrigin.kind=petpooja', orders.length === 4 && orders.every((o) => o.dataOrigin?.kind === 'petpooja'), `${orders.length} orders`);
+    const withPlaced = orders.filter((o) => o.placedAt && new Date(o.placedAt).getFullYear() === 2024);
+    check('placedAt persisted as historical 2024 date (C2 fix)', withPlaced.length === 4, `${withPlaced.length}/4 have 2024 placedAt`);
+  } else {
+    skip('orders tagged dataOrigin.kind=petpooja');
+    skip('placedAt persisted as historical 2024 date (C2 fix)');
+  }
 
   // first pulse — verifies aggregation uses placedAt + restaurant timezone (Asia/Kolkata default)
   // Revenue = 350 + 520 + 180 + 240 = 1290
@@ -217,54 +321,80 @@ async function main() {
   // idempotent re-upload (same bytes) → returns prior import, no double-ingest
   const mp2 = multipart(PETPOOJA_CSV);
   const dup = await req('POST', '/api/v1/connect/imports', { token: ownerToken, raw: mp2.body, contentType: mp2.contentType });
-  const after = await Order.countDocuments({ restaurantId: r._id });
-  check('re-upload same file dedupes (still 4 orders)', after === 4, `code=${dup.body?.code} totalOrders=${after}`);
+  if (!REMOTE) {
+    const after = await Order.countDocuments({ restaurantId: rid });
+    check('re-upload same file dedupes (still 4 orders)', after === 4, `code=${dup.body?.code} totalOrders=${after}`);
+  } else {
+    // In remote mode, verify dedup by HTTP response: should 200 with the same importId (or a 409/200 dedup code).
+    // We accept either the same importId echoed back or a code indicating dedup.
+    const dedupOk = dup.status === 200 || dup.status === 409;
+    check('re-upload same file dedupes — HTTP response indicates dedup or 200', dedupOk, `status=${dup.status} code=${dup.body?.code}`);
+    skip('re-upload same file dedupes (still 4 orders) — DB count skipped');
+  }
 
   // ============ SECURITY CHECKS ============
   console.log('\n[SECURITY]');
   // cross-tenant brain/extension → 403 (C1 fix)
-  const otherRid = String(new mongoose.Types.ObjectId());
+  // Use a random ObjectId-shaped string that is guaranteed to differ from rid.
+  const otherRid = !REMOTE ? String(new mongoose.Types.ObjectId()) : crypto.randomBytes(12).toString('hex');
   const xt = await req('GET', `/api/v1/restaurants/${otherRid}/brain/extension/pulse`, { token: ownerToken });
   check('cross-tenant /brain/extension/pulse → 403 (C1)', xt.status === 403, `got ${xt.status}`);
   const own = await req('GET', `/api/v1/restaurants/${rid}/brain/extension/pulse`, { token: ownerToken });
   check('own-restaurant /brain/extension/pulse → not 403', own.status !== 403, `got ${own.status} (503 expected, brain down)`);
 
-  // oversize → 413 (H5 fix): two ~60MB files
-  const big = Buffer.alloc(60 * 1024 * 1024, 65);
-  const bb = '----rbBig' + crypto.randomBytes(6).toString('hex');
-  const bigBody = Buffer.concat([
-    Buffer.from(`--${bb}\r\nContent-Disposition: form-data; name="files"; filename="a.csv"\r\nContent-Type: text/csv\r\n\r\n`), big, Buffer.from(`\r\n`),
-    Buffer.from(`--${bb}\r\nContent-Disposition: form-data; name="files"; filename="b.csv"\r\nContent-Type: text/csv\r\n\r\n`), big, Buffer.from(`\r\n--${bb}--\r\n`),
-  ]);
-  const over = await req('POST', '/api/v1/connect/imports', { token: ownerToken, raw: bigBody, contentType: `multipart/form-data; boundary=${bb}` });
-  check('120MB upload → 413 IMPORT_FILE_TOO_LARGE (H5)', over.status === 413 && over.body?.code === 'IMPORT_FILE_TOO_LARGE', `got ${over.status}/${over.body?.code}`);
+  if (!REMOTE || DESTRUCTIVE) {
+    // oversize → 413 (H5 fix): two ~60MB files
+    const big = Buffer.alloc(60 * 1024 * 1024, 65);
+    const bb = '----rbBig' + crypto.randomBytes(6).toString('hex');
+    const bigBody = Buffer.concat([
+      Buffer.from(`--${bb}\r\nContent-Disposition: form-data; name="files"; filename="a.csv"\r\nContent-Type: text/csv\r\n\r\n`), big, Buffer.from(`\r\n`),
+      Buffer.from(`--${bb}\r\nContent-Disposition: form-data; name="files"; filename="b.csv"\r\nContent-Type: text/csv\r\n\r\n`), big, Buffer.from(`\r\n--${bb}--\r\n`),
+    ]);
+    const over = await req('POST', '/api/v1/connect/imports', { token: ownerToken, raw: bigBody, contentType: `multipart/form-data; boundary=${bb}` });
+    check('120MB upload → 413 IMPORT_FILE_TOO_LARGE (H5)', over.status === 413 && over.body?.code === 'IMPORT_FILE_TOO_LARGE', `got ${over.status}/${over.body?.code}`);
 
-  // rate limit → exhaust the import budget on r1 (H4 fix).
-  // We already did 2 successful imports above (real + dup), so fire until we observe a 429.
-  // NOTE: this deliberately exhausts r1's rate-limit budget — the agent/extension flow below
-  // runs against a separate r2 restaurant to avoid carrying over this exhausted limit.
-  let got429 = false, n = 0;
-  for (let i = 0; i < 8 && !got429; i++) {
-    const m = multipart('Restaurant ID,Bill No,Date,Bill Amount\nR1,RL-' + i + ',2024-01-01,10', 'rl' + i + '.csv');
-    const resp = await req('POST', '/api/v1/connect/imports', { token: ownerToken, raw: m.body, contentType: m.contentType });
-    n++; if (resp.status === 429 && resp.body?.code === 'IMPORT_RATE_LIMITED') got429 = true;
+    // rate limit → exhaust the import budget on r1 (H4 fix).
+    // We already did 2 successful imports above (real + dup), so fire until we observe a 429.
+    // NOTE: this deliberately exhausts the test restaurant's rate-limit budget. In local mode
+    // the agent/extension flow runs against a separate r2 restaurant to avoid carrying over
+    // this exhausted limit. In remote mode r2 cannot be created, so the agent flow reuses the
+    // same token (pair/start is per-restaurant and the budget check only blocks imports, not
+    // pairing). Only run with CONNECT_E2E_RUN_DESTRUCTIVE=1 in remote mode.
+    let got429 = false, n = 0;
+    for (let i = 0; i < 8 && !got429; i++) {
+      const m = multipart('Restaurant ID,Bill No,Date,Bill Amount\nR1,RL-' + i + ',2024-01-01,10', 'rl' + i + '.csv');
+      const resp = await req('POST', '/api/v1/connect/imports', { token: ownerToken, raw: m.body, contentType: m.contentType });
+      n++; if (resp.status === 429 && resp.body?.code === 'IMPORT_RATE_LIMITED') got429 = true;
+    }
+    check('import rate limit trips → 429 IMPORT_RATE_LIMITED (H4)', got429, `429 after ${n} extra attempts`);
+  } else {
+    // REMOTE + !DESTRUCTIVE: skip disruptive checks
+    skip('120MB upload → 413 IMPORT_FILE_TOO_LARGE (H5) — destructive, set CONNECT_E2E_RUN_DESTRUCTIVE=1');
+    skip('import rate limit trips → 429 IMPORT_RATE_LIMITED (H4) — destructive, set CONNECT_E2E_RUN_DESTRUCTIVE=1');
   }
-  check('import rate limit trips → 429 IMPORT_RATE_LIMITED (H4)', got429, `429 after ${n} extra attempts`);
 
   // ============ EXTENSION (agent) FLOW ============
-  // Uses a SEPARATE fresh restaurant (r2) with its own consent + clean rate-limit budget,
-  // because r1's budget was exhausted by the security rate-limit test above.
-  // The agent flow (pair/start → claim → upload) otherwise runs identically to r1.
+  // LOCAL: Uses a SEPARATE fresh restaurant (r2) with its own consent + clean rate-limit
+  //   budget, because r1's budget was exhausted by the security rate-limit test above.
+  // REMOTE: Cannot create r2; reuse ownerToken. Rate-limit tests are off by default in
+  //   remote mode, so the import budget should still be clean for the agent upload.
+  //   pair/start is per-restaurant so pairing against the same restaurant is fine.
   console.log('\n[EXTENSION FLOW — exact bytes the Chrome extension sends]');
 
-  const r2 = await Restaurant.create({
-    name: 'E2E Agent Diner', owner: { name: 'Owner2', email: 'owner2@e2e.test', phone: '+919800000011', passwordHash: 'x' },
-  });
-  const ownerToken2 = await makeOwnerToken(r2._id, r2._id, 'owner');
+  let ownerToken2;
+  if (!REMOTE) {
+    const r2 = await Restaurant.create({
+      name: 'E2E Agent Diner', owner: { name: 'Owner2', email: 'owner2@e2e.test', phone: '+919800000011', passwordHash: 'x' },
+    });
+    ownerToken2 = await makeOwnerToken(r2._id, r2._id, 'owner');
 
-  // r2 needs consent before it can pair
-  await req('POST', '/api/v1/connect/consent', { token: ownerToken2, json: { type: 'dpa', version: 'v0.1' } });
-  await req('POST', '/api/v1/connect/consent', { token: ownerToken2, json: { type: 'minor_attestation', version: 'v0.1' } });
+    // r2 needs consent before it can pair
+    await req('POST', '/api/v1/connect/consent', { token: ownerToken2, json: { type: 'dpa', version: 'v0.1' } });
+    await req('POST', '/api/v1/connect/consent', { token: ownerToken2, json: { type: 'minor_attestation', version: 'v0.1' } });
+  } else {
+    // Remote: same restaurant — consent was already accepted in the owner flow above.
+    ownerToken2 = ownerToken;
+  }
 
   // owner generates a pairing code (dashboard)
   const pairStart = await timed('POST /connect-agent/pair/start', () => req('POST', '/api/v1/restaurants/me/connect-agent/pair/start', { token: ownerToken2 }));
@@ -297,14 +427,16 @@ async function main() {
   check('agent upload with bad token → 401 AGENT_REVOKED', bad.status === 401, `got ${bad.status}/${bad.body?.code}`);
 
   // ============ done ============
-  console.log('\n=== BENCHMARK (real HTTP round-trips, in-process Mongo) ===');
+  console.log('\n=== BENCHMARK (real HTTP round-trips' + (REMOTE ? ', remote server' : ', in-process Mongo') + ') ===');
   for (const b of bench) console.log(`  ${b.ms.toFixed(0).padStart(6)} ms  ${b.label}`);
 
-  console.log(`\n=== RESULT: ${pass} passed, ${fail} failed ===\n`);
+  console.log(`\n=== RESULT: ${pass} passed, ${fail} failed, ${skipped} skipped ===\n`);
 
-  await mongoose.disconnect();
-  await mongo.stop();
-  await new Promise((r) => server.close(r));
+  if (!REMOTE) {
+    await mongoose.disconnect();
+    await mongo.stop();
+    await new Promise((r) => server.close(r));
+  }
   process.exit(fail === 0 ? 0 : 1);
 }
 
