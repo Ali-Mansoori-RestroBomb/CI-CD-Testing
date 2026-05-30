@@ -270,6 +270,7 @@ EventType = Literal[
     "i_went_here", "vibe_card_shared", "score_viewed",
     "trending_viewed", "trending_clicked",
     "coverage_miss", "waitlist_joined", "login_prompt_shown", "login_completed",
+    "concierge_opened", "concierge_message", "concierge_pick",
 ]
 
 
@@ -295,3 +296,16 @@ class EventBatch(BaseModel):
 class EventAck(BaseModel):
     ok: bool
     accepted: int
+
+
+# ── Phase B2 — AI Concierge ───────────────────────────────────────────────
+class ConciergeTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+
+
+class ConciergeRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=600)
+    sessionId: Optional[str] = None
+    context: Context = Field(default_factory=Context)
+    history: list[ConciergeTurn] = Field(default_factory=list, max_length=12)
