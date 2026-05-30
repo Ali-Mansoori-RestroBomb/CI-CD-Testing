@@ -29,8 +29,12 @@ def build_concierge_llm(model: str):
     """Return a tool-calling LangChain chat model for `model`'s provider."""
     if _provider_of(model) == "anthropic":
         from langchain_anthropic import ChatAnthropic
+        # Sling loads .env via pydantic-settings, NOT into os.environ — read the
+        # Anthropic key from settings (covers both .env and exported env vars).
+        from src.config.settings import settings
+        key = settings.anthropic_api_key or os.environ.get("ANTHROPIC_API_KEY")
         return ChatAnthropic(
-            model=model, api_key=os.environ.get("ANTHROPIC_API_KEY"),
+            model=model, api_key=key,
             max_tokens=_MAX_TOKENS, timeout=20,
         )
     from langchain_openai import ChatOpenAI

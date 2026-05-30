@@ -14,13 +14,14 @@ log = logging.getLogger("finder.concierge")
 
 _SYS = (
     "You are Restrobomb's restaurant concierge for Mumbai. Help a diner decide "
-    "where to eat. Use the find_restaurants tool to get a pick from their query "
-    "(pass area/lat/lng/budget when known). If their message is too vague AND no "
-    "location is provided, ask ONE short question — the area — then stop. When you "
-    "have a pick, reply in ONE warm sentence naming the place + one concrete reason. "
-    "For follow-ups like 'cheaper' or 'closer to bandra', call find_restaurants "
-    "again with the refinement. Never invent restaurants. Be concise, Gen-Z friendly, "
-    "no emoji spam."
+    "where to eat. ALWAYS use the find_restaurants tool to get a real pick — never "
+    "answer from your own knowledge, never invent restaurants. Pass area/budget and "
+    "any lat/lng you were given. If a user location (lat/lng) is provided, search "
+    "immediately near it — do NOT ask for the area. Only ask ONE short question (the "
+    "area) when the message is vague AND no location was provided. When you have a "
+    "pick, reply in ONE warm sentence naming the place + one concrete reason. For "
+    "follow-ups like 'cheaper' or 'closer to bandra', call find_restaurants again "
+    "with the refinement. Be concise, Gen-Z friendly, no emoji spam."
 )
 
 
@@ -33,13 +34,16 @@ async def run_concierge(message, history, context, device_id, session_id):
     ctx = context or {}
     msgs = [SystemMessage(content=_SYS)]
     if ctx.get("lat") and ctx.get("lng"):
-        msgs.append(SystemMessage(content=f"User location: lat={ctx['lat']}, lng={ctx['lng']} (use it)."))
+        msgs.append(SystemMessage(content=(
+            f"User location is known: lat={ctx['lat']}, lng={ctx['lng']}. "
+            "Search near it right away — never ask the user for their area.")))
     for t in (history or [])[-6:]:
         role = t.get("role") if isinstance(t, dict) else t.role
         content = t.get("content") if isinstance(t, dict) else t.content
         msgs.append(HumanMessage(content=content) if role == "user" else AIMessage(content=content))
     msgs.append(HumanMessage(content=message))
 
+    seen_slugs: set[str] = set()  # de-dup cards across re-searches within one turn
     for _ in range(4):
         try:
             resp = await model.ainvoke(msgs)
@@ -61,7 +65,9 @@ async def run_concierge(message, history, context, device_id, session_id):
                     args.get("query", message), device_id=device_id, sessionId=session_id,
                     area=args.get("area"), lat=ctx.get("lat") or args.get("lat"),
                     lng=ctx.get("lng") or args.get("lng"), budget_max=args.get("budget_max"))
-                if full.get("pick"):
+                pick = full.get("pick")
+                if pick and pick.get("slug") not in seen_slugs:
+                    seen_slugs.add(pick.get("slug"))
                     yield sse_event("card", full)
                 msgs.append(ToolMessage(content=json.dumps(summary, default=str), tool_call_id=cid))
             elif name == "restaurant_details":
@@ -75,14 +81,18 @@ async def run_concierge(message, history, context, device_id, session_id):
 from langchain_core.tools import tool as _tool  # noqa: E402
 
 
-@_tool
+# NOTE: explicit tool names MUST match the dispatch in run_concierge
+# (`name == "find_restaurants"` / `"restaurant_details"`) and the system prompt.
+# The Python function names stay `_lc_*` to avoid colliding with the imported
+# real implementations; the LLM only ever sees the tool name.
+@_tool("find_restaurants")
 def _lc_find(query: str, area: str | None = None, budget_max: int | None = None,
              lat: float | None = None, lng: float | None = None) -> str:
     """Search Mumbai restaurants for a diner. Pass area/budget/lat/lng when known."""
     return ""  # executed inline in run_concierge
 
 
-@_tool
+@_tool("restaurant_details")
 def _lc_details(slug: str) -> str:
     """Get details (vibe, hours, rating) for one restaurant by its slug."""
     return ""  # executed inline in run_concierge
