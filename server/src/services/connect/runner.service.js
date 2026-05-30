@@ -43,8 +43,8 @@ export async function runImport({ importId }) {
     const primary = parsedFiles.find((f) => f.entityType === 'orders') || parsedFiles[0];
     const detection = await detect({ headers: primary.headers, rows: primary.rows.slice(0, 50) });
 
-    if (!detection.detector && !ci.mapping) {
-      // Build a preview so the client can render the column-mapping UI.
+    /** Park the import at manual-mapping status and emit the column-mapping preview. */
+    async function parkAtMapping() {
       const preview = {
         files: parsedFiles.map((f) => ({
           name: f.name,
@@ -58,8 +58,27 @@ export async function runImport({ importId }) {
       ci.preview = preview;
       await ci.save();
       emit(importId, 'progress', { phase: 'mapping_required', preview });
+    }
+
+    if (!detection.detector && !ci.mapping) {
+      // Low-confidence or no-match detection with no prior manual mapping →
+      // build a preview so the client can render the column-mapping UI.
+      await parkAtMapping();
       return;
     }
+
+    // Zero-rows guard (AUTO path only, not when ci.mapping is set):
+    // A skeleton detector may match on marker headers but its mapOrders() returns [].
+    // Ingesting would silently complete with 0 rows — misleading green check.
+    // Instead, treat this like low-confidence and park at manual mapping.
+    if (detection.detector && !ci.mapping && primary.rows.length > 0) {
+      const probeOrders = detection.detector.mapOrders(primary.rows);
+      if (probeOrders.length === 0) {
+        await parkAtMapping();
+        return;
+      }
+    }
+
     // On the manual path ci.mapping is truthy — use the synthetic detector so
     // normalise() receives a valid detector.meta.name ('other') and can tag dataOrigin.
     const usedDetector = detection.detector ?? (ci.mapping ? MANUAL_DETECTOR : detectors.find((d) => d.meta.name === ci.posSource));
