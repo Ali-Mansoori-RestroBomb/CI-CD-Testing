@@ -1,8 +1,22 @@
 import math
 from src.services.finder.scoring import (
     occasion_fit, blended_public_quality, score_one, OCCASION_WEIGHTS,
+    _flavor_boost,
 )
 from src.models.finder import StructuredQuery
+
+
+def test_flavor_boost_lifts_spicy_cuisine_only_on_spicy_query():
+    spicy_doc = {"cuisines": ["North Indian restaurant"], "name": "Rasile Amritsari Bite"}
+    mild_doc = {"cuisines": ["Fine dining restaurant"], "name": "Charlie's Chimney"}
+    spicy_q = StructuredQuery(raw="spicy food in mira road")
+    creamy_q = StructuredQuery(raw="creamy in mira road")
+    # Spicy ask boosts a spice-forward cuisine, not a mild one.
+    assert _flavor_boost(spicy_doc, spicy_q) == 2.0
+    assert _flavor_boost(mild_doc, spicy_q) == 0.0
+    # Non-spicy ask boosts nothing — must not perturb other intents.
+    assert _flavor_boost(spicy_doc, creamy_q) == 0.0
+    assert _flavor_boost(mild_doc, creamy_q) == 0.0
 
 
 def test_occasion_weights_sum_to_one_per_occasion():

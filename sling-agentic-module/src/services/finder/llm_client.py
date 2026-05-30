@@ -39,8 +39,15 @@ def _anthropic():
     global _anthropic_client
     if _anthropic_client is None:
         import anthropic
+        # Sling loads .env via pydantic-settings, NOT into os.environ. Read the key
+        # from settings first (covers .env AND exported env vars) so the finder's
+        # LLM parse/explain don't silently fall back to rules when the key is only
+        # in .env — that was making query refinements ('spicy') stop changing the
+        # ranking. Mirrors services/finder/concierge_llm.build_concierge_llm.
+        from src.config.settings import settings
+        key = settings.anthropic_api_key or os.environ.get("ANTHROPIC_API_KEY", "")
         _anthropic_client = anthropic.Anthropic(
-            api_key=os.environ.get("ANTHROPIC_API_KEY", "") or "placeholder",
+            api_key=key or "placeholder",
             timeout=_TIMEOUT, max_retries=_MAX_RETRIES,
         )
     return _anthropic_client

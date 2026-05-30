@@ -34,6 +34,22 @@ _ROOFTOP_DOC_RE = re.compile(
     re.IGNORECASE,
 )
 
+# "spicy"/heat intent isn't a structured cuisine, so the parser drops it — a
+# "spicy" ask then ranked identically to "creamy" (both fell through to trust,
+# returning the same mild fine-dining pick). Map the intent to spice-forward
+# cuisine families so it actually re-ranks (engine gap, Mira Road, 2026-05-30).
+_SPICY_QUERY_RE = re.compile(
+    r"\b(?:spicy|spice|spices|teekh[ai]|tikha|chatpata|masaledar|masala|fiery|"
+    r"jhal|kara|kolhapuri|schezwan|szechuan|extra\s*hot)\b",
+    re.IGNORECASE,
+)
+_SPICY_CUISINE_RE = re.compile(
+    r"north\s*indian|punjabi|mughlai|mughal|andhra|chettinad|hyderabad|biryani|"
+    r"tandoor|keba[bp]|dhaba|kolhapuri|malvani|sichuan|schezwan|szechuan|"
+    r"chinese|thai|korean|mexican|tikka|chaat",
+    re.IGNORECASE,
+)
+
 
 def _rooftop_boost(doc: dict, q: StructuredQuery) -> float:
     if not (q.raw and _ROOFTOP_QUERY_RE.search(q.raw)):
@@ -45,6 +61,19 @@ def _rooftop_boost(doc: dict, q: StructuredQuery) -> float:
     if (doc.get("attributes") or {}).get("outdoor"):
         return 0.8  # outdoor is a weak proxy
     return 0.0
+
+
+def _flavor_boost(doc: dict, q: StructuredQuery) -> float:
+    """Spice-intent boost. A 'spicy' ask lifts spice-forward cuisines (North
+    Indian / Punjabi / Mughlai / Andhra / Indo-Chinese / biryani / tandoor) over
+    mild fine-dining or cafes that otherwise win on trust alone. Big enough (2.0)
+    to clear a typical trust gap so the refinement actually changes the pick."""
+    if not (q.raw and _SPICY_QUERY_RE.search(q.raw)):
+        return 0.0
+    cuisines = " ".join(doc.get("cuisines") or [])
+    g = (doc.get("sources") or {}).get("google") or {}
+    hay = f"{cuisines} {doc.get('name', '')} {g.get('description', '')}"
+    return 2.0 if _SPICY_CUISINE_RE.search(hay) else 0.0
 
 
 OCCASION_WEIGHTS = {
@@ -500,6 +529,11 @@ def score_one(
     rooftop_factor = _rooftop_boost(doc, q)
     score += rooftop_factor
 
+    # Spicy ask → boost spice-forward cuisines (post-confidence). Lets a flavour
+    # refinement ('spicy') actually move the ranking instead of being dropped.
+    flavor_factor = _flavor_boost(doc, q)
+    score += flavor_factor
+
     return {
         "score": score,
         "trust": trust,
@@ -509,6 +543,7 @@ def score_one(
         "festival_boost": festival_factor,
         "festival_key": festival_key,
         "rooftop_boost": rooftop_factor,
+        "flavor_boost": flavor_factor,
         "enrichment_conf": enrich_conf,
         "breakdown": comps,
     }
