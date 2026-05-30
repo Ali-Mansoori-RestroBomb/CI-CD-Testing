@@ -5,6 +5,8 @@ Runs at 127.0.0.1:8080 (internal only). Node.js proxies all brain requests.
 
 from __future__ import annotations
 
+import os
+
 import structlog
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
@@ -45,12 +47,19 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         log.warning("brain_mongodb_init_failed", error=str(e), note="MongoDB optional for health")
 
-    try:
-        from src.services.par_cron import start_par_cron
+    # When running multiple uvicorn workers (horizontal scale for launch), each
+    # worker runs this lifespan — so gate the nightly cron to ONE process via
+    # ENABLE_CRON to avoid N× duplicate scheduled jobs. Set ENABLE_CRON=false on
+    # all but one worker/replica (or run a single dedicated cron process).
+    if os.environ.get("ENABLE_CRON", "true").lower() != "false":
+        try:
+            from src.services.par_cron import start_par_cron
 
-        start_par_cron()
-    except Exception as e:
-        log.warning("brain_par_cron_init_failed", error=str(e))
+            start_par_cron()
+        except Exception as e:
+            log.warning("brain_par_cron_init_failed", error=str(e))
+    else:
+        log.info("brain_par_cron_skipped", reason="ENABLE_CRON=false")
 
     yield
 

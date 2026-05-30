@@ -29,7 +29,7 @@ from src.services.finder.confidence import explain_no_match, has_acceptable_matc
 from src.services.finder.explainer import explain
 from src.services.finder.query_understanding import understand
 from src.services.finder.scoring import (
-    reset_first_party_cache, score_candidates,
+    reset_first_party_cache, score_candidates, prefetch_first_party,
 )
 
 log = logging.getLogger("finder.orchestrator")
@@ -573,22 +573,43 @@ def explain_why_not_top(rec: dict, top: dict, q: StructuredQuery) -> str:
     return "; ".join(bits)
 
 
-# ── Supabase logging (unchanged) ───────────────────────────────────────
+# ── Supabase logging (singleton client + offloaded to a worker thread) ──
+# LAUNCH PERF: this used to create_client + insert SYNCHRONOUSLY on the event
+# loop every request — under concurrency it serialized all requests (seconds of
+# blocking). Now a reused singleton client and one asyncio.to_thread call keep
+# it off the loop. The recId is still awaited (the response needs it).
+_orch_sb = None
 
 
-async def _ensure_user_row(device_id: str) -> str:
-    """Get or create the Supabase user row for this device. Returns user_id."""
-    from supabase import create_client
-    sb_url = os.environ.get("SUPABASE_URL")
-    sb_key = os.environ.get("SUPABASE_SERVICE_KEY")
-    if not (sb_url and sb_key):
-        return device_id  # no-supabase fallback: use device_id as the synthetic key
-    sb = create_client(sb_url, sb_key)
-    sel = sb.table("finder_users").select("id").eq("device_id", device_id).limit(1).execute()
-    if sel.data:
-        return sel.data[0]["id"]
-    ins = sb.table("finder_users").insert({"device_id": device_id}).execute()
-    return ins.data[0]["id"]
+def _orch_sb_client():
+    global _orch_sb
+    if _orch_sb is None:
+        sb_url = os.environ.get("SUPABASE_URL")
+        sb_key = os.environ.get("SUPABASE_SERVICE_KEY")
+        if not (sb_url and sb_key):
+            return None
+        from supabase import create_client
+        _orch_sb = create_client(sb_url, sb_key)
+    return _orch_sb
+
+
+def _log_recommendation_sync(device_id: str, payload: dict) -> int:
+    """All-synchronous Supabase work (reused client). Runs in a thread."""
+    sb = _orch_sb_client()
+    if sb is None:
+        return 0
+    try:
+        sel = sb.table("finder_users").select("id").eq("device_id", device_id).limit(1).execute()
+        if sel.data:
+            user_id = sel.data[0]["id"]
+        else:
+            user_id = sb.table("finder_users").insert({"device_id": device_id}).execute().data[0]["id"]
+        payload["user_id"] = user_id
+        res = sb.table("finder_recommendation_log").insert(payload).execute()
+        return res.data[0]["id"] if res.data else 0
+    except Exception as e:
+        log.warning("recommendation log write failed (%s) — returning recId=0", e)
+        return 0
 
 
 async def _log_recommendation(
@@ -602,33 +623,19 @@ async def _log_recommendation(
     no_match: bool = False,
 ) -> int:
     """Write the recommendation event to finder_recommendation_log. Returns recId."""
-    from supabase import create_client
-    sb_url = os.environ.get("SUPABASE_URL")
-    sb_key = os.environ.get("SUPABASE_SERVICE_KEY")
-    if not (sb_url and sb_key):
-        log.warning("supabase creds missing — skipping recommendation log")
-        return 0
-    try:
-        user_id = await _ensure_user_row(device_id)
-        sb = create_client(sb_url, sb_key)
-        payload = {
-            "user_id": user_id,
-            "query_struct": q.model_dump(),
-            "language": q.language,
-            "raw_query": q.raw,
-            "candidate_ids": [c["finderSlug"] for c in candidates],
-            "chosen_id": pick_slug,
-            "backup_ids": backup_slugs,
-            "scores": scores,
-            "confidence": confidence,
-        }
-        if no_match:
-            payload["no_match"] = True
-        res = sb.table("finder_recommendation_log").insert(payload).execute()
-        return res.data[0]["id"] if res.data else 0
-    except Exception as e:
-        log.warning("recommendation log write failed (%s) — returning recId=0", e)
-        return 0
+    payload = {
+        "query_struct": q.model_dump(),
+        "language": q.language,
+        "raw_query": q.raw,
+        "candidate_ids": [c["finderSlug"] for c in candidates],
+        "chosen_id": pick_slug,
+        "backup_ids": backup_slugs,
+        "scores": scores,
+        "confidence": confidence,
+    }
+    if no_match:
+        payload["no_match"] = True
+    return await asyncio.to_thread(_log_recommendation_sync, device_id, payload)
 
 
 def _no_match_response(
@@ -742,6 +749,11 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
             device_id, q, [], None, [], {}, "no_match", no_match=True,
         )
         return _no_match_response(q, rec_id, alternatives=[], relaxed=relaxed_steps)
+
+    # Batch-prefetch first-party signal for ALL candidates in ONE Supabase
+    # query, off the event loop, before scoring (was up to 100 blocking
+    # per-doc round-trips on the loop — the real latency/throughput killer).
+    await asyncio.to_thread(prefetch_first_party, [d.get("finderSlug") for d in docs])
 
     # Phase B — trust + Indian context scoring among survivors.
     # v3.2: pass user lat/lng so near-me boost / distance penalty kick in

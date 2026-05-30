@@ -13,8 +13,19 @@ from src.models.finder import StructuredQuery
 log = logging.getLogger("finder.explainer")
 MODEL = "claude-haiku-4-5-20251001"
 
-# Singleton, bounded client — see query_understanding._get_client for rationale.
+# Singleton, bounded, fail-fast client — see query_understanding._get_client.
+# max_retries=0 so a launch-spike 429 degrades to the rule-based explainer
+# instead of the SDK sleeping on retry-after and blocking the worker.
 _client: anthropic.Anthropic | None = None
+_LLM_TIMEOUT = float(os.environ.get("FINDER_LLM_TIMEOUT", "8"))
+_LLM_MAX_RETRIES = int(os.environ.get("FINDER_LLM_MAX_RETRIES", "0"))
+
+# Bounded LRU cache keyed on (slug, normalized query, language). The same top
+# pick for the same query yields the same one-liner, so popular queries skip
+# the Haiku call. Plain dict + FIFO trim (single-threaded per worker via the
+# to_thread pool; races just over-write, which is harmless).
+_EXPLAIN_CACHE: dict[tuple, str] = {}
+_EXPLAIN_CACHE_MAX = 8192
 
 
 def _get_client() -> anthropic.Anthropic:
@@ -22,12 +33,29 @@ def _get_client() -> anthropic.Anthropic:
     if _client is None:
         api_key = os.environ.get("ANTHROPIC_API_KEY", "")
         _client = anthropic.Anthropic(
-            api_key=api_key or "placeholder", timeout=8.0, max_retries=1
+            api_key=api_key or "placeholder",
+            timeout=_LLM_TIMEOUT, max_retries=_LLM_MAX_RETRIES,
         )
     return _client
 
 
 def explain(doc: dict, q: StructuredQuery) -> str:
+    key = (
+        doc.get("finderSlug") or doc.get("name"),
+        " ".join((q.raw or "").lower().split()),
+        q.language,
+    )
+    cached = _EXPLAIN_CACHE.get(key)
+    if cached is not None:
+        return cached
+    result = _explain_impl(doc, q)
+    if len(_EXPLAIN_CACHE) >= _EXPLAIN_CACHE_MAX:
+        _EXPLAIN_CACHE.pop(next(iter(_EXPLAIN_CACHE)), None)
+    _EXPLAIN_CACHE[key] = result
+    return result
+
+
+def _explain_impl(doc: dict, q: StructuredQuery) -> str:
     try:
         client = _get_client()
         sys = (

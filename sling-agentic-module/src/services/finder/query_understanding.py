@@ -28,12 +28,23 @@ MODEL = "claude-haiku-4-5-20251001"
 _client: anthropic.Anthropic | None = None
 
 
+# Launch-resilience: max_retries=0 by default. Under a traffic spike Anthropic
+# returns 429 with a retry-after; the SDK HONORS it by sleeping (NOT bounded by
+# `timeout`), which blocks the to_thread worker and saturates the pool — the
+# classic meltdown. With 0 retries a throttle raises immediately and understand()
+# falls back to the deterministic rules parser, so the app degrades in QUALITY
+# (rules-only) instead of falling over. Override via FINDER_LLM_* if needed.
+_LLM_TIMEOUT = float(os.environ.get("FINDER_LLM_TIMEOUT", "8"))
+_LLM_MAX_RETRIES = int(os.environ.get("FINDER_LLM_MAX_RETRIES", "0"))
+
+
 def _get_client() -> anthropic.Anthropic:
     global _client
     if _client is None:
         api_key = os.environ.get("ANTHROPIC_API_KEY", "")
         _client = anthropic.Anthropic(
-            api_key=api_key or "placeholder", timeout=8.0, max_retries=1
+            api_key=api_key or "placeholder",
+            timeout=_LLM_TIMEOUT, max_retries=_LLM_MAX_RETRIES,
         )
     return _client
 
@@ -698,7 +709,30 @@ def _merge_lists(a: list[str], b: list[str]) -> list[str]:
     return out
 
 
+from functools import lru_cache
+
+
+def _norm_query(raw: str) -> str:
+    """Normalise so 'Biryani in Bandra ' and 'biryani in bandra' share a cache
+    entry (lowercase + whitespace-collapse)."""
+    return " ".join((raw or "").lower().split())
+
+
+@lru_cache(maxsize=8192)
+def _understand_cached(norm_raw: str) -> StructuredQuery:
+    return _understand_impl(norm_raw)
+
+
 def understand(raw: str) -> StructuredQuery:
+    """Cached entry point — parsing is a pure function of the normalized query,
+    so repeated popular queries ("biryani in bandra") skip the Haiku call. This
+    is the single biggest LLM-load reducer under launch traffic; on a warm cache
+    a request makes 0 parse calls. Returns a deep copy so callers can't mutate
+    the shared cached object."""
+    return _understand_cached(_norm_query(raw)).model_copy(deep=True)
+
+
+def _understand_impl(raw: str) -> StructuredQuery:
     # Always run the rules pass first — fast, deterministic, free
     rule_dishes = _rules_dish_tokens(raw)
     rule_activities = _rules_apply(ACTIVITY_RULES, raw)

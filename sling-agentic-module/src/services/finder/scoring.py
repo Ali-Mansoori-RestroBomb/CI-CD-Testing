@@ -15,6 +15,7 @@ enrichment-metadata blob at attributes.enrichment.
 from datetime import datetime, timedelta, timezone
 import math
 import os
+import time
 
 from src.models.finder import StructuredQuery
 
@@ -67,59 +68,82 @@ DISTANCE_FAR_PENALTY_PER_KM = -1.0
 DISTANCE_MAX_PENALTY = -6.0     # cap so distance can't dominate quality
 DISTANCE_HARD_RADIUS_KM = 8.0   # area-less queries hard-exclude beyond this
 
-# In-process per-request cache for first_party_lift Supabase counts.
-# Same doc may be scored many times for the same query (rare in v0 but
-# scoring is called for every doc in a candidate set, and the orchestrator
-# may call it more than once across relaxations). The cache is cleared by
-# the orchestrator at the top of each /finder/recommend call.
-_first_party_cache: dict[str, float] = {}
+# ── First-party signal (Supabase), distinct taggers per restaurant 0..3.0 ──
+# LAUNCH PERF (2026-05-30): this used to do a SYNCHRONOUS Supabase round-trip
+# PER candidate (up to 100) inside the scoring loop, on the event loop — that's
+# seconds of blocking per /recommend and a guaranteed meltdown at launch scale.
+# Now: ONE batched query per request (prefetch_first_party), via a singleton
+# client, behind a TTL cache shared across requests; the orchestrator runs the
+# prefetch in a thread BEFORE scoring, and _first_party_lift is a pure cache
+# read in the hot loop.
+#
+# DISTINCT users (not raw events): the device-id is client-controlled/spoofable,
+# so counting raw events let an attacker rotate the header to push any place to
+# #1 (audit C2). Distinct users + the Node IP rate-limiter bound this.
+_FP_TTL_SECONDS = float(os.environ.get("FINDER_FP_TTL", "300"))
+_fp_cache: dict[str, tuple[float, float]] = {}  # slug -> (value, expires_at)
+_sb_singleton = None
 
 
-def reset_first_party_cache() -> None:
-    """Orchestrator calls this once per /finder/recommend request."""
-    _first_party_cache.clear()
-
-
-def _first_party_lift(slug: str) -> float:
-    """First-party signal for this slug, scaled to 0..3.0. Cached per request
-    to avoid repeated round-trips.
-
-    Counts DISTINCT users (not raw events): the device-id is client-controlled
-    and spoofable, so counting raw events let an attacker rotate the header to
-    mint unlimited "tags" and push any restaurant to #1, defeating the
-    rank-by-trust-not-money principle (audit 2026-05-30, finding C2). Distinct
-    users + the Node IP rate-limiter bound this; true protection needs
-    OAuth-linked identities (Phase 6).
-
-    Returns 0.0 on any failure — first-party data is a bonus signal, never a
-    blocker.
-    """
-    if slug in _first_party_cache:
-        return _first_party_cache[slug]
-
-    try:
+def _sb_client():
+    global _sb_singleton
+    if _sb_singleton is None:
         sb_url = os.environ.get("SUPABASE_URL")
         sb_key = os.environ.get("SUPABASE_SERVICE_KEY")
         if not (sb_url and sb_key):
-            _first_party_cache[slug] = 0.0
-            return 0.0
+            return None
         from supabase import create_client
-        sb = create_client(sb_url, sb_key)
+        _sb_singleton = create_client(sb_url, sb_key)
+    return _sb_singleton
+
+
+def reset_first_party_cache() -> None:
+    """Compat no-op — the first-party cache is now TTL-based and shared across
+    requests, so it needs no per-request clearing. Kept because the orchestrator
+    still calls it."""
+    return
+
+
+def prefetch_first_party(slugs: list[str]) -> None:
+    """Populate the first-party cache for all candidate slugs in ONE batched
+    Supabase query (distinct taggers per restaurant), for stale/missing slugs
+    only. Best-effort — never raises. The orchestrator calls this via
+    asyncio.to_thread BEFORE scoring so it never blocks the event loop."""
+    now = time.time()
+    want = [s for s in set(slugs) if s and _fp_cache.get(s, (0.0, 0.0))[1] <= now]
+    if not want:
+        return
+    sb = _sb_client()
+    if sb is None:
+        for s in want:
+            _fp_cache[s] = (0.0, now + _FP_TTL_SECONDS)
+        return
+    try:
         res = (
             sb.table("finder_feedback_events")
-            .select("user_id")
-            .eq("restaurant_id", slug)
-            .limit(2000)
+            .select("restaurant_id, user_id")
+            .in_("restaurant_id", want)
+            .limit(20000)
             .execute()
         )
-        distinct_users = len({r.get("user_id") for r in (res.data or []) if r.get("user_id")})
-        val = min(3.0, distinct_users / 10.0)
+        users: dict[str, set] = {}
+        for row in (res.data or []):
+            rid, uid = row.get("restaurant_id"), row.get("user_id")
+            if rid and uid:
+                users.setdefault(rid, set()).add(uid)
+        for s in want:
+            _fp_cache[s] = (min(3.0, len(users.get(s, ())) / 10.0), now + _FP_TTL_SECONDS)
     except Exception:
-        # Network / RLS / schema-cache miss — never block scoring.
-        val = 0.0
+        # Network / RLS / schema miss — cache 0 briefly so we don't hammer it.
+        for s in want:
+            _fp_cache[s] = (0.0, now + 30.0)
 
-    _first_party_cache[slug] = val
-    return val
+
+def _first_party_lift(slug: str) -> float:
+    """Pure cache read in the scoring hot loop (no network). Returns the
+    prefetched distinct-tagger lift, or 0.0 if not prefetched/expired."""
+    v = _fp_cache.get(slug)
+    return v[0] if v and v[1] > time.time() else 0.0
 
 
 def occasion_fit(attrs: dict, occasion: str | None) -> float:
