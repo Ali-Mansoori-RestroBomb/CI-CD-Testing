@@ -356,9 +356,10 @@ def _rules_group_size(s: str) -> int | None:
 # (drinks AND/WITH X) missed it because "with" came BEFORE "drinks".
 BAR_REQUIRED_PATTERN = re.compile(
     r"\b(?:pub|bar|lounge|sports\s+bar|cocktail|cocktails|"
-    r"(?:with|for|have|having|grab(?:bing)?|order(?:ing)?|order\s+some)\s+(?:a\s+)?(?:few\s+)?drinks?|"
+    r"(?:with|for|have|having|grab(?:bing)?|order(?:ing)?|order\s+some|saath(?:\s+mein)?)\s+(?:a\s+)?(?:few\s+)?drinks?|"
     r"drinks\s+(?:and|with)|"
     r"happy\s+hour|beer|wine|whisky|whiskey|scotch|cocktails?\s+menu|"
+    r"daa?ru|sharab|"
     r"speakeasy|micro\s*brewery|brewpub|gastropub|booze)\b",
     re.IGNORECASE,
 )
@@ -527,7 +528,11 @@ DIETARY_KEYWORDS = [
     ("no onion no garlic", "no_onion_garlic"),
     ("no onion garlic", "no_onion_garlic"),
     ("pure veg", "pure_veg"),
+    ("pure vegetarian", "pure_veg"),
     ("vegetarian only", "pure_veg"),
+    ("only veg", "pure_veg"),
+    ("shudh veg", "pure_veg"),
+    ("shuddh veg", "pure_veg"),
     ("eggless desserts", "eggless_desserts"),
     ("eggless", "eggless_desserts"),
     ("jain", "jain_available"),
