@@ -18,6 +18,16 @@ const SAMPLE = {
   }],
 };
 
+test('renders null (no crash) when preview has no files', () => {
+  const { container } = render(<MappingPreview preview={{}} onConfirm={() => {}} onChange={() => {}} />);
+  expect(container.firstChild).toBeNull();
+});
+
+test('renders null (no crash) when preview is undefined', () => {
+  const { container } = render(<MappingPreview preview={undefined} onConfirm={() => {}} onChange={() => {}} />);
+  expect(container.firstChild).toBeNull();
+});
+
 test('renders the detected POS as generic — never a brand name', () => {
   render(<MappingPreview preview={SAMPLE} onConfirm={() => {}} onChange={() => {}} />);
   expect(screen.getByText(/your existing POS/i)).toBeInTheDocument();

@@ -79,6 +79,36 @@ test('shows running counter from progress events', async () => {
   await waitFor(() => expect(screen.getByText(/18,402 of 47,193/)).toBeInTheDocument());
 });
 
+test('on mapping_required event, MappingPreview renders with column names from preview.files', async () => {
+  let progressCallback;
+  api.uploadImport.mockResolvedValue({ importId: 'imp_1', status: 'parsing' });
+  api.subscribeProgress.mockImplementation((id, cb) => { progressCallback = cb; return () => {}; });
+
+  renderPage();
+  await userEvent.upload(screen.getByTestId('file-input'), new File(['x'], 'orders.csv'));
+  await userEvent.click(screen.getByRole('button', { name: /start import/i }));
+  await waitFor(() => expect(api.subscribeProgress).toHaveBeenCalled());
+
+  progressCallback({
+    event: 'progress',
+    data: {
+      phase: 'mapping_required',
+      preview: {
+        files: [{
+          name: 'orders.csv',
+          entityType: 'orders',
+          rowCount: 2,
+          columnMapping: [{ source: 'A', canonical: null }],
+          samplePreview: [{ A: 'x' }],
+        }],
+      },
+    },
+  });
+
+  await waitFor(() => expect(screen.getByText('A')).toBeInTheDocument());
+  expect(screen.getByRole('button', { name: /confirm import/i })).toBeInTheDocument();
+});
+
 test('shows Cancel button during ingest, calls cancelImport on click', async () => {
   api.uploadImport.mockResolvedValue({ importId: 'imp_1', status: 'parsing' });
   let progressCallback;

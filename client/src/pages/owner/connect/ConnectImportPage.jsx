@@ -37,7 +37,7 @@ export default function ConnectImportPage() {
         if (event === 'progress') {
           setPhase(data.phase);
           setProgress(data);
-          if (data.phase === 'mapping_required') setPreview(data);
+          if (data.phase === 'mapping_required') setPreview(data.preview);
         } else if (event === 'completed') {
           setPhase('completed');
           setProgress(data.totalRows != null ? { done: data.totalRows, total: data.totalRows } : data);
