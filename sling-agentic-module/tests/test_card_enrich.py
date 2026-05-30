@@ -77,3 +77,18 @@ def test_diverse_alternates_handles_fewer_than_k():
     out = diverse_alternates(hero, [_doc("only", price="value")], k=3)
     assert len(out) == 1
     assert out[0]["_alt_reason"] == "cheaper"
+
+
+def test_to_out_populates_dishes_why_and_reason():
+    from src.services.finder.orchestrator import _to_out
+    doc = {
+        "finderSlug": "rasile", "name": "Rasile", "area": "Mira Road",
+        "priceBand": "value", "perHeadInr": 400, "cuisines": ["North Indian restaurant"],
+        "sources": {"google": {"rating": 4.3, "reviewCount": 210, "photoUrls": ["http://p"]}},
+        "attributes": {"signature_dishes": ["Dal Makhani", "Kulcha", "Lassi", "Extra"]},
+        "_alt_reason": "cheaper",
+    }
+    out = _to_out(doc)
+    assert out.signatureDishes == ["Dal Makhani", "Kulcha", "Lassi"]  # capped at 3
+    assert out.whyLine == "known for Dal Makhani, 4.3★ in Mira Road"
+    assert out.reason == "cheaper"

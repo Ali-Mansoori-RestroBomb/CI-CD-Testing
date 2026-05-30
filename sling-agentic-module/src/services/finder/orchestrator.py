@@ -25,6 +25,7 @@ from src.models.finder import (
     BookingUrls, NearMissCandidate, NoMatchPayload, RecommendRequest,
     RecommendResponse, RestaurantOut, StructuredQuery,
 )
+from src.services.finder.card_enrich import why_line, diverse_alternates
 from src.services.finder.confidence import explain_no_match, has_acceptable_match
 from src.services.finder.explainer import explain
 from src.services.finder.query_understanding import understand
@@ -180,6 +181,8 @@ def _booking_urls(doc: dict) -> BookingUrls:
 def _to_out(doc: dict) -> RestaurantOut:
     g = (doc.get("sources") or {}).get("google") or {}
     photo_urls = g.get("photoUrls") or []
+    attrs = doc.get("attributes") or {}
+    dishes = [d for d in (attrs.get("signature_dishes") or []) if isinstance(d, str) and d.strip()][:3]
     return RestaurantOut(
         slug=doc["finderSlug"],
         name=doc["name"],
@@ -191,6 +194,9 @@ def _to_out(doc: dict) -> RestaurantOut:
         reviewCount=g.get("reviewCount"),
         photoUrl=photo_urls[0] if photo_urls else None,
         bookingUrls=_booking_urls(doc),
+        signatureDishes=dishes,
+        whyLine=why_line(doc),
+        reason=doc.get("_alt_reason"),
     )
 
 
@@ -821,7 +827,7 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
         )
 
     pick = top
-    backups = ranked[1:3]
+    backups = diverse_alternates(top, ranked[1:], k=3)
     near_miss = [
         NearMissCandidate(
             slug=r["finderSlug"],
