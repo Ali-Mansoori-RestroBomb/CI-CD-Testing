@@ -802,14 +802,8 @@ def _understand_impl(raw: str) -> StructuredQuery:
             return _rules_only()
 
     try:
-        client = _get_client()
-        msg = client.messages.create(
-            model=MODEL,
-            max_tokens=600,
-            system=_SYS,
-            messages=[{"role": "user", "content": raw}],
-        )
-        text = msg.content[0].text.strip()
+        from src.services.finder.llm_client import complete
+        text = complete(_SYS, raw, max_tokens=600).strip()
         if text.startswith("```"):
             text = text.split("```")[1].lstrip("json").strip()
         data = json.loads(text)

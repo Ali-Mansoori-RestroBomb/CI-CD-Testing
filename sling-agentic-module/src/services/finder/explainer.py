@@ -63,7 +63,6 @@ def _explain_impl(doc: dict, q: StructuredQuery) -> str:
     if _LLM_EXPLAIN_MODE == "off":
         return _rule_based_explain(doc, q)
     try:
-        client = _get_client()
         sys = (
             "You are Restrobomb's friendly recommender. In one short sentence "
             "(max 22 words), tell a Gen Z diner why this restaurant fits their query. "
@@ -77,13 +76,8 @@ def _explain_impl(doc: dict, q: StructuredQuery) -> str:
             f"ambience={attrs.get('ambience')}, bar={attrs.get('bar')}, "
             f"noiseLevel={attrs.get('noiseLevel')}, outdoor={attrs.get('outdoor')}"
         )
-        msg = client.messages.create(
-            model=MODEL,
-            max_tokens=80,
-            system=sys,
-            messages=[{"role": "user", "content": user}],
-        )
-        return msg.content[0].text.strip()
+        from src.services.finder.llm_client import complete
+        return complete(sys, user, max_tokens=80).strip()
     except Exception as e:
         log.warning("claude explainer failed (%s) — falling back", e)
         return _rule_based_explain(doc, q)
