@@ -16,16 +16,28 @@ function rateLimited(restaurantId) {
   return Date.now() - last < RATE_LIMIT_TTL;
 }
 
+/**
+ * Neutralize spreadsheet formula injection: prefix a single quote to any string
+ * cell that begins with a formula trigger so Excel/Sheets treat it as text.
+ * Non-string values (numbers, booleans, Date, null, undefined) pass through unchanged.
+ */
+export function csvSafe(v) {
+  if (typeof v !== 'string') return v;
+  return /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+}
+
 function flatten(docs) {
   return docs.map((d) => {
     const o = d.toObject ? d.toObject() : { ...d };
     // simple flatten one level deep — preserves dataOrigin.kind etc.
     for (const k of Object.keys(o)) {
       if (o[k] && typeof o[k] === 'object' && !Array.isArray(o[k]) && !(o[k] instanceof Date)) {
-        for (const [nk, nv] of Object.entries(o[k])) o[`${k}.${nk}`] = nv;
+        for (const [nk, nv] of Object.entries(o[k])) o[`${k}.${nk}`] = csvSafe(nv);
         delete o[k];
       } else if (Array.isArray(o[k])) {
-        o[k] = JSON.stringify(o[k]);
+        o[k] = csvSafe(JSON.stringify(o[k]));
+      } else {
+        o[k] = csvSafe(o[k]);
       }
     }
     return o;
