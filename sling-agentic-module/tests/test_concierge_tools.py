@@ -23,3 +23,26 @@ def test_find_restaurants_returns_summary_and_full():
             assert summary["pick"]["name"] == "X"
             assert full["pick"]["slug"] == "x"
     asyncio.run(go())
+
+def test_restaurant_details_returns_extended_fields():
+    from src.services.finder.concierge_tools import restaurant_details
+    doc = {
+        "name": "Rasile", "area": "Mira Road", "cuisines": ["North Indian"],
+        "priceBand": "value", "perHeadInr": 400,
+        "sources": {"google": {"rating": 4.3, "reviewCount": 210, "openHours": "11-23"}},
+        "attributes": {
+            "signature_dishes": ["Dal Makhani", "Kulcha", "Lassi", "Extra"],
+            "ambience": ["lively"], "bar": False, "group_friendly": True,
+            "specialty_cuisine": "punjabi", "audience": ["families", "kids"],
+        },
+    }
+    async def go():
+        with patch("src.services.finder.concierge_tools.get_restaurant", new=AsyncMock(return_value=doc)):
+            summary, full = await restaurant_details("rasile")
+        assert summary["found"] is True
+        assert summary["signatureDishes"] == ["Dal Makhani", "Kulcha", "Lassi"]  # capped 3
+        assert summary["perHeadInr"] == 400
+        assert summary["group_friendly"] is True
+        assert summary["kid_friendly"] is True          # derived from audience
+        assert summary["specialty"] == "punjabi"
+    asyncio.run(go())

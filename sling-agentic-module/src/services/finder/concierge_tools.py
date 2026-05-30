@@ -46,11 +46,21 @@ async def restaurant_details(slug: str) -> tuple[dict, dict]:
         return {"found": False}, None
     g = (doc.get("sources") or {}).get("google") or {}
     attrs = doc.get("attributes") or {}
+    dishes = [d for d in (attrs.get("signature_dishes") or []) if isinstance(d, str) and d.strip()][:3]
+    audience = " ".join(str(a).lower() for a in (attrs.get("audience") or []))
+    occasions = " ".join(str(o).lower() for o in (attrs.get("indian_occasions") or []))
+    kid_friendly = ("kid" in audience or "family" in audience or "families" in audience
+                    or "kids_birthday" in occasions or "family" in occasions)
     summary = {
         "found": True, "name": doc.get("name"), "area": doc.get("area"),
         "cuisines": doc.get("cuisines"), "priceBand": doc.get("priceBand"),
+        "perHeadInr": doc.get("perHeadInr"),
         "rating": g.get("rating"), "reviewCount": g.get("reviewCount"),
         "ambience": attrs.get("ambience"), "bar": attrs.get("bar"),
         "openHours": g.get("openHours"),
+        "signatureDishes": dishes,
+        "specialty": attrs.get("specialty_cuisine"),
+        "group_friendly": bool(attrs.get("group_friendly")),
+        "kid_friendly": bool(kid_friendly),
     }
     return summary, doc
