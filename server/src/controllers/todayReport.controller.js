@@ -17,7 +17,7 @@
  * Placeholder / test orders are filtered (isPlaceholder / isDummy — tolerated even though
  * the Order schema doesn't define them today — future-proofing the filter).
  *
- * Timezone: restaurant.timezone or 'Asia/Kolkata'. Optional ?date=YYYY-MM-DD query.
+ * Timezone: restaurant.settings.timezone or 'Asia/Kolkata'. Optional ?date=YYYY-MM-DD query.
  * Auth: requireOwnerOrManager. No plan gate.
  */
 
@@ -79,11 +79,14 @@ export async function getTodaySummary(req, res, next) {
   try {
     const restaurantId = assertAccess(req);
 
-    const restaurant = await Restaurant.findById(restaurantId).select('timezone segment').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.timezone segment').lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
-    const timezone = (req.query.tz && String(req.query.tz).trim()) || restaurant.timezone || 'Asia/Kolkata';
+    // The IANA timezone lives at settings.timezone (matches inventory/kot/digest/order consumers).
+    // The previous top-level restaurant.timezone read never resolved, so this silently always
+    // defaulted to Asia/Kolkata and ignored any configured timezone.
+    const timezone = (req.query.tz && String(req.query.tz).trim()) || restaurant.settings?.timezone || 'Asia/Kolkata';
     const dateRaw = req.query.date && String(req.query.date).trim()
       ? String(req.query.date).trim()
       : todayInTZ(timezone);
