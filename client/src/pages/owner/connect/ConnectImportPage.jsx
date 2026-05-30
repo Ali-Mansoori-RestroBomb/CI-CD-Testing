@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import UploadDropzone from './UploadDropzone.jsx';
 import MappingPreview from './MappingPreview.jsx';
@@ -24,6 +24,16 @@ export default function ConnectImportPage() {
   const [needsConsent, setNeedsConsent] = useState(false);
   const [preview, setPreview] = useState(null);
   const [overrideMap, setOverrideMap] = useState({});
+  const unsubRef = useRef(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      unsubRef.current?.();
+    };
+  }, []);
 
   async function handleStart() {
     setBusy(true);
@@ -33,7 +43,8 @@ export default function ConnectImportPage() {
       const res = await uploadImport(files);
       setImportId(res.importId);
       setPhase(res.status || 'parsing');
-      const unsub = subscribeProgress(res.importId, ({ event, data }) => {
+      unsubRef.current = subscribeProgress(res.importId, ({ event, data }) => {
+        if (!mountedRef.current) return;
         if (event === 'progress') {
           setPhase(data.phase);
           setProgress(data);
@@ -41,11 +52,13 @@ export default function ConnectImportPage() {
         } else if (event === 'completed') {
           setPhase('completed');
           setProgress(data.totalRows != null ? { done: data.totalRows, total: data.totalRows } : data);
-          unsub();
+          unsubRef.current?.();
+          unsubRef.current = null;
           setTimeout(() => navigate(data.redirectTo || '/connect/first-pulse'), 1200);
         } else if (event === 'failed') {
           setError(data.error || 'Import failed.');
-          unsub();
+          unsubRef.current?.();
+          unsubRef.current = null;
         }
       });
     } catch (e) {

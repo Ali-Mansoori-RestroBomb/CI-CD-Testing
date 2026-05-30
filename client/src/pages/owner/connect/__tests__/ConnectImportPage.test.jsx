@@ -124,3 +124,15 @@ test('shows Cancel button during ingest, calls cancelImport on click', async () 
   await userEvent.click(cancelBtn);
   expect(api.cancelImport).toHaveBeenCalledWith('imp_1');
 });
+
+test('unsubscribes from SSE on unmount', async () => {
+  const unsub = vi.fn();
+  api.uploadImport.mockResolvedValue({ importId: 'imp_1', status: 'parsing' });
+  api.subscribeProgress.mockImplementation(() => unsub);
+  const { unmount } = renderPage();
+  await userEvent.upload(screen.getByTestId('file-input'), new File(['x'], 'orders.csv'));
+  await userEvent.click(screen.getByRole('button', { name: /start import/i }));
+  await waitFor(() => expect(api.subscribeProgress).toHaveBeenCalled());
+  unmount();
+  expect(unsub).toHaveBeenCalled();
+});
