@@ -23,6 +23,7 @@ langgraph-checkpoint-postgres>=3.0.0
 langchain-core>=0.2.0
 langchain-ollama>=0.2.0
 langchain-anthropic>=0.2.0
+langchain-openai>=0.2
 
 # OpenAI SDK — used by src/llm/openai_compatible_provider.py and the finder's
 # provider-agnostic client (route parse/explain to Groq/OpenAI/DeepSeek/local).
