@@ -75,3 +75,32 @@ async def _mark_done(db, area: str, category: str, count: int) -> None:
         }},
         upsert=True,
     )
+
+
+async def seed_area_categories(db, area: str, force: bool = False) -> int:
+    """Scrape every missing category for one area through the Google -> dedup ->
+    persist pipeline. Skips (area, category) pairs already checkpointed unless
+    `force`. A single failed category is logged and skipped (NOT checkpointed, so a
+    resume retries it) and never aborts the rest. Returns total docs upserted."""
+    total = 0
+    for cat in CATEGORY_QUERIES:
+        if not force and await _is_done(db, area, cat):
+            log.info("[%s/%s] skip (already done)", area, cat)
+            continue
+        query = f"{cat} in {area} mumbai"
+        try:
+            records = await asyncio.to_thread(google_scrape.scrape, query, None, 15, "90s")
+        except Exception as e:
+            log.warning("[%s/%s] scrape failed, will retry next run: %s", area, cat, e)
+            continue
+        records = [r for r in records if not is_promoted(r, "google")]
+        groups = find_matches(records)
+        written = 0
+        for group in groups:
+            doc = merge_records(group)
+            await upsert_restaurant(db.finderrestaurants, doc)
+            written += 1
+        await _mark_done(db, area, cat, written)
+        total += written
+        log.info("[%s/%s] %d scraped -> %d upserted", area, cat, len(records), written)
+    return total

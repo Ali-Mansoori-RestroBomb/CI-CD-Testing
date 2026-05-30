@@ -1,5 +1,6 @@
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
+from mongomock_motor import AsyncMongoMockClient
 from scripts.seed_categories import (
     CATEGORY_QUERIES, PILOT_AREAS, _is_done, _mark_done,
 )
@@ -45,4 +46,64 @@ def test_checkpoint_roundtrip():
         assert await _is_done(db, "Mira Road", "ice cream")
         assert not await _is_done(db, "Mira Road", "dessert")   # different category
         assert not await _is_done(db, "Bandra West", "ice cream")  # different area
+    asyncio.run(go())
+
+
+from unittest.mock import patch, AsyncMock, MagicMock
+from scripts.seed_categories import seed_area_categories
+
+
+def test_seed_area_categories_scrapes_each_checkpoints_and_skips_done():
+    db = AsyncMongoMockClient()["restrobomb"]
+    fake_rec = MagicMock()
+    queries = []
+
+    def fake_scrape(q, *a, **k):
+        queries.append(q)
+        return [fake_rec]
+
+    async def go():
+        with patch("scripts.seed_categories.google_scrape.scrape", side_effect=fake_scrape), \
+             patch("scripts.seed_categories.is_promoted", return_value=False), \
+             patch("scripts.seed_categories.find_matches", return_value=[[fake_rec]]), \
+             patch("scripts.seed_categories.merge_records", return_value={"finderSlug": "x", "name": "X"}), \
+             patch("scripts.seed_categories.upsert_restaurant", new=AsyncMock()):
+            total = await seed_area_categories(db, "Mira Road East")
+            assert total == len(CATEGORY_QUERIES)
+            assert "ice cream in Mira Road East mumbai" in queries
+            assert "street food in Mira Road East mumbai" in queries
+            assert await _is_done(db, "Mira Road East", "ice cream")
+
+            queries.clear()
+            total2 = await seed_area_categories(db, "Mira Road East")
+            assert total2 == 0
+            assert queries == []
+
+            queries.clear()
+            total3 = await seed_area_categories(db, "Mira Road East", force=True)
+            assert total3 == len(CATEGORY_QUERIES)
+            assert len(queries) == len(CATEGORY_QUERIES)
+    asyncio.run(go())
+
+
+def test_seed_area_categories_skips_a_failed_scrape_without_aborting():
+    db = AsyncMongoMockClient()["restrobomb"]
+
+    def flaky(q, *a, **k):
+        # exact "ice cream" category only — substring "in" would also catch
+        # "ice cream cake", which CATEGORY_QUERIES also contains.
+        if q == "ice cream in Mira Road East mumbai":
+            raise RuntimeError("gosom boom")
+        return [MagicMock()]
+
+    async def go():
+        with patch("scripts.seed_categories.google_scrape.scrape", side_effect=flaky), \
+             patch("scripts.seed_categories.is_promoted", return_value=False), \
+             patch("scripts.seed_categories.find_matches", return_value=[[MagicMock()]]), \
+             patch("scripts.seed_categories.merge_records", return_value={"finderSlug": "y", "name": "Y"}), \
+             patch("scripts.seed_categories.upsert_restaurant", new=AsyncMock()):
+            total = await seed_area_categories(db, "Mira Road East")
+        assert not await _is_done(db, "Mira Road East", "ice cream")   # failed → not checkpointed
+        assert await _is_done(db, "Mira Road East", "dessert")          # others succeed
+        assert total == len(CATEGORY_QUERIES) - 1
     asyncio.run(go())
