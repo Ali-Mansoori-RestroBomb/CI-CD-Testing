@@ -15,8 +15,9 @@
 | **A** | Engine 75% → 100% | ~28h | ~$6 | ⏳ Next |
 | **B** | 4 user features (Action Sheet, AI Concierge, Group Decisions, Insta Vibe Card) | ~30h | $0 | ⏳ After A |
 | **C** | POS-Finder connection (verified merchants) | ~15h | $0 | ⏸ Deferred to v0.5 (month 2-3) |
+| **D** | Analytics: events + superadmin insights dashboard | ~25h | $0 | ⏳ D1 (events) pre-launch · dashboard after |
 
-**Total to v0 launch:** ~58h work + ~$6 Anthropic/Apify spend.
+**Total to v0 launch:** ~58h work + ~$6 Anthropic/Apify spend (Phase D adds ~25h; D1 event-capture is pre-launch priority since behaviour can't be backfilled).
 
 ---
 
@@ -335,6 +336,105 @@ POS sales pitch becomes:
 
 ---
 
+## PHASE D — Finder Analytics: Events + Superadmin Insights (added 2026-05-30)
+
+**Total: ~24-26 hours · $0**
+
+**Why this exists.** Today the Finder logs only two things to Supabase:
+recommendations (`finder_recommendation_log`) and tag/share/return feedback
+(`finder_feedback_events`). We have **no general event stream** for what users
+actually DO — searches, refinements, restaurant views, action-sheet taps
+(call/directions/Zomato/WhatsApp), no-match events, trending taps, feature use.
+Without it we can't answer "what's used vs not", can't see demand by area/
+cuisine, and — critically — can't prove to a restaurant **"Finder sent you N
+visitors"** (the entire sales hook for POS conversion, see Phase C).
+
+> **Sequencing note: D1 (event capture) is the ONE piece to ship at/before
+> launch.** You cannot backfill user behaviour — every day without events is
+> lost demand data. The dashboard (D4) can follow once data flows. Slot D1 high
+> in the build order; D3/D4 after the engine + launch settle.
+
+### D1. Event-capture foundation (~6h) — pre-launch priority
+
+- **Client** — `finder-pwa/src/lib/track.js`: a tiny `track(event, props)` that
+  buffers events in memory and flushes via `navigator.sendBeacon` on a timer +
+  on `pagehide` (survives navigation/close). Auto-attaches `deviceId`,
+  `sessionId` (the A3.1 session id), `screen`, client timestamp. Fire-and-forget
+  — never blocks UX, never throws.
+- **API** — `POST /finder/events` (Node `/finder` proxy → Sling): accepts a
+  BATCH array, validates against the taxonomy, bulk-inserts to Supabase. Reuse
+  the `finderLimiter` (per-IP) + 32KB body guard already on `/finder`.
+- **Storage** — Supabase `finder_events` (append-only):
+  `id, device_id, session_id, event_type, restaurant_id NULL, area NULL,
+  cuisines TEXT[] NULL, query TEXT NULL, props JSONB, source, created_at`.
+  Indexes on `(event_type, created_at)`, `(restaurant_id)`, `(area)`.
+  **RLS: service-role only** — REVOKE anon/authenticated (mirror migration
+  `00015`). **Privacy:** `query` is PII-ish (audit) — add a retention TTL (e.g.
+  90 days) and avoid logging it where not needed; device_id stays anonymous.
+
+### D2. Event taxonomy (~4h) — the "what's used vs not"
+
+Instrument `track()` across the PWA. Closed vocab so the dashboard can pivot:
+
+| Group | Events |
+|---|---|
+| Lifecycle | `app_open` (new/returning), `session_start` |
+| Discovery | `search_submitted` (entry: hero/quickprompt/voice/structured), `quick_prompt_tapped`, `voice_used`, `structured_step` |
+| Results | `recommend_shown` (confidence, relaxed, hasPick), `no_match` (query, area), `refine_used` (which), `show_another`, `backup_clicked`, `alternative_clicked`, `near_miss_clicked` |
+| Restaurant | `restaurant_viewed` (slug, area, cuisine, source), `action_call`, `action_directions`, `action_zomato`, `action_eazydiner`, `action_whatsapp_share`, `action_website`, `im_going` |
+| Engagement | `i_went_here` (tag), `vibe_card_shared`, `score_viewed` |
+| Cold-start | `trending_viewed`, `trending_clicked` |
+| Edge | `coverage_miss` (out-of-Mumbai), `waitlist_joined`, `login_prompt_shown`, `login_completed` |
+
+Each event → feature-adoption %, funnel conversion, and demand attribution.
+
+### D3. Aggregation layer (~4h) — Supabase views/RPCs
+
+Extend the `00013_finder_kpi_views` pattern (one migration, time-windowed):
+
+- `finder_demand_by_restaurant` — views / im_going / tags / actions per slug.
+- `finder_demand_by_area` — searches, no_match rate, actions per area →
+  **demand vs coverage gap** (high demand + thin catalog = where to scrape next).
+- `finder_demand_by_cuisine` — searches/views by cuisine + dish token.
+- `finder_funnel` — search → shown → viewed → action conversion rates.
+- `finder_feature_usage` — event counts by type → adoption % (used vs not).
+- `finder_kpis` — DAU/MAU, sessions, searches/session, no_match %, D1/D7 retention.
+
+### D4. Superadmin Insights dashboard (~10-12h) — wired into the superadmin panel
+
+- **Where:** new **"Finder"** section in `client/src/pages/superadmin/`
+  (same stack/auth as the rest of the panel).
+- **Backend:** superadmin-gated API (Node, `requireSuperadmin`) that reads the D3
+  views (or proxies Sling `/finder/admin/*`, extending the existing
+  `/finder/admin/kpi`). NOT the public admin-token path.
+- **Panels:**
+  1. **Demand leaderboard** — top restaurants by Finder traffic (views /
+     im_going / actions), time-window + area filter.
+  2. **Area heatmap/table** — demand per area + no_match rate; flags
+     **coverage gaps** (high demand, thin data — feeds the scrape backlog).
+  3. **Cuisine/dish demand** — what Mumbai is searching for.
+  4. **Funnel** — search → view → action, with drop-off.
+  5. **Feature usage** — adoption % per event → what's used vs dead.
+  6. **Per-restaurant drill-down** — "this restaurant got N Finder views/visits
+     this week" → the seed of the merchant-proof (D5).
+
+### D5. Merchant-proof hook (folds into Phase C)
+
+The per-restaurant traffic view (D4.6) is the data behind the future
+merchant-facing **"Finder sent you N visitors"** card that converts demand →
+POS. Build it in superadmin first (D4); expose merchant-facing in Phase C.
+
+### Phase D acceptance bar
+
+- Events flow from every key action (search, view, all action-sheet taps,
+  no_match, tag, trending) — verifiable in `finder_events`.
+- Superadmin shows: top restaurants, demand by area + by cuisine, the funnel,
+  feature-usage %, and per-restaurant Finder traffic.
+- Coverage gaps (high-demand thin areas) are visible → drives the scrape backlog.
+- `finder_events` has RLS (service-role only) + a retention TTL on `query`.
+
+---
+
 ## What's intentionally NOT in v0
 
 | Item | Why skip |
@@ -406,7 +506,8 @@ MONTH 2-3: POS-Finder connection + verified badge (C)
 | Phase A — Engine 100% | 28h | ~$6 |
 | Phase B — 4 user features | 30h | $0 |
 | Phase C — POS connection (deferred) | 15h | $0 |
-| **Total v0** | **58h** | **~$6** |
+| Phase D — Analytics: events + superadmin dashboard | 25h | $0 |
+| **Total v0** | **83h** | **~$6** |
 
 ---
 
@@ -436,6 +537,7 @@ MONTH 2-3: POS-Finder connection + verified badge (C)
 | 2026-05-29 | No explicit friends list in v0 | High friction, low ROI; group chat creates implicit social graph emergent from behavior |
 | 2026-05-29 | POS-Finder connection deferred to v0.5 | First POS merchants signing up triggers the work; not v0 critical |
 | 2026-05-29 | Engine to 100% BEFORE building 4 user features | Building features on a 75% engine = mid-tier product; same total work, dramatically better outcome to do engine first |
+| 2026-05-30 | Add Phase D (events + superadmin insights) | Need demand-by-area/cuisine + per-restaurant traffic to answer "what's used", spot coverage gaps, and prove "Finder sent you N visitors" — the POS-conversion hook. Event-capture (D1) is pre-launch because behaviour can't be backfilled. |
 
 ---
 
