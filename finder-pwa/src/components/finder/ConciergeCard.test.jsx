@@ -33,3 +33,24 @@ describe('ConciergeCard', () => {
     expect(container.querySelector('img,button')).toBeNull()
   })
 })
+
+describe('ConciergeCard alternates', () => {
+  const withAlts = {
+    recId: 7,
+    pick: rec.pick,
+    backups: [
+      { slug: 'kareem', name: "Kareem's", rating: 4.5, reason: 'fancier' },
+      { slug: 'urban', name: 'Urban Dhaba', rating: 4.1, reason: 'cheaper' },
+    ],
+  }
+  it('renders up to 3 alternates with their reason and links to /r/:slug', () => {
+    render(<MemoryRouter><ConciergeCard rec={withAlts} /></MemoryRouter>)
+    expect(screen.getByText(/Kareem's/)).toBeInTheDocument()
+    expect(screen.getByText(/fancier/)).toBeInTheDocument()
+    expect(screen.getByText(/Urban Dhaba/).closest('a')).toHaveAttribute('href', '/r/urban')
+  })
+  it('renders no strip when there are no backups', () => {
+    render(<MemoryRouter><ConciergeCard rec={{ recId: 1, pick: rec.pick, backups: [] }} /></MemoryRouter>)
+    expect(screen.queryByText(/also worth a look/i)).toBeNull()
+  })
+})
