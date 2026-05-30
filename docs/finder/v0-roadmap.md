@@ -15,7 +15,7 @@
 | **A** | Engine 75% → 100% | ~28h | ~$6 | ⏳ Next |
 | **B** | 4 user features (Action Sheet, AI Concierge, Group Decisions, Insta Vibe Card) | ~30h | $0 | ⏳ After A |
 | **C** | POS-Finder connection (verified merchants) | ~15h | $0 | ⏸ Deferred to v0.5 (month 2-3) |
-| **D** | Analytics: events + superadmin insights dashboard | ~25h | $0 | ⏳ D1 (events) pre-launch · dashboard after |
+| **D** | Analytics: events + superadmin insights dashboard | ~25h | $0 | 🟡 D1 events ✅ done · D2 taxonomy + D3/D4 dashboard next |
 
 **Total to v0 launch:** ~58h work + ~$6 Anthropic/Apify spend (Phase D adds ~25h; D1 event-capture is pre-launch priority since behaviour can't be backfilled).
 
@@ -354,7 +354,14 @@ visitors"** (the entire sales hook for POS conversion, see Phase C).
 > lost demand data. The dashboard (D4) can follow once data flows. Slot D1 high
 > in the build order; D3/D4 after the engine + launch settle.
 
-### D1. Event-capture foundation (~6h) — pre-launch priority
+### D1. Event-capture foundation (~6h) — pre-launch priority ✅ DONE (2026-05-30)
+
+> Shipped: `finder_events` table (migration 00017, applied), `POST /finder/events`
+> (closed vocab → 422 on junk), `finder-pwa/src/lib/track.js` (sendBeacon,
+> fire-and-forget), and the core funnel wired (search/recommend_shown/no_match +
+> restaurant_viewed + action-sheet taps). Verified end-to-end. D2 = wire the rest
+> of the taxonomy across the PWA.
+
 
 - **Client** — `finder-pwa/src/lib/track.js`: a tiny `track(event, props)` that
   buffers events in memory and flushes via `navigator.sendBeacon` on a timer +
