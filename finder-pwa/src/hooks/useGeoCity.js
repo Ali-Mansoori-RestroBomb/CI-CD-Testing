@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-const initial = { state: 'idle', city: null, isLive: false, message: '' }
+const initial = { state: 'idle', city: null, isLive: false, message: '', lat: null, lng: null }
 
 export function useGeoCity() {
   const [s, setS] = useState(initial)
@@ -21,7 +21,7 @@ export function useGeoCity() {
             body: JSON.stringify({ lat: latitude, lng: longitude })
           })
           const data = await res.json()
-          setS({ state: 'ready', city: data.city, isLive: data.isLive, message: data.message })
+          setS({ state: 'ready', city: data.city, isLive: data.isLive, message: data.message, lat: latitude, lng: longitude })
         } catch (e) {
           setS({ ...initial, state: 'error', message: e.message })
         }

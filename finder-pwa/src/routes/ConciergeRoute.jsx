@@ -1,0 +1,57 @@
+// /chat — AI Concierge. Streaming chat with inline recommendation cards.
+import { useEffect, useRef, useState } from 'react'
+import { useConciergeStream } from '../hooks/useConciergeStream'
+import { ConciergeCard } from '../components/finder/ConciergeCard'
+import { useGeoCity } from '../hooks/useGeoCity'
+import { track } from '../lib/track'
+
+export default function ConciergeRoute() {
+  const { send, streaming } = useConciergeStream()
+  const geo = useGeoCity()
+  const [input, setInput] = useState('')
+  // msgs: {role:'user'|'assistant', content?, card?}
+  const [msgs, setMsgs] = useState([{ role: 'assistant', content: "Hey — what are you in the mood for? I'll find you a spot." }])
+  const endRef = useRef(null)
+
+  useEffect(() => { track('concierge_opened', {}) }, [])
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [msgs])
+
+  async function submit(e) {
+    e?.preventDefault()
+    const text = input.trim()
+    if (!text || streaming) return
+    setInput('')
+    track('concierge_message', { query: text })
+    const history = msgs.filter(m => m.content).map(m => ({ role: m.role, content: m.content }))
+    setMsgs(m => [...m, { role: 'user', content: text }, { role: 'assistant', content: '' }])
+    const ctx = (geo.lat && geo.lng) ? { lat: geo.lat, lng: geo.lng } : {}
+    await send({ message: text, history, context: ctx }, {
+      token: ({ text }) => setMsgs(m => { const c = [...m]; c[c.length - 1].content += text; return c }),
+      card: (rec) => setMsgs(m => [...m, { role: 'assistant', card: rec }]),
+      error: ({ message }) => setMsgs(m => { const c = [...m]; c[c.length - 1].content = message; return c }),
+    })
+  }
+
+  return (
+    <section className="stage flex flex-col h-[100dvh]">
+      <header className="px-5 pt-4 pb-2">
+        <span className="sticker bg-acid text-canvas" style={{ '--sticker-tilt': '-2deg' }}>✨ concierge</span>
+      </header>
+      <div className="flex-1 overflow-y-auto px-5 py-3 flex flex-col gap-2 max-w-xl mx-auto w-full">
+        {msgs.map((m, i) => m.card
+          ? <ConciergeCard key={i} rec={m.card} />
+          : <div key={i} className={`max-w-[88%] px-3.5 py-2 rounded-2xl text-sm leading-snug ${m.role === 'user' ? 'self-end bg-magenta text-canvas' : 'self-start bg-canvas-700 text-cream'}`}>
+              {m.content || (streaming && i === msgs.length - 1 ? '…' : '')}
+            </div>)}
+        <div ref={endRef} />
+      </div>
+      <form onSubmit={submit} className="px-5 py-3 flex gap-2 max-w-xl mx-auto w-full">
+        <input value={input} onChange={e => setInput(e.target.value)} disabled={streaming}
+          placeholder="cozy date night in bandra…" aria-label="Message the concierge"
+          className="flex-1 rounded-full bg-canvas-700 text-cream px-4 py-3 outline-none placeholder:text-cream-dim" />
+        <button type="submit" disabled={streaming || !input.trim()} aria-label="Send"
+          className="btn-pill bg-cream text-canvas disabled:bg-canvas-600 disabled:text-cream-dim px-5">→</button>
+      </form>
+    </section>
+  )
+}
