@@ -15,7 +15,7 @@
 | **A** | Engine 75% → 100% | ~28h | ~$6 | ⏳ Next |
 | **B** | 4 user features (Action Sheet, AI Concierge, Group Decisions, Insta Vibe Card) | ~30h | $0 | ⏳ After A |
 | **C** | POS-Finder connection (verified merchants) | ~15h | $0 | ⏸ Deferred to v0.5 (month 2-3) |
-| **D** | Analytics: events + superadmin insights dashboard | ~25h | $0 | 🟡 D1 events ✅ done · D2 taxonomy + D3/D4 dashboard next |
+| **D** | Analytics: events + superadmin insights dashboard | ~25h | $0 | 🟡 D1+D2 ✅ (capture + taxonomy live) · D3/D4 dashboard next |
 
 **Total to v0 launch:** ~58h work + ~$6 Anthropic/Apify spend (Phase D adds ~25h; D1 event-capture is pre-launch priority since behaviour can't be backfilled).
 
