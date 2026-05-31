@@ -26,10 +26,13 @@ BIN = os.environ.get("GOOGLE_MAPS_SCRAPER_BIN", "/Users/dashdub/go/bin/google-ma
 _PINCODE_RE = re.compile(r"\b\d{6}\b")
 
 
-def scrape(query: str, geo: str | None = None, zoom: int = 15, exit_on_inactivity: str = "90s") -> list[IngestedRestaurant]:
+def scrape(query: str, geo: str | None = None, zoom: int = 15,
+           exit_on_inactivity: str = "90s", extra_reviews: bool = False) -> list[IngestedRestaurant]:
     """Run the gosom binary for a single query string and return parsed records.
 
     geo: optional 'lat,lng' string to bias the search center.
+    extra_reviews: pull the deep review set (-extra-reviews, ~1000 reviews +
+        reviews_per_rating histogram). Much slower (gosom scrolls all reviews).
     """
     with tempfile.TemporaryDirectory() as tmp:
         input_path = Path(tmp) / "queries.txt"
@@ -44,9 +47,12 @@ def scrape(query: str, geo: str | None = None, zoom: int = 15, exit_on_inactivit
             "-exit-on-inactivity", exit_on_inactivity,
             "-c", "2",
         ]
+        if extra_reviews:
+            cmd.append("-extra-reviews")
         if geo:
             cmd += ["-geo", geo]
-        subprocess.run(cmd, capture_output=True, text=True, timeout=900, check=True)
+        subprocess.run(cmd, capture_output=True, text=True,
+                       timeout=3600 if extra_reviews else 900, check=True)
         return list(parse_scraper_output_file(output_path))
 
 

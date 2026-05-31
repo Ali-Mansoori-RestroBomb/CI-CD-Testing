@@ -20,3 +20,20 @@ def test_parse_extracts_neighborhood_as_area():
     results = list(parse_scraper_output(FIXTURE))
     assert any(r.area == "Lower Parel" for r in results)
     assert any(r.area == "Bandra West" for r in results)
+
+
+def test_parse_captures_histogram_and_extended_reviews():
+    item = {
+        "title": "Bawri", "latitude": 19.05, "longtitude": 72.84, "place_id": "abc123",
+        "categories": ["Indian restaurant"], "review_rating": 4.4, "review_count": 2064,
+        "reviews_per_rating": {"1": 50, "2": 40, "3": 120, "4": 600, "5": 1254},
+        "user_reviews_extended": [
+            {"Name": "A", "Rating": 5, "Description": "great", "When": "2 months ago"},
+            {"Name": "B", "Rating": 1, "Description": "stale food", "When": "a week ago"},
+        ],
+    }
+    out = list(parse_scraper_output([item]))
+    assert len(out) == 1
+    r = out[0]
+    assert r.raw["reviews_per_rating"] == {"1": 50, "2": 40, "3": 120, "4": 600, "5": 1254}
+    assert len(r.raw["user_reviews_extended"]) == 2
