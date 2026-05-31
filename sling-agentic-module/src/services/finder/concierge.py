@@ -23,6 +23,25 @@ def _as_int(v):
     except (TypeError, ValueError):
         return None
 
+
+def mumbai_now_line(now) -> str:
+    """System-message line: the current Mumbai time + a coarse daypart cue so the
+    model can set tone and decide open-now. `now` is a tz-aware datetime
+    (run_concierge passes datetime.now(IST))."""
+    h = now.hour
+    if h < 5 or h >= 23:
+        cue = "late night — most places are closed, prefer spots open right now"
+    elif h < 11:
+        cue = "morning"
+    elif h < 16:
+        cue = "lunchtime"
+    elif h < 19:
+        cue = "afternoon"
+    else:
+        cue = "dinnertime"
+    return f"Current time in Mumbai: {now.strftime('%A %-I:%M %p')} ({cue})."
+
+
 _SYS = (
     "You are Restrobomb's restaurant concierge for Mumbai — a warm, decisive, "
     "two-way guide. Help a diner decide where to eat through real conversation. "
@@ -74,6 +93,9 @@ async def run_concierge(message, history, context, device_id, session_id):
         msgs.append(SystemMessage(content=(
             f"User location is known: lat={ctx['lat']}, lng={ctx['lng']}. "
             "Search near it right away — never ask the user for their area.")))
+    from src.services.finder.open_hours import IST
+    from datetime import datetime as _dt
+    msgs.append(SystemMessage(content=mumbai_now_line(_dt.now(IST))))
     last_pick = ctx.get("lastPick") or {}
     if last_pick.get("slug"):
         msgs.append(SystemMessage(content=(

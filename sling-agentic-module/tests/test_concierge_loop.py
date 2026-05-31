@@ -143,3 +143,16 @@ def test_empty_propose_replies_does_not_terminate_blank():
         toks = [e for e in events if e.event == "token"]
         assert any("real answer" in e.data for e in toks)
     asyncio.run(go())
+
+
+def test_mumbai_now_line_daypart_cues():
+    from datetime import datetime, timezone, timedelta
+    from src.services.finder.concierge import mumbai_now_line
+    IST = timezone(timedelta(hours=5, minutes=30))
+    late = datetime(2026, 5, 31, 3, 14, tzinfo=IST)
+    assert "3:14 AM" in mumbai_now_line(late)
+    assert "late night" in mumbai_now_line(late)
+    lunch = datetime(2026, 5, 31, 13, 0, tzinfo=IST)
+    assert "lunch" in mumbai_now_line(lunch).lower()
+    dinner = datetime(2026, 5, 31, 20, 30, tzinfo=IST)
+    assert "dinner" in mumbai_now_line(dinner).lower()
