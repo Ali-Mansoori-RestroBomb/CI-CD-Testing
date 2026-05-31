@@ -93,17 +93,38 @@ def _flavor_boost(doc: dict, q: StructuredQuery) -> float:
     return 2.0 if _SPICY_CUISINE_RE.search(hay) else 0.0
 
 
+# Dessert sub-types: (query-word regex, matching-cuisine regex). When the diner
+# names a sub-type, venues of THAT exact cuisine get an extra lift so "ice cream"
+# returns an ice-cream shop, not just any dessert place that wins on trust.
+_SWEET_SUBTYPES = [
+    (re.compile(r"ice[\s-]*cream|icecream|gelato|kulfi|sundae", re.IGNORECASE),
+     re.compile(r"ice[\s-]?cream|gelato|kulfi|creamery|frozen", re.IGNORECASE)),
+    (re.compile(r"falooda", re.IGNORECASE),
+     re.compile(r"falooda|kulfi|ice[\s-]?cream", re.IGNORECASE)),
+    (re.compile(r"milk\s*shake|milkshake|thick\s*shake|\bshake\b", re.IGNORECASE),
+     re.compile(r"shake|juice|smoothie|ice[\s-]?cream", re.IGNORECASE)),
+    (re.compile(r"\bcake\b|pastry|bakery|brownie|cheesecake", re.IGNORECASE),
+     re.compile(r"bakery|cake|pastry|patisserie", re.IGNORECASE)),
+]
+
+
 def _sweet_boost(doc: dict, q: StructuredQuery) -> float:
     """Sweet-tooth boost. A dessert/ice-cream/shake ask lifts dessert-forward
-    venues (ice cream / dessert / cafe / bakery / falooda / sweet shop) over mild
-    full-meal places that win on trust alone. Same shape/magnitude as
-    _flavor_boost so a flavour refinement actually changes the ranking."""
+    venues over full-meal places that win on trust alone. A SUB-TYPE match
+    (e.g. 'ice cream' query + an ice-cream-shop cuisine) gets a bigger lift (3.5)
+    than a generic dessert match (2.0), so the specific kind wins."""
     if not (q.raw and _SWEET_QUERY_RE.search(q.raw)):
         return 0.0
+    # Match the CUISINE TAGS only — not the name — because dessert keywords leak
+    # into names of non-dessert places ("Cafe Holiday" is a bar). Google tags real
+    # dessert venues reliably ("Ice cream shop", "Dessert restaurant", "Bakery").
     cuisines = " ".join(doc.get("cuisines") or [])
-    g = (doc.get("sources") or {}).get("google") or {}
-    hay = f"{cuisines} {doc.get('name', '')} {g.get('description', '')}"
-    return 2.0 if _SWEET_CUISINE_RE.search(hay) else 0.0
+    if not _SWEET_CUISINE_RE.search(cuisines):
+        return 0.0
+    for q_re, c_re in _SWEET_SUBTYPES:
+        if q_re.search(q.raw) and c_re.search(cuisines):
+            return 3.5
+    return 2.0
 
 
 OCCASION_WEIGHTS = {

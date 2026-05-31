@@ -77,9 +77,23 @@ def test_score_one_is_finite_with_no_public_quality():
 def test_sweet_boost_lifts_dessert_cuisine_only_on_sweet_query():
     from src.services.finder.scoring import _sweet_boost
     ice = {"cuisines": ["Ice cream shop"], "name": "Naturals Ice Cream"}
+    cake = {"cuisines": ["Cake shop", "Bakery"], "name": "Savarin"}
     meal = {"cuisines": ["North Indian restaurant"], "name": "Charlie's Chimney"}
-    sweet_q = StructuredQuery(raw="creamy ice cream in mira road")
+    icecream_q = StructuredQuery(raw="creamy ice cream in mira road")
     spicy_q = StructuredQuery(raw="spicy biryani in mira road")
-    assert _sweet_boost(ice, sweet_q) == 2.0
-    assert _sweet_boost(meal, sweet_q) == 0.0
+    # sub-type match (ice cream query + ice cream shop) gets the bigger lift
+    assert _sweet_boost(ice, icecream_q) == 3.5
+    # a cake shop is a dessert venue (generic match) but NOT the ice-cream sub-type
+    assert _sweet_boost(cake, icecream_q) == 2.0
+    assert _sweet_boost(meal, icecream_q) == 0.0
     assert _sweet_boost(ice, spicy_q) == 0.0
+
+
+def test_sweet_boost_ignores_dessert_words_in_the_name():
+    from src.services.finder.scoring import _sweet_boost
+    # "Cafe Holiday" is a BAR — the word 'cafe' is in the NAME, not the cuisine.
+    bar = {"cuisines": ["Bar", "Breakfast restaurant"], "name": "Cafe Holiday"}
+    real_cafe = {"cuisines": ["Cafe", "Coffee shop"], "name": "Holiday"}
+    sweet_q = StructuredQuery(raw="dessert in mira road")
+    assert _sweet_boost(bar, sweet_q) == 0.0      # name match must NOT boost
+    assert _sweet_boost(real_cafe, sweet_q) == 2.0  # cuisine match boosts

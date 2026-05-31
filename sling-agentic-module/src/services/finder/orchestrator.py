@@ -17,6 +17,7 @@ Two-phase ranking per docs/finder/v0-ranking-spec.md:
 import asyncio
 import logging
 import os
+import re
 from typing import Any
 
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
@@ -301,6 +302,37 @@ SPECIALTY_UMBRELLA = {
 }
 
 
+# Strong dessert/ice-cream intent words (NOT bare "cake"/"sweet"/"shake", which
+# are ambiguous). When present, restrict candidates to dessert-cuisine venues.
+_SWEET_INTENT_RE = re.compile(
+    r"\b(?:dessert|ice[\s-]*cream|icecream|gelato|falooda|kulfi|sundae|"
+    r"thick\s*shake|milk\s*shake|milkshake|frozen\s*yog[hu]rt|froyo|mithai)\b",
+    re.IGNORECASE,
+)
+# Matches Google's verbose dessert cuisine tags (Ice cream shop, Dessert
+# restaurant, Bakery, Cafe, etc.). Applied to the `cuisines` array, never the name.
+_SWEET_CUISINE_REGEX = (
+    r"ice[\s-]?cream|dessert|gelato|falooda|kulfi|bakery|cake|pastry|patisserie|"
+    r"\bcafe\b|café|sweet|mithai|frozen|waffle|creamery|chocolate|confection"
+)
+
+
+def relax_sweet(filt: dict[str, Any]) -> dict[str, Any]:
+    """Drop the dessert-cuisine restriction — fallback for dessert-thin areas so
+    the engine widens rather than returning no_match."""
+    new_f = _deepcopy_filter(filt)
+    new_and = [
+        c for c in new_f.get("$and", [])
+        if not (isinstance(c, dict) and isinstance(c.get("cuisines"), dict)
+                and "$elemMatch" in c["cuisines"])
+    ]
+    if new_and:
+        new_f["$and"] = new_and
+    elif "$and" in new_f:
+        del new_f["$and"]
+    return new_f
+
+
 def build_base_filter(
     q: StructuredQuery,
     user_lat: float | None = None,
@@ -375,6 +407,16 @@ def build_base_filter(
     # places with thin signal).
     if q.bar_required:
         f["attributes.bar"] = True
+
+    # Dessert/ice-cream intent → hard-filter the candidate pool to dessert-cuisine
+    # venues (matched against Google's verbose tags by regex — the parser's
+    # normalised 'Desserts' label never $in-matches 'Ice cream shop'). Without this,
+    # "ice cream in X" returns a high-trust bar/restaurant that happens to be nearby.
+    # Relaxable via relax_sweet so a dessert-thin area falls back instead of no_match.
+    if q.raw and _SWEET_INTENT_RE.search(q.raw):
+        f["$and"] = f.get("$and", []) + [{
+            "cuisines": {"$elemMatch": {"$regex": _SWEET_CUISINE_REGEX, "$options": "i"}}
+        }]
 
     # v3.2 — When query is area-less but has specific dish/activity/specialty
     # tokens, narrow the candidate pool at Mongo level. Otherwise the limit=100
@@ -752,6 +794,8 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
             relaxations.append(("group ±2", relax_group_size(base_filter)))
         if q.specialty_cuisine_token:
             relaxations.append(("specialty broadened", relax_specialty(base_filter, q)))
+        if q.raw and _SWEET_INTENT_RE.search(q.raw):
+            relaxations.append(("dessert broadened", relax_sweet(base_filter)))
 
         for step_name, relaxed_filter in relaxations:
             docs = await _find_with_filter(db, relaxed_filter, limit=100)
