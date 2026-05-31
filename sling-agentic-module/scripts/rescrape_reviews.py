@@ -22,14 +22,21 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("rescrape_reviews")
 
 
-async def rescrape_area(db, area_clause, label: str, limit: int | None = None) -> int:
+async def rescrape_area(db, area_clause, label: str, limit: int | None = None,
+                        shard: tuple[int, int] | None = None) -> int:
     """Deep-rescrape places matching `area_clause` (an exact string or a Mongo
-    {$regex} dict) whose stored review sample is shallow (no reviewHistogram).
-    Returns count upserted."""
-    q = {"city": "mumbai", "status": "active", "area": area_clause,
-         "reviewHistogram": {"$exists": False}}
+    {$regex} dict, or None for all) whose stored review sample is shallow (no
+    reviewHistogram). `shard=(i, n)` processes only every n-th place starting at i
+    — a disjoint partition for running n workers in parallel with no overlap and
+    full coverage. Returns count upserted."""
+    q = {"city": "mumbai", "status": "active", "reviewHistogram": {"$exists": False}}
+    if area_clause is not None:
+        q["area"] = area_clause
     cursor = db.finderrestaurants.find(q, {"name": 1, "area": 1}).limit(limit or 0)
     targets = await cursor.to_list(length=limit or 100000)
+    if shard is not None:
+        i, n = shard
+        targets = targets[i::n]
     log.info("[%s] %d places to deep-rescrape", label, len(targets))
     written = 0
     for t in targets:
@@ -55,22 +62,29 @@ async def main() -> None:
     ap.add_argument("--area", help="Exact area, e.g. 'Mira Road East'")
     ap.add_argument("--area-regex", dest="area_regex",
                     help="Regex over the area field, e.g. 'mira|bhayand' (region-wide)")
+    ap.add_argument("--all", action="store_true", help="All Mumbai (no area filter)")
+    ap.add_argument("--shard", help="i/n — process disjoint shard i of n (parallel workers)")
     ap.add_argument("--limit", type=int, default=None)
     args = ap.parse_args()
-    if not (args.area or args.area_regex):
-        ap.error("specify --area or --area-regex")
+    if not (args.area or args.area_regex or args.all):
+        ap.error("specify --area, --area-regex, or --all")
     mongo_uri = os.environ.get("MONGODB_URI") or os.environ.get("MONGO_URL")
     if not mongo_uri:
         from src.config.settings import settings
         mongo_uri = settings.mongodb_uri
     db = AsyncIOMotorClient(mongo_uri, tlsCAFile=certifi.where()).get_default_database()
     if args.area_regex:
-        area_clause = {"$regex": args.area_regex, "$options": "i"}
-        label = f"~{args.area_regex}"
+        area_clause, label = {"$regex": args.area_regex, "$options": "i"}, f"~{args.area_regex}"
+    elif args.area:
+        area_clause, label = args.area, args.area
     else:
-        area_clause = args.area
-        label = args.area
-    n = await rescrape_area(db, area_clause, label, args.limit)
+        area_clause, label = None, "all"
+    shard = None
+    if args.shard:
+        si, sn = (int(x) for x in args.shard.split("/"))
+        shard = (si, sn)
+        label = f"{label}#{si}/{sn}"
+    n = await rescrape_area(db, area_clause, label, args.limit, shard)
     log.info("done: %d upserted", n)
 
 
