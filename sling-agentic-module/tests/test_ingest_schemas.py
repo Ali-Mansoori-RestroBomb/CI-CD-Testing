@@ -36,5 +36,6 @@ def test_merge_stores_diverse_reviews_and_histogram():
     )
     doc = merge_records([rec])
     assert doc["reviewHistogram"] == {"1": 50, "2": 40, "3": 100, "4": 500, "5": 1310}
-    assert len(doc["reviews"]) > 8
-    assert any(r["rating"] == 1 for r in doc["reviews"])
+    stored = doc["sources"]["google"]["reviews"]   # reviews live under the source
+    assert len(stored) > 8
+    assert any(r["rating"] == 1 for r in stored)

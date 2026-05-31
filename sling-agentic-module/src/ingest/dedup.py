@@ -145,7 +145,10 @@ def merge_records(group: list[IngestedRestaurant]) -> dict:
         "perHeadInr": primary.per_head_inr,
         "dietary": dietary,
         "sources": sources,
-        "reviews": (sources.get("google") or {}).get("reviews", []),
+        # Reviews live under sources.google.reviews (where enrichment reads them);
+        # only the small histogram is hoisted to the top level — it's the
+        # fake-resistance signal scoring reads and the marker the deep-rescrape
+        # runner targets (docs without reviewHistogram = shallow).
         "reviewHistogram": (sources.get("google") or {}).get("reviewHistogram", {}),
         "status": "active",
         "createdAt": now,
