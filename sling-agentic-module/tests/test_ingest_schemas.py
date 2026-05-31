@@ -20,3 +20,21 @@ def test_enriched_attributes_defaults():
     assert a.dj is False
     assert a.noise_level == "moderate"
     assert a.enrichment.confidence == 0.0
+
+
+def test_merge_stores_diverse_reviews_and_histogram():
+    from src.ingest.dedup import merge_records
+    from src.ingest.schemas import IngestedRestaurant
+    pool = ([{"Name": f"u{i}", "Rating": 5, "Description": f"great {i}", "When": "x"} for i in range(40)]
+            + [{"Name": "c1", "Rating": 1, "Description": "stale", "When": "x"}])
+    rec = IngestedRestaurant(
+        name="Test", area="Bandra West", city="mumbai", lat=19.06, lng=72.83,
+        cuisines=["Cafe"], source="google", source_id="abc123",
+        rating=4.4, review_count=2000,
+        raw={"reviews_per_rating": {"1": 50, "2": 40, "3": 100, "4": 500, "5": 1310},
+             "user_reviews_extended": pool},
+    )
+    doc = merge_records([rec])
+    assert doc["reviewHistogram"] == {"1": 50, "2": 40, "3": 100, "4": 500, "5": 1310}
+    assert len(doc["reviews"]) > 8
+    assert any(r["rating"] == 1 for r in doc["reviews"])

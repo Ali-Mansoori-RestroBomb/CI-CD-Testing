@@ -106,21 +106,14 @@ def merge_records(group: list[IngestedRestaurant]) -> dict:
                 entry["phone"] = raw.get("phone") or ""
                 entry["website"] = raw.get("web_site") or ""
                 entry["address"] = raw.get("address") or ""
-                # Top 8 reviews trimmed to text + rating.
-                # gosom's review dicts use PascalCase: Name, Description, Rating, When.
-                # Older / alternate shapes use lowercase too — accept both.
+                from src.ingest.review_sample import diverse_review_sample
+                # Diverse, deep review sample (keeps critical 1-2 star reviews) — Stage A.
                 reviews_raw = raw.get("user_reviews_extended") or raw.get("user_reviews") or []
-                entry["reviews"] = [
-                    {
-                        "text": (
-                            rv.get("Description") or rv.get("text") or rv.get("review") or ""
-                        )[:600],
-                        "rating": rv.get("Rating") or rv.get("rating"),
-                        "author": rv.get("Name") or rv.get("name") or rv.get("author") or "",
-                    }
-                    for rv in reviews_raw[:8]
-                    if (rv.get("Description") or rv.get("text") or rv.get("review"))
-                ]
+                entry["reviews"] = diverse_review_sample(reviews_raw, k=60)
+                # 1-5 star histogram over ALL reviews — the fake-resistance signal.
+                hist = raw.get("reviews_per_rating")
+                if isinstance(hist, dict) and hist:
+                    entry["reviewHistogram"] = {str(k): int(v) for k, v in hist.items() if str(v).isdigit()}
                 # Popular-times structure is small enough to keep whole — used
                 # for occasion-fit scoring later.
                 entry["popularTimes"] = raw.get("popular_times") or {}
@@ -152,6 +145,8 @@ def merge_records(group: list[IngestedRestaurant]) -> dict:
         "perHeadInr": primary.per_head_inr,
         "dietary": dietary,
         "sources": sources,
+        "reviews": (sources.get("google") or {}).get("reviews", []),
+        "reviewHistogram": (sources.get("google") or {}).get("reviewHistogram", {}),
         "status": "active",
         "createdAt": now,
         "updatedAt": now
