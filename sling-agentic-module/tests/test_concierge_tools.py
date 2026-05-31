@@ -46,3 +46,24 @@ def test_restaurant_details_returns_extended_fields():
         assert summary["kid_friendly"] is True          # derived from audience
         assert summary["specialty"] == "punjabi"
     asyncio.run(go())
+
+def test_find_restaurants_open_now_appends_to_query():
+    import asyncio
+    from unittest.mock import patch
+    from src.services.finder.concierge_tools import find_restaurants
+    from src.models.finder import RecommendResponse
+    captured = {}
+
+    async def fake_recommend(req, device_id):
+        captured["raw"] = req.rawQuery
+        return RecommendResponse(pick=None, backups=[], confidence="no_match",
+                                 query_struct={"raw": req.rawQuery}, recId=0,
+                                 why="", relaxed=[])
+
+    async def go():
+        with patch("src.services.finder.concierge_tools.recommend", new=fake_recommend):
+            await find_restaurants("ice cream", device_id="d1", area="mira road", open_now=True)
+            assert captured["raw"].endswith("open now")
+            await find_restaurants("ice cream", device_id="d1", area="mira road", open_now=False)
+            assert not captured["raw"].endswith("open now")
+    asyncio.run(go())

@@ -29,10 +29,13 @@ async def find_restaurants(
     query: str, device_id: str, sessionId: Optional[str] = None,
     area: Optional[str] = None, lat: Optional[float] = None,
     lng: Optional[float] = None, budget_max: Optional[int] = None,
+    open_now: bool = False,
 ) -> tuple[dict, dict]:
     """Search restaurants. Returns (llm_summary, full_response)."""
     ctx = Context(area=area, lat=lat, lng=lng)
     raw = query if not budget_max else f"{query} under {budget_max}"
+    if open_now:
+        raw = f"{raw} open now"   # parser maps this to must_be_open_now -> is_open_at filter
     req = RecommendRequest(rawQuery=raw, context=ctx, sessionId=sessionId)
     resp = await recommend(req, device_id)
     full = resp.model_dump(exclude_none=True)

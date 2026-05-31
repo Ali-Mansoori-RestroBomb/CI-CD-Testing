@@ -163,7 +163,8 @@ async def run_concierge(message, history, context, device_id, session_id):
                 summary, full = await find_restaurants(
                     args.get("query", message), device_id=device_id, sessionId=session_id,
                     area=eff_area, lat=eff_lat, lng=eff_lng,
-                    budget_max=_as_int(args.get("budget_max")))
+                    budget_max=_as_int(args.get("budget_max")),
+                    open_now=bool(args.get("open_now")))
                 pick = full.get("pick")
                 if pick and pick.get("slug") not in seen_slugs:
                     seen_slugs.add(pick.get("slug"))
@@ -197,8 +198,11 @@ from langchain_core.tools import tool as _tool  # noqa: E402
 # real implementations; the LLM only ever sees the tool name.
 @_tool("find_restaurants")
 def _lc_find(query: str, area: str | None = None, budget_max: int | None = None,
-             lat: float | None = None, lng: float | None = None) -> str:
-    """Search Mumbai restaurants for a diner. Pass area/budget/lat/lng when known."""
+             lat: float | None = None, lng: float | None = None,
+             open_now: bool = False) -> str:
+    """Search Mumbai restaurants for a diner. Pass area/budget/lat/lng when known.
+    Set open_now=true when the diner wants somewhere open right now (late night,
+    'open now', 'tonight')."""
     return ""  # executed inline in run_concierge
 
 
