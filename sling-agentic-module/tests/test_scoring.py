@@ -72,3 +72,14 @@ def test_score_one_is_finite_with_no_public_quality():
     # cohort_quality default 0.5 × 1.0 weight + recency 0.5 × 1.0 → ~1.0 raw,
     # damped by enrichment_conf 0.8 → ~0.8.
     assert 0.0 <= s["score"] < 2.0
+
+
+def test_sweet_boost_lifts_dessert_cuisine_only_on_sweet_query():
+    from src.services.finder.scoring import _sweet_boost
+    ice = {"cuisines": ["Ice cream shop"], "name": "Naturals Ice Cream"}
+    meal = {"cuisines": ["North Indian restaurant"], "name": "Charlie's Chimney"}
+    sweet_q = StructuredQuery(raw="creamy ice cream in mira road")
+    spicy_q = StructuredQuery(raw="spicy biryani in mira road")
+    assert _sweet_boost(ice, sweet_q) == 2.0
+    assert _sweet_boost(meal, sweet_q) == 0.0
+    assert _sweet_boost(ice, spicy_q) == 0.0

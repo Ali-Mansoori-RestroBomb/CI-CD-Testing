@@ -50,6 +50,23 @@ _SPICY_CUISINE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# "dessert/ice-cream/shake" intent isn't a cuisine either, so it was dropped and a
+# sweet ask ranked like any other — returning a mild full-meal place. Mirror the
+# spicy boost: a sweet intent lifts dessert-forward venues. (Catalog dessert
+# coverage backfilled 2026-05-31.)
+_SWEET_QUERY_RE = re.compile(
+    r"\b(?:dessert|ice[\s-]*cream|icecream|gelato|falooda|kulfi|sundae|"
+    r"thick\s*shake|milk\s*shake|shake|sweet|mithai|frozen\s*yog[hu]rt|froyo|"
+    r"pastry|cake|waffle|brownie|cheesecake|crepe|donut|doughnut|sweet\s*tooth)\b",
+    re.IGNORECASE,
+)
+_SWEET_CUISINE_RE = re.compile(
+    r"ice[\s-]*cream|dessert|gelato|falooda|kulfi|bakery|cake|pastry|patisserie|"
+    r"\bcafe\b|café|sweet|mithai|frozen|waffle|juice|shake|confection|creamery|"
+    r"chocolate|donut",
+    re.IGNORECASE,
+)
+
 
 def _rooftop_boost(doc: dict, q: StructuredQuery) -> float:
     if not (q.raw and _ROOFTOP_QUERY_RE.search(q.raw)):
@@ -74,6 +91,19 @@ def _flavor_boost(doc: dict, q: StructuredQuery) -> float:
     g = (doc.get("sources") or {}).get("google") or {}
     hay = f"{cuisines} {doc.get('name', '')} {g.get('description', '')}"
     return 2.0 if _SPICY_CUISINE_RE.search(hay) else 0.0
+
+
+def _sweet_boost(doc: dict, q: StructuredQuery) -> float:
+    """Sweet-tooth boost. A dessert/ice-cream/shake ask lifts dessert-forward
+    venues (ice cream / dessert / cafe / bakery / falooda / sweet shop) over mild
+    full-meal places that win on trust alone. Same shape/magnitude as
+    _flavor_boost so a flavour refinement actually changes the ranking."""
+    if not (q.raw and _SWEET_QUERY_RE.search(q.raw)):
+        return 0.0
+    cuisines = " ".join(doc.get("cuisines") or [])
+    g = (doc.get("sources") or {}).get("google") or {}
+    hay = f"{cuisines} {doc.get('name', '')} {g.get('description', '')}"
+    return 2.0 if _SWEET_CUISINE_RE.search(hay) else 0.0
 
 
 OCCASION_WEIGHTS = {
@@ -534,6 +564,11 @@ def score_one(
     flavor_factor = _flavor_boost(doc, q)
     score += flavor_factor
 
+    # Sweet ask → boost dessert-forward venues (post-confidence). Mirrors the
+    # spicy boost for sweet intents like "ice cream" or "dessert".
+    sweet_factor = _sweet_boost(doc, q)
+    score += sweet_factor
+
     return {
         "score": score,
         "trust": trust,
@@ -544,6 +579,7 @@ def score_one(
         "festival_key": festival_key,
         "rooftop_boost": rooftop_factor,
         "flavor_boost": flavor_factor,
+        "sweet_boost": sweet_factor,
         "enrichment_conf": enrich_conf,
         "breakdown": comps,
     }
