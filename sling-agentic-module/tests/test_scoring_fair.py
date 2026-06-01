@@ -28,3 +28,19 @@ def test_gap_discount_zero_when_aligned_or_missing():
     # Missing either side → neutral.
     assert scoring._gap_discount({}, {"google": {"rating": 4.3}}) == 0.0
     assert scoring._gap_discount({"sample_implied_rating": 3.0}, {"google": {}}) == 0.0
+
+
+def test_distribution_penalty_flags_too_clean_high_volume():
+    # 3000 reviews, only 5 low-star (0.17%) → manufactured.
+    clean = {"reviewHistogram": {"1": 2, "2": 3, "3": 20, "4": 900, "5": 2075}}
+    assert scoring._distribution_penalty(clean) == 1.0
+
+
+def test_distribution_penalty_zero_for_healthy_or_lowvolume():
+    # Kansar-style healthy tail (11% low) → no penalty.
+    healthy = {"reviewHistogram": {"1": 96, "2": 68, "3": 166, "4": 467, "5": 747}}
+    assert scoring._distribution_penalty(healthy) == 0.0
+    # Below the volume floor → never penalised (new/small places).
+    assert scoring._distribution_penalty({"reviewHistogram": {"5": 40}}) == 0.0
+    # No histogram → neutral.
+    assert scoring._distribution_penalty({}) == 0.0

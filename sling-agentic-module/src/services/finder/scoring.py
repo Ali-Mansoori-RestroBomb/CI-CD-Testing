@@ -388,6 +388,23 @@ def _bayes_rating(rating, count) -> float:
     return max(0.0, min(1.0, (bayes - 3.0) / 2.0))
 
 
+def _distribution_penalty(doc: dict) -> float:
+    """1.0 when a high-volume place's 1–5★ histogram is implausibly clean
+    (almost no low-star tail) — the manufactured-review signature. 0.0 below
+    the volume floor or when the histogram is healthy/absent. Computed over
+    ALL reviews (the histogram counts the full set, not our sample)."""
+    hist = doc.get("reviewHistogram") or {}
+    try:
+        counts = {k: int(v) for k, v in hist.items()}
+    except (TypeError, ValueError):
+        return 0.0
+    total = sum(counts.values())
+    if total < DISTRIBUTION_MIN_VOLUME:
+        return 0.0
+    low = counts.get("1", 0) + counts.get("2", 0)
+    return 1.0 if (low / total) < DISTRIBUTION_CLEAN_PCT else 0.0
+
+
 def _gap_discount(attrs: dict, sources: dict) -> float:
     """0..1 discount magnitude. gap = aggregate − sample_implied; when the
     headline rating is materially rosier than what the (critically-sampled)
