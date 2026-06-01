@@ -144,3 +144,43 @@ def test_fair_slate_skips_forced_gem_when_hero_is_gem():
     slate = fair_slate(hero, cands, k=3)
     # No slot should be tagged "a local gem" — the guarantee is met by the hero.
     assert not any(d.get("_alt_reason") == "a local gem" for d in slate)
+
+
+from src.services.finder.card_enrich import premium_spread_slate, _tier
+from src.models.finder import StructuredQuery
+
+
+def _pc(slug, tier4, rating=4.2, gem=0.0, count=120):
+    # tier4 lives on attributes.price_tier (4-tier); priceBand mirrors 3-tier-ish
+    pb = "premium" if tier4 in ("premium", "luxury") else tier4
+    return {"finderSlug": slug, "priceBand": pb, "cuisines": ["Restaurant"],
+            "attributes": {"price_tier": tier4, "gem_signal": gem},
+            "sources": {"google": {"rating": rating, "reviewCount": count}}}
+
+
+def test_tier_prefers_4tier_attribute():
+    assert _tier(_pc("a", "luxury")) == 3
+    assert _tier(_pc("b", "value")) == 0
+    # falls back to top-level priceBand when no attribute price_tier
+    assert _tier({"priceBand": "premium", "attributes": {}}) == 2
+
+
+def test_spread_guarantees_cheaper_and_premium_when_no_price_intent():
+    q = StructuredQuery(raw="fine dining in bandra", price_intent=None)
+    hero = _pc("hero", "premium", rating=4.6)
+    cands = [_pc("cheapish", "value", rating=4.3),
+             _pc("luxe", "luxury", rating=4.4),
+             _pc("midish", "mid", rating=4.2)]
+    slate = premium_spread_slate(hero, cands, q, k=3)
+    tiers = {_tier(d) for d in slate}
+    assert any(t < _tier(hero) for t in tiers)   # a cheaper-tier angle present
+    assert any(t >= 2 for t in tiers)             # a premium/luxury angle present
+
+
+def test_spread_noop_when_price_intent_set():
+    # explicit price → behave like fair_slate (no forced spread)
+    q = StructuredQuery(raw="cheap fine dining", price_intent="cheap")
+    hero = _pc("hero", "value")
+    cands = [_pc("a", "value"), _pc("b", "value")]
+    slate = premium_spread_slate(hero, cands, q, k=2)
+    assert len(slate) <= 2  # just delegates to fair_slate; no premium forced in

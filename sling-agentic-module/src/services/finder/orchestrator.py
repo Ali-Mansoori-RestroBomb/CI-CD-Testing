@@ -956,8 +956,13 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
         )
 
     pick = top
-    from src.services.finder.card_enrich import fair_slate
-    backups = fair_slate(top, ranked[1:], k=3)
+    from src.services.finder.card_enrich import fair_slate, premium_spread_slate
+    # Spread the slate across price tiers when the user expressed an experience
+    # but no explicit price (so they see the range); else the normal fair slate.
+    if getattr(q, "price_intent", None) is None and intent_serves_as(q):
+        backups = premium_spread_slate(top, ranked[1:], q, k=3)
+    else:
+        backups = fair_slate(top, ranked[1:], k=3)
     # near_miss = honourable mentions NOT already shown as backups. diverse_alternates
     # can reach past ranked[3], so a fixed ranked[3:6] slice could repeat a backup on
     # the /finder results page — exclude the chosen backups by identity.

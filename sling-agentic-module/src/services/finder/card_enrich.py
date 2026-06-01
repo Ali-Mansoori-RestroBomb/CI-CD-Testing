@@ -10,6 +10,7 @@ import logging
 log = logging.getLogger("finder.card_enrich")
 
 _PRICE_TIER = {"value": 0, "mid": 1, "premium": 2}
+_PRICE_TIER_4 = {"value": 0, "mid": 1, "premium": 2, "luxury": 3}
 _GEM_BAND_MIN = 30
 _GEM_BAND_MAX = 500
 _GEM_WHY_THRESHOLD = 0.6
@@ -133,3 +134,74 @@ def fair_slate(hero: dict, candidates: list[dict], k: int = 3) -> list[dict]:
     rest = [c for c in candidates if c.get("finderSlug") != gem.get("finderSlug")]
     fillers = diverse_alternates(hero, rest, k=max(0, k - 1))
     return ([gem] + fillers)[:k]
+
+
+def _tier(doc: dict) -> int:
+    """Numeric price tier for `doc`. Prefers the 4-tier `attributes.price_tier`
+    field (value=0, mid=1, premium=2, luxury=3); falls back to the top-level
+    `priceBand` via the 3-tier `_PRICE_TIER` map; defaults to 1 (mid)."""
+    attrs = doc.get("attributes") or {}
+    tier4 = attrs.get("price_tier")
+    if tier4 is not None:
+        val = _PRICE_TIER_4.get(str(tier4).lower())
+        if val is not None:
+            return val
+    # Fall back to top-level priceBand (3-tier)
+    return _PRICE_TIER.get((doc.get("priceBand") or "").lower(), 1)
+
+
+def premium_spread_slate(hero: dict, candidates: list[dict], q: object, k: int = 3) -> list[dict]:
+    """Return a k-slate of backup candidates. When `q.price_intent` is set, the
+    user has stated a price preference — delegate to `fair_slate` unchanged.
+
+    When `price_intent` is None (user expressed an experience with no price
+    signal, e.g. "fine dining in Bandra"), guarantee a SPREAD: the slate will
+    contain at least one candidate cheaper than the hero AND at least one
+    premium/luxury candidate (tier ≥ 2), so the user sees the range and can
+    refine their intent. Remaining slots are filled by `diverse_alternates` for
+    the gem/cuisine-diversity angles. All results are hero-excluded and
+    slug-deduped."""
+    if getattr(q, "price_intent", None) is not None:
+        return fair_slate(hero, candidates, k=k)
+
+    hero_tier = _tier(hero)
+    hero_slug = hero.get("finderSlug")
+
+    def _rating(doc: dict) -> float:
+        return float(((doc.get("sources") or {}).get("google") or {}).get("rating") or 0.0)
+
+    # Separate cheaper and premium/luxury pools (exclude hero slug)
+    pool = [c for c in candidates if c.get("finderSlug") != hero_slug]
+    cheaper_pool = [c for c in pool if _tier(c) < hero_tier]
+    splurge_pool = [c for c in pool if _tier(c) >= 2]
+
+    chosen: list[dict] = []
+    chosen_slugs: set[str] = set()
+
+    def _add(doc: dict, reason: str) -> None:
+        slug = doc.get("finderSlug")
+        if slug not in chosen_slugs:
+            doc["_alt_reason"] = reason
+            chosen.append(doc)
+            chosen_slugs.add(slug)
+
+    # Slot 1: best cheaper-tier candidate (highest rating)
+    if cheaper_pool:
+        best_cheaper = max(cheaper_pool, key=_rating)
+        _add(best_cheaper, "cheaper")
+
+    # Slot 2: best premium/luxury candidate not already chosen
+    splurge_remaining = [c for c in splurge_pool if c.get("finderSlug") not in chosen_slugs]
+    if splurge_remaining:
+        best_splurge = max(splurge_remaining, key=_rating)
+        _add(best_splurge, "splurge")
+
+    # Fill remaining slots with diverse_alternates over the rest
+    remaining_k = max(0, k - len(chosen))
+    if remaining_k > 0:
+        rest = [c for c in pool if c.get("finderSlug") not in chosen_slugs]
+        fillers = diverse_alternates(hero, rest, k=remaining_k)
+        for f in fillers:
+            _add(f, f.get("_alt_reason", "also good"))
+
+    return chosen[:k]
