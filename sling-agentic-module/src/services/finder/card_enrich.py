@@ -10,6 +10,8 @@ import logging
 log = logging.getLogger("finder.card_enrich")
 
 _PRICE_TIER = {"value": 0, "mid": 1, "premium": 2}
+_GEM_BAND_MIN = 30
+_GEM_BAND_MAX = 500
 
 
 def _clean_cuisine(cuisines: list[str]) -> str:
@@ -85,3 +87,31 @@ def diverse_alternates(hero: dict, candidates: list[dict], k: int = 3) -> list[d
             chosen.append(c)
             log.info("diverse_alternates fell back to rank order for %s", c.get("finderSlug"))
     return chosen[:k]
+
+
+def _best_gem(hero: dict, candidates: list[dict]) -> dict | None:
+    """Highest in-band gem_signal candidate (review count in [30,500],
+    gem_signal > 0), excluding the hero. None if none qualify."""
+    best, best_gem = None, 0.0
+    for c in candidates:
+        if c.get("finderSlug") == hero.get("finderSlug"):
+            continue
+        gem = float((c.get("attributes") or {}).get("gem_signal") or 0.0)
+        count = ((c.get("sources") or {}).get("google") or {}).get("reviewCount") or 0
+        if gem > best_gem and _GEM_BAND_MIN <= int(count or 0) <= _GEM_BAND_MAX:
+            best, best_gem = c, gem
+    return best
+
+
+def fair_slate(hero: dict, candidates: list[dict], k: int = 3) -> list[dict]:
+    """diverse_alternates, but guarantee one hidden gem in the slate. Picks the
+    best in-band gem first (reason 'a local gem'), then fills the remaining
+    slots with diverse_alternates over the rest. When no gem qualifies, this is
+    exactly diverse_alternates."""
+    gem = _best_gem(hero, candidates)
+    if gem is None:
+        return diverse_alternates(hero, candidates, k=k)
+    gem["_alt_reason"] = "a local gem"
+    rest = [c for c in candidates if c.get("finderSlug") != gem.get("finderSlug")]
+    fillers = diverse_alternates(hero, rest, k=max(0, k - 1))
+    return ([gem] + fillers)[:k]

@@ -15,7 +15,7 @@ def test_restaurant_out_has_card_fields_with_defaults():
     assert r2.reason == "cheaper"
 
 
-from src.services.finder.card_enrich import why_line, diverse_alternates, _clean_cuisine
+from src.services.finder.card_enrich import why_line, diverse_alternates, _clean_cuisine, fair_slate
 
 
 def _doc(slug, price="mid", rating=None, cuisines=None, dishes=None, ambience=None, area="Bandra"):
@@ -92,3 +92,26 @@ def test_to_out_populates_dishes_why_and_reason():
     assert out.signatureDishes == ["Dal Makhani", "Kulcha", "Lassi"]  # capped at 3
     assert out.whyLine == "known for Dal Makhani, 4.3★ in Mira Road"
     assert out.reason == "cheaper"
+
+
+def _c(slug, tier="mid", rating=4.0, gem=0.0, count=120, cuisines=None):
+    return {"finderSlug": slug, "priceBand": tier, "cuisines": cuisines or ["Cafe"],
+            "attributes": {"gem_signal": gem},
+            "sources": {"google": {"rating": rating, "reviewCount": count}}}
+
+
+def test_fair_slate_guarantees_a_gem():
+    hero = _c("hero", rating=4.5)
+    cands = [_c("ok1", rating=4.3), _c("ok2", rating=4.2),
+             _c("gemmy", rating=4.4, gem=0.8, count=150)]  # the in-band gem
+    slate = fair_slate(hero, cands, k=3)
+    assert any(d["finderSlug"] == "gemmy" for d in slate)
+    assert any(d.get("_alt_reason") == "a local gem" for d in slate)
+
+
+def test_fair_slate_gem_must_be_in_band():
+    hero = _c("hero", rating=4.5)
+    # High gem_signal but 4000 reviews → NOT in the moderate band → not forced.
+    cands = [_c("famous", rating=4.4, gem=0.9, count=4000), _c("ok", rating=4.2)]
+    slate = fair_slate(hero, cands, k=2)
+    assert not any(d.get("_alt_reason") == "a local gem" for d in slate)

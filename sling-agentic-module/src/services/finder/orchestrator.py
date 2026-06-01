@@ -913,7 +913,8 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
         )
 
     pick = top
-    backups = diverse_alternates(top, ranked[1:], k=3)
+    from src.services.finder.card_enrich import fair_slate
+    backups = fair_slate(top, ranked[1:], k=3)
     # near_miss = honourable mentions NOT already shown as backups. diverse_alternates
     # can reach past ranked[3], so a fixed ranked[3:6] slice could repeat a backup on
     # the /finder results page — exclude the chosen backups by identity.
