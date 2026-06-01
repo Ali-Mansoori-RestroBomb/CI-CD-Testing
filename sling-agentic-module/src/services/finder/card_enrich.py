@@ -158,8 +158,12 @@ def premium_spread_slate(hero: dict, candidates: list[dict], q: object, k: int =
     signal, e.g. "fine dining in Bandra"), guarantee a SPREAD: the slate will
     contain at least one candidate cheaper than the hero AND at least one
     premium/luxury candidate (tier ≥ 2), so the user sees the range and can
-    refine their intent. Remaining slots are filled by `diverse_alternates` for
-    the gem/cuisine-diversity angles. All results are hero-excluded and
+    refine their intent.
+
+    Gem guarantee: when a hidden gem exists in the pool, it is reserved first
+    (tagged "a local gem") so the cheaper/splurge slots cannot consume it with
+    a different reason. Remaining slots after the gem + cheaper + splurge are
+    filled by `diverse_alternates`. All results are hero-excluded and
     slug-deduped."""
     if getattr(q, "price_intent", None) is not None:
         return fair_slate(hero, candidates, k=k)
@@ -170,10 +174,8 @@ def premium_spread_slate(hero: dict, candidates: list[dict], q: object, k: int =
     def _rating(doc: dict) -> float:
         return float(((doc.get("sources") or {}).get("google") or {}).get("rating") or 0.0)
 
-    # Separate cheaper and premium/luxury pools (exclude hero slug)
+    # All candidates excluding the hero
     pool = [c for c in candidates if c.get("finderSlug") != hero_slug]
-    cheaper_pool = [c for c in pool if _tier(c) < hero_tier]
-    splurge_pool = [c for c in pool if _tier(c) >= 2]
 
     chosen: list[dict] = []
     chosen_slugs: set[str] = set()
@@ -185,15 +187,24 @@ def premium_spread_slate(hero: dict, candidates: list[dict], q: object, k: int =
             chosen.append(doc)
             chosen_slugs.add(slug)
 
-    # Slot 1: best cheaper-tier candidate (highest rating)
+    # Gem slot: reserve the best in-band gem before cheaper/splurge allocation
+    # so it doesn't get consumed with a different reason (mirrors fair_slate's
+    # gem-first approach). Skip when the hero is already a gem.
+    if not _is_gem(hero):
+        gem = _best_gem(hero, pool)
+        if gem is not None:
+            _add(gem, "a local gem")
+
+    # Slot: best cheaper-tier candidate (highest rating) not already chosen
+    cheaper_pool = [c for c in pool if _tier(c) < hero_tier and c.get("finderSlug") not in chosen_slugs]
     if cheaper_pool:
         best_cheaper = max(cheaper_pool, key=_rating)
         _add(best_cheaper, "cheaper")
 
-    # Slot 2: best premium/luxury candidate not already chosen
-    splurge_remaining = [c for c in splurge_pool if c.get("finderSlug") not in chosen_slugs]
-    if splurge_remaining:
-        best_splurge = max(splurge_remaining, key=_rating)
+    # Slot: best premium/luxury candidate not already chosen
+    splurge_pool = [c for c in pool if _tier(c) >= 2 and c.get("finderSlug") not in chosen_slugs]
+    if splurge_pool:
+        best_splurge = max(splurge_pool, key=_rating)
         _add(best_splurge, "splurge")
 
     # Fill remaining slots with diverse_alternates over the rest

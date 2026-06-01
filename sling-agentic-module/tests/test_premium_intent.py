@@ -8,10 +8,15 @@ def _d(slug, serves):
 
 
 def test_premium_intent_returns_serves_as_set():
+    # Hard-gate words (fine-dining VENUE) → still returns the premium set and prunes the pool.
     allowed = intent_serves_as(StructuredQuery(raw="fine dining in bandra"))
     assert allowed and "fine_dining" in allowed and "date_night" in allowed
-    allowed2 = intent_serves_as(StructuredQuery(raw="romantic dinner in khar"))
-    assert allowed2 and "fine_dining" in allowed2
+    # Soft vibe/occasion words (romantic/date night/anniversary) → None.
+    # These lift via experience_fit/occasion_vibe ranking but must NOT prune the pool.
+    # Changing "romantic dinner in khar" to expect None (was: returned premium set).
+    assert intent_serves_as(StructuredQuery(raw="romantic dinner in khar")) is None
+    assert intent_serves_as(StructuredQuery(raw="date night in bandra")) is None
+    assert intent_serves_as(StructuredQuery(raw="anniversary dinner in juhu")) is None
     # non-premium, non-dessert → None
     assert intent_serves_as(StructuredQuery(raw="biryani in andheri")) is None
 

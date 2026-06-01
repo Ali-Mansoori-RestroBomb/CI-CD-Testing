@@ -184,3 +184,18 @@ def test_spread_noop_when_price_intent_set():
     cands = [_pc("a", "value"), _pc("b", "value")]
     slate = premium_spread_slate(hero, cands, q, k=2)
     assert len(slate) <= 2  # just delegates to fair_slate; no premium forced in
+
+
+def test_spread_keeps_gem_when_one_exists():
+    from src.services.finder.card_enrich import premium_spread_slate, _tier
+    from src.models.finder import StructuredQuery
+    q = StructuredQuery(raw="fine dining in bandra", price_intent=None)
+    hero = _pc("hero", "premium", rating=4.6)
+    cands = [_pc("cheapish", "value", rating=4.2),
+             _pc("luxe", "luxury", rating=4.3),
+             _pc("gemmy", "mid", rating=4.5, gem=0.8, count=150)]  # in-band gem
+    slate = premium_spread_slate(hero, cands, q, k=3)
+    assert any(d.get("_alt_reason") == "a local gem" for d in slate)
+    # and the spread guarantee still holds
+    tiers = {_tier(d) for d in slate}
+    assert any(t < _tier(hero) for t in tiers)

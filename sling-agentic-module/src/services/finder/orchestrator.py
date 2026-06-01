@@ -317,13 +317,23 @@ _SWEET_CUISINE_REGEX = (
 )
 
 # P3.2 — Premium experience intent words (separate from the price axis in P3.1).
-# These signal a fine-dining/occasion venue request — NOT a price signal. The
-# gate restricts candidates to premium-experience serves_as tags. Un-enriched
-# docs are kept (same relaxable-gate pattern as dessert).
+# These signal a fine-dining/occasion venue request — NOT a price signal.
+# The broad regex covers ALL premium/experience words and is used to TRIGGER
+# the spread slate in recommend(). Only a subset (the narrow hard-gate below)
+# is used to prune the candidate pool via the serves_as gate.
 _PREMIUM_INTENT_RE = re.compile(
     r"\b(?:fine[\s-]*dining|fine[\s-]*dine|romantic|date[\s-]*night|anniversary|"
     r"special occasion|celebrat\w*|craft cocktail|cocktail bar|business dinner|"
     r"upscale|rooftop|tasting menu|chef'?s table|intimate dinner)\b",
+    re.IGNORECASE,
+)
+
+# Only true "I want a fine-dining VENUE" words justify pruning the candidate
+# pool via the serves_as gate. Soft vibe words (romantic, date night,
+# anniversary, celebration) lift via the ranking's experience_fit/occasion_vibe
+# terms (already in scoring.py) but must NOT exclude non-premium-tagged docs.
+_FINE_DINING_GATE_RE = re.compile(
+    r"\b(?:fine[\s-]*dining|fine[\s-]*dine|tasting menu|chef'?s table|upscale|degustation)\b",
     re.IGNORECASE,
 )
 
@@ -347,10 +357,21 @@ def intent_serves_as(q: StructuredQuery) -> set[str] | None:
 
     Dessert takes precedence over premium when both somehow match (a dessert
     place for a date is still a dessert venue first). Premium check is second.
+
+    Hard/soft split for premium:
+      HARD gate (_FINE_DINING_GATE_RE) — true venue-type words like "fine
+      dining", "tasting menu", "chef's table". These prune the candidate pool
+      to premium-tagged docs (un-enriched docs are kept).
+      SOFT words (_PREMIUM_INTENT_RE minus the hard set) — "romantic",
+      "date night", "anniversary", etc. These lift via the ranking's
+      experience_fit/occasion_vibe terms but must NOT prune the pool; a
+      "romantic dinner" should surface mid-tier gems, not only fine-dining
+      venues with an explicit premium tag.
     """
     if q.raw and _SWEET_INTENT_RE.search(q.raw):
         return _INTENT_SERVES_AS["dessert"]
-    if q.raw and _PREMIUM_INTENT_RE.search(q.raw):
+    # Use the narrow hard-gate regex — soft vibe words fall through → None.
+    if q.raw and _FINE_DINING_GATE_RE.search(q.raw):
         return _INTENT_SERVES_AS["premium"]
     return None
 
@@ -959,7 +980,15 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
     from src.services.finder.card_enrich import fair_slate, premium_spread_slate
     # Spread the slate across price tiers when the user expressed an experience
     # but no explicit price (so they see the range); else the normal fair slate.
-    if getattr(q, "price_intent", None) is None and intent_serves_as(q):
+    # Broadened trigger: soft experience words (_PREMIUM_INTENT_RE) or an
+    # occasion field trigger the spread even when intent_serves_as returns None
+    # (those soft words don't prune but should still show the price range).
+    _experience_q = bool(
+        (q.raw and _PREMIUM_INTENT_RE.search(q.raw))
+        or getattr(q, "occasion", None)
+        or intent_serves_as(q)
+    )
+    if getattr(q, "price_intent", None) is None and _experience_q:
         backups = premium_spread_slate(top, ranked[1:], q, k=3)
     else:
         backups = fair_slate(top, ranked[1:], k=3)
