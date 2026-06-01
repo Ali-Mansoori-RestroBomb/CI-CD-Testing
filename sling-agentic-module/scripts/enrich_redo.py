@@ -40,7 +40,7 @@ from src.ingest.persist import attach_enrichment
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("enrich_redo")
 
-SCHEMA_VERSION = "v4"  # Review-Intelligence fields (genuine_love/gem/serves_as) — re-enrich v3 docs
+SCHEMA_VERSION = "v5"  # Price fill precedence (Zomato>LLM>Google) — re-enrich v4 docs
 
 
 def _mongo_uri() -> str | None:
@@ -96,6 +96,11 @@ async def process_one(db, doc: dict, dry_run: bool) -> bool:
     except Exception as e:
         log.warning("enrich failed for %s: %s", doc.get("finderSlug"), e)
         return False
+
+    from src.ingest.price_fill import fill_price
+    per, tier = fill_price(doc, attrs.price_per_head_inr, attrs.price_tier)
+    attrs.price_per_head_inr = per
+    attrs.price_tier = tier
 
     if dry_run:
         log.info(

@@ -115,6 +115,11 @@ async def process_one(db, doc: dict, dry_run: bool) -> bool:
     except Exception as e:
         log.warning("enrich failed for %s: %s", doc.get("finderSlug"), e)
         return False
+    from src.ingest.price_fill import fill_price
+    per, tier = fill_price(doc, attrs.price_per_head_inr, attrs.price_tier)
+    attrs.price_per_head_inr = per
+    attrs.price_tier = tier
+
     if dry_run:
         log.info("DRY %s | %s | amb=%s noise=%s bar=%s conf=%.2f",
                  doc.get("finderSlug"), name[:30], attrs.ambience, attrs.noise_level,
