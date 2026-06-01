@@ -424,6 +424,27 @@ def _gap_discount(attrs: dict, sources: dict) -> float:
     return min(1.0, (gap - GAP_TEST_THRESHOLD) / 1.5)
 
 
+def _footfall_lift(sources: dict) -> float:
+    """0..1 from Google popularTimes — the mean of each day's peak busyness,
+    normalised over 0..100. Review-independent: a place that's actually packed
+    can't fake the crowd. Neutral (0.0) when popularTimes is absent (new/small
+    places lack it — never penalised)."""
+    pt = (sources.get("google") or {}).get("popularTimes") or {}
+    if not isinstance(pt, dict) or not pt:
+        return 0.0
+    peaks = []
+    for _day, hours in pt.items():
+        if isinstance(hours, dict):
+            hours = list(hours.values())
+        if isinstance(hours, list):
+            nums = [h for h in hours if isinstance(h, (int, float))]
+            if nums:
+                peaks.append(max(nums))
+    if not peaks:
+        return 0.0
+    return max(0.0, min(1.0, (sum(peaks) / len(peaks)) / 100.0))
+
+
 def _score_components(attrs: dict, sources: dict, q: StructuredQuery, slug: str) -> dict[str, float]:
     """Compute the raw component dict for one doc."""
     comps: dict[str, float] = {}

@@ -44,3 +44,14 @@ def test_distribution_penalty_zero_for_healthy_or_lowvolume():
     assert scoring._distribution_penalty({"reviewHistogram": {"5": 40}}) == 0.0
     # No histogram → neutral.
     assert scoring._distribution_penalty({}) == 0.0
+
+
+def test_footfall_lift_from_popular_times():
+    pt = {"Mon": [0, 0, 10, 80, 90, 40], "Tue": [0, 0, 20, 70, 100, 30]}
+    val = scoring._footfall_lift({"google": {"popularTimes": pt}})
+    assert 0.0 < val <= 1.0
+
+
+def test_footfall_neutral_when_absent():
+    assert scoring._footfall_lift({"google": {}}) == 0.0
+    assert scoring._footfall_lift({}) == 0.0
