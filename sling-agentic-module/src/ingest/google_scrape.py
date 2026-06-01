@@ -27,7 +27,7 @@ _PINCODE_RE = re.compile(r"\b\d{6}\b")
 
 
 def scrape(query: str, geo: str | None = None, zoom: int = 15,
-           exit_on_inactivity: str = "90s", extra_reviews: bool = False) -> list[IngestedRestaurant]:
+           exit_on_inactivity: str = "60s", extra_reviews: bool = False) -> list[IngestedRestaurant]:
     """Run the gosom binary for a single query string and return parsed records.
 
     geo: optional 'lat,lng' string to bias the search center.
@@ -51,14 +51,15 @@ def scrape(query: str, geo: str | None = None, zoom: int = 15,
             cmd.append("-extra-reviews")
         if geo:
             cmd += ["-geo", geo]
-        # extra_reviews scrolls reviews until inactivity (90s) OR this cap. Popular
+        # extra_reviews scrolls reviews until inactivity (60s) OR this cap. Popular
         # places have thousands of reviews and never go inactive, so the cap MUST
-        # be modest — we only need ~60 diverse reviews + the histogram (emitted
-        # early), not all 5000. A 1-hour cap hung a worker for an hour on one
-        # mega-review place; 240s keeps throughput up while getting plenty.
+        # be modest — we only need ~60 diverse reviews + the histogram (both emitted
+        # in the first ~30-60s), not all 5000. A 1-hour cap hung a worker for an
+        # hour; 240s was still slow on the town/premium tail, so 120s ~doubles
+        # throughput there with negligible loss (we keep only 60 reviews anyway).
         try:
             subprocess.run(cmd, capture_output=True, text=True,
-                           timeout=240 if extra_reviews else 900, check=True)
+                           timeout=120 if extra_reviews else 900, check=True)
         except subprocess.TimeoutExpired:
             if not extra_reviews:
                 raise
