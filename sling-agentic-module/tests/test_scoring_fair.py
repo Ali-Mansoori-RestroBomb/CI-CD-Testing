@@ -90,3 +90,30 @@ def test_review_intelligence_neutral_for_unenriched():
             "cuisines": ["Restaurant"], "geo": {}, "attributes": {}, "sources": {"google": {}}}
     out = scoring.score_one(bare, q)
     assert isinstance(out["score"], float)
+
+
+def test_stage_c_genuine_love_flips_order():
+    """Two docs identical except genuine_love — the loved one MUST win. Isolates
+    the Stage-C term so no pre-existing penalty can incidentally pass this."""
+    q = StructuredQuery(raw="dinner in bandra")
+    base = {"finderSlug": "a", "name": "A", "area": "Bandra", "priceBand": "mid",
+            "cuisines": ["Restaurant"], "geo": {},
+            "attributes": {"genuine_love": 0.0, "enrichment": {"confidence": 0.8}},
+            "sources": {"google": {"rating": 4.2, "reviewCount": 200}}}
+    loved = {**base, "finderSlug": "b", "name": "B",
+             "attributes": {**base["attributes"], "genuine_love": 0.9}}
+    assert scoring.score_one(loved, q)["score"] > scoring.score_one(base, q)["score"]
+
+
+def test_stage_c_gap_discount_drops_inflated():
+    """Two docs identical except sample_implied_rating — the one whose read
+    reviews imply far below its headline (inflated) MUST score lower. Isolates
+    the post-confidence gap_discount term."""
+    q = StructuredQuery(raw="dinner in bandra")
+    base = {"finderSlug": "a", "name": "A", "area": "Bandra", "priceBand": "mid",
+            "cuisines": ["Restaurant"], "geo": {},
+            "attributes": {"sample_implied_rating": 4.3, "enrichment": {"confidence": 0.8}},
+            "sources": {"google": {"rating": 4.4, "reviewCount": 300}}}
+    inflated = {**base, "finderSlug": "b", "name": "B",
+                "attributes": {**base["attributes"], "sample_implied_rating": 2.0}}
+    assert scoring.score_one(inflated, q)["score"] < scoring.score_one(base, q)["score"]
