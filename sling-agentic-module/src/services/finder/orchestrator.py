@@ -316,6 +316,37 @@ _SWEET_CUISINE_REGEX = (
     r"\bcafe\b|café|sweet|mithai|frozen|waffle|creamery|chocolate|confection"
 )
 
+# Stage C — intent → serves_as gate. Maps a query intent to the set of
+# serves_as tags a candidate must overlap. A dessert ask excludes a place whose
+# reviews say it's a savory bakery (serves_as=['bakery_savory']) even when its
+# Google cuisine tag 'Bakery' passed the coarse cuisine pre-filter — the
+# pav-bakery-for-dessert fix. Docs with NO serves_as (un-enriched) are kept.
+_INTENT_SERVES_AS = {
+    "dessert": {"dessert", "ice_cream", "bakery_sweet", "cafe", "drinks_bar"},
+}
+
+
+def intent_serves_as(q: StructuredQuery) -> set[str] | None:
+    """Return the allowed serves_as set for the query's intent, or None when
+    the query carries no gated intent."""
+    if q.raw and _SWEET_INTENT_RE.search(q.raw):
+        return _INTENT_SERVES_AS["dessert"]
+    return None
+
+
+def apply_serves_as_gate(ranked: list[dict], allowed: set[str] | None) -> list[dict]:
+    """Drop candidates whose serves_as is present AND disjoint from `allowed`.
+    Keeps docs with empty/missing serves_as (un-enriched → unknown intent, don't
+    punish). No-op when `allowed` is None."""
+    if not allowed:
+        return ranked
+    kept = []
+    for d in ranked:
+        sa = set((d.get("attributes") or {}).get("serves_as") or [])
+        if not sa or (sa & allowed):
+            kept.append(d)
+    return kept
+
 
 def relax_sweet(filt: dict[str, Any]) -> dict[str, Any]:
     """Drop the dessert-cuisine restriction — fallback for dessert-thin areas so
@@ -824,6 +855,17 @@ async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
         user_lat=req.context.lat,
         user_lng=req.context.lng,
     )
+
+    # Stage C — serves_as intent gate. Refines the pool to places reviewers say
+    # are actually for this intent (kills the savory-bakery-for-dessert class).
+    # Relax (skip the gate) rather than return no_match if it empties the slate.
+    _allowed = intent_serves_as(q)
+    if _allowed:
+        gated = apply_serves_as_gate(ranked, _allowed)
+        if gated:
+            ranked = gated
+        else:
+            relaxed_steps.append("serves_as relaxed")
 
     # v3.2 — Open-now post-filter (A2.2). When user said "tonight", "right
     # now", "open now", "1 am", etc., we drop ranked picks that are
