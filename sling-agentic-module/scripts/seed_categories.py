@@ -43,6 +43,39 @@ CATEGORY_QUERIES = [
     "hookah lounge",
 ]
 
+# Premium / luxury place-types — restaurants the "restaurants" scrape misses because
+# they present as bars, lounges, or upscale dining rather than casual "restaurants".
+# All 18 entries are distinct (no duplicates).
+LUXURY_QUERIES = [
+    "fine dining",
+    "rooftop restaurant",
+    "cocktail bar",
+    "lounge",
+    "european restaurant",
+    "italian restaurant",
+    "japanese restaurant",
+    "sushi",
+    "steakhouse",
+    "mediterranean restaurant",
+    "pan asian",
+    "thai restaurant",
+    "wine bar",
+    "microbrewery",
+    "gastropub",
+    "tapas",
+    "patisserie",
+    "buffet",
+]
+
+# Slice = the 5-area premium belt used for the luxury pilot run.
+SLICE_AREAS = [
+    "Bandra West",
+    "Bandra East",
+    "Khar West",
+    "Juhu",
+    "Powai",
+]
+
 # Pilot = all MMR areas + the top dense zones. Validate Mira Road, then go citywide
 # (just pass a wider area list — no code change).
 PILOT_AREAS = [
@@ -77,19 +110,32 @@ async def _mark_done(db, area: str, category: str, count: int) -> None:
     )
 
 
-async def seed_area_categories(db, area: str, force: bool = False) -> int:
+async def seed_area_categories(
+    db,
+    area: str,
+    force: bool = False,
+    queries: list | None = None,
+    extra_reviews: bool = False,
+) -> int:
     """Scrape every missing category for one area through the Google -> dedup ->
     persist pipeline. Skips (area, category) pairs already checkpointed unless
     `force`. A single failed category is logged and skipped (NOT checkpointed, so a
-    resume retries it) and never aborts the rest. Returns total docs upserted."""
+    resume retries it) and never aborts the rest. Returns total docs upserted.
+
+    queries: override the category list (defaults to CATEGORY_QUERIES).
+    extra_reviews: pass True for luxury runs to pull deep review sets from Google.
+    """
+    active_queries = queries if queries is not None else CATEGORY_QUERIES
     total = 0
-    for cat in CATEGORY_QUERIES:
+    for cat in active_queries:
         if not force and await _is_done(db, area, cat):
             log.info("[%s/%s] skip (already done)", area, cat)
             continue
         query = f"{cat} in {area} mumbai"
         try:
-            records = await asyncio.to_thread(google_scrape.scrape, query, None, 15, "90s")
+            records = await asyncio.to_thread(
+                google_scrape.scrape, query, None, 15, "90s", extra_reviews
+            )
         except Exception as e:
             log.warning("[%s/%s] scrape failed, will retry next run: %s", area, cat, e)
             continue
@@ -114,6 +160,10 @@ async def main() -> None:
     parser = argparse.ArgumentParser(description="Backfill missing Google categories.")
     parser.add_argument("--area", help="Single area to backfill")
     parser.add_argument("--pilot", action="store_true", help="Run all PILOT_AREAS (MMR + dense)")
+    parser.add_argument("--luxury", action="store_true",
+                        help="Use LUXURY_QUERIES instead of CATEGORY_QUERIES (pulls deep reviews)")
+    parser.add_argument("--slice", action="store_true",
+                        help="Use SLICE_AREAS (5-area premium belt) instead of PILOT_AREAS")
     parser.add_argument("--force", action="store_true", help="Re-run already-checkpointed pairs")
     parser.add_argument("--list-pilot", action="store_true", help="Print the pilot area list and exit")
     args = parser.parse_args()
@@ -135,14 +185,30 @@ async def main() -> None:
     client = AsyncIOMotorClient(mongo_uri, tlsCAFile=certifi.where())
     db = client.get_default_database()
 
-    areas = PILOT_AREAS if args.pilot else ([args.area] if args.area else None)
+    # --luxury swaps the query list; --slice swaps the area list. Composable.
+    active_queries = LUXURY_QUERIES if args.luxury else None   # None → seed_area_categories uses CATEGORY_QUERIES
+    extra_reviews = args.luxury  # luxury run pulls deep review set
+
+    if args.slice:
+        areas = list(SLICE_AREAS)
+    elif args.pilot:
+        areas = list(PILOT_AREAS)
+    elif args.area:
+        areas = [args.area]
+    else:
+        areas = None
     if not areas:
-        parser.error("specify --area, --pilot, or --list-pilot")
+        parser.error("specify --area, --pilot, --slice, or --list-pilot")
 
     grand = 0
     for area in areas:
         try:
-            n = await seed_area_categories(db, area, force=args.force)
+            n = await seed_area_categories(
+                db, area,
+                force=args.force,
+                queries=active_queries,
+                extra_reviews=extra_reviews,
+            )
             grand += n
             log.info("[%s] done, %d upserted", area, n)
         except Exception as e:

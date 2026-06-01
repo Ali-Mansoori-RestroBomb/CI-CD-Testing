@@ -1,6 +1,7 @@
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
 from mongomock_motor import AsyncMongoMockClient
+import scripts.seed_categories as sc
 from scripts.seed_categories import (
     CATEGORY_QUERIES, PILOT_AREAS, _is_done, _mark_done,
 )
@@ -84,6 +85,24 @@ def test_seed_area_categories_scrapes_each_checkpoints_and_skips_done():
             assert total3 == len(CATEGORY_QUERIES)
             assert len(queries) == len(CATEGORY_QUERIES)
     asyncio.run(go())
+
+
+def test_luxury_queries_present_and_deduped():
+    assert hasattr(sc, "LUXURY_QUERIES")
+    q = sc.LUXURY_QUERIES
+    assert len(q) >= 12
+    assert len(q) == len(set(q))             # deduped
+    for must in ("fine dining", "cocktail bar", "rooftop restaurant"):
+        assert must in q
+
+
+def test_slice_areas_are_the_four_belt():
+    assert hasattr(sc, "SLICE_AREAS")
+    s = sc.SLICE_AREAS
+    assert any("Bandra" in a for a in s)
+    assert any("Khar" in a for a in s)
+    assert any("Juhu" in a for a in s)
+    assert any("Powai" in a for a in s)
 
 
 def test_seed_area_categories_skips_a_failed_scrape_without_aborting():
