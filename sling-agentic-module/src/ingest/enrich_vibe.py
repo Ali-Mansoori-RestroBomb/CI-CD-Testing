@@ -109,6 +109,7 @@ _NEGATIVE_SIGNALS_VOCAB = [
 _SERVES_AS_VOCAB = [
     "dessert", "ice_cream", "savory_snack", "street_food", "full_meal",
     "cafe", "drinks_bar", "bakery_sweet", "bakery_savory",
+    "fine_dining", "date_night", "special_occasion",
 ]
 
 
@@ -118,6 +119,17 @@ def _clean_unit(val, lo: float = 0.0, hi: float = 1.0):
         return max(lo, min(hi, float(val)))
     except (TypeError, ValueError):
         return None
+
+
+_PRICE_TIER_VOCAB = {"value", "mid", "premium", "luxury"}
+
+
+def _clean_price_tier(val) -> str | None:
+    """Lowercase + guard against values outside the closed price-tier vocab."""
+    if not isinstance(val, str):
+        return None
+    s = val.strip().lower()
+    return s if s in _PRICE_TIER_VOCAB else None
 
 
 _USER_TPL = """Restaurant: {name}
@@ -150,6 +162,8 @@ Extract these fields. Return STRICT JSON in this exact shape:
   "gem_signal": 0.0,
   "serves_as": [],
   "sample_implied_rating": null,
+  "price_tier": null,
+  "price_per_head_inr": null,
   "confidence": 0.0,
   "why": ""
 }}
@@ -186,13 +200,17 @@ FIELD RULES:
 
 - reviewer_cohort_quality: a single float 0.0-1.0 estimating what fraction of the reviews come from trusted reviewer cohorts (long-history Zomato users, Google Local Guides, food critics) vs first-time reviewers. If you can't tell from the review text alone, default 0.5. If reviews look like marketing-bot text or one-line spam, drop to 0.2. If reviews are long, specific, and detail-rich (suggesting experienced reviewers), boost to 0.7-0.8.
 
-- genuine_love: 0.0-1.0. How GENUINELY loved is this place, from the review TEXT (not the star number)? Specific, emotional, dish-named raving scores high — including Hinglish love markers: swaad, lajawab, mast, ekdum, yaad aata hai, paisa vasool, "best X I've had", "drove far for it". Flat generic "good food, nice place" or marketing-bot text scores low.
+- genuine_love: 0.0-1.0. How GENUINELY loved is this place, from the review TEXT (not the star number)? Specific, emotional, dish-named raving scores high — including Hinglish love markers: swaad, lajawab, mast, ekdum, yaad aata hai, paisa vasool, "best X I've had", "drove far for it". Also premium/fine-dining love markers: impeccable/attentive service, exquisite/artful plating, plated beautifully, worth the splurge, worth every rupee, occasion-worthy, world-class, curated, intimate, exceptional wine/cocktails, memorable experience. Flat generic "good food, nice place" or marketing-bot text scores low.
 
 - gem_signal: 0.0-1.0. Is this an under-discovered HIDDEN GEM? High when reviewers say hidden gem / underrated / chhupa rustam / hole-in-the-wall / local secret / "no one knows about this" / paisa vasool, AND the love is disproportionate to its fame. Low for an obvious well-known chain.
 
-- serves_as: CLOSED VOCABULARY — what people actually GO there for (use the dishes + reviews, NOT the Google category): dessert, ice_cream, savory_snack, street_food, full_meal, cafe, drinks_bar, bakery_sweet, bakery_savory. A bakery known for pav/bread/khari/samosa is bakery_savory + savory_snack (NOT dessert). A place known for kulfi/falooda/cakes/pastries/ice cream is dessert / ice_cream / bakery_sweet. A sit-down meal spot is full_meal. Pick 1-3.
+- serves_as: CLOSED VOCABULARY — what people actually GO there for (use the dishes + reviews, NOT the Google category): dessert, ice_cream, savory_snack, street_food, full_meal, cafe, drinks_bar, bakery_sweet, bakery_savory. A bakery known for pav/bread/khari/samosa is bakery_savory + savory_snack (NOT dessert). A place known for kulfi/falooda/cakes/pastries/ice cream is dessert / ice_cream / bakery_sweet. A sit-down meal spot is full_meal. Pick 1-3. Premium/occasion tags: fine_dining (a sit-down place reviewers treat as a destination/experience — refined cooking, attentive service), date_night (romantic/intimate, good for couples), special_occasion (anniversaries/celebrations). IMPORTANT: fine_dining describes the EXPERIENCE, not the price — a place can be fine_dining AND value/mid OR premium/luxury. Tag what reviewers actually go there for.
 
 - sample_implied_rating: 1.0-5.0. Based ONLY on the review texts given, what overall rating do they imply? (Used to spot cherry-picked reviews.)
+
+- price_tier: value/mid/premium/luxury, inferred from review price language + any ₹ amounts. cheap/affordable/'paisa vasool' → value; mid-range → mid; 'pricey but worth it'/'a bit expensive' → premium; 'splurge'/'fine dining'/'₹5000 for two'/'special occasion spend' → luxury. null if reviews say nothing about price.
+
+- price_per_head_inr: integer ₹ per person, estimated from review price mentions ('₹2000 for two' → 1000; 'cocktails ₹700') — null if no price signal.
 
 - confidence: 0.3-0.5 for thin signals, 0.6-0.8 for multiple consistent cues, 0.9+ only when the reviews are explicit and consistent.
 
@@ -291,7 +309,51 @@ Reviews mention "best mutton biryani in Mahim", "kebabs are unreal — galouti m
   "why": "Bohri + halal explicit; biryani & galouti specifics dominate reviews; multi-reviewer rudeness flag."
 }}
 
-Example F — vague single-line review:
+Example F — a Bandra modern-European fine-diner (luxury):
+Reviews mention "impeccable service, every course was a work of art", "exquisite plating — the seared foie gras looked like a painting", "tasting menu is worth every rupee, a truly memorable experience", "curated wine list with exceptional somm guidance", "intimate setting, perfect for an anniversary dinner", "yes it's expensive — ₹7000 for two but completely occasion-worthy", "world-class cooking in Mumbai finally".
+→ {{
+  "ambience": ["romantic","classy","quiet"], "dj": false, "live_music": false,
+  "bar": true, "outdoor": false, "seating_type": "table",
+  "noise_level": "quiet", "group_friendly": false,
+  "signature_dishes": ["tasting menu","seared foie gras"],
+  "activities": [], "audience": ["couples","young_professionals"],
+  "specialty_cuisine": "french-bistro",
+  "dietary_nuance": ["has_meat_options"],
+  "indian_occasions": ["anniversary_couple","first_date"],
+  "negative_signals": [],
+  "specialty_strength": {{"french-bistro": 0.9, "continental": 0.75}},
+  "reviewer_cohort_quality": 0.8,
+  "genuine_love": 0.85, "gem_signal": 0.2,
+  "serves_as": ["fine_dining","date_night","special_occasion"],
+  "sample_implied_rating": 4.8,
+  "price_tier": "luxury", "price_per_head_inr": 3500,
+  "confidence": 0.92,
+  "why": "Impeccable service + exquisite plating + ₹7000 for two + tasting menu = luxury fine-dining destination."
+}}
+
+Example G — a mid-priced romantic Italian (fine_dining ≠ luxury):
+Reviews mention "lovely intimate atmosphere, perfect for a date", "the pasta is hand-rolled, clearly artful cooking", "attentive staff who remember your name", "we went for our anniversary — felt special without breaking the bank", "₹2400 for two including wine, great value for the experience", "not the cheapest but worth it for the vibe and quality".
+→ {{
+  "ambience": ["romantic","cozy","aesthetic"], "dj": false, "live_music": false,
+  "bar": true, "outdoor": false, "seating_type": "table",
+  "noise_level": "moderate", "group_friendly": false,
+  "signature_dishes": ["hand-rolled pasta","tiramisu"],
+  "activities": [], "audience": ["couples","young_professionals"],
+  "specialty_cuisine": "italian-trattoria",
+  "dietary_nuance": ["has_meat_options"],
+  "indian_occasions": ["anniversary_couple","first_date"],
+  "negative_signals": [],
+  "specialty_strength": {{"italian-trattoria": 0.85}},
+  "reviewer_cohort_quality": 0.7,
+  "genuine_love": 0.78, "gem_signal": 0.45,
+  "serves_as": ["fine_dining","date_night","full_meal"],
+  "sample_implied_rating": 4.6,
+  "price_tier": "premium", "price_per_head_inr": 1200,
+  "confidence": 0.88,
+  "why": "Intimate + attentive service + ₹2400 for two = fine_dining experience at a premium (not luxury) price."
+}}
+
+Example H — vague single-line review:
 Reviews say "nice place" and "ok food".
 → {{
   "ambience": [], "dj": false, "live_music": false,
@@ -304,6 +366,7 @@ Reviews say "nice place" and "ok food".
   "negative_signals": [],
   "specialty_strength": {{}},
   "reviewer_cohort_quality": 0.3,
+  "price_tier": null, "price_per_head_inr": null,
   "confidence": 0.2, "why": "Reviews too thin to extract anything specific."
 }}
 
@@ -461,14 +524,21 @@ def _to_attrs(data: dict, source_tag: str, review_ids: list[str]) -> EnrichedAtt
         # v4 — Review-Intelligence layer (fair ranking)
         genuine_love=_clean_unit(data.get("genuine_love")) or 0.0,
         gem_signal=_clean_unit(data.get("gem_signal")) or 0.0,
-        serves_as=_clean_str_list(data.get("serves_as"), vocab=_SERVES_AS_VOCAB, max_n=4),
+        serves_as=_clean_str_list(data.get("serves_as"), vocab=_SERVES_AS_VOCAB, max_n=6),
         sample_implied_rating=_clean_unit(data.get("sample_implied_rating"), 1.0, 5.0),
+        # v5 — Premium/luxury pricing layer
+        price_tier=_clean_price_tier(data.get("price_tier")),
+        price_per_head_inr=(
+            int(data["price_per_head_inr"])
+            if isinstance(data.get("price_per_head_inr"), (int, float))
+            else None
+        ),
         enrichment=EnrichmentMeta(
             source=source_tag,
             confidence=float(data.get("confidence", 0.5)),
             sampled_review_ids=review_ids,
             enriched_at=datetime.utcnow(),
-            schema_version="v4",
+            schema_version="v5",
         ),
     )
 
@@ -499,7 +569,7 @@ def _call_groq(name: str, area: str, reviews: list[str]) -> dict | None:
         ],
         temperature=0.2,
         response_format={"type": "json_object"},  # Groq supports OpenAI-compat JSON mode
-        max_tokens=1100,  # v3 schema added 5 fields + larger few-shots → headroom
+        max_tokens=1500,  # v5 schema added 2 price fields + 2 premium few-shots → headroom
     )
     return _parse_json_response(resp.choices[0].message.content)
 
@@ -525,7 +595,7 @@ def _call_anthropic(name: str, area: str, reviews: list[str]) -> dict | None:
     client = anthropic.Anthropic(api_key=api_key)
     msg = client.messages.create(
         model=ANTHROPIC_MODEL,
-        max_tokens=1100,  # v3 schema added 5 fields + larger few-shots → headroom
+        max_tokens=1500,  # v5 schema added 2 price fields + 2 premium few-shots → headroom
         system=_SYSTEM,
         messages=[{"role": "user", "content": _build_prompt(name, area, reviews)}],
     )

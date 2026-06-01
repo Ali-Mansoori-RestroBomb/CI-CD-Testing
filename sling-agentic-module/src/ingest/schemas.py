@@ -137,6 +137,21 @@ class EnrichedAttributes(BaseModel):
         description="1-5: the rating the SAMPLED reviews imply — for the gap test "
         "(if much higher than the true average, the visible reviews are cherry-picked).",
     )
+    # ── v5 additions (2026-06-01) — premium/luxury pricing layer ────────────
+    price_tier: Optional[Literal["value", "mid", "premium", "luxury"]] = Field(
+        default=None,
+        description=(
+            "Inferred price tier from review language: value / mid / premium / luxury. "
+            "Null if reviews say nothing about price."
+        ),
+    )
+    price_per_head_inr: Optional[int] = Field(
+        default=None,
+        description=(
+            "Estimated spend per person in INR, derived from review price mentions "
+            "('₹2000 for two' → 1000). Null if no price signal in reviews."
+        ),
+    )
     enrichment: EnrichmentMeta = Field(default_factory=EnrichmentMeta)
 
 
