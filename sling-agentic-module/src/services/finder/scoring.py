@@ -67,6 +67,18 @@ _SWEET_CUISINE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# ── P4 (2026-06-01) — Experience-intent detection ──────────────────────────
+# Fires when the query expresses fine-dining / romantic / occasion intent.
+# Mirrors _SWEET_QUERY_RE: a regex over q.raw + an occasion-check fallback.
+_EXPERIENCE_QUERY_RE = re.compile(
+    r"\b(?:fine[\s-]*dining|fine[\s-]*dine|romantic|date[\s-]*night|anniversary|"
+    r"special occasion|intimate dinner|candlelight|tasting menu|chef'?s table|upscale)\b",
+    re.IGNORECASE,
+)
+_EXPERIENCE_SERVES = {"fine_dining", "date_night", "special_occasion"}
+_ROMANTIC_AMBIENCE = {"romantic", "classy", "cozy", "intimate", "quiet"}
+_PRICE_ORDINAL = {"value": 0, "mid": 1, "premium": 2, "luxury": 3}
+
 
 def _rooftop_boost(doc: dict, q: StructuredQuery) -> float:
     if not (q.raw and _ROOFTOP_QUERY_RE.search(q.raw)):
@@ -127,6 +139,36 @@ def _sweet_boost(doc: dict, q: StructuredQuery) -> float:
     return 2.0
 
 
+def _experience_fit(attrs: dict, q) -> float:
+    """1.0 when the query wants a fine-dining/occasion experience and the doc's
+    serves_as says it IS one; 0.5 on romantic-ambience-only match; 0.0 otherwise
+    or when the query has no experience intent / doc un-enriched."""
+    has_intent = bool(q.raw and _EXPERIENCE_QUERY_RE.search(q.raw)) or \
+        getattr(q, "occasion", None) in ("date", "celebration")
+    if not has_intent:
+        return 0.0
+    serves = {s for s in (attrs.get("serves_as") or [])}
+    if serves & _EXPERIENCE_SERVES:
+        return 1.0
+    ambience = {a for a in (attrs.get("ambience") or [])}
+    if ambience & _ROMANTIC_AMBIENCE:
+        return 0.5
+    return 0.0
+
+
+def _price_fit(attrs: dict, q) -> float:
+    """Bidirectional price match. +lift toward the user's price_intent, small
+    demerit for the opposite extreme. 0.0 when no price_intent or no price_tier."""
+    intent = getattr(q, "price_intent", None)
+    tier = attrs.get("price_tier")
+    if not intent or tier not in _PRICE_ORDINAL:
+        return 0.0
+    if intent == "cheap":
+        return {"value": 1.0, "mid": 0.5, "premium": -0.2, "luxury": -0.5}[tier]
+    # premium
+    return {"luxury": 1.0, "premium": 0.7, "mid": -0.2, "value": -0.5}[tier]
+
+
 OCCASION_WEIGHTS = {
     "date":        {"ambience": 0.50, "music": 0.05, "bar": 0.10, "outdoor": 0.15, "quiet": 0.20, "group": 0.00},
     "drinks":      {"ambience": 0.15, "music": 0.20, "bar": 0.40, "outdoor": 0.10, "quiet": 0.00, "group": 0.15},
@@ -180,6 +222,12 @@ DISTANCE_HARD_RADIUS_KM = 8.0   # area-less queries hard-exclude beyond this
 # etc. vibe axis) — distinct from comps["occasion_fit"] which keys on
 # q.indian_occasion membership.  Neutral (0.0) when q.occasion is None.
 OCCASION_VIBE_WEIGHT = 1.5
+
+# ── P4 (2026-06-01) — Dual-axis ranking weights ────────────────────────────
+# Both are post-confidence additive boosts (mirror _sweet_boost/_flavor_boost).
+# Both are zero-by-default for plain value-segment / no-intent queries.
+EXPERIENCE_FIT_WEIGHT = 3.0   # fine-dining / occasion / romantic intent
+PRICE_FIT_WEIGHT = 2.5        # bidirectional: cheap → lifts value/mid; premium → lifts luxury/premium
 
 # ── Stage C (2026-06-01) — Fair-ranking / Review-Intelligence weights ──
 GENUINE_LOVE_WEIGHT = 4.0          # heaviest QUALITY term — replaces naive stars
@@ -575,6 +623,11 @@ def _score_components(attrs: dict, sources: dict, q: StructuredQuery, slug: str,
     comps["gap_discount"] = _gap_discount(attrs, sources)
     comps["distribution_penalty"] = _distribution_penalty(doc)
 
+    # P4 — dual-axis ranking: raw (pre-weight) values stored in breakdown
+    # so callers can read breakdown["experience_fit"] / breakdown["price_fit"].
+    comps["experience_fit"] = _experience_fit(attrs, q)
+    comps["price_fit"] = _price_fit(attrs, q)
+
     return comps
 
 
@@ -732,6 +785,14 @@ def score_one(
     occasion_vibe_factor = OCCASION_VIBE_WEIGHT * _occasion_vibe_factor(attrs, q)
     score += occasion_vibe_factor
 
+    # P4 — dual-axis ranking (post-confidence). Two independent axes:
+    # - experience_fit: fine-dining/occasion/romantic intent × doc serves_as/ambience
+    # - price_fit: bidirectional cheap/premium intent × doc price_tier
+    # Raw values already stored in comps (breakdown); weighted deltas added to score.
+    experience_factor = EXPERIENCE_FIT_WEIGHT * comps["experience_fit"]
+    price_factor = PRICE_FIT_WEIGHT * comps["price_fit"]
+    score += experience_factor + price_factor
+
     # Stage C deterministic fake-resistance + quality floor — added AFTER the
     # confidence multiplier (like distance/festival): these come from rating,
     # histogram, and popularTimes, not the LLM's vibe read, so a low-confidence
@@ -756,6 +817,8 @@ def score_one(
         "flavor_boost": flavor_factor,
         "sweet_boost": sweet_factor,
         "occasion_vibe_fit": occasion_vibe_factor,
+        "experience_fit": experience_factor,
+        "price_fit": price_factor,
         "review_intelligence": ri_factor,
         "enrichment_conf": enrich_conf,
         "breakdown": comps,
