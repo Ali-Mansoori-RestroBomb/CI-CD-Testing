@@ -135,12 +135,6 @@ def _booking_urls(doc: dict) -> BookingUrls:
         # /mumbai/anant-ashram-1-vile-parle-west/info — prepend domain.
         zomato_url = f"https://www.zomato.com{z_rel}" if z_rel.startswith("/") else z_rel
 
-    # ── Zomato search fallback (always available — search by name+area) ──
-    zomato_search = None
-    if name:
-        q = quote_plus(f"{name} {area}".strip())
-        zomato_search = f"https://www.zomato.com/mumbai/restaurants?q={q}"
-
     # ── EazyDiner direct (when match_eazydiner.py matched a page) ──
     eazydiner_url = None
     ed_rel = eazydiner.get("url")
@@ -149,11 +143,20 @@ def _booking_urls(doc: dict) -> BookingUrls:
             f"https://www.eazydiner.com{ed_rel}" if ed_rel.startswith("/") else ed_rel
         )
 
-    # ── EazyDiner search fallback ──────────────────────────────────
+    # ── The place's own website (menu / booking) ───────────────────
+    # The high-value universal link for the ~90% with no direct Zomato page.
+    # Replaces the old confusing "Book on Zomato" search-redirect.
+    website = None
+    site = (google.get("website") or "").strip()
+    if site.startswith("http"):
+        website = site
+
+    # NOTE (2026-06-02): the Zomato/EazyDiner *search* fallbacks are GONE — they
+    # dropped users on a search-results PAGE (bad UX). Places without a direct
+    # Zomato/EazyDiner page now use Call + Directions + exact Google Maps + Website.
+    # Real Zomato deep-links are a separate A1.2 backfill.
+    zomato_search = None
     eazydiner_search = None
-    if name:
-        q = quote_plus(name)
-        eazydiner_search = f"https://www.eazydiner.com/mumbai/restaurants?q={q}"
 
     # ── WhatsApp share — pre-filled with our finder deep link ──────
     whatsapp_share = None
@@ -170,12 +173,13 @@ def _booking_urls(doc: dict) -> BookingUrls:
     return BookingUrls(
         tel=tel,
         directions=directions,
-        zomato=zomato_url,
-        zomato_search=zomato_search,
-        eazydiner=eazydiner_url,
-        eazydiner_search=eazydiner_search,
-        whatsapp_share=whatsapp_share,
         google_maps=google_maps,
+        website=website,
+        zomato=zomato_url,
+        eazydiner=eazydiner_url,
+        whatsapp_share=whatsapp_share,
+        zomato_search=zomato_search,        # deprecated — always None now
+        eazydiner_search=eazydiner_search,  # deprecated — always None now
     )
 
 

@@ -166,12 +166,15 @@ class BookingUrls(BaseModel):
     """
     tel: Optional[str] = None              # tel:+91xxxxxxxxxx (Call)
     directions: Optional[str] = None       # Google Maps directions deep link
-    zomato: Optional[str] = None           # zomato.com/mumbai/<slug>/info — direct page (high quality)
-    zomato_search: Optional[str] = None    # zomato.com search fallback (when no direct URL)
+    google_maps: Optional[str] = None      # exact-place Google Maps link (place_id) — universal, 100% coverage
+    website: Optional[str] = None          # the place's own website (menu/booking) — ~34% coverage
+    zomato: Optional[str] = None           # zomato.com/mumbai/<slug>/info — direct page (high quality, ~10%)
     eazydiner: Optional[str] = None        # eazydiner.com direct page (match_eazydiner.py) — high quality
-    eazydiner_search: Optional[str] = None # EazyDiner search fallback
     whatsapp_share: Optional[str] = None   # wa.me/?text=... preformatted share link
-    google_maps: Optional[str] = None      # Plain Google Maps place link
+    # DEPRECATED (2026-06-02): the *_search fields dumped users on a confusing
+    # search-results page. No longer emitted — kept for response back-compat only.
+    zomato_search: Optional[str] = None
+    eazydiner_search: Optional[str] = None
 
 
 class RestaurantOut(BaseModel):
