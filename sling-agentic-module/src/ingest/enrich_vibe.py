@@ -106,6 +106,18 @@ _NEGATIVE_SIGNALS_VOCAB = [
     "closed_unannounced",
     "hygiene_concerns",
 ]
+_SERVES_AS_VOCAB = [
+    "dessert", "ice_cream", "savory_snack", "street_food", "full_meal",
+    "cafe", "drinks_bar", "bakery_sweet", "bakery_savory",
+]
+
+
+def _clean_unit(val, lo: float = 0.0, hi: float = 1.0):
+    """Clamp a number to [lo, hi]; return None on non-numeric (caller defaults)."""
+    try:
+        return max(lo, min(hi, float(val)))
+    except (TypeError, ValueError):
+        return None
 
 
 _USER_TPL = """Restaurant: {name}
@@ -133,6 +145,10 @@ Extract these fields. Return STRICT JSON in this exact shape:
   "negative_signals": [],
   "specialty_strength": {{}},
   "reviewer_cohort_quality": 0.5,
+  "genuine_love": 0.0,
+  "gem_signal": 0.0,
+  "serves_as": [],
+  "sample_implied_rating": null,
   "confidence": 0.0,
   "why": ""
 }}
@@ -166,6 +182,14 @@ FIELD RULES:
 - specialty_strength: a JSON dict mapping cuisine to confidence 0.0-1.0. ONLY include cuisines that reviews verify with specific dish-level praise. Example: a place serving 5 cuisines where only the Malvani gets praised in detail → {{"malvani": 0.85}}. If reviews praise the Mughlai AND the Chinese with specifics → {{"mughlai": 0.8, "chinese": 0.7}}. Empty dict {{}} when reviews don't get into cuisine-specific dish praise. This is a sparse map — most fields stay empty.
 
 - reviewer_cohort_quality: a single float 0.0-1.0 estimating what fraction of the reviews come from trusted reviewer cohorts (long-history Zomato users, Google Local Guides, food critics) vs first-time reviewers. If you can't tell from the review text alone, default 0.5. If reviews look like marketing-bot text or one-line spam, drop to 0.2. If reviews are long, specific, and detail-rich (suggesting experienced reviewers), boost to 0.7-0.8.
+
+- genuine_love: 0.0-1.0. How GENUINELY loved is this place, from the review TEXT (not the star number)? Specific, emotional, dish-named raving scores high — including Hinglish love markers: swaad, lajawab, mast, ekdum, yaad aata hai, paisa vasool, "best X I've had", "drove far for it". Flat generic "good food, nice place" or marketing-bot text scores low.
+
+- gem_signal: 0.0-1.0. Is this an under-discovered HIDDEN GEM? High when reviewers say hidden gem / underrated / chhupa rustam / hole-in-the-wall / local secret / "no one knows about this" / paisa vasool, AND the love is disproportionate to its fame. Low for an obvious well-known chain.
+
+- serves_as: CLOSED VOCABULARY — what people actually GO there for (use the dishes + reviews, NOT the Google category): dessert, ice_cream, savory_snack, street_food, full_meal, cafe, drinks_bar, bakery_sweet, bakery_savory. A bakery known for pav/bread/khari/samosa is bakery_savory + savory_snack (NOT dessert). A place known for kulfi/falooda/cakes/pastries/ice cream is dessert / ice_cream / bakery_sweet. A sit-down meal spot is full_meal. Pick 1-3.
+
+- sample_implied_rating: 1.0-5.0. Based ONLY on the review texts given, what overall rating do they imply? (Used to spot cherry-picked reviews.)
 
 - confidence: 0.3-0.5 for thin signals, 0.6-0.8 for multiple consistent cues, 0.9+ only when the reviews are explicit and consistent.
 
@@ -222,6 +246,8 @@ Reviews mention "amazing bombil fry", "best surmai curry in Vile Parle", "Malvan
   "negative_signals": ["slow_service"],
   "specialty_strength": {{"malvani": 0.92}},
   "reviewer_cohort_quality": 0.7,
+  "genuine_love": 0.8, "gem_signal": 0.55,
+  "serves_as": ["full_meal"], "sample_implied_rating": 4.6,
   "confidence": 0.9,
   "why": "Multiple reviews call out Malvani specifics — bombil, surmai, kombdi vade; family tone strong."
 }}
@@ -428,12 +454,17 @@ def _to_attrs(data: dict, source_tag: str, review_ids: list[str]) -> EnrichedAtt
         reviewer_cohort_quality=_clean_cohort_quality(
             data.get("reviewer_cohort_quality", 0.5)
         ),
+        # v4 — Review-Intelligence layer (fair ranking)
+        genuine_love=_clean_unit(data.get("genuine_love")) or 0.0,
+        gem_signal=_clean_unit(data.get("gem_signal")) or 0.0,
+        serves_as=_clean_str_list(data.get("serves_as"), vocab=_SERVES_AS_VOCAB, max_n=4),
+        sample_implied_rating=_clean_unit(data.get("sample_implied_rating"), 1.0, 5.0),
         enrichment=EnrichmentMeta(
             source=source_tag,
             confidence=float(data.get("confidence", 0.5)),
             sampled_review_ids=review_ids,
             enriched_at=datetime.utcnow(),
-            schema_version="v3",
+            schema_version="v4",
         ),
     )
 
