@@ -1,4 +1,5 @@
 import math
+from src.services.finder import scoring
 from src.services.finder.scoring import (
     occasion_fit, blended_public_quality, score_one, OCCASION_WEIGHTS,
     _flavor_boost,
@@ -71,7 +72,9 @@ def test_score_one_is_finite_with_no_public_quality():
     assert isinstance(s["score"], float)
     # cohort_quality default 0.5 × 1.0 weight + recency 0.5 × 1.0 → ~1.0 raw,
     # damped by enrichment_conf 0.8 → ~0.8.
-    assert 0.0 <= s["score"] < 2.0
+    # P0.2 adds occasion_vibe_fit (up to 1.5 * 0.81 ≈ 1.215 for cozy/quiet/date)
+    # post-confidence, so the ceiling is raised accordingly.
+    assert 0.0 <= s["score"] < 4.0
 
 
 def test_sweet_boost_lifts_dessert_cuisine_only_on_sweet_query():
@@ -97,3 +100,27 @@ def test_sweet_boost_ignores_dessert_words_in_the_name():
     sweet_q = StructuredQuery(raw="dessert in mira road")
     assert _sweet_boost(bar, sweet_q) == 0.0      # name match must NOT boost
     assert _sweet_boost(real_cafe, sweet_q) == 2.0  # cuisine match boosts
+
+
+# ── P0.2 — occasion_vibe_fit wired into live score_one ────────────────────────
+
+def _doc_vibe(slug, ambience, noise, dj=False):
+    return {"finderSlug": slug, "name": slug, "area": "Bandra", "priceBand": "mid",
+            "cuisines": ["Restaurant"], "geo": {},
+            "attributes": {"ambience": ambience, "noise_level": noise, "dj": dj,
+                           "enrichment": {"confidence": 0.8}},
+            "sources": {"google": {"rating": 4.2, "reviewCount": 200}}}
+
+
+def test_occasion_vibe_lifts_cozy_quiet_on_date():
+    q = StructuredQuery(raw="romantic dinner", occasion="date")
+    cozy = _doc_vibe("cozy", ["romantic", "cozy"], "quiet")
+    loud = _doc_vibe("loud", ["lively"], "loud", dj=True)
+    assert scoring.score_one(cozy, q)["score"] > scoring.score_one(loud, q)["score"]
+
+
+def test_occasion_vibe_neutral_when_no_occasion():
+    q = StructuredQuery(raw="dinner")  # occasion None
+    cozy = _doc_vibe("cozy", ["romantic", "cozy"], "quiet")
+    out = scoring.score_one(cozy, q)
+    assert out["breakdown"].get("occasion_vibe_fit", 0.0) == 0.0 or out.get("occasion_vibe_fit", 0.0) == 0.0

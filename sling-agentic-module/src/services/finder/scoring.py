@@ -175,6 +175,12 @@ DISTANCE_FAR_PENALTY_PER_KM = -1.0
 DISTANCE_MAX_PENALTY = -6.0     # cap so distance can't dominate quality
 DISTANCE_HARD_RADIUS_KM = 8.0   # area-less queries hard-exclude beyond this
 
+# ── P0.2 (2026-06-01) — Occasion vibe fit weight ──────────────────────────────
+# Additive post-confidence term keyed on q.occasion (the "date"/"celebration"/
+# etc. vibe axis) — distinct from comps["occasion_fit"] which keys on
+# q.indian_occasion membership.  Neutral (0.0) when q.occasion is None.
+OCCASION_VIBE_WEIGHT = 1.5
+
 # ── Stage C (2026-06-01) — Fair-ranking / Review-Intelligence weights ──
 GENUINE_LOVE_WEIGHT = 4.0          # heaviest QUALITY term — replaces naive stars
 GEM_BONUS_WEIGHT = 2.5             # gated to the moderate review band
@@ -267,6 +273,31 @@ def _first_party_lift(slug: str) -> float:
     prefetched distinct-tagger lift, or 0.0 if not prefetched/expired."""
     v = _fp_cache.get(slug)
     return v[0] if v and v[1] > time.time() else 0.0
+
+
+def _occasion_vibe_factor(attrs: dict, q) -> float:
+    """Revive the dead occasion_fit vibe scorer into the live path.
+
+    Keyed on q.occasion (date/friends/family/solo/drinks/celebration).
+    Neutral (0.0) when q.occasion is None.
+
+    Doc attrs in v4 use snake_case keys; occasion_fit reads camelCase, so
+    we adapt before delegating.  This is the ONLY place that should bridge
+    the two key-conventions — do not duplicate the mapping elsewhere.
+    """
+    occ = getattr(q, "occasion", None)
+    if not occ:
+        return 0.0
+    adapted = {
+        "ambience":      attrs.get("ambience"),
+        "dj":            attrs.get("dj"),
+        "liveMusic":     attrs.get("live_music") or attrs.get("liveMusic"),
+        "bar":           attrs.get("bar"),
+        "outdoor":       attrs.get("outdoor"),
+        "noiseLevel":    attrs.get("noise_level") or attrs.get("noiseLevel"),
+        "groupFriendly": attrs.get("group_friendly") or attrs.get("groupFriendly"),
+    }
+    return occasion_fit(adapted, occ)
 
 
 def occasion_fit(attrs: dict, occasion: str | None) -> float:
@@ -694,6 +725,13 @@ def score_one(
     sweet_factor = _sweet_boost(doc, q)
     score += sweet_factor
 
+    # P0.2 — occasion vibe fit (post-confidence). Revives the dead occasion_fit()
+    # vibe scorer into the live path, keyed on q.occasion (date/friends/etc.).
+    # Distinct from comps["occasion_fit"] which keys on q.indian_occasion.
+    # Neutral when q.occasion is None; weight 1.5.
+    occasion_vibe_factor = OCCASION_VIBE_WEIGHT * _occasion_vibe_factor(attrs, q)
+    score += occasion_vibe_factor
+
     # Stage C deterministic fake-resistance + quality floor — added AFTER the
     # confidence multiplier (like distance/festival): these come from rating,
     # histogram, and popularTimes, not the LLM's vibe read, so a low-confidence
@@ -717,6 +755,7 @@ def score_one(
         "rooftop_boost": rooftop_factor,
         "flavor_boost": flavor_factor,
         "sweet_boost": sweet_factor,
+        "occasion_vibe_fit": occasion_vibe_factor,
         "review_intelligence": ri_factor,
         "enrichment_conf": enrich_conf,
         "breakdown": comps,
