@@ -157,6 +157,7 @@ export function buildEscPosKOTSample(restaurant) {
  * On failure: logs, no schema mutation, no throw — caller's flow is never blocked.
  */
 export async function printOrderKOT(order, restaurant, opts = {}) {
+  if (order?.dataOrigin?.kind && order.dataOrigin.kind !== 'native') return;
   const settings = restaurant?.settings || {};
 
   // Skip rules — silent no-op, never throw.

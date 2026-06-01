@@ -356,6 +356,46 @@ const RestaurantSchema = new Schema(
       unifiedInventory: { type: Boolean, default: false },
       unifiedInventoryPage: { type: Boolean, default: false },
     },
+    connect: {
+      enabled: { type: Boolean, default: false },
+      posSource: { type: String, enum: ['petpooja', 'tmbill', 'dotpe', 'posist', 'ristro365', 'other'] },
+      trial: {
+        startedAt: Date,
+        expiresAt: Date,
+        graceUntil: Date,
+        status: { type: String, enum: ['trial', 'grace', 'suspended', 'active', 'terminated'], default: 'trial' },
+      },
+      dpa: {
+        acceptedAt: Date,
+        version: String,
+        acceptedByUserId: { type: Schema.Types.ObjectId, ref: 'User' },
+        ipAddress: String,
+      },
+      minorAttestation: {
+        acceptedAt: Date,
+        version: String,
+        acceptedByUserId: { type: Schema.Types.ObjectId, ref: 'User' },
+      },
+      primaryPhoneNumber: { type: String },
+      lastImportAt: Date,
+      totalRowsImported: { type: Number, default: 0 },
+    },
+
+    /** Paired Connect extension instances.
+     *  TODO(connect-v2): tokens are stored plaintext to mirror the existing printAgents[] pattern.
+     *  Plan: introduce `tokenHash: String` (sha256 of the token), index by hash, drop plaintext.
+     *  Until then: never log this field, exclude from JSON serializers, and rotate on any leak signal. */
+    connectAgents: [{
+      token: { type: String, required: true },
+      agentId: { type: String, required: true },
+      platform: { type: String, enum: ['chrome', 'edge', 'firefox', 'safari'] },
+      version: String,
+      posSource: String,
+      installedAt: Date,
+      lastSeenAt: Date,
+      userAgent: String,
+    }],
+
     /** Per-key printer declarations (the "what" — keys + transport hint).
      *  Physical mapping (BT address, USB queue name, IP) lives only on the agent's local config.json — never sent to cloud. */
     printers: {
@@ -393,6 +433,24 @@ const RestaurantSchema = new Schema(
 /** Multikey index on printAgents[].token for fast socket-auth lookup.
  *  Sparse — only restaurants with paired devices are indexed. */
 RestaurantSchema.index({ 'printAgents.token': 1 }, { sparse: true });
+
+/** Connect: unique multikey index on connectAgents[].token — collisions across tenants must fail loudly at write time. */
+RestaurantSchema.index({ 'connectAgents.token': 1 }, { unique: true, sparse: true });
+
+/** Connect: partial unique index on primary phone number — only when a trial has been started AND a phone is present.
+ *  Note: cannot mix partialFilterExpression + sparse; partial filter alone provides sparse-like semantics.
+ *  $type: 'string' guards against null phones colliding with each other (would otherwise create a first-writer-wins DoS). */
+RestaurantSchema.index(
+  { 'connect.primaryPhoneNumber': 1 },
+  {
+    name: 'connect_primaryPhone_partial',
+    partialFilterExpression: {
+      'connect.trial.startedAt': { $exists: true },
+      'connect.primaryPhoneNumber': { $type: 'string' },
+    },
+    unique: true,
+  }
+);
 
 /** Drop invalid / partial GeoJSON so inserts (e.g. superadmin create) do not fail on 2dsphere. */
 RestaurantSchema.pre('validate', function clearInvalidLocation(next) {

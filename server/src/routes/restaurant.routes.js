@@ -2,6 +2,8 @@ import express from 'express';
 import { requireOwner, requireOwnerOrManager, requireRestaurant } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import * as restaurantController from '../controllers/restaurant.controller.js';
+import { exportData } from '../controllers/dataExport.controller.js';
+import { auditMiddleware } from '../middleware/audit.middleware.js';
 import sessionsRouter from './sessions.routes.js';
 
 const router = express.Router();
@@ -50,5 +52,9 @@ router.post('/me/print-agent-token', requireOwner, restaurantController.generate
 router.delete('/me/print-agent/:agentId', requireOwner, restaurantController.revokePrintAgent);
 
 router.use('/sessions', sessionsRouter);
+
+// ── Data export (DPDPA §12 — 30-day export window) ──
+router.get('/me/data/export', requireOwner, auditMiddleware('export.full'), exportData);
+router.delete('/me/data', requireOwner, (_req, res) => res.status(501).json({ error: 'Not implemented yet', code: 'NOT_IMPLEMENTED' }));
 
 export default router;

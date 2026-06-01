@@ -54,6 +54,9 @@ import SettingsPage from './pages/owner/SettingsPage.jsx';
 import SwitchGuidePage from './pages/help/SwitchGuidePage.jsx';
 import QsrPosPage from './pages/owner/QsrPosPage.jsx';
 import ComboTemplateManager from './pages/owner/ComboTemplateManager.jsx';
+import ConnectConsentPage from './pages/owner/connect/ConnectConsentPage.jsx';
+import ConnectImportPage from './pages/owner/connect/ConnectImportPage.jsx';
+import ConnectFirstPulsePage from './pages/owner/connect/ConnectFirstPulsePage.jsx';
 import DecisionTreeBuilder from './pages/owner/DecisionTreeBuilder.jsx';
 import ChangePasswordPage from './pages/superadmin/ChangePasswordPage.jsx';
 import AdminManagementPage from './pages/superadmin/AdminManagementPage.jsx';
@@ -133,6 +136,9 @@ function App() {
           <Route path="combo-templates" element={<ComboTemplateManager />} />
           <Route path="ordering-flow" element={<DecisionTreeBuilder />} />
           <Route path="help/:slug" element={<SwitchGuidePage />} />
+          <Route path="connect/consent" element={<ConnectConsentPage />} />
+          <Route path="connect/import" element={<ConnectImportPage />} />
+          <Route path="connect/first-pulse" element={<ConnectFirstPulsePage />} />
         </Route>
         <Route path="/superadmin" element={<SuperadminLayout />}>
           <Route index element={<SuperadminDashboard />} />

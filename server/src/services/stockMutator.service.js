@@ -102,6 +102,10 @@ export async function updateIngredientStock(restaurantId, updates, meta = {}) {
   }
 
   // 4. Recompute MenuItem.isAvailable for every affected recipe.
+  // Skip for imported orders — historical data must not flip current availability.
+  if (meta?.dataOrigin?.kind && meta.dataOrigin.kind !== 'native') {
+    return { affectedMenuItemIds: [], changes: [] };
+  }
   const changedIngIds = updates.map((u) => String(u.ingredientId));
   const { affectedMenuItemIds, changes } = await recomputeAvailability(rid, changedIngIds);
 

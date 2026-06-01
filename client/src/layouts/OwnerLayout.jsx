@@ -77,6 +77,7 @@ const NAV_GROUPS = [
     { to: '/rooms', label: 'Rooms', feature: 'roomService', roles: ['owner', 'manager'], hideForCafe: true, hideForCloudKitchen: true },
     { to: '/room-orders', label: 'Room orders', feature: 'roomService', roles: ['owner', 'manager'], hideForCafe: true, hideForCloudKitchen: true },
     { to: '/aggregator', label: 'Aggregator', feature: 'aggregatorSync', roles: ['owner', 'manager'] },
+    { to: '/connect/import', label: 'Connect your POS', roles: ['owner', 'manager'] },
   ]},
 ];
 
