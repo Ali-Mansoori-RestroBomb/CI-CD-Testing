@@ -445,7 +445,7 @@ def _footfall_lift(sources: dict) -> float:
     return max(0.0, min(1.0, (sum(peaks) / len(peaks)) / 100.0))
 
 
-def _score_components(attrs: dict, sources: dict, q: StructuredQuery, slug: str) -> dict[str, float]:
+def _score_components(attrs: dict, sources: dict, q: StructuredQuery, slug: str, doc: dict) -> dict[str, float]:
     """Compute the raw component dict for one doc."""
     comps: dict[str, float] = {}
 
@@ -532,6 +532,18 @@ def _score_components(attrs: dict, sources: dict, q: StructuredQuery, slug: str)
     neg = attrs.get("negative_signals") or []
     comps["negative_signal_count"] = float(min(len(neg), 3))
 
+    # ── Stage C — Review-Intelligence terms ───────────────────────────
+    comps["genuine_love"] = float(attrs.get("genuine_love") or 0.0)
+    gem = float(attrs.get("gem_signal") or 0.0)
+    count = (sources.get("google") or {}).get("reviewCount") or 0
+    comps["gem_bonus"] = gem if (GEM_BAND_MIN <= int(count or 0) <= GEM_BAND_MAX) else 0.0
+    comps["bayes_rating"] = _bayes_rating(
+        (sources.get("google") or {}).get("rating"), count
+    )
+    comps["footfall"] = _footfall_lift(sources)
+    comps["gap_discount"] = _gap_discount(attrs, sources)
+    comps["distribution_penalty"] = _distribution_penalty(doc)
+
     return comps
 
 
@@ -605,7 +617,7 @@ def score_one(
     sources = doc.get("sources") or {}
     slug = doc.get("finderSlug") or ""
 
-    comps = _score_components(attrs, sources, q, slug)
+    comps = _score_components(attrs, sources, q, slug, doc)
 
     # v3.2 distance factor:
     # - If user named an area → only the +1km boost applies (no penalty)
@@ -649,6 +661,8 @@ def score_one(
         # v3.1 — heavy bonus for activity match. Same weight as dish match
         # because "cricket screening" is as specific an ask as "dal makhani".
         + 3.0 * comps["activity_match"]
+        + GENUINE_LOVE_WEIGHT * comps["genuine_love"]
+        + GEM_BONUS_WEIGHT * comps["gem_bonus"]
     )
 
     raw_score = trust + indian_context
@@ -680,6 +694,18 @@ def score_one(
     sweet_factor = _sweet_boost(doc, q)
     score += sweet_factor
 
+    # Stage C deterministic fake-resistance + quality floor — added AFTER the
+    # confidence multiplier (like distance/festival): these come from rating,
+    # histogram, and popularTimes, not the LLM's vibe read, so a low-confidence
+    # enrichment must not let an inflated place dodge its discount.
+    ri_factor = (
+        BAYES_RATING_WEIGHT * comps["bayes_rating"]
+        + FOOTFALL_WEIGHT * comps["footfall"]
+        + GAP_DISCOUNT_WEIGHT * comps["gap_discount"]
+        + DISTRIBUTION_PENALTY_WEIGHT * comps["distribution_penalty"]
+    )
+    score += ri_factor
+
     return {
         "score": score,
         "trust": trust,
@@ -691,6 +717,7 @@ def score_one(
         "rooftop_boost": rooftop_factor,
         "flavor_boost": flavor_factor,
         "sweet_boost": sweet_factor,
+        "review_intelligence": ri_factor,
         "enrichment_conf": enrich_conf,
         "breakdown": comps,
     }

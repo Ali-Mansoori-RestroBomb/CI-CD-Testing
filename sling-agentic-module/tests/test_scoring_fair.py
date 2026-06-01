@@ -55,3 +55,38 @@ def test_footfall_lift_from_popular_times():
 def test_footfall_neutral_when_absent():
     assert scoring._footfall_lift({"google": {}}) == 0.0
     assert scoring._footfall_lift({}) == 0.0
+
+
+from src.models.finder import StructuredQuery
+
+
+def _doc(slug, rating, count, love=0.0, gem=0.0, implied=None, hist=None, serves=None):
+    return {
+        "finderSlug": slug, "name": slug, "area": "Mira Road", "priceBand": "mid",
+        "cuisines": ["Ice cream shop"], "geo": {},
+        "reviewHistogram": hist or {},
+        "attributes": {
+            "genuine_love": love, "gem_signal": gem, "sample_implied_rating": implied,
+            "serves_as": serves or [], "enrichment": {"confidence": 0.7},
+        },
+        "sources": {"google": {"rating": rating, "reviewCount": count, "fetchedAt": None}},
+    }
+
+
+def test_gem_outranks_inflated_chain():
+    q = StructuredQuery(raw="ice cream in mira road")
+    gem = _doc("gem", 4.6, 180, love=0.85, gem=0.8, implied=4.6)
+    chain = _doc("chain", 4.1, 2200, love=0.1, gem=0.0, implied=2.2,
+                 hist={"1": 2, "2": 3, "3": 20, "4": 900, "5": 1500})
+    sg = scoring.score_one(gem, q)["score"]
+    sc = scoring.score_one(chain, q)["score"]
+    assert sg > sc
+
+
+def test_review_intelligence_neutral_for_unenriched():
+    # A doc with none of the v4 fields must still score without error.
+    q = StructuredQuery(raw="dinner in bandra")
+    bare = {"finderSlug": "x", "name": "X", "area": "Bandra", "priceBand": "mid",
+            "cuisines": ["Restaurant"], "geo": {}, "attributes": {}, "sources": {"google": {}}}
+    out = scoring.score_one(bare, q)
+    assert isinstance(out["score"], float)
