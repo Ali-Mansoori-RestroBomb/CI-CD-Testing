@@ -103,7 +103,15 @@ async def process_one(db, doc: dict, dry_run: bool) -> bool:
     name = doc.get("name", "?")
     area = doc.get("area", "?")
     try:
-        attrs = enrich_restaurant(name, area, reviews, review_ids=ids)
+        # enrich_restaurant is synchronous and calls the Anthropic SDK which
+        # blocks for ~2-3s per call. Running it directly in the async loop
+        # would serialise everything regardless of Semaphore — the event loop
+        # can't switch to another coroutine while the sync call is running.
+        # asyncio.to_thread offloads to a thread pool so the loop stays
+        # responsive and Semaphore(concurrency) actually parallelises.
+        attrs = await asyncio.to_thread(
+            enrich_restaurant, name, area, reviews, review_ids=ids
+        )
     except Exception as e:
         log.warning("enrich failed for %s: %s", doc.get("finderSlug"), e)
         return False
@@ -163,30 +171,62 @@ async def run(args):
     docs = await db.finderrestaurants.find(query).limit(args.limit).to_list(length=None)
     log.info("loaded %d docs into memory; starting enrichment loop", len(docs))
 
+    # Concurrent execution bounded by Semaphore(args.concurrency).
+    # Anthropic SDK handles 429 rate-limit retries internally (max_retries=2,
+    # exponential backoff). Rate-limited calls are NOT billed per Anthropic
+    # policy — only successful completions are. After SDK exhausts retries,
+    # process_one catches the exception and returns False; we then retry
+    # ONCE more after a longer pause to recover any docs that fell through.
     delay = 1.0 / max(args.rps, 0.001)
+    sem = asyncio.Semaphore(max(1, args.concurrency))
     n_done = 0
     n_ok = 0
+    n_recovered = 0
     t0 = time.time()
-    for doc in docs:
-        ok = await process_one(db, doc, dry_run=args.dry_run)
-        n_done += 1
-        if ok:
-            n_ok += 1
-        if n_done % 25 == 0:
-            elapsed = time.time() - t0
-            rate = n_done / elapsed if elapsed > 0 else 0
-            log.info("progress: %d/%d done (%.1f/s, %d ok)", n_done, len(docs), rate, n_ok)
-        # Throttle to stay under Gemini rate limit
-        await asyncio.sleep(delay)
+
+    async def _bounded(doc):
+        nonlocal n_done, n_ok, n_recovered
+        async with sem:
+            ok = await process_one(db, doc, dry_run=args.dry_run)
+            # One-shot recovery for SDK-exhausted rate limits / transient errors.
+            # process_one returns False when enrich_restaurant raised — the SDK
+            # already tried 2x internally; this is our last attempt before
+            # giving up on the doc.
+            if not ok:
+                await asyncio.sleep(15)
+                ok = await process_one(db, doc, dry_run=args.dry_run)
+                if ok:
+                    n_recovered += 1
+            n_done += 1
+            if ok:
+                n_ok += 1
+            if n_done % 25 == 0:
+                elapsed = time.time() - t0
+                rate = n_done / elapsed if elapsed > 0 else 0
+                log.info(
+                    "progress: %d/%d done (%.1f/s, %d ok, %d recovered)",
+                    n_done, len(docs), rate, n_ok, n_recovered,
+                )
+            # Small inter-call sleep to smooth bursts; the semaphore is the
+            # primary concurrency throttle, this just avoids stampedes when
+            # many tasks finish in the same tick.
+            await asyncio.sleep(delay)
+            return ok
+
+    await asyncio.gather(*[_bounded(doc) for doc in docs])
 
     elapsed = time.time() - t0
-    log.info("=== DONE === enriched %d/%d in %.1fs (%.1f/s)", n_ok, n_done, elapsed, n_done / elapsed if elapsed else 0)
+    log.info(
+        "=== DONE === enriched %d/%d in %.1fs (%.1f/s, recovered %d via retry)",
+        n_ok, n_done, elapsed, n_done / elapsed if elapsed else 0, n_recovered,
+    )
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=1400, help="Max docs per run (default 1400; stays under Gemini Flash free-tier 1500/day)")
-    parser.add_argument("--rps", type=float, default=1.0, help="Calls per second throttle (Gemini free tier is 60 rpm)")
+    parser.add_argument("--rps", type=float, default=1.0, help="Inter-call sleep throttle (per-task; semaphore is primary concurrency control)")
+    parser.add_argument("--concurrency", type=int, default=4, help="Max concurrent in-flight LLM calls (default 4; Anthropic Tier-1 fits ~2, Tier-2 fits ~8)")
     parser.add_argument("--area-regex", help="Restrict to docs whose 'area' matches this regex (e.g. 'Bandra|Khar')")
     parser.add_argument("--google-only", action="store_true", help="Only enrich docs with sources.google data (richer signal)")
     parser.add_argument("--osm-only", action="store_true", help="Only enrich OSM-only docs")

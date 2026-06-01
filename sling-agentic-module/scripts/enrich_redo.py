@@ -40,7 +40,7 @@ from src.ingest.persist import attach_enrichment
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("enrich_redo")
 
-SCHEMA_VERSION = "v3"
+SCHEMA_VERSION = "v4"  # Review-Intelligence fields (genuine_love/gem/serves_as) — re-enrich v3 docs
 
 
 def _mongo_uri() -> str | None:
@@ -88,7 +88,11 @@ async def process_one(db, doc: dict, dry_run: bool) -> bool:
     name = doc.get("name", "?")
     area = doc.get("area", "?")
     try:
-        attrs = enrich_restaurant(name, area, reviews, review_ids=ids)
+        # See enrich_pending.py — offload the sync SDK call to a thread so the
+        # Semaphore-bound parallel coroutines actually run concurrently.
+        attrs = await asyncio.to_thread(
+            enrich_restaurant, name, area, reviews, review_ids=ids
+        )
     except Exception as e:
         log.warning("enrich failed for %s: %s", doc.get("finderSlug"), e)
         return False
@@ -166,32 +170,50 @@ async def run(args):
     docs = await db.finderrestaurants.find(query).limit(args.limit).to_list(length=None)
     log.info("loaded %d docs into memory; starting re-enrichment loop", len(docs))
 
+    # See enrich_pending.py for the concurrency rationale — same pattern.
     delay = 1.0 / max(args.rps, 0.001)
+    sem = asyncio.Semaphore(max(1, args.concurrency))
     n_done = 0
     n_ok = 0
+    n_recovered = 0
     t0 = time.time()
-    for doc in docs:
-        ok = await process_one(db, doc, dry_run=args.dry_run)
-        n_done += 1
-        if ok:
-            n_ok += 1
-        if n_done % 25 == 0:
-            elapsed = time.time() - t0
-            rate = n_done / elapsed if elapsed > 0 else 0
-            log.info("progress: %d/%d done (%.1f/s, %d ok)", n_done, len(docs), rate, n_ok)
-        await asyncio.sleep(delay)
+
+    async def _bounded(doc):
+        nonlocal n_done, n_ok, n_recovered
+        async with sem:
+            ok = await process_one(db, doc, dry_run=args.dry_run)
+            if not ok:
+                await asyncio.sleep(15)
+                ok = await process_one(db, doc, dry_run=args.dry_run)
+                if ok:
+                    n_recovered += 1
+            n_done += 1
+            if ok:
+                n_ok += 1
+            if n_done % 25 == 0:
+                elapsed = time.time() - t0
+                rate = n_done / elapsed if elapsed > 0 else 0
+                log.info(
+                    "progress: %d/%d done (%.1f/s, %d ok, %d recovered)",
+                    n_done, len(docs), rate, n_ok, n_recovered,
+                )
+            await asyncio.sleep(delay)
+            return ok
+
+    await asyncio.gather(*[_bounded(doc) for doc in docs])
 
     elapsed = time.time() - t0
     log.info(
-        "=== DONE === re-enriched %d/%d in %.1fs (%.1f/s)",
-        n_ok, n_done, elapsed, n_done / elapsed if elapsed else 0,
+        "=== DONE === re-enriched %d/%d in %.1fs (%.1f/s, recovered %d via retry)",
+        n_ok, n_done, elapsed, n_done / elapsed if elapsed else 0, n_recovered,
     )
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=800, help="Max docs per run")
-    parser.add_argument("--rps", type=float, default=4.0, help="Calls per second throttle")
+    parser.add_argument("--rps", type=float, default=4.0, help="Inter-call sleep throttle (semaphore is primary concurrency control)")
+    parser.add_argument("--concurrency", type=int, default=4, help="Max concurrent in-flight LLM calls (default 4)")
     parser.add_argument("--area-regex", help="Restrict to docs whose 'area' matches this regex")
     parser.add_argument("--google-only", action="store_true", help="Only re-enrich docs with sources.google data")
     parser.add_argument("--osm-only", action="store_true", help="Only re-enrich OSM-only docs")
