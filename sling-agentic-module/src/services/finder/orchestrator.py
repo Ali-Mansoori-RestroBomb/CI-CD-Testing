@@ -412,15 +412,29 @@ def build_base_filter(
     # (audit M14 — removed the dead branch that implied min-budget coverage).
     # When a "above ₹X / premium-only" extractor lands, re-add the floor clause.
 
-    # Seating — attributes.seating_type ∈ requested set. Allow nulls through.
+    # Seating — split "sea_facing" (dedicated bool field) from other seating
+    # tags (seating_type enum). The old approach of putting "sea_facing" into
+    # the seating_type $in never matched anything — seating_type only carries
+    # table|bar|lounge|mixed|null. Fix: route sea_facing to its own bool field
+    # (relaxable — nulls/missing pass through for pre-enrichment docs), and
+    # keep the remaining tags on the original seating_type $in path.
     if q.seating_required:
-        f["$and"] = f.get("$and", []) + [{
-            "$or": [
-                {"attributes.seating_type": {"$in": q.seating_required}},
-                {"attributes.seating_type": {"$exists": False}},
-                {"attributes.seating_type": None},
-            ]
-        }]
+        rest = [t for t in q.seating_required if t != "sea_facing"]
+        if rest:
+            f["$and"] = f.get("$and", []) + [{
+                "$or": [
+                    {"attributes.seating_type": {"$in": rest}},
+                    {"attributes.seating_type": {"$exists": False}},
+                    {"attributes.seating_type": None},
+                ]
+            }]
+        if "sea_facing" in q.seating_required:
+            f["$and"] = f.get("$and", []) + [{
+                "$or": [
+                    {"attributes.sea_facing": True},
+                    {"attributes.sea_facing": {"$exists": False}},
+                ]
+            }]
 
     # Dietary strict — query set ⊆ doc.dietary_nuance set.
     # Mongo $all = doc.dietary_nuance ⊇ query (i.e. doc contains every requested tag).

@@ -22,6 +22,7 @@ class EnrichedAttributes(BaseModel):
     live_music: bool = False
     bar: bool = False
     outdoor: bool = False
+    sea_facing: bool = False
     seating_type: Optional[str] = None
     noise_level: Literal["quiet", "moderate", "lively"] = "moderate"
     group_friendly: bool = False

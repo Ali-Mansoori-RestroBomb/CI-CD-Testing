@@ -133,6 +133,7 @@ Extract these fields. Return STRICT JSON in this exact shape:
   "live_music": false,
   "bar": false,
   "outdoor": false,
+  "sea_facing": false,
   "seating_type": null,
   "noise_level": "moderate",
   "group_friendly": false,
@@ -158,6 +159,8 @@ FIELD RULES:
 - ambience: any of ["cozy","lively","aesthetic","chill","romantic","classy","fun","quiet"]. Empty list if reviews are silent on vibe.
 
 - dj / live_music / bar / outdoor: true ONLY if a review explicitly mentions it. Default false.
+
+- sea_facing: true only if reviews or name indicate a sea-facing / sea-view / waterfront / beachside location, else false.
 
 - seating_type: "table" | "bar" | "lounge" | "mixed" | null. Null if unclear.
 
@@ -426,6 +429,7 @@ def _to_attrs(data: dict, source_tag: str, review_ids: list[str]) -> EnrichedAtt
         live_music=bool(data.get("live_music", False)),
         bar=bool(data.get("bar", False)),
         outdoor=bool(data.get("outdoor", False)),
+        sea_facing=bool(data.get("sea_facing", False)),
         seating_type=data.get("seating_type"),
         noise_level=data.get("noise_level", "moderate"),
         # group_friendly now defaults False — model must justify true
