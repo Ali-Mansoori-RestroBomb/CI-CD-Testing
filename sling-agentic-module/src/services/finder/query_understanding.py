@@ -483,6 +483,43 @@ def _rules_festival(s: str) -> str | None:
     return None
 
 
+# P3.1 (2026-06-01) — bidirectional price intent (cheap vs premium).
+# DUAL-AXIS RULE: experience/occasion words ('fine dining', 'romantic',
+# 'date night') deliberately ABSENT from these regexes — they are handled
+# by the mood/occasion/audience rules as experience signals. Price is a
+# separate axis. Absent an explicit price word, price_intent stays None so
+# the ranking engine shows a spread across price bands.
+_PRICE_CHEAP_RE = re.compile(
+    r"\b(?:cheap|budget|affordable|inexpensive|pocket[\s-]*friendly|"
+    r"value\s+for\s+money|paisa\s+vasool|economical|low[\s-]*cost)\b",
+    re.I,
+)
+_PRICE_PREMIUM_RE = re.compile(
+    r"\b(?:splurge|money\s+no\s+object|luxur(?:y|ious)|high[\s-]*end|"
+    r"upscale|premium|expensive|fancy|treat\s+(?:ourselves|myself)|"
+    r"5[\s-]*star|posh|lavish)\b",
+    re.I,
+)
+
+
+def _rules_price_intent(raw: str, budget_max: Optional[int] = None) -> Optional[str]:
+    """Explicit price language wins; else a low numeric ceiling leans cheap.
+
+    NOTE: bare 'fine dining'/'romantic'/'date night' (experience words)
+    deliberately do NOT set this — price is a separate axis. Absent a price
+    word we return None so the ranking shows a spread.
+    """
+    if not raw:
+        return None
+    if _PRICE_CHEAP_RE.search(raw):
+        return "cheap"
+    if _PRICE_PREMIUM_RE.search(raw):
+        return "premium"
+    if budget_max is not None and budget_max <= 400:
+        return "cheap"
+    return None
+
+
 def _rules_mood_extended(s: str) -> list[str]:
     """Apply v3.2 mood expansions on top of whatever Claude/base parser found.
     Returns a list of mood tokens that map into the existing closed mood vocab
@@ -768,6 +805,9 @@ def _understand_impl(raw: str) -> StructuredQuery:
     rule_mood_ext = _rules_mood_extended(raw)
     rule_audience_ext = _rules_audience_extended(raw)
     rule_indian_occasion_ext = _rules_indian_occasion_extended(raw)
+    # P3.1 — bidirectional price intent (cheap vs premium). Computed after
+    # rule_budget so the low-ceiling heuristic can use the parsed INR cap.
+    rule_price_intent = _rules_price_intent(raw, rule_budget)
     # Hookah implies bar venue — Mumbai's hookah lounges all have bars too
     if rule_hookah:
         rule_bar_required = True
@@ -790,6 +830,7 @@ def _understand_impl(raw: str) -> StructuredQuery:
             rule_indian_occasion=rule_indian_occasion,
             rule_must_be_open_now=rule_must_be_open_now,
             rule_bar_required=rule_bar_required,
+            rule_price_intent=rule_price_intent,
         )
 
     # Cost gate (FINDER_LLM_PARSE). Skip the paid Haiku call when configured.
@@ -873,6 +914,8 @@ def _understand_impl(raw: str) -> StructuredQuery:
             bar_required=rule_bar_required,
             # v3.2b
             festival_token=rule_festival,
+            # P3.1
+            price_intent=rule_price_intent,
         )
     except Exception as e:
         log.warning("claude failed (%s) — falling back to rules", e)
@@ -973,6 +1016,7 @@ def _rule_based_parse(
     rule_indian_occasion: str | None = None,
     rule_must_be_open_now: bool | None = None,
     rule_bar_required: bool | None = None,
+    rule_price_intent: Optional[str] = None,
 ) -> StructuredQuery:
     s = raw.lower()
     mood = [m for m, words in MOOD_WORDS.items() if any(w in s for w in words)]
@@ -1035,6 +1079,13 @@ def _rule_based_parse(
     bar_required = (
         rule_bar_required if rule_bar_required is not None else _rules_bar_required(raw)
     )
+    # P3.1 — price intent. When not pre-computed, derive from the already-parsed
+    # budget ceiling so we don't reparse the raw string redundantly.
+    price_intent = (
+        rule_price_intent
+        if rule_price_intent is not None
+        else _rules_price_intent(raw, budget)
+    )
 
     # Audience is a softer signal — see notes in understand() above.
     # v3: budget/seating/group/dietary/indian_occasion also flip strict.
@@ -1071,4 +1122,5 @@ def _rule_based_parse(
         must_be_open_now=must_be_open_now,
         bar_required=bar_required,
         festival_token=_rules_festival(raw),
+        price_intent=price_intent,
     )

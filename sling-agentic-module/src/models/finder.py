@@ -118,6 +118,21 @@ class StructuredQuery(BaseModel):
             "services/finder/calendar.py for the mapping."
         ),
     )
+    # ── P3.1 (2026-06-01) — bidirectional price intent ──
+    # Parsed independently from experience/occasion words (the dual-axis rule):
+    # 'fine dining' alone is an EXPERIENCE, not a price; price_intent stays None
+    # so the engine shows a spread. Only explicit price language (cheap/splurge/
+    # luxury/budget/etc.) or a low numeric ceiling (≤400) sets this field.
+    price_intent: Optional[Literal["cheap", "premium"]] = Field(
+        default=None,
+        description=(
+            "Explicit price-direction signal. 'cheap' for budget/affordable "
+            "queries; 'premium' for splurge/luxury queries. None when the user "
+            "gave no price signal (e.g. bare 'fine dining') — engine shows a "
+            "spread across price bands. Distinct from budget_band (vibes) and "
+            "budget_max_per_head_inr (hard INR cap)."
+        ),
+    )
 
 class Context(BaseModel):
     lat: Optional[float] = None
