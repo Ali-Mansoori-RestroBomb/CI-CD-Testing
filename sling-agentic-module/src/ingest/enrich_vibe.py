@@ -9,6 +9,7 @@ Either way, returns the same EnrichedAttributes shape downstream code
 expects. Provider failures fall back to a parsefail stub so callers
 always get a writable object (never raises).
 """
+import functools
 import json
 import os
 from datetime import datetime
@@ -132,13 +133,12 @@ def _clean_price_tier(val) -> str | None:
     return s if s in _PRICE_TIER_VOCAB else None
 
 
-_USER_TPL = """Restaurant: {name}
-Area: {area}
+# ── Prompt templates ──────────────────────────────────────────────────────
+# Split into a STATIC prefix (instructions + vocab + few-shots — identical
+# every call → eligible for Anthropic prompt caching) and a DYNAMIC suffix
+# (restaurant-specific data — must stay outside the cache breakpoint).
 
-Reviews:
-{reviews}
-
-Extract these fields. Return STRICT JSON in this exact shape:
+_USER_STATIC_TPL = """Extract these fields from restaurant review text. Return STRICT JSON in this exact shape:
 {{
   "ambience": [],
   "dj": false,
@@ -370,16 +370,16 @@ Reviews say "nice place" and "ok food".
   "confidence": 0.2, "why": "Reviews too thin to extract anything specific."
 }}
 
-Now extract for the restaurant above. Return only JSON.
+Now enrich THIS restaurant. Return ONLY the JSON described above.
 """
 
 
-def _build_prompt(name: str, area: str, reviews: list[str]) -> str:
-    review_block = "\n".join(f"- {r}" for r in reviews[:20])
-    return _USER_TPL.format(
-        name=name,
-        area=area,
-        reviews=review_block,
+@functools.lru_cache(maxsize=1)
+def _static_prefix() -> str:
+    """The constant instruction+vocab+few-shot block (identical every call) —
+    the cacheable prompt prefix. lru_cache ensures the string is built once
+    and reused, so every call submits byte-identical content to Anthropic."""
+    return _USER_STATIC_TPL.format(
         activities_vocab=", ".join(_ACTIVITIES_VOCAB),
         audience_vocab=", ".join(_AUDIENCE_VOCAB),
         specialty_hints=", ".join(_SPECIALTY_HINTS),
@@ -387,6 +387,24 @@ def _build_prompt(name: str, area: str, reviews: list[str]) -> str:
         indian_occasions_vocab=", ".join(_INDIAN_OCCASIONS_VOCAB),
         negative_signals_vocab=", ".join(_NEGATIVE_SIGNALS_VOCAB),
     )
+
+
+def _dynamic_suffix(name: str, area: str, reviews: list[str]) -> str:
+    """Per-call dynamic part containing the restaurant-specific data.
+    This is intentionally NOT cached — it must differ every call."""
+    review_block = "\n".join(f"- {r}" for r in reviews[:20])
+    return (
+        f"Restaurant: {name}\n"
+        f"Area: {area}\n"
+        f"Reviews:\n{review_block}"
+    )
+
+
+def _build_prompt(name: str, area: str, reviews: list[str]) -> str:
+    """Combine static prefix + dynamic suffix into one prompt string.
+    Groq and Gemini use this directly; Anthropic uses the two parts
+    separately so it can place a cache_control breakpoint between them."""
+    return _static_prefix() + "\n\n" + _dynamic_suffix(name, area, reviews)
 
 
 def _parse_json_response(text: str) -> dict | None:
@@ -593,11 +611,39 @@ def _call_anthropic(name: str, area: str, reviews: list[str]) -> dict | None:
     if not api_key:
         raise RuntimeError("ANTHROPIC_API_KEY env var not set")
     client = anthropic.Anthropic(api_key=api_key)
+    # Prompt caching: mark both the system prompt and the static prefix
+    # (instructions + vocab + ~8 few-shot examples, ~5 000 identical tokens)
+    # with cache_control so Anthropic can serve them from cache on every
+    # subsequent call.  The dynamic suffix (name/area/reviews) is the last
+    # content block and intentionally has NO cache_control — it differs every
+    # call and must not poison the cache key.
     msg = client.messages.create(
         model=ANTHROPIC_MODEL,
         max_tokens=1500,  # v5 schema added 2 price fields + 2 premium few-shots → headroom
-        system=_SYSTEM,
-        messages=[{"role": "user", "content": _build_prompt(name, area, reviews)}],
+        system=[
+            {
+                "type": "text",
+                "text": _SYSTEM,
+                "cache_control": {"type": "ephemeral"},
+            }
+        ],
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": _static_prefix(),
+                        "cache_control": {"type": "ephemeral"},
+                    },
+                    {
+                        "type": "text",
+                        "text": _dynamic_suffix(name, area, reviews),
+                        # No cache_control — this block is restaurant-specific
+                    },
+                ],
+            }
+        ],
     )
     text = "".join(block.text for block in msg.content if hasattr(block, "text"))
     return _parse_json_response(text)
