@@ -933,12 +933,15 @@ MOOD_WORDS = {
     "quiet": ["quiet", "silent", "peaceful"],
 }
 OCCASION_WORDS = {
-    "date": ["date", "anniversary"],
+    # P3.2 — "romantic", "candlelight", "intimate" added as date-occasion signals.
+    # "anniversary" already covered; "date night" covered via bare "date" substring.
+    "date": ["date", "anniversary", "romantic", "candlelight", "intimate"],
     "drinks": ["drink", "drinks", "bar", "cocktail"],
     "friends": ["friends", "dosto", "gang"],
     "family": ["family", "parents", "kids"],
     "solo": ["solo", "alone", "by myself"],
-    "celebration": ["celebration", "birthday"],
+    # P3.2 — "special occasion" added as a celebration signal.
+    "celebration": ["celebration", "birthday", "special occasion"],
 }
 CUISINE_HINTS = [
     "asian", "chinese", "italian", "indian", "mexican", "japanese",

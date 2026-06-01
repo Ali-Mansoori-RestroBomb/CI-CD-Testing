@@ -316,6 +316,17 @@ _SWEET_CUISINE_REGEX = (
     r"\bcafe\b|café|sweet|mithai|frozen|waffle|creamery|chocolate|confection"
 )
 
+# P3.2 — Premium experience intent words (separate from the price axis in P3.1).
+# These signal a fine-dining/occasion venue request — NOT a price signal. The
+# gate restricts candidates to premium-experience serves_as tags. Un-enriched
+# docs are kept (same relaxable-gate pattern as dessert).
+_PREMIUM_INTENT_RE = re.compile(
+    r"\b(?:fine[\s-]*dining|fine[\s-]*dine|romantic|date[\s-]*night|anniversary|"
+    r"special occasion|celebrat\w*|craft cocktail|cocktail bar|business dinner|"
+    r"upscale|rooftop|tasting menu|chef'?s table|intimate dinner)\b",
+    re.IGNORECASE,
+)
+
 # Stage C — intent → serves_as gate. Maps a query intent to the set of
 # serves_as tags a candidate must overlap. A dessert ask excludes a place whose
 # reviews say it's a savory bakery (serves_as=['bakery_savory']) even when its
@@ -323,14 +334,24 @@ _SWEET_CUISINE_REGEX = (
 # pav-bakery-for-dessert fix. Docs with NO serves_as (un-enriched) are kept.
 _INTENT_SERVES_AS = {
     "dessert": {"dessert", "ice_cream", "bakery_sweet", "cafe", "drinks_bar"},
+    # P3.2 — premium experience intent maps to fine-dining and occasion venues.
+    # Includes cafe/drinks_bar because high-end cocktail bars and rooftop cafes
+    # are legitimate results for "date night" / "romantic dinner" queries.
+    "premium": {"fine_dining", "date_night", "special_occasion", "drinks_bar", "cafe"},
 }
 
 
 def intent_serves_as(q: StructuredQuery) -> set[str] | None:
     """Return the allowed serves_as set for the query's intent, or None when
-    the query carries no gated intent."""
+    the query carries no gated intent.
+
+    Dessert takes precedence over premium when both somehow match (a dessert
+    place for a date is still a dessert venue first). Premium check is second.
+    """
     if q.raw and _SWEET_INTENT_RE.search(q.raw):
         return _INTENT_SERVES_AS["dessert"]
+    if q.raw and _PREMIUM_INTENT_RE.search(q.raw):
+        return _INTENT_SERVES_AS["premium"]
     return None
 
 
