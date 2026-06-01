@@ -51,8 +51,19 @@ def scrape(query: str, geo: str | None = None, zoom: int = 15,
             cmd.append("-extra-reviews")
         if geo:
             cmd += ["-geo", geo]
-        subprocess.run(cmd, capture_output=True, text=True,
-                       timeout=3600 if extra_reviews else 900, check=True)
+        # extra_reviews scrolls reviews until inactivity (90s) OR this cap. Popular
+        # places have thousands of reviews and never go inactive, so the cap MUST
+        # be modest — we only need ~60 diverse reviews + the histogram (emitted
+        # early), not all 5000. A 1-hour cap hung a worker for an hour on one
+        # mega-review place; 240s keeps throughput up while getting plenty.
+        try:
+            subprocess.run(cmd, capture_output=True, text=True,
+                           timeout=240 if extra_reviews else 900, check=True)
+        except subprocess.TimeoutExpired:
+            if not extra_reviews:
+                raise
+            # Capped a high-review place — salvage whatever gosom wrote so far
+            # (the histogram + the reviews it scrolled). Better than skipping it.
         return list(parse_scraper_output_file(output_path))
 
 
