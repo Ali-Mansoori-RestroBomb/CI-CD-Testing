@@ -12,6 +12,7 @@ log = logging.getLogger("finder.card_enrich")
 _PRICE_TIER = {"value": 0, "mid": 1, "premium": 2}
 _GEM_BAND_MIN = 30
 _GEM_BAND_MAX = 500
+_GEM_WHY_THRESHOLD = 0.6
 
 
 def _clean_cuisine(cuisines: list[str]) -> str:
@@ -28,7 +29,8 @@ def _clean_cuisine(cuisines: list[str]) -> str:
 
 
 def why_line(doc: dict) -> str:
-    """One-line 'why', composed only from fields the doc actually has."""
+    """One-line 'why', composed only from fields the doc actually has. A
+    high-gem pick is prefixed 'a local gem — ' so our judgement is transparent."""
     g = (doc.get("sources") or {}).get("google") or {}
     attrs = doc.get("attributes") or {}
     area = doc.get("area") or "Mumbai"
@@ -39,12 +41,16 @@ def why_line(doc: dict) -> str:
     ambience = [a for a in (attrs.get("ambience") or []) if isinstance(a, str) and a.strip()]
     rating_bit = f", {rating}★" if rating else ""
     if dishes:
-        return f"known for {dishes[0]}{rating_bit} in {area}"
-    if ambience:
-        return f"{ambience[0]} {cuisine} in {area}{rating_bit}"
-    if rating:
-        return f"{cuisine} in {area}, {rating}★"
-    return f"{cuisine} in {area}, {price}-priced"
+        base = f"known for {dishes[0]}{rating_bit} in {area}"
+    elif ambience:
+        base = f"{ambience[0]} {cuisine} in {area}{rating_bit}"
+    elif rating:
+        base = f"{cuisine} in {area}, {rating}★"
+    else:
+        base = f"{cuisine} in {area}, {price}-priced"
+    if float(attrs.get("gem_signal") or 0.0) >= _GEM_WHY_THRESHOLD:
+        return f"a local gem — {base}"
+    return base
 
 
 def diverse_alternates(hero: dict, candidates: list[dict], k: int = 3) -> list[dict]:

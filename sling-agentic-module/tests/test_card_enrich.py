@@ -115,3 +115,19 @@ def test_fair_slate_gem_must_be_in_band():
     cands = [_c("famous", rating=4.4, gem=0.9, count=4000), _c("ok", rating=4.2)]
     slate = fair_slate(hero, cands, k=2)
     assert not any(d.get("_alt_reason") == "a local gem" for d in slate)
+
+
+def test_why_line_names_gem():
+    doc = {"area": "Mira Road", "priceBand": "value", "cuisines": ["Ice cream shop"],
+           "attributes": {"gem_signal": 0.75, "signature_dishes": ["kulfi falooda"]},
+           "sources": {"google": {"rating": 4.6}}}
+    line = why_line(doc)
+    assert line.lower().startswith("a local gem")
+    assert "kulfi falooda" in line
+
+
+def test_why_line_unchanged_for_non_gem():
+    doc = {"area": "Bandra", "priceBand": "mid", "cuisines": ["Cafe"],
+           "attributes": {"gem_signal": 0.1, "signature_dishes": ["cold coffee"]},
+           "sources": {"google": {"rating": 4.2}}}
+    assert not why_line(doc).lower().startswith("a local gem")
