@@ -53,3 +53,31 @@ def test_price_fit_neutral_when_tier_absent():
     q = StructuredQuery(raw="cheap dinner", price_intent="cheap")
     bare = _doc("bare", None, serves=[])
     assert scoring.score_one(bare, q)["breakdown"].get("price_fit", 0.0) == 0.0
+
+
+def test_vibe_mismatch_sinks_party_bar_on_romantic():
+    """An intimate ask must NOT return a loud live-music/party venue even if it
+    has high trust — the romantic→party-bar bug. The quiet spot must win."""
+    from src.models.finder import StructuredQuery
+    q = StructuredQuery(raw="romantic date", occasion="date", mood=["romantic"])
+    party = {"finderSlug": "party", "name": "Loud Lounge", "area": "Bandra", "priceBand": "mid",
+             "cuisines": ["Bar", "Live music venue", "Lounge bar"], "geo": {},
+             "attributes": {"noise_level": "loud", "enrichment": {"confidence": 0.8}},
+             "sources": {"google": {"rating": 4.4, "reviewCount": 9000}}}
+    cozy = {"finderSlug": "cozy", "name": "Quiet Bistro", "area": "Bandra", "priceBand": "mid",
+            "cuisines": ["Italian restaurant"], "geo": {},
+            "attributes": {"noise_level": "quiet", "ambience": ["romantic", "cozy"],
+                           "enrichment": {"confidence": 0.8}},
+            "sources": {"google": {"rating": 4.3, "reviewCount": 300}}}
+    assert scoring.score_one(cozy, q)["score"] > scoring.score_one(party, q)["score"]
+
+
+def test_vibe_mismatch_neutral_for_lively_occasion():
+    """drinks/friends WANT the energy — no penalty."""
+    from src.models.finder import StructuredQuery
+    q = StructuredQuery(raw="drinks with friends", occasion="drinks")
+    party = {"finderSlug": "p", "name": "X", "area": "Bandra", "priceBand": "mid",
+             "cuisines": ["Live music venue"], "geo": {},
+             "attributes": {"noise_level": "loud", "enrichment": {"confidence": 0.8}},
+             "sources": {"google": {"rating": 4.4, "reviewCount": 9000}}}
+    assert scoring.score_one(party, q)["breakdown"].get("vibe_mismatch", 0.0) == 0.0

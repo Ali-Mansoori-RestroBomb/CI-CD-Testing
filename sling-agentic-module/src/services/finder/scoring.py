@@ -169,6 +169,41 @@ def _price_fit(attrs: dict, q) -> float:
     return {"luxury": 1.0, "premium": 0.7, "mid": -0.2, "value": -0.5}[tier]
 
 
+# P-vibe — a loud/party venue is WRONG for an intimate ask (date/solo/romantic).
+# These places win on raw review volume (e.g. a 9k-review live-music lounge for a
+# "romantic date" query), so a deliberate demerit is needed to let quieter,
+# genuinely-intimate spots surface. Only fires for intimate intents; lively
+# occasions (drinks/friends) WANT this energy and are untouched.
+_INTIMATE_OCCASIONS = {"date", "solo"}
+_LOUD_AMBIENCE = {"lively", "loud", "energetic", "party", "buzzing"}
+_LOUD_CUISINE_RE = re.compile(
+    r"night\s*club|nightclub|live music|event venue|sports bar|lounge bar|"
+    r"\bclub\b|hookah|party|disco|brewery|microbrewery",
+    re.IGNORECASE,
+)
+
+
+def _vibe_mismatch(attrs: dict, doc: dict, q) -> float:
+    """1.0 when the diner wants an intimate vibe (occasion date/solo OR mood
+    'romantic') but the place reads loud/party — noisy, DJ/live-music, or a
+    club/lounge-bar/event-venue by its Google tags. 0.0 otherwise (and for
+    lively occasions, which want the energy)."""
+    occ = getattr(q, "occasion", None)
+    moods = {m.lower() for m in (getattr(q, "mood", None) or [])}
+    if occ not in _INTIMATE_OCCASIONS and "romantic" not in moods:
+        return 0.0
+    noise = (attrs.get("noise_level") or attrs.get("noiseLevel") or "").lower()
+    amb = {a.lower() for a in (attrs.get("ambience") or [])}
+    cuisines = " ".join(doc.get("cuisines") or [])
+    loud = (
+        noise in {"loud", "lively", "high"}
+        or attrs.get("dj") or attrs.get("live_music") or attrs.get("liveMusic")
+        or bool(amb & _LOUD_AMBIENCE)
+        or bool(_LOUD_CUISINE_RE.search(cuisines))
+    )
+    return 1.0 if loud else 0.0
+
+
 OCCASION_WEIGHTS = {
     "date":        {"ambience": 0.50, "music": 0.05, "bar": 0.10, "outdoor": 0.15, "quiet": 0.20, "group": 0.00},
     "drinks":      {"ambience": 0.15, "music": 0.20, "bar": 0.40, "outdoor": 0.10, "quiet": 0.00, "group": 0.15},
@@ -228,6 +263,7 @@ OCCASION_VIBE_WEIGHT = 1.5
 # Both are zero-by-default for plain value-segment / no-intent queries.
 EXPERIENCE_FIT_WEIGHT = 3.0   # fine-dining / occasion / romantic intent
 PRICE_FIT_WEIGHT = 2.5        # bidirectional: cheap → lifts value/mid; premium → lifts luxury/premium
+VIBE_MISMATCH_WEIGHT = -3.5   # intimate ask × loud/party venue — strong enough to sink a high-volume party bar
 
 # ── Stage C (2026-06-01) — Fair-ranking / Review-Intelligence weights ──
 GENUINE_LOVE_WEIGHT = 4.0          # heaviest QUALITY term — replaces naive stars
@@ -627,6 +663,7 @@ def _score_components(attrs: dict, sources: dict, q: StructuredQuery, slug: str,
     # so callers can read breakdown["experience_fit"] / breakdown["price_fit"].
     comps["experience_fit"] = _experience_fit(attrs, q)
     comps["price_fit"] = _price_fit(attrs, q)
+    comps["vibe_mismatch"] = _vibe_mismatch(attrs, doc, q)
 
     return comps
 
@@ -791,7 +828,8 @@ def score_one(
     # Raw values already stored in comps (breakdown); weighted deltas added to score.
     experience_factor = EXPERIENCE_FIT_WEIGHT * comps["experience_fit"]
     price_factor = PRICE_FIT_WEIGHT * comps["price_fit"]
-    score += experience_factor + price_factor
+    vibe_mismatch_factor = VIBE_MISMATCH_WEIGHT * comps["vibe_mismatch"]
+    score += experience_factor + price_factor + vibe_mismatch_factor
 
     # Stage C deterministic fake-resistance + quality floor — added AFTER the
     # confidence multiplier (like distance/festival): these come from rating,
@@ -819,6 +857,7 @@ def score_one(
         "occasion_vibe_fit": occasion_vibe_factor,
         "experience_fit": experience_factor,
         "price_fit": price_factor,
+        "vibe_mismatch": vibe_mismatch_factor,
         "review_intelligence": ri_factor,
         "enrichment_conf": enrich_conf,
         "breakdown": comps,
