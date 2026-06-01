@@ -131,3 +131,16 @@ def test_why_line_unchanged_for_non_gem():
            "attributes": {"gem_signal": 0.1, "signature_dishes": ["cold coffee"]},
            "sources": {"google": {"rating": 4.2}}}
     assert not why_line(doc).lower().startswith("a local gem")
+
+
+def test_fair_slate_skips_forced_gem_when_hero_is_gem():
+    """When the hero is itself an in-band gem, the slate must NOT stack a second
+    forced gem — it falls back to diverse_alternates so a 'different angle' pick
+    keeps its slot (I1 fix from the Stage C final review)."""
+    hero = _c("hero-gem", rating=4.7, gem=0.8, count=150)  # hero IS a gem
+    cands = [_c("cheaper1", tier="value", rating=4.2),
+             _c("other-gem", rating=4.4, gem=0.9, count=140),
+             _c("diff", cuisines=["Biryani"], rating=4.1)]
+    slate = fair_slate(hero, cands, k=3)
+    # No slot should be tagged "a local gem" — the guarantee is met by the hero.
+    assert not any(d.get("_alt_reason") == "a local gem" for d in slate)

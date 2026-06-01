@@ -109,11 +109,23 @@ def _best_gem(hero: dict, candidates: list[dict]) -> dict | None:
     return best
 
 
+def _is_gem(doc: dict) -> bool:
+    """True when the doc is itself an in-band hidden gem (gem_signal past the
+    why-line threshold AND review count in the moderate band)."""
+    gem = float((doc.get("attributes") or {}).get("gem_signal") or 0.0)
+    count = ((doc.get("sources") or {}).get("google") or {}).get("reviewCount") or 0
+    return gem >= _GEM_WHY_THRESHOLD and _GEM_BAND_MIN <= int(count or 0) <= _GEM_BAND_MAX
+
+
 def fair_slate(hero: dict, candidates: list[dict], k: int = 3) -> list[dict]:
     """diverse_alternates, but guarantee one hidden gem in the slate. Picks the
     best in-band gem first (reason 'a local gem'), then fills the remaining
-    slots with diverse_alternates over the rest. When no gem qualifies, this is
-    exactly diverse_alternates."""
+    slots with diverse_alternates over the rest. When no gem qualifies — OR the
+    hero is itself a gem (the guarantee is already met) — this is exactly
+    diverse_alternates, so the slate keeps its 'different angle' diversity
+    instead of stacking a second gem."""
+    if _is_gem(hero):
+        return diverse_alternates(hero, candidates, k=k)
     gem = _best_gem(hero, candidates)
     if gem is None:
         return diverse_alternates(hero, candidates, k=k)
