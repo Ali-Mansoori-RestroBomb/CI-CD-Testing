@@ -175,6 +175,22 @@ DISTANCE_FAR_PENALTY_PER_KM = -1.0
 DISTANCE_MAX_PENALTY = -6.0     # cap so distance can't dominate quality
 DISTANCE_HARD_RADIUS_KM = 8.0   # area-less queries hard-exclude beyond this
 
+# ── Stage C (2026-06-01) — Fair-ranking / Review-Intelligence weights ──
+GENUINE_LOVE_WEIGHT = 4.0          # heaviest QUALITY term — replaces naive stars
+GEM_BONUS_WEIGHT = 2.5             # gated to the moderate review band
+FOOTFALL_WEIGHT = 1.0             # real busyness (review-independent)
+BAYES_RATING_WEIGHT = 2.0          # quality floor; volume is a tiebreaker
+GAP_DISCOUNT_WEIGHT = -3.0         # gap test (inflated headline)
+DISTRIBUTION_PENALTY_WEIGHT = -2.0 # manufactured (no complainer tail)
+
+BAYES_PRIOR_MEAN = 4.0             # m — the catalog's rough average
+BAYES_PRIOR_COUNT = 50             # C — shrink strength (caps volume's pull)
+GEM_BAND_MIN = 30                  # gem bonus only where the read sample IS
+GEM_BAND_MAX = 500                 #   most of the reviews (hard to fully fake)
+GAP_TEST_THRESHOLD = 0.3           # aggregate − sample_implied beyond this discounts
+DISTRIBUTION_MIN_VOLUME = 200      # distribution shape only meaningful at volume
+DISTRIBUTION_CLEAN_PCT = 0.02      # <2% low-star on a busy place = manufactured
+
 # ── First-party signal (Supabase), distinct taggers per restaurant 0..3.0 ──
 # LAUNCH PERF (2026-05-30): this used to do a SYNCHRONOUS Supabase round-trip
 # PER candidate (up to 100) inside the scoring loop, on the event loop — that's
@@ -353,6 +369,23 @@ def _recency_factor(sources: dict) -> float:
         return 1.0 if age <= timedelta(days=180) else 0.5
     except Exception:
         return 0.5
+
+
+def _bayes_rating(rating, count) -> float:
+    """Bayesian-shrunk rating, normalised to 0..1 over the meaningful 3.0–5.0
+    band. Shrinking toward (m, C) caps how much raw volume can add: past ~C
+    reviews the score barely moves toward the raw rating, so a high-volume
+    chain can't bulldoze a strong moderate-volume gem. Neutral (0.0) when the
+    place has no rating."""
+    try:
+        r = float(rating or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    if r <= 0:
+        return 0.0
+    n = int(count or 0)
+    bayes = (BAYES_PRIOR_COUNT * BAYES_PRIOR_MEAN + n * r) / (BAYES_PRIOR_COUNT + n)
+    return max(0.0, min(1.0, (bayes - 3.0) / 2.0))
 
 
 def _score_components(attrs: dict, sources: dict, q: StructuredQuery, slug: str) -> dict[str, float]:
