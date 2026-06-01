@@ -491,7 +491,10 @@ def _rules_festival(s: str) -> str | None:
 # the ranking engine shows a spread across price bands.
 _PRICE_CHEAP_RE = re.compile(
     r"\b(?:cheap|budget|affordable|inexpensive|pocket[\s-]*friendly|"
-    r"value\s+for\s+money|paisa\s+vasool|economical|low[\s-]*cost)\b",
+    r"value\s+for\s+money|paisa\s+vasool|economical|low[\s-]*cost|"
+    r"not\s+(?:too\s+|so\s+|that\s+)?(?:expensive|pricey|fancy|costly)|"
+    r"nothing\s+(?:too\s+)?fancy|wallet[\s-]*friendly|won'?t\s+break\s+the\s+bank|"
+    r"reasonably\s+priced|mid[\s-]*range)\b",
     re.I,
 )
 _PRICE_PREMIUM_RE = re.compile(
