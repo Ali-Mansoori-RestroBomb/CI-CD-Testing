@@ -39,3 +39,13 @@ def test_merge_stores_diverse_reviews_and_histogram():
     stored = doc["sources"]["google"]["reviews"]   # reviews live under the source
     assert len(stored) > 8
     assert any(r["rating"] == 1 for r in stored)
+
+def test_enriched_attributes_has_review_intelligence_fields():
+    from src.ingest.schemas import EnrichedAttributes
+    a = EnrichedAttributes()
+    assert a.genuine_love == 0.0 and a.gem_signal == 0.0
+    assert a.serves_as == [] and a.sample_implied_rating is None
+    a2 = EnrichedAttributes(genuine_love=0.8, gem_signal=0.6,
+                            serves_as=["dessert", "ice_cream"], sample_implied_rating=4.6)
+    assert a2.genuine_love == 0.8 and a2.serves_as == ["dessert", "ice_cream"]
+    assert a2.sample_implied_rating == 4.6

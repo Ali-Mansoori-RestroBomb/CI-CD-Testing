@@ -114,6 +114,28 @@ class EnrichedAttributes(BaseModel):
             "reviewers. Anti-review-farming signal. 0.5 default = mixed/unknown."
         ),
     )
+    # Review-Intelligence (Layer 1, 2026-06-01) — extracted from review TEXT.
+    genuine_love: float = Field(
+        default=0.0,
+        description="0-1: depth/authenticity of praise (specific dish-named, "
+        "emotional raving high; flat 'good food' low). Quality, not star count.",
+    )
+    gem_signal: float = Field(
+        default=0.0,
+        description="0-1: hidden-gem-ness — reviewers calling it underrated / "
+        "chhupa rustam / hole-in-the-wall + love disproportionate to fame.",
+    )
+    serves_as: list[str] = Field(
+        default_factory=list,
+        description="CLOSED vocab of what people actually go there FOR: dessert, "
+        "ice_cream, savory_snack, street_food, full_meal, cafe, drinks_bar, "
+        "bakery_sweet, bakery_savory. The intent gate (a pav bakery is bakery_savory, not dessert).",
+    )
+    sample_implied_rating: Optional[float] = Field(
+        default=None,
+        description="1-5: the rating the SAMPLED reviews imply — for the gap test "
+        "(if much higher than the true average, the visible reviews are cherry-picked).",
+    )
     enrichment: EnrichmentMeta = Field(default_factory=EnrichmentMeta)
 
 
