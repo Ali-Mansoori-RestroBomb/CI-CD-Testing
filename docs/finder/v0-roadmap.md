@@ -88,6 +88,35 @@ TTL index on `finder_sessions`.
 
 ---
 
+## Status update — 2026-06-02 (post-audit work)
+
+Major work landed on `feat/restaurant-finder-v0` since 2026-05-29 — much of it
+**not in the original v0 plan** — deepening the moat (read reviews, not stars)
+and opening the premium segment.
+
+### Shipped since the roadmap was written
+- ✅ **Dessert / late-night discovery** — category ingestion + sweet-intent ranking + time-awareness.
+- ✅ **AI Concierge v2** (= roadmap **B2**, exceeded) — rich cards, tappable chips, two-way clarifying Q&A, time awareness, Action-Sheet buttons. Models `gpt-4o-mini` (cheap) + `claude-haiku` (smart). **2026-06-02 fluency pass:** vibe-mismatch penalty (romantic no longer returns a loud party-bar), warmer pick-sentence voice (ties to the diner's words + a real card fact, never praises a contradicting feature), "not too expensive" → cheap intent.
+- ✅ **Review Intelligence — Stage A/B/C** (the moat). A: deep reviews (gosom `-extra-reviews` → ~60 diverse reviews + `reviewHistogram`). B: enrichment emits `genuine_love`, `gem_signal`, `serves_as`, `sample_implied_rating`, schema **v4**. C: fair ranking — Bayesian volume-capped rating + genuine_love + gem bonus + footfall − gap-test − distribution penalty, the `serves_as` intent gate (kills pav-bakery-for-dessert), gem-guaranteed slate.
+- ✅ **Premium / Luxury expansion** (new segment, schema **v5**). Dual-axis: experience (`fine_dining`/`date_night`/romantic/ambience) ⊥ price (`price_tier` value→luxury + `price_per_head_inr`). `experience_fit` + bidirectional `price_fit` ranking, premium enrichment vocab + price estimation (precedence Zomato > LLM > Google midpoint), premium-spread slate (no-price → cheaper + splurge range), LUXURY_QUERIES scrape capability. Cross-segment fixes: revived dead `occasion_fit`, `sea_facing` field, `_price_band` midpoint, budget min-floor. **Slice (Bandra/Khar/Juhu/Powai) enriched + live-validated.**
+- ✅ **Prompt caching** on enrichment (static prefix cached → ~$0.0044/doc; full catalog ~$66).
+
+### Data pipeline status (2026-06-02)
+- Catalog **~11,450 active** (grew from 6,871); **10,712 Google-sourced**.
+- **Deep reviews ~73%** (gosom on the 120s cap, finishing ~3-4 AM).
+- **Enrichment:** v5 is new → only the slice is on v5; **~10,712 docs to (re)enrich** (~$66 cached) — held until gosom finishes.
+- **Category backfill** PAUSED at 237/~700 pairs · **Luxury scrape** built, not run.
+
+### Still genuinely remaining
+- **B3 — Group Decision Flow** (the "#1 product unlock" — viral). NOT built.
+- **B4 — Insta-Story Vibe Card** (viral share card). NOT built.
+- **D3/D4** — superadmin analytics dashboard.
+- **Engine/data debt:** A1.1 phone backfill (~40% missing), **A1.2 real Zomato deep-link URLs** (Action Sheet "Book on Zomato" currently dumps users on a Zomato *search page* — bad UX), A1.4 recency from review timestamps, A4.3 distance-in-relaxation.
+- **Premium follow-ups:** full-catalog v5 enrichment, belt rollout, weight calibration (cheap×vibe, fine_dining tagging).
+- **Audit cleanups:** PWA never sends `sessionId`, no-match "refine" drops the query, `near_miss`/`relaxed` unconsumed, migration `00014` to apply to Supabase, PWA cards don't show `price_tier`/spread reasons yet.
+
+---
+
 ## PHASE A — Engine 75% → 100% (Weeks 1-2)
 
 **Total: ~28-30 hours · ~$6 cash · zero new dependencies**
