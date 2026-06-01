@@ -164,6 +164,10 @@ def _price_fit(attrs: dict, q) -> float:
     if not intent or tier not in _PRICE_ORDINAL:
         return 0.0
     if intent == "cheap":
+        # Gentle demerit: nudge expensive tiers down without sacrificing the
+        # PRIMARY intent (e.g. "romantic" must still beat "cheap" — a cheap dosa
+        # joint is not a romantic-date answer). Calibrate the exact balance with
+        # real queries (TODO: weight sweep) rather than over-correcting blind.
         return {"value": 1.0, "mid": 0.5, "premium": -0.2, "luxury": -0.5}[tier]
     # premium
     return {"luxury": 1.0, "premium": 0.7, "mid": -0.2, "value": -0.5}[tier]
