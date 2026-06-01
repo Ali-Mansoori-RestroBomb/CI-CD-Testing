@@ -35,6 +35,10 @@ class Settings(BaseSettings):
 
     # Anthropic / Claude (primary LLM for RestroBomb)
     anthropic_api_key: str = ""
+    # OpenAI (concierge cheap-tier default is gpt-4o-mini). Read from settings —
+    # the app loads .env into this object, NOT os.environ, so env-only won't reach it.
+    openai_api_key: str = ""
+    openai_compat_api_base: str = ""
     # Use a model id your Anthropic key supports (Haiku 4.5; older claude-3-5-haiku-20241022 may 404)
     primary_model: str = "claude-haiku-4-5-20251001"
     smart_model: str = "claude-sonnet-4-20250514"

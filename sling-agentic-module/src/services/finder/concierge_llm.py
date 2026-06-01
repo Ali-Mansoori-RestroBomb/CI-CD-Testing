@@ -38,8 +38,12 @@ def build_concierge_llm(model: str):
             max_tokens=_MAX_TOKENS, timeout=20,
         )
     from langchain_openai import ChatOpenAI
-    base = os.environ.get("OPENAI_COMPAT_API_BASE")
-    key = os.environ.get("OPENAI_COMPAT_API_KEY") or os.environ.get("OPENAI_API_KEY")
+    # Same gotcha as the Anthropic path: .env loads into settings, NOT os.environ.
+    # Read from settings first; fall back to any exported env var.
+    from src.config.settings import settings
+    base = settings.openai_compat_api_base or os.environ.get("OPENAI_COMPAT_API_BASE")
+    key = (settings.openai_api_key or os.environ.get("OPENAI_COMPAT_API_KEY")
+           or os.environ.get("OPENAI_API_KEY"))
     return ChatOpenAI(
         model=model, base_url=base or None, api_key=key,
         max_tokens=_MAX_TOKENS, timeout=20,
