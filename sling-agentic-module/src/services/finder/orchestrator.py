@@ -407,10 +407,18 @@ def build_base_filter(
                 {"perHeadInr": None},
             ]
         }]
-    # NOTE: budget_min_per_head_inr is reserved on the model but no parser path
-    # populates it yet, so there is intentionally no min-budget filter here
-    # (audit M14 — removed the dead branch that implied min-budget coverage).
-    # When a "above ₹X / premium-only" extractor lands, re-add the floor clause.
+    # Budget FLOOR — "above ₹X / premium-only" minimum. Relaxable: docs with no
+    # perHeadInr still pass (coverage gap). Real premium enforcement is the
+    # Phase-4 price_fit ranking term; this only bites for docs that have a price.
+    if q.budget_min_per_head_inr:
+        floor = int(q.budget_min_per_head_inr * 0.8)  # 20% tolerance, mirrors ceiling's 1.2
+        f["$and"] = f.get("$and", []) + [{
+            "$or": [
+                {"perHeadInr": {"$gte": floor}},
+                {"perHeadInr": {"$exists": False}},
+                {"perHeadInr": None},
+            ]
+        }]
 
     # Seating — split "sea_facing" (dedicated bool field) from other seating
     # tags (seating_type enum). The old approach of putting "sea_facing" into
