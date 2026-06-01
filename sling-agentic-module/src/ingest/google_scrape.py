@@ -108,19 +108,26 @@ def _area_from_address(address: str) -> str:
 
 
 def _price_band(price_range: str | None) -> str:
-    """Map '₹400–1,200' → 'value' | 'mid' | 'premium'."""
+    """Map '₹400–1,200' → 'value' | 'mid' | 'premium' using range midpoint.
+
+    Thresholds (applied to midpoint of the price range):
+      midpoint < 600   → 'value'
+      midpoint < 1500  → 'mid'
+      otherwise        → 'premium'
+    """
     if not price_range:
         return "mid"
     digits = re.findall(r"\d[\d,]*", price_range)
     if not digits:
         return "mid"
     try:
-        low = int(digits[0].replace(",", ""))
+        values = [int(d.replace(",", "")) for d in digits]
     except ValueError:
         return "mid"
-    if low < 500:
+    mid = (min(values) + max(values)) / 2
+    if mid < 600:
         return "value"
-    if low <= 1500:
+    if mid < 1500:
         return "mid"
     return "premium"
 
