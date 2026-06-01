@@ -13,3 +13,18 @@ def test_bayes_rating_shrinks_and_caps_volume():
 def test_bayes_rating_neutral_when_missing():
     assert scoring._bayes_rating(None, 0) == 0.0
     assert scoring._bayes_rating(0, 0) == 0.0
+
+
+def test_gap_discount_flags_inflated_headline():
+    # Headline 4.1 but the read reviews imply 2.2 (Kansar-style) → big discount.
+    attrs = {"sample_implied_rating": 2.2}
+    sources = {"google": {"rating": 4.1}}
+    assert scoring._gap_discount(attrs, sources) > 0.5
+
+
+def test_gap_discount_zero_when_aligned_or_missing():
+    # Sample agrees with (or beats) the headline → no discount.
+    assert scoring._gap_discount({"sample_implied_rating": 4.4}, {"google": {"rating": 4.3}}) == 0.0
+    # Missing either side → neutral.
+    assert scoring._gap_discount({}, {"google": {"rating": 4.3}}) == 0.0
+    assert scoring._gap_discount({"sample_implied_rating": 3.0}, {"google": {}}) == 0.0

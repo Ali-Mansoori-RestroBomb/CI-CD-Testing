@@ -388,6 +388,25 @@ def _bayes_rating(rating, count) -> float:
     return max(0.0, min(1.0, (bayes - 3.0) / 2.0))
 
 
+def _gap_discount(attrs: dict, sources: dict) -> float:
+    """0..1 discount magnitude. gap = aggregate − sample_implied; when the
+    headline rating is materially rosier than what the (critically-sampled)
+    review texts imply, the unseen reviews drag it down — hidden
+    dissatisfaction the star number hides. Scaled, capped at 1.0. Neutral
+    when either side is absent."""
+    implied = attrs.get("sample_implied_rating")
+    agg = (sources.get("google") or {}).get("rating")
+    if implied is None or not agg:
+        return 0.0
+    try:
+        gap = float(agg) - float(implied)
+    except (TypeError, ValueError):
+        return 0.0
+    if gap <= GAP_TEST_THRESHOLD:
+        return 0.0
+    return min(1.0, (gap - GAP_TEST_THRESHOLD) / 1.5)
+
+
 def _score_components(attrs: dict, sources: dict, q: StructuredQuery, slug: str) -> dict[str, float]:
     """Compute the raw component dict for one doc."""
     comps: dict[str, float] = {}
