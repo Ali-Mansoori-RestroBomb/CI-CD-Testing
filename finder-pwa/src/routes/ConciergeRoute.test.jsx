@@ -1,0 +1,75 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+
+// ── Mocks ──────────────────────────────────────────────────────────────
+const getMock = vi.fn()
+const postMock = vi.fn()
+vi.mock('../hooks/useFinderAPI', () => ({
+  useFinderAPI: () => ({ get: getMock, post: postMock }),
+}))
+const navigateMock = vi.fn()
+vi.mock('react-router-dom', async (orig) => ({
+  ...(await orig()),
+  useNavigate: () => navigateMock,
+}))
+const sendMock = vi.fn()
+vi.mock('../hooks/useConciergeStream', () => ({
+  useConciergeStream: () => ({ send: sendMock, abort: vi.fn(), streaming: false }),
+}))
+vi.mock('../hooks/useGeoCity', () => ({ useGeoCity: () => ({}) }))
+const trackMock = vi.fn()
+vi.mock('../lib/track', () => ({ track: (...a) => trackMock(...a) }))
+// AI consent granted so ConciergeChat (which owns the suggestion hooks) mounts.
+vi.mock('../lib/consent', () => ({ aiConsentGranted: () => true }))
+
+// jsdom does not implement scrollIntoView (the chat auto-scrolls on new msgs).
+Element.prototype.scrollIntoView = vi.fn()
+
+import ConciergeRoute from './ConciergeRoute.jsx'
+
+function renderRoute() {
+  return render(
+    <MemoryRouter initialEntries={['/chat']}>
+      <ConciergeRoute />
+    </MemoryRouter>,
+  )
+}
+
+beforeEach(() => {
+  getMock.mockReset()
+  postMock.mockReset()
+  navigateMock.mockReset()
+  trackMock.mockReset()
+})
+
+describe('ConciergeRoute — as-you-type suggestions', () => {
+  it('shows a name suggestion after the debounce and routes to the deep-dive on tap', async () => {
+    getMock.mockResolvedValue({
+      results: [{ slug: 'bastian-bandra', name: 'Bastian', area: 'Bandra West', rating: 4.5 }],
+    })
+    renderRoute()
+
+    const input = screen.getByLabelText('Message the concierge')
+    fireEvent.change(input, { target: { value: 'basti' } })
+
+    // Debounced /search call fires and the suggestion row renders.
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith('/search?q=basti'))
+    const row = await screen.findByText('Bastian')
+    expect(screen.getByText(/Bandra West/)).toBeInTheDocument()
+
+    fireEvent.click(row)
+    expect(navigateMock).toHaveBeenCalledWith('/r/bastian-bandra')
+    expect(trackMock).toHaveBeenCalledWith('search_suggestion_tap', { restaurantId: 'bastian-bandra' })
+  })
+
+  it('does not query for inputs shorter than 2 chars', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    renderRoute()
+    const input = screen.getByLabelText('Message the concierge')
+    fireEvent.change(input, { target: { value: 'b' } })
+    // Give the debounce window a chance to (not) fire.
+    await new Promise((r) => setTimeout(r, 250))
+    expect(getMock).not.toHaveBeenCalled()
+  })
+})

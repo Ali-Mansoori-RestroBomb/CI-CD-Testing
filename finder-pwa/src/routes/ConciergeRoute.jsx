@@ -1,10 +1,12 @@
 // /chat — AI Concierge. Streaming chat with inline cards + tappable chips.
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useConciergeStream } from '../hooks/useConciergeStream'
 import { ConciergeCard } from '../components/finder/ConciergeCard'
+import { SearchSuggestions } from '../components/finder/SearchSuggestions'
 import { ChipRow } from '../components/finder/ChipRow'
 import { useGeoCity } from '../hooks/useGeoCity'
+import { useFinderAPI } from '../hooks/useFinderAPI'
 import { track } from '../lib/track'
 import { aiConsentGranted } from '../lib/consent'
 
@@ -32,7 +34,10 @@ export function AiConsentRequired() {
 function ConciergeChat() {
   const { send, streaming } = useConciergeStream()
   const geo = useGeoCity()
+  const navigate = useNavigate()
+  const { get } = useFinderAPI()
   const [input, setInput] = useState('')
+  const [suggestions, setSuggestions] = useState([])
   const [chips, setChips] = useState([])
   // msgs: {role:'user'|'assistant', content?, card?}
   const [msgs, setMsgs] = useState([{ role: 'assistant', content: "Hey — what are you in the mood for? I'll find you a spot." }])
@@ -44,6 +49,33 @@ function ConciergeChat() {
 
   useEffect(() => { track('concierge_opened', {}) }, [])
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [msgs])
+
+  // Deep-Dive P2 — debounced as-you-type name matches under the input. Pure
+  // index lookup (no LLM): type ≥2 chars → /finder/search → suggestions panel.
+  // Stale-response guard: each request captures the query it was fired for and
+  // only commits if that query is still the live input, so out-of-order
+  // responses can never flash an old result set.
+  useEffect(() => {
+    const q = input.trim()
+    if (q.length < 2 || streaming) { setSuggestions([]); return }
+    let cancelled = false
+    const t = setTimeout(async () => {
+      try {
+        const res = await get('/search?q=' + encodeURIComponent(q))
+        if (!cancelled) setSuggestions(res?.results || [])
+      } catch {
+        if (!cancelled) setSuggestions([])
+      }
+    }, 180)
+    return () => { cancelled = true; clearTimeout(t) }
+  }, [input, streaming, get])
+
+  function pickSuggestion(s) {
+    track('search_suggestion_tap', { restaurantId: s.slug })
+    setInput('')
+    setSuggestions([])
+    navigate('/r/' + s.slug)
+  }
 
   async function sendMessage(text) {
     const t = (text || '').trim()
@@ -88,6 +120,7 @@ function ConciergeChat() {
     e?.preventDefault()
     const text = input
     setInput('')
+    setSuggestions([])              // sending supersedes any open name matches
     sendMessage(text)
   }
 
@@ -105,8 +138,12 @@ function ConciergeChat() {
         <div ref={endRef} />
       </div>
       <ChipRow chips={chips} onTap={sendMessage} disabled={streaming} />
+      {suggestions.length > 0 && input.trim() && !streaming && (
+        <SearchSuggestions suggestions={suggestions} onPick={pickSuggestion} />
+      )}
       <form onSubmit={submit} className="px-5 py-3 flex gap-2 max-w-xl mx-auto w-full">
         <input value={input} onChange={e => setInput(e.target.value)} disabled={streaming}
+          onBlur={() => setTimeout(() => setSuggestions([]), 150)}
           placeholder="cozy date night in bandra…" aria-label="Message the concierge"
           className="flex-1 rounded-full bg-canvas-700 text-cream px-4 py-3 outline-none placeholder:text-cream-dim" />
         <button type="submit" disabled={streaming || !input.trim()} aria-label="Send"
