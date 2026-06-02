@@ -8,6 +8,7 @@ import RestaurantRoute from './routes/RestaurantRoute.jsx'
 import ConciergeRoute from './routes/ConciergeRoute.jsx'
 import MeRoute from './routes/MeRoute.jsx'
 import GroupNewRoute from './routes/GroupNewRoute.jsx'
+import GroupRoute from './routes/GroupRoute.jsx'
 import AuthCallback from './routes/AuthCallback.jsx'
 import ConsentRoute from './routes/ConsentRoute.jsx'
 import PrivacyRoute from './routes/PrivacyRoute.jsx'
@@ -53,7 +54,7 @@ export default function App() {
           <Route path="/me"           element={<MeRoute />} />
           <Route path="/chat"         element={<ConciergeRoute />} />
           <Route path="/group/new"    element={<GroupNewRoute />} />
-          {/* /group/:code room route is added in the next B3 task. */}
+          <Route path="/group/:code"  element={<GroupRoute />} />
           <Route path="/coming-soon"  element={<ComingSoonRoute />} />
           <Route path="/auth/callback" element={<AuthCallback />} />
           <Route path="/consent"      element={<Navigate to="/" replace />} />
