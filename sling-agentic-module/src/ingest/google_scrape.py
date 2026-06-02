@@ -38,6 +38,10 @@ def scrape(query: str, geo: str | None = None, zoom: int = 15,
         input_path = Path(tmp) / "queries.txt"
         output_path = Path(tmp) / "results.json"
         input_path.write_text(query.strip() + "\n")
+        # gosom concurrency. Defaults to 2 (the historical value); the
+        # metadata-only about-backfill bumps this via GOOGLE_MAPS_SCRAPER_CONCURRENCY
+        # since it has no per-review rate-limit to respect.
+        concurrency = os.environ.get("GOOGLE_MAPS_SCRAPER_CONCURRENCY", "2")
         cmd = [
             BIN,
             "-input", str(input_path),
@@ -45,7 +49,7 @@ def scrape(query: str, geo: str | None = None, zoom: int = 15,
             "-json",
             "-zoom", str(zoom),
             "-exit-on-inactivity", exit_on_inactivity,
-            "-c", "2",
+            "-c", str(concurrency),
         ]
         if extra_reviews:
             cmd.append("-extra-reviews")
