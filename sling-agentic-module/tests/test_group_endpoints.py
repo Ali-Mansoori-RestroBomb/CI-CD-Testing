@@ -26,3 +26,14 @@ def test_create_then_get(client):
 
 def test_get_unknown_404(client):
     assert client.get("/finder/group/ZZZ-ZZZ").status_code == 404
+
+
+def test_join_adds_member_and_autoname(client):
+    code = client.post("/finder/group", headers={"X-Finder-Device-Id": "d1"},
+                       json={"area": "A", "creator": {"username": "Aisha"}}).json()["shortCode"]
+    r = client.post(f"/finder/group/{code}/join", headers={"X-Finder-Device-Id": "d2"},
+                    json={"username": "", "dietary": ["vegan_options"], "allergens": ["nuts"]})
+    assert r.status_code == 200
+    g = client.get(f"/finder/group/{code}").json()
+    d2 = next(m for m in g["members"] if m["deviceId"] == "d2")
+    assert d2["username"] and d2["dietary"] == ["vegan_options"]

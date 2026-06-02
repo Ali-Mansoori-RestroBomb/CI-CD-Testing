@@ -230,3 +230,20 @@ async def get_group(code: str):
         raise HTTPException(404, "group not found")
     g.pop("_id", None)
     return g
+
+
+@router.post("/group/{code}/join")
+async def join_group(code: str, req: JoinReq, x_finder_device_id: str | None = Header(default=None)):
+    if not x_finder_device_id:
+        raise HTTPException(400, "X-Finder-Device-Id required")
+    db = _group_db()
+    g = await gstore.get_group(db.finder_groups, code)
+    if not g:
+        raise HTTPException(404, "group not found")
+    if g["status"] == "decided":
+        raise HTTPException(409, "group already decided")
+    updated = await gstore.add_member(db.finder_groups, code, device=x_finder_device_id, join=req.model_dump())
+    if len([m for m in updated["members"] if m["deviceId"] == x_finder_device_id]) == 0:
+        raise HTTPException(409, "group is full")
+    updated.pop("_id", None)
+    return updated
