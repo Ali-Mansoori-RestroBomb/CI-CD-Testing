@@ -2,6 +2,7 @@
 // Adapted from client/src/hooks/useAskStream.js (drops owner/confirm logic).
 import { useCallback, useRef, useState } from 'react'
 import { finderStorage } from '../storage/finderStorage'
+import { aiConsentGranted } from '../lib/consent'
 
 const BASE = import.meta.env.VITE_FINDER_API || ''
 
@@ -33,6 +34,13 @@ export function useConciergeStream() {
   const abortRef = useRef(null)
 
   const send = useCallback(async ({ message, history, context }, handlers) => {
+    // DPDP §6 — ai consent is required before sending free text to the LLM.
+    // The concierge is inherently LLM-backed so it must be blocked entirely when
+    // the user has declined (or not yet granted) ai consent.
+    if (!aiConsentGranted()) {
+      handlers.blocked?.()
+      return
+    }
     setStreaming(true)
     const ctrl = new AbortController()
     abortRef.current = ctrl

@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { useDeviceId } from './useDeviceId'
 import { supabase, isSupabaseConfigured } from '../lib/supabase'
+import { aiConsentGranted } from '../lib/consent'
 
 const BASE = import.meta.env.VITE_FINDER_API || ''  // empty = same origin (Node proxy)
 
@@ -12,6 +13,11 @@ export function useFinderAPI() {
         'Content-Type': 'application/json',
         'X-Finder-Device-Id': deviceId,
       }
+      // DPDP §6 — signal the brain to skip LLM parsing when the user has not
+      // granted ai consent. The brain can honour X-Finder-No-LLM: 1 to use the
+      // deterministic rules-only parser instead of Haiku. Brain-side wiring is a
+      // noted follow-up; the header is sent now so it is forward-compatible.
+      if (!aiConsentGranted()) headers['X-Finder-No-LLM'] = '1'
 
       // Attach the Supabase access token when a session exists.
       // Anonymous calls simply omit the Authorization header.

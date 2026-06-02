@@ -1,12 +1,35 @@
 // /chat — AI Concierge. Streaming chat with inline cards + tappable chips.
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useConciergeStream } from '../hooks/useConciergeStream'
 import { ConciergeCard } from '../components/finder/ConciergeCard'
 import { ChipRow } from '../components/finder/ChipRow'
 import { useGeoCity } from '../hooks/useGeoCity'
 import { track } from '../lib/track'
+import { aiConsentGranted } from '../lib/consent'
 
-export default function ConciergeRoute() {
+// Separate component so it can be unit-tested without the full route setup.
+export function AiConsentRequired() {
+  return (
+    <section className="stage flex flex-col h-[100dvh]">
+      <header className="px-5 pt-4 pb-2">
+        <span className="sticker bg-acid text-canvas" style={{ '--sticker-tilt': '-2deg' }}>✨ concierge</span>
+      </header>
+      <div className="flex-1 flex flex-col items-center justify-center gap-4 px-8 text-center">
+        <p className="text-cream text-base leading-snug">
+          The concierge uses AI to understand your request. Enable AI search in Settings to chat.
+        </p>
+        <Link to="/me" className="btn-pill bg-cream text-canvas px-6 py-2.5 text-sm">
+          Go to Settings
+        </Link>
+      </div>
+    </section>
+  )
+}
+
+// Inner component owns all hooks — only rendered when ai consent is granted,
+// so none of the hook calls violate rules-of-hooks.
+function ConciergeChat() {
   const { send, streaming } = useConciergeStream()
   const geo = useGeoCity()
   const [input, setInput] = useState('')
@@ -91,4 +114,12 @@ export default function ConciergeRoute() {
       </form>
     </section>
   )
+}
+
+export default function ConciergeRoute() {
+  // DPDP §6 — gate the entire concierge on ai consent. ConciergeChat (which
+  // owns all hooks) is only mounted when consent is granted, so the hook-call
+  // order is always stable inside each component.
+  if (!aiConsentGranted()) return <AiConsentRequired />
+  return <ConciergeChat />
 }

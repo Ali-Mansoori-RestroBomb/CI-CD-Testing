@@ -30,3 +30,7 @@ export function hasConsent(key) {
 export function clearConsent() {
   try { localStorage.removeItem(KEY); } catch {}
 }
+
+// Convenience helper — used to gate LLM-backed features (concierge, recommend).
+// Returns true only when the user has explicitly granted ai consent.
+export const aiConsentGranted = () => hasConsent('ai')
