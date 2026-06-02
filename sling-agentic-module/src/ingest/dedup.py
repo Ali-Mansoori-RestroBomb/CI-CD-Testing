@@ -123,6 +123,21 @@ def merge_records(group: list[IngestedRestaurant]) -> dict:
                     img.get("image") for img in images_raw[:5] if img.get("image")
                 ]
                 entry["openHours"] = raw.get("open_hours") or {}
+                # Ground-truth attributes: keep the verbatim `about` list (for
+                # future re-parse) AND the parsed clean fields. These live under
+                # sources.google.* — distinct from the top-level enrichment
+                # `attributes` (LLM vibe fields), which merge_records never sets.
+                from src.ingest.about_parser import parse_about
+                about = raw.get("about") or []
+                entry["about"] = about
+                entry["attributes"] = parse_about(about)
+                entry["completeAddress"] = raw.get("complete_address") or {}
+                oo = raw.get("order_online") or []
+                entry["orderOnline"] = [x.get("link") for x in oo if isinstance(x, dict) and x.get("link")] if isinstance(oo, list) else []
+                rs = raw.get("reservations") or []
+                entry["reservationLinks"] = [x.get("link") for x in rs if isinstance(x, dict) and x.get("link")] if isinstance(rs, list) else []
+                m = raw.get("menu") or {}
+                entry["menuLink"] = (m.get("link") if isinstance(m, dict) else (m if isinstance(m, str) else "")) or ""
             elif r.source == "zomato":
                 entry["url"] = raw.get("url", "")
                 entry["facets"] = raw.get("facets", {})
