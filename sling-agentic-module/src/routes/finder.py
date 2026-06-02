@@ -151,8 +151,7 @@ async def trending(
 
     Cached for 1 hour per (area or "ALL") when lat/lng absent.
     """
-    if limit < 1 or limit > 50:
-        limit = 10
+    limit = max(1, min(limit, 50))
     return {
         "picks": await trending_svc(
             area=area, limit=limit, user_lat=lat, user_lng=lng,

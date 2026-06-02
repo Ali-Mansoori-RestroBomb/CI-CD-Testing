@@ -145,7 +145,7 @@ class Context(BaseModel):
     lastPick: Optional[dict] = None
 
 class RecommendRequest(BaseModel):
-    rawQuery: str = Field(..., min_length=1)
+    rawQuery: str = Field(..., min_length=1, max_length=200)
     context: Context = Field(default_factory=Context)
     sessionId: Optional[str] = Field(
         default=None,
