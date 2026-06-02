@@ -14,6 +14,18 @@ describe('buildCardActions', () => {
     expect(acts.find(a => a.key === 'dir').href).toBe('https://gmap')
     expect(acts.find(a => a.key === 'zomato').href).toBe('https://z-direct')
   })
+  it('surfaces the ground-truth order_online deep-link when present', () => {
+    const acts = buildCardActions({ tel: 'tel:0123', order_online: 'https://g.co/order' })
+    const order = acts.find(a => a.key === 'order')
+    expect(order).toBeTruthy()
+    expect(order.href).toBe('https://g.co/order')
+    expect(order.ev).toBe('action_order_online')
+    expect(order.ext).toBe(true)
+  })
+  it('hides the order button when order_online is absent', () => {
+    const acts = buildCardActions({ tel: 'tel:0123' })
+    expect(acts.find(a => a.key === 'order')).toBeUndefined()
+  })
   it('returns [] for empty bookingUrls', () => {
     expect(buildCardActions()).toEqual([])
     expect(buildCardActions({})).toEqual([])

@@ -73,6 +73,11 @@ export default function RestaurantRoute() {
     const out = []
     if (bk.tel) out.push({ key: 'call', ev: 'action_call', href: bk.tel, label: '☎ call', primary: true, tilt: 3 })
     if (bk.directions) out.push({ key: 'dir', ev: 'action_directions', href: bk.directions, ext: true, label: '🗺 directions', tilt: -1 })
+    // Ground-truth Google deep-links (order/reserve/menu) — high-value, surfaced
+    // near the top. Absent fields are null, so the buttons stay hidden.
+    if (bk.order_online) out.push({ key: 'order', ev: 'action_order_online', href: bk.order_online, ext: true, label: '🛵 order online', tilt: 2 })
+    if (bk.reserve) out.push({ key: 'reserve', ev: 'action_reserve', href: bk.reserve, ext: true, label: '📅 reserve', tilt: -2 })
+    if (bk.menu) out.push({ key: 'menu', ev: 'action_menu', href: bk.menu, ext: true, label: '📋 menu', tilt: 1 })
     const zomato = bk.zomato || bk.zomato_search
     if (zomato) out.push({ key: 'zomato', ev: 'action_zomato', href: zomato, ext: true, label: '🍽 zomato', tilt: 2 })
     const eazy = bk.eazydiner || bk.eazydiner_search
