@@ -29,6 +29,12 @@ This is the **one genuine re-scrape risk** found in the 2026-06-02 "are we missi
 
 **User decision (2026-06-02):** *Capture + full backfill* — add capture+parse to dedup, parse `about` into clean structured fields, and run a fast metadata-refresh scrape across the whole catalog to backfill everywhere. Execute AFTER the running scrapers complete.
 
+## ⚠️ This same trap also blocks the value category-gaps scrape (2026-06-02)
+
+The `seed_categories --category-gaps` (value) run scrapes SHALLOW (`extra_reviews=False`) and goes through the same `merge_records` → `upsert_restaurant($set: doc)` path — so re-encountering an existing deep-reviewed place would **wipe its deep reviews + histogram**. It was therefore **REMOVED from the overnight auto-chain** (only the DEEP luxury-affluent run, `extra_reviews=True`, auto-runs safely). `--category-gaps` must run **only after** the no-clobber merge guard below exists — at which point it can stay fast (shallow) AND safe. Fold it into Task 4's execution.
+
+(Confirmed safe from re-scrapes: **enrichment `attributes`** — `merge_records` output has no `attributes` key, so `$set: doc` never touches it. Only `sources` is at risk.)
+
 ## ⚠️ The clobber trap (the #1 thing this plan must get right)
 
 `src/ingest/persist.py::upsert_restaurant` does `update_one({slug}, {"$set": doc})` — `$set: doc` replaces the **entire `sources`** subtree. The existing deep-review rescrape is safe only because it always scrapes WITH `-extra-reviews` (replaces reviews with reviews). **A metadata-only (shallow) scrape through this path would WIPE the deep reviews + histogram we spent days collecting.** Therefore the backfill MUST NOT use `upsert_restaurant` — it must use **surgical dotted-path `$set`** (`sources.google.about`, `sources.google.attributes`, `sources.google.completeAddress`, …) that leaves `sources.google.reviews/reviewHistogram/popularTimes/photoUrls` untouched.
