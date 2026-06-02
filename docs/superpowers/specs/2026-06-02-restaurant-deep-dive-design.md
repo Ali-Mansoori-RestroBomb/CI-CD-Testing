@@ -101,11 +101,13 @@ review_synthesis: {
 - Because it's in the unified pass, the synthesis populates whenever the gated v7 enrichment runs — no extra job, no extra spend beyond the enrichment itself.
 - **Sequence:** the about-backfill should land first (Task 5 of the about-plan) so the unified pass also sees Google ground-truth facts.
 
-### 3c. Gated run (NOT executed without user go-ahead) — model decided by a bake-off
-The synthesis rides the v7 enrichment run (the only LLM spend). Cost for the unified pass (structured + synthesis), per the 2026-06-03 estimate:
-- **Validation bake-off** (~300 docs on BOTH Haiku and Sonnet, ~$5–12): eyeball synthesis quality side-by-side → pick the model.
-- **Full enrichable set** (~10–15k docs WITH reviews): **Haiku ~$80–115** vs **Sonnet ~$235–350** (≈3× — Sonnet only if the bake-off shows Haiku's prose reads flat). Resumable / idempotent.
-- The page renders the synthesis the moment the run populates it — read-from-storage, **zero per-view LLM** (the deep-dive page never calls an LLM at request time).
+### 3c. Gated run (NOT executed without user go-ahead) — Haiku + Batch API
+**Model: Haiku for everything, incl. synthesis** (decided 2026-06-03 — distillation is Haiku's wheelhouse; no Sonnet). **Submit via the Anthropic Batch API (50% off)** — enrichment is async/offline, so the runner submits a Message Batch + polls for results instead of live calls. Batch stacks with the existing prompt caching.
+- **Cost levers applied:** Batch API (−50%) + prompt caching (already, −90% on the cached prefix) + one unified pass (no 2nd synthesis pass) + lean output (tight synthesis lengths) + skip already-enriched/OSM-only.
+- **Quick quality eyeball** (~50–100 docs on Haiku, ~$1–2): confirm the synthesis prose isn't flat BEFORE the full run. (Replaces the Haiku-vs-Sonnet bake-off — Haiku is the chosen model; this just sanity-checks output.)
+- **Full enrichable set** (~10–15k docs WITH reviews): with Batch + caching, **~$40–60** (down from ~$80–115 at list price). Resumable / idempotent.
+- **Phase 3 runner change:** the enrichment runner (`enrich_redo.py` or a new `enrich_batch.py`) builds the batch of per-doc requests, submits to the Batch API, polls until complete, writes results via dotted-path `$set` (`attributes.*` incl. `review_synthesis`). No live-call loop for the bulk run.
+- The page renders the synthesis the moment the run populates it — read-from-storage, **zero per-view LLM**.
 
 ---
 
