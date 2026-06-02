@@ -245,8 +245,11 @@ async def apply_backfill(coll, areas, *, scrape_fn=None, force=False, safety_che
             updates += 1
 
         # AFTER snapshot + gate. ABORT the whole run on any loss.
-        if safety_check and before:
-            after = await _snapshot_signals(coll, list(before.keys()))
+        # Guard runs whenever safety_check is on — never silently skipped. When
+        # `before` is empty (no existing docs matched this area → no writes landed),
+        # assert_no_review_loss({}, {}) is a safe no-op; we skip the empty $in read.
+        if safety_check:
+            after = await _snapshot_signals(coll, list(before.keys())) if before else {}
             lost = assert_no_review_loss(before, after)
             if lost:
                 log.error(
