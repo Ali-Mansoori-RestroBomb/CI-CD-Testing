@@ -58,9 +58,19 @@ A member may change **their own** prefs (dietary/allergens/budget/mood) anytime 
 
 Since only the creator can `solve`, a prefs change can never silently re-pick — it always surfaces as a creator nudge. This keeps the creator in control while letting anyone adjust.
 
-## Reopen after decided
+## Reopen after decided + member nudges
 
-The creator gets a **"reopen / decide again"** action after a group is `decided`: transitions `status` back to `solved` (or `collecting` if they want to re-gather), **resets `votes`**, and lets them re-solve with current members + prefs. Handy when plans shift last-minute. Non-creator → 403. (A fresh `decide` re-locks it.)
+The creator gets a **"reopen / decide again"** action after a group is `decided`: transitions `status` back to `solved` (or `collecting` if they want to re-gather), **resets `votes`**, and lets them re-solve with current members + prefs. Non-creator → 403. (A fresh `decide` re-locks it.)
+
+**Member nudges:** since solve/decide/reopen are creator-only, any member can **request** one — a lightweight nudge the creator sees as a badge (*"2 friends want to reopen"*, *"<username> wants a re-find"*). A member taps "ask <creator> to reopen / re-find" → `POST /nudge {type: reopen|resolve}` accumulates into `pendingRequests`; the creator's corresponding action (reopen/solve) clears it. This keeps the creator in control while giving members a voice without leaving the app. (Generalizes the prefs-change/late-join nudges.)
+
+## In-group chat
+
+A lightweight message thread on the group screen so the table coordinates **in-app** instead of bouncing to WhatsApp and back (keeping users in the finder is the whole point of the B3 loop).
+- **Data:** `messages: [{deviceId, username, text (≤500 chars), ts}]` on the group doc, TTL'd with the group (24h). Capped (keep the last ~100).
+- **Post:** `POST /finder/group/{shortCode}/message {text}` — any member; length-capped; rate-limited at the Node proxy.
+- **Read:** the existing `GET /finder/group/{shortCode}` returns recent messages; the group screen's **existing ~3s poll** surfaces new ones (no sockets — fine for a few friends coordinating over minutes; real-time is a later upgrade).
+- **Username** attached to each message (same handle as the member list/votes). Optional `group_message` event (kept lightweight; may skip to avoid analytics noise).
 
 ## Data model — Mongo `finder_groups` (TTL 24h)
 
@@ -90,6 +100,13 @@ The creator gets a **"reopen / decide again"** action after a group is `decided`
     solvedAt: datetime
   } | null,
   votes: { <deviceId>: <slug> }, // one vote per member
+  pendingRequests: {             // member nudges to the creator (cleared on action)
+    reopen: [str],               // usernames who asked to reopen
+    resolve: [str]               // usernames who asked to re-find / re-solve
+  },
+  messages: [                    // in-group chat (last ~100, TTL'd with group)
+    { deviceId: str, username: str, text: str, ts: datetime }
+  ],
   status: "collecting" | "solved" | "decided",
   finalPick: str | null,         // slug, when decided
   createdAt: datetime,
@@ -108,7 +125,9 @@ Indexes: unique `shortCode`; TTL on `expiresAt`.
 | POST | `/finder/group/{shortCode}/solve` | **creator only** | Compute picks from current members → write `solved`. Re-runnable (e.g. after a relax). `403` if caller ≠ `creatorDeviceId`. Accepts optional `relax:[constraint]`. |
 | POST | `/finder/group/{shortCode}/vote` | member | `{slug}` → set `votes[deviceId]=slug`. Only among `solved.pickSlugs`. |
 | POST | `/finder/group/{shortCode}/decide` | creator | Lock `finalPick` (highest vote, tie → suggested #1) → `status=decided`; returns the WhatsApp "let's go" draft (reuse the existing `_booking_urls` + share-text pattern). |
-| POST | `/finder/group/{shortCode}/reopen` | **creator only** | From `decided` → back to `solved`; reset `votes`; allow re-solve. 403 if caller ≠ creator. |
+| POST | `/finder/group/{shortCode}/reopen` | **creator only** | From `decided` → back to `solved`; reset `votes`; clear `pendingRequests.reopen`; allow re-solve. 403 if caller ≠ creator. |
+| POST | `/finder/group/{shortCode}/nudge` | member | `{type: reopen\|resolve}` → add caller's username to `pendingRequests[type]` (creator-visible badge). |
+| POST | `/finder/group/{shortCode}/message` | member | `{text}` (≤500) → append to `messages`. In-app chat. |
 
 **Vote validity:** a vote is accepted for any slug in `solved.pickSlugs` (the full ~9 shortlist, not only the top 3), so votes on "show more" picks count.
 
@@ -122,7 +141,7 @@ All write endpoints log a first-party event (`group_created/joined/solved/voted/
 
 - **Routes:** `/group/new`, `/group/:shortCode` (add to `App.jsx`).
 - **`/group/new`:** area + occasion + "your prefs" (username, dietary, allergens, budget, mood) → create → **share sheet** (WhatsApp link `https://finder.restrobomb.com/g/<code>` via Web Share API, reusing the existing share pattern). Creator nudged (not forced) to sign in to own the group + auto-fill saved Plate prefs.
-- **`/group/:shortCode`:** if not yet a member → join form (username + prefs); else → **live member list** (poll GET) with usernames + a per-member "ready" tick. Creator sees the **"Find our spot"** button (others see "waiting for <creator>…"). On solve → 3 pick cards, each with a per-member works-for-everyone / heads-up (allergen) badge + the consensus "why". Optional tap-vote; final pick card + **WhatsApp "let's go to X — 📞/🗺"** draft. Post-decision login save-hook.
+- **`/group/:shortCode`:** if not yet a member → join form (username + prefs); else → **live member list** (poll GET) with usernames + a per-member "ready" tick, **+ an in-app chat panel** (same poll surfaces messages; text input posts via `/message`). Creator sees the **"Find our spot"** button (others see "waiting for <creator>…" + a **"nudge <creator>"** button). On solve → top-3 pick cards (+ **"show more options"** revealing the ~9 shortlist), each with a per-member works-for-everyone / heads-up (allergen) badge + the consensus "why". Optional tap-vote (on any shortlisted pick); final pick card + **WhatsApp "let's go to X — 📞/🗺"** draft. After decided, members see a **"ask to reopen"** nudge; creator sees **"reopen"**. Post-decision login save-hook.
 - Reuse: `useFinderAPI` (header-gated client), `finderStorage` (deviceId), the RecommendationCard + Action-Sheet components, the share/WhatsApp link generation.
 
 ## Error handling & degradation
@@ -136,14 +155,14 @@ All write endpoints log a first-party event (`group_created/joined/solved/voted/
 
 ## Testing
 - **Unit (Python):** constraint-merge composes the union dietary + allergen-avoid + min-budget into the right filter; consensus soft-ranking orders by member-match count; conflict detection identifies the binding constraint + relaxable suggestion; username generator (provided kept, blank → unique handle); solve is creator-gated (403 otherwise); vote/decide tally (highest wins, tie → #1). The **acceptance test:** 4 members (1 Jain + 2 non-veg + 1 vegan, ₹1200 ceiling) → 3 picks all satisfying the unioned dietary + budget, OR an honest blocker if none exists.
-- **Endpoint tests:** create→join×N→solve→vote→decide happy path; TTL/expiry; cap; idempotent re-join; 403 paths; **solve stores ~9-shortlist** (show-more); **vote on a non-top-3 shortlisted slug is accepted**; **prefs change after solve sets `solved.stale`**; **reopen** (decided→solved, votes reset, creator-only).
+- **Endpoint tests:** create→join×N→solve→vote→decide happy path; TTL/expiry; cap; idempotent re-join; 403 paths; **solve stores ~9-shortlist** (show-more); **vote on a non-top-3 shortlisted slug is accepted**; **prefs change after solve sets `solved.stale`**; **reopen** (decided→solved, votes reset, creator-only); **member nudge** appends to `pendingRequests` + clears on creator action; **chat message** appends (length cap, member-only) and is returned by GET.
 - **PWA:** create → share → join (2nd device sim) → member list updates → creator solves → vote → decide → WhatsApp draft. Allergen badge renders; non-creator can't solve.
 
 ## Non-goals
 - No real-time sockets (the group screen polls ~3s — fine for a few friends over a few minutes).
 - No accounts/friends-graph/persistent groups beyond the 24h TTL (rejoin-after-expiry, group history → later). (Reopen works only within the 24h TTL window.)
 - No infinite "show more" — the shortlist is bounded (~9); beyond it, the user relaxes a constraint or widens the area rather than paging endlessly.
-- No in-app chat (WhatsApp is the chat).
+- No REAL-TIME chat (in-app chat IS included, but poll-based ~3s, not sockets; sockets are a later upgrade).
 - No cross-area groups (one area per group, like the rest of the engine).
 - "Your Plate" profile + full login is its own work; B3 only *offers* login as a soft hook and consumes the profile if present.
 
