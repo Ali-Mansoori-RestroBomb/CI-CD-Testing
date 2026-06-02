@@ -9,6 +9,7 @@ import { useGeoCity } from '../hooks/useGeoCity'
 import { useFinderAPI } from '../hooks/useFinderAPI'
 import { track } from '../lib/track'
 import { aiConsentGranted } from '../lib/consent'
+import { isLikelyNameLookup } from '../lib/nameIntent'
 
 // Separate component so it can be unit-tested without the full route setup.
 export function AiConsentRequired() {
@@ -119,6 +120,17 @@ function ConciergeChat() {
   function submit(e) {
     e?.preventDefault()
     const text = input
+    // Deep-Dive P2 — deterministic known-item intent. If the submitted text is
+    // essentially a bare restaurant name with a strong top match, jump straight
+    // to the deep-dive (no LLM). Discovery queries fall through to the concierge.
+    const top = suggestions[0]
+    if (isLikelyNameLookup(input, top)) {
+      track('search_known_item', { restaurantId: top.slug })
+      setInput('')
+      setSuggestions([])
+      navigate('/r/' + top.slug)
+      return
+    }
     setInput('')
     setSuggestions([])              // sending supersedes any open name matches
     sendMessage(text)

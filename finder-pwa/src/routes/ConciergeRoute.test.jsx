@@ -41,6 +41,7 @@ beforeEach(() => {
   postMock.mockReset()
   navigateMock.mockReset()
   trackMock.mockReset()
+  sendMock.mockReset()
 })
 
 describe('ConciergeRoute — as-you-type suggestions', () => {
@@ -71,5 +72,39 @@ describe('ConciergeRoute — as-you-type suggestions', () => {
     // Give the debounce window a chance to (not) fire.
     await new Promise((r) => setTimeout(r, 250))
     expect(getMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('ConciergeRoute — known-item intent routing', () => {
+  it('submitting the exact name jumps to the deep-dive and never sends to the concierge', async () => {
+    getMock.mockResolvedValue({
+      results: [{ slug: 'bastian-bandra', name: 'Bastian', area: 'Bandra West', rating: 4.5 }],
+    })
+    renderRoute()
+    const input = screen.getByLabelText('Message the concierge')
+    // Type the full name so the suggestion (and strong top match) is present.
+    fireEvent.change(input, { target: { value: 'bastian' } })
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith('/search?q=bastian'))
+    await screen.findByText('Bastian')
+
+    fireEvent.click(screen.getByLabelText('Send'))
+    expect(navigateMock).toHaveBeenCalledWith('/r/bastian-bandra')
+    expect(trackMock).toHaveBeenCalledWith('search_known_item', { restaurantId: 'bastian-bandra' })
+    expect(sendMock).not.toHaveBeenCalled()
+  })
+
+  it('submitting a discovery query sends to the concierge and does not navigate', async () => {
+    // Even with a (weak) suggestion present, a discovery query must reach the concierge.
+    getMock.mockResolvedValue({
+      results: [{ slug: 'biryani-house', name: 'Biryani House', area: 'Andheri', rating: 4.1 }],
+    })
+    renderRoute()
+    const input = screen.getByLabelText('Message the concierge')
+    fireEvent.change(input, { target: { value: 'best biryani in bandra' } })
+    await waitFor(() => expect(getMock).toHaveBeenCalled())
+
+    fireEvent.click(screen.getByLabelText('Send'))
+    expect(sendMock).toHaveBeenCalled()
+    expect(navigateMock).not.toHaveBeenCalled()
   })
 })
