@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { hasConsent } from '../lib/consent.js'
 
 const initial = { state: 'idle', city: null, isLive: false, message: '', lat: null, lng: null }
 
@@ -6,6 +7,10 @@ export function useGeoCity() {
   const [s, setS] = useState(initial)
 
   useEffect(() => {
+    if (!hasConsent('location')) {
+      setS({ ...initial, state: 'idle' })
+      return
+    }
     if (!navigator.geolocation) {
       setS({ ...initial, state: 'unsupported' })
       return

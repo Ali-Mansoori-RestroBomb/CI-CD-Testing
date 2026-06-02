@@ -3,6 +3,7 @@
 // close/navigation) on a timer + on pagehide/visibility-hidden. deviceId rides
 // in the body because sendBeacon can't set custom headers.
 import { finderStorage } from '../storage/finderStorage'
+import { hasConsent } from './consent.js'
 
 const ENDPOINT = `${import.meta.env.VITE_FINDER_API || ''}/finder/events`
 const FLUSH_MS = 4000
@@ -44,6 +45,7 @@ function scheduleFlush() {
  */
 export function track(type, props = {}) {
   if (!type) return
+  if (!hasConsent('analytics')) return false
   const { restaurantId, area, cuisines, query, ...rest } = props
   buffer.push({
     type,
@@ -58,6 +60,7 @@ export function track(type, props = {}) {
   })
   if (buffer.length >= MAX_BATCH) flush()
   else scheduleFlush()
+  return true
 }
 
 // Flush whatever's buffered when the tab is hidden or closing.
