@@ -92,18 +92,20 @@ review_synthesis: {
   based_on_review_count: int|null
 } = null   # default null → page degrades gracefully
 ```
-Bump enrichment `schema_version` accordingly. Field is additive + nullable; no migration of existing docs.
+`review_synthesis` is added to **`EnrichedAttributes`** (the existing `doc.attributes` schema in `src/ingest/schemas.py`) — NOT a separate field-set. Additive + nullable; no migration. **Decision (2026-06-03): FOLD the synthesis into the unified enrichment pass, do NOT build a separate batch.** The same `enrich_vibe` LLM call that produces the structured fields (vibe/dishes/price/allergen) also emits `review_synthesis` — one pass over the reviews, one cost, not two. (The earlier "separate `enrich_review_synthesis.py` batch" idea is dropped — it would pay twice over the same review text.)
 
-### 3b. Distillation job
-`sling-agentic-module/scripts/enrich_review_synthesis.py` (mirrors `enrich_redo.py`/`enrich_pending.py` + the static-prefix prompt-cache + `_clean_*` clamping pattern):
-- Targets docs with `sources.google.reviews` non-empty AND `review_synthesis` absent (~10,122 candidates).
-- Prompt: distill the reviews into the schema. **PII-safe by construction:** extract *what is said about food/experience*, instruct to ignore reviewer names/identity; clamp output; the raw reviews are the untrusted-data block (reuse the P1 injection-delimiting `<reviews>` pattern from enrich_vibe). We persist only the synthesis, never the raw text.
-- Writes via **dotted-path `$set`** (`attributes.review_synthesis`) — no clobber of siblings (same no-clobber rule as the rest of enrichment).
-- Model: **Haiku** (cost — fine for distillation); option to run a **Sonnet** pass on the validation slice to compare quality.
+### 3b. Folded into `enrich_vibe` (one pass)
+`sling-agentic-module/src/ingest/enrich_vibe.py`:
+- Add `review_synthesis` to the JSON the prompt requests + the field rules (distill from the SAME `<reviews>` block already in the prompt — reuse the P1 injection-delimiting + the static-prefix prompt-cache). **PII-safe by construction:** extract *what is said about food/experience*, instruct to ignore reviewer names/identity; clamp output via a `_clean_*` guard; persist only the synthesis, never raw text.
+- Map it in `_to_attrs` (with clamping) + bump `schema_version` `"v6"→"v7"` (new output field). Bump `max_tokens` to fit the extra ~250-400 output tokens.
+- Because it's in the unified pass, the synthesis populates whenever the gated v7 enrichment runs — no extra job, no extra spend beyond the enrichment itself.
+- **Sequence:** the about-backfill should land first (Task 5 of the about-plan) so the unified pass also sees Google ground-truth facts.
 
-### 3c. Gated run (NOT executed without user go-ahead)
-- **Validation slice** (~600 high-review Bandra/Worli places): **~$5–10** → review quality → tune prompt.
-- **Full review-bearing catalog** (10,122): **~$60–90** → on explicit approval (same gating pattern used all session). Resumable / idempotent (skip docs already synthesized).
+### 3c. Gated run (NOT executed without user go-ahead) — model decided by a bake-off
+The synthesis rides the v7 enrichment run (the only LLM spend). Cost for the unified pass (structured + synthesis), per the 2026-06-03 estimate:
+- **Validation bake-off** (~300 docs on BOTH Haiku and Sonnet, ~$5–12): eyeball synthesis quality side-by-side → pick the model.
+- **Full enrichable set** (~10–15k docs WITH reviews): **Haiku ~$80–115** vs **Sonnet ~$235–350** (≈3× — Sonnet only if the bake-off shows Haiku's prose reads flat). Resumable / idempotent.
+- The page renders the synthesis the moment the run populates it — read-from-storage, **zero per-view LLM** (the deep-dive page never calls an LLM at request time).
 
 ---
 
