@@ -65,16 +65,18 @@ async def _first_party_tag_counts(slugs: list[str]) -> dict[str, int]:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
         res = (
             sb.table("finder_feedback_events")
-            .select("restaurant_id, type, created_at")
+            .select("restaurant_id, type, created_at, auth_user_id")
             .in_("restaurant_id", slugs)
             .eq("type", "tag")
             .gte("created_at", cutoff)
+            .filter("auth_user_id", "not.is", "null")
             .execute()
         )
         counts: dict[str, int] = {}
         for row in (res.data or []):
             rid = row.get("restaurant_id")
-            if rid:
+            # Python-side guard: skip any nulls that slipped through
+            if rid and row.get("auth_user_id"):
                 counts[rid] = counts.get(rid, 0) + 1
         return counts
     except Exception:

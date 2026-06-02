@@ -338,14 +338,17 @@ def prefetch_first_party(slugs: list[str]) -> None:
     try:
         res = (
             sb.table("finder_feedback_events")
-            .select("restaurant_id, user_id")
+            .select("restaurant_id, auth_user_id")
             .in_("restaurant_id", want)
+            .filter("auth_user_id", "not.is", "null")
             .limit(20000)
             .execute()
         )
         users: dict[str, set] = {}
         for row in (res.data or []):
-            rid, uid = row.get("restaurant_id"), row.get("user_id")
+            rid = row.get("restaurant_id")
+            uid = row.get("auth_user_id")
+            # Python-side guard: skip any nulls that slipped through
             if rid and uid:
                 users.setdefault(rid, set()).add(uid)
         for s in want:
