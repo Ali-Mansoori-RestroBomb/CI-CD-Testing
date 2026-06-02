@@ -89,6 +89,10 @@ export default function GroupRoute() {
     socketRef.current = sock
     sock.onMessage((m) => setLiveMessages((prev) => [...prev, m]))
     sock.onUpdated(() => { load() })
+    // Signal "I'm here / state changed" the moment this client's socket is live
+    // + has joined the room, so existing members refresh immediately instead of
+    // waiting on the 10s fallback poll. (group:touch → group:updated is cheap.)
+    sock.touch?.()
 
     const interval = setInterval(() => { load() }, POLL_MS)
     return () => {
@@ -368,6 +372,11 @@ export default function GroupRoute() {
               >
                 ↻ prefs changed since the last find — re-find?
               </button>
+            )}
+            {solved?.stale && !isCreator && (
+              <p className="font-mono text-micro uppercase tracking-[0.16em] text-acid">
+                ↻ prefs changed — waiting for {creator?.username || 'the host'} to re-find
+              </p>
             )}
             {solved?.relaxedConstraints?.length > 0 && (
               <p className="font-mono text-micro uppercase tracking-[0.16em] text-cream-dim">
