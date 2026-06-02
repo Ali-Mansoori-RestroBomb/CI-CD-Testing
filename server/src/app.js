@@ -53,6 +53,7 @@ import { getFinderLimitConfig, makeSseTracker } from './finder_limits.js';
 import { requireOrderQuota } from './middleware/planFeatures.js';
 import { brain } from './services/brainClient.js';
 import { redactPath } from './log_redact.js';
+import { isAllowedOrigin } from './cors_origin.js';
 
 const app = express();
 
@@ -84,48 +85,12 @@ app.use((req, res, next) => {
   next();
 });
 
-const ALLOWED_PORTS = [3000, 5173, 5174, 5175, 5176, 5177, 5178, 5179, 5180, 5181];
-/** WEBSITE_URL: marketing site (e.g. https://restrobomb.com) — for lead form CORS. Comma-separate for www + non-www. */
-const websiteUrls = (process.env.WEBSITE_URL || '')
-  .split(',')
-  .map((u) => u.trim())
-  .filter(Boolean);
-/** FINDER_URL: the consumer Finder PWA origin(s) (e.g. https://finder.restrobomb.com). Comma-separate if needed. */
-const finderUrls = (process.env.FINDER_URL || '')
-  .split(',')
-  .map((u) => u.trim())
-  .filter(Boolean);
-const allowedOrigins = [
-  process.env.CLIENT_URL,
-  process.env.PWA_URL,
-  ...websiteUrls,
-  ...finderUrls,
-  ...(process.env.NODE_ENV !== 'production'
-    ? [...ALLOWED_PORTS.map((p) => `http://localhost:${p}`), ...ALLOWED_PORTS.map((p) => `http://127.0.0.1:${p}`)]
-    : []),
-].filter(Boolean);
-
-/** If set (e.g. restrobomb.com), allow any subdomain for PWA: restaurantname.restrobomb.com */
-const pwaDomain = process.env.PWA_DOMAIN ? process.env.PWA_DOMAIN.trim().toLowerCase() : null;
-
-function isAllowedOrigin(origin) {
-  if (!origin) return false;
-  if (allowedOrigins.includes(origin)) return true;
-  if (pwaDomain && origin) {
-    try {
-      const host = new URL(origin).hostname.toLowerCase();
-      if (host === pwaDomain || host.endsWith('.' + pwaDomain)) return true;
-    } catch (_) {}
-  }
-  return false;
-}
-
 app.use(
   helmet({
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'"],
+        scriptSrc: ["'self'"],
         styleSrc: ["'self'", "'unsafe-inline'"],
         imgSrc: ["'self'", 'data:', 'https:'],
         connectSrc: ["'self'"],
