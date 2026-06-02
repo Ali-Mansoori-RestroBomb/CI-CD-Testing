@@ -32,7 +32,15 @@ Compose all members' inputs into one effective query, then reuse the engine.
 
 **SOFT (ranking):** each candidate scored by **how many members it pleases** — consensus-weighted over members' `mood` / `occasion` / cuisine. Reuse `score_candidates`; the group's effective soft signals = the multiset of members' soft prefs, and a candidate's score rises with the count of members whose mood/occasion it matches. (Implementation: build a synthetic `StructuredQuery` carrying the unioned hard constraints + a merged soft-signal set, run it through the normal pipeline; optionally post-weight by per-member match count.)
 
-**Result:** 3 picks (reuse the slate/`fair_slate` machinery) that satisfy the whole table, each tagged with a per-member "works for you / heads-up" badge.
+**Result:** a **ranked shortlist of ~9** venues (not just 3) that satisfy the whole table — `solve` stores the full shortlist; the UI shows the top 3 and reveals the rest on demand (see "Browsing more options"). Each pick is tagged with a per-member "works for you / heads-up" badge.
+
+## Browsing more options ("show me more")
+
+The engine ranks ALL surviving venues, so "more" is free — no re-compute.
+- `solve` stores `solved.pickSlugs` = the top **~9** ranked survivors (3 pages of 3).
+- The group screen shows the **top 3** with a **"show more options"** button that reveals the next 3, then the next 3, up to the stored shortlist. Pure client-side reveal (the GET already returns the shortlist).
+- **Anyone** can browse more (viewing is harmless); **votes are valid on ANY shortlisted slug** (a member can vote for #5). Solve/decide stay creator-only.
+- **If the whole shortlist is rejected** ("none of these"), route into the relax flow: offer to widen the area or relax the softest constraint → creator re-solves (reuses the blocker machinery). Never a dead end at 3.
 
 ## Conflict resolution (zero survivors)
 
@@ -40,6 +48,19 @@ When `build_base_filter` (with the unioned hard constraints) yields nothing:
 1. Identify the **binding constraints** — re-run dropping one hard constraint at a time (allergen-avoid first, then dietary, then budget) to find which single relaxation unblocks the pool.
 2. Return a `blocker` object: `{ reason: "no place satisfies both Jain food and a bar", relaxable: "bar", wouldYield: N }`.
 3. UI shows the honest message + a "relax X and try again" button → `solve` re-runs without that constraint. Never silently violate a stated need.
+
+## Changing preferences mid-flow
+
+A member may change **their own** prefs (dietary/allergens/budget/mood) anytime — keyed on deviceId, never anyone else's. Behavior depends on stage:
+- **Collecting (before solve):** `join` is idempotent on deviceId → just **updates that member's prefs live**; the member list reflects it. Nothing computed yet.
+- **Solved (picks shown):** the picks were computed on the OLD constraints → now **stale**. Set `solved.stale = true` and surface *"<username> changed their prefs — re-find the spot?"* nudging the **creator to re-solve**. Old picks stay visible (marked stale); on re-solve, **votes reset**. Same mechanism as a late join (the existing "N joined after the pick — re-solve?" nudge).
+- **Decided (locked):** changing prefs requires the creator to **reopen** (below).
+
+Since only the creator can `solve`, a prefs change can never silently re-pick — it always surfaces as a creator nudge. This keeps the creator in control while letting anyone adjust.
+
+## Reopen after decided
+
+The creator gets a **"reopen / decide again"** action after a group is `decided`: transitions `status` back to `solved` (or `collecting` if they want to re-gather), **resets `votes`**, and lets them re-solve with current members + prefs. Handy when plans shift last-minute. Non-creator → 403. (A fresh `decide` re-locks it.)
 
 ## Data model — Mongo `finder_groups` (TTL 24h)
 
@@ -62,9 +83,10 @@ When `build_base_filter` (with the unioned hard constraints) yields nothing:
     }
   ],
   solved: {                      // null until creator solves
-    pickSlugs: [str],            // up to 3
+    pickSlugs: [str],            // ranked shortlist (~9); UI shows top 3 + "show more"
     blocker: { reason, relaxable, wouldYield } | null,
     relaxedConstraints: [str],   // what was dropped to get a result
+    stale: bool,                 // true when a member's prefs/late-join changed after this solve
     solvedAt: datetime
   } | null,
   votes: { <deviceId>: <slug> }, // one vote per member
@@ -86,6 +108,9 @@ Indexes: unique `shortCode`; TTL on `expiresAt`.
 | POST | `/finder/group/{shortCode}/solve` | **creator only** | Compute picks from current members → write `solved`. Re-runnable (e.g. after a relax). `403` if caller ≠ `creatorDeviceId`. Accepts optional `relax:[constraint]`. |
 | POST | `/finder/group/{shortCode}/vote` | member | `{slug}` → set `votes[deviceId]=slug`. Only among `solved.pickSlugs`. |
 | POST | `/finder/group/{shortCode}/decide` | creator | Lock `finalPick` (highest vote, tie → suggested #1) → `status=decided`; returns the WhatsApp "let's go" draft (reuse the existing `_booking_urls` + share-text pattern). |
+| POST | `/finder/group/{shortCode}/reopen` | **creator only** | From `decided` → back to `solved`; reset `votes`; allow re-solve. 403 if caller ≠ creator. |
+
+**Vote validity:** a vote is accepted for any slug in `solved.pickSlugs` (the full ~9 shortlist, not only the top 3), so votes on "show more" picks count.
 
 All write endpoints log a first-party event (`group_created/joined/solved/voted/decided`) via the existing `/finder/events` pathway.
 
@@ -111,12 +136,13 @@ All write endpoints log a first-party event (`group_created/joined/solved/voted/
 
 ## Testing
 - **Unit (Python):** constraint-merge composes the union dietary + allergen-avoid + min-budget into the right filter; consensus soft-ranking orders by member-match count; conflict detection identifies the binding constraint + relaxable suggestion; username generator (provided kept, blank → unique handle); solve is creator-gated (403 otherwise); vote/decide tally (highest wins, tie → #1). The **acceptance test:** 4 members (1 Jain + 2 non-veg + 1 vegan, ₹1200 ceiling) → 3 picks all satisfying the unioned dietary + budget, OR an honest blocker if none exists.
-- **Endpoint tests:** create→join×N→solve→vote→decide happy path; TTL/expiry; cap; idempotent re-join; 403 paths.
+- **Endpoint tests:** create→join×N→solve→vote→decide happy path; TTL/expiry; cap; idempotent re-join; 403 paths; **solve stores ~9-shortlist** (show-more); **vote on a non-top-3 shortlisted slug is accepted**; **prefs change after solve sets `solved.stale`**; **reopen** (decided→solved, votes reset, creator-only).
 - **PWA:** create → share → join (2nd device sim) → member list updates → creator solves → vote → decide → WhatsApp draft. Allergen badge renders; non-creator can't solve.
 
 ## Non-goals
 - No real-time sockets (the group screen polls ~3s — fine for a few friends over a few minutes).
-- No accounts/friends-graph/persistent groups beyond the 24h TTL (rejoin-after-expiry, group history → later).
+- No accounts/friends-graph/persistent groups beyond the 24h TTL (rejoin-after-expiry, group history → later). (Reopen works only within the 24h TTL window.)
+- No infinite "show more" — the shortlist is bounded (~9); beyond it, the user relaxes a constraint or widens the area rather than paging endlessly.
 - No in-app chat (WhatsApp is the chat).
 - No cross-area groups (one area per group, like the rest of the engine).
 - "Your Plate" profile + full login is its own work; B3 only *offers* login as a soft hook and consumes the profile if present.
