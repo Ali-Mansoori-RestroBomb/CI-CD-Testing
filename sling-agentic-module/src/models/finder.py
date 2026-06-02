@@ -170,6 +170,11 @@ class BookingUrls(BaseModel):
     website: Optional[str] = None          # the place's own website (menu/booking) — ~34% coverage
     zomato: Optional[str] = None           # zomato.com/mumbai/<slug>/info — direct page (high quality, ~10%)
     eazydiner: Optional[str] = None        # eazydiner.com direct page (match_eazydiner.py) — high quality
+    # Ground-truth links from Google's `about` panel (dedup commits 4e7f011, e3a77dd).
+    # When present these supersede the website fallback for ordering/booking; website stays as fallback.
+    order_online: Optional[str] = None     # Google "Order online" delivery link (Swiggy/Zomato/etc.) — ground truth
+    reserve: Optional[str] = None          # Google reservation link — ground truth
+    menu: Optional[str] = None             # Google menu link — ground truth
     whatsapp_share: Optional[str] = None   # wa.me/?text=... preformatted share link
     # DEPRECATED (2026-06-02): the *_search fields dumped users on a confusing
     # search-results page. No longer emitted — kept for response back-compat only.

@@ -151,6 +151,14 @@ def _booking_urls(doc: dict) -> BookingUrls:
     if site.startswith("http"):
         website = site
 
+    # ── Ground-truth order/reserve/menu links (Google `about` panel) ──
+    # Captured by dedup into sources.google.{orderOnline,reservationLinks,menuLink}
+    # (commits 4e7f011, e3a77dd). These supersede the website fallback for the
+    # corresponding action; website stays as a fallback. None when absent → PWA hides.
+    order_online = (google.get("orderOnline") or [None])[0]
+    reserve = (google.get("reservationLinks") or [None])[0]
+    menu = google.get("menuLink") or None
+
     # NOTE (2026-06-02): the Zomato/EazyDiner *search* fallbacks are GONE — they
     # dropped users on a search-results PAGE (bad UX). Places without a direct
     # Zomato/EazyDiner page now use Call + Directions + exact Google Maps + Website.
@@ -177,6 +185,9 @@ def _booking_urls(doc: dict) -> BookingUrls:
         website=website,
         zomato=zomato_url,
         eazydiner=eazydiner_url,
+        order_online=order_online,
+        reserve=reserve,
+        menu=menu,
         whatsapp_share=whatsapp_share,
         zomato_search=zomato_search,        # deprecated — always None now
         eazydiner_search=eazydiner_search,  # deprecated — always None now
