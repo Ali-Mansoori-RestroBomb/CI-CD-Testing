@@ -62,7 +62,10 @@ async def waitlist(
     return WaitlistResponse(ok=True, position=pos)
 
 
-@router.post("/recommend", response_model=RecommendResponse)
+_INTERNAL_FIELDS = {"query_struct", "near_miss", "relaxed"}
+
+
+@router.post("/recommend")
 async def recommend(
     req: RecommendRequest,
     x_finder_device_id: str | None = Header(default=None),
@@ -70,9 +73,13 @@ async def recommend(
     if not x_finder_device_id:
         raise HTTPException(status_code=400, detail="X-Finder-Device-Id required")
     try:
-        return await recommend_svc(req, x_finder_device_id)
+        full = await recommend_svc(req, x_finder_device_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    # Strip internal ranking fields before sending to the client (EXPOSURE-1).
+    # response_model is intentionally removed so FastAPI doesn't re-add the
+    # excluded keys during response validation.
+    return full.model_dump(exclude=_INTERNAL_FIELDS)
 
 
 @router.post("/feedback", response_model=FeedbackResponse)

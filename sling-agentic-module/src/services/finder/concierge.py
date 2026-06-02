@@ -108,7 +108,7 @@ _SYS = (
 async def run_concierge(message, history, context, device_id, session_id):
     """Async generator of ServerSentEvent. context: dict|None with lat/lng."""
     model_id = pick_model(message)
-    yield sse_event("status", {"state": "thinking", "model": model_id})
+    yield sse_event("status", {"state": "thinking"})  # model omitted (EXPOSURE-1)
 
     # A2: Global daily token ceiling. When budget is exhausted, degrade — never
     # hard-down. We skip the multi-step LLM loop and fall back to a single
