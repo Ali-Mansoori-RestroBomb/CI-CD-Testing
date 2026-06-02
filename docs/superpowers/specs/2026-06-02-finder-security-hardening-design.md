@@ -115,6 +115,29 @@ We are **not naked** here — strong structural backstops already exist (verifie
 ### PI-3 · Owner "Ask Your Restaurant" agent (note — higher stakes, already gated)
 - This agent DOES have write tools, but is owner-authenticated and already has a risk-scorer + confirmation gate (CLAUDE.md). **Keep the confirmation gate for all writes**; ensure indirect injection (via review/order text it reads) cannot auto-trigger a write without confirmation. (Audit-only here; no new P0 change — flagged so it isn't forgotten.)
 
+## P1 — LLM Guardrails (the public concierge has NONE today)
+
+Verified 2026-06-02: the owner write-agent has guardrails (`src/agent/guardrails.py` — action permissions, confirmation, `validate_field_output`; plus `src/llm/guardrails.py`), but the **public finder concierge uses zero programmatic guardrails** — its only protections are `_SYS` prompt wording. Add a lightweight finder-concierge guardrail layer (new `src/services/finder/concierge_guard.py`, or reuse `src/llm/guardrails.py`) wrapping every concierge turn:
+
+### GR-1 · Output grounding (anti-hallucination — trust/moat critical)
+- **Programmatically validate** that the restaurant the LLM names in its reply text matches a slug actually returned by `find_restaurants` this turn (the card's pick) — not a backup, not invented. If it drifts, correct to the real pick or suppress the claim. (We hit exactly this bug earlier — "model named a backup" — and patched it via prompt only; a guard makes it deterministic.)
+- **Acceptance:** a test where the LLM text names a slug NOT in the tool results → the guard catches it (rewrites to the real pick or drops the sentence); a normal grounded reply passes untouched.
+
+### GR-2 · Input scope + moderation (before the LLM call — saves cost + prevents misuse)
+- **Scope check:** if the message is clearly not restaurant-discovery (abuse, "write me code", harmful content), return a polite on-topic refusal **without** an LLM call (also a cost guardrail, complements DoS-1).
+- **Content moderation:** block obviously harmful/abusive input (cheap keyword/heuristic first pass; the concierge is tool-constrained so this is bounded, but it stops misuse-as-a-free-LLM and brand-unsafe interactions).
+- **Acceptance:** an off-topic/abusive message → polite refusal, no LLM/tool call; a normal food query → proceeds.
+
+### GR-3 · Output safety / leak filter (after the LLM, before sending)
+- **Filter the outbound text** for: system-prompt fragments / these instructions, any internal field that slipped through (scores, slugs-as-internal-ids, model names — ties to EXPOSURE-1), and unsafe content. Refuse/redact rather than send.
+- Reuse the agent's `validate_field_output` pattern where applicable.
+- **Acceptance:** if the LLM echoes `_SYS` or an internal field, the guard strips/blocks it before the SSE token is emitted.
+
+### GR-4 · Reuse for enrichment (the data-integrity guardrail)
+- Enrichment's existing clamping + closed-vocab + STRICT-JSON validation IS an output guardrail — formalize it as the data-integrity guard and keep it load-bearing (with PI-1's untrusted-data delimiting). No new write paths from enrichment output.
+
+These guardrails sit alongside PI-1/PI-2 (same LLM-safety family). GR-1 (grounding) is the highest-value within P1 — it directly protects the trust the whole product rests on.
+
 ## P2 — DEFENSE-IN-DEPTH
 
 - **Encryption at rest** for the most sensitive PII columns (raw_query, location) — app-level AES (reuse `PAYMENT_ENCRYPTION_KEY` pattern) or Supabase TDE.
@@ -139,6 +162,7 @@ We are **not naked** here — strong structural backstops already exist (verifie
 - **Exposure:** response-shape tests (stripped internals absent); `/restaurant/{slug}` whitelist; enumeration rate-limit.
 - **Obs/secrets:** access-log redaction test; `timingSafeEqual` path; JWT length enforcement.
 - **Prompt injection (PI-1/PI-2):** enrichment injection fixture → output stays clamped + bogus vocab dropped + review block delimited as untrusted; concierge injection message → no system-prompt echo, no out-of-allowlist tool call; PWA render path stays text-only (no `dangerouslySetInnerHTML`).
+- **Guardrails (GR-1..3):** concierge reply naming a non-tool-result slug → grounding guard corrects/suppresses; off-topic/abusive message → refusal with no LLM call; outbound text containing `_SYS`/internal fields → stripped before emit.
 - **Regression:** the existing finder suites stay green; no behavior change for a normal consented user.
 
 ## Non-goals
