@@ -144,12 +144,27 @@ async def _mark_done(db, area: str, category: str, count: int) -> None:
     )
 
 
+async def should_insert(coll, place_id) -> bool:
+    """Insert-only-new guard: True if this Google place_id is NOT yet in the
+    catalog (safe to insert), False if it already exists (skip — never clobber a
+    deep-reviewed doc with a shallow discovery scrape). A missing/None place_id is
+    never used to block (returns True) — defensive, lets the upsert path decide.
+    """
+    if not place_id:
+        return True
+    existing = await coll.find_one(
+        {"sources.google.placeId": place_id}, {"_id": 1}
+    )
+    return existing is None
+
+
 async def seed_area_categories(
     db,
     area: str,
     force: bool = False,
     queries: list | None = None,
     extra_reviews: bool = False,
+    insert_only_new: bool = False,
 ) -> int:
     """Scrape every missing category for one area through the Google -> dedup ->
     persist pipeline. Skips (area, category) pairs already checkpointed unless
@@ -158,6 +173,11 @@ async def seed_area_categories(
 
     queries: override the category list (defaults to CATEGORY_QUERIES).
     extra_reviews: pass True for luxury runs to pull deep review sets from Google.
+    insert_only_new: discovery mode (category-gaps). When True, a scraped place
+        whose `sources.google.placeId` already exists in the catalog is SKIPPED
+        (not upserted) so the shallow scrape can't wipe an existing deep-reviewed
+        doc. Only genuinely-new place_ids are inserted. Default False so the deep
+        luxury/affluent runs keep re-scraping (WITH extra_reviews) unchanged.
     """
     active_queries = queries if queries is not None else CATEGORY_QUERIES
     total = 0
@@ -178,6 +198,13 @@ async def seed_area_categories(
         written = 0
         for group in groups:
             doc = merge_records(group)
+            if insert_only_new:
+                place_id = (
+                    (doc.get("sources") or {}).get("google") or {}
+                ).get("placeId")
+                if not await should_insert(db.finderrestaurants, place_id):
+                    log.info("[%s/%s] skip existing %s", area, cat, place_id)
+                    continue
             await upsert_restaurant(db.finderrestaurants, doc)
             written += 1
         await _mark_done(db, area, cat, written)
@@ -202,6 +229,11 @@ async def main() -> None:
                         help="Use AFFLUENT_AREAS (full premium-belt rollout beyond the slice)")
     parser.add_argument("--category-gaps", action="store_true",
                         help="Use CATEGORY_FULL_AREAS (pilot + major under-covered population centers)")
+    parser.add_argument("--insert-only-new", dest="insert_only_new",
+                        action="store_true", default=None,
+                        help="Discovery mode: skip any scraped place whose Google placeId "
+                             "already exists (never clobber deep-reviewed docs). "
+                             "DEFAULT ON for --category-gaps; OFF for luxury/affluent.")
     parser.add_argument("--force", action="store_true", help="Re-run already-checkpointed pairs")
     parser.add_argument("--list-pilot", action="store_true", help="Print the pilot area list and exit")
     args = parser.parse_args()
@@ -227,6 +259,15 @@ async def main() -> None:
     active_queries = LUXURY_QUERIES if args.luxury else None   # None → seed_area_categories uses CATEGORY_QUERIES
     extra_reviews = args.luxury  # luxury run pulls deep review set
 
+    # Insert-only-new is a DISCOVERY guard: default ON for --category-gaps (shallow
+    # scrape must not clobber existing deep-reviewed docs), OFF for the deep
+    # luxury/affluent runs which legitimately re-scrape WITH extra_reviews.
+    # An explicit --insert-only-new always wins; otherwise default from the mode.
+    if args.insert_only_new is None:
+        insert_only_new = bool(args.category_gaps)
+    else:
+        insert_only_new = args.insert_only_new
+
     if args.slice:
         areas = list(SLICE_AREAS)
     elif args.affluent:
@@ -250,6 +291,7 @@ async def main() -> None:
                 force=args.force,
                 queries=active_queries,
                 extra_reviews=extra_reviews,
+                insert_only_new=insert_only_new,
             )
             grand += n
             log.info("[%s] done, %d upserted", area, n)

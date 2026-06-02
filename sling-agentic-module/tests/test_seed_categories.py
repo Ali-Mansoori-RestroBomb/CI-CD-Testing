@@ -105,6 +105,70 @@ def test_slice_areas_are_the_four_belt():
     assert any("Powai" in a for a in s)
 
 
+def test_should_insert_skips_existing_place_id():
+    """should_insert returns False when the place_id already exists, True otherwise."""
+    from scripts.seed_categories import should_insert
+
+    existing = {"existing-pid"}
+
+    class MockCollection:
+        async def find_one(self, query, projection=None):
+            pid = query.get("sources.google.placeId")
+            return {"_id": "x"} if pid in existing else None
+
+    coll = MockCollection()
+
+    async def go():
+        assert await should_insert(coll, "existing-pid") is False   # exists → skip
+        assert await should_insert(coll, "new-pid") is True          # new → insert
+        assert await should_insert(coll, None) is True               # no pid → don't block
+    asyncio.run(go())
+
+
+def test_seed_area_categories_insert_only_new_skips_existing_place_ids():
+    """With insert_only_new=True, only genuinely-new place_ids get upserted;
+    a place_id already in the catalog is skipped (never written)."""
+    db = AsyncMongoMockClient()["restrobomb"]
+
+    new_doc = {"finderSlug": "new", "name": "New Place",
+               "sources": {"google": {"placeId": "pid-new"}}}
+    existing_doc = {"finderSlug": "old", "name": "Old Place",
+                    "sources": {"google": {"placeId": "pid-existing"}}}
+
+    # Two merged records per category: one existing, one new.
+    groups = [["g1"], ["g2"]]
+    merged_seq = [existing_doc, new_doc]
+
+    def fake_merge(group):
+        # alternate existing / new per group
+        return existing_doc if group == ["g1"] else new_doc
+
+    # Seed the catalog with the existing place so find_one matches it.
+    async def go():
+        await db.finderrestaurants.insert_one(dict(existing_doc))
+        upsert = AsyncMock()
+        with patch("scripts.seed_categories.google_scrape.scrape",
+                   side_effect=lambda *a, **k: ["r1", "r2"]), \
+             patch("scripts.seed_categories.is_promoted", return_value=False), \
+             patch("scripts.seed_categories.find_matches", return_value=groups), \
+             patch("scripts.seed_categories.merge_records", side_effect=fake_merge), \
+             patch("scripts.seed_categories.upsert_restaurant", new=upsert):
+            # single category to keep counts simple
+            total = await seed_area_categories(
+                db, "Mira Road East",
+                queries=["ice cream"],
+                insert_only_new=True,
+            )
+        # only the NEW place was upserted; existing skipped → 1 write
+        assert total == 1
+        written_pids = [
+            c.args[1]["sources"]["google"]["placeId"] for c in upsert.call_args_list
+        ]
+        assert written_pids == ["pid-new"]
+        assert "pid-existing" not in written_pids
+    asyncio.run(go())
+
+
 def test_seed_area_categories_skips_a_failed_scrape_without_aborting():
     db = AsyncMongoMockClient()["restrobomb"]
 
