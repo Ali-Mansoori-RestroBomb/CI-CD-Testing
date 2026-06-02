@@ -156,6 +156,18 @@ def _custom_id(doc: dict) -> str:
     return str(doc.get("finderSlug") or doc.get("_id"))
 
 
+def _write_filter(doc: dict) -> dict:
+    """The Mongo filter that matches THIS doc on write-back.
+
+    `_custom_id` falls back to `str(_id)` when there's no finderSlug, but a
+    `{"finderSlug": "<objid string>"}` filter would match ZERO docs (silent
+    no-op). So we key on finderSlug only when present, else on the real `_id`.
+    """
+    if doc.get("finderSlug"):
+        return {"finderSlug": doc["finderSlug"]}
+    return {"_id": doc["_id"]}
+
+
 def build_anthropic_request(doc: dict) -> dict:
     """Build one Batch API request for a doc, reusing enrich_vibe's prompt
     assembly and KEEPING the cache_control breakpoints so prompt caching works
@@ -234,27 +246,35 @@ def parse_batch_result(item) -> tuple[str, dict | None]:
 # ── checkpointing (resume polling a submitted batch) ────────────────────────
 
 
-def _read_checkpoint() -> list[str]:
-    """Return any in-flight batch ids checkpointed by a prior (crashed) run."""
+def _checkpoint_path(checkpoint_path: str | None = None) -> str:
+    return checkpoint_path or CHECKPOINT_FILE
+
+
+def _read_checkpoint(checkpoint_path: str | None = None) -> list[dict]:
+    """Return any in-flight batches checkpointed by a prior (crashed) run.
+
+    Each entry is ``{batch_id, id_to_filter, pending}`` — enough to resume
+    polling + writing the SAME batch instead of paying for a fresh submit.
+    """
     try:
-        with open(CHECKPOINT_FILE) as f:
+        with open(_checkpoint_path(checkpoint_path)) as f:
             data = json.load(f)
-        return list(data.get("batch_ids", []))
+        return [b for b in data.get("batches", []) if b.get("pending")]
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         return []
 
 
-def _write_checkpoint(batch_ids: list[str]) -> None:
+def _write_checkpoint(batches: list[dict], checkpoint_path: str | None = None) -> None:
     try:
-        with open(CHECKPOINT_FILE, "w") as f:
-            json.dump({"batch_ids": batch_ids, "ts": time.time()}, f)
+        with open(_checkpoint_path(checkpoint_path), "w") as f:
+            json.dump({"batches": batches, "ts": time.time()}, f)
     except OSError as e:
         log.warning("could not write checkpoint: %s", e)
 
 
-def _clear_checkpoint() -> None:
+def _clear_checkpoint(checkpoint_path: str | None = None) -> None:
     try:
-        os.remove(CHECKPOINT_FILE)
+        os.remove(_checkpoint_path(checkpoint_path))
     except OSError:
         pass
 
@@ -262,36 +282,52 @@ def _clear_checkpoint() -> None:
 # ── orchestration ───────────────────────────────────────────────────────────
 
 
-async def run_batch(coll, docs, *, client, sleep_fn, poll_interval: float = 45.0) -> int:
+async def run_batch(coll, docs, *, client, sleep_fn, poll_interval: float = 45.0,
+                    checkpoint_path: str | None = None) -> int:
     """Submit `docs` as ONE Message Batch, poll until `ended`, parse results,
-    and surgically `$set` `attributes` per doc (keyed by finderSlug).
+    and surgically `$set` `attributes` per doc (keyed by its real write filter —
+    finderSlug when present, else _id).
 
     Injected `client` (anthropic) and `sleep_fn` (awaitable sleep) keep this
     fully testable with no real API and no real waiting. Errors/refusals are
     logged and skipped — never abort the whole batch. Returns the number of docs
     successfully written.
+
+    The submitted batch is checkpointed (batch_id + the custom_id→write-filter
+    map) BEFORE polling, so a crash mid-poll can resume the SAME batch instead of
+    paying for a fresh submit. See `resume_inflight`.
     """
     if not docs:
         return 0
 
     by_id = {_custom_id(d): d for d in docs}
+    # custom_id → the exact Mongo write filter for that doc (slug or _id).
+    id_to_filter = {_custom_id(d): _write_filter(d) for d in docs}
     requests = [build_anthropic_request(d) for d in docs]
 
     batch = client.messages.batches.create(requests=requests)
     batch_id = batch.id
     log.info("submitted batch %s with %d requests", batch_id, len(requests))
-    _write_checkpoint([batch_id])
+    _write_checkpoint(
+        [{"batch_id": batch_id, "id_to_filter": id_to_filter, "pending": True}],
+        checkpoint_path,
+    )
 
     written = await _poll_and_write(coll, by_id, client=client,
                                     batch_id=batch_id, sleep_fn=sleep_fn,
-                                    poll_interval=poll_interval)
-    _clear_checkpoint()
+                                    poll_interval=poll_interval,
+                                    id_to_filter=id_to_filter)
+    _clear_checkpoint(checkpoint_path)
     return written
 
 
 async def _poll_and_write(coll, by_id, *, client, batch_id, sleep_fn,
-                          poll_interval: float) -> int:
-    """Poll one batch id to completion, then stream + write its results."""
+                          poll_interval: float, id_to_filter: dict) -> int:
+    """Poll one batch id to completion, then stream + write its results.
+
+    `id_to_filter` maps each custom_id to the Mongo filter that matches the real
+    doc (finderSlug when present, else _id) — so slug-less docs are never missed.
+    """
     while True:
         status = client.messages.batches.retrieve(batch_id).processing_status
         if status == "ended":
@@ -309,13 +345,51 @@ async def _poll_and_write(coll, by_id, *, client, batch_id, sleep_fn,
         doc = by_id.get(custom_id, {"finderSlug": custom_id})
         _name, ids = doc.get("name", "?"), _reviews_from_doc(doc)[1]
         attrs = _to_attrs(parsed, source_tag=f"{ANTHROPIC_MODEL}-batch", review_ids=ids)
-        await coll.update_one(
-            {"finderSlug": custom_id},
+        # Correct write filter — finderSlug OR _id. Falls back to finderSlug-keyed
+        # when the id isn't in the map (e.g. a resumed result with no doc context).
+        write_filter = id_to_filter.get(custom_id, {"finderSlug": custom_id})
+        result = await coll.update_one(
+            write_filter,
             {"$set": {"attributes": attrs.model_dump()}},
         )
+        # Count only real matches when the driver reports matched_count; never
+        # inflate the written tally with silent no-ops.
+        matched = getattr(result, "matched_count", None)
+        if matched == 0:
+            log.warning("batch %s: %s matched no doc (filter=%s) — skipping",
+                        batch_id, custom_id, write_filter)
+            continue
         written += 1
     log.info("batch %s: wrote %d docs", batch_id, written)
     return written
+
+
+async def resume_inflight(coll, *, client, sleep_fn, poll_interval: float = 45.0,
+                          checkpoint_path: str | None = None) -> int:
+    """Resume any in-flight batches left by a crashed run.
+
+    A crash mid-poll leaves a pending checkpoint entry. Re-running must POLL +
+    WRITE that already-submitted (already-charged) batch — NOT submit a fresh one
+    (double spend). Returns the number of docs written across resumed batches.
+    Clears the checkpoint when all resumed batches finish.
+    """
+    pending = _read_checkpoint(checkpoint_path)
+    if not pending:
+        return 0
+
+    total = 0
+    for entry in pending:
+        batch_id = entry["batch_id"]
+        id_to_filter = entry.get("id_to_filter", {})
+        log.info("resuming in-flight batch %s (%d requests)",
+                 batch_id, len(id_to_filter))
+        total += await _poll_and_write(
+            coll, by_id={}, client=client, batch_id=batch_id,
+            sleep_fn=sleep_fn, poll_interval=poll_interval,
+            id_to_filter=id_to_filter,
+        )
+    _clear_checkpoint(checkpoint_path)
+    return total
 
 
 # ── cost estimate (dry run) ─────────────────────────────────────────────────
@@ -404,11 +478,29 @@ async def run(args):
     async def _sleep(secs):
         await asyncio.sleep(secs)
 
+    checkpoint_path = getattr(args, "checkpoint_path", None)
+
+    # Resume guard: a crashed run leaves an in-flight (already-submitted, already
+    # billed) batch checkpointed. Poll + write it BEFORE creating anything new so
+    # we never re-submit and double-spend. --restart discards the checkpoint.
+    if getattr(args, "restart", False):
+        _clear_checkpoint(checkpoint_path)
+        log.info("--restart: discarded any existing checkpoint")
+    else:
+        resumed = await resume_inflight(
+            coll, client=client, sleep_fn=_sleep, checkpoint_path=checkpoint_path
+        )
+        if resumed:
+            log.info("resumed %d docs from a prior in-flight batch", resumed)
+
     total = 0
     t0 = time.time()
     for ci, chunk in enumerate(_chunks(docs, args.chunk_size), start=1):
         log.info("=== chunk %d (%d docs) ===", ci, len(chunk))
-        total += await run_batch(coll, chunk, client=client, sleep_fn=_sleep)
+        total += await run_batch(
+            coll, chunk, client=client, sleep_fn=_sleep,
+            checkpoint_path=checkpoint_path,
+        )
     log.info(
         "=== DONE === wrote %d/%d docs in %.0fs", total, len(docs), time.time() - t0
     )
@@ -429,6 +521,11 @@ def main():
                         help="Re-enrich every Google-backed doc, ignoring schema_version")
     parser.add_argument("--dry-run", action="store_true",
                         help="Build requests + print count and cost estimate; DO NOT submit")
+    parser.add_argument("--restart", action="store_true",
+                        help="Discard any saved checkpoint and start fresh "
+                             "(skips resuming an in-flight batch — use with care)")
+    parser.add_argument("--checkpoint-path", default=None, dest="checkpoint_path",
+                        help=f"Checkpoint file path (default {CHECKPOINT_FILE})")
     parser.add_argument("--model", default=None,
                         help=f"Override model (default {ANTHROPIC_MODEL})")
     args = parser.parse_args()

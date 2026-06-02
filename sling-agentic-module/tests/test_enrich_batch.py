@@ -205,3 +205,73 @@ async def test_run_batch_empty_docs_is_noop():
     n = await enrich_batch.run_batch(coll, [], client=client, sleep_fn=AsyncMock())
     assert n == 0
     client.messages.batches.create.assert_not_called()
+
+
+# ── Fix 1: write filter must match the real doc (finderSlug OR _id) ──────────
+
+
+@pytest.mark.asyncio
+async def test_run_batch_slugless_doc_writes_by_id(tmp_path):
+    """A doc WITHOUT finderSlug (only _id) must be written with {"_id": ...},
+    NOT {"finderSlug": "<objid string>"} which would silently match zero docs."""
+    doc = _doc("malvani-spot")
+    doc.pop("finderSlug")  # custom_id falls back to str(_id) == "id-malvani-spot"
+    client = _fake_client([_fake_individual_response("id-malvani-spot")])
+    coll = MagicMock()
+    coll.update_one = AsyncMock(return_value=SimpleNamespace(matched_count=1))
+
+    n = await enrich_batch.run_batch(
+        coll, [doc], client=client, sleep_fn=AsyncMock(),
+        checkpoint_path=str(tmp_path / "ckpt.json"),
+    )
+
+    assert n == 1
+    assert coll.update_one.await_count == 1
+    write_filter = coll.update_one.await_args_list[0].args[0]
+    assert write_filter == {"_id": "id-malvani-spot"}
+    assert "finderSlug" not in write_filter
+
+
+# ── Fix 2: resume an in-flight checkpointed batch instead of re-submitting ───
+
+
+@pytest.mark.asyncio
+async def test_run_resumes_inflight_batch_without_resubmitting(tmp_path, monkeypatch):
+    """A checkpoint with an in-flight batch_id → run() RESUMES that batch
+    (retrieve/results on the checkpointed id) and does NOT call batches.create."""
+    checkpoint_path = str(tmp_path / "ckpt.json")
+    # Pre-seed the checkpoint as if a prior run crashed mid-poll.
+    with open(checkpoint_path, "w") as f:
+        json.dump(
+            {
+                "batches": [
+                    {
+                        "batch_id": "batch_inflight",
+                        "id_to_filter": {"aaa": {"finderSlug": "aaa"}},
+                        "pending": True,
+                    }
+                ],
+                "ts": 0,
+            },
+            f,
+        )
+
+    client = _fake_client([_fake_individual_response("aaa")])
+    client.messages.batches.retrieve.return_value = SimpleNamespace(
+        id="batch_inflight", processing_status="ended"
+    )
+
+    coll = MagicMock()
+    coll.update_one = AsyncMock(return_value=SimpleNamespace(matched_count=1))
+
+    n = await enrich_batch.resume_inflight(
+        coll, client=client, sleep_fn=AsyncMock(), checkpoint_path=checkpoint_path
+    )
+
+    # Resumed: retrieved + pulled results for the checkpointed id, wrote the doc.
+    client.messages.batches.retrieve.assert_called_with("batch_inflight")
+    client.messages.batches.results.assert_called_with("batch_inflight")
+    # Did NOT submit a new batch.
+    client.messages.batches.create.assert_not_called()
+    assert n == 1
+    assert coll.update_one.await_args_list[0].args[0] == {"finderSlug": "aaa"}
