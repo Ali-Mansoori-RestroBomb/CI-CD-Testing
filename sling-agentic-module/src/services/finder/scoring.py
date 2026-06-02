@@ -12,13 +12,14 @@ Reads v3 fields from `doc["attributes"][...]` (NOT
 the full EnrichedAttributes dump at attributes top-level, with the
 enrichment-metadata blob at attributes.enrichment.
 """
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import math
 import os
 import re
 import time
 
 from src.models.finder import StructuredQuery
+from src.services.finder.recency import recent_review_ratio
 
 
 # "rooftop" isn't a structured enrichment attribute, but ~66 Mumbai docs carry
@@ -466,12 +467,27 @@ def _count_sources_with_data(sources: dict) -> int:
 
 
 def _recency_factor(sources: dict) -> float:
-    """1.0 if google.fetchedAt is within 180 days, else 0.5.
+    """Recency factor in [0.5, 1.0].
 
-    Approximate stand-in for true per-review recency (review-text mining
-    is v1 work). If we have no fetchedAt at all, treat as 'stale'.
+    REAL recency: the fraction of sampled Google reviews whose `when` timestamp
+    falls within the last 180 days, mapped onto the same [0.5, 1.0] band the old
+    fetchedAt heuristic produced — `0.5 + 0.5 * ratio` (ratio 0 -> 0.5 "stale",
+    ratio 1 -> 1.0 "fresh"). When no review `when` values are parseable we FALL
+    BACK to the original fetchedAt-of-the-scrape heuristic (1.0 if scraped within
+    180 days, else 0.5).
     """
     g = sources.get("google") or {}
+
+    # Prefer REAL per-review recency when any `when` is parseable.
+    reviews = g.get("reviews") or []
+    if reviews:
+        # Cap the sample for perf on large review lists.
+        sample = reviews[:30] if len(reviews) > 30 else reviews
+        ratio = recent_review_ratio(sample, now=date.today(), window_days=180)
+        if ratio is not None:
+            return 0.5 + 0.5 * ratio
+
+    # Fallback: scrape-time freshness (unchanged legacy behaviour).
     fetched = g.get("fetchedAt")
     if not fetched:
         return 0.5
