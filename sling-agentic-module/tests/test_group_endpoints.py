@@ -1,0 +1,28 @@
+import pytest
+from fastapi.testclient import TestClient
+from src.app import app
+from src.routes import finder as finder_routes
+
+
+@pytest.fixture
+def client(monkeypatch):
+    from tests.test_group_store import FakeColl
+    coll = FakeColl()
+    class DB:
+        finder_groups = coll
+    monkeypatch.setattr(finder_routes, "_group_db", lambda: DB())
+    return TestClient(app)
+
+
+def test_create_then_get(client):
+    r = client.post("/finder/group", headers={"X-Finder-Device-Id": "d1"},
+                    json={"area": "Bandra West", "occasion": "friends",
+                          "creator": {"username": "Aisha", "dietary": ["pure_veg"], "budgetMax": 1200, "mood": ["casual_hang"]}})
+    assert r.status_code == 200
+    code = r.json()["shortCode"]; assert "-" in code
+    g = client.get(f"/finder/group/{code}").json()
+    assert g["status"] == "collecting" and g["members"][0]["username"] == "Aisha"
+
+
+def test_get_unknown_404(client):
+    assert client.get("/finder/group/ZZZ-ZZZ").status_code == 404

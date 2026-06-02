@@ -4,6 +4,7 @@ from src.services.finder import group_store as gs
 
 class FakeColl:
     def __init__(self): self.docs = {}
+    async def create_index(self, *a, **kw): pass
     async def insert_one(self, d): self.docs[d["shortCode"]] = d
     async def find_one(self, q): return self.docs.get(q.get("shortCode"))
     async def update_one(self, q, upd, **kw):

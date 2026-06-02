@@ -20,6 +20,14 @@ from src.services.finder.restaurant_detail import get_restaurant as get_restaura
 from src.services.finder.admin import kpi_summary
 from src.services.finder.trending import get_trending as trending_svc
 from src.services.finder.response_utils import public_recommend_dict
+from src.models.finder_group import CreateGroupReq, JoinReq
+from src.services.finder import group_store as gstore
+from src.services.finder import group_solve as gsolve
+
+
+def _group_db():
+    from src.services.finder.orchestrator import _db
+    return _db()
 
 
 def _require_admin(x_finder_admin_token: str | None = Header(default=None)):
@@ -199,3 +207,26 @@ async def me_delete(x_finder_device_id: str | None = Header(default=None)):
         raise HTTPException(status_code=400, detail="X-Finder-Device-Id required")
     from src.services.finder import data_rights as dr
     return await dr.delete_device_data(x_finder_device_id)
+
+
+# ── B3 Group Decision endpoints ──────────────────────────────────────────────
+
+
+@router.post("/group")
+async def create_group(req: CreateGroupReq, x_finder_device_id: str | None = Header(default=None)):
+    if not x_finder_device_id:
+        raise HTTPException(400, "X-Finder-Device-Id required")
+    db = _group_db()
+    await gstore.ensure_indexes(db.finder_groups)
+    g = await gstore.create_group(db.finder_groups, area=req.area, occasion=req.occasion,
+                                  creator_device=x_finder_device_id, creator=req.creator.model_dump())
+    return {"shortCode": g["shortCode"], "status": g["status"]}
+
+
+@router.get("/group/{code}")
+async def get_group(code: str):
+    g = await gstore.get_group(_group_db().finder_groups, code)
+    if not g:
+        raise HTTPException(404, "group not found")
+    g.pop("_id", None)
+    return g
