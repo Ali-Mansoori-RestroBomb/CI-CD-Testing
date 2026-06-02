@@ -64,13 +64,25 @@ The creator gets a **"reopen / decide again"** action after a group is `decided`
 
 **Member nudges:** since solve/decide/reopen are creator-only, any member can **request** one — a lightweight nudge the creator sees as a badge (*"2 friends want to reopen"*, *"<username> wants a re-find"*). A member taps "ask <creator> to reopen / re-find" → `POST /nudge {type: reopen|resolve}` accumulates into `pendingRequests`; the creator's corresponding action (reopen/solve) clears it. This keeps the creator in control while giving members a voice without leaving the app. (Generalizes the prefs-change/late-join nudges.)
 
-## In-group chat
+## In-group chat — REAL-TIME (Node Socket.IO)
 
-A lightweight message thread on the group screen so the table coordinates **in-app** instead of bouncing to WhatsApp and back (keeping users in the finder is the whole point of the B3 loop).
-- **Data:** `messages: [{deviceId, username, text (≤500 chars), ts}]` on the group doc, TTL'd with the group (24h). Capped (keep the last ~100).
-- **Post:** `POST /finder/group/{shortCode}/message {text}` — any member; length-capped; rate-limited at the Node proxy.
-- **Read:** the existing `GET /finder/group/{shortCode}` returns recent messages; the group screen's **existing ~3s poll** surfaces new ones (no sockets — fine for a few friends coordinating over minutes; real-time is a later upgrade).
-- **Username** attached to each message (same handle as the member list/votes). Optional `group_message` event (kept lightweight; may skip to avoid analytics noise).
+A real-time message thread on the group screen so the table coordinates **in-app** instead of bouncing to WhatsApp and back (keeping users in the finder is the whole point of the B3 loop). Real-time via the platform's **existing Node Socket.IO** (Redis adapter, rooms — the same layer the customer/kitchen apps use; there's already a no-auth `customerNs` namespace precedent).
+
+- **Data:** `messages: [{deviceId, username, text (≤500 chars), ts}]` persisted on the group doc (shared Mongo), TTL'd with the group (24h), capped at the last ~100 — so late joiners load history.
+- **Transport:** clients connect to Node Socket.IO and join room `group:<shortCode>`. Sending a message emits a socket event → Node validates (member? length?) → **persists to Mongo + broadcasts to the room instantly.** No polling for chat.
+- **Username** attached to each message (same handle as the member list/votes).
+
+## Real-time layer (Node Socket.IO) — architecture
+
+Clean split: **Node owns the real-time transport; the brain owns the decision logic + authoritative state.** They share MongoDB.
+
+- **New handler** `server/src/sockets/finder.socket.js` mounted in `server.js` (mirrors the no-auth `customerNs` pattern). Unauthenticated; identity = `deviceId` (+ membership checked against Mongo). Room = `group:<shortCode>`.
+- **Socket events:**
+  - `group:join {shortCode, deviceId}` → `socket.join('group:'+shortCode)` (+ optional presence broadcast).
+  - `group:send {shortCode, deviceId, username, text}` → Node verifies membership + length, appends to `finder_groups.messages` (cap ~100), broadcasts `group:message {username, text, ts}` to the room. **Real-time chat.**
+  - `group:touch {shortCode}` → Node broadcasts `group:updated {shortCode}` to the room. The acting client emits this **after** a successful brain HTTP mutation (join/solve/vote/decide/nudge/reopen); other clients re-fetch `GET /finder/group/:code` (brain = source of truth). This makes the member list / picks / votes feel live too, **with no brain→Node bridge** (the acting client relays the signal).
+- **Fallback:** the group screen keeps a slow (~10s) `GET` poll as a safety net if the socket drops; chat degrades to that interval only when disconnected. Socket reconnection handled by socket.io-client.
+- **Why this split:** the brain stays HTTP-only (no new Redis/WS deps); Node's mature Socket.IO (reconnect, rooms, Redis-adapter scaling) carries the real-time load; state stays authoritative in one place (brain/Mongo).
 
 ## Data model — Mongo `finder_groups` (TTL 24h)
 
@@ -127,7 +139,8 @@ Indexes: unique `shortCode`; TTL on `expiresAt`.
 | POST | `/finder/group/{shortCode}/decide` | creator | Lock `finalPick` (highest vote, tie → suggested #1) → `status=decided`; returns the WhatsApp "let's go" draft (reuse the existing `_booking_urls` + share-text pattern). |
 | POST | `/finder/group/{shortCode}/reopen` | **creator only** | From `decided` → back to `solved`; reset `votes`; clear `pendingRequests.reopen`; allow re-solve. 403 if caller ≠ creator. |
 | POST | `/finder/group/{shortCode}/nudge` | member | `{type: reopen\|resolve}` → add caller's username to `pendingRequests[type]` (creator-visible badge). |
-| POST | `/finder/group/{shortCode}/message` | member | `{text}` (≤500) → append to `messages`. In-app chat. |
+
+**Chat is NOT an HTTP endpoint** — it's the `group:send` Socket.IO event on the Node server (real-time). The brain's `GET` returns the persisted `messages` history (for initial load / late joiners). After any state-mutating HTTP call, the acting client emits `group:touch` so others live-refresh.
 
 **Vote validity:** a vote is accepted for any slug in `solved.pickSlugs` (the full ~9 shortlist, not only the top 3), so votes on "show more" picks count.
 
@@ -141,8 +154,9 @@ All write endpoints log a first-party event (`group_created/joined/solved/voted/
 
 - **Routes:** `/group/new`, `/group/:shortCode` (add to `App.jsx`).
 - **`/group/new`:** area + occasion + "your prefs" (username, dietary, allergens, budget, mood) → create → **share sheet** (WhatsApp link `https://finder.restrobomb.com/g/<code>` via Web Share API, reusing the existing share pattern). Creator nudged (not forced) to sign in to own the group + auto-fill saved Plate prefs.
-- **`/group/:shortCode`:** if not yet a member → join form (username + prefs); else → **live member list** (poll GET) with usernames + a per-member "ready" tick, **+ an in-app chat panel** (same poll surfaces messages; text input posts via `/message`). Creator sees the **"Find our spot"** button (others see "waiting for <creator>…" + a **"nudge <creator>"** button). On solve → top-3 pick cards (+ **"show more options"** revealing the ~9 shortlist), each with a per-member works-for-everyone / heads-up (allergen) badge + the consensus "why". Optional tap-vote (on any shortlisted pick); final pick card + **WhatsApp "let's go to X — 📞/🗺"** draft. After decided, members see a **"ask to reopen"** nudge; creator sees **"reopen"**. Post-decision login save-hook.
+- **`/group/:shortCode`:** if not yet a member → join form (username + prefs); else → **live member list** (poll GET) with usernames + a per-member "ready" tick, **+ a real-time chat panel** (Socket.IO `group:message` stream; text input emits `group:send`). Creator sees the **"Find our spot"** button (others see "waiting for <creator>…" + a **"nudge <creator>"** button). On solve → top-3 pick cards (+ **"show more options"** revealing the ~9 shortlist), each with a per-member works-for-everyone / heads-up (allergen) badge + the consensus "why". Optional tap-vote (on any shortlisted pick); final pick card + **WhatsApp "let's go to X — 📞/🗺"** draft. After decided, members see a **"ask to reopen"** nudge; creator sees **"reopen"**. Post-decision login save-hook.
 - Reuse: `useFinderAPI` (header-gated client), `finderStorage` (deviceId), the RecommendationCard + Action-Sheet components, the share/WhatsApp link generation.
+- **New:** `finder-pwa/src/lib/groupSocket.js` — a `socket.io-client` wrapper (mirrors customer-pwa's `orderSocket.js`) that connects to `VITE_SOCKET_URL`, joins `group:<code>`, exposes `onMessage`/`send`/`onUpdated`, and emits `group:touch` after the acting client's HTTP mutations. Slow `GET` poll as fallback when disconnected.
 
 ## Error handling & degradation
 - **Zero survivors** → the blocker flow (above); never crash, never silently violate.
@@ -155,14 +169,13 @@ All write endpoints log a first-party event (`group_created/joined/solved/voted/
 
 ## Testing
 - **Unit (Python):** constraint-merge composes the union dietary + allergen-avoid + min-budget into the right filter; consensus soft-ranking orders by member-match count; conflict detection identifies the binding constraint + relaxable suggestion; username generator (provided kept, blank → unique handle); solve is creator-gated (403 otherwise); vote/decide tally (highest wins, tie → #1). The **acceptance test:** 4 members (1 Jain + 2 non-veg + 1 vegan, ₹1200 ceiling) → 3 picks all satisfying the unioned dietary + budget, OR an honest blocker if none exists.
-- **Endpoint tests:** create→join×N→solve→vote→decide happy path; TTL/expiry; cap; idempotent re-join; 403 paths; **solve stores ~9-shortlist** (show-more); **vote on a non-top-3 shortlisted slug is accepted**; **prefs change after solve sets `solved.stale`**; **reopen** (decided→solved, votes reset, creator-only); **member nudge** appends to `pendingRequests` + clears on creator action; **chat message** appends (length cap, member-only) and is returned by GET.
+- **Endpoint tests:** create→join×N→solve→vote→decide happy path; TTL/expiry; cap; idempotent re-join; 403 paths; **solve stores ~9-shortlist** (show-more); **vote on a non-top-3 shortlisted slug is accepted**; **prefs change after solve sets `solved.stale`**; **reopen** (decided→solved, votes reset, creator-only); **member nudge** appends to `pendingRequests` + clears on creator action; **chat over Socket.IO** — `group:send` persists (length cap, member-only) + broadcasts `group:message` to the room; non-member send rejected; `GET` returns history.
 - **PWA:** create → share → join (2nd device sim) → member list updates → creator solves → vote → decide → WhatsApp draft. Allergen badge renders; non-creator can't solve.
 
 ## Non-goals
-- No real-time sockets (the group screen polls ~3s — fine for a few friends over a few minutes).
+- Chat IS real-time (Node Socket.IO). But we do NOT add WebSockets to the Python brain or a brain↔Node Redis bridge this iteration — group STATE freshness rides the `group:touch`→`group:updated` socket relay (acting client signals) + a slow GET fallback, while the brain stays HTTP-only and authoritative.
 - No accounts/friends-graph/persistent groups beyond the 24h TTL (rejoin-after-expiry, group history → later). (Reopen works only within the 24h TTL window.)
 - No infinite "show more" — the shortlist is bounded (~9); beyond it, the user relaxes a constraint or widens the area rather than paging endlessly.
-- No REAL-TIME chat (in-app chat IS included, but poll-based ~3s, not sockets; sockets are a later upgrade).
 - No cross-area groups (one area per group, like the rest of the engine).
 - "Your Plate" profile + full login is its own work; B3 only *offers* login as a soft hook and consumes the profile if present.
 
