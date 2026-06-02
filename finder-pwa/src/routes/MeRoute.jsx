@@ -9,6 +9,7 @@ import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { useScore } from '../hooks/useScore'
 import { track } from '../lib/track'
+import { SettingsPanel } from '../components/finder/SettingsPanel'
 
 export default function MeRoute() {
   const s = useScore()
@@ -132,6 +133,14 @@ export default function MeRoute() {
               ⌖ wip
             </span>
           </button>
+        </div>
+
+        {/* Settings + data rights */}
+        <div className="mt-10">
+          <p className="text-micro font-mono uppercase tracking-[0.22em] text-cream-dim mb-4">
+            ↓ settings
+          </p>
+          <SettingsPanel />
         </div>
 
         <Link
