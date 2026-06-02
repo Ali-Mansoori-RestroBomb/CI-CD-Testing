@@ -95,11 +95,10 @@ Rotation should be possible without downtime for anything that supports dual-key
 4. For the rest, update + restart. Verify health.
 5. Record the rotation (date, who, why) in the incident/ops log.
 
-### ⚠️ Known pending action
-- **The OpenAI API key was exposed during development and has NOT yet been
-  rotated.** Rotate it at platform.openai.com (revoke the old key, mint a new one),
-  set `OPENAI_API_KEY` in the brain `.env`, and redeploy. Until then treat the old
-  key as compromised. (This is the top open item from the finder security work.)
+### Resolved
+- **OpenAI API key** — the dev-exposed key was **rotated** and the new
+  `OPENAI_API_KEY` is set in the brain `.env`. (Confirm the old key is revoked in
+  the OpenAI dashboard if not already.)
 
 ---
 
