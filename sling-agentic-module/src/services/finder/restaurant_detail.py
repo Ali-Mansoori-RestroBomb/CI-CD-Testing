@@ -1,4 +1,6 @@
 """GET /finder/restaurant/:slug — return the full FinderRestaurant doc."""
+from urllib.parse import quote_plus
+
 from motor.motor_asyncio import AsyncIOMotorClient
 
 _client: AsyncIOMotorClient | None = None
@@ -66,6 +68,31 @@ def public_detail(doc: dict, booking: dict | None = None) -> dict:
     # photoUrls — full list for PhotoGallery; no placeId is in this list.
     photo_urls: list = g.get("photoUrls") or []
 
+    # ── Review synthesis (folded enrichment field) ──────────────────────────
+    # Added later by the v7 enrichment fold — NOT yet in the schema. Read it
+    # DEFENSIVELY so the page works NOW with synthesis absent and lights up
+    # later. Null when absent or not a dict.
+    rs = attrs.get("review_synthesis")
+    review_synthesis = None
+    if isinstance(rs, dict):
+        review_synthesis = {
+            "whatPeopleSay": rs.get("what_people_say") or None,
+            "whatToOrder": [
+                {"dish": x.get("dish"), "why": x.get("why")}
+                for x in (rs.get("what_to_order") or [])
+                if isinstance(x, dict) and x.get("dish")
+            ],
+            "headsUp": [s for s in (rs.get("heads_up") or []) if isinstance(s, str)],
+            "basedOnReviewCount": rs.get("based_on_review_count"),
+        }
+
+    # Google reviews deep-link: prefer the stored place URL (from the
+    # about-backfill, sources.google.url), else a name+area Maps search URL.
+    google_reviews_url = g.get("url") or (
+        "https://www.google.com/maps/search/?api=1&query="
+        + quote_plus(f"{doc.get('name', '')} {doc.get('area', '')}".strip())
+    )
+
     # reviews — NOT included in the public whitelist.
     # Raw scrape reviews can contain Google reviewer IDs, profile URLs, and
     # other PII that we have no licence to re-publish (audit EXPOSURE-1).
@@ -92,6 +119,10 @@ def public_detail(doc: dict, booking: dict | None = None) -> dict:
 
         # First photo (used by VibeCard as top-level photoUrl)
         "photoUrl": photo_urls[0] if photo_urls else None,
+
+        # Review synthesis (null until the v7 fold populates it) + Google deep-link
+        "reviewSynthesis": review_synthesis,
+        "googleReviewsUrl": google_reviews_url,
 
         # Action-sheet URLs (built server-side from placeId/geo; never leak
         # the raw coordinates or placeId in this object)
@@ -141,7 +172,7 @@ def public_detail(doc: dict, booking: dict | None = None) -> dict:
     # falsy booleans (False is meaningful) and empty lists/dicts.
     return {k: v for k, v in out.items() if v is not None or k in (
         "bookingUrls", "google", "cuisines", "ambience", "signatureDishes",
-        "serves_as", "reviews",
+        "serves_as", "reviews", "reviewSynthesis",
     )}
 
 
