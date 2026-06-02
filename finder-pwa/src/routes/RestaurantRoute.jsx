@@ -309,7 +309,15 @@ export default function RestaurantRoute() {
         <div className="mt-10">
           {phase === 'detail' && (
             <button
-              onClick={() => setPhase('tag')}
+              onClick={() => {
+                if (!user) {
+                  // Gate: require login before entering the tag flow.
+                  setShowLogin(true)
+                  track('login_prompt_shown_gate', { restaurantId: slug })
+                  return
+                }
+                setPhase('tag')
+              }}
               className="btn-pill w-full bg-flame text-canvas hover:bg-flame-500 shadow-glow-flame"
             >
               i went here · tag it →
