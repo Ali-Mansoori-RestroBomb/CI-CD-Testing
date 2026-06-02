@@ -55,3 +55,29 @@ async def test_add_member_idempotent_on_device():
     d2 = next(m for m in g["members"] if m["deviceId"] == "d2")
     assert d2["dietary"] == ["jain_available"]
     assert d2["username"]
+
+
+@pytest.mark.asyncio
+async def test_vote_decide_reopen_flow():
+    coll = FakeColl()
+    await gs.create_group(coll, area="A", occasion=None, creator_device="d1", creator={"username": "Aisha"}, code="C2")
+    await gs.set_solved(coll, "C2", pick_slugs=["x", "y", "z"], blocker=None, relaxed=[])
+    g = await gs.get_group(coll, "C2"); assert g["status"] == "solved"
+    await gs.vote(coll, "C2", device="d1", slug="y")
+    g = await gs.get_group(coll, "C2"); assert g["votes"]["d1"] == "y"
+    await gs.vote(coll, "C2", device="d1", slug="nope")
+    g = await gs.get_group(coll, "C2"); assert g["votes"]["d1"] == "y"
+    pick = await gs.decide(coll, "C2")
+    g = await gs.get_group(coll, "C2"); assert g["status"] == "decided" and g["finalPick"] == "y" == pick
+    await gs.reopen(coll, "C2")
+    g = await gs.get_group(coll, "C2"); assert g["status"] == "solved" and g["votes"] == {} and g["finalPick"] is None
+
+
+@pytest.mark.asyncio
+async def test_nudge_and_message():
+    coll = FakeColl()
+    await gs.create_group(coll, area="A", occasion=None, creator_device="d1", creator={"username": "Aisha"}, code="C3")
+    await gs.nudge(coll, "C3", username="Hungry Tiger", type_="reopen")
+    g = await gs.get_group(coll, "C3"); assert "Hungry Tiger" in g["pendingRequests"]["reopen"]
+    await gs.append_message(coll, "C3", device="d2", username="Hungry Tiger", text="veg or non-veg?")
+    g = await gs.get_group(coll, "C3"); assert g["messages"][-1]["text"] == "veg or non-veg?"

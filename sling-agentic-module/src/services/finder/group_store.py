@@ -87,3 +87,69 @@ async def add_member(coll, code, *, device, join) -> dict | None:
         set_doc["solved.stale"] = True
     await coll.update_one({"shortCode": code}, {"$set": set_doc})
     return await get_group(coll, code)
+
+
+async def set_solved(coll, code, *, pick_slugs, blocker, relaxed):
+    await coll.update_one({"shortCode": code}, {"$set": {
+        "solved": {"pickSlugs": pick_slugs, "blocker": blocker, "relaxedConstraints": relaxed,
+                   "stale": False, "solvedAt": datetime.now(timezone.utc)},
+        "status": "solved", "votes": {}, "finalPick": None,
+    }})
+
+
+async def vote(coll, code, *, device, slug):
+    g = await get_group(coll, code)
+    if not g or not g.get("solved") or slug not in g["solved"]["pickSlugs"]:
+        return g
+    votes = dict(g.get("votes") or {}); votes[device] = slug
+    await coll.update_one({"shortCode": code}, {"$set": {"votes": votes}})
+    return await get_group(coll, code)
+
+
+async def decide(coll, code) -> str | None:
+    g = await get_group(coll, code)
+    if not g or not g.get("solved") or not g["solved"]["pickSlugs"]:
+        return None
+    votes = list((g.get("votes") or {}).values())
+    if votes:
+        from collections import Counter
+        counts = Counter(votes)
+        top = max(counts.items(), key=lambda kv: (kv[1], g["solved"]["pickSlugs"].index(kv[0]) * -1))[0]
+    else:
+        top = g["solved"]["pickSlugs"][0]
+    await coll.update_one({"shortCode": code}, {"$set": {"status": "decided", "finalPick": top}})
+    return top
+
+
+async def reopen(coll, code):
+    await coll.update_one({"shortCode": code}, {"$set": {
+        "status": "solved", "votes": {}, "finalPick": None, "pendingRequests.reopen": [],
+    }})
+
+
+async def nudge(coll, code, *, username, type_):
+    if type_ not in ("reopen", "resolve"):
+        return
+    g = await get_group(coll, code)
+    if not g:
+        return
+    cur = list((g.get("pendingRequests") or {}).get(type_, []))
+    if username not in cur:
+        cur.append(username)
+    await coll.update_one({"shortCode": code}, {"$set": {f"pendingRequests.{type_}": cur}})
+
+
+async def append_message(coll, code, *, device, username, text):
+    g = await get_group(coll, code)
+    if not g:
+        return
+    msgs = list(g.get("messages") or [])
+    msgs.append({"deviceId": device, "username": username, "text": text[:500],
+                 "ts": datetime.now(timezone.utc)})
+    await coll.update_one({"shortCode": code}, {"$set": {"messages": msgs[-MSG_CAP:]}})
+
+
+async def ensure_indexes(coll):
+    """Unique shortCode + TTL on expiresAt. Call once at startup."""
+    await coll.create_index("shortCode", unique=True)
+    await coll.create_index("expiresAt", expireAfterSeconds=0)
