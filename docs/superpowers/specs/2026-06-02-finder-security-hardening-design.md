@@ -38,13 +38,15 @@ Changes land across: `finder-pwa/` (consent UI, settings, data-rights), `sling-a
 ## P0 — LAUNCH BLOCKERS
 
 ### DPDP-1 · Consent & transparency (DPDP §5/§6/§8)
-- **First-run consent screen** in the PWA (before any `track()` or geolocation): plain-language, itemized, purpose-specific toggles —
-  - "Search understanding — we send your **search text** (not your identity or location) to trusted third-party **AI providers** to understand it." (required to use the AI features)
-  - "Location — to find places near you." (optional; geolocation blocked until ON)
-  - "Improve the app — anonymous usage analytics." (optional)
-  - Links to **Privacy Policy** + **Terms**. Persist `finder_consent` (versioned) in localStorage; re-prompt on version bump.
-- **Settings page** with the same toggles (withdraw consent = stop the corresponding processing).
-- **Privacy Policy + Terms pages** (static routes or hosted): what's collected, purposes, **sub-processors with flexibility wording** (AI providers including such as Anthropic/OpenAI; MongoDB Atlas; Supabase; Google Maps source data), **cross-border notice**, retention (90d), rights + grievance contact (`privacy@restrobomb.com`), children (13+).
+- **First-run consent screen** in the PWA (before any `track()` or geolocation): the **smart single-accept pattern** — a plain-language, INFORMED disclosure of the purposes (so consent is "informed") + ONE prominent **"Accept & continue"** (grants all) + a small **"Manage preferences"** escape hatch revealing per-purpose toggles for the rare granular user. The four purposes:
+  - **AI search** — we send your **search text** (not your identity or location) to trusted third-party **AI providers** to understand it (they don't train on your data). (core)
+  - **Location** — to find places near you. (optional)
+  - **Analytics** — anonymous usage to improve the app. (optional)
+  - **`improve_ai`** — use your **anonymized** data to improve recommendations and, **in future, may train our own AI models** (identity removed; not linked to you). (optional; forward-looking — do NOT overclaim, we don't train our own model yet). Powers the planned F&B demand-intelligence/aggregation layer; the actual aggregation/training must check `hasConsent('improve_ai')`.
+  - Links to **Privacy Policy** + **Terms**. Persist `finder_consent` (versioned, `CONSENT_VERSION`) in localStorage; bumping the version re-prompts (it was bumped to 2 when `improve_ai` was added).
+- **Settings page** with all four toggles (withdraw consent = stop the corresponding processing — DPDP withdrawal must be as easy as giving). The single-accept default + Settings/Manage granularity together keep it "informed, specific, free, withdrawable".
+- **Privacy Policy + Terms pages** (static routes or hosted): what's collected, purposes, **sub-processors with flexibility wording** (AI providers including such as Anthropic/OpenAI; MongoDB Atlas; Supabase; Google Maps source data), **cross-border notice**, retention (90d), the **AI-improvement/training** purpose (anonymized + aggregated, forward-looking, + "our AI providers don't train on your data"), rights + grievance contact (`privacy@restrobomb.com`), children (13+).
+- **The F&B data moat ≠ raw PII.** Strategic clarity (purpose-limitation done right): the competitive asset is **anonymized, aggregated demand intelligence** (e.g. "Sat 9-10 PM, Bandra: dessert demand +40%"), which is OUTSIDE DPDP's personal-data scope and can be **kept forever**. The architecture: collect raw events (consent) → continuously roll into anonymized aggregates (`finder_demand_intelligence`: area×day×hour×category counts) kept forever → **purge raw PII at 90 days**. Train the future own-AI on those anonymized aggregates (gated on `improve_ai`). So compliance and "king of F&B data" are NOT in tension — the aggregate is the moat, not the individual record. (The aggregation layer is a SEPARATE planned feature — its own brainstorm→spec→plan.)
 - **Gating:** all `track()`/event calls and `navigator.geolocation` are no-ops unless the matching consent is ON.
 - **Acceptance:** fresh browser → consent screen blocks tracking; declining analytics → no `/finder/events`; declining location → no geolocation prompt; the screen names no LLM brand; PP names them with "including" wording.
 
