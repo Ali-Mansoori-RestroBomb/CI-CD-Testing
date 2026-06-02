@@ -19,15 +19,18 @@ export default function ConsentRoute({ onDone }) {
   const [analytics,  setAnalytics] = useState(true)   // default on — anonymous improvement
   const [improveAi,  setImproveAi] = useState(true)   // default on — anonymized AI training
 
+  // DPDP §10 — children's data: user must confirm they are 13 or older before accepting
+  const [ageOk, setAgeOk] = useState(false)
+
   // One-tap accept: grants all four purposes
   function handleAcceptAll() {
-    setConsent({ ai: true, location: true, analytics: true, improve_ai: true })
+    setConsent({ ai: true, location: true, analytics: true, improve_ai: true, age_ok: true })
     onDone?.()
   }
 
   // Save with whatever the user chose in the Manage panel
   function handleSavePreferences() {
-    setConsent({ ai, location, analytics, improve_ai: improveAi })
+    setConsent({ ai, location, analytics, improve_ai: improveAi, age_ok: true })
     onDone?.()
   }
 
@@ -95,12 +98,27 @@ export default function ConsentRoute({ onDone }) {
           </Link>
         </p>
 
+        {/* DPDP §10 — age confirmation (required gate, separate from purpose toggles) */}
+        <label className="flex items-center gap-3 mb-4 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={ageOk}
+            onChange={(e) => setAgeOk(e.target.checked)}
+            className="w-4 h-4 rounded accent-magenta flex-shrink-0"
+            aria-label="I confirm I'm 13 or older"
+          />
+          <span className="text-micro font-mono uppercase tracking-[0.13em] text-cream-muted leading-snug">
+            I confirm I&apos;m 13 or older
+          </span>
+        </label>
+
         {/* Primary CTA */}
         {!showManage && (
           <button
             onClick={handleAcceptAll}
-            className="w-full min-h-[56px] px-6 py-3 rounded-chip bg-magenta text-cream display text-h3 lowercase tight hover:brightness-110 active:scale-[0.98] transition will-change-transform"
-            style={{ boxShadow: '0 0 0 1px rgba(255,0,122,0.4), 0 8px 32px -8px rgba(255,0,122,0.6)' }}
+            disabled={!ageOk}
+            className="w-full min-h-[56px] px-6 py-3 rounded-chip bg-magenta text-cream display text-h3 lowercase tight hover:brightness-110 active:scale-[0.98] transition will-change-transform disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100"
+            style={ageOk ? { boxShadow: '0 0 0 1px rgba(255,0,122,0.4), 0 8px 32px -8px rgba(255,0,122,0.6)' } : {}}
           >
             accept &amp; continue →
           </button>
@@ -156,8 +174,9 @@ export default function ConsentRoute({ onDone }) {
 
             <button
               onClick={handleSavePreferences}
-              className="w-full mt-2 min-h-[56px] px-6 py-3 rounded-chip bg-magenta text-cream display text-h3 lowercase tight hover:brightness-110 active:scale-[0.98] transition will-change-transform"
-              style={{ boxShadow: '0 0 0 1px rgba(255,0,122,0.4), 0 8px 32px -8px rgba(255,0,122,0.6)' }}
+              disabled={!ageOk}
+              className="w-full mt-2 min-h-[56px] px-6 py-3 rounded-chip bg-magenta text-cream display text-h3 lowercase tight hover:brightness-110 active:scale-[0.98] transition will-change-transform disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100"
+              style={ageOk ? { boxShadow: '0 0 0 1px rgba(255,0,122,0.4), 0 8px 32px -8px rgba(255,0,122,0.6)' } : {}}
             >
               save &amp; continue →
             </button>

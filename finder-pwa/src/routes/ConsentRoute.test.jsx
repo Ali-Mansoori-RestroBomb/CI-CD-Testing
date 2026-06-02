@@ -24,6 +24,7 @@ describe('ConsentRoute — single accept', () => {
 
   it('"Accept & continue" grants all four purposes and calls onDone', () => {
     const onDone = renderConsent()
+    fireEvent.click(screen.getByRole('checkbox', { name: /13 or older/i }))
     fireEvent.click(screen.getByRole('button', { name: /accept.*continue/i }))
 
     const c = getConsent()
@@ -71,6 +72,8 @@ describe('ConsentRoute — manage preferences', () => {
     fireEvent.click(screen.getByLabelText(/ai-powered search/i))
     fireEvent.click(screen.getByLabelText(/help improve our ai/i))
 
+    // Confirm age gate before saving
+    fireEvent.click(screen.getByRole('checkbox', { name: /13 or older/i }))
     fireEvent.click(screen.getByRole('button', { name: /save.*continue/i }))
 
     const c = getConsent()
@@ -93,5 +96,34 @@ describe('ConsentRoute — manage preferences', () => {
     fireEvent.click(screen.getByRole('button', { name: /manage preferences/i }))
     fireEvent.click(screen.getByRole('button', { name: /hide preferences/i }))
     expect(screen.getByRole('button', { name: /accept.*continue/i })).toBeInTheDocument()
+  })
+})
+
+describe('ConsentRoute — 13+ age gate (DPDP §10)', () => {
+  it('"Accept & continue" is disabled until the 13+ checkbox is checked', () => {
+    renderConsent()
+    const accept = screen.getByRole('button', { name: /accept.*continue/i })
+    expect(accept).toBeDisabled()
+    fireEvent.click(screen.getByRole('checkbox', { name: /13 or older/i }))
+    expect(accept).toBeEnabled()
+  })
+
+  it('"Accept & continue" persists age_ok: true in consent', () => {
+    const onDone = renderConsent()
+    fireEvent.click(screen.getByRole('checkbox', { name: /13 or older/i }))
+    fireEvent.click(screen.getByRole('button', { name: /accept.*continue/i }))
+    expect(getConsent()?.age_ok).toBe(true)
+    expect(onDone).toHaveBeenCalledOnce()
+  })
+
+  it('"Save & continue" (manage panel) also persists age_ok: true', () => {
+    renderConsent()
+    fireEvent.click(screen.getByRole('button', { name: /manage preferences/i }))
+    const save = screen.getByRole('button', { name: /save.*continue/i })
+    expect(save).toBeDisabled()
+    fireEvent.click(screen.getByRole('checkbox', { name: /13 or older/i }))
+    expect(save).toBeEnabled()
+    fireEvent.click(save)
+    expect(getConsent()?.age_ok).toBe(true)
   })
 })

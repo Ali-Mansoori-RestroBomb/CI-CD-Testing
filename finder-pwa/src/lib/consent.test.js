@@ -71,4 +71,14 @@ describe('consent', () => {
     setConsent({ ai: true, improve_ai: false });
     expect(improveAiGranted()).toBe(false);
   });
+
+  it('setConsent persists age_ok flag', () => {
+    setConsent({ ai: true, location: true, analytics: true, improve_ai: true, age_ok: true });
+    expect(getConsent()?.age_ok).toBe(true);
+  });
+
+  it('age_ok defaults to false when omitted from setConsent', () => {
+    setConsent({ ai: true, location: true, analytics: true, improve_ai: true });
+    expect(getConsent()?.age_ok).toBe(false);
+  });
 });

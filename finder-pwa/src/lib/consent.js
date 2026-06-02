@@ -18,13 +18,14 @@ export function getConsent() {
   }
 }
 
-export function setConsent({ ai = false, location = false, analytics = false, improve_ai = false } = {}) {
+export function setConsent({ ai = false, location = false, analytics = false, improve_ai = false, age_ok = false } = {}) {
   const c = {
     version: CONSENT_VERSION,
     ai: !!ai,
     location: !!location,
     analytics: !!analytics,
     improve_ai: !!improve_ai,
+    age_ok: !!age_ok,
     ts: Date.now(),
   };
   try { localStorage.setItem(KEY, JSON.stringify(c)); } catch {}
