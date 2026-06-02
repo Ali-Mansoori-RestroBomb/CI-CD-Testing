@@ -2,6 +2,8 @@
 from datetime import datetime
 from motor.motor_asyncio import AsyncIOMotorClient
 
+from src.services.finder.pii_crypto import encrypt_pii
+
 # Mumbai Metropolitan Region bounding box (south, north, west, east).
 # Covers Mumbai city + Thane + Vasai/Virar + Mira-Bhayander. Users in any
 # of these geolocate as "mumbai" for v0; we can split into separate
@@ -64,7 +66,10 @@ async def add_to_waitlist(
     return await _insert_waitlist({
         "city": city.lower(),
         "deviceId": device_id,
-        "phone": phone,
-        "email": email,
+        "phone": encrypt_pii(phone),
+        "email": encrypt_pii(email),
+        # sourceQuery left plaintext deliberately: it's intent text (lower
+        # sensitivity), not directly identifying. deviceId is stored so a DPDP
+        # erasure request can target this doc.
         "sourceQuery": source_query,
     })

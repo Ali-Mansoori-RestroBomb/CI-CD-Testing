@@ -197,4 +197,14 @@ async def delete_device_data(device_id: str) -> dict:
         logger.warning("data_rights: mongo finder_sessions delete failed: %s", exc)
         deleted["finder_sessions_mongo"] = "error"
 
+    # 5. MongoDB finderwaitlists by deviceId (carries the most identifying PII:
+    #    phone/email). Encrypted at rest, but erasure must still remove the row.
+    try:
+        db = _get_db()
+        await db.finderwaitlists.delete_many({"deviceId": device_id})
+        deleted["finderwaitlists_mongo"] = "ok"
+    except Exception as exc:
+        logger.warning("data_rights: mongo finderwaitlists delete failed: %s", exc)
+        deleted["finderwaitlists_mongo"] = "error"
+
     return {"ok": True, "deleted": deleted}
