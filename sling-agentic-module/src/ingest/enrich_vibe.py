@@ -624,7 +624,7 @@ def _call_groq(name: str, area: str, reviews: list[str]) -> dict | None:
         ],
         temperature=0.2,
         response_format={"type": "json_object"},  # Groq supports OpenAI-compat JSON mode
-        max_tokens=1500,  # v5 schema added 2 price fields + 2 premium few-shots → headroom
+        max_tokens=1800,  # v5 schema added 2 price fields + 2 premium few-shots → headroom
     )
     return _parse_json_response(resp.choices[0].message.content)
 
@@ -656,7 +656,7 @@ def _call_anthropic(name: str, area: str, reviews: list[str]) -> dict | None:
     # call and must not poison the cache key.
     msg = client.messages.create(
         model=ANTHROPIC_MODEL,
-        max_tokens=1500,  # v5 schema added 2 price fields + 2 premium few-shots → headroom
+        max_tokens=1800,  # v5 schema added 2 price fields + 2 premium few-shots → headroom
         system=[
             {
                 "type": "text",
