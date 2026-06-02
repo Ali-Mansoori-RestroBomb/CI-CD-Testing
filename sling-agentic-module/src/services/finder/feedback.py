@@ -44,13 +44,29 @@ def _was_recommended(rec_id: Optional[int], restaurant_id: str) -> bool:
     return restaurant_id == row.get("chosen_id") or restaurant_id in (row.get("backup_ids") or [])
 
 
-def submit_feedback(req: FeedbackRequest, device_id: str) -> FeedbackResponse:
+def submit_feedback(req: FeedbackRequest, device_id: str, user_id: str | None = None) -> FeedbackResponse:
+    """Submit a feedback event.
+
+    Args:
+        req:       The validated feedback payload.
+        device_id: Anonymous device identifier (always present; used for
+                   finder_users resolution, rate-limiting, and dedup).
+        user_id:   Supabase-authenticated user id (sub claim). When provided
+                   (i.e. when called from the login-gated /feedback route),
+                   stored as ``auth_user_id`` on the event row so downstream
+                   ranking queries can trust the contribution weight.
+                   Callers that don't pass this arg (e.g. tests that stub the
+                   service) still work; the column will be NULL.
+    """
     sb = _sb()
-    user_id, current_score = _ensure_user(device_id)
+    finder_user_id, current_score = _ensure_user(device_id)
+    # `user_id` param carries the Supabase auth sub; `finder_user_id` is the
+    # internal finder_users.id FK derived from the device_id.
+    auth_user_id = user_id
 
     # Rate-limit ALL feedback types, not just tag — share (2pts) and return
     # (5pts) are higher-value and were previously unlimited (audit 2026-05-30).
-    if not _rate_limit_ok(user_id, req.type):
+    if not _rate_limit_ok(finder_user_id, req.type):
         from fastapi import HTTPException
         raise HTTPException(status_code=429, detail=f"{req.type} rate limit exceeded (5/hr, 20/day)")
 
@@ -59,7 +75,7 @@ def submit_feedback(req: FeedbackRequest, device_id: str) -> FeedbackResponse:
 
     # Dedup: skip if this user already submitted this type for (restaurant, occasion)
     dup = sb.table("finder_feedback_events").select("id") \
-        .eq("user_id", user_id) \
+        .eq("user_id", finder_user_id) \
         .eq("restaurant_id", req.restaurantId) \
         .eq("occasion", req.occasion) \
         .eq("type", req.type) \
@@ -68,7 +84,7 @@ def submit_feedback(req: FeedbackRequest, device_id: str) -> FeedbackResponse:
         return FeedbackResponse(ok=True, newScore=current_score)
 
     sb.table("finder_feedback_events").insert({
-        "user_id": user_id,
+        "user_id": finder_user_id,
         "restaurant_id": req.restaurantId,
         "occasion": req.occasion,
         "type": req.type,
@@ -76,11 +92,15 @@ def submit_feedback(req: FeedbackRequest, device_id: str) -> FeedbackResponse:
         "was_recommended": was_rec,
         "source_rec_id": req.recId,
         "weight": weight,
+        # Store the verified Supabase auth identity alongside the anonymous
+        # device-resolved FK so ranking queries can distinguish trusted votes.
+        # NULL when called without authentication (backward-compat).
+        "auth_user_id": auth_user_id,
     }).execute()
 
     delta = int(SCORE_WEIGHTS[req.type] * weight) or 1
     new_score = current_score + delta
-    sb.table("finder_users").update({"score": new_score}).eq("id", user_id).execute()
+    sb.table("finder_users").update({"score": new_score}).eq("id", finder_user_id).execute()
     return FeedbackResponse(ok=True, newScore=new_score)
 
 

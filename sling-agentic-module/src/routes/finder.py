@@ -83,10 +83,18 @@ async def recommend(
 
 
 @router.post("/feedback", response_model=FeedbackResponse)
-async def feedback(req: FeedbackRequest, x_finder_device_id: str | None = Header(default=None)):
+async def feedback(
+    req: FeedbackRequest,
+    x_finder_device_id: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+):
     if not x_finder_device_id:
         raise HTTPException(status_code=400, detail="X-Finder-Device-Id required")
-    return feedback_svc(req, x_finder_device_id)
+    from src.services.finder.auth_verify import verify_supabase_jwt, bearer_from_header
+    user_id = verify_supabase_jwt(bearer_from_header(authorization))
+    if not user_id:
+        raise HTTPException(status_code=401, detail="login required to rate a place")
+    return feedback_svc(req, x_finder_device_id, user_id=user_id)
 
 
 @router.get("/score", response_model=ScoreResponse)

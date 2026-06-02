@@ -1,11 +1,24 @@
+import jwt as _jwt
 from unittest.mock import patch, MagicMock
 from fastapi.testclient import TestClient
 from src.app import app
 
 client = TestClient(app)
 
+_TEST_JWT_SECRET = "test-feedback-secret-32-bytes-long!!"
+
+
+def _make_token(sub: str = "test-user-1") -> str:
+    """Mint a valid Supabase-style HS256 JWT for tests."""
+    return _jwt.encode(
+        {"sub": sub, "aud": "authenticated", "exp": 9999999999},
+        _TEST_JWT_SECRET,
+        algorithm="HS256",
+    )
+
 
 @patch("src.services.finder.feedback._sb")
+@patch.dict("os.environ", {"SUPABASE_JWT_SECRET": _TEST_JWT_SECRET})
 def test_feedback_tag_increments_score(mock_sb):
     fake = MagicMock()
     # _ensure_user(): look up by device_id → finds existing user with score 4
@@ -25,7 +38,10 @@ def test_feedback_tag_increments_score(mock_sb):
             "recId": 42, "restaurantId": "olive", "occasion": "date",
             "type": "tag", "vibeTag": "date_night_win",
         },
-        headers={"X-Finder-Device-Id": "dev-1"},
+        headers={
+            "X-Finder-Device-Id": "dev-1",
+            "Authorization": f"Bearer {_make_token()}",
+        },
     )
     assert res.status_code == 200
     body = res.json()
