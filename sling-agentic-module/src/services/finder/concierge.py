@@ -9,6 +9,16 @@ from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, Tool
 from src.orchestrator.ask import sse_event
 from src.services.finder.concierge_llm import build_concierge_llm, pick_model
 from src.services.finder.concierge_tools import find_restaurants, restaurant_details
+from src.services.finder.cost_guard import CostGuard
+
+# TODO(A2): concierge cost-guard — same global daily ceiling as understand().
+# Each concierge turn consumes ~3 000–8 000 tokens (multi-step tool loop).
+# The guard is minimal: when over budget we emit a degraded status event and
+# return a rules-based pick from find_restaurants without the LLM turn loop.
+# This is safe — find_restaurants already works without the LLM; we skip the
+# natural-language wrapper. The guard shares the same Redis key as understand()
+# so both paths draw from the same daily pool.
+_cost_guard = CostGuard()
 
 log = logging.getLogger("finder.concierge")
 
@@ -99,6 +109,30 @@ async def run_concierge(message, history, context, device_id, session_id):
     """Async generator of ServerSentEvent. context: dict|None with lat/lng."""
     model_id = pick_model(message)
     yield sse_event("status", {"state": "thinking", "model": model_id})
+
+    # A2: Global daily token ceiling. When budget is exhausted, degrade — never
+    # hard-down. We skip the multi-step LLM loop and fall back to a single
+    # rules-based find_restaurants call so the diner still gets results.
+    if not _cost_guard.allow():
+        log.info("cost_guard: concierge degraded to rules-only (daily budget exhausted)")
+        yield sse_event("status", {"state": "degraded", "note": "high demand — simplified mode"})
+        ctx = context or {}
+        eff_area = ctx.get("area")
+        eff_lat = ctx.get("lat")
+        eff_lng = ctx.get("lng")
+        if eff_area or (eff_lat and eff_lng):
+            try:
+                _summary, full = await find_restaurants(
+                    message, device_id=device_id, sessionId=session_id,
+                    area=eff_area, lat=eff_lat, lng=eff_lng)
+                if full.get("pick"):
+                    yield sse_event("card", full)
+            except Exception as _e:
+                log.warning("cost_guard degraded fallback failed: %s", _e)
+        yield sse_event("token", {"text": "I'm in simplified mode right now due to high demand. Here's a match based on your request — tap the card for details."})
+        yield sse_event("done", {})
+        return
+
     model = build_concierge_llm(model_id).bind_tools([_lc_find, _lc_details, _lc_propose])
 
     ctx = context or {}
@@ -133,6 +167,16 @@ async def run_concierge(message, history, context, device_id, session_id):
             log.warning("concierge_llm_error %s", e)
             yield sse_event("error", {"message": "I hit a snag — try again?"})
             return
+        # A2: Record token estimate. LangChain's ainvoke may expose usage_metadata
+        # on the response; fall back to a conservative estimate (~4 000/turn) if not.
+        # TODO: extract exact usage from resp.usage_metadata when LangChain surfaces it.
+        _llm_tokens = 4000
+        if hasattr(resp, "usage_metadata") and resp.usage_metadata:
+            _total = (resp.usage_metadata.get("input_tokens", 0)
+                      + resp.usage_metadata.get("output_tokens", 0))
+            if _total:
+                _llm_tokens = _total
+        _cost_guard.record(_llm_tokens)
         msgs.append(resp)
         if not getattr(resp, "tool_calls", None):
             if resp.content:

@@ -18,9 +18,15 @@ from typing import Optional
 import anthropic
 
 from src.models.finder import StructuredQuery
+from src.services.finder.cost_guard import CostGuard
 
 log = logging.getLogger("finder.query_understanding")
 MODEL = "claude-haiku-4-5-20251001"
+
+# Global daily token ceiling — shared across workers via Redis in prod.
+# When budget is exhausted, understand() degrades to the deterministic rules
+# parser (quality drop, NOT a hard outage). Override via FINDER_DAILY_LLM_TOKENS.
+_cost_guard = CostGuard()
 
 # Module-level singleton client. Rebuilding the client (and its connection
 # pool) on every request is wasteful under load. timeout + max_retries bound
@@ -850,12 +856,25 @@ def _understand_impl(raw: str) -> StructuredQuery:
         if rules_strong:
             return _rules_only()
 
+    # Global daily token ceiling (A2: DoS cost-amplification defense).
+    # Over budget → degrade to rules, never hard-down.
+    if not _cost_guard.allow():
+        log.info("cost_guard: daily token budget exhausted — rules-only fallback")
+        return _rules_only()
+
     try:
         from src.services.finder.llm_client import complete
         text = complete(_SYS, raw, max_tokens=600).strip()
         if text.startswith("```"):
             text = text.split("```")[1].lstrip("json").strip()
         data = json.loads(text)
+
+        # Record token consumption. complete() returns text only (no usage object),
+        # so we use a conservative fixed estimate: ~600 output + ~1000 system/user
+        # input tokens ≈ 1600 per call. Real usage will be within ±30% of this
+        # for typical Mumbai dining queries. TODO: expose usage from complete() for
+        # exact accounting when cost sensitivity increases.
+        _cost_guard.record(1600)
 
         # Merge: rules take precedence (deterministic), Claude augments
         dishes = _merge_lists(rule_dishes, [d.lower() for d in (data.get("signature_dish_tokens") or [])])
