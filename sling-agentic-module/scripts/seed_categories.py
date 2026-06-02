@@ -76,6 +76,22 @@ SLICE_AREAS = [
     "Powai",
 ]
 
+# Full affluent-belt rollout for the luxury scrape (premium expansion Phase 2).
+# The SLICE was the validation set; these are the remaining South-Mumbai /
+# premium-dense belts that need fine-dining/cocktail/lounge coverage. Run via
+# `--luxury --affluent`. (Slice areas omitted — already covered.)
+AFFLUENT_AREAS = [
+    # South Mumbai
+    "Colaba", "Fort", "Churchgate", "Marine Lines", "Nariman Point", "Cuffe Parade",
+    "Kala Ghoda", "Ballard Estate",
+    # Worli / Lower Parel / Prabhadevi (the new-money dining belt)
+    "Worli", "Lower Parel", "Prabhadevi", "Mahalaxmi",
+    # Western suburbs premium pockets (Khar/Bandra/Juhu/Powai already in SLICE)
+    "Andheri West", "Versova", "Lokhandwala", "Santacruz West", "Vile Parle West",
+    # Central premium pockets
+    "Dadar West", "Matunga", "Bandra Kurla Complex",
+]
+
 # Pilot = all MMR areas + the top dense zones. Validate Mira Road, then go citywide
 # (just pass a wider area list — no code change).
 PILOT_AREAS = [
@@ -164,6 +180,8 @@ async def main() -> None:
                         help="Use LUXURY_QUERIES instead of CATEGORY_QUERIES (pulls deep reviews)")
     parser.add_argument("--slice", action="store_true",
                         help="Use SLICE_AREAS (5-area premium belt) instead of PILOT_AREAS")
+    parser.add_argument("--affluent", action="store_true",
+                        help="Use AFFLUENT_AREAS (full premium-belt rollout beyond the slice)")
     parser.add_argument("--force", action="store_true", help="Re-run already-checkpointed pairs")
     parser.add_argument("--list-pilot", action="store_true", help="Print the pilot area list and exit")
     args = parser.parse_args()
@@ -191,6 +209,8 @@ async def main() -> None:
 
     if args.slice:
         areas = list(SLICE_AREAS)
+    elif args.affluent:
+        areas = list(AFFLUENT_AREAS)
     elif args.pilot:
         areas = list(PILOT_AREAS)
     elif args.area:
@@ -198,7 +218,7 @@ async def main() -> None:
     else:
         areas = None
     if not areas:
-        parser.error("specify --area, --pilot, --slice, or --list-pilot")
+        parser.error("specify --area, --pilot, --slice, --affluent, or --list-pilot")
 
     grand = 0
     for area in areas:
