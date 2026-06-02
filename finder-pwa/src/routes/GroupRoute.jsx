@@ -14,6 +14,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { useFinderAPI } from '../hooks/useFinderAPI'
 import { useDeviceId } from '../hooks/useDeviceId'
 import { createGroupSocket } from '../lib/groupSocket'
+import { track } from '../lib/track'
 import { PrefsForm } from '../components/group/PrefsForm'
 import { MemberList } from '../components/group/MemberList'
 import { ChatPanel } from '../components/group/ChatPanel'
@@ -133,6 +134,7 @@ export default function GroupRoute() {
     }
     try {
       await api.post(`/group/${code}/join`, prefs)
+      track('group_joined', { code })
       socketRef.current?.touch?.()
       await load()
       setPhase('room')
@@ -149,6 +151,7 @@ export default function GroupRoute() {
     try {
       const out = await api.post(`/group/${code}/solve`, { relax })
       setGroup(out)
+      if (out?.solved?.pickSlugs?.length) track('group_solved', { code })
       socketRef.current?.touch?.()
     } catch (e) {
       setError(e.message || 'could not find a spot. try again.')
@@ -161,6 +164,7 @@ export default function GroupRoute() {
     try {
       const out = await api.post(`/group/${code}/vote`, { slug })
       setGroup(out)
+      track('group_voted', { code })
       socketRef.current?.touch?.()
     } catch (e) {
       setError(e.message || 'vote failed.')
@@ -172,6 +176,7 @@ export default function GroupRoute() {
     setBusy('decide'); setError(null)
     try {
       await api.post(`/group/${code}/decide`)
+      track('group_decided', { code })
       socketRef.current?.touch?.()
       await load()
     } catch (e) {
