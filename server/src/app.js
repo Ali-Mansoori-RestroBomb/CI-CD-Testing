@@ -52,11 +52,37 @@ import finderProxy from './routes/finder-proxy.js';
 import { getFinderLimitConfig, makeSseTracker } from './finder_limits.js';
 import { requireOrderQuota } from './middleware/planFeatures.js';
 import { brain } from './services/brainClient.js';
+import { redactPath } from './log_redact.js';
 
 const app = express();
 
 // Required when running behind Nginx/reverse proxy so rate-limit and req.ip use X-Forwarded-For correctly
 app.set('trust proxy', 1);
+
+// HTTP access logger — method, redacted-path, status, IP, latency.
+// NEVER logs: request body, Authorization header, or query string (PII).
+// Skips noisy health-check paths.
+app.use((req, res, next) => {
+  if (
+    req.path === '/healthz' ||
+    req.path === '/status' ||
+    req.path === '/api/v1/health' ||
+    req.path === '/api/v1/brain/health'
+  ) return next();
+  const start = Date.now();
+  res.on('finish', () => {
+    const ms = Date.now() - start;
+    console.log(JSON.stringify({
+      t: new Date().toISOString(),
+      method: req.method,
+      path: redactPath(req.originalUrl),
+      status: res.statusCode,
+      ip: req.ip,
+      ms,
+    }));
+  });
+  next();
+});
 
 const ALLOWED_PORTS = [3000, 5173, 5174, 5175, 5176, 5177, 5178, 5179, 5180, 5181];
 /** WEBSITE_URL: marketing site (e.g. https://restrobomb.com) — for lead form CORS. Comma-separate for www + non-www. */
