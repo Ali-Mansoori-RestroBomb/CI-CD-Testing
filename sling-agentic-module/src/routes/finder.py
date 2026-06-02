@@ -169,3 +169,24 @@ async def trending(
 @router.get("/admin/kpi", dependencies=[Depends(_require_admin)])
 async def admin_kpi():
     return kpi_summary()
+
+
+# ── DPDP data-subject rights (DPDP-3) ────────────────────────────────────────
+
+
+@router.post("/me/export")
+async def me_export(x_finder_device_id: str | None = Header(default=None)):
+    """Return all Supabase rows tied to this device_id (DPDP right of access)."""
+    if not x_finder_device_id:
+        raise HTTPException(status_code=400, detail="X-Finder-Device-Id required")
+    from src.services.finder import data_rights as dr
+    return dr.export_device_data(x_finder_device_id)
+
+
+@router.post("/me/delete")
+async def me_delete(x_finder_device_id: str | None = Header(default=None)):
+    """Erase all data tied to this device_id (DPDP right to erasure)."""
+    if not x_finder_device_id:
+        raise HTTPException(status_code=400, detail="X-Finder-Device-Id required")
+    from src.services.finder import data_rights as dr
+    return await dr.delete_device_data(x_finder_device_id)
