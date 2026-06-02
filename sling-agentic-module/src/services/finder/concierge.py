@@ -7,6 +7,7 @@ import logging
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, ToolMessage
 
 from src.orchestrator.ask import sse_event
+from src.services.finder.concierge_guard import is_in_scope, ground_reply
 from src.services.finder.concierge_llm import build_concierge_llm, pick_model
 from src.services.finder.concierge_tools import find_restaurants, restaurant_details
 from src.services.finder.cost_guard import CostGuard
@@ -110,6 +111,13 @@ async def run_concierge(message, history, context, device_id, session_id):
     model_id = pick_model(message)
     yield sse_event("status", {"state": "thinking"})  # model omitted (EXPOSURE-1)
 
+    # GR-2: Input scope / moderation guard — refuse clearly off-topic or abusive
+    # messages WITHOUT making an LLM call (zero cost, zero latency).
+    if not is_in_scope(message):
+        yield sse_event("token", {"text": "I'm your Mumbai food guide — tell me where/what you want to eat! e.g. 'romantic dinner in Bandra under ₹1500' or 'best biryani near me'."})
+        yield sse_event("done", {})
+        return
+
     # A2: Global daily token ceiling. When budget is exhausted, degrade — never
     # hard-down. We skip the multi-step LLM loop and fall back to a single
     # rules-based find_restaurants call so the diner still gets results.
@@ -166,6 +174,15 @@ async def run_concierge(message, history, context, device_id, session_id):
 
     seen_slugs: set[str] = set()  # de-dup cards across re-searches within one turn
     emitted_pick = False          # did the UI get at least one card this turn?
+
+    # GR-1: Output grounding — track real restaurant names returned by the tool
+    # this turn so hallucinated names can be detected and replaced.
+    # Seed from the card already on screen so Q&A turns ground correctly too.
+    turn_pick_names: set[str] = set()
+    last_pick_name = last_pick.get("name") if last_pick.get("slug") else None
+    if last_pick_name:
+        turn_pick_names.add(last_pick_name)
+
     for _ in range(4):
         try:
             resp = await model.ainvoke(msgs)
@@ -186,7 +203,9 @@ async def run_concierge(message, history, context, device_id, session_id):
         msgs.append(resp)
         if not getattr(resp, "tool_calls", None):
             if resp.content:
-                yield sse_event("token", {"text": resp.content})
+                # GR-1: ground the reply against real tool-result names this turn.
+                grounded = ground_reply(resp.content, last_pick_name, turn_pick_names)
+                yield sse_event("token", {"text": grounded})
             yield sse_event("done", {})
             return
         terminal = False
@@ -234,6 +253,13 @@ async def run_concierge(message, history, context, device_id, session_id):
                     seen_slugs.add(pick.get("slug"))
                     emitted_pick = True
                     yield sse_event("card", full)
+                # GR-1: accumulate real names returned by the tool this turn.
+                if pick and pick.get("name"):
+                    last_pick_name = pick["name"]
+                    turn_pick_names.add(pick["name"])
+                for backup in full.get("backups") or []:
+                    if backup.get("name"):
+                        turn_pick_names.add(backup["name"])
                 msgs.append(ToolMessage(content=json.dumps(summary, default=str), tool_call_id=cid))
             elif name == "restaurant_details":
                 summary, _ = await restaurant_details(args.get("slug", ""))
