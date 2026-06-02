@@ -52,6 +52,60 @@ _RUNS = "finder_ingest_runs"
 _BACKFILL_CATEGORY = "__about_backfill__"
 
 
+# ── Review-count ABORT-GUARD (no-clobber safety net) ────────────────────────
+class ReviewClobberError(RuntimeError):
+    """Raised the instant a surgical `about` update reduces a doc's review signal
+    (review count dropped, or its reviewHistogram vanished). Aborts the entire
+    run with a non-zero exit so the supervisor halts before damaging more data."""
+
+
+def review_signal(doc: dict) -> dict:
+    """Pure: the review signal of one doc — `reviews` count + whether a
+    reviewHistogram is present/non-empty. Defensive against missing/None subtrees."""
+    g = ((doc or {}).get("sources") or {}).get("google") or {}
+    reviews = g.get("reviews") or []
+    return {"reviews": len(reviews), "hasHistogram": bool(g.get("reviewHistogram"))}
+
+
+def assert_no_review_loss(before: dict, after: dict) -> list:
+    """Pure: list placeIds that LOST review signal — `after.reviews < before.reviews`
+    OR (before.hasHistogram and not after.hasHistogram). Empty list = safe.
+    Order follows `before`'s key order for determinism."""
+    bad = []
+    for pid, b in before.items():
+        a = after.get(pid)
+        if a is None:
+            # The doc vanished entirely after the surgical update — treat as loss.
+            bad.append(pid)
+            continue
+        if a["reviews"] < b["reviews"] or (b["hasHistogram"] and not a["hasHistogram"]):
+            bad.append(pid)
+    return bad
+
+
+async def _snapshot_signals(coll, place_ids: list) -> dict:
+    """Batched projection read: one `$in` query for the touched placeIds, returning
+    {placeId: review_signal}. Only the review fields + placeId are fetched."""
+    if not place_ids:
+        return {}
+    cursor = coll.find(
+        {"sources.google.placeId": {"$in": list(place_ids)}},
+        {
+            "sources.google.placeId": 1,
+            "sources.google.reviews": 1,
+            "sources.google.reviewHistogram": 1,
+        },
+    )
+    cursor = await cursor if asyncio.iscoroutine(cursor) else cursor
+    docs = await cursor.to_list(length=None)
+    out = {}
+    for d in docs:
+        pid = ((d.get("sources") or {}).get("google") or {}).get("placeId")
+        if pid is not None:
+            out[str(pid)] = review_signal(d)
+    return out
+
+
 # ── Core surgical update (pure) ─────────────────────────────────────────────
 def build_about_update(raw: dict, now: datetime | None = None) -> dict:
     """Build the dotted-path `$set` for one Google record's about-derived fields.
@@ -143,19 +197,41 @@ def _default_scrape_fn(zoom: int = 15, inactivity: str = "90s", queries: str = "
 
 
 # ── Apply (one area at a time) ──────────────────────────────────────────────
-async def apply_backfill(coll, areas, *, scrape_fn=None, force=False) -> int:
+async def apply_backfill(coll, areas, *, scrape_fn=None, force=False, safety_check=True) -> int:
     """Re-scrape each area metadata-only and surgically update matched docs.
 
     For each record carrying a place_id: update_one by `sources.google.placeId`
     with `{"$set": build_about_update(raw)}`, `upsert=False`. Records with no
     place_id are skipped. A place not matched in Mongo is a no-op (matched=0).
     Returns the number of update_one calls issued.
+
+    Review-count ABORT-GUARD (`safety_check=True`, the default): per area, snapshot
+    the review signal of the touched placeIds BEFORE applying (batched `$in` read),
+    apply the surgical updates, re-read AFTER (batched), then `assert_no_review_loss`.
+    If ANY touched doc lost reviews or its histogram, raise `ReviewClobberError` to
+    abort the ENTIRE run. `safety_check=False` bypasses the gate — NEVER pass that
+    on the real watcher run.
     """
     if scrape_fn is None:
         scrape_fn = _default_scrape_fn()
     updates = 0
     for area in areas:
         records = await scrape_fn(area)
+        # Touched placeIds for THIS area (deduped, scrape-order preserved).
+        touched = []
+        seen = set()
+        for rec in records:
+            place_id = getattr(rec, "source_id", None)
+            if not place_id:
+                continue
+            spid = str(place_id)
+            if spid not in seen:
+                seen.add(spid)
+                touched.append(spid)
+
+        # BEFORE snapshot (batched, projection-only) — one query for the whole area.
+        before = await _snapshot_signals(coll, touched) if safety_check else {}
+
         for rec in records:
             place_id = getattr(rec, "source_id", None)
             if not place_id:
@@ -167,6 +243,23 @@ async def apply_backfill(coll, areas, *, scrape_fn=None, force=False) -> int:
                 upsert=False,
             )
             updates += 1
+
+        # AFTER snapshot + gate. ABORT the whole run on any loss.
+        if safety_check and before:
+            after = await _snapshot_signals(coll, list(before.keys()))
+            lost = assert_no_review_loss(before, after)
+            if lost:
+                log.error(
+                    "[%s] ABORT — review clobber detected on %d doc(s): %s",
+                    area,
+                    len(lost),
+                    ", ".join(lost),
+                )
+                raise ReviewClobberError(
+                    f"area={area!r} lost review signal on placeIds: {lost} "
+                    f"(before={({p: before[p] for p in lost})}, "
+                    f"after={({p: after.get(p) for p in lost})})"
+                )
     return updates
 
 
@@ -193,14 +286,18 @@ async def _mark_done(db, area: str, count: int) -> None:
     )
 
 
-async def backfill_area(db, area: str, *, scrape_fn=None, force: bool = False) -> int:
+async def backfill_area(
+    db, area: str, *, scrape_fn=None, force: bool = False, safety_check: bool = True
+) -> int:
     """Backfill one area with per-area checkpointing. Skips already-done areas
     unless `force`. A failed area is logged and NOT checkpointed (so a resume
     retries it). Returns update count for the area."""
     if not force and await _is_done(db, area):
         log.info("[%s] skip (already done)", area)
         return 0
-    n = await apply_backfill(db.finderrestaurants, [area], scrape_fn=scrape_fn, force=force)
+    n = await apply_backfill(
+        db.finderrestaurants, [area], scrape_fn=scrape_fn, force=force, safety_check=safety_check
+    )
     await _mark_done(db, area, n)
     log.info("[%s] about-backfill -> %d surgical updates", area, n)
     return n
@@ -256,6 +353,13 @@ async def main() -> None:
         help="full = CATEGORY+LUXURY matrix (best coverage, default); "
         "broad = single 'restaurants in X' query (fast, partial)",
     )
+    parser.add_argument(
+        "--no-safety-check",
+        action="store_true",
+        help="DANGER: bypass the review-count abort-guard (no-clobber gate). "
+        "NEVER pass this on the real watcher run — the guard exists to halt the "
+        "run the instant any surgical update reduces a doc's review count.",
+    )
     args = parser.parse_args()
 
     mongo_uri = os.environ.get("MONGODB_URI") or os.environ.get("MONGO_URL")
@@ -292,7 +396,17 @@ async def main() -> None:
     grand = 0
     for area in areas:
         try:
-            grand += await backfill_area(db, area, scrape_fn=scrape_fn, force=args.force)
+            grand += await backfill_area(
+                db,
+                area,
+                scrape_fn=scrape_fn,
+                force=args.force,
+                safety_check=not args.no_safety_check,
+            )
+        except ReviewClobberError:
+            # No-clobber gate tripped — re-raise so the run exits non-zero and the
+            # supervisor halts immediately rather than continuing to damage data.
+            raise
         except Exception as e:  # one bad area must not abort the rest
             log.error("[%s] crashed: %s", area, e)
     log.info(

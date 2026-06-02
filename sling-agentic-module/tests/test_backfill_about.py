@@ -155,7 +155,12 @@ async def test_apply_backfill_updates_by_placeid_only_matched():
     async def fake_scrape_fn(*a, **k):
         return [rec]
 
-    n = await apply_backfill(Coll(), ["Bandra West"], scrape_fn=fake_scrape_fn)
+    # safety_check=False: this test exercises the surgical-update CALL SHAPE with a
+    # bare update_one-only mock; the review-count abort-guard (which needs find())
+    # is covered in tests/test_backfill_safety.py.
+    n = await apply_backfill(
+        Coll(), ["Bandra West"], scrape_fn=fake_scrape_fn, safety_check=False
+    )
     assert n == 1
     assert len(calls) == 1
     q, upd, kw = calls[0]
@@ -182,7 +187,9 @@ async def test_apply_backfill_skips_records_without_placeid():
     async def fake_scrape_fn(area):
         return [good, bad]
 
-    n = await apply_backfill(Coll(), ["Area"], scrape_fn=fake_scrape_fn)
+    n = await apply_backfill(
+        Coll(), ["Area"], scrape_fn=fake_scrape_fn, safety_check=False
+    )
     assert n == 1
     assert [c[0] for c in calls] == [{"sources.google.placeId": "GOOD"}]
 
