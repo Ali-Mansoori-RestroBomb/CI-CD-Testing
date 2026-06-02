@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 
 import httpx
@@ -52,6 +53,12 @@ def _time_filter(time_start: str | None, time_end: str | None) -> dict:
     return filt
 
 
+def _dish_regex(dish_name: str) -> dict:
+    """Build a case-insensitive Mongo $regex match for a dish name, with the
+    user/LLM-supplied text regex-escaped to prevent ReDoS / operator injection."""
+    return {"$regex": re.escape(dish_name), "$options": "i"}
+
+
 async def query_orders(
     restaurant_id: str,
     time_start: str | None = None,
@@ -71,7 +78,7 @@ async def query_orders(
     match.update(_time_filter(time_start, time_end))
 
     if dish_name:
-        match["items.name"] = {"$regex": dish_name, "$options": "i"}
+        match["items.name"] = _dish_regex(dish_name)
 
     coll = db["orders"]
     cursor = coll.find(match, {"items": 1, "total": 1, "createdAt": 1}).limit(limit)
@@ -205,7 +212,7 @@ async def query_top_items(
 
     for item in sorted_items:
         doc = await menu_coll.find_one(
-            {"restaurantId": rid, "name": {"$regex": f"^{item['name']}$", "$options": "i"}},
+            {"restaurantId": rid, "name": {"$regex": f"^{re.escape(item['name'])}$", "$options": "i"}},
             {"avgRating": 1},
         )
         item["avg_rating"] = doc.get("avgRating") if doc else None
@@ -235,7 +242,7 @@ async def query_item_performance(
     match: dict = {
         "restaurantId": rid,
         "status": {"$in": ["served", "delivered"]},
-        "items.name": {"$regex": item_name_or_id, "$options": "i"},
+        "items.name": _dish_regex(item_name_or_id),
     }
     match.update(_time_filter(time_start, time_end))
 
@@ -256,7 +263,7 @@ async def query_item_performance(
     review_coll = db["reviews"]
     review_match: dict = {
         "restaurantId": rid,
-        "dishRatings.menuItemName": {"$regex": item_name_or_id, "$options": "i"},
+        "dishRatings.menuItemName": _dish_regex(item_name_or_id),
     }
     review_match.update(_time_filter(time_start, time_end))
     review_cursor = review_coll.find(review_match, {"dishRatings": 1, "createdAt": 1}).limit(20)
@@ -287,7 +294,7 @@ async def query_item_performance(
         prev_match: dict = {
             "restaurantId": rid,
             "status": {"$in": ["served", "delivered"]},
-            "items.name": {"$regex": item_name_or_id, "$options": "i"},
+            "items.name": _dish_regex(item_name_or_id),
             "createdAt": {"$gte": prev_start, "$lt": start_dt},
         }
         prev_cursor = coll.find(prev_match, {"items": 1}).limit(1000)
@@ -374,7 +381,7 @@ async def query_reviews(
     match.update(_time_filter(time_start, time_end))
 
     if dish_name:
-        match["dishRatings.menuItemName"] = {"$regex": dish_name, "$options": "i"}
+        match["dishRatings.menuItemName"] = _dish_regex(dish_name)
 
     coll = db["reviews"]
     cursor = (
