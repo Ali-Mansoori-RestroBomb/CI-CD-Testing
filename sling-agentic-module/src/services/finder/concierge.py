@@ -138,9 +138,15 @@ async def run_concierge(message, history, context, device_id, session_id):
     ctx = context or {}
     msgs = [SystemMessage(content=_SYS)]
     if ctx.get("lat") and ctx.get("lng"):
+        # DPDP-2: never send precise coordinates to the LLM provider. The model
+        # only needs to know location is AVAILABLE so it calls find_restaurants
+        # without asking for an area. The actual lat/lng is injected server-side
+        # in the find_restaurants tool dispatch below (eff_lat/eff_lng from ctx).
         msgs.append(SystemMessage(content=(
-            f"User location is known: lat={ctx['lat']}, lng={ctx['lng']}. "
-            "Search near it right away — never ask the user for their area.")))
+            "The diner's location is available — when they ask for places "
+            "'near me' or nearby, call find_restaurants without an area and it "
+            "will use their location server-side. Do not ask for their area in "
+            "that case.")))
     from src.services.finder.open_hours import IST
     from datetime import datetime as _dt
     msgs.append(SystemMessage(content=mumbai_now_line(_dt.now(IST))))
