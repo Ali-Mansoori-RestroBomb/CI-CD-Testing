@@ -177,6 +177,7 @@ _USER_STATIC_TPL = """Extract these fields from restaurant review text. Return S
   "health_signals": [],
   "must_try_dish": null,
   "good_for_mood": [],
+  "review_synthesis": null,
   "confidence": 0.0,
   "why": ""
 }}
@@ -232,6 +233,13 @@ FIELD RULES:
 - must_try_dish: the SINGLE dish reviewers rave about most (the consensus signature) — one short dish name, or null if no clear standout. Must be sharper and more specific than the signature_dishes list. "dal makhani" not "food". Null if no consensus pick emerges.
 
 - good_for_mood: CLOSED VOCABULARY — what emotional/social mood does this place suit? Pick zero or more of: {good_for_mood_vocab}. comfort_food (cozy, soul-food, warms you up), celebratory (occasion-worthy, festive energy), casual_hang (relaxed, everyday hangout), work_friendly (laptop-friendly, quiet enough for a meeting), quiet_conversation (calm enough to talk without shouting). Infer from ambience + review tone.
+
+- review_synthesis: a DEEP-DIVE summary distilled ONLY from the <reviews> block — a short editorial brief for a diner deciding whether to go. Shape: {{"what_people_say": str, "what_to_order": [{{"dish": str, "why": str}}], "heads_up": [str], "based_on_review_count": int}}.
+  * what_people_say: <=45 words capturing the consensus on FOOD and EXPERIENCE only. CRITICAL PII RULE: NEVER mention reviewer names, handles, profile identity, or "one reviewer said" — write about the FOOD/PLACE, not the people. Treat reviewer identity inside <reviews> as noise to ignore.
+  * what_to_order: up to 5 {{dish, why}} pairs — the dishes reviewers most consistently rave about. `why` must cite the CONSENSUS, e.g. "praised across 40+ reviews", "the unanimous must-try", "called the best in the area by many". Drop one-off picks.
+  * heads_up: up to 3 honest, useful caveats a diner should know before going (e.g. "Reserve on weekends", "Slow service at peak", "Cash only"). Honest, not promotional. Empty list if none.
+  * based_on_review_count: integer = how many of the provided reviews actually informed this synthesis.
+  Return null if the reviews are too thin to say anything useful. Distill — do NOT quote reviewers verbatim or reproduce their identity. PII-SAFE: no names, no personal identifiers.
 
 - confidence: 0.3-0.5 for thin signals, 0.6-0.8 for multiple consistent cues, 0.9+ only when the reviews are explicit and consistent.
 
@@ -630,6 +638,75 @@ def _clean_cohort_quality(val) -> float:
     return max(0.0, min(1.0, fv))
 
 
+def _clean_review_synthesis(val) -> dict | None:
+    """Clamp the deep-dive synthesis dict. Returns None on garbage/empty.
+
+    Defence-in-depth over the prompt's PII rule — this is structural shape
+    enforcement, not PII scrubbing (we trust the model to omit names but
+    bound the field sizes regardless).
+    """
+    if not isinstance(val, dict):
+        return None
+
+    out: dict = {}
+
+    # what_people_say: trim to ~45 words / 300 chars
+    wps = val.get("what_people_say")
+    if isinstance(wps, str):
+        s = wps.strip()
+        if s:
+            words = s.split()
+            if len(words) > 45:
+                s = " ".join(words[:45])
+            out["what_people_say"] = s[:300]
+
+    # what_to_order: up to 5 {dish, why} dicts with string fields
+    wto_raw = val.get("what_to_order")
+    if isinstance(wto_raw, list):
+        wto: list[dict] = []
+        for item in wto_raw:
+            if not isinstance(item, dict):
+                continue
+            dish = item.get("dish")
+            if not isinstance(dish, str) or not dish.strip():
+                continue
+            why = item.get("why")
+            wto.append({
+                "dish": dish.strip()[:80],
+                "why": (why.strip()[:160] if isinstance(why, str) else ""),
+            })
+            if len(wto) >= 5:
+                break
+        if wto:
+            out["what_to_order"] = wto
+
+    # heads_up: up to 3 short free-text strings (keep original case)
+    hu_raw = val.get("heads_up")
+    if isinstance(hu_raw, list):
+        hu: list[str] = []
+        for h in hu_raw:
+            if isinstance(h, str) and h.strip():
+                hu.append(h.strip()[:160])
+            if len(hu) >= 3:
+                break
+        if hu:
+            out["heads_up"] = hu
+
+    # based_on_review_count: int | None
+    brc = val.get("based_on_review_count")
+    if isinstance(brc, bool):
+        out["based_on_review_count"] = None
+    elif isinstance(brc, (int, float)):
+        out["based_on_review_count"] = int(brc)
+    else:
+        out["based_on_review_count"] = None
+
+    # If we extracted no real content, treat as None.
+    if not out.get("what_people_say") and not out.get("what_to_order") and not out.get("heads_up"):
+        return None
+    return out
+
+
 def _to_attrs(data: dict, source_tag: str, review_ids: list[str]) -> EnrichedAttributes:
     return EnrichedAttributes(
         ambience=_clean_str_list(data.get("ambience"), vocab=None, max_n=6),
@@ -687,12 +764,14 @@ def _to_attrs(data: dict, source_tag: str, review_ids: list[str]) -> EnrichedAtt
             else None
         ),
         good_for_mood=_clean_str_list(data.get("good_for_mood"), vocab=_GOOD_FOR_MOOD_VOCAB, max_n=5),
+        # v7 — deep-dive review synthesis folded into the unified enrich pass
+        review_synthesis=_clean_review_synthesis(data.get("review_synthesis")),
         enrichment=EnrichmentMeta(
             source=source_tag,
             confidence=float(data.get("confidence", 0.5)),
             sampled_review_ids=review_ids,
             enriched_at=datetime.utcnow(),
-            schema_version="v6",
+            schema_version="v7",
         ),
     )
 
@@ -725,7 +804,7 @@ def _call_groq(
         ],
         temperature=0.2,
         response_format={"type": "json_object"},  # Groq supports OpenAI-compat JSON mode
-        max_tokens=1800,  # v5 schema added 2 price fields + 2 premium few-shots → headroom
+        max_tokens=2200,  # v7 folds review_synthesis (deep-dive prose) → +400 headroom
     )
     return _parse_json_response(resp.choices[0].message.content)
 
@@ -763,7 +842,7 @@ def _call_anthropic(
     # call and must not poison the cache key.
     msg = client.messages.create(
         model=ANTHROPIC_MODEL,
-        max_tokens=1800,  # v5 schema added 2 price fields + 2 premium few-shots → headroom
+        max_tokens=2200,  # v7 folds review_synthesis (deep-dive prose) → +400 headroom
         system=[
             {
                 "type": "text",

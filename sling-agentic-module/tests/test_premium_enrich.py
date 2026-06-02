@@ -27,7 +27,7 @@ def test_to_attrs_builds_price_fields_and_v5():
     a = _to_attrs(data, "anthropic", [])
     assert a.price_tier == "luxury" and a.price_per_head_inr == 3500
     assert "fine_dining" in a.serves_as
-    assert a.enrichment.schema_version == "v6"
+    assert a.enrichment.schema_version == "v7"
 
 
 def test_to_attrs_neutral_when_price_absent():

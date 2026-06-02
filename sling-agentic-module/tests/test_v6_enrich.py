@@ -32,7 +32,7 @@ def test_to_attrs_builds_v6_fields_and_cleans_vocab():
     assert a.health_signals == ["high_protein"]
     assert a.must_try_dish == "mutton seekh kebab"
     assert a.good_for_mood == ["comfort_food"]
-    assert a.enrichment.schema_version == "v6"
+    assert a.enrichment.schema_version == "v7"
 
 
 def test_to_attrs_v6_neutral_when_absent():

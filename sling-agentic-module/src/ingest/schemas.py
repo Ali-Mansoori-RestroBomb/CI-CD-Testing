@@ -186,6 +186,11 @@ class EnrichedAttributes(BaseModel):
             "work_friendly, quiet_conversation."
         ),
     )
+    # ── v7 addition (2026-06-02) — deep-dive review synthesis (Phase 3 fold) ─
+    review_synthesis: Optional[dict] = Field(
+        default=None,
+        description="Deep-dive synthesis distilled from reviews: {what_people_say, what_to_order:[{dish,why}], heads_up:[str], based_on_review_count}. PII-free.",
+    )
     enrichment: EnrichmentMeta = Field(default_factory=EnrichmentMeta)
 
 

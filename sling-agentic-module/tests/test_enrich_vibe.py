@@ -164,3 +164,77 @@ def test_build_prompt_anchors_to_google_facts():
     assert "serves alcohol" in p
     # Static prefix must remain intact (cache-prefix preserved).
     assert "FEW-SHOT EXAMPLES" in p
+
+
+# ── Phase 3 (v7) — review_synthesis folded into enrich_vibe ────────────────
+
+from src.ingest.schemas import EnrichedAttributes
+
+
+def test_review_synthesis_field_defaults_none():
+    a = EnrichedAttributes()
+    assert a.review_synthesis is None
+
+
+def test_review_synthesis_accepts_shape():
+    a = EnrichedAttributes(review_synthesis={
+        "what_people_say": "Great crab",
+        "what_to_order": [{"dish": "Crab", "why": "praised"}],
+        "heads_up": ["Reserve"],
+        "based_on_review_count": 40,
+    })
+    assert a.review_synthesis["what_to_order"][0]["dish"] == "Crab"
+
+
+def test_to_attrs_maps_review_synthesis_and_v7():
+    raw = {
+        "ambience": ["cozy"],
+        "confidence": 0.8,
+        "review_synthesis": {
+            "what_people_say": "x",
+            "what_to_order": [{"dish": "Y", "why": "z"}],
+            "heads_up": ["a"],
+            "based_on_review_count": 12,
+        },
+    }
+    attrs = _to_attrs(raw, "anthropic", [])
+    assert attrs.enrichment.schema_version == "v7"
+    assert attrs.review_synthesis["what_to_order"][0]["dish"] == "Y"
+    assert attrs.review_synthesis["what_people_say"] == "x"
+    assert attrs.review_synthesis["heads_up"] == ["a"]
+    assert attrs.review_synthesis["based_on_review_count"] == 12
+
+
+def test_to_attrs_review_synthesis_absent_is_none():
+    raw = {"ambience": ["cozy"], "confidence": 0.8}
+    attrs = _to_attrs(raw, "anthropic", [])
+    assert attrs.review_synthesis is None
+
+
+def test_to_attrs_review_synthesis_garbage_is_none():
+    assert _to_attrs({"review_synthesis": "nope"}, "x", []).review_synthesis is None
+    assert _to_attrs({"review_synthesis": {}}, "x", []).review_synthesis is None
+    assert _to_attrs({"review_synthesis": []}, "x", []).review_synthesis is None
+
+
+def test_to_attrs_review_synthesis_clamps():
+    raw = {
+        "review_synthesis": {
+            "what_people_say": "word " * 80,  # > 45 words → trimmed
+            "what_to_order": [{"dish": f"d{i}", "why": "w"} for i in range(9)],  # cap 5
+            "heads_up": ["a", "b", "c", "d", "e"],  # cap 3
+            "based_on_review_count": "not-an-int",  # coerced to None
+        }
+    }
+    a = _to_attrs(raw, "x", [])
+    assert len(a.review_synthesis["what_people_say"].split()) <= 45
+    assert len(a.review_synthesis["what_to_order"]) == 5
+    assert len(a.review_synthesis["heads_up"]) == 3
+    assert a.review_synthesis["based_on_review_count"] is None
+
+
+def test_build_prompt_includes_review_synthesis_instructions():
+    # Synthesis instructions must live in the cached STATIC prefix.
+    p = _build_prompt("Test Diner", "Bandra", ["great food"])
+    assert "review_synthesis" in p
+    assert "what_to_order" in p
