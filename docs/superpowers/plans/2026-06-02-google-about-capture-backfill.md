@@ -136,6 +136,28 @@ Also assert empty/None input → `{}` (neutral), and unknown option names are ig
 
 ---
 
+## Task 4b: Value category coverage — safe "insert-only-new" discovery
+
+**Goal:** get ALL value categories (ice cream, dessert, falooda, chaat, vada pav, street food, …) covered in the under-served population centers (Navi Mumbai/Panvel/Sion/Chembur/Malad/Borivali/etc — the `CATEGORY_GAP_AREAS`), WITHOUT the clobber risk that got `--category-gaps` pulled from the overnight chain.
+
+**The fix — discovery is insert-only-new, never touch existing docs:**
+Category scraping is a DISCOVERY job (find places we're missing), not a re-process job. So make the category run **skip any scraped place whose `place_id` already exists** in the catalog, and insert only genuinely new places. This is *safer than a merge-guard* — it never goes near existing deep-reviewed docs (zero clobber by construction) — and it's fast (shallow `extra_reviews=False`).
+
+**Files:** Modify `scripts/seed_categories.py` (add an insert-only-new guard around the upsert in `seed_area_categories`); Test in `tests/test_seed_categories.py`.
+
+- [ ] **Step 1 (failing test):** mock the scrape to return 2 records — one whose `place_id` matches an existing doc, one new. With insert-only-new enabled, assert `upsert_restaurant` is called ONLY for the new one; the existing place_id is skipped (never written).
+- [ ] **Step 2:** verify FAIL.
+- [ ] **Step 3 (implement):** before upserting each merged doc, look up `coll.find_one({"sources.google.placeId": place_id}, {"_id":1})`; if it exists, skip (log "skip existing"). Only upsert new place_ids. Gate behind a flag (e.g. `--insert-only-new`, default ON for `--category-gaps`). Keep it shallow (fast).
+- [ ] **Step 4:** verify PASS + dry-run on one gap area; confirm existing docs' review counts are untouched and only new places were added.
+- [ ] **Step 5:** Commit `feat(ingest): category discovery is insert-only-new (skip existing place_ids; no clobber)`.
+
+**Execution sequence (operational, after Tasks 1-4 land):**
+1. Run `seed_categories --category-gaps --insert-only-new` (shallow, fast) → discovers + adds the missing dessert/street-food places in the gap areas. Existing deep docs: never touched.
+2. Deep-rescrape ONLY the new finds: `rescrape_reviews --all` naturally targets the new shallow docs (they lack `reviewHistogram`) → deepens them. Far fewer than the full catalog → fast.
+3. The full v6 enrichment (final step) then covers old + new alike.
+
+(Distinct from Task 4's about-backfill, which UPDATES existing docs and therefore needs the surgical dotted-path `$set`. Category-gaps INSERTS new docs only, so it needs no merge-guard — just the skip-existing check.)
+
 ## Task 5: Enrichment + ranking TRUST the ground truth
 
 **Files:** `src/ingest/enrich_vibe.py` (prompt), optionally `src/services/finder/scoring.py`.
