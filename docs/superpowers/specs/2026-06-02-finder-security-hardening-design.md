@@ -9,7 +9,8 @@ Make the Finder safe to launch publicly and to get popular — hostile-traffic-r
 
 ## Locked decisions (brainstorm 2026-06-02)
 
-- **Anonymous-first, NO login gate.** DPDP compliance comes from consent + rights + retention + security, not from accounts. The device-id is the data-subject's handle; rights are honored device-scoped. Login stays the optional "Your Plate" hook. (Preserves the viral model.)
+- **Anonymous to CONSUME, login required to CONTRIBUTE.** Browsing, search, concierge, and groups stay fully anonymous (device-id) — the viral funnel keeps zero friction. But **any action that influences ranking/trust — vibe-tag, review, feedback — requires login** (Google/Apple OAuth). No anonymous ranking input, ever. This kills the audit's #1 abuse vector (device-id rotation to game rankings — you can't forge OAuth identities at scale) and strengthens the moat (trust signals tied to real identity are far harder to fake). DPDP rights are honored device-scoped for anonymous browsing data, and account-scoped for logged-in contributors. (Login is NOT a gate on the core experience — only on contribution.)
+- **Consent UX mirrors industry-standard patterns** (first-run consent like the big consumer apps) — familiar, low-friction, no novel UI to learn.
 - **Consent:** first-run itemized, purpose-specific consent screen + Settings toggles. Location & analytics blocked until accepted. NOT a TOS-acceptance checkbox (DPDP requires specific, informed, free, unambiguous consent).
 - **LLM disclosure:** disclose by **category** ("third-party AI providers"), no brand names in the consent UI; name them with flexibility ("including such as Anthropic, OpenAI") only in the Privacy Policy; **minimize the LLM payload** (send search text only — never identity/location). Do NOT hide that external AI is involved.
 - **Cross-border:** disclose that data is stored on Atlas/Supabase possibly outside India; provision **India-region** clusters (infra task).
@@ -57,11 +58,19 @@ Changes land across: `finder-pwa/` (consent UI, settings, data-rights), `sling-a
 - **Sensitive data:** treat allergens (health), dietary (jain/halal → religion), and location as sensitive — minimize, never log in plaintext app logs, include in the purge.
 - **Acceptance:** create test data on a device-id → `/me/export` returns it → `/me/delete` removes it everywhere → re-export is empty. The purge job deletes a >90-day-old seeded row.
 
-### DoS-1 · Cost-amplification + abuse caps (OWASP A04)
-- **Global daily LLM budget cap** for the finder path (env `FINDER_DAILY_LLM_TOKENS` / cost): track tokens used; when exceeded, `understand()`/concierge **degrade to the deterministic rules parser** (already exists) and the concierge shows a "high demand — simplified mode" notice. Shared across workers (Redis counter, since the in-memory limiter is per-process and useless at scale).
-- **Tighter, separate rate-limits** at the Node proxy: `/finder/recommend` ~10/min/IP, `/finder/concierge` ~5/min/IP (separate limiters, not the shared 60), keep others at the existing limit. Cap **concurrent SSE** streams per IP (e.g. 3) + a global ceiling.
-- **Input caps:** `RecommendRequest.rawQuery` → `max_length=200`; confirm `/trending?limit` hard-capped server-side (≤50); reject oversized bodies (the 32KB finder guard stays).
-- **Acceptance:** load test — hammering `/recommend` past the cap returns rules-parsed results (no LLM call, HTTP 200), daily token counter stops climbing; >200-char `rawQuery` → 422; >3 concurrent SSE from one IP → rejected.
+### DoS-1 · Cost-amplification defense (OWASP A04) — the global cap is the real wall
+**Design principle (per the IP-bounce reality): IP rate-limiting is a porous first filter, NOT the defense.** A hacker rotating IPs (proxies/botnet) defeats per-IP limits. The real protections are IP-independent:
+- **PRIMARY — global daily LLM budget cap** for the finder path (env `FINDER_DAILY_LLM_TOKENS` / cost): track tokens spent across ALL requests regardless of IP; when exceeded, `understand()`/concierge **degrade to the deterministic rules parser** (already exists) + the concierge shows a "high demand — simplified mode" notice. **Redis counter** (shared across workers; the in-memory limiter is per-process and useless at scale). This caps total spend no matter how many IPs an attacker bounces through — the financial wall.
+- **NETWORK LAYER — front with edge DDoS protection** (Cloudflare or the host's): handles IP-bounce + volumetric floods at a layer app-level limits never can. Documented as a deploy requirement (not code), because IP-rotation/L3-L4 floods must be stopped before they reach the app.
+- **FIRST FILTER (cheap, not relied on) — per-endpoint limits** at the Node proxy: `/finder/recommend` ~10/min/IP, `/finder/concierge` ~5/min/IP (separate limiters, not the shared 60); cap **concurrent SSE** per IP (~3) + a global ceiling. These slow a single careless attacker; the global cap + CDN stop a distributed one.
+- **Input caps:** `RecommendRequest.rawQuery` → `max_length=200`; `/trending?limit` hard-capped server-side (≤50); the 32KB finder body guard stays.
+- **Acceptance:** simulate an IP-bouncing attack (many IPs, each under the per-IP limit) → the **global token counter still caps** and the finder degrades to rules-parsed HTTP 200, spend stops climbing; >200-char `rawQuery` → 422; >3 concurrent SSE/IP → rejected. (CDN protection verified at deploy, out of code scope.)
+
+### CONTRIB-1 · Login-gate all ranking-affecting contributions (OWASP A01 — abuse)
+- **Require login (Google/Apple OAuth) for `/finder/feedback` (vibe-tag / review / I-went-here) and any future review/rating write.** Anonymous callers get a "sign in to rate this place" prompt; the write is rejected without a valid auth token. Reuse the Phase-6 Supabase OAuth that's already scaffolded.
+- First-party ranking signals (`first_party_lift`, vibe tags, returns) are computed **only from authenticated contributions** → forging them now requires forging OAuth accounts (vastly harder than rotating device-ids) + the existing distinct-user counting bounds it further.
+- **Consumption stays anonymous:** recommend, concierge, trending, restaurant detail, and the B3 group flow are unchanged (no login).
+- **Acceptance:** anonymous `POST /finder/feedback` → 401 "login required"; authenticated → accepted and attributed to the account; ranking's first-party signal ignores any non-authenticated source.
 
 ### EXPOSURE-1 · Strip response internals + lock the detail endpoint (OWASP A01/A05)
 - **Strip from `/finder/recommend` (+ concierge card) responses:** `query_struct`, `near_miss`, `relaxed`, internal `_score`, and the model name in concierge `status` events. Keep user-facing: pick, backups, why, confidence, bookingUrls. (Audit confirms `near_miss`/`relaxed` are unconsumed by the PWA — safe to drop.)
@@ -82,7 +91,7 @@ Changes land across: `finder-pwa/` (consent UI, settings, data-rights), `sling-a
 - **CORS/CSP:** replace `*.PWA_DOMAIN` wildcard with an explicit subdomain allowlist; add finder origin to CSP `connectSrc`; drop `'unsafe-inline'` from scriptSrc (nonces/hashes); ensure HSTS.
 - **Dyno token:** move from URL path to `Authorization`/header; ensure logger redacts it.
 - **Children (DPDP §10):** a 13+ age-confirmation on first run (checkbox); document the parental-consent gap for under-13.
-- **Abuse:** feedback cooldown (1 per restaurant per device per window) + keep distinct-user counting (audit C2) + anomaly alert on feedback floods.
+- **Abuse (on top of CONTRIB-1's login gate):** per-account feedback cooldown (1 per restaurant per account per window) + keep distinct-user counting (audit C2) + anomaly alert on feedback floods or mass-account-creation. (Login is the primary defense; these bound a determined logged-in abuser.)
 - **owner_tools `$regex`:** `re.escape` the `dish_name` (owner path) — close the one injection the audit found.
 
 ## P2 — DEFENSE-IN-DEPTH
@@ -104,14 +113,15 @@ Changes land across: `finder-pwa/` (consent UI, settings, data-rights), `sling-a
 
 ## Testing
 - **DPDP:** consent gating (no tracking/geo pre-consent); export returns the device's data; delete purges it everywhere; purge job deletes >90-day rows; LLM-payload test asserts no identity/location in the outbound prompt.
-- **DoS:** cost-cap degrade test (LLM not called past cap, HTTP 200 rules result); per-endpoint rate-limit tests; `rawQuery max_length`; SSE concurrency cap.
+- **DoS:** cost-cap degrade test (LLM not called past cap, HTTP 200 rules result) — including an **IP-bounce simulation** (many IPs each under the per-IP limit → global cap still holds); per-endpoint rate-limit tests; `rawQuery max_length`; SSE concurrency cap.
+- **Contribution login (CONTRIB-1):** anonymous `/finder/feedback` → 401; authenticated → accepted + attributed; first-party ranking signal ignores non-authenticated sources.
 - **Exposure:** response-shape tests (stripped internals absent); `/restaurant/{slug}` whitelist; enumeration rate-limit.
 - **Obs/secrets:** access-log redaction test; `timingSafeEqual` path; JWT length enforcement.
 - **Regression:** the existing finder suites stay green; no behavior change for a normal consented user.
 
 ## Non-goals
-- No login/accounts (anonymous-first is a locked decision; "Your Plate" login is separate).
-- No full WAF / DDoS-scrubbing appliance (rely on rate-limits + cost-cap + the host/CDN's network-layer protection; document the recommendation to front with Cloudflare/host DDoS protection).
+- No login for CONSUMPTION (browse/search/concierge/groups stay anonymous). Login is required ONLY for ranking-affecting contributions (CONTRIB-1).
+- No app-built WAF / DDoS-scrubbing — the global cost-cap is the financial wall; network-layer IP-bounce/volumetric floods are stopped by **edge DDoS protection (Cloudflare/host)**, a documented deploy requirement, not code.
 - Not re-architecting auth for the owner/superadmin app (the audit found it generally sound); only the specific P1 secret-compare/JWT items.
 - No formal legal review substitute — this is engineering-grade DPDP alignment; a lawyer should sign off the Privacy Policy/Terms copy before launch.
 
