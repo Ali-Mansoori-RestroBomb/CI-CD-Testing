@@ -14,6 +14,7 @@ export function SettingsPanel() {
   const [ai,        setAi]        = useState(saved?.ai        ?? true)
   const [location,  setLocation]  = useState(saved?.location  ?? false)
   const [analytics, setAnalytics] = useState(saved?.analytics ?? false)
+  const [improveAi, setImproveAi] = useState(saved?.improve_ai ?? false)
 
   // UI states
   const [exportState, setExportState] = useState('idle')   // idle | loading | done | error
@@ -21,11 +22,12 @@ export function SettingsPanel() {
 
   // ── consent toggles ──────────────────────────────────────────────────────────
   function handleToggle(key, value) {
-    const next = { ai, location, analytics, [key]: value }
+    const next = { ai, location, analytics, improve_ai: improveAi, [key]: value }
     setConsent(next)
-    if (key === 'ai')        setAi(value)
-    if (key === 'location')  setLocation(value)
-    if (key === 'analytics') setAnalytics(value)
+    if (key === 'ai')         setAi(value)
+    if (key === 'location')   setLocation(value)
+    if (key === 'analytics')  setAnalytics(value)
+    if (key === 'improve_ai') setImproveAi(value)
   }
 
   // ── download my data ─────────────────────────────────────────────────────────
@@ -118,6 +120,14 @@ export function SettingsPanel() {
             checked={analytics}
             accentClass="text-cyan"
             onChange={(v) => handleToggle('analytics', v)}
+          />
+          <Toggle
+            id="settings-improve-ai"
+            label="Help improve our AI"
+            detail="use my anonymized data to improve recommendations and, in future, train our own models — your identity is removed"
+            checked={improveAi}
+            accentClass="text-magenta"
+            onChange={(v) => handleToggle('improve_ai', v)}
           />
         </div>
 

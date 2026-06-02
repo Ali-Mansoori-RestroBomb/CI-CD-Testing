@@ -78,6 +78,16 @@ export default function TermsRoute() {
             </p>
           </Section>
 
+          <Section title="5a. ai improvement and training">
+            <p>
+              Where you have granted the &quot;Help improve our AI&quot; consent, we may use{' '}
+              <strong className="text-cream">anonymized and aggregated</strong> data derived from your usage
+              to improve our recommendation systems and, in the future, train our own models.
+              Improvement and training use <strong className="text-cream">anonymized data only</strong> —
+              your identity is removed before any such use.
+            </p>
+          </Section>
+
           <Section title="6. disclaimer — service &quot;as-is&quot;">
             <p>
               The App is provided <strong className="text-cream">&quot;as-is&quot; and &quot;as-available&quot;</strong> without

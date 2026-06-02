@@ -83,11 +83,35 @@ export default function PrivacyRoute() {
               <li>Providing AI-powered restaurant search and personalised recommendations.</li>
               <li>Surfacing restaurants near your location.</li>
               <li>Improving the App&apos;s relevance and reliability (analytics).</li>
+              <li>Improving and, in the future, training our own recommendation models (only with your explicit consent — see section 3a below).</li>
               <li>Fraud prevention and platform safety.</li>
             </ul>
             <p className="mt-3">
               We do <strong className="text-cream">not</strong> sell your data, use it for behavioural
               advertising, or share it with third parties beyond the sub-processors listed below.
+            </p>
+          </Section>
+
+          <Section title="3a. improving our AI">
+            <p>
+              With your consent (&quot;Help improve our AI&quot; purpose), we use{' '}
+              <strong className="text-cream">anonymized and aggregated</strong> data — your searches and
+              feedback with personal identifiers removed — to improve our recommendations and,{' '}
+              <strong className="text-cream">in the future, may train our own recommendation models</strong>.
+              This anonymized data is not linked to you.
+            </p>
+            <p className="mt-3">
+              Our current third-party AI providers (including such as Anthropic, OpenAI){' '}
+              <strong className="text-cream">do not use your data to train their models</strong>. We process
+              your search text under data-processing agreements that prohibit training on customer data.
+            </p>
+            <p className="mt-3">
+              You can withdraw this consent at any time in{' '}
+              <a href="/me" className="text-magenta underline decoration-magenta/40 hover:decoration-magenta transition">
+                Settings
+              </a>{' '}
+              → &quot;Help improve our AI&quot; toggle. Withdrawal does not affect any anonymized data that has
+              already been aggregated, as it is no longer linked to you.
             </p>
           </Section>
 
