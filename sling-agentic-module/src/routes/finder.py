@@ -23,6 +23,7 @@ from src.services.finder.trending import get_trending as trending_svc
 from src.services.finder.response_utils import public_recommend_dict
 from src.models.finder_group import CreateGroupReq, JoinReq
 from src.services.finder import group_store as gstore
+from src.services.finder import name_search
 from src.services.finder import group_solve as gsolve
 
 
@@ -182,6 +183,21 @@ async def trending(
             area=area, limit=limit, user_lat=lat, user_lng=lng,
         ),
     }
+
+
+@router.get("/search")
+async def search(q: str = "", limit: int = 8):
+    """Anonymous name-prefix search over Google-sourced restaurants.
+
+    Returns up to `limit` (floor 0, cap 20) public-shape results.
+    Empty for queries shorter than 2 chars (handled by name_search).
+    No auth, no LLM.
+    """
+    db = _group_db()
+    results = await name_search.search_restaurants(
+        db.finderrestaurants, q, limit=min(max(limit, 0), 20),
+    )
+    return {"results": results}
 
 
 @router.get("/admin/kpi", dependencies=[Depends(_require_admin)])
