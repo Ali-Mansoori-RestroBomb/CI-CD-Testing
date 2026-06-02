@@ -152,6 +152,40 @@ class EnrichedAttributes(BaseModel):
             "('₹2000 for two' → 1000). Null if no price signal in reviews."
         ),
     )
+    # ── v6 additions (2026-06-02) — allergen, health, must-try, mood signals ─
+    allergen_signals: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Common allergens this place likely COOKS WITH, inferred from cuisine/dishes. "
+            "CLOSED vocabulary: nuts, dairy, gluten, shellfish, egg, soy. "
+            "This is a 'confirm with staff' flag — NOT a safety guarantee and NOT a claim "
+            "the place is free of anything."
+        ),
+    )
+    health_signals: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Health-conscious dining signals present on the menu. "
+            "CLOSED vocabulary: high_protein, grilled_not_fried, salad_bowl, "
+            "low_carb_friendly, healthy_options, light_meal. Empty if purely indulgent."
+        ),
+    )
+    must_try_dish: Optional[str] = Field(
+        default=None,
+        description=(
+            "The single dish reviewers rave about most — the consensus signature item. "
+            "One short dish name, or null if no clear standout. "
+            "Sharper and more specific than signature_dishes."
+        ),
+    )
+    good_for_mood: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Emotional/social moods this place suits. "
+            "CLOSED vocabulary: comfort_food, celebratory, casual_hang, "
+            "work_friendly, quiet_conversation."
+        ),
+    )
     enrichment: EnrichmentMeta = Field(default_factory=EnrichmentMeta)
 
 

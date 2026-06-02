@@ -40,7 +40,7 @@ from src.ingest.persist import attach_enrichment
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("enrich_redo")
 
-SCHEMA_VERSION = "v5"  # Price fill precedence (Zomato>LLM>Google) — re-enrich v4 docs
+SCHEMA_VERSION = "v6"  # v6 fields: allergen_signals, health_signals, must_try_dish, good_for_mood — re-enrich v5 docs
 
 
 def _mongo_uri() -> str | None:

@@ -112,6 +112,15 @@ _SERVES_AS_VOCAB = [
     "cafe", "drinks_bar", "bakery_sweet", "bakery_savory",
     "fine_dining", "date_night", "special_occasion",
 ]
+# v6 — allergen / health / mood closed vocabularies
+_ALLERGEN_VOCAB = ["nuts", "dairy", "gluten", "shellfish", "egg", "soy"]
+_HEALTH_VOCAB = [
+    "high_protein", "grilled_not_fried", "salad_bowl",
+    "low_carb_friendly", "healthy_options", "light_meal",
+]
+_GOOD_FOR_MOOD_VOCAB = [
+    "comfort_food", "celebratory", "casual_hang", "work_friendly", "quiet_conversation",
+]
 
 
 def _clean_unit(val, lo: float = 0.0, hi: float = 1.0):
@@ -164,6 +173,10 @@ _USER_STATIC_TPL = """Extract these fields from restaurant review text. Return S
   "sample_implied_rating": null,
   "price_tier": null,
   "price_per_head_inr": null,
+  "allergen_signals": [],
+  "health_signals": [],
+  "must_try_dish": null,
+  "good_for_mood": [],
   "confidence": 0.0,
   "why": ""
 }}
@@ -211,6 +224,14 @@ FIELD RULES:
 - price_tier: value/mid/premium/luxury, inferred from review price language + any ₹ amounts. cheap/affordable/'paisa vasool' → value; mid-range → mid; 'pricey but worth it'/'a bit expensive' → premium; 'splurge'/'fine dining'/'₹5000 for two'/'special occasion spend' → luxury. null if reviews say nothing about price.
 
 - price_per_head_inr: integer ₹ per person, estimated from review price mentions ('₹2000 for two' → 1000; 'cocktails ₹700') — null if no price signal.
+
+- allergen_signals: CLOSED VOCABULARY — from the cuisine + dishes, which common allergens does this place COOK WITH a lot? Pick zero or more of: {allergen_vocab}. Examples: Thai/Chinese → nuts+soy; North Indian with paneer/ghee/cream → dairy; coastal/seafood place → shellfish; bakery heavy in bread/croissants → gluten. IMPORTANT: this is a "likely uses — confirm with staff" flag for diners with allergies, NOT a safety guarantee and NOT a claim the place is free of anything. Only list allergens clearly central to the cuisine/menu. Empty list when cuisine/dishes give no clear signal.
+
+- health_signals: CLOSED VOCABULARY — does the menu genuinely cater to health-conscious diners? Pick zero or more of: {health_vocab}. high_protein (grilled meats/eggs/paneer/tofu/protein bowls), grilled_not_fried (predominant cooking style), salad_bowl (dedicated salad/bowl options), low_carb_friendly (keto/low-carb explicit or implied by menu), healthy_options (real healthy choices, not just a token salad), light_meal (small plates/snacks/soups that are light by nature). Empty if the menu is purely indulgent.
+
+- must_try_dish: the SINGLE dish reviewers rave about most (the consensus signature) — one short dish name, or null if no clear standout. Must be sharper and more specific than the signature_dishes list. "dal makhani" not "food". Null if no consensus pick emerges.
+
+- good_for_mood: CLOSED VOCABULARY — what emotional/social mood does this place suit? Pick zero or more of: {good_for_mood_vocab}. comfort_food (cozy, soul-food, warms you up), celebratory (occasion-worthy, festive energy), casual_hang (relaxed, everyday hangout), work_friendly (laptop-friendly, quiet enough for a meeting), quiet_conversation (calm enough to talk without shouting). Infer from ambience + review tone.
 
 - confidence: 0.3-0.5 for thin signals, 0.6-0.8 for multiple consistent cues, 0.9+ only when the reviews are explicit and consistent.
 
@@ -305,6 +326,10 @@ Reviews mention "best mutton biryani in Mahim", "kebabs are unreal — galouti m
   "negative_signals": ["rude_staff","crowded_weekends"],
   "specialty_strength": {{"bohri": 0.85, "mughlai": 0.75}},
   "reviewer_cohort_quality": 0.6,
+  "allergen_signals": ["nuts","dairy"],
+  "health_signals": [],
+  "must_try_dish": "galouti kebab",
+  "good_for_mood": ["comfort_food","celebratory"],
   "confidence": 0.88,
   "why": "Bohri + halal explicit; biryani & galouti specifics dominate reviews; multi-reviewer rudeness flag."
 }}
@@ -386,6 +411,9 @@ def _static_prefix() -> str:
         dietary_nuance_vocab=", ".join(_DIETARY_NUANCE_VOCAB),
         indian_occasions_vocab=", ".join(_INDIAN_OCCASIONS_VOCAB),
         negative_signals_vocab=", ".join(_NEGATIVE_SIGNALS_VOCAB),
+        allergen_vocab=", ".join(_ALLERGEN_VOCAB),
+        health_vocab=", ".join(_HEALTH_VOCAB),
+        good_for_mood_vocab=", ".join(_GOOD_FOR_MOOD_VOCAB),
     )
 
 
@@ -551,12 +579,21 @@ def _to_attrs(data: dict, source_tag: str, review_ids: list[str]) -> EnrichedAtt
             if isinstance(data.get("price_per_head_inr"), (int, float))
             else None
         ),
+        # v6 — Allergen / health / must-try / mood signals
+        allergen_signals=_clean_str_list(data.get("allergen_signals"), vocab=_ALLERGEN_VOCAB, max_n=6),
+        health_signals=_clean_str_list(data.get("health_signals"), vocab=_HEALTH_VOCAB, max_n=6),
+        must_try_dish=(
+            (str(data["must_try_dish"]).strip()[:80] or None)
+            if isinstance(data.get("must_try_dish"), str) and data.get("must_try_dish").strip()
+            else None
+        ),
+        good_for_mood=_clean_str_list(data.get("good_for_mood"), vocab=_GOOD_FOR_MOOD_VOCAB, max_n=5),
         enrichment=EnrichmentMeta(
             source=source_tag,
             confidence=float(data.get("confidence", 0.5)),
             sampled_review_ids=review_ids,
             enriched_at=datetime.utcnow(),
-            schema_version="v5",
+            schema_version="v6",
         ),
     )
 
