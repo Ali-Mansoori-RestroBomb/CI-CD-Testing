@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from bson import ObjectId
 
 from src.config.database import get_mongo_client
@@ -55,7 +57,7 @@ async def query_menu_items(
         elif "non_veg" in dlow:
             filt["isVeg"] = False
     if category:
-        filt["category"] = {"$regex": category, "$options": "i"}
+        filt["category"] = {"$regex": re.escape(category), "$options": "i"}
 
     sort = [("avgRating", -1), ("reviewCount", -1)] if sort_by_rating else [("category", 1), ("sortOrder", 1)]
     cursor = collection.find(filt).sort(sort).limit(limit)

@@ -220,7 +220,11 @@ async def run_concierge(message, history, context, device_id, session_id):
                 msg = (args.get("message") or "").strip()
                 chips = [c for c in (args.get("chips") or []) if isinstance(c, str) and c.strip()][:4]
                 if msg:
-                    yield sse_event("token", {"text": msg})
+                    # GR-1 + GR-3: ground against real tool-result names, then
+                    # strip any leaked system-prompt / internal fragments — same
+                    # composition applied to the main text-reply path above.
+                    guarded_msg = sanitize_out(ground_reply(msg, last_pick_name, turn_pick_names))
+                    yield sse_event("token", {"text": guarded_msg})
                 if chips:
                     yield sse_event("chips", {"chips": chips})
                 shown = bool(msg or chips)
