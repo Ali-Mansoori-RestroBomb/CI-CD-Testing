@@ -58,7 +58,10 @@ export default function RestaurantRoute() {
   }, [api, slug])
 
   const enriched = doc?.attributes || {}
-  const google = doc?.sources?.google || {}
+  // A4 (EXPOSURE-1): the detail endpoint now returns a whitelisted `google`
+  // sub-object (no raw sources/placeId/enrichment internals). Fall back to the
+  // legacy sources.google shape for safety during rollout.
+  const google = doc?.google || doc?.sources?.google || {}
   const tagAccents = useMemo(() => (enriched.ambience || []).slice(0, 5), [enriched.ambience])
 
   // B1 Action Sheet — render from the backend-computed bookingUrls (audit H5:
@@ -77,8 +80,8 @@ export default function RestaurantRoute() {
       out.push({ key: 'eazy', ev: 'action_eazydiner', href: eazy, ext: true, label: '🍽 eazydiner', tilt: -2 })
     if (bk.whatsapp_share)
       out.push({ key: 'share', ev: 'action_whatsapp_share', href: bk.whatsapp_share, ext: true, label: '↗ share', tilt: 2, onShare: true })
-    if (doc?.sources?.google?.website)
-      out.push({ key: 'web', ev: 'action_website', href: doc.sources.google.website, ext: true, label: '↗ website', tilt: -1 })
+    if (google?.website)
+      out.push({ key: 'web', ev: 'action_website', href: google.website, ext: true, label: '↗ website', tilt: -1 })
     return out
   }, [doc])
 
@@ -167,8 +170,8 @@ export default function RestaurantRoute() {
         <div
           className="absolute inset-0 bg-cover bg-center"
           style={{
-            backgroundImage: doc.sources?.google?.photoUrls?.[0]
-              ? `url("${doc.sources.google.photoUrls[0]}")`
+            backgroundImage: google?.photoUrls?.[0]
+              ? `url("${google.photoUrls[0]}")`
               : 'linear-gradient(135deg, #ff007a 0%, #ea580c 50%, #c4ff00 120%)',
           }}
         />
