@@ -822,13 +822,15 @@ def _no_match_response(
 # ── Main entry ────────────────────────────────────────────────────────
 
 
-async def recommend(req: RecommendRequest, device_id: str) -> RecommendResponse:
+async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False) -> RecommendResponse:
     # New request → clear the in-process first_party_lift cache
     reset_first_party_cache()
 
     # understand() does a blocking Anthropic call; run it off the event loop
     # so concurrent requests don't serialize behind a single sync round-trip.
-    q = await asyncio.to_thread(understand, req.rawQuery)
+    # When no_llm=True (X-Finder-No-LLM: 1 header from a user who declined AI
+    # consent), force the rules-only parse path regardless of FINDER_LLM_PARSE.
+    q = await asyncio.to_thread(understand, req.rawQuery, no_llm)
 
     # A2.3 — city-wide search (audit finding H3). "best biryani in Mumbai"
     # parses "mumbai" AS the area, producing an unmatchable area:regex("mumbai")

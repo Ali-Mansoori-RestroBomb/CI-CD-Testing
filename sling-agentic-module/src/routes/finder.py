@@ -19,6 +19,7 @@ from src.services.finder.feedback import submit_feedback as feedback_svc, get_sc
 from src.services.finder.restaurant_detail import get_restaurant as get_restaurant_svc
 from src.services.finder.admin import kpi_summary
 from src.services.finder.trending import get_trending as trending_svc
+from src.services.finder.response_utils import public_recommend_dict
 
 
 def _require_admin(x_finder_admin_token: str | None = Header(default=None)):
@@ -62,24 +63,24 @@ async def waitlist(
     return WaitlistResponse(ok=True, position=pos)
 
 
-_INTERNAL_FIELDS = {"query_struct", "near_miss", "relaxed"}
-
 
 @router.post("/recommend")
 async def recommend(
     req: RecommendRequest,
     x_finder_device_id: str | None = Header(default=None),
+    x_finder_no_llm: str | None = Header(default=None),
 ):
     if not x_finder_device_id:
         raise HTTPException(status_code=400, detail="X-Finder-Device-Id required")
+    no_llm = (x_finder_no_llm == "1")
     try:
-        full = await recommend_svc(req, x_finder_device_id)
+        full = await recommend_svc(req, x_finder_device_id, no_llm=no_llm)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
-    # Strip internal ranking fields before sending to the client (EXPOSURE-1).
+    # Strip internal fields before sending to the client (EXPOSURE-1).
     # response_model is intentionally removed so FastAPI doesn't re-add the
     # excluded keys during response validation.
-    return full.model_dump(exclude=_INTERNAL_FIELDS)
+    return public_recommend_dict(full)
 
 
 @router.post("/feedback", response_model=FeedbackResponse)

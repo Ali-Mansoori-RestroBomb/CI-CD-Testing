@@ -1,3 +1,4 @@
+"""Tests for concierge_tools — including Fix 2 (strip) and Fix 4 (whitelist shape)."""
 import asyncio
 from unittest.mock import patch, AsyncMock
 from src.services.finder.concierge_tools import find_restaurants, _summarize
@@ -25,6 +26,7 @@ def test_find_restaurants_returns_summary_and_full():
     asyncio.run(go())
 
 def test_restaurant_details_returns_extended_fields():
+    """Fix 4: restaurant_details reads legacy sources.google shape (pre-A4 docs)."""
     from src.services.finder.concierge_tools import restaurant_details
     doc = {
         "name": "Rasile", "area": "Mira Road", "cuisines": ["North Indian"],
@@ -45,6 +47,55 @@ def test_restaurant_details_returns_extended_fields():
         assert summary["group_friendly"] is True
         assert summary["kid_friendly"] is True          # derived from audience
         assert summary["specialty"] == "punjabi"
+        # Fix 4: rating/reviewCount/openHours must be populated from the legacy shape
+        assert summary["rating"] == 4.3
+        assert summary["reviewCount"] == 210
+        assert summary["openHours"] == "11-23"
+    asyncio.run(go())
+
+
+def test_restaurant_details_reads_new_whitelist_shape():
+    """Fix 4: restaurant_details reads A4 whitelist shape — google at top level."""
+    from src.services.finder.concierge_tools import restaurant_details
+    # A4 doc: google fields promoted to top level, sources.google absent
+    doc = {
+        "name": "Bawri", "area": "Bandra", "cuisines": ["North Indian"],
+        "priceBand": "premium", "perHeadInr": 1800,
+        # A4 whitelist shape — google at top level
+        "google": {"rating": 4.7, "reviewCount": 890, "openHours": "12-1"},
+        # No sources.google key at all
+        "attributes": {
+            "signature_dishes": ["Laal Maas"],
+            "bar": True, "group_friendly": True,
+        },
+    }
+    async def go():
+        with patch("src.services.finder.concierge_tools.get_restaurant", new=AsyncMock(return_value=doc)):
+            summary, full = await restaurant_details("bawri")
+        assert summary["found"] is True
+        # Fix 4: must read from doc["google"], not doc["sources"]["google"]
+        assert summary["rating"] == 4.7, "rating must be read from doc.google (A4 shape)"
+        assert summary["reviewCount"] == 890
+        assert summary["openHours"] == "12-1"
+        assert summary["bar"] is True
+    asyncio.run(go())
+
+
+def test_restaurant_details_prefers_top_level_google_over_sources():
+    """Fix 4: when both doc.google and sources.google exist, top-level wins."""
+    from src.services.finder.concierge_tools import restaurant_details
+    doc = {
+        "name": "Test Place", "area": "Colaba", "cuisines": ["Continental"],
+        "priceBand": "mid", "perHeadInr": 900,
+        "google": {"rating": 4.5, "reviewCount": 300, "openHours": "10-22"},
+        "sources": {"google": {"rating": 3.1, "reviewCount": 50}},  # stale
+        "attributes": {},
+    }
+    async def go():
+        with patch("src.services.finder.concierge_tools.get_restaurant", new=AsyncMock(return_value=doc)):
+            summary, _ = await restaurant_details("test-place")
+        assert summary["rating"] == 4.5, "top-level google must win over sources.google"
+        assert summary["reviewCount"] == 300
     asyncio.run(go())
 
 def test_find_restaurants_open_now_appends_to_query():

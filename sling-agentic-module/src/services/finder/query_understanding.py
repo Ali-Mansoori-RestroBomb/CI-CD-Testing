@@ -769,6 +769,44 @@ def _merge_lists(a: list[str], b: list[str]) -> list[str]:
     return out
 
 
+def _understand_impl_rules_only(raw: str) -> StructuredQuery:
+    """Run every rules extractor and return the rules-only StructuredQuery.
+
+    Used by understand(no_llm=True) to enforce the no-LLM path per-request
+    regardless of FINDER_LLM_PARSE mode, without touching the shared LRU cache.
+    Mirrors the _rules_only() inner closure inside _understand_impl.
+    """
+    rule_dishes = _rules_dish_tokens(raw)
+    rule_activities = _rules_apply(ACTIVITY_RULES, raw)
+    rule_audience = _rules_apply(AUDIENCE_RULES, raw)
+    rule_specialty = _rules_specialty(raw)
+    rule_budget = _rules_budget(raw)
+    rule_seating = _rules_seating(raw)
+    rule_group_size_exact = _rules_group_size(raw)
+    rule_dietary_strict = _rules_dietary_strict(raw)
+    rule_indian_occasion = _rules_indian_occasion(raw) or _rules_indian_occasion_extended(raw)
+    rule_must_be_open_now = _rules_must_be_open_now(raw)
+    rule_bar_required = _rules_bar_required(raw)
+    if _rules_hookah(raw):
+        rule_bar_required = True
+    rule_price_intent = _rules_price_intent(raw, rule_budget)
+    return _rule_based_parse(
+        raw,
+        rule_dishes=rule_dishes,
+        rule_activities=rule_activities,
+        rule_audience=rule_audience,
+        rule_specialty=rule_specialty,
+        rule_budget=rule_budget,
+        rule_seating=rule_seating,
+        rule_group_size_exact=rule_group_size_exact,
+        rule_dietary_strict=rule_dietary_strict,
+        rule_indian_occasion=rule_indian_occasion,
+        rule_must_be_open_now=rule_must_be_open_now,
+        rule_bar_required=rule_bar_required,
+        rule_price_intent=rule_price_intent,
+    )
+
+
 from functools import lru_cache
 
 
@@ -783,12 +821,21 @@ def _understand_cached(norm_raw: str) -> StructuredQuery:
     return _understand_impl(norm_raw)
 
 
-def understand(raw: str) -> StructuredQuery:
+def understand(raw: str, no_llm: bool = False) -> StructuredQuery:
     """Cached entry point — parsing is a pure function of the normalized query,
     so repeated popular queries ("biryani in bandra") skip the Haiku call. This
     is the single biggest LLM-load reducer under launch traffic; on a warm cache
     a request makes 0 parse calls. Returns a deep copy so callers can't mutate
-    the shared cached object."""
+    the shared cached object.
+
+    When no_llm=True (sent by the PWA when the user declined AI consent via the
+    X-Finder-No-LLM: 1 header), the LLM call is skipped unconditionally and the
+    rules-only parse is returned. The cache is bypassed on no_llm=True so a
+    subsequent LLM-enabled request for the same query still uses the LLM.
+    """
+    if no_llm:
+        # Bypass the cache — return a fresh rules-only parse directly.
+        return _understand_impl_rules_only(_norm_query(raw))
     return _understand_cached(_norm_query(raw)).model_copy(deep=True)
 
 

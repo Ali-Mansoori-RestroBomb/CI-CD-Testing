@@ -6,6 +6,7 @@ from typing import Optional
 from src.models.finder import RecommendRequest, Context
 from src.services.finder.orchestrator import recommend
 from src.services.finder.restaurant_detail import get_restaurant
+from src.services.finder.response_utils import public_recommend_dict
 
 
 def _summarize(full: dict) -> dict:
@@ -38,7 +39,7 @@ async def find_restaurants(
         raw = f"{raw} open now"   # parser maps this to must_be_open_now -> is_open_at filter
     req = RecommendRequest(rawQuery=raw, context=ctx, sessionId=sessionId)
     resp = await recommend(req, device_id)
-    full = resp.model_dump(exclude_none=True)
+    full = public_recommend_dict(resp)
     return _summarize(full), full
 
 
@@ -47,7 +48,9 @@ async def restaurant_details(slug: str) -> tuple[dict, dict]:
     doc = await get_restaurant(slug)
     if not doc:
         return {"found": False}, None
-    g = (doc.get("sources") or {}).get("google") or {}
+    # A4 whitelist moved google fields to doc["google"] (top-level).
+    # Fall back to doc["sources"]["google"] for pre-migration docs.
+    g = doc.get("google") or (doc.get("sources") or {}).get("google") or {}
     attrs = doc.get("attributes") or {}
     dishes = [d for d in (attrs.get("signature_dishes") or []) if isinstance(d, str) and d.strip()][:3]
     audience = " ".join(str(a).lower() for a in (attrs.get("audience") or []))

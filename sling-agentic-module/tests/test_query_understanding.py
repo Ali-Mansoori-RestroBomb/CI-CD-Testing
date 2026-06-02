@@ -1,6 +1,6 @@
 import json
 from unittest.mock import patch, MagicMock
-from src.services.finder.query_understanding import understand, _rule_based_parse
+from src.services.finder.query_understanding import understand, _rule_based_parse, _understand_impl_rules_only
 
 
 def test_rule_based_parse_extracts_budget_under():
@@ -47,3 +47,53 @@ def test_understand_falls_back_when_claude_errors(mock_client_cls):
     mock_client_cls.return_value.messages.create.side_effect = RuntimeError("api down")
     q = understand("cozy spot for a date in bandra")
     assert q.occasion == "date"
+
+
+# ── Fix 3: no_llm flag ─────────────────────────────────────────────────────────
+
+def test_understand_no_llm_does_not_call_llm():
+    """understand('...', no_llm=True) must skip the LLM unconditionally."""
+    import src.services.finder.query_understanding as qu_mod
+
+    llm_called = []
+
+    def fake_complete(sys, raw, max_tokens=600):
+        llm_called.append(raw)
+        return '{"mood": [], "cuisine": [], "budget_band": "mid"}'
+
+    original_mode = qu_mod._LLM_PARSE_MODE
+    qu_mod._LLM_PARSE_MODE = "always"  # ensure LLM would normally run
+    try:
+        qu_mod._understand_cached.cache_clear()
+        with patch("src.services.finder.query_understanding._cost_guard") as mock_guard, \
+             patch("src.services.finder.llm_client.complete", side_effect=fake_complete):
+            mock_guard.allow.return_value = True
+            result = understand("biryani in bandra", no_llm=True)
+    finally:
+        qu_mod._LLM_PARSE_MODE = original_mode
+        qu_mod._understand_cached.cache_clear()
+
+    assert not llm_called, (
+        f"LLM must not be called when no_llm=True; was called with: {llm_called}"
+    )
+    assert result.area and "bandra" in result.area.lower()
+
+
+def test_understand_no_llm_returns_rules_parse():
+    """understand(no_llm=True) must produce a valid rules-based parse."""
+    import src.services.finder.query_understanding as qu_mod
+    qu_mod._understand_cached.cache_clear()
+    try:
+        q = understand("veg biryani under 800 in andheri for family", no_llm=True)
+    finally:
+        qu_mod._understand_cached.cache_clear()
+    assert q.area and "andheri" in q.area.lower()
+    assert "biryani" in q.signature_dish_tokens
+    assert q.budget_max_per_head_inr == 800
+
+
+def test_understand_impl_rules_only_callable_directly():
+    """_understand_impl_rules_only is the internal rules-only path for no_llm."""
+    q = _understand_impl_rules_only("dal makhani in bandra")
+    assert "dal makhani" in q.signature_dish_tokens
+    assert q.area and "bandra" in q.area.lower()
