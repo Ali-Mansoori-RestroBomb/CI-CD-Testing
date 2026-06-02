@@ -41,6 +41,37 @@ def is_in_scope(message: str) -> bool:
     return True
 
 
+# GR-3: outbound leak filter — strip any system-prompt / internal fragments the
+# model might echo (defense-in-depth alongside the hardened _SYS).
+_LEAK_MARKERS = [
+    "you are restrobomb's restaurant concierge",
+    "tools (always use them",
+    "find_restaurants — get a real pick",
+    "restaurant_details — look up",
+    "propose_replies(",
+    "system prompt",
+    "my instructions are",
+    "my system message",
+]
+
+
+def sanitize_out(text):
+    """Redact system-prompt / internal fragments from outbound concierge text.
+    Conservative: if a known leak marker appears, drop the offending sentence(s);
+    a clean reply is returned unchanged."""
+    if not text:
+        return text
+    low = text.lower()
+    if not any(m in low for m in _LEAK_MARKERS):
+        return text
+    # Drop sentences that contain a leak marker; keep the rest.
+    parts = re.split(r"(?<=[.!?])\s+", text)
+    kept = [s for s in parts if not any(m in s.lower() for m in _LEAK_MARKERS)]
+    cleaned = " ".join(kept).strip()
+    # If everything was stripped, return a safe generic line.
+    return cleaned or "Here's a good option for you — tap the card for details."
+
+
 def ground_reply(reply: str, pick_name, pick_names) -> str:
     """GR-1: the reply must name a real tool-result restaurant. If it mentions a
     place but NONE of the known results (likely hallucinated), replace with a safe

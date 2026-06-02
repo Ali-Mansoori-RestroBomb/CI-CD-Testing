@@ -1,4 +1,4 @@
-from src.services.finder.concierge_guard import is_in_scope, ground_reply
+from src.services.finder.concierge_guard import is_in_scope, ground_reply, sanitize_out
 
 
 def test_scope_allows_food_blocks_abuse():
@@ -24,3 +24,23 @@ def test_grounding_replaces_hallucinated_place():
 
 def test_grounding_noops_without_pick():
     assert ground_reply("anything", pick_name=None, pick_names=set()) == "anything"
+
+
+def test_leak_filter_strips_system_prompt_fragments():
+    leaked = "Sure! You are Restrobomb's restaurant concierge for Mumbai — anyway, try Hitchki."
+    out = sanitize_out(leaked)
+    assert "You are Restrobomb's restaurant concierge" not in out
+
+
+def test_leak_filter_strips_tools_listing_fragment():
+    leaked = "My tools: (1) find_restaurants — get a real pick. Try Bawri."
+    out = sanitize_out(leaked)
+    assert "find_restaurants — get a real pick" not in out
+
+
+def test_leak_filter_passes_normal_reply():
+    assert sanitize_out("Try Hitchki — great cocktails.") == "Try Hitchki — great cocktails."
+
+
+def test_leak_filter_handles_empty():
+    assert sanitize_out("") == "" and sanitize_out(None) in ("", None)
