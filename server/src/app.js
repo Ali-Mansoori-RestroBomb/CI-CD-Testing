@@ -54,11 +54,14 @@ import { requireOrderQuota } from './middleware/planFeatures.js';
 import { brain } from './services/brainClient.js';
 import { redactPath } from './log_redact.js';
 import { isAllowedOrigin } from './cors_origin.js';
+import { resolveTrustProxy } from './trust_proxy.js';
 
 const app = express();
 
-// Required when running behind Nginx/reverse proxy so rate-limit and req.ip use X-Forwarded-For correctly
-app.set('trust proxy', 1);
+// Required when running behind Nginx/reverse proxy so rate-limit and req.ip use X-Forwarded-For correctly.
+// Hop count is configurable via TRUST_PROXY_HOPS env var (default 1). Set to the real number of proxy
+// hops in prod (e.g. Cloudflare-only=1, CF+LB=2) so XFF can't be spoofed to bypass per-IP rate limits.
+app.set('trust proxy', resolveTrustProxy());
 
 // HTTP access logger — method, redacted-path, status, IP, latency.
 // NEVER logs: request body, Authorization header, or query string (PII).
