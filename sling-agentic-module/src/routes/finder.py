@@ -3,6 +3,7 @@ import hmac
 import os
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 from src.models.finder import (
     CoverageCheckRequest, CoverageCheckResponse,
@@ -247,3 +248,76 @@ async def join_group(code: str, req: JoinReq, x_finder_device_id: str | None = H
         raise HTTPException(409, "group is full")
     updated.pop("_id", None)
     return updated
+
+
+class _Relax(BaseModel):
+    relax: list[str] = []
+
+
+class _Vote(BaseModel):
+    slug: str
+
+
+class _Nudge(BaseModel):
+    type: str
+
+
+async def _require_creator(db, code, device):
+    g = await gstore.get_group(db.finder_groups, code)
+    if not g:
+        raise HTTPException(404, "group not found")
+    if g["creatorDeviceId"] != device:
+        raise HTTPException(403, "only the group creator can do this")
+    return g
+
+
+@router.post("/group/{code}/solve")
+async def solve_group(code: str, body: _Relax, x_finder_device_id: str | None = Header(default=None)):
+    if not x_finder_device_id:
+        raise HTTPException(400, "X-Finder-Device-Id required")
+    db = _group_db()
+    g = await _require_creator(db, code, x_finder_device_id)
+    merged = gsolve.merge_constraints(g["members"], area=g["area"], occasion=g.get("occasion"))
+    res = await gsolve.solve_group(db, merged, relax=body.relax)
+    await gstore.set_solved(db.finder_groups, code, pick_slugs=res["pickSlugs"],
+                            blocker=res["blocker"], relaxed=res.get("relaxedConstraints", []))
+    out = await gstore.get_group(db.finder_groups, code); out.pop("_id", None)
+    return out
+
+
+@router.post("/group/{code}/vote")
+async def vote_group(code: str, body: _Vote, x_finder_device_id: str | None = Header(default=None)):
+    if not x_finder_device_id:
+        raise HTTPException(400, "X-Finder-Device-Id required")
+    await gstore.vote(_group_db().finder_groups, code, device=x_finder_device_id, slug=body.slug)
+    out = await gstore.get_group(_group_db().finder_groups, code); out.pop("_id", None)
+    return out
+
+
+@router.post("/group/{code}/decide")
+async def decide_group(code: str, x_finder_device_id: str | None = Header(default=None)):
+    db = _group_db()
+    await _require_creator(db, code, x_finder_device_id)
+    pick = await gstore.decide(db.finder_groups, code)
+    return {"finalPick": pick}
+
+
+@router.post("/group/{code}/reopen")
+async def reopen_group(code: str, x_finder_device_id: str | None = Header(default=None)):
+    db = _group_db()
+    await _require_creator(db, code, x_finder_device_id)
+    await gstore.reopen(db.finder_groups, code)
+    return {"ok": True}
+
+
+@router.post("/group/{code}/nudge")
+async def nudge_group(code: str, body: _Nudge, x_finder_device_id: str | None = Header(default=None)):
+    db = _group_db()
+    g = await gstore.get_group(db.finder_groups, code)
+    if not g:
+        raise HTTPException(404, "group not found")
+    me = next((m for m in g["members"] if m["deviceId"] == x_finder_device_id), None)
+    if not me:
+        raise HTTPException(403, "join the group first")
+    await gstore.nudge(db.finder_groups, code, username=me["username"], type_=body.type)
+    return {"ok": True}
