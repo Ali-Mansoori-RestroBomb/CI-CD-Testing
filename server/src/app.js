@@ -49,6 +49,7 @@ import * as paymentWebhook from './controllers/payment.controller.js';
 import * as orderController from './controllers/order.controller.js';
 import { sanitizeBody } from './middleware/sanitize.js';
 import finderProxy from './routes/finder-proxy.js';
+import { getFinderLimitConfig, makeSseTracker } from './finder_limits.js';
 import { requireOrderQuota } from './middleware/planFeatures.js';
 import { brain } from './services/brainClient.js';
 
@@ -175,6 +176,42 @@ const finderLimiter = rateLimit({
   standardHeaders: true,
   skip: (req) => req.path === '/healthz' || req.path === '/status',
 });
+
+// Tighter per-endpoint limits for the expensive Finder paths.
+// Mount ORDER matters: express runs middleware in registration order, so the
+// specific /finder/recommend and /finder/concierge mounts below run BEFORE the
+// catch-all /finder mount further down. An IP-bouncing attacker defeats these
+// per-IP limits — the brain's global LLM cost-cap (FINDER_DAILY_LLM_TOKENS)
+// is the real wall.
+const _finderCfg = getFinderLimitConfig(process.env);
+
+// /finder/recommend — each call triggers ~2 LLM Haiku invocations in Sling.
+const recommendLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: _finderCfg.recommendMax,
+  standardHeaders: true,
+  message: { error: 'Too many requests' },
+});
+app.use('/finder/recommend', recommendLimiter);
+
+// /finder/concierge — runs a multi-turn LLM loop (streaming SSE).
+// Two guards: request-rate limit + per-IP concurrent-stream cap.
+const conciergeLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: _finderCfg.conciergeMax,
+  standardHeaders: true,
+  message: { error: 'Too many requests' },
+});
+const sseTracker = makeSseTracker(_finderCfg.sseMaxPerIp);
+function sseGuard(req, res, next) {
+  if (!sseTracker.acquire(req.ip)) {
+    return res.status(429).json({ error: 'too many concurrent streams' });
+  }
+  res.on('close', () => sseTracker.release(req.ip));
+  next();
+}
+app.use('/finder/concierge', conciergeLimiter, sseGuard);
+
 // Finder payloads are tiny query JSON. Since this mounts before express.json()
 // (the proxy needs the raw stream), there's no global body cap here — add a
 // best-effort Content-Length guard so an oversized POST isn't streamed to
@@ -188,6 +225,7 @@ function finderBodyGuard(req, res, next) {
   }
   next();
 }
+// Catch-all for all /finder/* traffic — runs after the specific mounts above.
 app.use('/finder', finderLimiter, finderBodyGuard, finderProxy);
 
 // JSON body: 1MB global; 10MB only for upload-photo (base64 images)
