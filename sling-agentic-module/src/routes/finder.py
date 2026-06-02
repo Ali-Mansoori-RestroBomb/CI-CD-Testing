@@ -289,8 +289,14 @@ async def solve_group(code: str, body: _Relax, x_finder_device_id: str | None = 
 async def vote_group(code: str, body: _Vote, x_finder_device_id: str | None = Header(default=None)):
     if not x_finder_device_id:
         raise HTTPException(400, "X-Finder-Device-Id required")
-    await gstore.vote(_group_db().finder_groups, code, device=x_finder_device_id, slug=body.slug)
-    out = await gstore.get_group(_group_db().finder_groups, code); out.pop("_id", None)
+    db = _group_db()
+    g = await gstore.get_group(db.finder_groups, code)
+    if not g:
+        raise HTTPException(404, "group not found")
+    if not any(m["deviceId"] == x_finder_device_id for m in g["members"]):
+        raise HTTPException(403, "join the group first")
+    await gstore.vote(db.finder_groups, code, device=x_finder_device_id, slug=body.slug)
+    out = await gstore.get_group(db.finder_groups, code); out.pop("_id", None)
     return out
 
 

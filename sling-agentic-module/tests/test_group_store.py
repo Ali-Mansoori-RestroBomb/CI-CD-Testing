@@ -82,3 +82,13 @@ async def test_nudge_and_message():
     g = await gs.get_group(coll, "C3"); assert "Hungry Tiger" in g["pendingRequests"]["reopen"]
     await gs.append_message(coll, "C3", device="d2", username="Hungry Tiger", text="veg or non-veg?")
     g = await gs.get_group(coll, "C3"); assert g["messages"][-1]["text"] == "veg or non-veg?"
+
+
+@pytest.mark.asyncio
+async def test_solve_clears_resolve_nudges():
+    coll = FakeColl()
+    await gs.create_group(coll, area="A", occasion=None, creator_device="d1", creator={"username": "Aisha"}, code="C4")
+    await gs.nudge(coll, "C4", username="Bo", type_="resolve")
+    g = await gs.get_group(coll, "C4"); assert g["pendingRequests"]["resolve"] == ["Bo"]
+    await gs.set_solved(coll, "C4", pick_slugs=["x"], blocker=None, relaxed=[])
+    g = await gs.get_group(coll, "C4"); assert g["pendingRequests"]["resolve"] == []

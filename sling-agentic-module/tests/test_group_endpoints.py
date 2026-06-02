@@ -39,6 +39,22 @@ def test_join_adds_member_and_autoname(client):
     assert d2["username"] and d2["dietary"] == ["vegan_options"]
 
 
+def test_vote_requires_membership(client, monkeypatch):
+    import src.services.finder.group_solve as gsv
+    async def fake_solve(db, merged, relax=None):
+        return {"pickSlugs": ["a", "b", "c"], "blocker": None, "relaxedConstraints": []}
+    monkeypatch.setattr(gsv, "solve_group", fake_solve)
+    code = client.post("/finder/group", headers={"X-Finder-Device-Id": "d1"},
+                       json={"area": "A", "creator": {"username": "Aisha"}}).json()["shortCode"]
+    client.post(f"/finder/group/{code}/solve", headers={"X-Finder-Device-Id": "d1"}, json={})
+    # a device that never joined tries to vote → 403
+    r = client.post(f"/finder/group/{code}/vote", headers={"X-Finder-Device-Id": "stranger"}, json={"slug": "a"})
+    assert r.status_code == 403
+    # the creator (a member) can vote → 200
+    r2 = client.post(f"/finder/group/{code}/vote", headers={"X-Finder-Device-Id": "d1"}, json={"slug": "a"})
+    assert r2.status_code == 200
+
+
 def test_solve_creator_only_then_vote_decide(client, monkeypatch):
     import src.services.finder.group_solve as gsv
     async def fake_solve(db, merged, relax=None):

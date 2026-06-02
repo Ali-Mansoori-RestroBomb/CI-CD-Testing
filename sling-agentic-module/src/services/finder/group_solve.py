@@ -89,14 +89,16 @@ async def solve_group(db, merged: dict, relax: list[str] | None = None) -> dict:
     merged = m
     docs = await _run(db, merged)
     if not docs:
-        if await _run(db, merged, drop_allergens=True):
+        relaxed_allergens = await _run(db, merged, drop_allergens=True)
+        if relaxed_allergens:
             return {"pickSlugs": [], "relaxedConstraints": [],
                     "blocker": {"reason": "no place avoids everyone's allergens", "relaxable": "avoid_allergens",
-                                "wouldYield": len(await _run(db, merged, drop_allergens=True))}}
-        if await _run(db, merged, drop_allergens=True, drop_dietary=True):
+                                "wouldYield": len(relaxed_allergens)}}
+        relaxed_dietary = await _run(db, merged, drop_allergens=True, drop_dietary=True)
+        if relaxed_dietary:
             return {"pickSlugs": [], "relaxedConstraints": [],
                     "blocker": {"reason": "no place satisfies everyone's dietary needs", "relaxable": "dietary_strict",
-                                "wouldYield": len(await _run(db, merged, drop_allergens=True, drop_dietary=True))}}
+                                "wouldYield": len(relaxed_dietary)}}
         return {"pickSlugs": [], "relaxedConstraints": [],
                 "blocker": {"reason": "no place in this area fits the group", "relaxable": "budget", "wouldYield": 0}}
     ranked = score_candidates(docs, _synthetic_query(merged))

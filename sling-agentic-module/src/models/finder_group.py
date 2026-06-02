@@ -20,7 +20,7 @@ class JoinReq(BaseModel):
 
 
 class CreateGroupReq(BaseModel):
-    area: str
+    area: str = Field(..., max_length=120)
     occasion: Optional[str] = None
     creator: JoinReq
 

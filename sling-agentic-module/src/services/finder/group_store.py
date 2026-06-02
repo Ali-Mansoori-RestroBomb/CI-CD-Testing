@@ -94,6 +94,7 @@ async def set_solved(coll, code, *, pick_slugs, blocker, relaxed):
         "solved": {"pickSlugs": pick_slugs, "blocker": blocker, "relaxedConstraints": relaxed,
                    "stale": False, "solvedAt": datetime.now(timezone.utc)},
         "status": "solved", "votes": {}, "finalPick": None,
+        "pendingRequests.resolve": [],
     }})
 
 
