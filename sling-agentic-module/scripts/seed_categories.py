@@ -106,6 +106,24 @@ PILOT_AREAS = [
     "Matunga", "Ghatkopar West",
 ]
 
+# Major population centers MISSING from PILOT_AREAS that are dessert/street-food
+# UNDER-covered (audit 2026-06-02: Navi Mumbai 3%, Panvel 2%, Sion 1% vs ~8%
+# baseline). Real sub-area search terms (not the broad "Navi Mumbai" string).
+# Run via `--category-gaps` (composes with the pilot-remaining run).
+CATEGORY_GAP_AREAS = [
+    # Navi Mumbai (916 docs, only 3% dessert)
+    "Vashi", "Nerul", "Belapur", "Kharghar", "Airoli", "Sanpada", "Kopar Khairane",
+    # Panvel belt
+    "Panvel", "Kamothe", "Kalamboli",
+    # Central / Harbour pockets
+    "Sion", "Chembur", "Ghatkopar East", "Mulund West", "Wadala",
+    # Western suburbs not in pilot
+    "Malad West", "Borivali West", "Goregaon East", "Kandivali West", "Dahisar",
+]
+
+# Pilot + the gap centers — the "pilot + big gaps" category rollout.
+CATEGORY_FULL_AREAS = PILOT_AREAS + CATEGORY_GAP_AREAS
+
 _RUNS = "finder_ingest_runs"
 
 
@@ -182,6 +200,8 @@ async def main() -> None:
                         help="Use SLICE_AREAS (5-area premium belt) instead of PILOT_AREAS")
     parser.add_argument("--affluent", action="store_true",
                         help="Use AFFLUENT_AREAS (full premium-belt rollout beyond the slice)")
+    parser.add_argument("--category-gaps", action="store_true",
+                        help="Use CATEGORY_FULL_AREAS (pilot + major under-covered population centers)")
     parser.add_argument("--force", action="store_true", help="Re-run already-checkpointed pairs")
     parser.add_argument("--list-pilot", action="store_true", help="Print the pilot area list and exit")
     args = parser.parse_args()
@@ -211,6 +231,8 @@ async def main() -> None:
         areas = list(SLICE_AREAS)
     elif args.affluent:
         areas = list(AFFLUENT_AREAS)
+    elif args.category_gaps:
+        areas = list(CATEGORY_FULL_AREAS)
     elif args.pilot:
         areas = list(PILOT_AREAS)
     elif args.area:
@@ -218,7 +240,7 @@ async def main() -> None:
     else:
         areas = None
     if not areas:
-        parser.error("specify --area, --pilot, --slice, --affluent, or --list-pilot")
+        parser.error("specify --area, --pilot, --slice, --affluent, --category-gaps, or --list-pilot")
 
     grand = 0
     for area in areas:
