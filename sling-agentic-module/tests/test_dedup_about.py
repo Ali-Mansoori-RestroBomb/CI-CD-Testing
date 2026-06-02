@@ -22,6 +22,8 @@ def _google_rec():
         rating=4.4, review_count=3200,
         raw={
             "about": ABOUT,
+            "link": "https://www.google.com/maps/place/?cid=12345",
+            "cid": "12345",
             "complete_address": {"borough": "Bandra West", "city": "Mumbai",
                                  "postal_code": "400050"},
             "order_online": [{"link": "https://order.example/olive"},
@@ -51,6 +53,9 @@ def test_dedup_captures_about_and_friends():
                                 "https://swiggy.example/olive"]
     assert g["reservationLinks"] == ["https://book.example/olive"]
     assert g["menuLink"] == "https://menu.example/olive"
+    # URL-direct future-proofing: capture the Maps place URL + CID.
+    assert g["url"] == "https://www.google.com/maps/place/?cid=12345"
+    assert g["cid"] == "12345"
 
     # Sanity: attributes carry real signal
     assert "delivery" in g["attributes"]["serviceOptions"]
@@ -79,6 +84,8 @@ def test_dedup_about_defensive_when_raw_missing_keys():
     assert g["orderOnline"] == []
     assert g["reservationLinks"] == []
     assert g["menuLink"] == ""
+    assert g["url"] == ""
+    assert g["cid"] == ""
 
 
 def test_dedup_menu_link_as_string():

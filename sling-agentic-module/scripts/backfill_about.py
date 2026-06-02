@@ -40,6 +40,10 @@ from motor.motor_asyncio import AsyncIOMotorClient
 
 from src.ingest import google_scrape
 from src.ingest.about_parser import parse_about
+# Reuse the EXACT query strings + per-area query form that built the catalog so
+# a full backfill re-surfaces every category-specific place. (seed_area_categories
+# forms `f"{cat} in {area} mumbai"` — mirrored below in the full-matrix scrape.)
+from scripts.seed_categories import CATEGORY_QUERIES, LUXURY_QUERIES
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("backfill_about")
@@ -83,25 +87,59 @@ def build_about_update(raw: dict, now: datetime | None = None) -> dict:
         "sources.google.orderOnline": order_online,
         "sources.google.reservationLinks": reservation_links,
         "sources.google.menuLink": menu_link,
+        # Maps place URL + CID — future-proofs a fast URL-direct re-scrape (feed
+        # gosom the place URL instead of re-running area queries). Still under
+        # sources.google.* — the no-clobber rule holds (never a review key).
+        "sources.google.url": raw.get("link") or "",
+        "sources.google.cid": raw.get("cid") or "",
         "sources.google.aboutFetchedAt": now or datetime.now(timezone.utc),
     }
 
 
 # ── Default scrape_fn (live mode) ───────────────────────────────────────────
-def _default_scrape_fn(zoom: int = 15, inactivity: str = "90s"):
+# Full backfill matrix: the SAME category + luxury queries that built the
+# catalog (seed_categories). A single broad "restaurants in X" misses the
+# category-specific place-types Google excludes (ice cream, dessert, fine dining,
+# cocktail bar…), so a FULL re-scrape must iterate this matrix.
+_FULL_MATRIX = list(CATEGORY_QUERIES) + list(LUXURY_QUERIES)
+
+
+def _default_scrape_fn(zoom: int = 15, inactivity: str = "90s", queries: str = "full"):
     """Build a metadata-only (extra_reviews=False) per-area scrape callable.
 
-    Runs the blocking gosom binary in a thread so callers stay async. Returns the
-    parsed IngestedRestaurant list for `f"restaurants in {area} mumbai"`.
+    Runs the blocking gosom binary in a thread so callers stay async.
+
+    queries:
+      "full"  — iterate the full CATEGORY_QUERIES + LUXURY_QUERIES matrix
+                (`f"{cat} in {area} mumbai"`, mirroring seed_area_categories),
+                collect all records, and DEDUPE by place_id so a place found
+                under multiple category queries is patched once. Best coverage.
+      "broad" — single fast `f"restaurants in {area} mumbai"` query. Partial.
     """
 
-    async def _scrape(area: str):
+    async def _scrape_broad(area: str):
         query = f"restaurants in {area} mumbai"
         return await asyncio.to_thread(
             google_scrape.scrape, query, None, zoom, inactivity, False  # extra_reviews=False
         )
 
-    return _scrape
+    async def _scrape_full(area: str):
+        # Run each category query metadata-only, then dedupe by place_id (first
+        # win) so a place surfaced under N queries yields ONE surgical update.
+        seen: dict[str, object] = {}
+        for cat in _FULL_MATRIX:
+            query = f"{cat} in {area} mumbai"
+            recs = await asyncio.to_thread(
+                google_scrape.scrape, query, None, zoom, inactivity, False  # extra_reviews=False
+            )
+            for rec in recs:
+                pid = getattr(rec, "source_id", None)
+                if not pid:
+                    continue
+                seen.setdefault(str(pid), rec)
+        return list(seen.values())
+
+    return _scrape_full if queries == "full" else _scrape_broad
 
 
 # ── Apply (one area at a time) ──────────────────────────────────────────────
@@ -211,6 +249,13 @@ async def main() -> None:
         default="90s",
         help="gosom -exit-on-inactivity for the metadata-only scrape",
     )
+    parser.add_argument(
+        "--queries",
+        choices=("full", "broad"),
+        default="full",
+        help="full = CATEGORY+LUXURY matrix (best coverage, default); "
+        "broad = single 'restaurants in X' query (fast, partial)",
+    )
     args = parser.parse_args()
 
     mongo_uri = os.environ.get("MONGODB_URI") or os.environ.get("MONGO_URL")
@@ -240,7 +285,9 @@ async def main() -> None:
     # higher than the deep-review path. Set BEFORE building the scrape_fn.
     os.environ["GOOGLE_MAPS_SCRAPER_CONCURRENCY"] = str(args.concurrency)
     # Build the live scrape_fn once (metadata-only, extra_reviews=False).
-    scrape_fn = _default_scrape_fn(zoom=args.zoom, inactivity=args.inactivity)
+    scrape_fn = _default_scrape_fn(
+        zoom=args.zoom, inactivity=args.inactivity, queries=args.queries
+    )
 
     grand = 0
     for area in areas:

@@ -14,6 +14,7 @@ import pytest
 from mongomock_motor import AsyncMongoMockClient
 
 from scripts.backfill_about import build_about_update, apply_backfill
+from scripts.seed_categories import CATEGORY_QUERIES, LUXURY_QUERIES
 
 # Fields a deep review scrape owns — the backfill must NEVER write these.
 FORBIDDEN_KEYS = (
@@ -110,6 +111,31 @@ def test_build_update_attributes_match_parse_about():
     assert upd["sources.google.attributes"] == {"servesAlcohol": True}
 
 
+def test_build_update_captures_url_and_cid():
+    raw = {
+        "about": [],
+        "link": "https://www.google.com/maps/place/?cid=999",
+        "cid": "999",
+        "complete_address": {},
+        "order_online": [],
+        "reservations": [],
+        "menu": {},
+    }
+    upd = build_about_update(raw)
+    assert upd["sources.google.url"] == "https://www.google.com/maps/place/?cid=999"
+    assert upd["sources.google.cid"] == "999"
+    # still under sources.google. — no review keys, no top-level keys.
+    assert all(k.startswith("sources.google.") for k in upd)
+    for forbidden in FORBIDDEN_KEYS:
+        assert forbidden not in upd
+
+
+def test_build_update_url_cid_default_empty_when_missing():
+    upd = build_about_update({"about": []})
+    assert upd["sources.google.url"] == ""
+    assert upd["sources.google.cid"] == ""
+
+
 def test_build_update_accepts_explicit_timestamp():
     ts = datetime(2026, 6, 2, tzinfo=timezone.utc)
     upd = build_about_update({"about": []}, now=ts)
@@ -191,3 +217,58 @@ async def test_apply_backfill_no_op_when_no_match(monkeypatch):
     # one update issued (no-op since nothing matches), nothing inserted
     assert n == 1
     assert await db.finderrestaurants.count_documents({}) == 0
+
+
+# ── Fix 2: full-matrix default scrape_fn (coverage) ────────────────────────
+@pytest.mark.asyncio
+async def test_default_scrape_fn_full_matrix_dedupes_by_placeid(monkeypatch):
+    """The DEFAULT live scrape_fn (queries='full') must iterate the full
+    CATEGORY+LUXURY matrix metadata-only, and a place seen under two queries
+    must collapse to ONE record (deduped by place_id). google_scrape.scrape is
+    mocked so NO real scrape runs."""
+    import scripts.backfill_about as ba
+
+    issued = []  # (query, extra_reviews)
+
+    def fake_scrape(query, geo=None, zoom=15, exit_on_inactivity="60s", extra_reviews=False):
+        issued.append((query, extra_reviews))
+        # Return the SAME place under the first two category queries to test dedup,
+        # plus a query-unique place so each query still returns something.
+        recs = [_rec(place_id="DUPLICATE")]
+        recs.append(_rec(place_id=f"uniq::{query}"))
+        return recs
+
+    monkeypatch.setattr(ba.google_scrape, "scrape", fake_scrape)
+
+    scrape_fn = ba._default_scrape_fn(queries="full")
+    records = await scrape_fn("Bandra West")
+
+    # Every category + luxury query was issued, metadata-only (extra_reviews=False).
+    issued_queries = [q for q, _ in issued]
+    for cat in CATEGORY_QUERIES + LUXURY_QUERIES:
+        assert f"{cat} in Bandra West mumbai" in issued_queries
+    assert all(extra is False for _, extra in issued)
+
+    # The duplicate place_id collapsed to ONE record.
+    place_ids = [r.source_id for r in records]
+    assert place_ids.count("DUPLICATE") == 1
+    # No place_id appears twice.
+    assert len(place_ids) == len(set(place_ids))
+
+
+@pytest.mark.asyncio
+async def test_default_scrape_fn_broad_mode_single_query(monkeypatch):
+    """queries='broad' keeps the fast single 'restaurants in X' query."""
+    import scripts.backfill_about as ba
+
+    issued = []
+
+    def fake_scrape(query, geo=None, zoom=15, exit_on_inactivity="60s", extra_reviews=False):
+        issued.append(query)
+        return [_rec(place_id="P")]
+
+    monkeypatch.setattr(ba.google_scrape, "scrape", fake_scrape)
+
+    scrape_fn = ba._default_scrape_fn(queries="broad")
+    await scrape_fn("Powai")
+    assert issued == ["restaurants in Powai mumbai"]

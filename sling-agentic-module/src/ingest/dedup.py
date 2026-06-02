@@ -138,6 +138,10 @@ def merge_records(group: list[IngestedRestaurant]) -> dict:
                 entry["reservationLinks"] = [x.get("link") for x in rs if isinstance(x, dict) and x.get("link")] if isinstance(rs, list) else []
                 m = raw.get("menu") or {}
                 entry["menuLink"] = (m.get("link") if isinstance(m, dict) else (m if isinstance(m, str) else "")) or ""
+                # Maps place URL + CID — captured so future fast URL-direct
+                # re-scrapes can feed gosom the place URL directly.
+                entry["url"] = raw.get("link") or ""
+                entry["cid"] = raw.get("cid") or ""
             elif r.source == "zomato":
                 entry["url"] = raw.get("url", "")
                 entry["facets"] = raw.get("facets", {})
