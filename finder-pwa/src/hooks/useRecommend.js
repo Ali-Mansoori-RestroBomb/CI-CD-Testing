@@ -30,7 +30,7 @@ export function useRecommend() {
         const pick = data?.pick
         track(pick ? 'recommend_shown' : 'no_match', {
           query: q,
-          area: data?.query_struct?.area || state.draft.area || undefined,
+          area: pick?.area || state.draft.area || undefined,   // query_struct stripped from response (EXPOSURE-1)
           restaurantId: pick?.slug || undefined,
           cuisines: pick?.cuisines || undefined,
           confidence: data?.confidence,

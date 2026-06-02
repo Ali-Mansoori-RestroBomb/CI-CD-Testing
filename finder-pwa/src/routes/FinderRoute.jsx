@@ -72,7 +72,7 @@ export default function FinderRoute() {
     const echo = rawQ.length > 56 ? rawQ.slice(0, 54).trim() + '…' : rawQ
     const rec = state.recommendation
     const isNoMatch = !rec.pick && rec.no_match
-    const area = state.draft.area || rec.query_struct?.area || null
+    const area = state.draft.area || rec.pick?.area || null   // query_struct stripped from response (EXPOSURE-1)
 
     return (
       <section className="stage flex flex-col">
