@@ -9,6 +9,8 @@ os.environ.setdefault("GROQ_API_KEY", "test-key")
 from src.ingest.enrich_vibe import (
     enrich_restaurant,
     _build_prompt,
+    _dynamic_suffix,
+    _known_facts_line,
     _to_attrs,
     _SERVES_AS_VOCAB,
     GROQ_MODEL,
@@ -104,3 +106,61 @@ def test_to_attrs_clamps_and_defaults():
 def test_serves_as_vocab_has_the_gate_values():
     for v in ["dessert", "ice_cream", "savory_snack", "full_meal", "cafe", "bakery_savory"]:
         assert v in _SERVES_AS_VOCAB
+
+
+# ── Task 5: Google ground-truth attributes anchor the prompt ───────────────
+
+GOOGLE_ATTRS = {
+    "servesAlcohol": True,
+    "dietary": ["vegetarian_options", "halal"],
+    "wheelchairAccessible": True,
+    "acceptsReservations": True,
+    "amenities": ["air_conditioning"],
+    "atmosphere": ["romantic"],
+    "goodForKids": True,
+    "parking": ["valet"],
+}
+
+
+def test_known_facts_line_renders_high_signal_facts():
+    line = _known_facts_line(GOOGLE_ATTRS)
+    assert "serves alcohol" in line
+    assert "vegetarian_options" in line and "halal" in line
+    assert "wheelchair accessible" in line
+    assert "accepts reservations" in line
+    assert "air-conditioned" in line
+    assert "romantic" in line
+    assert "good for kids" in line
+    assert "valet" in line
+
+
+def test_known_facts_line_empty_when_absent():
+    assert _known_facts_line(None) == ""
+    assert _known_facts_line({}) == ""
+
+
+def test_dynamic_suffix_includes_known_facts_when_attributes_present():
+    suf = _dynamic_suffix("Test Diner", "Bandra", ["great food"], GOOGLE_ATTRS)
+    # A clearly-marked ground-truth / known-facts section anchoring the model.
+    assert "GOOGLE-CONFIRMED FACTS" in suf
+    assert "serves alcohol" in suf
+    assert "wheelchair accessible" in suf
+    assert "romantic" in suf
+    assert "valet" in suf
+
+
+def test_dynamic_suffix_unchanged_when_attributes_absent():
+    """Graceful degradation: no attributes → byte-identical to the old prompt."""
+    without = _dynamic_suffix("Test Diner", "Bandra", ["great food"])
+    explicit_none = _dynamic_suffix("Test Diner", "Bandra", ["great food"], None)
+    explicit_empty = _dynamic_suffix("Test Diner", "Bandra", ["great food"], {})
+    assert without == explicit_none == explicit_empty
+    assert "GOOGLE-CONFIRMED FACTS" not in without
+
+
+def test_build_prompt_anchors_to_google_facts():
+    p = _build_prompt("Test Diner", "Bandra", ["great food"], GOOGLE_ATTRS)
+    assert "GOOGLE-CONFIRMED FACTS" in p
+    assert "serves alcohol" in p
+    # Static prefix must remain intact (cache-prefix preserved).
+    assert "FEW-SHOT EXAMPLES" in p

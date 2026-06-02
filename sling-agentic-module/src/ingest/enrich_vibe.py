@@ -423,7 +423,76 @@ def _static_prefix() -> str:
     )
 
 
-def _dynamic_suffix(name: str, area: str, reviews: list[str]) -> str:
+def _known_facts_line(attrs: dict | None) -> str:
+    """Render Google ground-truth `sources.google.attributes` into a concise
+    human-readable facts string. Pure — empty/None → "" (caller adds no section).
+
+    These are CONFIRMED facts from Google's `about` panel (parsed by
+    `parse_about`), not review guesses. Feeding them into the prompt lets the
+    enrichment LLM CORROBORATE rather than invent dietary / alcohol /
+    accessibility / ambience / kid-friendly signals.
+    """
+    if not attrs or not isinstance(attrs, dict):
+        return ""
+
+    facts: list[str] = []
+
+    if attrs.get("servesAlcohol"):
+        facts.append("serves alcohol")
+
+    dietary = attrs.get("dietary")
+    if isinstance(dietary, list) and dietary:
+        facts.append(
+            ", ".join(str(d) for d in dietary if isinstance(d, str)) + " options"
+        )
+
+    service_options = attrs.get("serviceOptions")
+    if isinstance(service_options, list) and service_options:
+        facts.append(
+            ", ".join(str(s) for s in service_options if isinstance(s, str))
+        )
+
+    if attrs.get("wheelchairAccessible"):
+        facts.append("wheelchair accessible")
+
+    if attrs.get("acceptsReservations"):
+        facts.append("accepts reservations")
+
+    amenities = attrs.get("amenities")
+    if isinstance(amenities, list) and "air_conditioning" in amenities:
+        facts.append("air-conditioned")
+
+    atmosphere = attrs.get("atmosphere")
+    if isinstance(atmosphere, list) and atmosphere:
+        facts.extend(str(a) for a in atmosphere if isinstance(a, str))
+
+    crowd = attrs.get("crowd")
+    if isinstance(crowd, list) and crowd:
+        facts.append(
+            "crowd: " + ", ".join(str(c) for c in crowd if isinstance(c, str))
+        )
+
+    if attrs.get("goodForKids"):
+        facts.append("good for kids")
+
+    parking = attrs.get("parking")
+    if isinstance(parking, list) and parking:
+        facts.append(
+            ", ".join(str(p) for p in parking if isinstance(p, str)) + " parking"
+        )
+
+    meal_times = attrs.get("mealTimes")
+    if isinstance(meal_times, list) and meal_times:
+        facts.append(
+            "good for: " + ", ".join(str(m) for m in meal_times if isinstance(m, str))
+        )
+
+    return "; ".join(f for f in facts if f)
+
+
+def _dynamic_suffix(
+    name: str, area: str, reviews: list[str], attributes: dict | None = None
+) -> str:
     """Per-call dynamic part containing the restaurant-specific data.
     This is intentionally NOT cached — it must differ every call.
 
@@ -432,20 +501,37 @@ def _dynamic_suffix(name: str, area: str, reviews: list[str]) -> str:
     untrusted user-generated review content (PI-1 prompt-injection defence).
     The security directive instructing the model to treat this block as DATA
     lives in _USER_STATIC_TPL (cacheable static prefix).
+
+    `attributes` is Google's clean ground-truth panel (`sources.google.
+    attributes`). When present, a GOOGLE-CONFIRMED FACTS block is appended so
+    the model corroborates rather than guesses. When absent/empty, NOTHING is
+    added — the suffix is byte-identical to the pre-Task-5 prompt (graceful
+    degradation for the majority of docs that lack an about-backfill yet).
+    These facts live in the DYNAMIC suffix, NOT the cached static prefix, so
+    the Anthropic prompt-cache prefix stays intact.
     """
     review_block = "\n".join(f"- {r}" for r in reviews[:20])
-    return (
+    suffix = (
         f"Restaurant: {name}\n"
         f"Area: {area}\n"
         f"<reviews>\n{review_block}\n</reviews>"
     )
+    facts = _known_facts_line(attributes)
+    if facts:
+        suffix += (
+            "\nGOOGLE-CONFIRMED FACTS (treat as ground truth; corroborate, "
+            f"don't contradict): {facts}\n"
+        )
+    return suffix
 
 
-def _build_prompt(name: str, area: str, reviews: list[str]) -> str:
+def _build_prompt(
+    name: str, area: str, reviews: list[str], attributes: dict | None = None
+) -> str:
     """Combine static prefix + dynamic suffix into one prompt string.
     Groq and Gemini use this directly; Anthropic uses the two parts
     separately so it can place a cache_control breakpoint between them."""
-    return _static_prefix() + "\n\n" + _dynamic_suffix(name, area, reviews)
+    return _static_prefix() + "\n\n" + _dynamic_suffix(name, area, reviews, attributes)
 
 
 def _parse_json_response(text: str) -> dict | None:
@@ -622,7 +708,9 @@ def _stub(source_tag: str) -> EnrichedAttributes:
 # ── Provider implementations ───────────────────────────────────────────────
 
 
-def _call_groq(name: str, area: str, reviews: list[str]) -> dict | None:
+def _call_groq(
+    name: str, area: str, reviews: list[str], attributes: dict | None = None
+) -> dict | None:
     from groq import Groq
 
     api_key = os.environ.get("GROQ_API_KEY")
@@ -633,7 +721,7 @@ def _call_groq(name: str, area: str, reviews: list[str]) -> dict | None:
         model=GROQ_MODEL,
         messages=[
             {"role": "system", "content": _SYSTEM},
-            {"role": "user", "content": _build_prompt(name, area, reviews)},
+            {"role": "user", "content": _build_prompt(name, area, reviews, attributes)},
         ],
         temperature=0.2,
         response_format={"type": "json_object"},  # Groq supports OpenAI-compat JSON mode
@@ -642,7 +730,9 @@ def _call_groq(name: str, area: str, reviews: list[str]) -> dict | None:
     return _parse_json_response(resp.choices[0].message.content)
 
 
-def _call_gemini(name: str, area: str, reviews: list[str]) -> dict | None:
+def _call_gemini(
+    name: str, area: str, reviews: list[str], attributes: dict | None = None
+) -> dict | None:
     import google.generativeai as genai
 
     api_key = os.environ.get("GEMINI_API_KEY")
@@ -650,11 +740,15 @@ def _call_gemini(name: str, area: str, reviews: list[str]) -> dict | None:
         raise RuntimeError("GEMINI_API_KEY env var not set")
     genai.configure(api_key=api_key)
     model = genai.GenerativeModel(GEMINI_MODEL)
-    response = model.generate_content(_SYSTEM + "\n\n" + _build_prompt(name, area, reviews))
+    response = model.generate_content(
+        _SYSTEM + "\n\n" + _build_prompt(name, area, reviews, attributes)
+    )
     return _parse_json_response(getattr(response, "text", "") or "")
 
 
-def _call_anthropic(name: str, area: str, reviews: list[str]) -> dict | None:
+def _call_anthropic(
+    name: str, area: str, reviews: list[str], attributes: dict | None = None
+) -> dict | None:
     import anthropic
 
     api_key = os.environ.get("ANTHROPIC_API_KEY")
@@ -688,7 +782,7 @@ def _call_anthropic(name: str, area: str, reviews: list[str]) -> dict | None:
                     },
                     {
                         "type": "text",
-                        "text": _dynamic_suffix(name, area, reviews),
+                        "text": _dynamic_suffix(name, area, reviews, attributes),
                         # No cache_control — this block is restaurant-specific
                     },
                 ],
@@ -708,8 +802,16 @@ def enrich_restaurant(
     reviews: list[str],
     review_ids: list[str] | None = None,
     provider: str | None = None,
+    attributes: dict | None = None,
 ) -> EnrichedAttributes:
-    """Enrich a restaurant from its review text. Provider falls back to env."""
+    """Enrich a restaurant from its review text. Provider falls back to env.
+
+    `attributes` is Google's clean ground-truth panel
+    (`sources.google.attributes`, parsed by `parse_about`). When supplied it is
+    injected into the prompt as KNOWN FACTS so the LLM corroborates rather than
+    guesses dietary / alcohol / accessibility / ambience / kid-friendly. Absent
+    → the prompt is unchanged (graceful degradation).
+    """
     provider = (provider or _current_provider()).lower()
     model_tag = (
         ANTHROPIC_MODEL if provider == "anthropic"
@@ -722,11 +824,11 @@ def enrich_restaurant(
 
     try:
         if provider == "anthropic":
-            data = _call_anthropic(name, area, reviews)
+            data = _call_anthropic(name, area, reviews, attributes)
         elif provider == "groq":
-            data = _call_groq(name, area, reviews)
+            data = _call_groq(name, area, reviews, attributes)
         elif provider == "gemini":
-            data = _call_gemini(name, area, reviews)
+            data = _call_gemini(name, area, reviews, attributes)
         else:
             raise RuntimeError(f"unknown ENRICH_PROVIDER: {provider}")
     except RuntimeError:

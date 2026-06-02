@@ -102,6 +102,11 @@ async def process_one(db, doc: dict, dry_run: bool) -> bool:
     reviews, ids = _reviews_from_doc(doc)
     name = doc.get("name", "?")
     area = doc.get("area", "?")
+    # Google ground-truth panel (parsed by parse_about during dedup). Absent on
+    # most docs until the about-backfill runs — enrich degrades gracefully.
+    attributes = (
+        (doc.get("sources") or {}).get("google", {}).get("attributes")
+    )
     try:
         # enrich_restaurant is synchronous and calls the Anthropic SDK which
         # blocks for ~2-3s per call. Running it directly in the async loop
@@ -110,7 +115,8 @@ async def process_one(db, doc: dict, dry_run: bool) -> bool:
         # asyncio.to_thread offloads to a thread pool so the loop stays
         # responsive and Semaphore(concurrency) actually parallelises.
         attrs = await asyncio.to_thread(
-            enrich_restaurant, name, area, reviews, review_ids=ids
+            enrich_restaurant, name, area, reviews,
+            review_ids=ids, attributes=attributes,
         )
     except Exception as e:
         log.warning("enrich failed for %s: %s", doc.get("finderSlug"), e)

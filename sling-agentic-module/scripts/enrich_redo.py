@@ -87,11 +87,15 @@ async def process_one(db, doc: dict, dry_run: bool) -> bool:
     reviews, ids = _reviews_from_doc(doc)
     name = doc.get("name", "?")
     area = doc.get("area", "?")
+    attributes = (
+        (doc.get("sources") or {}).get("google", {}).get("attributes")
+    )
     try:
         # See enrich_pending.py — offload the sync SDK call to a thread so the
         # Semaphore-bound parallel coroutines actually run concurrently.
         attrs = await asyncio.to_thread(
-            enrich_restaurant, name, area, reviews, review_ids=ids
+            enrich_restaurant, name, area, reviews,
+            review_ids=ids, attributes=attributes,
         )
     except Exception as e:
         log.warning("enrich failed for %s: %s", doc.get("finderSlug"), e)
