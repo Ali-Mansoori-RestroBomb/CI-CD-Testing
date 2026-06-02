@@ -1,0 +1,123 @@
+# Restaurant Finder — Security Hardening (OWASP + DPDP) — Design
+
+**Date:** 2026-06-02 · **Status:** approved (brainstorm) → writing-plans next
+**Scope:** the public-facing Finder surface (PWA + `/finder/*` brain endpoints + Node proxy) for a **public launch**, plus app-wide issues the audit surfaced. Grounded in a 4-domain code audit (access-control, injection/secrets/SSRF, DPDP privacy, client-exposure/DoS), findings verified against live code 2026-06-02.
+
+## Goal
+
+Make the Finder safe to launch publicly and to get popular — hostile-traffic-ready and **DPDP Act 2023 compliant** — without breaking the friction-free anonymous funnel that makes it viral. Harden against the OWASP Top 10, stop the cost-amplification DoS, fix the network-tab over-exposure, and add the consent/rights/retention machinery DPDP requires.
+
+## Locked decisions (brainstorm 2026-06-02)
+
+- **Anonymous-first, NO login gate.** DPDP compliance comes from consent + rights + retention + security, not from accounts. The device-id is the data-subject's handle; rights are honored device-scoped. Login stays the optional "Your Plate" hook. (Preserves the viral model.)
+- **Consent:** first-run itemized, purpose-specific consent screen + Settings toggles. Location & analytics blocked until accepted. NOT a TOS-acceptance checkbox (DPDP requires specific, informed, free, unambiguous consent).
+- **LLM disclosure:** disclose by **category** ("third-party AI providers"), no brand names in the consent UI; name them with flexibility ("including such as Anthropic, OpenAI") only in the Privacy Policy; **minimize the LLM payload** (send search text only — never identity/location). Do NOT hide that external AI is involved.
+- **Cross-border:** disclose that data is stored on Atlas/Supabase possibly outside India; provision **India-region** clusters (infra task).
+- **Cost-cap behavior:** global daily LLM token/cost cap → **degrade gracefully to the existing rules-parser**, not hard-block.
+- **Retention:** 90 days raw PII (queries, location-tagged events, feedback) via a real DELETE/purge job, then aggregate-only.
+
+## Verified findings (live code, 2026-06-02)
+- `finder-pwa` has **zero** consent/privacy/opt-out UI.
+- "90-day retention" in `00013_finder_kpi_views.sql` is only a **view read-filter** — there is **no purge job**; raw PII is retained indefinitely.
+- **No daily LLM cost cap** anywhere in the finder path; `/recommend` + `/concierge` share one 60/min **per-IP** limiter (`server/src/app.js:171`); `RecommendRequest.rawQuery` has `min_length=1` and **no `max_length`** (`models/finder.py:148`).
+- No HTTP access logger (confirmed; CLAUDE.md).
+- `build_base_filter` uses `re.escape()` (public path safe from NoSQL injection); `owner_tools.py:74` (`query_orders` dish_name) uses an **unescaped `$regex`** (owner-authenticated, lower exploitability).
+- Responses expose `query_struct` / `near_miss` / `relaxed` / model name; `/finder/restaurant/{slug}` returns the raw Mongo doc and is enumerable.
+
+---
+
+## Architecture of the hardening
+
+Three priority tiers. **P0 = launch blockers** (must ship before any public push). P1 = hardening (soon after). P2 = defense-in-depth.
+
+Changes land across: `finder-pwa/` (consent UI, settings, data-rights), `sling-agentic-module/` (endpoints, payload minimization, response stripping, purge job, retention), `server/` (rate-limits, cost-cap relay, access logging, header/CORS/CSP, timing-safe compares), and `supabase/migrations/` (purge job, sensitive-field handling).
+
+---
+
+## P0 — LAUNCH BLOCKERS
+
+### DPDP-1 · Consent & transparency (DPDP §5/§6/§8)
+- **First-run consent screen** in the PWA (before any `track()` or geolocation): plain-language, itemized, purpose-specific toggles —
+  - "Search understanding — we send your **search text** (not your identity or location) to trusted third-party **AI providers** to understand it." (required to use the AI features)
+  - "Location — to find places near you." (optional; geolocation blocked until ON)
+  - "Improve the app — anonymous usage analytics." (optional)
+  - Links to **Privacy Policy** + **Terms**. Persist `finder_consent` (versioned) in localStorage; re-prompt on version bump.
+- **Settings page** with the same toggles (withdraw consent = stop the corresponding processing).
+- **Privacy Policy + Terms pages** (static routes or hosted): what's collected, purposes, **sub-processors with flexibility wording** (AI providers including such as Anthropic/OpenAI; MongoDB Atlas; Supabase; Google Maps source data), **cross-border notice**, retention (90d), rights + grievance contact (`privacy@restrobomb.com`), children (13+).
+- **Gating:** all `track()`/event calls and `navigator.geolocation` are no-ops unless the matching consent is ON.
+- **Acceptance:** fresh browser → consent screen blocks tracking; declining analytics → no `/finder/events`; declining location → no geolocation prompt; the screen names no LLM brand; PP names them with "including" wording.
+
+### DPDP-2 · LLM payload minimization (DPDP §6 data minimization)
+- Before any LLM call in the finder path (`query_understanding.understand`, `concierge`), ensure the payload contains **only the search/message text** — **strip device-id, lat/lng, session-id, any identity**. Audit every `messages.create(...)` in the finder path; pass text only.
+- **Acceptance:** a unit/integration test asserts the prompt/body sent to the LLM client contains no device-id / coordinates / session-id.
+
+### DPDP-3 · Data-subject rights + retention (DPDP §3(c)/§11)
+- **Endpoints** (device-scoped, anonymous-friendly): `POST /finder/me/export` (return all data tied to the caller's device-id as JSON) and `POST /finder/me/delete` (purge all rows for that device-id across Supabase + Mongo `finder_sessions`/`finder_groups`). Surfaced in PWA Settings ("Download my data" / "Delete my data").
+- **Retention purge job:** a real scheduled DELETE (pg_cron if enabled, else a documented cron/edge-function) removing raw rows older than **90 days** from `finder_events`, `finder_feedback_events`, `finder_recommendation_log` (raw_query especially); keep only anonymized aggregates. Verify it actually runs (not just a view filter).
+- **Sensitive data:** treat allergens (health), dietary (jain/halal → religion), and location as sensitive — minimize, never log in plaintext app logs, include in the purge.
+- **Acceptance:** create test data on a device-id → `/me/export` returns it → `/me/delete` removes it everywhere → re-export is empty. The purge job deletes a >90-day-old seeded row.
+
+### DoS-1 · Cost-amplification + abuse caps (OWASP A04)
+- **Global daily LLM budget cap** for the finder path (env `FINDER_DAILY_LLM_TOKENS` / cost): track tokens used; when exceeded, `understand()`/concierge **degrade to the deterministic rules parser** (already exists) and the concierge shows a "high demand — simplified mode" notice. Shared across workers (Redis counter, since the in-memory limiter is per-process and useless at scale).
+- **Tighter, separate rate-limits** at the Node proxy: `/finder/recommend` ~10/min/IP, `/finder/concierge` ~5/min/IP (separate limiters, not the shared 60), keep others at the existing limit. Cap **concurrent SSE** streams per IP (e.g. 3) + a global ceiling.
+- **Input caps:** `RecommendRequest.rawQuery` → `max_length=200`; confirm `/trending?limit` hard-capped server-side (≤50); reject oversized bodies (the 32KB finder guard stays).
+- **Acceptance:** load test — hammering `/recommend` past the cap returns rules-parsed results (no LLM call, HTTP 200), daily token counter stops climbing; >200-char `rawQuery` → 422; >3 concurrent SSE from one IP → rejected.
+
+### EXPOSURE-1 · Strip response internals + lock the detail endpoint (OWASP A01/A05)
+- **Strip from `/finder/recommend` (+ concierge card) responses:** `query_struct`, `near_miss`, `relaxed`, internal `_score`, and the model name in concierge `status` events. Keep user-facing: pick, backups, why, confidence, bookingUrls. (Audit confirms `near_miss`/`relaxed` are unconsumed by the PWA — safe to drop.)
+- **`/finder/restaurant/{slug}`:** whitelist only rendered fields (name, area, cuisines, rating, reviewCount, dishes, whyLine, hours, bookingUrls, photo); **strip** `sources.*` raw, `attributes.enrichment` internals, placeId/raw geo (compute bookingUrls server-side without leaking placeId). Add a per-IP rate-limit (e.g. 60/min) to blunt catalog enumeration.
+- **Acceptance:** a response-shape test asserts the stripped fields are absent; `/restaurant/{slug}` returns only the whitelist; rapid slug enumeration is rate-limited.
+
+### OBS-1 · Access logging + minimal alerting (OWASP A09)
+- Add an HTTP access logger (Morgan/structured) on the Node server — method, path, status, IP, latency — **with secret/PII redaction** (never log the Dyno token-in-path, Authorization, raw query text). Skip health checks.
+- Log + count: rate-limit hits, cost-cap-degrade events, auth failures. A simple threshold alert (log line / webhook) on spend-cap breach or a feedback-flood spike.
+- **Acceptance:** requests appear in the access log; tokens/queries are redacted; a rate-limit hit is logged.
+
+---
+
+## P1 — HARDENING (soon after launch)
+
+- **Secrets compare:** replace `!==` with `crypto.timingSafeEqual` for `BRAIN_INTERNAL_SECRET` and the finder admin token; rate-limit `/finder/admin/*`.
+- **JWT:** enforce `JWT_SECRET` length ≥ 32 at startup; reduce default expiry (7d → shorter) + revocation list (Redis) on logout.
+- **CORS/CSP:** replace `*.PWA_DOMAIN` wildcard with an explicit subdomain allowlist; add finder origin to CSP `connectSrc`; drop `'unsafe-inline'` from scriptSrc (nonces/hashes); ensure HSTS.
+- **Dyno token:** move from URL path to `Authorization`/header; ensure logger redacts it.
+- **Children (DPDP §10):** a 13+ age-confirmation on first run (checkbox); document the parental-consent gap for under-13.
+- **Abuse:** feedback cooldown (1 per restaurant per device per window) + keep distinct-user counting (audit C2) + anomaly alert on feedback floods.
+- **owner_tools `$regex`:** `re.escape` the `dish_name` (owner path) — close the one injection the audit found.
+
+## P2 — DEFENSE-IN-DEPTH
+
+- **Encryption at rest** for the most sensitive PII columns (raw_query, location) — app-level AES (reuse `PAYMENT_ENCRYPTION_KEY` pattern) or Supabase TDE.
+- **Dependency audit:** `npm audit` (server + finder-pwa) + `pip-audit` (brain); pin/upgrade; ensure lockfiles committed.
+- **Breach-response runbook** (`BREACH_RESPONSE.md`): 72h notification path, contacts, user-comms template (DPDP §8(2)).
+- **Secret-rotation policy** (Anthropic/OpenAI/Supabase service key/JWT) + the still-pending **OpenAI key rotation** from earlier.
+- **Reverse-proxy `X-Forwarded-For`** hardening so the IP rate-limit can't be spoofed; document the Nginx/proxy config.
+- **India-region** data residency for Atlas + Supabase (infra).
+
+---
+
+## Error handling & degradation
+- Cost-cap hit → rules-parser fallback (no user-visible failure); concierge → simplified-mode notice.
+- Consent declined → app still works for the non-gated parts; AI features that require the search-understanding consent show a clear "enable AI search in settings" state.
+- Purge job failure → alert; never silently stop deleting.
+- `/me/delete` is idempotent; partial failures retried; returns what was deleted.
+
+## Testing
+- **DPDP:** consent gating (no tracking/geo pre-consent); export returns the device's data; delete purges it everywhere; purge job deletes >90-day rows; LLM-payload test asserts no identity/location in the outbound prompt.
+- **DoS:** cost-cap degrade test (LLM not called past cap, HTTP 200 rules result); per-endpoint rate-limit tests; `rawQuery max_length`; SSE concurrency cap.
+- **Exposure:** response-shape tests (stripped internals absent); `/restaurant/{slug}` whitelist; enumeration rate-limit.
+- **Obs/secrets:** access-log redaction test; `timingSafeEqual` path; JWT length enforcement.
+- **Regression:** the existing finder suites stay green; no behavior change for a normal consented user.
+
+## Non-goals
+- No login/accounts (anonymous-first is a locked decision; "Your Plate" login is separate).
+- No full WAF / DDoS-scrubbing appliance (rely on rate-limits + cost-cap + the host/CDN's network-layer protection; document the recommendation to front with Cloudflare/host DDoS protection).
+- Not re-architecting auth for the owner/superadmin app (the audit found it generally sound); only the specific P1 secret-compare/JWT items.
+- No formal legal review substitute — this is engineering-grade DPDP alignment; a lawyer should sign off the Privacy Policy/Terms copy before launch.
+
+## Risks / mitigations
+- **Consent friction hurts the funnel** → keep it one-screen, itemized, with optional toggles defaulted thoughtfully (only the AI-search consent is required to use AI features; location/analytics optional).
+- **Cost-cap too low → degrades real users** → make it generous + env-tunable; degrade (not block) so the app never goes down.
+- **Purge job not running (pg_cron disabled)** → verify at deploy; fallback to an external scheduler/edge function; monitor.
+- **"Hiding" the LLM vendors mis-implemented as concealment** → the spec is explicit: category disclosure + minimization, never concealment; PP names them with flexibility wording.
+- **Legal nuance** → engineering aligns to DPDP; final PP/Terms wording needs a lawyer's pass (flagged, not a code blocker).
