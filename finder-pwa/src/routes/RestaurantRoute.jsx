@@ -58,6 +58,13 @@ export default function RestaurantRoute() {
   }, [api, slug])
 
   const enriched = doc?.attributes || {}
+  // Deep-dive review synthesis (folded enrichment; null until the v7 run). Read
+  // once and guard every access — the page must render fine when this is null.
+  const rs = doc?.reviewSynthesis || null
+  // "what to order" fallback chain: synthesis dishes → must_try_dish + signature_dishes chips.
+  const fallbackDishes = (enriched.must_try_dish ? [enriched.must_try_dish] : [])
+    .concat(enriched.signature_dishes || [])
+    .slice(0, 6)
   // A4 (EXPOSURE-1): the detail endpoint now returns a whitelisted `google`
   // sub-object (no raw sources/placeId/enrichment internals). Fall back to the
   // legacy sources.google shape for safety during rollout.
@@ -282,6 +289,86 @@ export default function RestaurantRoute() {
           </div>
         )}
 
+        {/* ── Deep-dive: What to order — synthesis dishes first, enrichment chips as fallback */}
+        {(rs?.whatToOrder?.length > 0 || fallbackDishes.length > 0) && (
+          <div className="mt-7">
+            <p className="text-micro font-mono uppercase tracking-[0.22em] text-acid mb-3">
+              ↓ what to order
+            </p>
+            {rs?.whatToOrder?.length > 0 ? (
+              <ul className="space-y-2.5">
+                {rs.whatToOrder.map((d, i) => (
+                  <li key={i} className="text-lead leading-snug">
+                    <span className="text-cream font-semibold">{d.dish}</span>
+                    {d.why ? <span className="text-cream-muted"> — {d.why}</span> : null}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {fallbackDishes.map((d, i) => (
+                  <span
+                    key={i}
+                    className="px-3 py-1.5 rounded-chip bg-canvas-700 text-cream text-caption capitalize"
+                    style={{ border: '1px solid rgba(196,255,0,0.35)' }}
+                  >
+                    {d}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ── Deep-dive: What people say — distilled synthesis + Google reviews deep-link */}
+        {rs?.whatPeopleSay && (
+          <div className="mt-7">
+            <p className="text-micro font-mono uppercase tracking-[0.22em] text-acid mb-3">
+              ↓ what people say
+            </p>
+            <p className="text-lead text-cream-muted leading-snug">
+              {rs.whatPeopleSay}
+            </p>
+            <p className="mt-2 text-caption font-mono uppercase tracking-[0.16em] text-cream-dim">
+              — distilled from {(rs.basedOnReviewCount || google.reviewCount)
+                ? (rs.basedOnReviewCount || google.reviewCount).toLocaleString('en-IN')
+                : 'many'} reviews
+            </p>
+            {doc.googleReviewsUrl && (
+              <a
+                href={doc.googleReviewsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => track('action_google_reviews', { restaurantId: slug, slug: doc.slug })}
+                className="sticker !py-2 !px-3 bg-canvas-700 text-cream inline-flex mt-3"
+                style={{ '--sticker-tilt': '-2deg' }}
+              >
+                read reviews on Google ↗
+              </a>
+            )}
+          </div>
+        )}
+
+        {/* ── Deep-dive: Heads-up — subtle caveat chips */}
+        {rs?.headsUp?.length > 0 && (
+          <div className="mt-7">
+            <p className="text-micro font-mono uppercase tracking-[0.22em] text-cream-dim mb-3">
+              ↓ heads-up
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {rs.headsUp.map((h, i) => (
+                <span
+                  key={i}
+                  className="px-3 py-1.5 rounded-chip bg-canvas-800 text-cream-muted text-caption"
+                  style={{ border: '1px solid #333333' }}
+                >
+                  {h}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Photo gallery — 2nd through Nth photo as side-scroll rail */}
         <PhotoGallery photos={google.photoUrls} name={doc.name} />
 
@@ -388,29 +475,6 @@ export default function RestaurantRoute() {
           )}
         </div>
 
-        {/* Top reviews preview */}
-        {google.reviews?.length > 0 && phase !== 'shared' && (
-          <div className="mt-12">
-            <p className="text-micro font-mono uppercase tracking-[0.22em] text-cream-dim mb-3">
-              ↓ what people say
-            </p>
-            <div className="space-y-3">
-              {google.reviews.slice(0, 3).map((r, i) => (
-                <blockquote
-                  key={i}
-                  className="surface px-5 py-4 text-cream"
-                >
-                  <p className="text-caption font-mono uppercase tracking-[0.16em] text-cream-dim mb-1.5">
-                    {r.author || 'a diner'} · {'★'.repeat(r.rating || 0)}
-                  </p>
-                  <p className="text-body leading-snug text-cream-muted line-clamp-4">
-                    {r.text}
-                  </p>
-                </blockquote>
-              ))}
-            </div>
-          </div>
-        )}
       </div>
 
       {showLogin && (
