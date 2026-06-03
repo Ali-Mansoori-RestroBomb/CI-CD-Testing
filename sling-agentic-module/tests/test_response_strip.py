@@ -22,7 +22,7 @@ from src.models.finder import (
 from src.services.finder.response_utils import public_recommend_dict
 
 
-def _fake_response(*, with_near_miss: bool = False, with_relaxed: bool = True) -> RecommendResponse:
+def _fake_response(*, with_near_miss: bool = False, with_relaxed: bool = True, value_intent: bool = False) -> RecommendResponse:
     pick = RestaurantOut(
         slug="s1", name="R1", area="Bandra", cuisines=["Indian"], priceBand="mid"
     )
@@ -43,7 +43,7 @@ def _fake_response(*, with_near_miss: bool = False, with_relaxed: bool = True) -
         recId=42,
         no_match=None,
         alternatives=[],
-        query_struct=StructuredQuery(raw="biryani in bandra"),
+        query_struct=StructuredQuery(raw="biryani in bandra", value_intent=value_intent),
         near_miss=near_miss,
         relaxed=["budget +50%"] if with_relaxed else [],
     )
@@ -174,6 +174,24 @@ def test_public_recommend_dict_tolerates_empty_near_miss():
     resp = _fake_response(with_near_miss=False)
     d = public_recommend_dict(resp)
     assert d["near_miss"] == []
+
+
+# ── Best Value (2026-06-03): valueIntent flag surfaced for the 🪙 badge ────────
+
+def test_public_recommend_dict_includes_value_intent_when_set():
+    """valueIntent must be True when the query had value_intent (paisa-vasool)."""
+    resp = _fake_response(value_intent=True)
+    d = public_recommend_dict(resp)
+    assert d["valueIntent"] is True
+    # query_struct itself is still stripped
+    assert "query_struct" not in d
+
+
+def test_public_recommend_dict_value_intent_false_by_default():
+    """valueIntent must default to False (and be present) for non-value queries."""
+    resp = _fake_response(value_intent=False)
+    d = public_recommend_dict(resp)
+    assert d["valueIntent"] is False
 
 
 # ── Fix 2: concierge card uses the same helper ────────────────────────────────
