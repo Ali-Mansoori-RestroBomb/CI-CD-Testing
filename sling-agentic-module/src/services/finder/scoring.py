@@ -243,6 +243,11 @@ NICE_AMBIENCE = {"cozy", "aesthetic", "romantic", "classy", "chill"}
 # ── Layer 2 — Trust scoring weights (per spec) ─────────────────────────
 DISH_MATCH_WEIGHT = 3.0
 SPECIALTY_MATCH_WEIGHT = 2.5
+# Broad-cuisine match (italian/chinese/north indian/…) — additive REWARD that
+# complements the multiplicative relevance gate below. Substring match of a
+# query cuisine_token against the doc's Google category string ("Italian
+# restaurant"). Part B (2026-06-03 relevance-gate fix).
+CUISINE_MATCH_WEIGHT = 2.5
 REVIEW_SPECIFICITY_WEIGHT = 2.0
 CROSS_SOURCE_CONSENSUS_WEIGHT = 1.5
 ORGANIC_BUZZ_WEIGHT = 1.5
@@ -251,6 +256,17 @@ FIRST_PARTY_LIFT_WEIGHT = 2.0
 PROMO_PENALTY = -2.0
 GENERIC_REVIEWS_PENALTY = -1.0
 SINGLE_SOURCE_PENALTY = -0.5
+
+# ── Part B (2026-06-03) — multiplicative RELEVANCE GATE ────────────────
+# Relevance must GATE quality, not just add to it. The flat additive sum is
+# dominated by ~14–16 of always-on quality weight (genuine_love, bayes,
+# footfall, review_specificity, first_party…), so on a food/cuisine ask the
+# winner was decided by quality alone and could be entirely off-cuisine (a
+# North Indian place winning a "cheesy"/"italian" query). _relevance_factor
+# multiplies the quality/relevance composite: 1.0 when the doc matches the
+# food intent (or the query carries NO food intent — vague/value/premium are
+# untouched), REL_GATE_FLOOR when there IS food intent and the doc misses it.
+REL_GATE_FLOOR = 0.35
 
 # ── Layer 3 — Indian context weights (per spec) ────────────────────────
 OCCASION_FIT_WEIGHT = 1.5
@@ -628,6 +644,40 @@ def _footfall_lift(sources: dict) -> float:
     return max(0.0, min(1.0, (sum(peaks) / len(peaks)) / 100.0))
 
 
+def _relevance_factor(doc: dict, q: StructuredQuery) -> float:
+    """Multiplicative relevance gate in [REL_GATE_FLOOR, 1.0].
+
+    1.0 (no gate) when the query carries NO food/cuisine/dish intent — vague,
+    value ("paisa-vasool"), premium ("fine dining"), occasion, fraud-probe
+    queries are UNTOUCHED so quality + vibe decide exactly as before.
+
+    When the query DOES express food intent (a cuisine_token, a
+    signature_dish_token, or an explicit specialty_cuisine_token):
+      • 1.0 if the doc matches on ANY of dish / broad-cuisine / specialty
+      • REL_GATE_FLOOR (0.35) otherwise — demoted but still present, so thin
+        areas don't collapse to no_match.
+    """
+    dish_tokens = {d.lower() for d in (getattr(q, "signature_dish_tokens", None) or []) if d}
+    cuis_tokens = {c.lower() for c in (getattr(q, "cuisine_tokens", None) or []) if c}
+    specialty = getattr(q, "specialty_cuisine_token", None)
+    has_food_intent = bool(dish_tokens or cuis_tokens or specialty)
+    if not has_food_intent:
+        return 1.0  # vague / value / premium / non-food query → no gate
+
+    attrs = doc.get("attributes") or {}
+    doc_dishes = {d.lower() for d in (attrs.get("signature_dishes") or []) if d}
+    doc_cuis = " ".join(doc.get("cuisines") or []).lower()
+    doc_specialty = attrs.get("specialty_cuisine")
+
+    dish_hit = bool(dish_tokens & doc_dishes)
+    # substring match — "italian" in "italian restaurant", "pizza" in "pizza restaurant"
+    cuis_hit = any(c in doc_cuis for c in cuis_tokens)
+    spec_hit = bool(specialty and doc_specialty == specialty)
+    if dish_hit or cuis_hit or spec_hit:
+        return 1.0  # strong match
+    return REL_GATE_FLOOR  # food intent present, doc misses → demoted to floor
+
+
 def _score_components(attrs: dict, sources: dict, q: StructuredQuery, slug: str, doc: dict) -> dict[str, float]:
     """Compute the raw component dict for one doc."""
     comps: dict[str, float] = {}
@@ -641,6 +691,13 @@ def _score_components(attrs: dict, sources: dict, q: StructuredQuery, slug: str,
     comps["specialty_match"] = 1.0 if (
         q.specialty_cuisine_token and doc_specialty == q.specialty_cuisine_token
     ) else 0.0
+
+    # Part B — broad-cuisine match. Substring match of any query cuisine_token
+    # against the doc's Google category string ("Italian restaurant"). Additive
+    # REWARD that complements the multiplicative relevance gate.
+    q_cuis = {c.lower() for c in (q.cuisine_tokens or []) if c}
+    doc_cuis_str = " ".join(doc.get("cuisines") or []).lower()
+    comps["cuisine_match"] = 1.0 if any(c in doc_cuis_str for c in q_cuis) else 0.0
 
     # review_specificity — the spec wants "% of reviews that name a signature
     # dish", which needs review-text mining (roadmap A1.4, not yet built).
@@ -836,6 +893,7 @@ def score_one(
     trust = (
         DISH_MATCH_WEIGHT * comps["dish_match"]
         + SPECIALTY_MATCH_WEIGHT * comps["specialty_match"]
+        + CUISINE_MATCH_WEIGHT * comps["cuisine_match"]
         + REVIEW_SPECIFICITY_WEIGHT * comps["review_specificity"]
         + CROSS_SOURCE_CONSENSUS_WEIGHT * comps["cross_source_consensus"]
         + ORGANIC_BUZZ_WEIGHT * comps["organic_buzz"]
@@ -863,37 +921,28 @@ def score_one(
 
     # Apply enrichment confidence multiplier — noisy enrichments dampen.
     enrich_conf = (attrs.get("enrichment") or {}).get("confidence", 0.5)
-    score = raw_score * max(0.3, float(enrich_conf or 0.5))
-
-    # v3.2 — distance factor is added AFTER the confidence multiplier so
-    # it doesn't get dampened. Being 500m away is a strong signal regardless
-    # of how confident the LLM was about the place's vibe.
-    score += dist_factor
-
-    # v3.2b — festival boost also added post-confidence. Calendar-aware
-    # signal is real signal — shouldn't get dampened by LLM uncertainty.
-    score += festival_factor
+    composite = raw_score * max(0.3, float(enrich_conf or 0.5))
 
     # Rooftop ask → boost venues that read as rooftop (post-confidence).
     rooftop_factor = _rooftop_boost(doc, q)
-    score += rooftop_factor
+    composite += rooftop_factor
 
     # Spicy ask → boost spice-forward cuisines (post-confidence). Lets a flavour
     # refinement ('spicy') actually move the ranking instead of being dropped.
     flavor_factor = _flavor_boost(doc, q)
-    score += flavor_factor
+    composite += flavor_factor
 
     # Sweet ask → boost dessert-forward venues (post-confidence). Mirrors the
     # spicy boost for sweet intents like "ice cream" or "dessert".
     sweet_factor = _sweet_boost(doc, q)
-    score += sweet_factor
+    composite += sweet_factor
 
     # P0.2 — occasion vibe fit (post-confidence). Revives the dead occasion_fit()
     # vibe scorer into the live path, keyed on q.occasion (date/friends/etc.).
     # Distinct from comps["occasion_fit"] which keys on q.indian_occasion.
     # Neutral when q.occasion is None; weight 1.5.
     occasion_vibe_factor = OCCASION_VIBE_WEIGHT * _occasion_vibe_factor(attrs, q)
-    score += occasion_vibe_factor
+    composite += occasion_vibe_factor
 
     # P4 — dual-axis ranking (post-confidence). Two independent axes:
     # - experience_fit: fine-dining/occasion/romantic intent × doc serves_as/ambience
@@ -905,7 +954,7 @@ def score_one(
     # non-value queries are entirely unaffected.
     value_factor = VALUE_FIT_WEIGHT * comps["value_fit"]
     vibe_mismatch_factor = VIBE_MISMATCH_WEIGHT * comps["vibe_mismatch"]
-    score += experience_factor + price_factor + value_factor + vibe_mismatch_factor
+    composite += experience_factor + price_factor + value_factor + vibe_mismatch_factor
 
     # Stage C deterministic fake-resistance + quality floor — added AFTER the
     # confidence multiplier (like distance/festival): these come from rating,
@@ -917,12 +966,35 @@ def score_one(
         + GAP_DISCOUNT_WEIGHT * comps["gap_discount"]
         + DISTRIBUTION_PENALTY_WEIGHT * comps["distribution_penalty"]
     )
-    score += ri_factor
+    composite += ri_factor
+
+    # Part B — multiplicative RELEVANCE GATE. The composite above is the
+    # "how good + how matching" sum (trust + indian_context + rooftop/flavor/
+    # sweet/occasion-vibe/dual-axis + review_intelligence). On a food/cuisine
+    # ask, gate it: a doc that misses the cuisine/dish intent is multiplied by
+    # REL_GATE_FLOOR (0.35), so an irrelevant-but-high-quality place can no
+    # longer bulldoze a relevant moderate one. Vague / value / premium / fraud
+    # queries carry no food intent → rel == 1.0 → composite is UNCHANGED.
+    rel = _relevance_factor(doc, q)
+    comps["relevance_factor"] = rel
+    score = rel * composite
+
+    # v3.2 — distance factor added AFTER the gate (and confidence multiplier):
+    # proximity is situational, not a quality/relevance signal — being 500m
+    # away is a strong reason to surface a place regardless of cuisine fit, so
+    # it must not be gated down to the floor.
+    score += dist_factor
+
+    # v3.2b — festival boost also stays UNGATED and post-confidence. A
+    # calendar-aware signal is real, situational signal, independent of how
+    # well the doc matches the food/cuisine intent.
+    score += festival_factor
 
     return {
         "score": score,
         "trust": trust,
         "indian_context": indian_context,
+        "relevance_factor": rel,
         "distance_factor": dist_factor,
         "distance_km": distance_km,
         "festival_boost": festival_factor,
