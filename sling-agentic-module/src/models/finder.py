@@ -324,6 +324,8 @@ EventType = Literal[
     "trending_viewed", "trending_clicked",
     "coverage_miss", "waitlist_joined", "login_prompt_shown", "login_completed",
     "concierge_opened", "concierge_message", "concierge_pick",
+    # Group Decision (B3) funnel — front-door tap → group created.
+    "group_start", "group_created",
 ]
 
 

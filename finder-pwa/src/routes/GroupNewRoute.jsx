@@ -2,7 +2,7 @@
 // creator's own prefs. POST /group → { shortCode } → navigate to the group room
 // and surface a share action (Web Share API → wa.me fallback).
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useLocation } from 'react-router-dom'
 import { useFinderAPI } from '../hooks/useFinderAPI'
 import { PrefsForm } from '../components/group/PrefsForm'
 import { track } from '../lib/track'
@@ -19,8 +19,12 @@ const OCCASIONS = [
 export default function GroupNewRoute() {
   const api = useFinderAPI()
   const nav = useNavigate()
+  const location = useLocation()
 
-  const [area, setArea] = useState('')
+  // Pre-fill the area when arriving from a pick card ("👥 ask the group" passes
+  // the pick's area in router state) so the form opens ready to share.
+  const [area, setArea] = useState(() =>
+    typeof location.state?.area === 'string' ? location.state.area : '')
   const [occasion, setOccasion] = useState('friends')
   const [prefs, setPrefs] = useState({
     username: '',

@@ -13,7 +13,7 @@ function isReturning() {
   catch { return false }
 }
 
-export function CinematicWelcome({ onSubmitQuery, onStartGuided, city = 'mumbai', initialQuery = '' }) {
+export function CinematicWelcome({ onSubmitQuery, onStartGuided, onAskGroup = () => {}, city = 'mumbai', initialQuery = '' }) {
   const [q, setQ] = useState(initialQuery)
   const [returning, setReturning] = useState(true)
 
@@ -95,6 +95,27 @@ export function CinematicWelcome({ onSubmitQuery, onStartGuided, city = 'mumbai'
             ~3.5k spots
           </span>
         </div>
+      </div>
+
+      {/* Group decision — the front door to the "ask the group" viral loop.
+          Mirrors the magenta brand of GroupNewRoute's "group decision" sticker. */}
+      <div className="relative z-10 px-5 mt-3 mb-3">
+        <button
+          onClick={onAskGroup}
+          className="surface w-full px-4 py-3 flex items-center justify-between gap-3 text-left"
+        >
+          <span className="flex-1 min-h-[44px] flex flex-col justify-center">
+            <span className="display text-h3 lowercase tight leading-none">
+              👥 decide together
+            </span>
+            <span className="block text-micro font-mono uppercase tracking-[0.18em] text-cream-dim mt-1">
+              with friends · share a link
+            </span>
+          </span>
+          <span className="shrink-0 sticker bg-magenta text-cream" style={{ '--sticker-tilt': '3deg' }}>
+            group
+          </span>
+        </button>
       </div>
 
       <footer className="relative z-10 px-5 pb-5 pt-1 flex items-center justify-between text-micro font-mono uppercase tracking-[0.2em] text-cream-dim">

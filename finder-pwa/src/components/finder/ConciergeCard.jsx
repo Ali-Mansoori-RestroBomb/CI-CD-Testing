@@ -109,6 +109,16 @@ export function ConciergeCard({ rec, onReject }) {
             className="btn-pill bg-flame text-canvas text-caption px-3 py-1.5">
             ↑ share to story
           </button>
+          {/* Ask the group — the B3 viral loop's front door, pre-seeded with this
+              pick's area so the group form opens ready to share. */}
+          <button
+            onClick={() => {
+              track('group_start', { source: 'concierge_card', slug: p.slug })
+              nav('/group/new', { state: { area: p.area } })
+            }}
+            className="btn-pill bg-magenta text-cream text-caption px-3 py-1.5">
+            👥 ask the group
+          </button>
         </div>
         {/* Subtle "not this" refinement — a negative signal + a re-pick prompt.
             Anonymous-safe (just track + a follow-up concierge message). Sits on

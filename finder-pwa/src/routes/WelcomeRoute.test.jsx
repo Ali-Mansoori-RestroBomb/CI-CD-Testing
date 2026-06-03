@@ -15,7 +15,8 @@ vi.mock('../hooks/useGeoCity', () => ({
 vi.mock('../context/FinderSessionContext', () => ({
   useFinderSession: () => ({ state: { draft: { mood: [] } }, dispatch: vi.fn() }),
 }))
-vi.mock('../lib/track', () => ({ track: vi.fn() }))
+const trackMock = vi.fn()
+vi.mock('../lib/track', () => ({ track: (...a) => trackMock(...a) }))
 
 import WelcomeRoute from './WelcomeRoute.jsx'
 
@@ -29,6 +30,7 @@ function renderRoute() {
 
 beforeEach(() => {
   navigateMock.mockReset()
+  trackMock.mockReset()
 })
 
 describe('WelcomeRoute — hero box is the primary concierge entry', () => {
@@ -53,5 +55,12 @@ describe('WelcomeRoute — hero box is the primary concierge entry', () => {
   it('keeps the guided "step through it" secondary flow', () => {
     renderRoute()
     expect(screen.getByText(/step through it/i)).toBeInTheDocument()
+  })
+
+  it('the "decide together" entry opens the group-decision flow', () => {
+    renderRoute()
+    fireEvent.click(screen.getByText(/decide together/i))
+    expect(navigateMock).toHaveBeenCalledWith('/group/new')
+    expect(trackMock).toHaveBeenCalledWith('group_start', { source: 'home' })
   })
 })

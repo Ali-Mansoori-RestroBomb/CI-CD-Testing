@@ -39,6 +39,12 @@ export default function WelcomeRoute() {
     withViewTransition(() => nav('/chat', { state: { initialQuery: rawQuery } }))
   }
 
+  // Group decision — the front door to the B3 "ask the group" loop.
+  function handleAskGroup() {
+    track('group_start', { source: 'home' })
+    nav('/group/new')
+  }
+
   if (phase === 'hero') {
     return (
       <CinematicWelcome
@@ -46,6 +52,7 @@ export default function WelcomeRoute() {
         initialQuery={initialQuery}
         onSubmitQuery={handleQuery}
         onStartGuided={() => setPhase('mood')}
+        onAskGroup={handleAskGroup}
       />
     )
   }

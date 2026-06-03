@@ -2,6 +2,13 @@ import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
+// Mock useNavigate so navigation targets are assertable (MemoryRouter kept real).
+const navigateMock = vi.fn()
+vi.mock('react-router-dom', async (orig) => ({
+  ...(await orig()),
+  useNavigate: () => navigateMock,
+}))
+
 // Mock ShareStorySheet (avoids canvas/qrcode); record last props.
 const shareProps = { current: null }
 vi.mock('./ShareStorySheet', () => ({
@@ -122,6 +129,15 @@ describe('ConciergeCard paisa-vasool badge', () => {
       </MemoryRouter>
     )
     expect(screen.queryByTestId('paisa-vasool-badge')).toBeNull()
+  })
+})
+
+describe('ConciergeCard — ask the group', () => {
+  it('opens the group flow pre-seeded with the pick\'s area', () => {
+    navigateMock.mockReset()
+    render(<MemoryRouter><ConciergeCard rec={rec} /></MemoryRouter>)
+    fireEvent.click(screen.getByText('👥 ask the group'))
+    expect(navigateMock).toHaveBeenCalledWith('/group/new', { state: { area: 'Mira Road' } })
   })
 })
 
