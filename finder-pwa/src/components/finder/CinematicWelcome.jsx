@@ -58,8 +58,10 @@ export function CinematicWelcome({ onSubmitQuery, onStartGuided, city = 'mumbai'
         </h1>
       </div>
 
-      {/* Search bar — primary affordance, anchored above the fold */}
-      <div className="relative z-10 px-5 mt-7 pb-1">
+      {/* Search bar — primary affordance, anchored above the fold.
+          The shared `concierge-input` view-transition-name lets the browser
+          MORPH this box into the chat composer on submit (see ConciergeRoute). */}
+      <div className="relative z-10 px-5 mt-7 pb-1" style={{ viewTransitionName: 'concierge-input' }}>
         <SearchBar
           value={q}
           onChange={setQ}

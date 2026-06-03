@@ -203,20 +203,20 @@ function ConciergeChat() {
       </header>
       <div className="flex-1 overflow-y-auto px-5 py-3 flex flex-col gap-2 max-w-xl mx-auto w-full">
         {msgs.map((m, i) => {
-          if (m.card) return <ConciergeCard key={i} rec={m.card} />
+          if (m.card) return <div key={i} className="msg-in shrink-0"><ConciergeCard rec={m.card} /></div>
           const isLast = i === msgs.length - 1
           // The streaming bubble is the last assistant turn while a turn is live.
           const isLive = isLast && m.role === 'assistant' && streaming
           // No tokens yet → friendly status cue (shimmering placeholder bubble).
           if (isLive && !m.content) {
             return (
-              <div key={i} className="shrink-0 self-start max-w-[88%] px-3.5 py-2 rounded-2xl text-sm leading-snug bg-canvas-700 text-cream-dim concierge-shimmer" aria-live="polite">
+              <div key={i} className="msg-in shrink-0 self-start max-w-[88%] px-3.5 py-2 rounded-2xl text-sm leading-snug bg-canvas-700 text-cream-dim concierge-shimmer" aria-live="polite">
                 {statusCue}
               </div>
             )
           }
           return (
-            <div key={i} className={`shrink-0 max-w-[88%] px-3.5 py-2 rounded-2xl text-sm leading-snug ${m.role === 'user' ? 'self-end bg-magenta text-canvas' : 'self-start bg-canvas-700 text-cream'}`}>
+            <div key={i} className={`msg-in shrink-0 max-w-[88%] px-3.5 py-2 rounded-2xl text-sm leading-snug ${m.role === 'user' ? 'self-end bg-magenta text-canvas' : 'self-start bg-canvas-700 text-cream'}`}>
               {m.content}
               {/* Blinking caret while tokens are still flowing into this bubble. */}
               {isLive && m.content ? <span className="concierge-caret" aria-hidden="true">▍</span> : null}
@@ -229,7 +229,10 @@ function ConciergeChat() {
       {suggestions.length > 0 && input.trim() && !streaming && (
         <SearchSuggestions suggestions={suggestions} onPick={pickSuggestion} />
       )}
-      <form onSubmit={submit} className="px-5 py-3 flex gap-2 max-w-xl mx-auto w-full">
+      {/* The shared `concierge-input` view-transition-name matches the home
+          hero search box (CinematicWelcome) so the box MORPHS into this
+          composer when arriving from the landing page submit. */}
+      <form onSubmit={submit} className="px-5 py-3 flex gap-2 max-w-xl mx-auto w-full" style={{ viewTransitionName: 'concierge-input' }}>
         <input value={input} onChange={e => setInput(e.target.value)}
           onBlur={() => setTimeout(() => setSuggestions([]), 150)}
           placeholder="cozy date night in bandra…" aria-label="Message the concierge"

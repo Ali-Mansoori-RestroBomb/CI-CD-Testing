@@ -9,6 +9,7 @@ import { MoodGrid } from '../components/finder/MoodGrid'
 import { useGeoCity } from '../hooks/useGeoCity'
 import { useFinderSession } from '../context/FinderSessionContext'
 import { track } from '../lib/track'
+import { withViewTransition } from '../lib/viewTransition'
 
 export default function WelcomeRoute() {
   const nav = useNavigate()
@@ -32,7 +33,10 @@ export default function WelcomeRoute() {
   // the initial query — the concierge chat is the ONE primary hero input.
   // (/find single-shot recommend still exists, reachable via the guided flow.)
   function handleQuery(rawQuery) {
-    nav('/chat', { state: { initialQuery: rawQuery } })
+    // Morph the hero box into the chat composer via the View Transitions API
+    // (shared `concierge-input` name). Falls back to a plain navigate when the
+    // API is unsupported — withViewTransition runs fn() synchronously then.
+    withViewTransition(() => nav('/chat', { state: { initialQuery: rawQuery } }))
   }
 
   if (phase === 'hero') {
