@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { render, screen, waitFor, fireEvent, act } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 // ── Mocks ──────────────────────────────────────────────────────────────
@@ -43,6 +43,15 @@ vi.mock('../lib/geolocate', async (orig) => ({
   ...(await orig()),
   requestLocation: (...a) => requestLocationMock(...a),
 }))
+// Voice dictation — mutable support flag so individual tests drive the mic's
+// presence; startDictation returns a stop fn and exposes the wired handlers.
+let voiceSupported = false
+const startDictationMock = vi.fn()
+const voiceStopMock = vi.fn()
+vi.mock('../lib/voice', () => ({
+  isVoiceSupported: () => voiceSupported,
+  startDictation: (...a) => { startDictationMock(...a); return voiceStopMock },
+}))
 
 // jsdom does not implement scrollIntoView / scrollTo (the chat smart-scrolls on
 // new msgs via the scroll container's scrollTo).
@@ -68,6 +77,9 @@ beforeEach(() => {
   stopMock.mockReset()
   setConsentMock.mockReset()
   requestLocationMock.mockReset()
+  startDictationMock.mockReset()
+  voiceStopMock.mockReset()
+  voiceSupported = false
   streamState = { streaming: false, status: 'idle' }
 })
 
@@ -348,5 +360,60 @@ describe('ConciergeRoute — live input + Stop button + status cue', () => {
     expect(screen.queryByLabelText('Send')).not.toBeInTheDocument()
     fireEvent.click(stopBtn)
     expect(stopMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('ConciergeRoute — "not this" card refinement', () => {
+  it('tapping "not this" on a pick card tracks the reject + sends a re-pick message', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    // The first (hero) send injects a pick card via the card handler so a
+    // ConciergeCard renders with the wired onReject.
+    sendMock.mockImplementationOnce(async (_payload, handlers) => {
+      handlers.card?.({ recId: 1, pick: { slug: 'rasile', name: 'Rasile', area: 'Mira Road', bookingUrls: {} } })
+    })
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'best biryani' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+
+    // The pick card's "not this" affordance is present; tapping it fires the
+    // reject signal + a refinement turn naming the rejected pick.
+    const reject = await screen.findByLabelText('Not this — show other options')
+    sendMock.mockResolvedValueOnce(undefined)
+    fireEvent.click(reject)
+
+    expect(trackMock).toHaveBeenCalledWith('concierge_reject', { slug: 'rasile' })
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2))
+    expect(sendMock.mock.calls[1][0]).toMatchObject({ message: 'show me other options, not Rasile' })
+  })
+})
+
+describe('ConciergeRoute — voice input (mic)', () => {
+  it('renders the mic when voice is supported and starts dictation on tap', () => {
+    voiceSupported = true
+    getMock.mockResolvedValue({ results: [] })
+    renderRoute()
+
+    const mic = screen.getByLabelText('Voice input')
+    expect(mic).toBeInTheDocument()
+    fireEvent.click(mic)
+    expect(startDictationMock).toHaveBeenCalledTimes(1)
+    // The handler fills the input from the transcript (no auto-send).
+    const handlers = startDictationMock.mock.calls[0][0]
+    act(() => handlers.onResult('rooftop with a view'))
+    expect(screen.getByLabelText('Message the concierge')).toHaveValue('rooftop with a view')
+    expect(sendMock).not.toHaveBeenCalled()
+    // Now listening — the mic flips to a Stop-listening affordance.
+    expect(screen.getByLabelText('Stop listening')).toBeInTheDocument()
+  })
+
+  it('does not render the mic when voice is unsupported', () => {
+    voiceSupported = false
+    getMock.mockResolvedValue({ results: [] })
+    renderRoute()
+    expect(screen.queryByLabelText('Voice input')).toBeNull()
+    expect(screen.queryByLabelText('Stop listening')).toBeNull()
   })
 })

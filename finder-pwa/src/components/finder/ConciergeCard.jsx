@@ -19,7 +19,7 @@ const PLACEHOLDER_GRADIENTS = [
   'linear-gradient(160deg, #c4ff00 0%, #00d9ff 50%, #ff007a 110%)',
 ]
 
-export function ConciergeCard({ rec }) {
+export function ConciergeCard({ rec, onReject }) {
   const nav = useNavigate()
   const [shareOpen, setShareOpen] = useState(false)
   // Track photo load failure so an expired/404'd Google URL doesn't leave a
@@ -104,6 +104,21 @@ export function ConciergeCard({ rec }) {
             ↑ share to story
           </button>
         </div>
+        {/* Subtle "not this" refinement — a negative signal + a re-pick prompt.
+            Anonymous-safe (just track + a follow-up concierge message). Sits on
+            its own row so it stays a ghost/text affordance, not competing with
+            the primary Call / Directions actions above. */}
+        {onReject && (
+          <div className="px-4 pb-3 -mt-1">
+            <button
+              type="button"
+              aria-label="Not this — show other options"
+              onClick={() => onReject(p)}
+              className="text-micro font-mono uppercase tracking-[0.12em] text-cream-dim hover:text-cream transition-colors">
+              👎 not this · show others
+            </button>
+          </div>
+        )}
       </div>
       <ConciergeAlternates alternates={rec.backups} recId={rec.recId} />
       <ShareStorySheet

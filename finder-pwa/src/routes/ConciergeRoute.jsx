@@ -13,6 +13,7 @@ import { track } from '../lib/track'
 import { aiConsentGranted, getConsent, setConsent } from '../lib/consent'
 import { isLikelyNameLookup } from '../lib/nameIntent'
 import { isNearMeIntent, requestLocation } from '../lib/geolocate'
+import { isVoiceSupported, startDictation } from '../lib/voice'
 
 // Friendly, rotating "thinking" cues shown on the placeholder bubble while a
 // turn is in-flight but no tokens have arrived yet — anything but a bare "…".
@@ -98,6 +99,12 @@ function ConciergeChat() {
   // Status cue for the current in-flight turn — picked once per send so it
   // doesn't flicker between cues on every re-render while we wait for tokens.
   const [statusCue, setStatusCue] = useState(STATUS_CUES[0])
+  // Voice dictation (Web Speech API). `listening` drives the mic's red/pulse
+  // state; `stopDictationRef` holds the active session's stop() so a second tap
+  // (or unmount) ends it. The mic itself is hidden entirely when unsupported.
+  const [listening, setListening] = useState(false)
+  const voiceSupported = isVoiceSupported()
+  const stopDictationRef = useRef(null)
 
   useEffect(() => { track('concierge_opened', {}) }, [])
   // Smart auto-scroll: snap to the latest on first paint, then on every msgs
@@ -154,6 +161,37 @@ function ConciergeChat() {
     setSuggestions([])
     navigate('/r/' + s.slug)
   }
+
+  // "👎 not this" on a pick card — fire a negative signal + a refinement turn
+  // so the concierge re-picks something else. Anonymous-safe (no login).
+  function handleReject(pick) {
+    if (!pick) return
+    track('concierge_reject', { slug: pick.slug })
+    sendMessage('show me other options, not ' + pick.name)
+  }
+
+  // Mic toggle. First tap starts dictation (filling the input as the user
+  // speaks); a second tap (or onend) stops. We deliberately do NOT auto-send —
+  // the transcript stays in the input for the user to edit and submit. Cleaned
+  // up on unmount via the effect below so a live session can't outlive the view.
+  function toggleVoice() {
+    if (listening) {
+      stopDictationRef.current?.()
+      return
+    }
+    const stop = startDictation({
+      onResult: (transcript) => setInput(transcript),
+      onEnd: () => { setListening(false); stopDictationRef.current = null },
+      onError: () => { setListening(false); stopDictationRef.current = null },
+    })
+    if (!stop) return            // unsupported / failed to start — stay idle
+    stopDictationRef.current = stop
+    setListening(true)
+    track('concierge_voice_used', {})
+  }
+
+  // Stop any live dictation if the component unmounts mid-listen.
+  useEffect(() => () => { stopDictationRef.current?.() }, [])
 
   async function sendMessage(text) {
     const t = (text || '').trim()
@@ -284,7 +322,7 @@ function ConciergeChat() {
           // time-aware greeting, so suppress the static seed greeting bubble
           // (avoids two stacked greetings before the conversation starts).
           if (showStarters && i === 0 && m.role === 'assistant') return null
-          if (m.card) return <div key={i} className="msg-in shrink-0"><ConciergeCard rec={m.card} /></div>
+          if (m.card) return <div key={i} className="msg-in shrink-0"><ConciergeCard rec={m.card} onReject={handleReject} /></div>
           const isLast = i === msgs.length - 1
           // The streaming bubble is the last assistant turn while a turn is live.
           const isLive = isLast && m.role === 'assistant' && streaming
@@ -346,8 +384,22 @@ function ConciergeChat() {
       <form onSubmit={submit} className="px-5 py-3 flex gap-2 max-w-xl mx-auto w-full" style={{ viewTransitionName: 'concierge-input' }}>
         <input value={input} onChange={e => setInput(e.target.value)}
           onBlur={() => setTimeout(() => setSuggestions([]), 150)}
-          placeholder="cozy date night in bandra…" aria-label="Message the concierge"
+          placeholder={listening ? 'listening…' : 'cozy date night in bandra…'} aria-label="Message the concierge"
           className="flex-1 rounded-full bg-canvas-700 text-cream px-4 py-3 outline-none placeholder:text-cream-dim" />
+        {/* Voice dictation mic — mirrors the home SearchBar (cyan glow + pulse
+            while listening, 🎤/◉ glyphs). Hidden entirely when unsupported. */}
+        {voiceSupported && (
+          <button type="button" onClick={toggleVoice}
+            aria-label={listening ? 'Stop listening' : 'Voice input'}
+            className={[
+              'btn-pill px-5 transition-all',
+              listening
+                ? 'bg-cyan text-canvas shadow-glow-cyan animate-pulse'
+                : 'bg-canvas-700 text-cream hover:bg-canvas-600',
+            ].join(' ')}>
+            {listening ? '◉' : '🎤'}
+          </button>
+        )}
         {streaming
           ? <button type="button" onClick={stop} aria-label="Stop"
               className="btn-pill bg-canvas-600 text-cream px-5">⏹</button>

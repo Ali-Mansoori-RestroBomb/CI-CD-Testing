@@ -54,6 +54,21 @@ describe('ConciergeCard', () => {
   })
 })
 
+describe('ConciergeCard — "not this" refinement', () => {
+  it('calls onReject with the pick when "not this" is tapped', () => {
+    const onReject = vi.fn()
+    render(<MemoryRouter><ConciergeCard rec={rec} onReject={onReject} /></MemoryRouter>)
+    fireEvent.click(screen.getByLabelText('Not this — show other options'))
+    expect(onReject).toHaveBeenCalledTimes(1)
+    expect(onReject.mock.calls[0][0].slug).toBe('rasile')
+  })
+
+  it('does not render the "not this" action when no onReject is passed', () => {
+    render(<MemoryRouter><ConciergeCard rec={rec} /></MemoryRouter>)
+    expect(screen.queryByLabelText('Not this — show other options')).toBeNull()
+  })
+})
+
 describe('ConciergeCard photo fallback', () => {
   it('renders the photo when photoUrl is present', () => {
     const r = { recId: 1, pick: { ...rec.pick, photoUrl: 'https://x/p.jpg' } }
