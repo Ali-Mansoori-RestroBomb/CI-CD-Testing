@@ -1,6 +1,6 @@
 // /chat — AI Concierge. Streaming chat with inline cards + tappable chips.
 import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom'
 import { useConciergeStream } from '../hooks/useConciergeStream'
 import { ConciergeCard } from '../components/finder/ConciergeCard'
 import { SearchSuggestions } from '../components/finder/SearchSuggestions'
@@ -36,6 +36,8 @@ function ConciergeChat() {
   const { send, streaming } = useConciergeStream()
   const geo = useGeoCity()
   const navigate = useNavigate()
+  const location = useLocation()
+  const [searchParams] = useSearchParams()
   const { get } = useFinderAPI()
   const [input, setInput] = useState('')
   const [suggestions, setSuggestions] = useState([])
@@ -47,9 +49,28 @@ function ConciergeChat() {
   // kids?" — a ref because the card handler sets it mid-send and the following
   // send must read the latest value (state would be stale in the closure).
   const lastPickRef = useRef(null)
+  // Fire the landing-page hero query into the chat exactly once. A ref (not
+  // state) so React strict-mode's double-mount can't double-send.
+  const initialSentRef = useRef(false)
 
   useEffect(() => { track('concierge_opened', {}) }, [])
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [msgs])
+
+  // The landing hero box + vibe chips route here with the typed text as the
+  // initial query (state preferred; ?q= fallback for hard-nav/share links).
+  // Auto-send it once so the concierge IS the primary entry point.
+  useEffect(() => {
+    if (initialSentRef.current) return
+    const fromState = location.state?.initialQuery
+    const fromParam = searchParams.get('q')
+    const initial = (typeof fromState === 'string' && fromState.trim())
+      ? fromState
+      : (typeof fromParam === 'string' && fromParam.trim() ? fromParam : '')
+    if (!initial) return
+    initialSentRef.current = true
+    sendMessage(initial)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Deep-Dive P2 — debounced as-you-type name matches under the input. Pure
   // index lookup (no LLM): type ≥2 chars → /finder/search → suggestions panel.

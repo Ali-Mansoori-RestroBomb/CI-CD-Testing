@@ -3,7 +3,6 @@
 // to the structured intake flow.
 
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { SearchBar } from './SearchBar'
 import { QuickPrompts } from './QuickPrompts'
 
@@ -17,7 +16,6 @@ function isReturning() {
 export function CinematicWelcome({ onSubmitQuery, onStartGuided, city = 'mumbai', initialQuery = '' }) {
   const [q, setQ] = useState(initialQuery)
   const [returning, setReturning] = useState(true)
-  const nav = useNavigate()
 
   // Resolve on mount so SSR / tests with no localStorage default to "returning".
   useEffect(() => { setReturning(isReturning()) }, [])
@@ -75,13 +73,6 @@ export function CinematicWelcome({ onSubmitQuery, onStartGuided, city = 'mumbai'
           ↓ or tap a vibe — instant pick
         </p>
         <QuickPrompts onPick={handleSubmit} />
-      </div>
-
-      <div className="relative z-10 px-5 mt-1 mb-2">
-        <button onClick={() => nav('/chat')}
-          className="text-caption font-mono uppercase tracking-[0.18em] text-acid hover:text-cream transition">
-          ✨ or ask the concierge →
-        </button>
       </div>
 
       {/* Grounded secondary affordance — feels deliberate, not floating */}

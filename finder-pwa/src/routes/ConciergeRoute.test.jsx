@@ -28,9 +28,9 @@ Element.prototype.scrollIntoView = vi.fn()
 
 import ConciergeRoute from './ConciergeRoute.jsx'
 
-function renderRoute() {
+function renderRoute(initialEntries = ['/chat']) {
   return render(
-    <MemoryRouter initialEntries={['/chat']}>
+    <MemoryRouter initialEntries={initialEntries}>
       <ConciergeRoute />
     </MemoryRouter>,
   )
@@ -106,5 +106,37 @@ describe('ConciergeRoute — known-item intent routing', () => {
     fireEvent.click(screen.getByLabelText('Send'))
     expect(sendMock).toHaveBeenCalled()
     expect(navigateMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('ConciergeRoute — initial query auto-send (landing hero handoff)', () => {
+  it('auto-sends location.state.initialQuery exactly once on mount', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockResolvedValue(undefined)
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'cozy date night in bandra' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    expect(sendMock.mock.calls[0][0]).toMatchObject({ message: 'cozy date night in bandra' })
+    // The query renders as the first user bubble.
+    expect(screen.getByText('cozy date night in bandra')).toBeInTheDocument()
+  })
+
+  it('falls back to the ?q= param when no router state is present', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockResolvedValue(undefined)
+    renderRoute(['/chat?q=rooftop%20with%20a%20view'])
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    expect(sendMock.mock.calls[0][0]).toMatchObject({ message: 'rooftop with a view' })
+  })
+
+  it('does not auto-send when there is no initial query', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockResolvedValue(undefined)
+    renderRoute(['/chat'])
+    await new Promise((r) => setTimeout(r, 50))
+    expect(sendMock).not.toHaveBeenCalled()
   })
 })

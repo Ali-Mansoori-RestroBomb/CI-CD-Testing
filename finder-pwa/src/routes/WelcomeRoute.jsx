@@ -28,9 +28,11 @@ export default function WelcomeRoute() {
     }
   }, [geo, nav])
 
-  // Free-form / chip submission jumps straight to /find?q=...
+  // Free-form / chip submission opens the AI concierge with the typed text as
+  // the initial query — the concierge chat is the ONE primary hero input.
+  // (/find single-shot recommend still exists, reachable via the guided flow.)
   function handleQuery(rawQuery) {
-    nav(`/find?q=${encodeURIComponent(rawQuery)}`)
+    nav('/chat', { state: { initialQuery: rawQuery } })
   }
 
   if (phase === 'hero') {
