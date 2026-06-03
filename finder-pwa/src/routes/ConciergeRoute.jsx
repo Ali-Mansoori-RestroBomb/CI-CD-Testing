@@ -12,6 +12,14 @@ import { aiConsentGranted, getConsent, setConsent } from '../lib/consent'
 import { isLikelyNameLookup } from '../lib/nameIntent'
 import { isNearMeIntent, requestLocation } from '../lib/geolocate'
 
+// Friendly, rotating "thinking" cues shown on the placeholder bubble while a
+// turn is in-flight but no tokens have arrived yet — anything but a bare "…".
+const STATUS_CUES = [
+  '🔍 finding the perfect spot…',
+  '👀 tasting the options…',
+  '🍽 scanning the area…',
+]
+
 // Separate component so it can be unit-tested without the full route setup.
 export function AiConsentRequired() {
   return (
@@ -34,7 +42,7 @@ export function AiConsentRequired() {
 // Inner component owns all hooks — only rendered when ai consent is granted,
 // so none of the hook calls violate rules-of-hooks.
 function ConciergeChat() {
-  const { send, streaming } = useConciergeStream()
+  const { send, stop, streaming, status } = useConciergeStream()
   const geo = useGeoCity()
   const navigate = useNavigate()
   const location = useLocation()
@@ -56,6 +64,9 @@ function ConciergeChat() {
   // Fire the landing-page hero query into the chat exactly once. A ref (not
   // state) so React strict-mode's double-mount can't double-send.
   const initialSentRef = useRef(false)
+  // Status cue for the current in-flight turn — picked once per send so it
+  // doesn't flicker between cues on every re-render while we wait for tokens.
+  const [statusCue, setStatusCue] = useState(STATUS_CUES[0])
 
   useEffect(() => { track('concierge_opened', {}) }, [])
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [msgs])
@@ -107,6 +118,7 @@ function ConciergeChat() {
     const t = (text || '').trim()
     if (!t || streaming) return
     setChips([])                       // a new turn supersedes the old chips
+    setStatusCue(STATUS_CUES[Math.floor(Math.random() * STATUS_CUES.length)])
     track('concierge_message', { query: t })
 
     // "Near me" → actually capture GPS before sending. The explicit user action
@@ -190,11 +202,27 @@ function ConciergeChat() {
         <span className="sticker bg-acid text-canvas" style={{ '--sticker-tilt': '-2deg' }}>✨ concierge</span>
       </header>
       <div className="flex-1 overflow-y-auto px-5 py-3 flex flex-col gap-2 max-w-xl mx-auto w-full">
-        {msgs.map((m, i) => m.card
-          ? <ConciergeCard key={i} rec={m.card} />
-          : <div key={i} className={`shrink-0 max-w-[88%] px-3.5 py-2 rounded-2xl text-sm leading-snug ${m.role === 'user' ? 'self-end bg-magenta text-canvas' : 'self-start bg-canvas-700 text-cream'}`}>
-              {m.content || (streaming && i === msgs.length - 1 ? '…' : '')}
-            </div>)}
+        {msgs.map((m, i) => {
+          if (m.card) return <ConciergeCard key={i} rec={m.card} />
+          const isLast = i === msgs.length - 1
+          // The streaming bubble is the last assistant turn while a turn is live.
+          const isLive = isLast && m.role === 'assistant' && streaming
+          // No tokens yet → friendly status cue (shimmering placeholder bubble).
+          if (isLive && !m.content) {
+            return (
+              <div key={i} className="shrink-0 self-start max-w-[88%] px-3.5 py-2 rounded-2xl text-sm leading-snug bg-canvas-700 text-cream-dim concierge-shimmer" aria-live="polite">
+                {statusCue}
+              </div>
+            )
+          }
+          return (
+            <div key={i} className={`shrink-0 max-w-[88%] px-3.5 py-2 rounded-2xl text-sm leading-snug ${m.role === 'user' ? 'self-end bg-magenta text-canvas' : 'self-start bg-canvas-700 text-cream'}`}>
+              {m.content}
+              {/* Blinking caret while tokens are still flowing into this bubble. */}
+              {isLive && m.content ? <span className="concierge-caret" aria-hidden="true">▍</span> : null}
+            </div>
+          )
+        })}
         <div ref={endRef} />
       </div>
       <ChipRow chips={chips} onTap={sendMessage} disabled={streaming} />
@@ -202,12 +230,15 @@ function ConciergeChat() {
         <SearchSuggestions suggestions={suggestions} onPick={pickSuggestion} />
       )}
       <form onSubmit={submit} className="px-5 py-3 flex gap-2 max-w-xl mx-auto w-full">
-        <input value={input} onChange={e => setInput(e.target.value)} disabled={streaming}
+        <input value={input} onChange={e => setInput(e.target.value)}
           onBlur={() => setTimeout(() => setSuggestions([]), 150)}
           placeholder="cozy date night in bandra…" aria-label="Message the concierge"
           className="flex-1 rounded-full bg-canvas-700 text-cream px-4 py-3 outline-none placeholder:text-cream-dim" />
-        <button type="submit" disabled={streaming || !input.trim()} aria-label="Send"
-          className="btn-pill bg-cream text-canvas disabled:bg-canvas-600 disabled:text-cream-dim px-5">→</button>
+        {streaming
+          ? <button type="button" onClick={stop} aria-label="Stop"
+              className="btn-pill bg-canvas-600 text-cream px-5">⏹</button>
+          : <button type="submit" disabled={!input.trim()} aria-label="Send"
+              className="btn-pill bg-cream text-canvas disabled:bg-canvas-600 disabled:text-cream-dim px-5">→</button>}
       </form>
     </section>
   )

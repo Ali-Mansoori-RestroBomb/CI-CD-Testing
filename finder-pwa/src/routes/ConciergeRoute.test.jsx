@@ -14,8 +14,17 @@ vi.mock('react-router-dom', async (orig) => ({
   useNavigate: () => navigateMock,
 }))
 const sendMock = vi.fn()
+const stopMock = vi.fn()
+// Mutable so individual tests can drive the streaming/status the UI renders.
+let streamState = { streaming: false, status: 'idle' }
 vi.mock('../hooks/useConciergeStream', () => ({
-  useConciergeStream: () => ({ send: sendMock, abort: vi.fn(), streaming: false }),
+  useConciergeStream: () => ({
+    send: sendMock,
+    stop: stopMock,
+    abort: stopMock,
+    streaming: streamState.streaming,
+    status: streamState.status,
+  }),
 }))
 vi.mock('../hooks/useGeoCity', () => ({ useGeoCity: () => ({}) }))
 const trackMock = vi.fn()
@@ -54,8 +63,10 @@ beforeEach(() => {
   navigateMock.mockReset()
   trackMock.mockReset()
   sendMock.mockReset()
+  stopMock.mockReset()
   setConsentMock.mockReset()
   requestLocationMock.mockReset()
+  streamState = { streaming: false, status: 'idle' }
 })
 
 describe('ConciergeRoute — as-you-type suggestions', () => {
@@ -201,5 +212,56 @@ describe('ConciergeRoute — "near me" captures GPS and searches proximity', () 
 
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
     expect(requestLocationMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('ConciergeRoute — live input + Stop button + status cue', () => {
+  it('not streaming: renders the Send button and the input is NOT disabled', () => {
+    streamState = { streaming: false, status: 'idle' }
+    getMock.mockResolvedValue({ results: [] })
+    renderRoute()
+
+    // Send button present; Stop button absent.
+    expect(screen.getByLabelText('Send')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Stop')).not.toBeInTheDocument()
+    // Input stays live (typeable) even though this is the composer.
+    expect(screen.getByLabelText('Message the concierge')).not.toBeDisabled()
+  })
+
+  it('streaming + sending: shows a status cue, keeps the input live, and the Stop button calls stop()', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    // send() never resolves — the turn stays "in flight" with no tokens yet so
+    // the empty trailing assistant bubble remains the streaming placeholder.
+    sendMock.mockReturnValue(new Promise(() => {}))
+    // Start NOT streaming so the auto-send appends the empty assistant turn,
+    // then flip the hook into the live state and re-render the route.
+    streamState = { streaming: false, status: 'idle' }
+    const { rerender } = render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'rooftop with a view' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+
+    streamState = { streaming: true, status: 'sending' }
+    rerender(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'rooftop with a view' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+
+    // A friendly status cue (not a bare "…") renders on the placeholder bubble.
+    await screen.findByText(/finding the perfect spot|tasting the options|scanning the area/)
+    expect(screen.queryByText('…')).not.toBeInTheDocument()
+
+    // Input remains live while it responds.
+    expect(screen.getByLabelText('Message the concierge')).not.toBeDisabled()
+
+    // The send button is now a Stop button; clicking it calls the hook's stop().
+    const stopBtn = screen.getByLabelText('Stop')
+    expect(stopBtn).toBeEnabled()
+    expect(screen.queryByLabelText('Send')).not.toBeInTheDocument()
+    fireEvent.click(stopBtn)
+    expect(stopMock).toHaveBeenCalledTimes(1)
   })
 })

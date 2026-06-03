@@ -135,6 +135,43 @@
 
   .no-scrollbar::-webkit-scrollbar { display: none; }
   .no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
+
+  /* Blinking caret tacked onto the streaming concierge bubble while tokens flow. */
+  .concierge-caret {
+    display: inline-block;
+    margin-left: 1px;
+    color: #ff007a;
+    animation: caretBlink 1s steps(1, end) infinite;
+  }
+
+  /* Shimmer/pulse on the "thinking" placeholder bubble before any token arrives. */
+  .concierge-shimmer {
+    background-image: linear-gradient(
+      100deg,
+      rgba(254, 244, 232, 0) 30%,
+      rgba(254, 244, 232, 0.10) 50%,
+      rgba(254, 244, 232, 0) 70%
+    );
+    background-size: 200% 100%;
+    background-repeat: no-repeat;
+    animation: shimmer 1.4s ease-in-out infinite;
+  }
+}
+
+@keyframes caretBlink {
+  0%, 50%   { opacity: 1; }
+  50.01%, 100% { opacity: 0; }
+}
+
+@keyframes shimmer {
+  0%   { background-position: 150% 0; opacity: 0.75; }
+  50%  { opacity: 1; }
+  100% { background-position: -50% 0; opacity: 0.75; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .concierge-caret { animation: none; opacity: 1; }
+  .concierge-shimmer { animation: none; }
 }
 
 @keyframes staggerIn {
