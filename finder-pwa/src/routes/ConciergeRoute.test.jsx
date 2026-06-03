@@ -34,7 +34,8 @@ vi.mock('../lib/track', () => ({ track: (...a) => trackMock(...a) }))
 const setConsentMock = vi.fn()
 vi.mock('../lib/consent', () => ({
   aiConsentGranted: () => true,
-  getConsent: () => ({ version: 2, ai: true, location: false }),
+  // analytics+ai granted so the local conversation-persistence effect is active.
+  getConsent: () => ({ version: 2, ai: true, location: false, analytics: true }),
   setConsent: (...a) => setConsentMock(...a),
 }))
 // requestLocation is the on-demand GPS prompt; the real near-me regex is reused.
@@ -51,6 +52,16 @@ const voiceStopMock = vi.fn()
 vi.mock('../lib/voice', () => ({
   isVoiceSupported: () => voiceSupported,
   startDictation: (...a) => { startDictationMock(...a); return voiceStopMock },
+}))
+// Conversation persistence — `loadConversation` is mutable so a test can stage a
+// saved conversation that should restore on mount; save/clear are spies.
+let loadedConversation = null
+const saveConversationMock = vi.fn()
+const clearConversationMock = vi.fn()
+vi.mock('../lib/conciergeStorage', () => ({
+  loadConversation: () => loadedConversation,
+  saveConversation: (...a) => saveConversationMock(...a),
+  clearConversation: (...a) => clearConversationMock(...a),
 }))
 
 // jsdom does not implement scrollIntoView / scrollTo (the chat smart-scrolls on
@@ -79,6 +90,9 @@ beforeEach(() => {
   requestLocationMock.mockReset()
   startDictationMock.mockReset()
   voiceStopMock.mockReset()
+  saveConversationMock.mockReset()
+  clearConversationMock.mockReset()
+  loadedConversation = null
   voiceSupported = false
   streamState = { streaming: false, status: 'idle' }
 })
@@ -415,5 +429,86 @@ describe('ConciergeRoute — voice input (mic)', () => {
     renderRoute()
     expect(screen.queryByLabelText('Voice input')).toBeNull()
     expect(screen.queryByLabelText('Stop listening')).toBeNull()
+  })
+})
+
+describe('ConciergeRoute — conversation persistence + new chat', () => {
+  it('restores a saved conversation on mount (no hero handoff)', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    // A prior session: a user turn + an assistant reply persisted locally.
+    loadedConversation = [
+      { role: 'assistant', content: 'Hey — what are you in the mood for?' },
+      { role: 'user', content: 'best biryani in bandra' },
+      { role: 'assistant', content: 'Try Persian Darbar.' },
+    ]
+    renderRoute(['/chat'])
+
+    // The restored turns render instead of just the seed greeting.
+    expect(await screen.findByText('best biryani in bandra')).toBeInTheDocument()
+    expect(screen.getByText('Try Persian Darbar.')).toBeInTheDocument()
+    // A restored conversation has a user turn, so starters are hidden.
+    expect(screen.queryByText('rooftop drinks')).not.toBeInTheDocument()
+    // No hero auto-send fires when restoring.
+    expect(sendMock).not.toHaveBeenCalled()
+  })
+
+  it('does NOT restore a saved conversation when arriving via the hero (initial query wins)', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockResolvedValue(undefined)
+    loadedConversation = [{ role: 'user', content: 'stale old chat' }]
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'cozy date night' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    // The fresh hero query supersedes the stale saved conversation.
+    expect(screen.getByText('cozy date night')).toBeInTheDocument()
+    expect(screen.queryByText('stale old chat')).not.toBeInTheDocument()
+  })
+
+  it('persists the conversation (debounced) after a turn', async () => {
+    vi.useFakeTimers()
+    try {
+      getMock.mockResolvedValue({ results: [] })
+      sendMock.mockResolvedValue(undefined)
+      render(
+        <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'best biryani' } }]}>
+          <ConciergeRoute />
+        </MemoryRouter>,
+      )
+      // Let the auto-send effect append the user/assistant turns, then flush the
+      // 400ms debounce so saveConversation runs.
+      await act(async () => { await Promise.resolve() })
+      act(() => { vi.advanceTimersByTime(450) })
+      expect(saveConversationMock).toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('"new chat" clears storage + resets to the greeting and is accessible', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    loadedConversation = [
+      { role: 'user', content: 'best biryani in bandra' },
+      { role: 'assistant', content: 'Try Persian Darbar.' },
+    ]
+    renderRoute(['/chat'])
+    await screen.findByText('best biryani in bandra')
+
+    fireEvent.click(screen.getByLabelText('New chat'))
+
+    // Storage forgotten; the restored turns are gone, the greeting is back.
+    expect(clearConversationMock).toHaveBeenCalled()
+    expect(screen.queryByText('best biryani in bandra')).not.toBeInTheDocument()
+    expect(trackMock).toHaveBeenCalledWith('concierge_new_chat', {})
+  })
+
+  it('renders an accessible back-to-home link in the header', () => {
+    getMock.mockResolvedValue({ results: [] })
+    renderRoute(['/chat'])
+    const back = screen.getByLabelText('Back to home')
+    expect(back).toBeInTheDocument()
+    expect(back).toHaveAttribute('href', '/')
   })
 })

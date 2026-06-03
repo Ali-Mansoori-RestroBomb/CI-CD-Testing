@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom'
 import { useConciergeStream } from '../hooks/useConciergeStream'
 import { useStickToBottom } from '../hooks/useStickToBottom'
+import { useViewportKeyboard } from '../hooks/useViewportKeyboard'
 import { ConciergeCard } from '../components/finder/ConciergeCard'
 import { SearchSuggestions } from '../components/finder/SearchSuggestions'
 import { ChipRow } from '../components/finder/ChipRow'
@@ -14,6 +15,7 @@ import { aiConsentGranted, getConsent, setConsent } from '../lib/consent'
 import { isLikelyNameLookup } from '../lib/nameIntent'
 import { isNearMeIntent, requestLocation } from '../lib/geolocate'
 import { isVoiceSupported, startDictation } from '../lib/voice'
+import { loadConversation, saveConversation, clearConversation } from '../lib/conciergeStorage'
 
 // Friendly, rotating "thinking" cues shown on the placeholder bubble while a
 // turn is in-flight but no tokens have arrived yet — anything but a bare "…".
@@ -22,6 +24,9 @@ const STATUS_CUES = [
   '👀 tasting the options…',
   '🍽 scanning the area…',
 ]
+
+// The seed greeting — a fresh chat (and "🗑 new chat") starts here.
+const GREETING = { role: 'assistant', content: "Hey — what are you in the mood for? I'll find you a spot." }
 
 // Map a raw error message from the stream hook to friendly, specific copy.
 // Network/fetch failures ("Failed to fetch", "NetworkError", "Load failed") get
@@ -65,6 +70,8 @@ export function AiConsentRequired() {
 // so none of the hook calls violate rules-of-hooks.
 function ConciergeChat() {
   const { send, stop, streaming, status } = useConciergeStream()
+  // Composer rises above the on-screen keyboard (sets --kb-inset on <html>).
+  useViewportKeyboard()
   const geo = useGeoCity()
   const navigate = useNavigate()
   const location = useLocation()
@@ -73,8 +80,23 @@ function ConciergeChat() {
   const [input, setInput] = useState('')
   const [suggestions, setSuggestions] = useState([])
   const [chips, setChips] = useState([])
-  // msgs: {role:'user'|'assistant', content?, card?}
-  const [msgs, setMsgs] = useState([{ role: 'assistant', content: "Hey — what are you in the mood for? I'll find you a spot." }])
+  // Whether this mount arrives with a fresh hero handoff (router state or ?q=).
+  // When it does, the auto-send seeds the conversation, so we do NOT restore a
+  // saved one (the new query supersedes it). Computed once at mount.
+  const heroHandoffRef = useRef(
+    Boolean(
+      (typeof location.state?.initialQuery === 'string' && location.state.initialQuery.trim()) ||
+      (typeof searchParams.get('q') === 'string' && (searchParams.get('q') || '').trim()),
+    ),
+  )
+  // msgs: {role:'user'|'assistant', content?, card?}. On a plain /chat open (no
+  // hero query) restore the persisted conversation so a refresh doesn't nuke it;
+  // otherwise start from the seed greeting.
+  const [msgs, setMsgs] = useState(() => {
+    if (heroHandoffRef.current) return [GREETING]
+    const saved = loadConversation()
+    return saved && saved.length ? saved : [GREETING]
+  })
   const endRef = useRef(null)
   // The scroll container (the message list). Smart auto-scroll only follows new
   // content while the user is pinned at the bottom — if they scrolled UP to read
@@ -107,6 +129,35 @@ function ConciergeChat() {
   const stopDictationRef = useRef(null)
 
   useEffect(() => { track('concierge_opened', {}) }, [])
+
+  // Persist the conversation (debounced ~400ms) so a refresh restores it.
+  // Local-only + non-PII food queries (DPDP-light) — but if analytics/ai consent
+  // is revoked we skip persistence entirely. The storage layer is quota-safe and
+  // size-capped (last ~20 turns); a bare seed greeting isn't worth saving.
+  useEffect(() => {
+    const consent = getConsent()
+    if (consent && (!consent.ai || !consent.analytics)) return   // respect revoked consent
+    const onlyGreeting = msgs.length <= 1
+    const t = setTimeout(() => {
+      if (onlyGreeting) clearConversation()
+      else saveConversation(msgs)
+    }, 400)
+    return () => clearTimeout(t)
+  }, [msgs])
+
+  // "🗑 new chat" — forget the persisted conversation and reset to the seed
+  // greeting, clearing any in-progress input / chips / suggestions.
+  function newChat() {
+    if (streaming) stop()
+    clearConversation()
+    setMsgs([GREETING])
+    setInput('')
+    setChips([])
+    setSuggestions([])
+    initialSentRef.current = true   // suppress any pending hero auto-send replay
+    track('concierge_new_chat', {})
+  }
+
   // Smart auto-scroll: snap to the latest on first paint, then on every msgs
   // change (incl. streaming token appends) ONLY follow if the user is at/near
   // the bottom. Scrolled up to re-read? They stay put + the ↓latest pill shows.
@@ -313,8 +364,18 @@ function ConciergeChat() {
 
   return (
     <section className="stage relative flex flex-col h-[100dvh]">
-      <header className="px-5 pt-4 pb-2">
+      <header className="px-5 pt-4 pb-2 flex items-center justify-between gap-2 max-w-xl mx-auto w-full">
+        {/* ← back to home */}
+        <Link to="/" aria-label="Back to home"
+          className="btn-pill bg-canvas-700 text-cream hover:bg-canvas-600 px-3 py-1.5 text-base leading-none">
+          ←
+        </Link>
         <span className="sticker bg-acid text-canvas" style={{ '--sticker-tilt': '-2deg' }}>✨ concierge</span>
+        {/* 🗑 new chat — clears the persisted conversation + resets to greeting */}
+        <button type="button" onClick={newChat} aria-label="New chat"
+          className="btn-pill bg-canvas-700 text-cream hover:bg-canvas-600 px-3 py-1.5 text-base leading-none">
+          🗑
+        </button>
       </header>
       <div ref={scrollRef} className="flex-1 overflow-y-auto [overflow-anchor:auto] px-5 py-3 flex flex-col gap-2 max-w-xl mx-auto w-full">
         {msgs.map((m, i) => {
@@ -381,7 +442,13 @@ function ConciergeChat() {
       {/* The shared `concierge-input` view-transition-name matches the home
           hero search box (CinematicWelcome) so the box MORPHS into this
           composer when arriving from the landing page submit. */}
-      <form onSubmit={submit} className="px-5 py-3 flex gap-2 max-w-xl mx-auto w-full" style={{ viewTransitionName: 'concierge-input' }}>
+      <form onSubmit={submit} className="px-5 pt-3 flex gap-2 max-w-xl mx-auto w-full"
+        style={{
+          viewTransitionName: 'concierge-input',
+          // Rise above the on-screen keyboard (visualViewport → --kb-inset)
+          // without the layout jumping. Keeps the iOS home-indicator safe-area.
+          paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom, 0px) + var(--kb-inset, 0px))',
+        }}>
         <input value={input} onChange={e => setInput(e.target.value)}
           onBlur={() => setTimeout(() => setSuggestions([]), 150)}
           placeholder={listening ? 'listening…' : 'cozy date night in bandra…'} aria-label="Message the concierge"
