@@ -235,6 +235,10 @@ async def main() -> None:
                              "already exists (never clobber deep-reviewed docs). "
                              "DEFAULT ON for --category-gaps; OFF for luxury/affluent.")
     parser.add_argument("--force", action="store_true", help="Re-run already-checkpointed pairs")
+    parser.add_argument("--extra-reviews", dest="extra_reviews", action="store_true",
+                        help="Pull the deep review set (~60 diverse reviews + histogram) per place. "
+                             "Always ON for --luxury. Use with --category-gaps to deep-scrape NEW "
+                             "discovered places (still clobber-safe: insert-only-new skips existing).")
     parser.add_argument("--list-pilot", action="store_true", help="Print the pilot area list and exit")
     args = parser.parse_args()
 
@@ -257,7 +261,7 @@ async def main() -> None:
 
     # --luxury swaps the query list; --slice swaps the area list. Composable.
     active_queries = LUXURY_QUERIES if args.luxury else None   # None → seed_area_categories uses CATEGORY_QUERIES
-    extra_reviews = args.luxury  # luxury run pulls deep review set
+    extra_reviews = args.luxury or args.extra_reviews  # luxury always deep; --extra-reviews opts any run in
 
     # Insert-only-new is a DISCOVERY guard: default ON for --category-gaps (shallow
     # scrape must not clobber existing deep-reviewed docs), OFF for the deep
