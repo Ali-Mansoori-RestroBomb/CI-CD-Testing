@@ -54,6 +54,31 @@ describe('ConciergeCard', () => {
   })
 })
 
+describe('ConciergeCard photo fallback', () => {
+  it('renders the photo when photoUrl is present', () => {
+    const r = { recId: 1, pick: { ...rec.pick, photoUrl: 'https://x/p.jpg' } }
+    render(<MemoryRouter><ConciergeCard rec={r} /></MemoryRouter>)
+    expect(screen.getByAltText('Rasile Amritsari Bite')).toHaveAttribute('src', 'https://x/p.jpg')
+  })
+
+  it('renders a gradient placeholder (no img) when photoUrl is missing', () => {
+    const r = { recId: 1, pick: { ...rec.pick, photoUrl: null } }
+    const { container } = render(<MemoryRouter><ConciergeCard rec={r} /></MemoryRouter>)
+    expect(container.querySelector('img')).toBeNull()
+    // place initial stands in for the missing photo
+    expect(screen.getByText('R')).toBeInTheDocument()
+  })
+
+  it('swaps to the placeholder when the photo errors (expired Google URL)', () => {
+    const r = { recId: 1, pick: { ...rec.pick, photoUrl: 'https://expired/gps-cs-s.jpg' } }
+    const { container } = render(<MemoryRouter><ConciergeCard rec={r} /></MemoryRouter>)
+    const img = screen.getByAltText('Rasile Amritsari Bite')
+    fireEvent.error(img)
+    expect(container.querySelector('img')).toBeNull()
+    expect(screen.getByText('R')).toBeInTheDocument()
+  })
+})
+
 describe('ConciergeCard paisa-vasool badge', () => {
   const valuePick = { ...rec.pick, priceBand: 'value' }
 

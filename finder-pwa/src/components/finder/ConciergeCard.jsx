@@ -9,11 +9,27 @@ import { buildCardActions } from './cardActions'
 import { ConciergeAlternates } from './ConciergeAlternates'
 import ShareStorySheet from './ShareStorySheet'
 
+// Branded fallback gradients — used when a place has no photo, or when its
+// Google photo URL has expired (gps-cs-s/... links 404 after a while). Picked
+// deterministically off the name so the same place always gets the same vibe.
+const PLACEHOLDER_GRADIENTS = [
+  'linear-gradient(135deg, #ff007a 0%, #ea580c 60%, #c4ff00 120%)',
+  'linear-gradient(150deg, #00d9ff 0%, #ff007a 80%)',
+  'linear-gradient(220deg, #ea580c 0%, #ff007a 60%, #00d9ff 110%)',
+  'linear-gradient(160deg, #c4ff00 0%, #00d9ff 50%, #ff007a 110%)',
+]
+
 export function ConciergeCard({ rec }) {
   const nav = useNavigate()
   const [shareOpen, setShareOpen] = useState(false)
+  // Track photo load failure so an expired/404'd Google URL doesn't leave a
+  // broken-image icon — we swap in a branded gradient placeholder instead.
+  const [imgError, setImgError] = useState(false)
   const p = rec?.pick
   if (!p) return null
+
+  const showPhoto = p.photoUrl && !imgError
+  const placeholderBg = PLACEHOLDER_GRADIENTS[(p.name || '').length % PLACEHOLDER_GRADIENTS.length]
 
   const openDetail = () => {
     track('concierge_pick', { restaurantId: p.slug, area: p.area })
@@ -30,12 +46,23 @@ export function ConciergeCard({ rec }) {
 
   return (
     <>
-      <div className="self-start max-w-[92%] w-full rounded-2xl bg-canvas-700 overflow-hidden"
+      <div className="shrink-0 self-start max-w-[92%] w-full rounded-2xl bg-canvas-700 overflow-hidden"
         style={{ border: '1px solid rgba(124,255,178,0.3)' }}>
         <button onClick={openDetail} className="text-left w-full">
-          {p.photoUrl && (
+          {showPhoto ? (
             <img src={p.photoUrl} alt={p.name} loading="lazy"
+              onError={() => setImgError(true)}
               className="w-full h-32 object-cover" />
+          ) : (
+            <div
+              aria-hidden
+              className="w-full h-32 flex items-center justify-center"
+              style={{ background: placeholderBg }}
+            >
+              <span className="display text-3xl text-canvas/80 select-none">
+                {(p.name || '?').charAt(0).toUpperCase()}
+              </span>
+            </div>
           )}
           <div className="px-4 pt-3">
             <p className="text-cream font-medium leading-tight">{p.name}</p>

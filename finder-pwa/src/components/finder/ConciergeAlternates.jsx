@@ -7,7 +7,7 @@ export function ConciergeAlternates({ alternates, recId }) {
   const items = (alternates || []).slice(0, 3)
   if (items.length === 0) return null
   return (
-    <div className="self-start max-w-[92%] w-full mt-1">
+    <div className="shrink-0 self-start max-w-[92%] w-full mt-1">
       <p className="font-mono text-micro text-cream-dim mb-1 px-1">also worth a look</p>
       <div className="flex flex-col gap-1">
         {items.map(a => (

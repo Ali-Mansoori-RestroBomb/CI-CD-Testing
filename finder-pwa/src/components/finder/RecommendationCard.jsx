@@ -10,6 +10,7 @@
 // liveliest spots nearby. data-testid="rec-card" stays the same so the
 // existing e2e selector still finds the card.
 
+import { useState } from 'react'
 import { ConfidenceBadge } from './ConfidenceBadge'
 
 const PRICE_MARK = { value: '₹', mid: '₹₹', premium: '₹₹₹' }
@@ -36,6 +37,11 @@ export function RecommendationCard({
   onShowLiveliest,
   onPickAlternative,
 }) {
+  // Track hero-photo load failure — Google photo URLs (gps-cs-s/...) expire and
+  // 404, which would leave the hero as an empty box. On error we fall back to
+  // the branded gradient. Hook must run before any early return (rules-of-hooks).
+  const [photoFailed, setPhotoFailed] = useState(false)
+
   // ── No-match empty state ──────────────────────────────────────────────
   if (!pick && noMatch) {
     return (
@@ -135,9 +141,9 @@ export function RecommendationCard({
   const showValueBadge =
     !!valueIntent && ['value', 'mid'].includes(pick.priceBand)
 
-  const heroBg = pick.photoUrl
-    ? `url("${pick.photoUrl}")`
-    : PLACEHOLDER_GRADIENTS[(pick.name || '').length % PLACEHOLDER_GRADIENTS.length]
+  const gradientBg = PLACEHOLDER_GRADIENTS[(pick.name || '').length % PLACEHOLDER_GRADIENTS.length]
+  const showPhoto = pick.photoUrl && !photoFailed
+  const heroBg = showPhoto ? `url("${pick.photoUrl}")` : gradientBg
 
   return (
     <article data-testid="rec-card" className="relative surface overflow-hidden">
@@ -161,6 +167,19 @@ export function RecommendationCard({
           aria-hidden
           className="absolute inset-0 bg-grain-dark opacity-40 mix-blend-overlay"
         />
+
+        {/* Hidden load probe — the hero is a CSS background, which fails
+            silently when a Google photo URL 404s. This zero-size img surfaces
+            that error so we can swap heroBg to the gradient fallback. */}
+        {showPhoto && (
+          <img
+            src={pick.photoUrl}
+            alt=""
+            aria-hidden
+            className="absolute h-0 w-0 opacity-0 pointer-events-none"
+            onError={() => setPhotoFailed(true)}
+          />
+        )}
 
         {/* Floating confidence sticker — bleeds the photo edge */}
         <div className="absolute -bottom-3 left-5">
