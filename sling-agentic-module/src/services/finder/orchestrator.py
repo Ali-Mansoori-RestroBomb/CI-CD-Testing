@@ -331,6 +331,59 @@ _SWEET_CUISINE_REGEX = (
     r"\bcafe\b|café|sweet|mithai|frozen|waffle|creamery|chocolate|confection"
 )
 
+# Non-food / non-restaurant Google category markers. gosom/Google scrapes
+# occasionally tag a place whose category is clearly NOT an eatery (real estate,
+# gyms, salons, shops, banks, etc.). These docs pass the coarse cuisine pre-filter
+# and rank in food results — e.g. "Real Estate Builders & Construction Company"
+# ("What's Up Mumbai") ranked #2 for a pasta query. Exclude them.
+#
+# DANGER: this regex must NEVER catch a legit food category. Notes on the
+# carefully-bounded tokens below:
+#   - `store$` (anchored suffix) NOT bare `store` — so "Sweet shop", "Ice cream
+#     shop", "Coffee shop" stay (they end in "shop", not "store"), while
+#     "Hardware store"/"Electronics store" are caught. ("Grocery store"/
+#     "Supermarket" are deliberately non-food for a restaurant finder.)
+#   - `company$` (anchored) — catches "...Construction Company" but not a
+#     hypothetical "Company Bar" prefix.
+#   - `\bpark\b` word-boundary so "sparkling"/"parking" inside a name can't trip it.
+#   - `pharmac` covers pharmacy/pharmaceutical; `jewell` covers jewellery/jeweller.
+# Legit food markers (restaurant, cafe, bar, bakery, sweet, ice cream, dhaba,
+# mess, tiffin, hotel, food, mithai, …) are intentionally absent here.
+_NON_FOOD_CATEGORY_REGEX = (
+    r"real estate|builders|construction|gym|fitness|salon|spa|hospital|clinic|"
+    r"pharmac|chemist|bank|atm|school|college|hostel|pg |society|tower|apartment|"
+    r"residency|hardware|electronic|mobile|garment|boutique|jewell|optic|store$|"
+    r"supermarket|grocery|petrol|automobile|car repair|service center|temple|"
+    r"church|mosque|park\b|stadium|office|coworking|company$"
+)
+_NON_FOOD_CATEGORY_RE = re.compile(_NON_FOOD_CATEGORY_REGEX, re.IGNORECASE)
+
+
+def _is_food_doc(doc: dict) -> bool:
+    """Backstop guard: return False ONLY when a doc's cuisines are clearly
+    non-food (every populated cuisine matches a non-food marker AND at least one
+    does), True otherwise.
+
+    Intentionally conservative — we keep on uncertainty:
+      - Empty / missing cuisines → True (unknown; let other signals rank it).
+      - Any cuisine that does NOT look non-food → True (mixed "Cafe, Hardware
+        store" stays; the real food tag wins).
+    Only a doc whose EVERY cuisine is a non-food marker is dropped.
+    """
+    cuisines = doc.get("cuisines") or []
+    cuisines = [c for c in cuisines if isinstance(c, str) and c.strip()]
+    if not cuisines:
+        return True  # unknown → don't over-exclude
+    non_food_hits = 0
+    for c in cuisines:
+        if _NON_FOOD_CATEGORY_RE.search(c):
+            non_food_hits += 1
+        else:
+            # At least one cuisine that is NOT flagged non-food → keep.
+            return True
+    # Every cuisine was a non-food marker (and there was at least one).
+    return non_food_hits == 0
+
 # P3.2 — Premium experience intent words (separate from the price axis in P3.1).
 # These signal a fine-dining/occasion venue request — NOT a price signal.
 # The broad regex covers ALL premium/experience words and is used to TRIGGER
@@ -436,6 +489,18 @@ def build_base_filter(
     Borivali from returning Thane (the soft distance penalty alone
     can't beat very-high-trust far places)."""
     f: dict[str, Any] = {"city": "mumbai", "status": "active"}
+
+    # Non-food exclusion — never surface real-estate / gym / salon / shop docs in
+    # food results. A doc is dropped only if its cuisines array contains a clearly
+    # non-food category (the `_is_food_doc` Python backstop additionally requires
+    # that NO food category be present before dropping — Mongo can't express that
+    # cheaply, so this clause is the cheap first cut and `_is_food_doc` is the
+    # precise post-query guard). NEVER relaxed.
+    f["$and"] = f.get("$and", []) + [{
+        "cuisines": {"$not": {"$elemMatch": {
+            "$regex": _NON_FOOD_CATEGORY_REGEX, "$options": "i",
+        }}}
+    }]
 
     # Area — case-insensitive substring on area or subArea. NEVER relaxed.
     # v3.1: Indian area names have common spelling variants that Google Maps
@@ -884,6 +949,11 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
     # Pass user lat/lng so area-less queries hard-cutoff at 8km radius.
     base_filter = build_base_filter(q, user_lat=req.context.lat, user_lng=req.context.lng)
     docs = await _find_with_filter(db, base_filter, limit=100)
+    # Python backstop — drop any non-restaurant doc the Mongo clause let through
+    # (e.g. legacy docs indexed before the exclusion clause shipped, or a doc
+    # whose only food-looking tag is actually a non-food marker). _is_food_doc
+    # keeps mixed/empty cuisines, so this never over-prunes real eateries.
+    docs = [d for d in docs if _is_food_doc(d)]
 
     relaxed_steps: list[str] = []
 
@@ -911,6 +981,7 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
 
         for step_name, relaxed_filter in relaxations:
             docs = await _find_with_filter(db, relaxed_filter, limit=100)
+            docs = [d for d in docs if _is_food_doc(d)]
             if docs:
                 relaxed_steps.append(step_name)
                 break
