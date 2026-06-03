@@ -301,6 +301,12 @@ DISTRIBUTION_PENALTY_WEIGHT = -2.0 # manufactured (no complainer tail)
 
 BAYES_PRIOR_MEAN = 4.0             # m — the catalog's rough average
 BAYES_PRIOR_COUNT = 50             # C — shrink strength (caps volume's pull)
+# Volume-confidence prior for the text-love terms (genuine_love + gem_signal).
+# These are read raw from a handful of reviews, so a tiny inflated place
+# (e.g. 4.9★/42 reviews, genuine_love 0.72) used to dominate. Multiply both by
+# count/(count+VOLUME_CONF_PRIOR) so low-review text-love is discounted while
+# high-volume keeps near-full credit: 15→0.16, 42→0.34, 200→0.71, 2000→0.96.
+VOLUME_CONF_PRIOR = 80             # fraud guard — shrink-strength for text-love volume confidence
 GEM_BAND_MIN = 30                  # gem bonus only where the read sample IS
 GEM_BAND_MAX = 500                 #   most of the reviews (hard to fully fake)
 GAP_TEST_THRESHOLD = 0.3           # aggregate − sample_implied beyond this discounts
@@ -547,6 +553,24 @@ def _bayes_rating(rating, count) -> float:
     return max(0.0, min(1.0, (bayes - 3.0) / 2.0))
 
 
+def _volume_confidence(count) -> float:
+    """Volume-confidence multiplier in [0, 1] for the text-love terms.
+
+    genuine_love / gem_signal are read raw off a handful of reviews, so a tiny
+    inflated place can manufacture a high text-love and — because genuine_love
+    is the heaviest term — bulldoze real venues (fraud backdoor). Shrinking by
+    count/(count+VOLUME_CONF_PRIOR) discounts low-review text-love while leaving
+    high-volume places near full credit. None/0 → ~0 (an unreviewed place keeps
+    no text-love)."""
+    try:
+        n = int(count or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if n <= 0:
+        return 0.0
+    return n / (n + VOLUME_CONF_PRIOR)
+
+
 def _distribution_penalty(doc: dict) -> float:
     """1.0 when a high-volume place's 1–5★ histogram is implausibly clean
     (almost no low-star tail) — the manufactured-review signature. 0.0 below
@@ -692,9 +716,13 @@ def _score_components(attrs: dict, sources: dict, q: StructuredQuery, slug: str,
     comps["negative_signal_count"] = float(min(len(neg), 3))
 
     # ── Stage C — Review-Intelligence terms ───────────────────────────
-    comps["genuine_love"] = float(attrs.get("genuine_love") or 0.0)
-    gem = float(attrs.get("gem_signal") or 0.0)
     count = (sources.get("google") or {}).get("reviewCount") or 0
+    # Fraud guard — volume-gate the raw text-love terms so a tiny inflated place
+    # (few enthusiastic reviews) can't bulldoze real venues via the heaviest
+    # term. A 0.72 from 42 reviews → ~0.24; a 0.72 from 2000 reviews stays ~0.69.
+    vol_conf = _volume_confidence(count)
+    comps["genuine_love"] = float(attrs.get("genuine_love") or 0.0) * vol_conf
+    gem = float(attrs.get("gem_signal") or 0.0) * vol_conf
     comps["gem_bonus"] = gem if (GEM_BAND_MIN <= int(count or 0) <= GEM_BAND_MAX) else 0.0
     comps["bayes_rating"] = _bayes_rating(
         (sources.get("google") or {}).get("rating"), count
