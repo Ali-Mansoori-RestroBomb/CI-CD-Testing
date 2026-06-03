@@ -4,13 +4,13 @@
 import { Link, useLocation } from 'react-router-dom'
 import { useScore } from '../../hooks/useScore'
 
-export function Header() {
+export function Header({ className = '' }) {
   const loc = useLocation()
   const score = useScore()
   if (loc.pathname === '/' || loc.pathname === '/coming-soon') return null
 
   return (
-    <header className="sticky top-0 z-30 bg-canvas/85 backdrop-blur-xl border-b border-canvas-500/60">
+    <header className={`sticky top-0 z-30 bg-canvas/85 backdrop-blur-xl border-b border-canvas-500/60 ${className}`}>
       <div className="max-w-xl mx-auto px-5 py-3 flex items-center justify-between">
         <Link
           to="/"

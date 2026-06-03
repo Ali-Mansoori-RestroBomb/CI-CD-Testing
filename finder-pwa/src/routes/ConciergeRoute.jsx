@@ -50,7 +50,10 @@ function friendlyError(raw) {
 // Separate component so it can be unit-tested without the full route setup.
 export function AiConsentRequired() {
   return (
-    <section className="stage flex flex-col h-[100dvh]">
+    // h-full fills the App shell's <main> (header already accounted for there);
+    // minHeight:0 neutralizes `.stage`'s min-height:100dvh so this doesn't
+    // overflow under the app header and push content below the fold.
+    <section className="stage flex flex-col h-full min-h-0" style={{ minHeight: 0 }}>
       <header className="px-5 pt-4 pb-2">
         <span className="sticker bg-acid text-canvas" style={{ '--sticker-tilt': '-2deg' }}>✨ concierge</span>
       </header>
@@ -363,7 +366,13 @@ function ConciergeChat() {
   const showStarters = !hasUserTurn && !hasInitialQuery && !initialSentRef.current
 
   return (
-    <section className="stage relative flex flex-col h-[100dvh]">
+    // h-full + minHeight:0 — fill the App shell's <main> exactly (the RESTROBOMB
+    // app header is already laid out above by App.jsx's flex column), so the
+    // chat header + message list + ChipRow + composer all fit within the
+    // viewport and the composer stays pinned at the bottom. `.stage`'s
+    // min-height:100dvh is overridden by the inline minHeight:0 so it can't
+    // re-introduce the overflow that pushed the composer below the fold.
+    <section className="stage relative flex flex-col h-full min-h-0" style={{ minHeight: 0 }}>
       <header className="px-5 pt-4 pb-2 flex items-center justify-between gap-2 max-w-xl mx-auto w-full">
         {/* ← back to home */}
         <Link to="/" aria-label="Back to home"
@@ -377,7 +386,11 @@ function ConciergeChat() {
           🗑
         </button>
       </header>
-      <div ref={scrollRef} className="flex-1 overflow-y-auto [overflow-anchor:auto] px-5 py-3 flex flex-col gap-2 max-w-xl mx-auto w-full">
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto [overflow-anchor:auto] px-5 py-3 flex flex-col max-w-xl mx-auto w-full">
+        {/* mt-auto bottom-anchors the whole thread (WhatsApp-style): a short
+            conversation sits at the bottom near the composer, while a long one
+            grows upward and scrolls from the top normally. */}
+        <div className="flex flex-col gap-2 mt-auto">
         {msgs.map((m, i) => {
           // In the fresh empty-state the StarterPrompts carries its own
           // time-aware greeting, so suppress the static seed greeting bubble
@@ -388,10 +401,13 @@ function ConciergeChat() {
           // The streaming bubble is the last assistant turn while a turn is live.
           const isLive = isLast && m.role === 'assistant' && streaming
           // No tokens yet → friendly status cue (shimmering placeholder bubble).
+          // text-cream (not -dim) so the cue stays legible UNDER the shimmer
+          // highlight; the `|| STATUS_CUES[0]` guard means it's never a bare
+          // empty pill even on the very first send.
           if (isLive && !m.content) {
             return (
-              <div key={i} className="msg-in shrink-0 self-start max-w-[88%] px-3.5 py-2 rounded-2xl text-sm leading-snug bg-canvas-700 text-cream-dim concierge-shimmer" aria-live="polite">
-                {statusCue}
+              <div key={i} className="msg-in shrink-0 self-start max-w-[88%] px-3.5 py-2 rounded-2xl text-sm leading-snug bg-canvas-700 text-cream concierge-shimmer" aria-live="polite">
+                {statusCue || STATUS_CUES[0]}
               </div>
             )
           }
@@ -422,6 +438,7 @@ function ConciergeChat() {
             Hidden the moment a user turn exists or a hero query auto-sent. */}
         {showStarters && <StarterPrompts onPick={sendMessage} disabled={streaming} />}
         <div ref={endRef} />
+        </div>
       </div>
       {/* ↓latest pill — only while the user has scrolled UP. Floats over the
           message list, just above the chips/composer. Tapping snaps to bottom. */}
