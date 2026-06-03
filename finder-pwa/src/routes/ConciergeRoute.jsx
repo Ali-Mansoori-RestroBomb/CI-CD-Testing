@@ -6,6 +6,7 @@ import { useStickToBottom } from '../hooks/useStickToBottom'
 import { ConciergeCard } from '../components/finder/ConciergeCard'
 import { SearchSuggestions } from '../components/finder/SearchSuggestions'
 import { ChipRow } from '../components/finder/ChipRow'
+import { StarterPrompts } from '../components/finder/StarterPrompts'
 import { useGeoCity } from '../hooks/useGeoCity'
 import { useFinderAPI } from '../hooks/useFinderAPI'
 import { track } from '../lib/track'
@@ -20,6 +21,25 @@ const STATUS_CUES = [
   '👀 tasting the options…',
   '🍽 scanning the area…',
 ]
+
+// Map a raw error message from the stream hook to friendly, specific copy.
+// Network/fetch failures ("Failed to fetch", "NetworkError", "Load failed") get
+// a clear connection cue; rate/budget/degraded messages are already user-facing
+// (from the cost guard / 429 path) so pass them through; anything else gets a
+// clear, never-bare fallback. Every mapped message implies "tap to retry".
+function friendlyError(raw) {
+  const msg = (raw || '').trim()
+  // Browser fetch-failure shapes across engines (Chrome/Firefox/Safari).
+  if (!msg || /failed to fetch|networkerror|network error|load failed|connection|reach the concierge/i.test(msg)) {
+    return 'Lost connection — tap to retry'
+  }
+  // Already-friendly, user-facing copy from the backend (rate-limit/budget/degraded).
+  // These read like full sentences (end punctuation or known phrases) — keep them.
+  if (/too many|give it a sec|busy|limit|budget|capacity|degraded|try again/i.test(msg) || /[.!?…]$/.test(msg)) {
+    return msg
+  }
+  return "Hmm, that didn't go through — tap to retry"
+}
 
 // Separate component so it can be unit-tested without the full route setup.
 export function AiConsentRequired() {
@@ -73,6 +93,8 @@ function ConciergeChat() {
   // Fire the landing-page hero query into the chat exactly once. A ref (not
   // state) so React strict-mode's double-mount can't double-send.
   const initialSentRef = useRef(false)
+  // The last user text we sent — so an errored turn's "↻ retry" can resend it.
+  const lastUserTextRef = useRef('')
   // Status cue for the current in-flight turn — picked once per send so it
   // doesn't flicker between cues on every re-render while we wait for tokens.
   const [statusCue, setStatusCue] = useState(STATUS_CUES[0])
@@ -136,6 +158,7 @@ function ConciergeChat() {
   async function sendMessage(text) {
     const t = (text || '').trim()
     if (!t || streaming) return
+    lastUserTextRef.current = t        // remembered so an errored turn can retry it
     setChips([])                       // a new turn supersedes the old chips
     setStatusCue(STATUS_CUES[Math.floor(Math.random() * STATUS_CUES.length)])
     track('concierge_message', { query: t })
@@ -192,8 +215,32 @@ function ConciergeChat() {
         })
       },
       chips: ({ chips }) => setChips(Array.isArray(chips) ? chips : []),
-      error: ({ message }) => patchLast(() => ({ content: message })),
+      // Specific, never-bare error copy + an `error` flag so the bubble renders
+      // the warning tint and the "↻ retry" affordance.
+      error: ({ message }) => {
+        track('concierge_error', { query: t })
+        patchLast(() => ({ content: friendlyError(message), error: true }))
+      },
     })
+  }
+
+  // Re-send the last user message after an error. Drops the errored assistant
+  // turn (it's the trailing bubble) so the retry starts a clean reply, then fires
+  // the same text again. A user-initiated stop is NOT routed here.
+  function retryLast() {
+    const t = lastUserTextRef.current
+    if (!t || streaming) return
+    track('concierge_retry', { query: t })
+    // Remove the trailing errored assistant turn; sendMessage re-appends the
+    // user+assistant pair, so the user bubble isn't duplicated.
+    setMsgs(m => {
+      const c = [...m]
+      // Pop the errored assistant turn and its preceding user turn (we re-add them).
+      if (c.length && c[c.length - 1].error) c.pop()
+      if (c.length && c[c.length - 1].role === 'user') c.pop()
+      return c
+    })
+    sendMessage(t)
   }
 
   function submit(e) {
@@ -215,6 +262,17 @@ function ConciergeChat() {
     sendMessage(text)
   }
 
+  // Fresh empty-state detection: only the seed greeting is present (no user turn
+  // yet) AND no hero handoff is pending (the auto-send effect runs after first
+  // paint, so we re-derive the initial-query check here to avoid a starters flash
+  // before that effect appends the user bubble). Once any user turn exists, hide.
+  const hasUserTurn = msgs.some(m => m.role === 'user')
+  const hasInitialQuery = Boolean(
+    (typeof location.state?.initialQuery === 'string' && location.state.initialQuery.trim()) ||
+    (typeof searchParams.get('q') === 'string' && (searchParams.get('q') || '').trim()),
+  )
+  const showStarters = !hasUserTurn && !hasInitialQuery && !initialSentRef.current
+
   return (
     <section className="stage relative flex flex-col h-[100dvh]">
       <header className="px-5 pt-4 pb-2">
@@ -222,6 +280,10 @@ function ConciergeChat() {
       </header>
       <div ref={scrollRef} className="flex-1 overflow-y-auto [overflow-anchor:auto] px-5 py-3 flex flex-col gap-2 max-w-xl mx-auto w-full">
         {msgs.map((m, i) => {
+          // In the fresh empty-state the StarterPrompts carries its own
+          // time-aware greeting, so suppress the static seed greeting bubble
+          // (avoids two stacked greetings before the conversation starts).
+          if (showStarters && i === 0 && m.role === 'assistant') return null
           if (m.card) return <div key={i} className="msg-in shrink-0"><ConciergeCard rec={m.card} /></div>
           const isLast = i === msgs.length - 1
           // The streaming bubble is the last assistant turn while a turn is live.
@@ -234,6 +296,21 @@ function ConciergeChat() {
               </div>
             )
           }
+          // Errored assistant turn — subtle warning tint + a one-tap retry that
+          // resends the last user message. (A user-initiated stop is never an
+          // error, so it never lands here.)
+          if (m.error) {
+            return (
+              <div key={i} className="msg-in shrink-0 self-start max-w-[88%] flex flex-col gap-1.5 px-3.5 py-2 rounded-2xl text-sm leading-snug bg-flame/15 text-cream border border-flame/40">
+                <span>{m.content}</span>
+                <button type="button" onClick={retryLast} disabled={streaming}
+                  aria-label="Retry"
+                  className="btn-pill self-start bg-flame text-canvas text-caption px-3 py-1 disabled:opacity-50">
+                  ↻ retry
+                </button>
+              </div>
+            )
+          }
           return (
             <div key={i} className={`msg-in shrink-0 max-w-[88%] px-3.5 py-2 rounded-2xl text-sm leading-snug ${m.role === 'user' ? 'self-end bg-magenta text-canvas' : 'self-start bg-canvas-700 text-cream'}`}>
               {m.content}
@@ -242,6 +319,9 @@ function ConciergeChat() {
             </div>
           )
         })}
+        {/* Fresh empty-state — time-aware greeting + tappable starter prompts.
+            Hidden the moment a user turn exists or a hero query auto-sent. */}
+        {showStarters && <StarterPrompts onPick={sendMessage} disabled={streaming} />}
         <div ref={endRef} />
       </div>
       {/* ↓latest pill — only while the user has scrolled UP. Floats over the

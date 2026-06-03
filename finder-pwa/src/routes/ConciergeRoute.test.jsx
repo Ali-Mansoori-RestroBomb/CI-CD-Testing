@@ -217,6 +217,89 @@ describe('ConciergeRoute — "near me" captures GPS and searches proximity', () 
   })
 })
 
+describe('ConciergeRoute — rich empty-state (time-aware greeting + starters)', () => {
+  it('renders starter prompts on a fresh /chat (no initial query)', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    renderRoute(['/chat'])
+
+    // The four opinionated starters render as tappable chips.
+    expect(await screen.findByText('romantic dinner in bandra')).toBeInTheDocument()
+    expect(screen.getByText('cheap eats near me')).toBeInTheDocument()
+    expect(screen.getByText('best biryani')).toBeInTheDocument()
+    expect(screen.getByText('rooftop drinks')).toBeInTheDocument()
+  })
+
+  it('tapping a starter sends it to the concierge and hides the starters', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockResolvedValue(undefined)
+    renderRoute(['/chat'])
+
+    const starter = await screen.findByText('best biryani')
+    fireEvent.click(starter)
+
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    expect(sendMock.mock.calls[0][0]).toMatchObject({ message: 'best biryani' })
+    // Conversation started → starters gone.
+    await waitFor(() => expect(screen.queryByText('rooftop drinks')).not.toBeInTheDocument())
+  })
+
+  it('does NOT render starters when arriving via the hero (initial query)', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockResolvedValue(undefined)
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'cozy date night in bandra' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText('romantic dinner in bandra')).not.toBeInTheDocument()
+    expect(screen.queryByText('rooftop drinks')).not.toBeInTheDocument()
+  })
+})
+
+describe('ConciergeRoute — specific errors + one-tap retry', () => {
+  it('an errored turn shows a friendly message + a retry that resends the last user message', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    // First send: invoke the error handler with a raw fetch-failure message so
+    // the bubble renders the friendly connection copy + the retry affordance.
+    sendMock.mockImplementationOnce(async (_payload, handlers) => {
+      handlers.error?.({ message: 'Failed to fetch' })
+    })
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'rooftop with a view' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+
+    // The first (errored) send fired from the hero handoff.
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    // Friendly, specific copy — never a bare raw message.
+    expect(await screen.findByText('Lost connection — tap to retry')).toBeInTheDocument()
+    expect(screen.queryByText('Failed to fetch')).not.toBeInTheDocument()
+
+    // Tapping retry resends the LAST user message.
+    sendMock.mockResolvedValueOnce(undefined)
+    fireEvent.click(screen.getByLabelText('Retry'))
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2))
+    expect(sendMock.mock.calls[1][0]).toMatchObject({ message: 'rooftop with a view' })
+    expect(trackMock).toHaveBeenCalledWith('concierge_retry', { query: 'rooftop with a view' })
+  })
+
+  it('passes through already-friendly backend copy (rate/budget) verbatim', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockImplementationOnce(async (_payload, handlers) => {
+      handlers.error?.({ message: 'Too many messages — give it a sec.' })
+    })
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'biryani' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('Too many messages — give it a sec.')).toBeInTheDocument()
+  })
+})
+
 describe('ConciergeRoute — live input + Stop button + status cue', () => {
   it('not streaming: renders the Send button and the input is NOT disabled', () => {
     streamState = { streaming: false, status: 'idle' }
