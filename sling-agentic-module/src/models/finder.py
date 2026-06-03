@@ -216,6 +216,10 @@ class RestaurantOut(BaseModel):
     # Set only on alternates: one-word reason this differs from the hero
     # ("cheaper" / "fancier" / a cuisine). None on the hero pick.
     reason: Optional[str] = None
+    # Concierge (2026-06-04) — haversine distance from the user in km, rounded to
+    # 1 decimal, when the query carried GPS coords. None for anonymous / area-only
+    # queries. Powers the card's "1.2 km away" line + near-me trust.
+    distanceKm: Optional[float] = None
 
 class NoMatchPayload(BaseModel):
     headline: str

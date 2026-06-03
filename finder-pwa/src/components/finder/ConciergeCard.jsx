@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { track } from '../../lib/track'
 import { buildCardActions } from './cardActions'
+import { formatDistance } from '../../lib/distance'
 import { ConciergeAlternates } from './ConciergeAlternates'
 import ShareStorySheet from './ShareStorySheet'
 
@@ -40,6 +41,8 @@ export function ConciergeCard({ rec, onReject }) {
   const actions = buildCardActions(p.bookingUrls || {})
   const meta = [p.area, p.cuisines?.slice(0, 2).join(', '), p.perHeadInr ? `~₹${p.perHeadInr}` : null]
     .filter(Boolean).join(' · ')
+  // "1.2 km away · ~14 min walk" — only when the search carried GPS (near-me).
+  const distLabel = formatDistance(p.distanceKm)
   // Best Value (2026-06-03): 🪙 badge only when the diner asked for value AND
   // this pick is genuinely a value/mid-tier place.
   const showValueBadge = !!rec?.valueIntent && ['value', 'mid'].includes(p.priceBand)
@@ -67,6 +70,9 @@ export function ConciergeCard({ rec, onReject }) {
           <div className="px-4 pt-3">
             <p className="text-cream font-medium leading-tight">{p.name}</p>
             <p className="font-mono text-micro text-cream-dim mt-0.5">{meta}</p>
+            {distLabel && (
+              <p className="font-mono text-micro text-acid mt-0.5">📍 {distLabel}</p>
+            )}
             {showValueBadge && (
               <span
                 data-testid="paisa-vasool-badge"

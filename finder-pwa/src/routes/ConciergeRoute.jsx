@@ -7,6 +7,7 @@ import { useViewportKeyboard } from '../hooks/useViewportKeyboard'
 import { ConciergeCard } from '../components/finder/ConciergeCard'
 import { SearchSuggestions } from '../components/finder/SearchSuggestions'
 import { ChipRow } from '../components/finder/ChipRow'
+import { RefineDeck } from '../components/finder/RefineDeck'
 import { StarterPrompts } from '../components/finder/StarterPrompts'
 import { useGeoCity } from '../hooks/useGeoCity'
 import { useFinderAPI } from '../hooks/useFinderAPI'
@@ -28,6 +29,15 @@ const STATUS_CUES = [
 
 // The seed greeting — a fresh chat (and "🗑 new chat") starts here.
 const GREETING = { role: 'assistant', content: "Hey — what are you in the mood for? I'll find you a spot." }
+
+// Recovery chips shown when a search comes back empty (no_match SSE) so the
+// diner is never stranded on a dead-end apology. {label, value}: the emoji
+// LABEL shows, the clean VALUE is sent as the next turn (loosen one constraint).
+const RECOVERY_CHIPS = [
+  { label: '🍽 anything good here', value: 'just show me the best place here, any cuisine' },
+  { label: '💸 forget the budget', value: 'forget the budget, show me good options' },
+  { label: '📍 try nearby areas', value: 'try nearby areas too' },
+]
 
 // Map a raw error message from the stream hook to friendly, specific copy.
 // Network/fetch failures ("Failed to fetch", "NetworkError", "Load failed") get
@@ -84,6 +94,10 @@ function ConciergeChat() {
   const [input, setInput] = useState('')
   const [suggestions, setSuggestions] = useState([])
   const [chips, setChips] = useState([])
+  // Recovery chips for an empty search (set by the no_match SSE), shown only
+  // until the diner takes the next turn. Lower precedence than the LLM's own
+  // chips, higher than the generic clarifying-question fallback.
+  const [recoveryChips, setRecoveryChips] = useState([])
   // Whether this mount arrives with a fresh hero handoff (router state or ?q=).
   // When it does, the auto-send seeds the conversation, so we do NOT restore a
   // saved one (the new query supersedes it). Computed once at mount.
@@ -157,6 +171,7 @@ function ConciergeChat() {
     setMsgs([GREETING])
     setInput('')
     setChips([])
+    setRecoveryChips([])
     setSuggestions([])
     initialSentRef.current = true   // suppress any pending hero auto-send replay
     track('concierge_new_chat', {})
@@ -264,6 +279,7 @@ function ConciergeChat() {
     if (!t || streaming) return
     lastUserTextRef.current = t        // remembered so an errored turn can retry it
     setChips([])                       // a new turn supersedes the old chips
+    setRecoveryChips([])               // …and any stale no-match recovery chips
     setStatusCue(STATUS_CUES[Math.floor(Math.random() * STATUS_CUES.length)])
     track('concierge_message', { query: t })
 
@@ -319,6 +335,9 @@ function ConciergeChat() {
         })
       },
       chips: ({ chips }) => setChips(Array.isArray(chips) ? chips : []),
+      // The search came back empty — offer recovery chips so the diner can
+      // loosen one constraint in a tap instead of hitting a dead end.
+      no_match: () => setRecoveryChips(RECOVERY_CHIPS),
       // Specific, never-bare error copy + an `error` flag so the bubble renders
       // the warning tint and the "↻ retry" affordance.
       error: ({ message }) => {
@@ -387,9 +406,25 @@ function ConciergeChat() {
   const lastMsg = msgs[msgs.length - 1]
   const lastAssistantText = (lastMsg && lastMsg.role === 'assistant' && !lastMsg.card) ? (lastMsg.content || '') : ''
   const lastAssistantIsQuestion = isClarifyingQuestion(lastAssistantText, { streaming })
+  // Precedence: the LLM's own chips → no-match recovery chips → the generic
+  // clarifying-question fallback. (Recovery chips persist past the streaming end
+  // until the diner's next turn clears them.)
   const shownChips = chips.length
     ? chips
-    : (lastAssistantIsQuestion ? fallbackChips(lastAssistantText) : [])
+    : (recoveryChips.length
+        ? recoveryChips
+        : (lastAssistantIsQuestion ? fallbackChips(lastAssistantText) : []))
+
+  // RefineDeck (🎲 different · 💸 cheaper · 🕯 cozier · 🔥 livelier) sits under the
+  // latest result once a pick has been shown and the turn is idle. baseQuery is
+  // the diner's most recent typed ask, which the deck appends a modifier to.
+  const hasPick = msgs.some((m) => m.card)
+  const lastUserText = (() => {
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === 'user' && !msgs[i].card) return msgs[i].content || ''
+    }
+    return ''
+  })()
 
   return (
     // h-full + minHeight:0 — fill the App shell's <main> exactly (the RESTROBOMB
@@ -463,6 +498,16 @@ function ConciergeChat() {
         {/* Fresh empty-state — time-aware greeting + tappable starter prompts.
             Hidden the moment a user turn exists or a hero query auto-sent. */}
         {showStarters && <StarterPrompts onPick={sendMessage} disabled={streaming} />}
+        {/* Refine deck — one-tap "different / cheaper / cozier / livelier" under
+            the latest pick. Only once a pick exists and the turn is idle. */}
+        {hasPick && !streaming && lastUserText && (
+          <div className="shrink-0">
+            <RefineDeck
+              baseQuery={lastUserText}
+              onRefine={(q) => { track('refine_used', { kind: 'deck' }); sendMessage(q) }}
+            />
+          </div>
+        )}
         <div ref={endRef} />
         </div>
       </div>

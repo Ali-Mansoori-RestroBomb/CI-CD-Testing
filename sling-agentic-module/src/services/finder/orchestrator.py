@@ -199,6 +199,10 @@ def _to_out(doc: dict) -> RestaurantOut:
     photo_urls = g.get("photoUrls") or []
     attrs = doc.get("attributes") or {}
     dishes = [d for d in (attrs.get("signature_dishes") or []) if isinstance(d, str) and d.strip()][:3]
+    # Distance is computed in the scorer (score_one) and stashed on doc["_score"]
+    # for ranked docs; surface it to the card, rounded to 1 decimal. None when the
+    # query had no GPS (anonymous / area-only) or for un-scored docs.
+    dkm = (doc.get("_score") or {}).get("distance_km")
     return RestaurantOut(
         slug=doc["finderSlug"],
         name=doc["name"],
@@ -213,6 +217,7 @@ def _to_out(doc: dict) -> RestaurantOut:
         signatureDishes=dishes,
         whyLine=why_line(doc),
         reason=doc.get("_alt_reason"),
+        distanceKm=round(dkm, 1) if isinstance(dkm, (int, float)) else None,
     )
 
 

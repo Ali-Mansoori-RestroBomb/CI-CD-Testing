@@ -300,6 +300,13 @@ async def run_concierge(message, history, context, device_id, session_id):
                     seen_slugs.add(pick.get("slug"))
                     emitted_pick = True
                     yield sse_event("card", full)
+                # No usable pick AND the engine reported a genuine no_match → signal
+                # the UI so it can offer recovery chips ("any cuisine", "drop the
+                # budget", "nearby areas") instead of stranding the diner on a
+                # dead-end apology. A pick suppressed only as a duplicate (already
+                # shown this conversation) is NOT a no_match and gets no signal.
+                if not pick and full.get("no_match"):
+                    yield sse_event("no_match", {})
                 # GR-1: accumulate real names returned by the tool this turn.
                 if pick and pick.get("name"):
                     last_pick_name = pick["name"]

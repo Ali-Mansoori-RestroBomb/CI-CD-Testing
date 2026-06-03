@@ -553,6 +553,86 @@ describe('ConciergeRoute — guaranteed fallback chips (never stuck)', () => {
   })
 })
 
+describe('ConciergeRoute — no-match recovery chips', () => {
+  it('shows recovery chips when a search returns no_match, and tapping loosens a constraint', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockImplementationOnce(async (_payload, handlers) => {
+      handlers.token?.({ text: "I couldn't find a match for that here." })
+      handlers.no_match?.({})
+    })
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'vegan sushi in mira road' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+
+    expect(await screen.findByText('🍽 anything good here')).toBeInTheDocument()
+    expect(screen.getByText('💸 forget the budget')).toBeInTheDocument()
+    expect(screen.getByText('📍 try nearby areas')).toBeInTheDocument()
+
+    // Tapping sends the clean value as the next turn.
+    sendMock.mockResolvedValueOnce(undefined)
+    fireEvent.click(screen.getByText('🍽 anything good here'))
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2))
+    expect(sendMock.mock.calls[1][0]).toMatchObject({ message: 'just show me the best place here, any cuisine' })
+  })
+
+  it('prefers the LLM chips over recovery chips when both arrive', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockImplementationOnce(async (_payload, handlers) => {
+      handlers.no_match?.({})
+      handlers.chips?.({ chips: ['Bandra instead', 'Andheri instead'] })
+    })
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'sushi in mira road' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('Bandra instead')).toBeInTheDocument()
+    expect(screen.queryByText('🍽 anything good here')).toBeNull()
+  })
+})
+
+describe('ConciergeRoute — refine deck under a pick', () => {
+  it('renders the refine deck after a pick; a tap appends a modifier to the last query', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockImplementationOnce(async (_payload, handlers) => {
+      handlers.card?.({ recId: 1, pick: { slug: 'rasile', name: 'Rasile', area: 'Mira Road', bookingUrls: {} } })
+    })
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'biryani in bandra' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+
+    const cheaper = await screen.findByLabelText('cheaper')
+    sendMock.mockResolvedValueOnce(undefined)
+    fireEvent.click(cheaper)
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2))
+    // baseQuery (the last typed ask) + the deck's modifier suffix.
+    expect(sendMock.mock.calls[1][0].message).toBe('biryani in bandra — something cheaper, under 500')
+    expect(trackMock).toHaveBeenCalledWith('refine_used', { kind: 'deck' })
+  })
+
+  it('does NOT render the refine deck before any pick exists', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockImplementationOnce(async (_payload, handlers) => {
+      handlers.token?.({ text: 'Which area are you in?' })
+    })
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'biryani' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    await screen.findByText('Which area are you in?')
+    expect(screen.queryByLabelText('cheaper')).toBeNull()
+  })
+})
+
 describe('ConciergeRoute — voice input (mic)', () => {
   it('renders the mic when voice is supported and starts dictation on tap', () => {
     voiceSupported = true

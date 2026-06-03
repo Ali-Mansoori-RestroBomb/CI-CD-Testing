@@ -125,6 +125,18 @@ describe('ConciergeCard paisa-vasool badge', () => {
   })
 })
 
+describe('ConciergeCard distance', () => {
+  it('renders the distance line when distanceKm is present (near-me search)', () => {
+    render(<MemoryRouter><ConciergeCard rec={{ ...rec, pick: { ...rec.pick, distanceKm: 1.2 } }} /></MemoryRouter>)
+    expect(screen.getByText('📍 1.2 km away · ~14 min walk')).toBeInTheDocument()
+  })
+
+  it('omits the distance line when distanceKm is absent (area-only search)', () => {
+    render(<MemoryRouter><ConciergeCard rec={rec} /></MemoryRouter>)
+    expect(screen.queryByText(/km away|m away|right nearby/)).toBeNull()
+  })
+})
+
 describe('ConciergeCard alternates', () => {
   const withAlts = {
     recId: 7,
