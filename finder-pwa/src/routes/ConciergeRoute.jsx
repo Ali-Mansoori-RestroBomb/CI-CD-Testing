@@ -185,8 +185,19 @@ function ConciergeChat() {
       ? fromState
       : (typeof fromParam === 'string' && fromParam.trim() ? fromParam : '')
     if (!initial) return
-    initialSentRef.current = true
-    sendMessage(initial)
+    // Defer past React StrictMode's mount→unmount→mount (and any view-transition
+    // remount) so the auto-sent stream isn't aborted by the unmount cleanup then
+    // blocked by the once-guard. The cleanup clears the timer on the StrictMode
+    // unmount; only the stable mount's timer survives and fires once. The guard is
+    // set INSIDE the timeout (when it actually FIRES) — setting it before
+    // scheduling would let mount#1's schedule+clear burn the guard, so mount#2
+    // would skip and the send would be lost.
+    const t = setTimeout(() => {
+      if (initialSentRef.current) return
+      initialSentRef.current = true
+      sendMessage(initial)
+    }, 0)
+    return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 

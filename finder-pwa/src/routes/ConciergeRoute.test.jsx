@@ -192,6 +192,57 @@ describe('ConciergeRoute — initial query auto-send (landing hero handoff)', ()
     await new Promise((r) => setTimeout(r, 50))
     expect(sendMock).not.toHaveBeenCalled()
   })
+
+  // Regression: the auto-send is DEFERRED via setTimeout(…, 0) and cleared on
+  // cleanup so React StrictMode's mount→unmount→mount double-mount can't fire
+  // the send on the throwaway mount (where the streaming hook would then abort it
+  // and the once-guard would block the re-send → empty bubble → user must retype).
+  it('does not send when the route unmounts before the deferred timer fires', async () => {
+    vi.useFakeTimers()
+    try {
+      getMock.mockResolvedValue({ results: [] })
+      sendMock.mockResolvedValue(undefined)
+      const { unmount } = render(
+        <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'cozy date night in bandra' } }]}>
+          <ConciergeRoute />
+        </MemoryRouter>,
+      )
+      // The send is scheduled but NOT yet fired (deferred to a 0ms timer).
+      expect(sendMock).not.toHaveBeenCalled()
+      // Unmount before the timer fires — the cleanup must clear it.
+      unmount()
+      act(() => { vi.runAllTimers() })
+      // The throwaway-mount timer was cleared → no send leaked through.
+      expect(sendMock).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // Simulates the StrictMode double-mount: render → unmount (throwaway mount's
+  // timer cleared) → render again (stable mount). The send must fire EXACTLY ONCE
+  // on the stable mount, never on the throwaway one.
+  it('fires exactly once on the stable mount across a StrictMode-like double-mount', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockResolvedValue(undefined)
+    const entries = [{ pathname: '/chat', state: { initialQuery: 'rooftop with a view' } }]
+    // Throwaway mount#1 — scheduled, then immediately torn down before it fires.
+    const { unmount } = render(
+      <MemoryRouter initialEntries={entries}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    unmount()
+    // Stable mount#2 — a fresh component instance (fresh refs), its deferred timer
+    // survives and fires once.
+    render(
+      <MemoryRouter initialEntries={entries}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    expect(sendMock.mock.calls[0][0]).toMatchObject({ message: 'rooftop with a view' })
+  })
 })
 
 describe('ConciergeRoute — "near me" captures GPS and searches proximity', () => {
@@ -575,10 +626,11 @@ describe('ConciergeRoute — conversation persistence + new chat', () => {
           <ConciergeRoute />
         </MemoryRouter>,
       )
-      // Let the auto-send effect append the user/assistant turns, then flush the
-      // 400ms debounce so saveConversation runs.
-      await act(async () => { await Promise.resolve() })
-      act(() => { vi.advanceTimersByTime(450) })
+      // The auto-send is now DEFERRED via setTimeout(…, 0); advance the fake clock
+      // so it fires (appending the user/assistant turns), then flush the 400ms
+      // persistence debounce that those turns schedule so saveConversation runs.
+      await act(async () => { vi.advanceTimersByTime(0); await Promise.resolve() })
+      await act(async () => { vi.advanceTimersByTime(450); await Promise.resolve() })
       expect(saveConversationMock).toHaveBeenCalled()
     } finally {
       vi.useRealTimers()
