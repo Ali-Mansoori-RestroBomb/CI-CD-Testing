@@ -21,7 +21,19 @@ vi.mock('../hooks/useGeoCity', () => ({ useGeoCity: () => ({}) }))
 const trackMock = vi.fn()
 vi.mock('../lib/track', () => ({ track: (...a) => trackMock(...a) }))
 // AI consent granted so ConciergeChat (which owns the suggestion hooks) mounts.
-vi.mock('../lib/consent', () => ({ aiConsentGranted: () => true }))
+// getConsent/setConsent are stubbed so the near-me consent write is observable.
+const setConsentMock = vi.fn()
+vi.mock('../lib/consent', () => ({
+  aiConsentGranted: () => true,
+  getConsent: () => ({ version: 2, ai: true, location: false }),
+  setConsent: (...a) => setConsentMock(...a),
+}))
+// requestLocation is the on-demand GPS prompt; the real near-me regex is reused.
+const requestLocationMock = vi.fn()
+vi.mock('../lib/geolocate', async (orig) => ({
+  ...(await orig()),
+  requestLocation: (...a) => requestLocationMock(...a),
+}))
 
 // jsdom does not implement scrollIntoView (the chat auto-scrolls on new msgs).
 Element.prototype.scrollIntoView = vi.fn()
@@ -42,6 +54,8 @@ beforeEach(() => {
   navigateMock.mockReset()
   trackMock.mockReset()
   sendMock.mockReset()
+  setConsentMock.mockReset()
+  requestLocationMock.mockReset()
 })
 
 describe('ConciergeRoute — as-you-type suggestions', () => {
@@ -138,5 +152,54 @@ describe('ConciergeRoute — initial query auto-send (landing hero handoff)', ()
     renderRoute(['/chat'])
     await new Promise((r) => setTimeout(r, 50))
     expect(sendMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('ConciergeRoute — "near me" captures GPS and searches proximity', () => {
+  function typeAndSend(value) {
+    const input = screen.getByLabelText('Message the concierge')
+    fireEvent.change(input, { target: { value } })
+    fireEvent.click(screen.getByLabelText('Send'))
+  }
+
+  it('a "near me" message requests location and passes lat/lng into the send context', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockResolvedValue(undefined)
+    requestLocationMock.mockResolvedValue({ lat: 19.07, lng: 72.87 })
+    renderRoute()
+
+    typeAndSend('best biryani near me')
+
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    expect(requestLocationMock).toHaveBeenCalled()
+    // The explicit tap is the location consent (DPDP).
+    expect(setConsentMock).toHaveBeenCalledWith(expect.objectContaining({ location: true }))
+    expect(sendMock.mock.calls[0][0].context).toMatchObject({ lat: 19.07, lng: 72.87 })
+  })
+
+  it('still sends (without coords) when location is denied/unavailable', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockResolvedValue(undefined)
+    requestLocationMock.mockResolvedValue(null)
+    renderRoute()
+
+    typeAndSend('cheap eats nearby')
+
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    expect(requestLocationMock).toHaveBeenCalled()
+    const ctx = sendMock.mock.calls[0][0].context
+    expect(ctx.lat).toBeUndefined()
+    expect(ctx.lng).toBeUndefined()
+  })
+
+  it('does not request location for a normal (non near-me) query', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockResolvedValue(undefined)
+    renderRoute()
+
+    typeAndSend('romantic dinner in bandra')
+
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    expect(requestLocationMock).not.toHaveBeenCalled()
   })
 })

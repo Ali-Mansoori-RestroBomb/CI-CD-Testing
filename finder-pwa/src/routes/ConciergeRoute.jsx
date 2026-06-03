@@ -8,8 +8,9 @@ import { ChipRow } from '../components/finder/ChipRow'
 import { useGeoCity } from '../hooks/useGeoCity'
 import { useFinderAPI } from '../hooks/useFinderAPI'
 import { track } from '../lib/track'
-import { aiConsentGranted } from '../lib/consent'
+import { aiConsentGranted, getConsent, setConsent } from '../lib/consent'
 import { isLikelyNameLookup } from '../lib/nameIntent'
+import { isNearMeIntent, requestLocation } from '../lib/geolocate'
 
 // Separate component so it can be unit-tested without the full route setup.
 export function AiConsentRequired() {
@@ -49,6 +50,9 @@ function ConciergeChat() {
   // kids?" — a ref because the card handler sets it mid-send and the following
   // send must read the latest value (state would be stale in the closure).
   const lastPickRef = useRef(null)
+  // Coords captured by an explicit "near me" this session. Once set, every
+  // follow-up turn stays proximity-aware (the GPS prompt only fires once).
+  const sessionGeoRef = useRef(null)
   // Fire the landing-page hero query into the chat exactly once. A ref (not
   // state) so React strict-mode's double-mount can't double-send.
   const initialSentRef = useRef(false)
@@ -104,14 +108,37 @@ function ConciergeChat() {
     if (!t || streaming) return
     setChips([])                       // a new turn supersedes the old chips
     track('concierge_message', { query: t })
+
+    // "Near me" → actually capture GPS before sending. The explicit user action
+    // (typing or tapping "near me") IS the location consent under DPDP, so we
+    // persist location consent and fire the browser permission prompt on demand.
+    // Coords are remembered for the session so follow-ups stay proximity-aware.
+    if (isNearMeIntent(t) && !sessionGeoRef.current) {
+      const c = getConsent()
+      if (c && !c.location) setConsent({ ...c, location: true })   // the tap is the consent
+      const loc = await requestLocation()                          // triggers the prompt
+      if (loc) {
+        sessionGeoRef.current = loc
+        track('concierge_near_me_located', {})
+      } else {
+        // Denied / failed: send anyway. The concierge's LOCATION-REQUIRED rule
+        // then asks for a specific area (its propose_replies area chips), so the
+        // search never silently falls back to a global, Mira-biased result set.
+        track('concierge_near_me_denied', {})
+      }
+    }
+
     // History = every non-card turn (cards aren't replayed to the LLM). Keep
     // empty-string assistant turns so an errored turn still appears in context.
     // Cap at the last 12 turns — the backend ConciergeRequest enforces max_length=12
     // (and only uses the last 6), so an uncapped history 422s on long conversations.
     const history = msgs.filter(m => !m.card).map(m => ({ role: m.role, content: m.content || '' })).slice(-12)
     setMsgs(m => [...m, { role: 'user', content: t }, { role: 'assistant', content: '' }])
+    // Coord priority: this session's "near me" capture → useGeoCity mount fix.
+    const coords = sessionGeoRef.current
+      || (geo.lat && geo.lng ? { lat: geo.lat, lng: geo.lng } : null)
     const ctx = {
-      ...(geo.lat && geo.lng ? { lat: geo.lat, lng: geo.lng } : {}),
+      ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
       ...(lastPickRef.current?.slug ? { lastPick: lastPickRef.current } : {}),
     }
     // Replace the last message immutably — never mutate the committed state object.
