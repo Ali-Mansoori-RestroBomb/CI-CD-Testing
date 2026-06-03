@@ -44,8 +44,10 @@ vi.mock('../lib/geolocate', async (orig) => ({
   requestLocation: (...a) => requestLocationMock(...a),
 }))
 
-// jsdom does not implement scrollIntoView (the chat auto-scrolls on new msgs).
+// jsdom does not implement scrollIntoView / scrollTo (the chat smart-scrolls on
+// new msgs via the scroll container's scrollTo).
 Element.prototype.scrollIntoView = vi.fn()
+Element.prototype.scrollTo = vi.fn()
 
 import ConciergeRoute from './ConciergeRoute.jsx'
 

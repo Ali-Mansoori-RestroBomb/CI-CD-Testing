@@ -149,6 +149,13 @@
     animation: msgIn 0.18s ease-out both;
   }
 
+  /* "↓ latest" pill — floats above the composer when the user has scrolled up.
+     Sits clear of the chips/composer + the iOS home indicator (safe-area). */
+  .concierge-jump {
+    bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+    animation: jumpIn 0.18s ease-out both;
+  }
+
   /* Shimmer/pulse on the "thinking" placeholder bubble before any token arrives. */
   .concierge-shimmer {
     background-image: linear-gradient(
@@ -179,10 +186,19 @@
   to   { opacity: 1; transform: none; }
 }
 
+/* The ↓latest pill slides up as it appears. translateX(-50%) is kept so the
+   horizontal centering (left-1/2 -translate-x-1/2) survives the animation. */
+@keyframes jumpIn {
+  from { opacity: 0; transform: translateX(-50%) translateY(8px); }
+  to   { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .concierge-caret { animation: none; opacity: 1; }
   .concierge-shimmer { animation: none; }
   .msg-in { animation: none; }
+  /* Keep the centering transform but drop the slide-in for the ↓latest pill. */
+  .concierge-jump { animation: none; opacity: 1; transform: translateX(-50%); }
   /* Skip the morph/crossfade for users who prefer reduced motion. */
   ::view-transition-group(concierge-input),
   ::view-transition-old(concierge-input),

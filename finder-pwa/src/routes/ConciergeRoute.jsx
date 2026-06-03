@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom'
 import { useConciergeStream } from '../hooks/useConciergeStream'
+import { useStickToBottom } from '../hooks/useStickToBottom'
 import { ConciergeCard } from '../components/finder/ConciergeCard'
 import { SearchSuggestions } from '../components/finder/SearchSuggestions'
 import { ChipRow } from '../components/finder/ChipRow'
@@ -54,6 +55,14 @@ function ConciergeChat() {
   // msgs: {role:'user'|'assistant', content?, card?}
   const [msgs, setMsgs] = useState([{ role: 'assistant', content: "Hey — what are you in the mood for? I'll find you a spot." }])
   const endRef = useRef(null)
+  // The scroll container (the message list). Smart auto-scroll only follows new
+  // content while the user is pinned at the bottom — if they scrolled UP to read
+  // an earlier card while a reply streams, they stay put (a ↓latest pill appears).
+  const scrollRef = useRef(null)
+  const { isAtBottom, scrollToBottom } = useStickToBottom(scrollRef)
+  // Once we've done the initial open-at-bottom snap, later auto-scrolls are
+  // gated on isAtBottom. A ref so strict-mode's double-effect can't double-snap.
+  const didInitialScrollRef = useRef(false)
   // The card currently on screen, so the next turn can answer "is IT good for
   // kids?" — a ref because the card handler sets it mid-send and the following
   // send must read the latest value (state would be stale in the closure).
@@ -69,7 +78,17 @@ function ConciergeChat() {
   const [statusCue, setStatusCue] = useState(STATUS_CUES[0])
 
   useEffect(() => { track('concierge_opened', {}) }, [])
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [msgs])
+  // Smart auto-scroll: snap to the latest on first paint, then on every msgs
+  // change (incl. streaming token appends) ONLY follow if the user is at/near
+  // the bottom. Scrolled up to re-read? They stay put + the ↓latest pill shows.
+  useEffect(() => {
+    if (!didInitialScrollRef.current) {
+      didInitialScrollRef.current = true
+      scrollToBottom('auto')   // open at the latest, no animation
+      return
+    }
+    if (isAtBottom) scrollToBottom('smooth')
+  }, [msgs, isAtBottom, scrollToBottom])
 
   // The landing hero box + vibe chips route here with the typed text as the
   // initial query (state preferred; ?q= fallback for hard-nav/share links).
@@ -197,11 +216,11 @@ function ConciergeChat() {
   }
 
   return (
-    <section className="stage flex flex-col h-[100dvh]">
+    <section className="stage relative flex flex-col h-[100dvh]">
       <header className="px-5 pt-4 pb-2">
         <span className="sticker bg-acid text-canvas" style={{ '--sticker-tilt': '-2deg' }}>✨ concierge</span>
       </header>
-      <div className="flex-1 overflow-y-auto px-5 py-3 flex flex-col gap-2 max-w-xl mx-auto w-full">
+      <div ref={scrollRef} className="flex-1 overflow-y-auto [overflow-anchor:auto] px-5 py-3 flex flex-col gap-2 max-w-xl mx-auto w-full">
         {msgs.map((m, i) => {
           if (m.card) return <div key={i} className="msg-in shrink-0"><ConciergeCard rec={m.card} /></div>
           const isLast = i === msgs.length - 1
@@ -225,6 +244,18 @@ function ConciergeChat() {
         })}
         <div ref={endRef} />
       </div>
+      {/* ↓latest pill — only while the user has scrolled UP. Floats over the
+          message list, just above the chips/composer. Tapping snaps to bottom. */}
+      {!isAtBottom && (
+        <button
+          type="button"
+          onClick={() => scrollToBottom('smooth')}
+          aria-label="Scroll to latest"
+          className="concierge-jump absolute left-1/2 -translate-x-1/2 z-10 btn-pill bg-acid text-canvas px-4 py-1.5 text-xs font-semibold shadow-lg"
+        >
+          ↓ latest
+        </button>
+      )}
       <ChipRow chips={chips} onTap={sendMessage} disabled={streaming} />
       {suggestions.length > 0 && input.trim() && !streaming && (
         <SearchSuggestions suggestions={suggestions} onPick={pickSuggestion} />
