@@ -37,3 +37,21 @@ def test_parse_captures_histogram_and_extended_reviews():
     r = out[0]
     assert r.raw["reviews_per_rating"] == {"1": 50, "2": 40, "3": 120, "4": 600, "5": 1254}
     assert len(r.raw["user_reviews_extended"]) == 2
+
+
+# ── Fix 2: metadata scrape timeout is env-configurable, default 240s ──────────
+def test_metadata_timeout_defaults_to_240(monkeypatch):
+    """With GOOGLE_MAPS_SCRAPER_METADATA_TIMEOUT unset, the metadata (non-extra-
+    reviews) subprocess timeout is 240s — fast-fail on empty/hung queries instead
+    of the old 900s waste."""
+    from src.ingest.google_scrape import _metadata_timeout
+
+    monkeypatch.delenv("GOOGLE_MAPS_SCRAPER_METADATA_TIMEOUT", raising=False)
+    assert _metadata_timeout() == 240
+
+
+def test_metadata_timeout_honors_env(monkeypatch):
+    from src.ingest.google_scrape import _metadata_timeout
+
+    monkeypatch.setenv("GOOGLE_MAPS_SCRAPER_METADATA_TIMEOUT", "300")
+    assert _metadata_timeout() == 300

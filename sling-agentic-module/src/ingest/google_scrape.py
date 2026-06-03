@@ -26,6 +26,17 @@ BIN = os.environ.get("GOOGLE_MAPS_SCRAPER_BIN", "/Users/dashdub/go/bin/google-ma
 _PINCODE_RE = re.compile(r"\b\d{6}\b")
 
 
+def _metadata_timeout() -> int:
+    """Subprocess timeout (seconds) for a metadata-only (non-extra-reviews) scrape.
+
+    Env-configurable via GOOGLE_MAPS_SCRAPER_METADATA_TIMEOUT, default 240s.
+    Real queries exit ~90s after the last result (`-exit-on-inactivity 90s`);
+    empty/hung queries now cap at 240s instead of the old 900s waste, so a
+    backfill against empty queries fails fast instead of churning 15 min/query.
+    """
+    return int(os.environ.get("GOOGLE_MAPS_SCRAPER_METADATA_TIMEOUT", "240"))
+
+
 def scrape(query: str, geo: str | None = None, zoom: int = 15,
            exit_on_inactivity: str = "60s", extra_reviews: bool = False) -> list[IngestedRestaurant]:
     """Run the gosom binary for a single query string and return parsed records.
@@ -63,7 +74,7 @@ def scrape(query: str, geo: str | None = None, zoom: int = 15,
         # throughput there with negligible loss (we keep only 60 reviews anyway).
         try:
             subprocess.run(cmd, capture_output=True, text=True,
-                           timeout=120 if extra_reviews else 900, check=True)
+                           timeout=120 if extra_reviews else _metadata_timeout(), check=True)
         except subprocess.TimeoutExpired:
             if not extra_reviews:
                 raise

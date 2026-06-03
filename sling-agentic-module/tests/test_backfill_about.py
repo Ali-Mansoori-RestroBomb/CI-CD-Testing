@@ -279,3 +279,34 @@ async def test_default_scrape_fn_broad_mode_single_query(monkeypatch):
     scrape_fn = ba._default_scrape_fn(queries="broad")
     await scrape_fn("Powai")
     assert issued == ["restaurants in Powai mumbai"]
+
+
+# ── Fix 1: --all-areas uses the CURATED seed-area union, not dirty distinct(area) ──
+def test_curated_areas_includes_known_real_areas():
+    """curated_areas() unions the seed lists → includes real Mumbai areas."""
+    from scripts.backfill_about import curated_areas
+
+    areas = curated_areas()
+    assert isinstance(areas, list)
+    assert "Bandra West" in areas
+    assert "Colaba" in areas
+
+
+def test_curated_areas_excludes_junk_distinct_values():
+    """The dirty distinct(area) pollution ('10', '1-2', 'Ajmer', street names)
+    is NOT in the curated union — those values aren't in any seed list."""
+    from scripts.backfill_about import curated_areas
+
+    areas = curated_areas()
+    for junk in ("10", "1-2", "Ajmer"):
+        assert junk not in areas
+
+
+def test_curated_areas_is_bounded_not_the_898_junk_set():
+    """~50-100 curated areas, NOT the ~898 polluted distinct values."""
+    from scripts.backfill_about import curated_areas
+
+    areas = curated_areas()
+    assert 40 <= len(areas) <= 120
+    # Deduped + sorted.
+    assert areas == sorted(set(areas))

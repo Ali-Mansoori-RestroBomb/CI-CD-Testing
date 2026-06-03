@@ -43,7 +43,14 @@ from src.ingest.about_parser import parse_about
 # Reuse the EXACT query strings + per-area query form that built the catalog so
 # a full backfill re-surfaces every category-specific place. (seed_area_categories
 # forms `f"{cat} in {area} mumbai"` — mirrored below in the full-matrix scrape.)
-from scripts.seed_categories import CATEGORY_QUERIES, LUXURY_QUERIES
+from scripts.seed_categories import (
+    AFFLUENT_AREAS,
+    CATEGORY_GAP_AREAS,
+    CATEGORY_QUERIES,
+    LUXURY_QUERIES,
+    PILOT_AREAS,
+    SLICE_AREAS,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("backfill_about")
@@ -306,15 +313,29 @@ async def backfill_area(
     return n
 
 
-async def _distinct_google_areas(db, limit: int | None = None) -> list[str]:
-    """Distinct areas of docs that have a Google source AND are missing
-    `sources.google.aboutFetchedAt` (i.e. still need backfill)."""
-    q = {
-        "sources.google.placeId": {"$exists": True},
-        "sources.google.aboutFetchedAt": {"$exists": False},
-    }
-    areas = await db.finderrestaurants.distinct("area", q)
-    areas = sorted(a for a in areas if a)
+def curated_areas() -> list[str]:
+    """The CURATED real-area list that seed_categories actually scraped — the
+    union of the four seed area lists, sorted + deduped.
+
+    `--all-areas` MUST use this, NOT `distinct("area")`. The stored `area` field
+    is badly polluted (~898 distinct values: street names, address fragments,
+    'Ajmer', '1-2', '10'). Iterating that junk churns the full category matrix
+    against meaningless areas, each timing out → zero progress.
+
+    Re-scraping these ~50-80 REAL Mumbai areas by category re-surfaces every doc
+    (matched by placeId), regardless of the junk in any doc's stored `area`.
+    """
+    return sorted(
+        set(PILOT_AREAS) | set(AFFLUENT_AREAS) | set(SLICE_AREAS) | set(CATEGORY_GAP_AREAS)
+    )
+
+
+async def _all_areas(db, limit: int | None = None) -> list[str]:
+    """Area source for `--all-areas`: the curated seed-area union (NOT the dirty
+    `distinct("area")`). Per-area `aboutFetchedAt`-based skip/resume is handled by
+    `backfill_area` via the `__about_backfill__` checkpoint, so already-completed
+    areas are skipped on resume."""
+    areas = curated_areas()
     if limit:
         areas = areas[:limit]
     return areas
@@ -328,7 +349,8 @@ async def main() -> None:
     parser.add_argument(
         "--all-areas",
         action="store_true",
-        help="Backfill every distinct area with a Google source still missing aboutFetchedAt",
+        help="Backfill the curated seed-area union (the ~50-80 REAL Mumbai areas "
+        "seed_categories scraped), NOT the polluted distinct(area) set",
     )
     parser.add_argument(
         "--force", action="store_true", help="Re-run already-checkpointed areas"
@@ -376,7 +398,7 @@ async def main() -> None:
     db = client.get_default_database()
 
     if args.all_areas:
-        areas = await _distinct_google_areas(db, limit=args.limit)
+        areas = await _all_areas(db, limit=args.limit)
     elif args.area:
         areas = [args.area]
     else:
