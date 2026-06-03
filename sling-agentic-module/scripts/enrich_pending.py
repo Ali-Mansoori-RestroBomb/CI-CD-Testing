@@ -107,6 +107,10 @@ async def process_one(db, doc: dict, dry_run: bool) -> bool:
     attributes = (
         (doc.get("sources") or {}).get("google", {}).get("attributes")
     )
+    # TRUE 1-5★ distribution — feeds review_synthesis majority-sentiment.
+    histogram = (
+        (doc.get("sources") or {}).get("google", {}).get("reviewHistogram")
+    )
     try:
         # enrich_restaurant is synchronous and calls the Anthropic SDK which
         # blocks for ~2-3s per call. Running it directly in the async loop
@@ -116,7 +120,7 @@ async def process_one(db, doc: dict, dry_run: bool) -> bool:
         # responsive and Semaphore(concurrency) actually parallelises.
         attrs = await asyncio.to_thread(
             enrich_restaurant, name, area, reviews,
-            review_ids=ids, attributes=attributes,
+            review_ids=ids, attributes=attributes, histogram=histogram,
         )
     except Exception as e:
         log.warning("enrich failed for %s: %s", doc.get("finderSlug"), e)

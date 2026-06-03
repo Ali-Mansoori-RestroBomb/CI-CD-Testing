@@ -240,6 +240,7 @@ FIELD RULES:
   * heads_up: up to 3 honest, useful caveats a diner should know before going (e.g. "Reserve on weekends", "Slow service at peak", "Cash only"). Honest, not promotional. Empty list if none.
   * based_on_review_count: integer = how many of the provided reviews actually informed this synthesis.
   Return null if the reviews are too thin to say anything useful. Distill — do NOT quote reviewers verbatim or reproduce their identity. PII-SAFE: no names, no personal identifiers.
+  * MAJORITY-SENTIMENT RULE (review_synthesis ONLY): the <reviews> sample is DELIBERATELY skewed — it over-includes 1-2★ critical reviews for fraud detection. The TRUE rating distribution is given separately as RATING_HISTOGRAM (full-corpus 1-5★ counts). For review_synthesis you MUST reflect the MAJORITY experience implied by that TRUE distribution, NOT the skewed sample: (1) lead `what_people_say` with what MOST diners love — if the histogram is overwhelmingly 4-5★, the prose must read as net-positive, not scathing; (2) treat critical reviews as the MINORITY they actually are — do NOT let a handful of 1★ rants dominate the summary; (3) put an item in `heads_up` ONLY if a SPECIFIC issue recurs across MANY independent reviews — never escalate a single 1★ complaint into a headline caveat; (4) ALWAYS populate `what_to_order` with the most-praised dishes whenever positive reviews exist — never leave it empty for a well-loved place. This rule governs the SYNTHESIS PROSE ONLY — all OTHER fields (genuine_love, gem_signal, dietary_nuance, negative_signals, etc.) legitimately use the full critical sample as-is; do NOT soften them.
 
 - confidence: 0.3-0.5 for thin signals, 0.6-0.8 for multiple consistent cues, 0.9+ only when the reviews are explicit and consistent.
 
@@ -498,8 +499,43 @@ def _known_facts_line(attrs: dict | None) -> str:
     return "; ".join(f for f in facts if f)
 
 
+def _histogram_line(histogram: dict | None) -> str:
+    """Render the TRUE 1-5★ rating distribution as a compact RATING_HISTOGRAM
+    line. Pure — empty/None/non-dict → "" (caller adds no section).
+
+    The histogram is the genuine full-corpus star breakdown
+    (`doc.sources.google.reviewHistogram`, e.g. {"1":113,...,"5":1636}). The
+    <reviews> sample DELIBERATELY over-includes critical reviews for fraud
+    detection, so the synthesis prose needs the true distribution to reflect
+    the MAJORITY experience rather than the skewed sample. Lives in the DYNAMIC
+    suffix (per-doc) so the cached static prefix stays byte-identical.
+    """
+    if not histogram or not isinstance(histogram, dict):
+        return ""
+    # Normalise to int counts in star order; drop non-numeric / zero-only noise.
+    parts: list[str] = []
+    total = 0
+    for star in ("1", "2", "3", "4", "5"):
+        raw = histogram.get(star, histogram.get(int(star) if star.isdigit() else star))
+        try:
+            n = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if n <= 0:
+            continue
+        parts.append(f'"{star}":{n}')
+        total += n
+    if not parts:
+        return ""
+    return "{" + ", ".join(parts) + "}"
+
+
 def _dynamic_suffix(
-    name: str, area: str, reviews: list[str], attributes: dict | None = None
+    name: str,
+    area: str,
+    reviews: list[str],
+    attributes: dict | None = None,
+    histogram: dict | None = None,
 ) -> str:
     """Per-call dynamic part containing the restaurant-specific data.
     This is intentionally NOT cached — it must differ every call.
@@ -517,6 +553,13 @@ def _dynamic_suffix(
     degradation for the majority of docs that lack an about-backfill yet).
     These facts live in the DYNAMIC suffix, NOT the cached static prefix, so
     the Anthropic prompt-cache prefix stays intact.
+
+    `histogram` is the TRUE 1-5★ rating distribution
+    (`sources.google.reviewHistogram`). When present, a RATING_HISTOGRAM line
+    is appended so the review_synthesis prose reflects MAJORITY sentiment
+    rather than the fraud-detection-skewed <reviews> sample. The
+    majority-sentiment INSTRUCTION lives in the cached static prefix; only the
+    per-doc numbers live here. Absent/empty → no section (no cache impact).
     """
     review_block = "\n".join(f"- {r}" for r in reviews[:20])
     suffix = (
@@ -530,16 +573,30 @@ def _dynamic_suffix(
             "\nGOOGLE-CONFIRMED FACTS (treat as ground truth; corroborate, "
             f"don't contradict): {facts}\n"
         )
+    hist_line = _histogram_line(histogram)
+    if hist_line:
+        suffix += (
+            "\nRATING_HISTOGRAM (the TRUE full-corpus 1-5★ counts; the <reviews> "
+            "sample above over-includes critical reviews for fraud detection — "
+            "use this distribution to reflect MAJORITY sentiment in "
+            f"review_synthesis): {hist_line}\n"
+        )
     return suffix
 
 
 def _build_prompt(
-    name: str, area: str, reviews: list[str], attributes: dict | None = None
+    name: str,
+    area: str,
+    reviews: list[str],
+    attributes: dict | None = None,
+    histogram: dict | None = None,
 ) -> str:
     """Combine static prefix + dynamic suffix into one prompt string.
     Groq and Gemini use this directly; Anthropic uses the two parts
     separately so it can place a cache_control breakpoint between them."""
-    return _static_prefix() + "\n\n" + _dynamic_suffix(name, area, reviews, attributes)
+    return _static_prefix() + "\n\n" + _dynamic_suffix(
+        name, area, reviews, attributes, histogram
+    )
 
 
 def _parse_json_response(text: str) -> dict | None:
@@ -788,7 +845,8 @@ def _stub(source_tag: str) -> EnrichedAttributes:
 
 
 def _call_groq(
-    name: str, area: str, reviews: list[str], attributes: dict | None = None
+    name: str, area: str, reviews: list[str], attributes: dict | None = None,
+    histogram: dict | None = None,
 ) -> dict | None:
     from groq import Groq
 
@@ -800,7 +858,7 @@ def _call_groq(
         model=GROQ_MODEL,
         messages=[
             {"role": "system", "content": _SYSTEM},
-            {"role": "user", "content": _build_prompt(name, area, reviews, attributes)},
+            {"role": "user", "content": _build_prompt(name, area, reviews, attributes, histogram)},
         ],
         temperature=0.2,
         response_format={"type": "json_object"},  # Groq supports OpenAI-compat JSON mode
@@ -810,7 +868,8 @@ def _call_groq(
 
 
 def _call_gemini(
-    name: str, area: str, reviews: list[str], attributes: dict | None = None
+    name: str, area: str, reviews: list[str], attributes: dict | None = None,
+    histogram: dict | None = None,
 ) -> dict | None:
     import google.generativeai as genai
 
@@ -820,13 +879,14 @@ def _call_gemini(
     genai.configure(api_key=api_key)
     model = genai.GenerativeModel(GEMINI_MODEL)
     response = model.generate_content(
-        _SYSTEM + "\n\n" + _build_prompt(name, area, reviews, attributes)
+        _SYSTEM + "\n\n" + _build_prompt(name, area, reviews, attributes, histogram)
     )
     return _parse_json_response(getattr(response, "text", "") or "")
 
 
 def _call_anthropic(
-    name: str, area: str, reviews: list[str], attributes: dict | None = None
+    name: str, area: str, reviews: list[str], attributes: dict | None = None,
+    histogram: dict | None = None,
 ) -> dict | None:
     import anthropic
 
@@ -861,7 +921,7 @@ def _call_anthropic(
                     },
                     {
                         "type": "text",
-                        "text": _dynamic_suffix(name, area, reviews, attributes),
+                        "text": _dynamic_suffix(name, area, reviews, attributes, histogram),
                         # No cache_control — this block is restaurant-specific
                     },
                 ],
@@ -882,6 +942,7 @@ def enrich_restaurant(
     review_ids: list[str] | None = None,
     provider: str | None = None,
     attributes: dict | None = None,
+    histogram: dict | None = None,
 ) -> EnrichedAttributes:
     """Enrich a restaurant from its review text. Provider falls back to env.
 
@@ -890,6 +951,12 @@ def enrich_restaurant(
     injected into the prompt as KNOWN FACTS so the LLM corroborates rather than
     guesses dietary / alcohol / accessibility / ambience / kid-friendly. Absent
     → the prompt is unchanged (graceful degradation).
+
+    `histogram` is the TRUE 1-5★ rating distribution
+    (`sources.google.reviewHistogram`). When supplied it is injected into the
+    DYNAMIC suffix so review_synthesis reflects MAJORITY sentiment instead of
+    the fraud-detection-skewed <reviews> sample. It does NOT change the review
+    sample or any structured-signal extraction. Absent → prompt unchanged.
     """
     provider = (provider or _current_provider()).lower()
     model_tag = (
@@ -903,11 +970,11 @@ def enrich_restaurant(
 
     try:
         if provider == "anthropic":
-            data = _call_anthropic(name, area, reviews, attributes)
+            data = _call_anthropic(name, area, reviews, attributes, histogram)
         elif provider == "groq":
-            data = _call_groq(name, area, reviews, attributes)
+            data = _call_groq(name, area, reviews, attributes, histogram)
         elif provider == "gemini":
-            data = _call_gemini(name, area, reviews, attributes)
+            data = _call_gemini(name, area, reviews, attributes, histogram)
         else:
             raise RuntimeError(f"unknown ENRICH_PROVIDER: {provider}")
     except RuntimeError:

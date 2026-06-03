@@ -238,3 +238,35 @@ def test_build_prompt_includes_review_synthesis_instructions():
     p = _build_prompt("Test Diner", "Bandra", ["great food"])
     assert "review_synthesis" in p
     assert "what_to_order" in p
+
+
+# ── v7 fix — review_synthesis reflects TRUE rating histogram (majority sentiment) ──
+
+
+def test_dynamic_suffix_includes_histogram_when_present():
+    s = _dynamic_suffix(
+        "X", "Bandra", [{"text": "good", "rating": 5}],
+        attributes=None, histogram={"1": 113, "5": 1636},
+    )
+    assert "1636" in s and ("histogram" in s.lower() or "rating" in s.lower())
+
+
+def test_dynamic_suffix_no_histogram_safe():
+    s = _dynamic_suffix("X", "Bandra", [{"text": "good", "rating": 5}])  # no histogram → no crash, no section
+    assert isinstance(s, str)
+    assert "RATING_HISTOGRAM" not in s
+
+
+def test_static_prefix_has_majority_sentiment_rule():
+    from src.ingest.enrich_vibe import _static_prefix
+    p = _static_prefix().lower()
+    assert "majority" in p or ("true" in p and "distribution" in p)
+    assert "rating_histogram" in p
+
+
+def test_build_prompt_threads_histogram_into_suffix():
+    p = _build_prompt(
+        "X", "Bandra", ["great food"], None, histogram={"1": 5, "5": 900}
+    )
+    assert "900" in p
+    assert "RATING_HISTOGRAM" in p

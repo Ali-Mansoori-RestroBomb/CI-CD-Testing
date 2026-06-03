@@ -181,6 +181,7 @@ def build_anthropic_request(doc: dict) -> dict:
     area = doc.get("area", "?")
     reviews, _ids = _reviews_from_doc(doc)
     attributes = (doc.get("sources") or {}).get("google", {}).get("attributes")
+    histogram = (doc.get("sources") or {}).get("google", {}).get("reviewHistogram")
 
     return {
         "custom_id": _custom_id(doc),
@@ -205,7 +206,7 @@ def build_anthropic_request(doc: dict) -> dict:
                         },
                         {
                             "type": "text",
-                            "text": _dynamic_suffix(name, area, reviews, attributes),
+                            "text": _dynamic_suffix(name, area, reviews, attributes, histogram),
                             # No cache_control — restaurant-specific, differs every call.
                         },
                     ],
