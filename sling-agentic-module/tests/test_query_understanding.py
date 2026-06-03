@@ -128,3 +128,40 @@ def test_value_intent_leans_price_cheap():
     sq = understand("bang for buck near me")
     assert sq.value_intent is True
     assert sq.price_intent == "cheap"
+
+
+# ── Relevance Part A: food descriptors + cuisine intent ──────────────────────
+# Patch the parse mode to "off" so these run deterministic + offline (no API).
+
+@patch("src.services.finder.query_understanding._LLM_PARSE_MODE", "off")
+def test_cheesy_expands_to_dishes_and_cuisine():
+    sq = understand("something cheesy in bandra")
+    toks = set(sq.signature_dish_tokens)
+    assert toks & {"pizza", "pasta"}                       # cheesy → italian dishes
+    assert "italian" in sq.cuisine_tokens
+
+
+@patch("src.services.finder.query_understanding._LLM_PARSE_MODE", "off")
+def test_creamy_expands():
+    sq = understand("creamy pasta near me")
+    assert "pasta" in sq.signature_dish_tokens
+    assert "italian" in sq.cuisine_tokens or "continental" in sq.cuisine_tokens
+
+
+@patch("src.services.finder.query_understanding._LLM_PARSE_MODE", "off")
+def test_explicit_cuisine_extracted():
+    assert "italian" in understand("italian food in andheri").cuisine_tokens
+    assert "chinese" in understand("best chinese near me").cuisine_tokens
+    assert "north indian" in understand("north indian in worli").cuisine_tokens
+
+
+@patch("src.services.finder.query_understanding._LLM_PARSE_MODE", "off")
+def test_vague_query_no_cuisine():
+    sq = understand("good place in bandra")
+    assert sq.cuisine_tokens == []            # no false cuisine intent
+    assert sq.signature_dish_tokens == []
+
+
+@patch("src.services.finder.query_understanding._LLM_PARSE_MODE", "off")
+def test_literal_dish_still_works():
+    assert "biryani" in understand("best biryani in andheri").signature_dish_tokens

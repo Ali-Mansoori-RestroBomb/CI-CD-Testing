@@ -758,6 +758,113 @@ def _rules_dish_tokens(s: str) -> list[str]:
     return out
 
 
+# ── Relevance Part A: food-descriptor expansion + broad cuisine intent ───────
+# A diner who asks for "something cheesy" or "italian food" gives a relevance
+# signal that the literal-dish dictionary misses entirely. We expand a small,
+# CLOSED set of food adjectives into concrete dishes + broad cuisines, and
+# extract broad cuisines directly. These feed q.signature_dish_tokens and the
+# new q.cuisine_tokens, which the ranking relevance gate consumes.
+
+# Closed descriptor → {dishes, cuisines} map. Conservative on purpose: only
+# adjectives with an unambiguous dish/cuisine lean. Matched as whole words.
+_DESCRIPTOR_EXPANSION: dict[str, dict] = {
+    "cheesy":  {"dishes": ["pizza", "pasta", "lasagna", "mac and cheese",
+                            "cheese maggi", "garlic bread"],
+                "cuisines": ["italian", "continental"]},
+    "creamy":  {"dishes": ["pasta", "white sauce pasta", "alfredo", "risotto",
+                            "korma", "butter chicken"],
+                "cuisines": ["italian", "continental"]},
+    "crispy":  {"dishes": ["fried chicken", "wings", "fries", "pakora"],
+                "cuisines": []},
+    "saucy":   {"dishes": ["pasta", "noodles"],
+                "cuisines": []},
+}
+
+
+def _rules_descriptor_expansion(s: str) -> tuple[list[str], list[str]]:
+    """Whole-word, case-insensitive descriptor match → (dishes, cuisines).
+    Both lists are lowercased + de-duped (order preserved)."""
+    s = s.lower()
+    dishes: list[str] = []
+    cuisines: list[str] = []
+    d_seen: set[str] = set()
+    c_seen: set[str] = set()
+    for word, exp in _DESCRIPTOR_EXPANSION.items():
+        if re.search(rf"\b{re.escape(word)}\b", s):
+            for d in exp.get("dishes", []):
+                if d not in d_seen:
+                    dishes.append(d)
+                    d_seen.add(d)
+            for c in exp.get("cuisines", []):
+                if c not in c_seen:
+                    cuisines.append(c)
+                    c_seen.add(c)
+    return dishes, cuisines
+
+
+# Closed broad-cuisine vocab. (pattern, canonical). The BROAD layer — distinct
+# from specialty_cuisine_token's granular regional tags. Longer / more specific
+# patterns ("north indian", "indo-chinese") sit before their generic parents so
+# the right canonical wins; extraction collects ALL matches, so e.g. "indian"
+# inside "north indian" does NOT independently fire because there's no bare
+# "indian" → broad token (we only canonicalise the regional split).
+_CUISINE_VOCAB: list[tuple[str, str]] = [
+    (r"\bnorth[- ]?indian\b|\bpunjabi\b", "north indian"),
+    (r"\bsouth[- ]?indian\b", "south indian"),
+    (r"\bindo[- ]?chinese\b|\bdesi\s+chinese\b|\bchinese\b", "chinese"),
+    (r"\bitalian\b", "italian"),
+    (r"\bthai\b", "thai"),
+    (r"\bmexican\b", "mexican"),
+    (r"\bjapanese\b", "japanese"),
+    (r"\bkorean\b", "korean"),
+    (r"\blebanese\b", "lebanese"),
+    (r"\bmughlai\b", "mughlai"),
+    (r"\bbengali\b", "bengali"),
+    (r"\bgujarati\b", "gujarati"),
+    (r"\bmaharashtrian\b", "maharashtrian"),
+    (r"\bmediterranean\b", "mediterranean"),
+    (r"\bcontinental\b", "continental"),
+    (r"\bamerican\b", "american"),
+    (r"\basian\b|\bpan[- ]?asian\b", "asian"),
+]
+
+# Canonical set for normalising the LLM `cuisine` output back into the vocab.
+_CUISINE_CANON = {tag for _, tag in _CUISINE_VOCAB}
+
+
+def _rules_cuisine_tokens(s: str) -> list[str]:
+    """Extract broad canonical cuisine tokens present in the query. De-duped,
+    lowercased, order preserved. Returns [] for a vague query (no false intent)."""
+    s_low = s.lower()
+    out: list[str] = []
+    seen: set[str] = set()
+    for pattern, tag in _CUISINE_VOCAB:
+        if re.search(pattern, s_low) and tag not in seen:
+            out.append(tag)
+            seen.add(tag)
+    return out
+
+
+def _normalize_llm_cuisines(values) -> list[str]:
+    """Normalise the LLM `cuisine` output to the broad canonical vocab.
+    Drops anything not in the closed set. Lowercased + de-duped."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for v in values or []:
+        if not isinstance(v, str):
+            continue
+        low = v.strip().lower()
+        # Map a couple of common synonyms the LLM emits to canonical broad tags.
+        if low in ("indo-chinese", "desi chinese"):
+            low = "chinese"
+        if low == "punjabi":
+            low = "north indian"
+        if low in _CUISINE_CANON and low not in seen:
+            out.append(low)
+            seen.add(low)
+    return out
+
+
 def _rules_apply(rules: list[tuple[str, str]], s: str) -> list[str]:
     s = s.lower()
     out: list[str] = []
@@ -876,6 +983,9 @@ def _understand_impl(raw: str) -> StructuredQuery:
     rule_activities = _rules_apply(ACTIVITY_RULES, raw)
     rule_audience = _rules_apply(AUDIENCE_RULES, raw)
     rule_specialty = _rules_specialty(raw)
+    # Relevance Part A — descriptor expansion + broad cuisine intent (rules).
+    rule_desc_dishes, rule_desc_cuisines = _rules_descriptor_expansion(raw)
+    rule_cuisine_tokens = _rules_cuisine_tokens(raw)
     # v3 — Layer 1 hard constraints. Rules-only, no Claude needed.
     rule_budget = _rules_budget(raw)
     rule_seating = _rules_seating(raw)
@@ -956,6 +1066,15 @@ def _understand_impl(raw: str) -> StructuredQuery:
 
         # Merge: rules take precedence (deterministic), Claude augments
         dishes = _merge_lists(rule_dishes, [d.lower() for d in (data.get("signature_dish_tokens") or [])])
+        # Relevance Part A — fold descriptor-expansion dishes into the dish set.
+        dishes = _merge_lists(dishes, rule_desc_dishes)
+        # cuisine_tokens — union of rules cuisines + descriptor cuisines + the
+        # (normalised) LLM `cuisine` output. Survives the merge: set on the final
+        # StructuredQuery below, just like the value_intent fix.
+        cuisine_tokens = _merge_lists(
+            _merge_lists(rule_cuisine_tokens, rule_desc_cuisines),
+            _normalize_llm_cuisines(data.get("cuisine")),
+        )
         activities = _merge_lists(rule_activities, data.get("activity_tokens") or [])
         # v3.2 — fold extended audience tokens into the rules-side
         audience = _merge_lists(_merge_lists(rule_audience, rule_audience_ext),
@@ -1002,6 +1121,7 @@ def _understand_impl(raw: str) -> StructuredQuery:
             activity_tokens=activities,
             audience_tokens=audience,
             specialty_cuisine_token=specialty,
+            cuisine_tokens=cuisine_tokens,
             strict_mode=strict,
             # v3 fields
             budget_max_per_head_inr=rule_budget,
@@ -1160,8 +1280,15 @@ def _rule_based_parse(
         s,
     ) else "en"
 
+    # Relevance Part A — descriptor expansion (cheesy→pizza/pasta + italian) and
+    # broad cuisine intent. Merged into the dish tokens + the new cuisine_tokens.
+    desc_dishes, desc_cuisines = _rules_descriptor_expansion(raw)
+    cuisine_tokens = _merge_lists(_rules_cuisine_tokens(raw), desc_cuisines)
+
     # If rule lists weren't precomputed (e.g. test calling directly), compute now
     dishes = rule_dishes if rule_dishes is not None else _rules_dish_tokens(raw)
+    # Fold descriptor-expansion dishes in alongside the literal-dish hits.
+    dishes = _merge_lists(dishes, desc_dishes)
     activities = rule_activities if rule_activities is not None else _rules_apply(ACTIVITY_RULES, raw)
     audience = rule_audience if rule_audience is not None else _rules_apply(AUDIENCE_RULES, raw)
     specialty = rule_specialty if rule_specialty is not None else _rules_specialty(raw)
@@ -1216,6 +1343,7 @@ def _rule_based_parse(
         activity_tokens=activities,
         audience_tokens=audience,
         specialty_cuisine_token=specialty,
+        cuisine_tokens=cuisine_tokens,
         strict_mode=strict,
         budget_max_per_head_inr=budget,
         seating_required=seating,

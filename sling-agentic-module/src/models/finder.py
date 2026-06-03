@@ -44,6 +44,14 @@ class StructuredQuery(BaseModel):
             "Granular cuisine if user explicitly named one (e.g. 'malvani', 'mughlai')."
         ),
     )
+    cuisine_tokens: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Broad cuisine intent (italian/chinese/north indian/...) — drives "
+            "the relevance gate. Populated from explicit cuisine mentions, food "
+            "descriptor expansion (cheesy→italian), and the LLM `cuisine` output."
+        ),
+    )
     strict_mode: bool = Field(
         default=False,
         description=(
