@@ -12,15 +12,58 @@ def _provider_of(model: str) -> str:
     return "anthropic" if model.startswith("claude") else "openai"
 
 
+# Vague terms that signal the diner hasn't said enough to search — these turns
+# tend to need a clarifying question, and the SMART (Anthropic) model is far more
+# reliable at actually calling propose_replies with chips than the cheap model.
+_VAGUE_TERMS = ("something", "what", "suggest", "anything", "idk",
+                "hungry", "dunno", "whatever", "recommend", "options")
+
+# A few common Mumbai areas — their presence (or a structural " in <area>" /
+# "near" cue) means the ask is concrete enough that a cheap turn is fine.
+_AREA_HINTS = ("bandra", "andheri", "lower parel", "parel", "powai", "juhu",
+               "colaba", "worli", "dadar", "thane", "borivali", "malad",
+               "goregaon", "kurla", "chembur", "vile parle", "santacruz",
+               "khar", "fort", "byculla", "mulund", "ghatkopar", "vashi",
+               "navi mumbai", "mira road", "bkc", "marine", "versova", "sion")
+
+
+def _has_area(m: str) -> bool:
+    """True when the message names a known Mumbai area or uses a structural
+    location cue (' in <somewhere>', 'near', 'around') — i.e. it's searchable."""
+    if any(a in m for a in _AREA_HINTS):
+        return True
+    return " in " in m or "near" in m or "around" in m
+
+
+def _needs_clarification(message: str) -> bool:
+    """Heuristic for vague/short turns that will likely need a chip-question.
+    True when the ask is very short (≤4 words) OR uses a vague term — in BOTH
+    cases only when no concrete area/location is present (a dish+area ask like
+    'biryani in bandra' is already searchable and stays cheap)."""
+    m = message.lower().strip()
+    if not m:
+        return False
+    if _has_area(m):
+        return False
+    word_count = len(m.split())
+    if word_count <= 4:
+        return True
+    return any(t in m for t in _VAGUE_TERMS)
+
+
 def pick_model(message: str, cheap: str = CHEAP, smart: str = SMART) -> str:
-    """Cheap by default; escalate to smart when the turn looks hard
-    (long, or many constraints stacked)."""
+    """Cheap by default; escalate to smart when the turn looks hard (long, or
+    many constraints stacked) OR when it's vague/short and likely needs a
+    clarifying chip-question — the smart model reliably emits propose_replies
+    chips, so routing clarifying turns there guarantees the diner gets chips."""
     m = message.lower()
     constraint_words = ("under ", "over ", "rooftop", "jain", "halal", "vegan",
                         "open now", "tonight", "for ", "people", "near", "bar",
                         "outdoor", "parents", "cheap", "premium")
     hits = sum(1 for w in constraint_words if w in m)
     if len(message) > 90 or hits >= 4:
+        return smart
+    if _needs_clarification(message):
         return smart
     return cheap
 

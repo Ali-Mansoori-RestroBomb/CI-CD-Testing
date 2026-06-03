@@ -16,6 +16,7 @@ import { isLikelyNameLookup } from '../lib/nameIntent'
 import { isNearMeIntent, requestLocation } from '../lib/geolocate'
 import { isVoiceSupported, startDictation } from '../lib/voice'
 import { loadConversation, saveConversation, clearConversation } from '../lib/conciergeStorage'
+import { fallbackChips, isClarifyingQuestion } from '../lib/chatChips'
 
 // Friendly, rotating "thinking" cues shown on the placeholder bubble while a
 // turn is in-flight but no tokens have arrived yet — anything but a bare "…".
@@ -365,6 +366,20 @@ function ConciergeChat() {
   )
   const showStarters = !hasUserTurn && !hasInitialQuery && !initialSentRef.current
 
+  // GUARANTEED chips — the diner must never be stranded on a bare clarifying
+  // question with no tappable next step. The LLM's own chips (from
+  // propose_replies) take precedence; when the cheap model forgets them and the
+  // last assistant turn is a question, fill in sensible defaults keyed off what
+  // the question is asking (area / kind-of-food / generic). Chips are
+  // {label, value}; tapping sends the clean `value` (emoji stripped) via the
+  // same sendMessage path, so "📍 near me" sends "near me" → geolocation capture.
+  const lastMsg = msgs[msgs.length - 1]
+  const lastAssistantText = (lastMsg && lastMsg.role === 'assistant' && !lastMsg.card) ? (lastMsg.content || '') : ''
+  const lastAssistantIsQuestion = isClarifyingQuestion(lastAssistantText, { streaming })
+  const shownChips = chips.length
+    ? chips
+    : (lastAssistantIsQuestion ? fallbackChips(lastAssistantText) : [])
+
   return (
     // h-full + minHeight:0 — fill the App shell's <main> exactly (the RESTROBOMB
     // app header is already laid out above by App.jsx's flex column), so the
@@ -452,7 +467,7 @@ function ConciergeChat() {
           ↓ latest
         </button>
       )}
-      <ChipRow chips={chips} onTap={sendMessage} disabled={streaming} />
+      <ChipRow chips={shownChips} onTap={sendMessage} disabled={streaming} />
       {suggestions.length > 0 && input.trim() && !streaming && (
         <SearchSuggestions suggestions={suggestions} onPick={pickSuggestion} />
       )}

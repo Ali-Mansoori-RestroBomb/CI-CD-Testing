@@ -404,6 +404,104 @@ describe('ConciergeRoute — "not this" card refinement', () => {
   })
 })
 
+describe('ConciergeRoute — guaranteed fallback chips (never stuck)', () => {
+  it('shows AREA fallback chips when the assistant asks for an area with no chips', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    // The hero send streams a bare area question (plain text, NO chips event).
+    sendMock.mockImplementationOnce(async (_payload, handlers) => {
+      handlers.token?.({ text: 'Love that — which area are you in?' })
+    })
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'something cheesy' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    // Area chips render even though the backend emitted no chips.
+    const bandra = await screen.findByText('Bandra')
+    expect(screen.getByText('Andheri')).toBeInTheDocument()
+    expect(screen.getByText('📍 near me')).toBeInTheDocument()
+
+    // Tapping a real area sends the clean value; "📍 near me" sends "near me".
+    sendMock.mockResolvedValueOnce(undefined)
+    fireEvent.click(bandra)
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2))
+    expect(sendMock.mock.calls[1][0]).toMatchObject({ message: 'Bandra' })
+  })
+
+  it('strips the emoji from "📍 near me" and sends the clean intent', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    requestLocationMock.mockResolvedValue({ lat: 19.07, lng: 72.87 })
+    sendMock.mockImplementationOnce(async (_payload, handlers) => {
+      handlers.token?.({ text: 'Which area should I look in?' })
+    })
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'pizza' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    const nearMe = await screen.findByText('📍 near me')
+    sendMock.mockResolvedValueOnce(undefined)
+    fireEvent.click(nearMe)
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2))
+    // The clean "near me" value flows through the existing geolocation capture.
+    expect(sendMock.mock.calls[1][0]).toMatchObject({ message: 'near me' })
+    expect(requestLocationMock).toHaveBeenCalled()
+  })
+
+  it('shows FOOD fallback chips for a kind-of-food question with no chips', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockImplementationOnce(async (_payload, handlers) => {
+      handlers.token?.({ text: 'Are you craving something savory or sweet?' })
+    })
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'cheesy in bandra' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('🍕 pizza')).toBeInTheDocument()
+    expect(screen.getByText('🍰 dessert')).toBeInTheDocument()
+  })
+
+  it('prefers the LLM chips when they ARE emitted (no fallback)', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockImplementationOnce(async (_payload, handlers) => {
+      handlers.token?.({ text: 'Which area?' })
+      handlers.chips?.({ chips: ['Colaba', 'Worli'] })
+    })
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'biryani' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    // LLM chips render; the default area-fallback chips do NOT.
+    expect(await screen.findByText('Colaba')).toBeInTheDocument()
+    expect(screen.getByText('Worli')).toBeInTheDocument()
+    expect(screen.queryByText('Bandra')).not.toBeInTheDocument()
+    expect(screen.queryByText('📍 near me')).not.toBeInTheDocument()
+  })
+
+  it('does NOT show fallback chips when the last assistant turn is a statement', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockImplementationOnce(async (_payload, handlers) => {
+      handlers.token?.({ text: 'Here is a great spot for you.' })
+    })
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'biryani in bandra' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    await screen.findByText('Here is a great spot for you.')
+    // No question → no fallback chips.
+    expect(screen.queryByText('Bandra')).not.toBeInTheDocument()
+    expect(screen.queryByText('surprise me')).not.toBeInTheDocument()
+  })
+})
+
 describe('ConciergeRoute — voice input (mic)', () => {
   it('renders the mic when voice is supported and starts dictation on tap', () => {
     voiceSupported = true
