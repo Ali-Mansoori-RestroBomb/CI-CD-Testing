@@ -174,6 +174,26 @@ def _price_fit(attrs: dict, q) -> float:
     return {"luxury": 1.0, "premium": 0.7, "mid": -0.2, "value": -0.5}[tier]
 
 
+# Best Value (2026-06-03) — paisa-vasool. cheapness, NOT a price ordinal: value
+# tier is maximally cheap (1.0), luxury is zero-value-per-rupee (0.0).
+_VALUE_CHEAPNESS = {"value": 1.0, "mid": 0.6, "premium": 0.2, "luxury": 0.0}
+
+
+def _value_fit(attrs: dict, q) -> float:
+    """Most-loved-per-rupee. 0.0 unless value_intent; 0.0 without price_tier
+    (neutral pre-v7-enrichment). love × cheapness — high love + cheap = high
+    value. Distinct from _price_fit (which just lifts low price): this is
+    quality-per-rupee, so a loved cheap place beats both a loved pricey place
+    AND a meh cheap place."""
+    if not getattr(q, "value_intent", False):
+        return 0.0
+    tier = (attrs or {}).get("price_tier")
+    if not tier:
+        return 0.0
+    love = float((attrs or {}).get("genuine_love") or 0.0)
+    return love * _VALUE_CHEAPNESS.get(tier, 0.0)
+
+
 # P-vibe — a loud/party venue is WRONG for an intimate ask (date/solo/romantic).
 # These places win on raw review volume (e.g. a 9k-review live-music lounge for a
 # "romantic date" query), so a deliberate demerit is needed to let quieter,
@@ -268,6 +288,7 @@ OCCASION_VIBE_WEIGHT = 1.5
 # Both are zero-by-default for plain value-segment / no-intent queries.
 EXPERIENCE_FIT_WEIGHT = 3.0   # fine-dining / occasion / romantic intent
 PRICE_FIT_WEIGHT = 2.5        # bidirectional: cheap → lifts value/mid; premium → lifts luxury/premium
+VALUE_FIT_WEIGHT = 3.0        # paisa-vasool: love × cheapness, intent-gated — peer of dish/genuine_love, reorders value queries without dominating
 VIBE_MISMATCH_WEIGHT = -3.5   # intimate ask × loud/party venue — strong enough to sink a high-volume party bar
 
 # ── Stage C (2026-06-01) — Fair-ranking / Review-Intelligence weights ──
@@ -686,6 +707,7 @@ def _score_components(attrs: dict, sources: dict, q: StructuredQuery, slug: str,
     # so callers can read breakdown["experience_fit"] / breakdown["price_fit"].
     comps["experience_fit"] = _experience_fit(attrs, q)
     comps["price_fit"] = _price_fit(attrs, q)
+    comps["value_fit"] = _value_fit(attrs, q)
     comps["vibe_mismatch"] = _vibe_mismatch(attrs, doc, q)
 
     return comps
@@ -851,8 +873,11 @@ def score_one(
     # Raw values already stored in comps (breakdown); weighted deltas added to score.
     experience_factor = EXPERIENCE_FIT_WEIGHT * comps["experience_fit"]
     price_factor = PRICE_FIT_WEIGHT * comps["price_fit"]
+    # Best Value — quality-per-rupee, intent-gated (0 unless q.value_intent) so
+    # non-value queries are entirely unaffected.
+    value_factor = VALUE_FIT_WEIGHT * comps["value_fit"]
     vibe_mismatch_factor = VIBE_MISMATCH_WEIGHT * comps["vibe_mismatch"]
-    score += experience_factor + price_factor + vibe_mismatch_factor
+    score += experience_factor + price_factor + value_factor + vibe_mismatch_factor
 
     # Stage C deterministic fake-resistance + quality floor — added AFTER the
     # confidence multiplier (like distance/festival): these come from rating,
@@ -880,6 +905,7 @@ def score_one(
         "occasion_vibe_fit": occasion_vibe_factor,
         "experience_fit": experience_factor,
         "price_fit": price_factor,
+        "value_fit": value_factor,
         "vibe_mismatch": vibe_mismatch_factor,
         "review_intelligence": ri_factor,
         "enrichment_conf": enrich_conf,
