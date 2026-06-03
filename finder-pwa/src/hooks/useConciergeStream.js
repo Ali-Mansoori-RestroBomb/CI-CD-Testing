@@ -1,6 +1,6 @@
 // SSE reader for the concierge — POST + ReadableStream, frame-parsed.
 // Adapted from client/src/hooks/useAskStream.js (drops owner/confirm logic).
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { finderStorage } from '../storage/finderStorage'
 import { aiConsentGranted } from '../lib/consent'
 
@@ -31,7 +31,30 @@ export function parseSse(buf) {
 
 export function useConciergeStream() {
   const [streaming, setStreaming] = useState(false)
+  // 'idle' | 'sending' | 'streaming' | 'stopped' | 'error'
+  const [status, setStatus] = useState('idle')
   const abortRef = useRef(null)
+  // rAF token batching: accumulate token text and flush once per frame so React
+  // renders at most once per animation frame instead of once per network chunk.
+  const tokenBufRef = useRef('')
+  const rafRef = useRef(0)           // pending rAF id (0 = none scheduled)
+  const tokenHandlerRef = useRef(null)
+
+  // Flush the accumulated token text to the handler in one call, then reset.
+  const flushTokens = useCallback(() => {
+    rafRef.current = 0
+    const text = tokenBufRef.current
+    if (!text) return
+    tokenBufRef.current = ''
+    tokenHandlerRef.current?.({ text })
+  }, [])
+
+  const cancelRaf = useCallback(() => {
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current)
+      rafRef.current = 0
+    }
+  }, [])
 
   const send = useCallback(async ({ message, history, context }, handlers) => {
     // DPDP §6 — ai consent is required before sending free text to the LLM.
@@ -41,9 +64,16 @@ export function useConciergeStream() {
       handlers.blocked?.()
       return
     }
+    // Cancel any prior in-flight stream before starting a new one.
+    abortRef.current?.abort()
+    cancelRaf()
+    tokenBufRef.current = ''
+    tokenHandlerRef.current = handlers.token || null
     setStreaming(true)
+    setStatus('sending')
     const ctrl = new AbortController()
     abortRef.current = ctrl
+    let reader = null
     try {
       const res = await fetch(`${BASE}/finder/concierge`, {
         method: 'POST', signal: ctrl.signal,
@@ -55,9 +85,10 @@ export function useConciergeStream() {
       if (!res.ok || !res.body) {
         const msg = res.status === 429 ? 'Too many messages — give it a sec.' : 'Could not reach the concierge — try again?'
         handlers.error?.({ message: msg })
+        setStatus('error')
         return
       }
-      const reader = res.body.getReader()
+      reader = res.body.getReader()
       const dec = new TextDecoder()
       let buf = ''
       for (;;) {
@@ -66,15 +97,58 @@ export function useConciergeStream() {
         buf += dec.decode(value, { stream: true })
         const { events, rest } = parseSse(buf)
         buf = rest
-        for (const ev of events) handlers[ev.event]?.(ev.data)
+        for (const ev of events) {
+          // First token/card means real content is flowing → 'streaming'.
+          if (ev.event === 'token' || ev.event === 'card') setStatus('streaming')
+          if (ev.event === 'token') {
+            // Batch token text; flush once per animation frame (not per chunk).
+            const text = ev.data?.text
+            if (typeof text === 'string') tokenBufRef.current += text
+            if (!rafRef.current) rafRef.current = requestAnimationFrame(flushTokens)
+          } else {
+            // card / chips / status / error / done dispatch immediately. Flush any
+            // buffered token first so ordering is preserved relative to the frame.
+            flushTokens()
+            cancelRaf()
+            handlers[ev.event]?.(ev.data)
+          }
+        }
       }
+      // Stream ended normally — flush any remaining buffered token text.
+      flushTokens()
+      cancelRaf()
+      setStatus('idle')
     } catch (e) {
-      if (e.name !== 'AbortError') handlers.error?.({ message: e.message })
+      // A stop() is not an error — swallow AbortError, mark 'stopped'.
+      if (e.name === 'AbortError') {
+        setStatus('stopped')
+      } else {
+        handlers.error?.({ message: e.message })
+        setStatus('error')
+      }
     } finally {
+      cancelRaf()
+      // Release the reader so the underlying stream can be collected.
+      if (reader) {
+        try { reader.cancel() } catch { /* already released */ }
+        try { reader.releaseLock() } catch { /* already released */ }
+      }
       setStreaming(false)
     }
+  }, [cancelRaf, flushTokens])
+
+  const stop = useCallback(() => {
+    abortRef.current?.abort()
+    cancelRaf()
+  }, [cancelRaf])
+
+  // Abort any in-flight stream + cancel a pending frame on unmount.
+  useEffect(() => () => {
+    abortRef.current?.abort()
+    if (rafRef.current) cancelAnimationFrame(rafRef.current)
   }, [])
 
-  const abort = useCallback(() => abortRef.current?.abort(), [])
-  return { send, abort, streaming }
+  // `abort` kept as a deprecated alias of `stop` so existing callers/mocks that
+  // destructure it don't break. TODO(chat-flow-polish): drop after callers move to stop().
+  return { send, stop, abort: stop, streaming, status }
 }
