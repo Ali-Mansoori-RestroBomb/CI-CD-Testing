@@ -133,6 +133,14 @@ class StructuredQuery(BaseModel):
             "budget_max_per_head_inr (hard INR cap)."
         ),
     )
+    # ── Best Value (2026-06-03) — paisa-vasool intent ──
+    value_intent: bool = Field(
+        default=False,
+        description=(
+            "Best-value / paisa-vasool intent — rank most-loved-per-rupee "
+            "(distinct from plain 'cheap')."
+        ),
+    )
 
 class Context(BaseModel):
     lat: Optional[float] = None

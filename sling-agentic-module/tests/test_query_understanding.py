@@ -97,3 +97,34 @@ def test_understand_impl_rules_only_callable_directly():
     q = _understand_impl_rules_only("dal makhani in bandra")
     assert "dal makhani" in q.signature_dish_tokens
     assert q.area and "bandra" in q.area.lower()
+
+
+# ── Best Value (paisa-vasool) intent detection — Task 1 ─────────────────────────
+# value_intent is deterministic from the raw query and must survive whichever
+# understand() path runs. Patch the parse mode to "off" so no LLM is touched.
+
+@patch("src.services.finder.query_understanding._LLM_PARSE_MODE", "off")
+def test_value_intent_detected():
+    for q in ["best value dinner in bandra", "paisa vasool thali", "value for money biryani",
+              "good but cheap cafe", "where's worth it near me", "bang for buck"]:
+        sq = understand(q)
+        assert sq.value_intent is True, q
+
+
+@patch("src.services.finder.query_understanding._LLM_PARSE_MODE", "off")
+def test_plain_cheap_is_not_value():
+    sq = understand("cheapest food near me")
+    assert sq.value_intent is False         # plain cheap → price_intent cheap, NOT value
+
+
+@patch("src.services.finder.query_understanding._LLM_PARSE_MODE", "off")
+def test_normal_query_no_value():
+    sq = understand("romantic dinner in bandra")
+    assert sq.value_intent is False
+
+
+@patch("src.services.finder.query_understanding._LLM_PARSE_MODE", "off")
+def test_value_intent_leans_price_cheap():
+    sq = understand("bang for buck near me")
+    assert sq.value_intent is True
+    assert sq.price_intent == "cheap"

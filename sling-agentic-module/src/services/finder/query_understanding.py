@@ -529,6 +529,24 @@ def _rules_price_intent(raw: str, budget_max: Optional[int] = None) -> Optional[
     return None
 
 
+# Best Value (2026-06-03) — paisa-vasool intent. DISTINCT from plain
+# "cheap"/"cheapest" (which is just price-low). "value for money / paisa vasool /
+# best value / bang for buck / worth it / good-but-cheap" → value_intent=True,
+# driving the later value_fit (most-loved-per-rupee) ranking term. Deterministic
+# regex only — no LLM call.
+_VALUE_RE = re.compile(
+    r"\b(?:value[\s-]*for[\s-]*money|paisa[\s-]*vasool|best[\s-]*value|"
+    r"bang[\s-]*for[\s-]*(?:the[\s-]*)?buck|worth[\s-]*it|"
+    r"good[\s-]*(?:but|and)[\s-]*cheap|cheap[\s-]*(?:but|and)[\s-]*good|"
+    r"affordable[\s-]*(?:but|and)[\s-]*good)\b",
+    re.IGNORECASE,
+)
+
+
+def _rules_value_intent(s: str) -> bool:
+    return bool(_VALUE_RE.search(s or ""))
+
+
 def _rules_mood_extended(s: str) -> list[str]:
     """Apply v3.2 mood expansions on top of whatever Claude/base parser found.
     Returns a list of mood tokens that map into the existing closed mood vocab
@@ -835,8 +853,21 @@ def understand(raw: str, no_llm: bool = False) -> StructuredQuery:
     """
     if no_llm:
         # Bypass the cache — return a fresh rules-only parse directly.
-        return _understand_impl_rules_only(_norm_query(raw))
-    return _understand_cached(_norm_query(raw)).model_copy(deep=True)
+        return _apply_value_intent(_understand_impl_rules_only(_norm_query(raw)))
+    return _apply_value_intent(_understand_cached(_norm_query(raw)).model_copy(deep=True))
+
+
+def _apply_value_intent(sq: StructuredQuery) -> StructuredQuery:
+    """Set value_intent deterministically from the raw query AFTER whichever
+    understand() path (rules or LLM) assembled the StructuredQuery — guarantees
+    the flag survives the LLM merge, which never returns it. When value_intent
+    fires it leans price_intent='cheap' (value implies a price lean, cooperating
+    with _price_fit) unless the user explicitly asked for 'premium'."""
+    if _rules_value_intent(sq.raw):
+        sq.value_intent = True
+        if sq.price_intent is None:
+            sq.price_intent = "cheap"
+    return sq
 
 
 def _understand_impl(raw: str) -> StructuredQuery:
