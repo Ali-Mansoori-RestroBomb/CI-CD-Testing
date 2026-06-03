@@ -113,6 +113,7 @@ export default function FinderRoute() {
             pick={rec.pick}
             why={rec.why}
             confidence={rec.confidence}
+            valueIntent={rec.valueIntent}
             onTag={() => {
               if (!rec.pick) return
               track('im_going', { restaurantId: rec.pick.slug, area, recId: rec.recId })

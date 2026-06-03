@@ -54,6 +54,37 @@ describe('ConciergeCard', () => {
   })
 })
 
+describe('ConciergeCard paisa-vasool badge', () => {
+  const valuePick = { ...rec.pick, priceBand: 'value' }
+
+  it('renders the 🪙 paisa vasool badge when valueIntent is true and the pick is value-tier', () => {
+    render(
+      <MemoryRouter>
+        <ConciergeCard rec={{ ...rec, valueIntent: true, pick: valuePick }} />
+      </MemoryRouter>
+    )
+    expect(screen.getByTestId('paisa-vasool-badge')).toBeInTheDocument()
+  })
+
+  it('hides the badge when valueIntent is false', () => {
+    render(
+      <MemoryRouter>
+        <ConciergeCard rec={{ ...rec, valueIntent: false, pick: valuePick }} />
+      </MemoryRouter>
+    )
+    expect(screen.queryByTestId('paisa-vasool-badge')).toBeNull()
+  })
+
+  it('hides the badge when the pick is premium-tier even with valueIntent', () => {
+    render(
+      <MemoryRouter>
+        <ConciergeCard rec={{ ...rec, valueIntent: true, pick: { ...rec.pick, priceBand: 'premium' } }} />
+      </MemoryRouter>
+    )
+    expect(screen.queryByTestId('paisa-vasool-badge')).toBeNull()
+  })
+})
+
 describe('ConciergeCard alternates', () => {
   const withAlts = {
     recId: 7,

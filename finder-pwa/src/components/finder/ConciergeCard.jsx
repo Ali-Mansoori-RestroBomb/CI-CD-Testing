@@ -24,6 +24,9 @@ export function ConciergeCard({ rec }) {
   const actions = buildCardActions(p.bookingUrls || {})
   const meta = [p.area, p.cuisines?.slice(0, 2).join(', '), p.perHeadInr ? `~₹${p.perHeadInr}` : null]
     .filter(Boolean).join(' · ')
+  // Best Value (2026-06-03): 🪙 badge only when the diner asked for value AND
+  // this pick is genuinely a value/mid-tier place.
+  const showValueBadge = !!rec?.valueIntent && ['value', 'mid'].includes(p.priceBand)
 
   return (
     <>
@@ -37,6 +40,15 @@ export function ConciergeCard({ rec }) {
           <div className="px-4 pt-3">
             <p className="text-cream font-medium leading-tight">{p.name}</p>
             <p className="font-mono text-micro text-cream-dim mt-0.5">{meta}</p>
+            {showValueBadge && (
+              <span
+                data-testid="paisa-vasool-badge"
+                className="inline-block mt-1.5 rounded-pill bg-canvas text-acid text-micro font-mono uppercase tracking-[0.12em] px-2 py-0.5"
+                style={{ border: '1px solid rgba(124,255,178,0.6)' }}
+              >
+                🪙 paisa vasool
+              </span>
+            )}
             {(p.rating != null) && (
               <p className="font-mono text-micro text-cream-dim mt-0.5">
                 ⭐ {p.rating}{p.reviewCount ? ` (${p.reviewCount})` : ''}

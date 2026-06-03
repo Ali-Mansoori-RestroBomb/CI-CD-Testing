@@ -24,6 +24,7 @@ export function RecommendationCard({
   pick,
   why,
   confidence,
+  valueIntent,
   onShowAnother,
   onTag,
   // v2 no-match props (only used when pick is null)
@@ -129,6 +130,11 @@ export function RecommendationCard({
   // ── Normal "we have a pick" state ─────────────────────────────────────
   if (!pick) return null
 
+  // Best Value (2026-06-03): show the 🪙 paisa-vasool sticker only when the
+  // query was a value query AND this pick is genuinely a value/mid-tier place.
+  const showValueBadge =
+    !!valueIntent && ['value', 'mid'].includes(pick.priceBand)
+
   const heroBg = pick.photoUrl
     ? `url("${pick.photoUrl}")`
     : PLACEHOLDER_GRADIENTS[(pick.name || '').length % PLACEHOLDER_GRADIENTS.length]
@@ -200,6 +206,15 @@ export function RecommendationCard({
             {PRICE_MARK[pick.priceBand] || '₹₹'}
             {pick.perHeadInr ? ` · ~₹${pick.perHeadInr}/head` : ''}
           </span>
+          {showValueBadge && (
+            <span
+              data-testid="paisa-vasool-badge"
+              className="sticker bg-canvas text-acid border border-acid/60"
+              style={{ '--sticker-tilt': '-3deg' }}
+            >
+              🪙 paisa vasool
+            </span>
+          )}
         </div>
 
         {/* The "why this one" — pull-quote style */}
