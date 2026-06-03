@@ -1,6 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
+
+// ShareStorySheet is mocked so the test doesn't pull canvas/qrcode in. It just
+// records the props it last received.
+const shareProps = { current: null }
+vi.mock('../components/finder/ShareStorySheet', () => ({
+  default: (props) => {
+    shareProps.current = props
+    return props.open ? <div data-testid="share-sheet">share-sheet open</div> : null
+  },
+}))
 
 // ── Mocks ──────────────────────────────────────────────────────────────
 const getMock = vi.fn()
@@ -98,5 +108,18 @@ describe('RestaurantRoute deep-dive sections', () => {
     expect(screen.queryByText('↓ what to order')).toBeNull()
     expect(screen.queryByText('↓ what people say')).toBeNull()
     expect(screen.queryByText('↓ heads-up')).toBeNull()
+  })
+
+  it('opens the Share-to-Story sheet with the doc when the button is clicked', async () => {
+    shareProps.current = null
+    getMock.mockResolvedValue({ ...baseDoc, reviewSynthesis: null })
+    renderAt()
+    await waitFor(() => expect(screen.getByText('Bastian')).toBeInTheDocument())
+    // Sheet starts closed
+    expect(screen.queryByTestId('share-sheet')).toBeNull()
+    fireEvent.click(screen.getByText('↑ share to story'))
+    expect(screen.getByTestId('share-sheet')).toBeInTheDocument()
+    expect(shareProps.current.open).toBe(true)
+    expect(shareProps.current.doc.slug).toBe('bastian-bandra')
   })
 })

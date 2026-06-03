@@ -2,13 +2,16 @@
 // line, photo, and a direct action row (Call / Directions / Zomato) from the
 // backend's bookingUrls. Name/photo taps through to /r/:slug. The alternates
 // strip renders beneath the hero.
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { track } from '../../lib/track'
 import { buildCardActions } from './cardActions'
 import { ConciergeAlternates } from './ConciergeAlternates'
+import ShareStorySheet from './ShareStorySheet'
 
 export function ConciergeCard({ rec }) {
   const nav = useNavigate()
+  const [shareOpen, setShareOpen] = useState(false)
   const p = rec?.pick
   if (!p) return null
 
@@ -45,19 +48,30 @@ export function ConciergeCard({ rec }) {
             {p.whyLine && <p className="text-caption text-cream-dim mt-1 italic">"{p.whyLine}"</p>}
           </div>
         </button>
-        {actions.length > 0 && (
-          <div className="flex gap-2 px-4 py-3 flex-wrap">
-            {actions.map(a => (
-              <a key={a.key} href={a.href} onClick={() => onAction(a)}
-                {...(a.ext ? { target: '_blank', rel: 'noreferrer' } : {})}
-                className="btn-pill bg-cream text-canvas text-caption px-3 py-1.5">
-                {a.label}
-              </a>
-            ))}
-          </div>
-        )}
+        <div className="flex gap-2 px-4 py-3 flex-wrap">
+          {actions.map(a => (
+            <a key={a.key} href={a.href} onClick={() => onAction(a)}
+              {...(a.ext ? { target: '_blank', rel: 'noreferrer' } : {})}
+              className="btn-pill bg-cream text-canvas text-caption px-3 py-1.5">
+              {a.label}
+            </a>
+          ))}
+          <button
+            onClick={() => {
+              track('story_share_open', { slug: p.slug, source: 'concierge' })
+              setShareOpen(true)
+            }}
+            className="btn-pill bg-flame text-canvas text-caption px-3 py-1.5">
+            ↑ share to story
+          </button>
+        </div>
       </div>
       <ConciergeAlternates alternates={rec.backups} recId={rec.recId} />
+      <ShareStorySheet
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        doc={p}
+      />
     </>
   )
 }

@@ -19,6 +19,7 @@ import { PrefsForm } from '../components/group/PrefsForm'
 import { MemberList } from '../components/group/MemberList'
 import { ChatPanel } from '../components/group/ChatPanel'
 import { PickList } from '../components/group/PickList'
+import ShareStorySheet from '../components/finder/ShareStorySheet'
 
 const POLL_MS = 10000
 
@@ -27,6 +28,13 @@ const RELAX_LABEL = {
   avoid_allergens: 'allergen filter',
   dietary_strict: 'dietary filter',
   budget: 'budget',
+}
+
+// Map the group occasion → a ShareStorySheet tag label. Only 'date' gets an
+// explicit pre-fill; everything else falls through to the sheet's own derive.
+function occasionToTag(occasion) {
+  if (/date|romantic|anniversary/i.test(occasion || '')) return 'romantic top tier'
+  return undefined
 }
 
 export default function GroupRoute() {
@@ -43,6 +51,7 @@ export default function GroupRoute() {
     username: '', dietary: [], allergens: [], budgetMax: '', mood: [],
   })
   const [error, setError] = useState(null)
+  const [shareDoc, setShareDoc] = useState(null) // hydrated final-pick doc for the story sheet
 
   const socketRef = useRef(null)
 
@@ -220,6 +229,21 @@ export default function GroupRoute() {
 
   function sendChat(text) {
     socketRef.current?.send?.(me?.username || 'someone', text)
+  }
+
+  // Open the Insta-Story share sheet for the final pick. The decided block only
+  // has the slug, so hydrate it via the same detail endpoint PickList uses, then
+  // map to the shape ShareStorySheet reads (slug/name/area + google.rating/photo).
+  async function openStoryShare(slug) {
+    track('story_share_open', { slug, source: 'group' })
+    // Optimistic minimal doc so the sheet opens immediately; enrich on fetch.
+    setShareDoc({ slug, name: slug, area: group?.area })
+    try {
+      const d = await api.get(`/restaurant/${slug}`)
+      setShareDoc({ slug, name: d?.name || slug, area: d?.area || group?.area, google: d?.google || d?.sources?.google })
+    } catch {
+      /* keep the minimal doc — the card still renders gradient-only */
+    }
   }
 
   // WhatsApp / Web Share for the final pick.
@@ -462,6 +486,13 @@ export default function GroupRoute() {
               ↗ let&apos;s go 🎉 · share
             </button>
 
+            <button
+              onClick={() => openStoryShare(group.finalPick)}
+              className="btn-pill w-full bg-canvas-700 text-cream hover:bg-canvas-600"
+            >
+              📸 share where we&apos;re going
+            </button>
+
             {isCreator ? (
               <>
                 <button
@@ -494,6 +525,13 @@ export default function GroupRoute() {
         {/* Chat is always available in the room */}
         <ChatPanel messages={messages} myDeviceId={myDeviceId} onSend={sendChat} />
       </div>
+
+      <ShareStorySheet
+        open={!!shareDoc}
+        onClose={() => setShareDoc(null)}
+        doc={shareDoc}
+        defaultTag={occasionToTag(group?.occasion)}
+      />
     </section>
   )
 }

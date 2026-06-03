@@ -17,6 +17,7 @@ import { VibeTagPrompt } from '../components/finder/VibeTagPrompt'
 import { VibeCard } from '../components/finder/VibeCard'
 import { PhotoGallery } from '../components/finder/PhotoGallery'
 import { LoginPrompt, isDismissed } from '../components/finder/LoginPrompt'
+import ShareStorySheet from '../components/finder/ShareStorySheet'
 import { track } from '../lib/track'
 
 const PRICE_MARK = { value: '₹', mid: '₹₹', premium: '₹₹₹' }
@@ -39,6 +40,7 @@ export default function RestaurantRoute() {
   const [picked, setPicked] = useState(null)
   const [submitting, setSubmitting] = useState(false)
   const [showLogin, setShowLogin] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
   const loginTimerRef = useRef(null)
 
   useEffect(() => {
@@ -245,6 +247,16 @@ export default function RestaurantRoute() {
               {a.label}
             </a>
           ))}
+          <button
+            onClick={() => {
+              track('story_share_open', { slug, source: 'detail' })
+              setShareOpen(true)
+            }}
+            className="sticker !py-2 !px-3 bg-flame text-canvas"
+            style={{ '--sticker-tilt': '2deg' }}
+          >
+            ↑ share to story
+          </button>
         </div>
 
         {/* Vibe attributes (from LLM enrichment) */}
@@ -480,6 +492,12 @@ export default function RestaurantRoute() {
       {showLogin && (
         <LoginPrompt onDismiss={() => setShowLogin(false)} />
       )}
+
+      <ShareStorySheet
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        doc={{ ...doc, slug }}
+      />
     </section>
   )
 }

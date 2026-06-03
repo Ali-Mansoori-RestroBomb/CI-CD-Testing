@@ -1,6 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
+
+// ShareStorySheet mocked (no canvas/qrcode in the test); record last props.
+const shareProps = { current: null }
+vi.mock('../components/finder/ShareStorySheet', () => ({
+  default: (props) => {
+    shareProps.current = props
+    return props.open ? <div data-testid="share-sheet">share-sheet open</div> : null
+  },
+}))
 
 // ── Mocks ──────────────────────────────────────────────────────────────
 const getMock = vi.fn()
@@ -66,5 +75,28 @@ describe('GroupRoute', () => {
     getMock.mockRejectedValue(new Error('group not found'))
     renderAt()
     await waitFor(() => expect(screen.getByText('group not found')).toBeInTheDocument())
+  })
+
+  it('shows the story-share button only in the decided state and opens the sheet', async () => {
+    shareProps.current = null
+    const decided = {
+      ...baseGroup,
+      status: 'decided',
+      finalPick: 'bastian-bandra',
+      members: [{ deviceId: 'me-device', username: 'Me', dietary: [], allergens: [] }],
+    }
+    // Group GET returns the decided group; restaurant GET hydrates the pick.
+    getMock.mockImplementation((url) =>
+      url.startsWith('/restaurant/')
+        ? Promise.resolve({ name: 'Bastian', area: 'Bandra West', google: { rating: 4.5, photoUrls: [] } })
+        : Promise.resolve(decided),
+    )
+    renderAt()
+    await waitFor(() => expect(screen.getByText("📸 share where we're going")).toBeInTheDocument())
+    expect(screen.queryByTestId('share-sheet')).toBeNull()
+    fireEvent.click(screen.getByText("📸 share where we're going"))
+    await waitFor(() => expect(screen.getByTestId('share-sheet')).toBeInTheDocument())
+    expect(shareProps.current.open).toBe(true)
+    expect(shareProps.current.doc.slug).toBe('bastian-bandra')
   })
 })

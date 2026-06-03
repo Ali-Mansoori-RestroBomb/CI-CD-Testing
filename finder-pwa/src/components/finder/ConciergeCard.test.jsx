@@ -1,6 +1,16 @@
-import { describe, it, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { describe, it, expect, vi } from 'vitest'
+import { render, screen, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
+
+// Mock ShareStorySheet (avoids canvas/qrcode); record last props.
+const shareProps = { current: null }
+vi.mock('./ShareStorySheet', () => ({
+  default: (props) => {
+    shareProps.current = props
+    return props.open ? <div data-testid="share-sheet">share-sheet open</div> : null
+  },
+}))
+
 import { ConciergeCard } from './ConciergeCard'
 
 const rec = {
@@ -22,6 +32,16 @@ describe('ConciergeCard', () => {
     expect(screen.getByText(/⭐ 4.3 \(210\)/)).toBeInTheDocument()
     expect(screen.getByText('☎ Call').closest('a')).toHaveAttribute('href', 'tel:0123')
     expect(screen.getByText('🍽 Zomato').closest('a')).toHaveAttribute('href', 'https://zomato')
+  })
+
+  it('opens the Share-to-Story sheet with the pick when "share to story" is clicked', () => {
+    shareProps.current = null
+    render(<MemoryRouter><ConciergeCard rec={rec} /></MemoryRouter>)
+    expect(screen.queryByTestId('share-sheet')).toBeNull()
+    fireEvent.click(screen.getByText('↑ share to story'))
+    expect(screen.getByTestId('share-sheet')).toBeInTheDocument()
+    expect(shareProps.current.open).toBe(true)
+    expect(shareProps.current.doc.slug).toBe('rasile')
   })
 
   it('hides action buttons whose URL is missing and renders nothing without a pick', () => {
