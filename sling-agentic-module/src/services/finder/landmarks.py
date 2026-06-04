@@ -258,16 +258,68 @@ def _food_intent(message: str, history: Optional[list]) -> str:
     return f or (message or "").strip()
 
 
-def _already_asked_which_landmark(history: Optional[list]) -> bool:
-    """True if our most recent assistant turn was a 'Which <category>?' question
-    (so we don't loop). Deliberately excludes the generic 'Which area are you
-    in?' clarifier (which is not a landmark disambiguation)."""
+# Words too generic to identify ONE landmark within a category (so "beach"
+# alone doesn't match every beach). The category word + structural words.
+_GENERIC_TOKENS = set(_CATEGORY_WORDS.keys()) | {
+    "the", "mumbai", "road", "drive", "national", "lines", "sea", "high",
+    "street", "great", "marine",  # "marine" alone is ambiguous; "marine drive" is named earlier
+}
+
+
+def _active_category(history: Optional[list], lookback: int = 6) -> Optional[str]:
+    """The landmark category currently in play, from the most recent user turn
+    (within the last few) that expressed a landmark intent. This is what lets a
+    bare reply ('Juhu', 'Gorai') after 'near beach' resolve to a BEACH rather
+    than an area."""
+    for t in reversed((history or [])[-lookback:]):
+        if _role(t) != "user":
+            continue
+        pi = detect_landmark_intent(_content(t))
+        if pi:
+            return pi["category"] if pi["kind"] == "category" else pi["entry"]["category"]
+    return None
+
+
+def _resolve_within_category(text: str, category: str, lat: Optional[float], lng: Optional[float]) -> Optional[dict]:
+    """Match a bare reply ('Juhu', 'Gorai West', 'versova') to ONE landmark of
+    `category` by its distinctive name token. Nearest wins on ties."""
+    t = f" {(text or '').lower().strip()} "
+    bare = (text or "").lower().strip()
+    cands: list[dict] = []
+    for e in LANDMARKS:
+        if e["category"] != category:
+            continue
+        toks = {e["name"].split()[0].lower()}
+        for a in e["aliases"]:
+            toks.add(a.split()[0])
+        toks = {tok for tok in toks if len(tok) >= 3 and tok not in _GENERIC_TOKENS}
+        if any(f" {tok} " in t or bare == tok for tok in toks):
+            cands.append(e)
+    if not cands:
+        return None
+    if len(cands) == 1 or lat is None or lng is None:
+        return cands[0]
+    return min(cands, key=lambda e: haversine_km(lat, lng, e["lat"], e["lng"]))
+
+
+def _last_assistant_was_landmark_prompt(history: Optional[list]) -> bool:
+    """True if our most recent assistant turn was one of our landmark prompts
+    ('Which beach?', 'try a nearby beach', 'couldn't find…') — so we don't loop
+    re-asking when the user's reply wasn't a recognised landmark. Excludes the
+    generic 'Which area are you in?' clarifier."""
     for t in reversed(history or []):
-        if _role(t) == "assistant":
-            c = _content(t).lower()
-            return c.startswith("which ") and "area" not in c and any(
-                w in c for w in _CATEGORY_WORDS
-            )
+        if _role(t) != "assistant":
+            continue
+        c = _content(t).lower()
+        if c.startswith("which ") and "area" in c:
+            return False
+        return (
+            c.startswith("which ")
+            or "nearby" in c
+            or "couldn't find" in c
+            or "another option" in c
+            or "closest to you" in c
+        )
     return False
 
 
@@ -279,35 +331,36 @@ def plan_landmark_turn(message: str, history: Optional[list], lat: Optional[floa
     """
     cur = detect_landmark_intent(message)
 
+    # 1. An explicit landmark in THIS message always wins ("near juhu beach",
+    #    "near phoenix mall") — search there, never reuse stale context.
     if cur and cur["kind"] == "named":
         entry = resolve_landmark(cur["phrase"], lat, lng) or cur["entry"]
         return {"type": "search", "entry": entry, "query": _food_intent(message, history)}
 
-    if cur and cur["kind"] == "category":
-        # Need the diner's location to rank the NEAREST instances. Without it,
-        # fall through so the normal flow gets an area / 'near me' first; we ask
-        # 'which <category>?' once location is known (the pending branch below).
-        if lat is None or lng is None:
-            return None
-        opts = nearest_of_category(cur["category"], lat, lng, 3)
-        return {"type": "ask", "category": cur["category"],
-                "label": CATEGORY_LABEL.get(cur["category"], cur["category"]),
-                "options": [o["name"] for o in opts]}
+    # 2. A bare reply ('Juhu', 'Gorai') inside an active landmark-category
+    #    context resolves to THAT landmark (context disambiguates area-vs-place).
+    active = _active_category(history)
+    if active:
+        entry = _resolve_within_category(message, active, lat, lng)
+        if entry:
+            # The current message is just the landmark pick ("Juhu") — the food
+            # intent comes from the earlier turn that carried it ("drink beer").
+            return {"type": "search", "entry": entry,
+                    "query": _food_intent("", history) or _food_intent(message, history)}
 
-    # The current message has no landmark of its own — but did an earlier turn
-    # ask for a category we can now answer (e.g. "near beach" then "near me")?
-    if lat is None or lng is None or _already_asked_which_landmark(history):
+    # 3. A new bare category in this message becomes the active one.
+    if cur and cur["kind"] == "category":
+        active = cur["category"]
+
+    if not active:
         return None
-    for t in reversed(history or []):
-        if _role(t) != "user":
-            continue
-        pi = detect_landmark_intent(_content(t))
-        if not pi:
-            continue
-        if pi["kind"] == "category":
-            opts = nearest_of_category(pi["category"], lat, lng, 3)
-            return {"type": "ask", "category": pi["category"],
-                    "label": CATEGORY_LABEL.get(pi["category"], pi["category"]),
-                    "options": [o["name"] for o in opts]}
-        return None  # most recent landmark was already a specific named place
-    return None
+    # 4. We have an active category but no resolved place. Ask which (nearest)
+    #    once we know the diner's location — but never loop on the same ask.
+    if lat is None or lng is None:
+        return None
+    if _last_assistant_was_landmark_prompt(history):
+        return None
+    opts = nearest_of_category(active, lat, lng, 3)
+    return {"type": "ask", "category": active,
+            "label": CATEGORY_LABEL.get(active, active),
+            "options": [o["name"] for o in opts]}

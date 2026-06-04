@@ -130,3 +130,31 @@ def test_which_area_clarifier_is_not_treated_as_a_which_landmark_ask():
     history = [_u("rooftop near beach"), _a("Which area are you in?")]
     plan = plan_landmark_turn("near me", history, *MIRA)
     assert plan and plan["type"] == "ask" and plan["category"] == "beach"
+
+
+def test_bare_beach_name_after_context_resolves_to_that_beach():
+    # The reported bug: user typed bare "Juhu" and got a Gorai result. In a
+    # beach context, "Juhu" must resolve to Juhu Beach, never reuse Gorai.
+    history = [
+        _u("Want to drink beer near beach"),
+        _a("Which beach? Here are the closest to you:"),
+        _u("near Gorai Beach"),
+        _a("Couldn't find a good spot right by Gorai Beach. Want to try a nearby beach instead?"),
+    ]
+    plan = plan_landmark_turn("Juhu", history, *MIRA)
+    assert plan and plan["type"] == "search"
+    assert plan["entry"]["name"] == "Juhu Beach"
+    assert "beer" in plan["query"].lower()
+
+
+def test_bare_gorai_resolves_in_beach_context():
+    history = [_u("beer near beach"), _a("Which beach? Here are the closest to you:")]
+    plan = plan_landmark_turn("Gorai", history, *MIRA)
+    assert plan and plan["type"] == "search" and plan["entry"]["name"] == "Gorai Beach"
+
+
+def test_bare_juhu_without_landmark_context_is_not_hijacked():
+    # No landmark context → bare "Juhu" is just an area; the landmark guard
+    # stays out of the way (returns None → normal flow).
+    assert plan_landmark_turn("Juhu", [], *MIRA) is None
+    assert plan_landmark_turn("biryani in juhu", [], *MIRA) is None
