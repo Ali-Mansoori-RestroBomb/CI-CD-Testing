@@ -778,6 +778,39 @@ _DESCRIPTOR_EXPANSION: dict[str, dict] = {
                 "cuisines": []},
     "saucy":   {"dishes": ["pasta", "noodles"],
                 "cuisines": []},
+    # ── Category intents (2026-06-04) — map an intent to the Google cuisine
+    # CATEGORY it implies, so the relevance gate + cuisine_match + category_fit
+    # surface the right kind of spot. Each cuisine token substring-matches a
+    # Google category ("health food" → "Health food restaurant"). CUISINE-ONLY
+    # (no dishes): dishes would become signature_dish_tokens → a HARD filter on
+    # ENRICHED attributes.signature_dishes, which silently drops every un-enriched
+    # category spot (e.g. health-food places in Mira). Google categories are
+    # always populated; enrichment is not. These need NO enrichment.
+    # (Real gap: "healthy + protein" returned a fine-dining sushi place.)
+    "healthy":      {"dishes": [], "cuisines": ["health food", "salad", "healthy"]},
+    "protein":      {"dishes": [], "cuisines": ["health food", "salad", "healthy"]},
+    "high protein": {"dishes": [], "cuisines": ["health food", "salad", "healthy"]},
+    "calories":     {"dishes": [], "cuisines": ["health food", "salad", "healthy"]},
+    "macros":       {"dishes": [], "cuisines": ["health food", "salad", "healthy"]},
+    "clean eating": {"dishes": [], "cuisines": ["health food", "salad", "healthy"]},
+    "low carb":     {"dishes": [], "cuisines": ["health food", "salad", "healthy"]},
+    "diet":         {"dishes": [], "cuisines": ["health food", "salad", "healthy"]},
+    "salad":        {"dishes": [], "cuisines": ["salad", "health food"]},
+    "vegan":        {"dishes": [], "cuisines": ["vegan", "health food"]},
+    "seafood":      {"dishes": [], "cuisines": ["seafood"]},
+    "fish":         {"dishes": [], "cuisines": ["seafood"]},
+    "bbq":          {"dishes": [], "cuisines": ["barbecue", "grill"]},
+    "barbecue":     {"dishes": [], "cuisines": ["barbecue", "grill"]},
+    "grilled":      {"dishes": [], "cuisines": ["barbecue", "grill"]},
+    "bakery":       {"dishes": [], "cuisines": ["bakery", "patisserie"]},
+    "patisserie":   {"dishes": [], "cuisines": ["bakery", "patisserie"]},
+    "street food":  {"dishes": [], "cuisines": ["street food", "chaat"]},
+    "chaat":        {"dishes": [], "cuisines": ["chaat", "street food"]},
+    "fast food":    {"dishes": [], "cuisines": ["fast food"]},
+    "burger":       {"dishes": [], "cuisines": ["burger", "fast food"]},
+    "buffet":       {"dishes": [], "cuisines": ["buffet"]},
+    "cafe":         {"dishes": [], "cuisines": ["cafe", "coffee"]},
+    "coffee":       {"dishes": [], "cuisines": ["cafe", "coffee"]},
 }
 
 

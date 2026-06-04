@@ -802,8 +802,25 @@ def _deepcopy_filter(f: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _find_with_filter(
-    db: AsyncIOMotorDatabase, filt: dict[str, Any], limit: int = 100
+    db: AsyncIOMotorDatabase, filt: dict[str, Any], limit: int = 100,
+    prioritize_cuisines: list[str] | None = None,
 ) -> list[dict]:
+    """Fetch up to `limit` candidate docs. The base fetch has NO relevance sort
+    (Mongo natural order), so on a broad geo query the matching long-tail docs
+    can fall outside the cap and never get scored — e.g. "healthy near me"
+    missed the actual health-food spots. When the query carries a cuisine/
+    category intent, FIRST fetch the docs whose Google cuisine matches (so they
+    are guaranteed in the pool), then fill with the general fetch."""
+    if prioritize_cuisines:
+        pat = "|".join(re.escape(c) for c in prioritize_cuisines if c)
+        cfilt = _deepcopy_filter(filt)
+        cfilt["$and"] = cfilt.get("$and", []) + [
+            {"cuisines": {"$elemMatch": {"$regex": pat, "$options": "i"}}}
+        ]
+        matched = await db.finderrestaurants.find(cfilt).limit(limit).to_list(length=limit)
+        seen = {d["_id"] for d in matched}
+        general = await db.finderrestaurants.find(filt).limit(limit).to_list(length=limit)
+        return matched + [d for d in general if d["_id"] not in seen]
     cursor = db.finderrestaurants.find(filt).limit(limit)
     return await cursor.to_list(length=limit)
 
@@ -1012,7 +1029,9 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
     # Phase A — hard filter pass.
     # Pass user lat/lng so area-less queries hard-cutoff at 8km radius.
     base_filter = build_base_filter(q, user_lat=req.context.lat, user_lng=req.context.lng)
-    docs = await _find_with_filter(db, base_filter, limit=100)
+    docs = await _find_with_filter(
+        db, base_filter, limit=100, prioritize_cuisines=(q.cuisine_tokens or None),
+    )
     # Python backstop — drop any non-restaurant doc the Mongo clause let through
     # (e.g. legacy docs indexed before the exclusion clause shipped, or a doc
     # whose only food-looking tag is actually a non-food marker). _is_food_doc

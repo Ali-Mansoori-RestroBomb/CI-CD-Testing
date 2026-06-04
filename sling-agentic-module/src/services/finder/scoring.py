@@ -169,6 +169,32 @@ def _bar_fit(doc: dict, q: StructuredQuery) -> float:
     return 0.0
 
 
+# Category-type cuisine tokens — specific Google CATEGORIES a diner asks for by
+# TYPE ("healthy/protein"→health food, "seafood", "bbq", "cafe", "bakery", …),
+# distinct from broad cuisines (italian/chinese) the soft cuisine_match handles.
+# When the ask is one of these TYPES, the relevance gate alone can't out-pull a
+# popular GENERIC spot (e.g. "healthy near me" returned a Cafe & Bar over a 4.7★
+# health-food restaurant). So lift the matching TYPE with a strong, ungated,
+# post-confidence boost — the same shape as bar_fit. Cuisine-tag based → works
+# with NO enrichment.
+_CATEGORY_CUISINE_TOKENS = {
+    "health food", "salad", "healthy", "vegan", "seafood", "barbecue", "grill",
+    "bakery", "patisserie", "street food", "chaat", "fast food", "burger",
+    "buffet", "cafe", "coffee",
+}
+CATEGORY_FIT_WEIGHT = 3.0
+
+
+def _category_fit(doc: dict, q) -> float:
+    """1.0 when the diner asked for a category TYPE and the doc's Google cuisine
+    IS that type; 0.0 otherwise (or no category intent). Ungated."""
+    q_cat = {c for c in (getattr(q, "cuisine_tokens", None) or []) if c in _CATEGORY_CUISINE_TOKENS}
+    if not q_cat:
+        return 0.0
+    doc_cuis = " ".join(str(c) for c in (doc.get("cuisines") or [])).lower()
+    return 1.0 if any(t in doc_cuis for t in q_cat) else 0.0
+
+
 def _experience_fit(attrs: dict, q) -> float:
     """1.0 when the query wants a fine-dining/occasion experience and the doc's
     serves_as says it IS one; 0.5 on romantic-ambience-only match; 0.0 otherwise
@@ -1024,6 +1050,11 @@ def score_one(
     bar_factor = BAR_FIT_WEIGHT * _bar_fit(doc, q)
     score += bar_factor
 
+    # Category-TYPE intent (healthy/seafood/bbq/cafe/…) → lift the matching type
+    # above generic high-trust places. Ungated, post-confidence; 0 without it.
+    category_factor = CATEGORY_FIT_WEIGHT * _category_fit(doc, q)
+    score += category_factor
+
     return {
         "score": score,
         "trust": trust,
@@ -1041,6 +1072,7 @@ def score_one(
         "price_fit": price_factor,
         "value_fit": value_factor,
         "bar_fit": bar_factor,
+        "category_fit": category_factor,
         "vibe_mismatch": vibe_mismatch_factor,
         "review_intelligence": ri_factor,
         "enrichment_conf": enrich_conf,
