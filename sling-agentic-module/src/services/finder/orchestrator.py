@@ -194,6 +194,9 @@ def _booking_urls(doc: dict) -> BookingUrls:
     )
 
 
+_TIER_TO_BAND = {"value": "value", "mid": "mid", "premium": "premium", "luxury": "premium"}
+
+
 def _to_out(doc: dict) -> RestaurantOut:
     g = (doc.get("sources") or {}).get("google") or {}
     photo_urls = g.get("photoUrls") or []
@@ -203,13 +206,19 @@ def _to_out(doc: dict) -> RestaurantOut:
     # for ranked docs; surface it to the card, rounded to 1 decimal. None when the
     # query had no GPS (anonymous / area-only) or for un-scored docs.
     dkm = (doc.get("_score") or {}).get("distance_km")
+    # Prefer the ENRICHED price (attributes.price_tier / price_per_head_inr) over
+    # the sparse top-level Google fields, so once v7 enrichment runs the card +
+    # budget logic reflect a real price. luxury collapses to premium (the card
+    # band is 3-tier); falls back to the Google price_band when un-enriched.
+    _tier = attrs.get("price_tier")
+    _per = attrs.get("price_per_head_inr")
     return RestaurantOut(
         slug=doc["finderSlug"],
         name=doc["name"],
         area=doc.get("area", ""),
         cuisines=doc.get("cuisines", []),
-        priceBand=doc["priceBand"],
-        perHeadInr=doc.get("perHeadInr"),
+        priceBand=_TIER_TO_BAND.get(_tier) or doc["priceBand"],
+        perHeadInr=_per if isinstance(_per, (int, float)) else doc.get("perHeadInr"),
         rating=g.get("rating"),
         reviewCount=g.get("reviewCount"),
         photoUrl=photo_urls[0] if photo_urls else None,
