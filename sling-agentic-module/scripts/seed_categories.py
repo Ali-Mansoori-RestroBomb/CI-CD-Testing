@@ -111,14 +111,15 @@ PILOT_AREAS = [
 # baseline). Real sub-area search terms (not the broad "Navi Mumbai" string).
 # Run via `--category-gaps` (composes with the pilot-remaining run).
 CATEGORY_GAP_AREAS = [
+    # Western suburbs not in pilot — PRIORITIZED FIRST (2026-06-04): denser and
+    # closer to the launch user base than the harbour belt, so cover them first.
+    "Malad West", "Borivali West", "Goregaon East", "Kandivali West", "Dahisar",
     # Navi Mumbai (916 docs, only 3% dessert)
     "Vashi", "Nerul", "Belapur", "Kharghar", "Airoli", "Sanpada", "Kopar Khairane",
     # Panvel belt
     "Panvel", "Kamothe", "Kalamboli",
     # Central / Harbour pockets
     "Sion", "Chembur", "Ghatkopar East", "Mulund West", "Wadala",
-    # Western suburbs not in pilot
-    "Malad West", "Borivali West", "Goregaon East", "Kandivali West", "Dahisar",
 ]
 
 # Pilot + the gap centers — the "pilot + big gaps" category rollout.
