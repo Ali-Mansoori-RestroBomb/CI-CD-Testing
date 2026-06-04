@@ -277,8 +277,27 @@ async def run_concierge(message, history, context, device_id, session_id):
         msgs.append(HumanMessage(content=content) if role == "user" else AIMessage(content=content))
     msgs.append(HumanMessage(content=message))
 
+    # Sub-area "narrow it" — big, heterogeneous areas (Bandra/Andheri/Powai/…)
+    # have very different sub-zones. Show a pick as normal, then OPTIONALLY offer
+    # sub-zones as chips so the diner can narrow (never a forced question). When
+    # they tap one (e.g. "BKC"), the landmark guard above resolves + searches it.
+    from src.services.finder.landmarks import detect_big_area as _detect_big_area, subzones_for as _subzones_for
+    _big = _detect_big_area(message)
+    narrow_chips: list[str] = []
+    if _big:
+        narrow_chips = [e["name"].replace("Bandra ", "").replace(" Promenade", "")
+                        for e in _subzones_for(_big, 5)][:4]
+        if narrow_chips:
+            msgs.append(SystemMessage(content=(
+                f"NOTE: the diner is searching {_big.title()}, a large area with distinct "
+                f"sub-zones: {', '.join(narrow_chips)}. Show your best pick first (do NOT ask "
+                f"which sub-zone before showing a pick), THEN you MAY offer 2-3 of these as "
+                f"propose_replies chips to optionally narrow down — use these exact short names "
+                f"so they resolve. Never force it.")))
+
     seen_slugs: set[str] = set()  # de-dup cards across re-searches within one turn
     emitted_pick = False          # did the UI get at least one card this turn?
+    _narrow_done = False           # emitted the sub-area "narrow it" chips yet?
 
     # GR-1: Output grounding — track real restaurant names returned by the tool
     # this turn so hallucinated names can be detected and replaced.
@@ -363,6 +382,12 @@ async def run_concierge(message, history, context, device_id, session_id):
                     seen_slugs.add(pick.get("slug"))
                     emitted_pick = True
                     yield sse_event("card", full)
+                    # Big-area search → offer sub-zone "narrow it" chips right after
+                    # the pick (deterministic fallback). If the model later emits its
+                    # own propose_replies chips, those simply supersede these.
+                    if narrow_chips and not _narrow_done:
+                        _narrow_done = True
+                        yield sse_event("chips", {"chips": narrow_chips})
                 # No usable pick AND the engine reported a genuine no_match → signal
                 # the UI so it can offer recovery chips ("any cuisine", "drop the
                 # budget", "nearby areas") instead of stranding the diner on a

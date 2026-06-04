@@ -158,3 +158,32 @@ def test_bare_juhu_without_landmark_context_is_not_hijacked():
     # stays out of the way (returns None → normal flow).
     assert plan_landmark_turn("Juhu", [], *MIRA) is None
     assert plan_landmark_turn("biryani in juhu", [], *MIRA) is None
+
+
+# ── Sub-areas (granularity within big areas) ─────────────────────────────────
+
+def test_subzone_search_resolves():
+    assert plan_landmark_turn("cafe in bkc", [], *MIRA)["entry"]["name"] == "BKC"
+    assert plan_landmark_turn("bar in lokhandwala", [], *MIRA)["entry"]["name"] == "Lokhandwala"
+    assert plan_landmark_turn("coffee in hiranandani", [], *MIRA)["entry"]["name"] == "Hiranandani Gardens"
+    assert plan_landmark_turn("brunch in kamala mills", [], *MIRA)["entry"]["name"] == "Kamala Mills"
+
+
+def test_subzone_narrow_chip_bare_name_resolves():
+    # tapping a "BKC" narrow-it chip after a big-area search → search BKC
+    plan = plan_landmark_turn("BKC", [_u("good place in bandra")], *MIRA)
+    assert plan and plan["type"] == "search" and plan["entry"]["name"] == "BKC"
+
+
+def test_detect_big_area_for_narrow_chips():
+    from src.services.finder.landmarks import detect_big_area
+    assert detect_big_area("good place in bandra") == "bandra"
+    assert detect_big_area("biryani in andheri") == "andheri"
+    assert detect_big_area("cafe in bkc") is None              # already a sub-zone
+    assert detect_big_area("biryani in mira road") is None     # not a big area
+
+
+def test_subzones_for_bandra():
+    from src.services.finder.landmarks import subzones_for
+    names = [e["name"] for e in subzones_for("Bandra West")]
+    assert "BKC" in names and "Pali Hill" in names

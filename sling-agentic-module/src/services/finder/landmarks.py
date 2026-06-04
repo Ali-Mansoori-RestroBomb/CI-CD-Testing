@@ -39,8 +39,8 @@ LANDMARKS: list[dict] = [
     {"name": "Dadar Chowpatty", "category": "beach", "lat": 19.0260, "lng": 72.8400, "aliases": ["dadar beach", "dadar chowpatty"]},
     {"name": "Girgaon Chowpatty", "category": "beach", "lat": 18.9540, "lng": 72.8120, "aliases": ["girgaon chowpatty", "chowpatty beach", "girgaum chowpatty"]},
     {"name": "Marine Drive", "category": "beach", "lat": 18.9430, "lng": 72.8230, "aliases": ["marine drive", "marine lines seafront", "queen's necklace"]},
-    {"name": "Bandra Bandstand", "category": "beach", "lat": 19.0440, "lng": 72.8190, "aliases": ["bandstand", "bandra bandstand", "band stand"]},
-    {"name": "Carter Road Promenade", "category": "beach", "lat": 19.0680, "lng": 72.8200, "aliases": ["carter road", "carter road promenade"]},
+    {"name": "Bandra Bandstand", "category": "beach", "parent": "bandra", "lat": 19.0440, "lng": 72.8190, "aliases": ["bandstand", "bandra bandstand", "band stand"]},
+    {"name": "Carter Road Promenade", "category": "beach", "parent": "bandra", "lat": 19.0680, "lng": 72.8200, "aliases": ["carter road", "carter rd", "carter road promenade"]},
     {"name": "Worli Seaface", "category": "beach", "lat": 19.0090, "lng": 72.8130, "aliases": ["worli seaface", "worli sea face", "worli seaview"]},
     # ── Malls ──
     {"name": "Phoenix Marketcity Kurla", "category": "mall", "lat": 19.0860, "lng": 72.8890, "aliases": ["phoenix marketcity", "phoenix market city", "phoenix kurla", "marketcity kurla", "phoenix"]},
@@ -76,7 +76,28 @@ LANDMARKS: list[dict] = [
     {"name": "Sanjay Gandhi National Park", "category": "park", "lat": 19.2150, "lng": 72.9110, "aliases": ["sanjay gandhi national park", "borivali national park", "sgnp", "national park"]},
     {"name": "Shivaji Park", "category": "park", "lat": 19.0280, "lng": 72.8390, "aliases": ["shivaji park"]},
     {"name": "Hanging Gardens", "category": "park", "lat": 18.9560, "lng": 72.8050, "aliases": ["hanging gardens", "hanging garden", "malabar hill garden"]},
+    # ── Sub-areas within big, heterogeneous areas ── granular "in <sub-zone>"
+    # search (Bandra is huge: Bandstand ≠ BKC ≠ Pali Hill). `parent` ties each to
+    # its big area for the "narrow it" chips. Resolve as NAMED landmarks (there's
+    # no "near a subarea" category ask), so the existing guard searches them.
+    {"name": "BKC", "category": "subarea", "parent": "bandra", "lat": 19.0670, "lng": 72.8690, "aliases": ["bkc", "bandra kurla complex", "bandra kurla"]},
+    {"name": "Pali Hill", "category": "subarea", "parent": "bandra", "lat": 19.0630, "lng": 72.8260, "aliases": ["pali hill", "pali naka", "pali village"]},
+    {"name": "Linking Road", "category": "subarea", "parent": "bandra", "lat": 19.0600, "lng": 72.8340, "aliases": ["linking road", "linking rd"]},
+    {"name": "Bandra East", "category": "subarea", "parent": "bandra", "lat": 19.0580, "lng": 72.8470, "aliases": ["bandra east", "kalanagar"]},
+    {"name": "Lokhandwala", "category": "subarea", "parent": "andheri", "lat": 19.1300, "lng": 72.8250, "aliases": ["lokhandwala", "lokhandwala complex"]},
+    {"name": "Versova", "category": "subarea", "parent": "andheri", "lat": 19.1340, "lng": 72.8120, "aliases": ["versova"]},
+    {"name": "Four Bungalows", "category": "subarea", "parent": "andheri", "lat": 19.1240, "lng": 72.8260, "aliases": ["four bungalows", "4 bungalows"]},
+    {"name": "Andheri West", "category": "subarea", "parent": "andheri", "lat": 19.1360, "lng": 72.8310, "aliases": ["andheri west"]},
+    {"name": "Andheri East", "category": "subarea", "parent": "andheri", "lat": 19.1150, "lng": 72.8690, "aliases": ["andheri east"]},
+    {"name": "Marol", "category": "subarea", "parent": "andheri", "lat": 19.1190, "lng": 72.8820, "aliases": ["marol"]},
+    {"name": "Hiranandani Gardens", "category": "subarea", "parent": "powai", "lat": 19.1180, "lng": 72.9100, "aliases": ["hiranandani", "hiranandani gardens", "hiranandani powai"]},
+    {"name": "Kamala Mills", "category": "subarea", "parent": "lower parel", "lat": 18.9940, "lng": 72.8250, "aliases": ["kamala mills", "kamala mill"]},
+    {"name": "Todi Mills", "category": "subarea", "parent": "lower parel", "lat": 18.9980, "lng": 72.8270, "aliases": ["todi mills", "todi mill"]},
+    {"name": "JVPD Scheme", "category": "subarea", "parent": "juhu", "lat": 19.1080, "lng": 72.8320, "aliases": ["jvpd", "jvpd scheme"]},
 ]
+
+# Big, heterogeneous areas that have sub-zones worth narrowing to.
+BIG_AREAS = {"bandra", "andheri", "powai", "lower parel", "juhu"}
 
 # Category words → canonical category. Bare-category asks ("near a beach").
 _CATEGORY_WORDS: dict[str, str] = {
@@ -96,6 +117,7 @@ _CATEGORY_WORDS: dict[str, str] = {
 CATEGORY_LABEL = {
     "beach": "beach", "mall": "mall", "station": "station",
     "airport": "airport terminal", "temple": "temple", "lake": "lake", "park": "park",
+    "subarea": "area",
 }
 
 # Phrases that mean "the user themselves", NOT a landmark — keep these as near-me.
@@ -210,6 +232,36 @@ def detect_landmark_intent(text: str) -> Optional[dict]:
         return {"kind": "category", "category": cat, "phrase": phrase or cat}
 
     return None
+
+
+def _norm_big_area(name: str) -> Optional[str]:
+    """Normalise an area name to its big-area key (strips West/East/etc.).
+    'Bandra West' / 'bandra east' → 'bandra'. None if not a known big area."""
+    a = " ".join((name or "").lower().split())
+    for suffix in (" west", " east", " north", " south", " (w)", " (e)", " w", " e"):
+        if a.endswith(suffix):
+            a = a[: -len(suffix)].strip()
+    return a if a in BIG_AREAS else None
+
+
+def detect_big_area(text: str) -> Optional[str]:
+    """The big area named in the text (for 'narrow it' chips), or None. Returns
+    None when a specific sub-zone is already named (no need to narrow)."""
+    t = f" {(text or '').lower()} "
+    for big in BIG_AREAS:
+        if f" {big} " in t or f" {big}," in t or t.rstrip().endswith(big):
+            # already narrowed? then don't offer to narrow again
+            sub = detect_landmark_intent(text)
+            if sub and sub.get("kind") == "named" and sub["entry"].get("parent") == big:
+                return None
+            return big
+    return None
+
+
+def subzones_for(area_name: str, k: int = 6) -> list[dict]:
+    """Sub-zone entries belonging to a big area (for 'narrow it' chips)."""
+    a = _norm_big_area(area_name) or " ".join((area_name or "").lower().split())
+    return [e for e in LANDMARKS if e.get("parent") == a][:k]
 
 
 def strip_landmark_phrase(text: str) -> str:
