@@ -27,6 +27,11 @@ export function CinematicWelcome({ onSubmitQuery, onStartGuided, onAskGroup = ()
 
   return (
     <section className="stage flex flex-col">
+      {/* Flavor orb — soft neon glow behind the hero (neon-zine glass). Sits at
+          z-0 under every z-10 block; .stage's overflow:hidden clips the bleed. */}
+      <div aria-hidden className="flavor-orb"
+        style={{ top: '108px', right: '-44px', width: '300px', height: '300px', zIndex: 0 }} />
+
       {/* Top sticker bar */}
       <header className="relative z-10 px-5 pt-5 pb-2 flex items-start justify-between">
         <span
@@ -79,7 +84,7 @@ export function CinematicWelcome({ onSubmitQuery, onStartGuided, onAskGroup = ()
 
       {/* Grounded secondary affordance — feels deliberate, not floating */}
       <div className="relative z-10 px-5 mt-4 mb-3">
-        <div className="surface px-4 py-3 flex items-center justify-between gap-3">
+        <div className="glass rounded-card px-4 py-3 flex items-center justify-between gap-3">
           <button
             onClick={onStartGuided}
             className="flex-1 text-left min-h-[44px] flex flex-col justify-center"
@@ -102,7 +107,7 @@ export function CinematicWelcome({ onSubmitQuery, onStartGuided, onAskGroup = ()
       <div className="relative z-10 px-5 mt-3 mb-3">
         <button
           onClick={onAskGroup}
-          className="surface w-full px-4 py-3 flex items-center justify-between gap-3 text-left"
+          className="glass rounded-card w-full px-4 py-3 flex items-center justify-between gap-3 text-left"
         >
           <span className="flex-1 min-h-[44px] flex flex-col justify-center">
             <span className="display text-h3 lowercase tight leading-none">
