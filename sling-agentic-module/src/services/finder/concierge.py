@@ -183,6 +183,56 @@ async def run_concierge(message, history, context, device_id, session_id):
         yield sse_event("done", {})
         return
 
+    # ── Landmark-aware guard (deterministic) ──────────────────────────────────
+    # "near <landmark>" used to be silently dropped — "beer near beach" returned
+    # a bar in Mira Road with no beach. Resolve the landmark to coords and anchor
+    # the search there; for a bare category ("a beach") ask which one, nearest
+    # first. Runs before the LLM (reliable across the cheap model); only acts
+    # when there's real landmark intent, otherwise falls through.
+    _ctx0 = context or {}
+    from src.services.finder.landmarks import (
+        plan_landmark_turn, nearest_of_category, CATEGORY_LABEL,
+    )
+    _lm = plan_landmark_turn(message, history, _ctx0.get("lat"), _ctx0.get("lng"))
+    if _lm and _lm["type"] == "ask" and _lm["options"]:
+        yield sse_event("token", {"text": f"Which {_lm['label']}? Here are the closest to you:"})
+        yield sse_event("chips", {"chips": [f"near {n}" for n in _lm["options"]]})
+        yield sse_event("done", {})
+        return
+    if _lm and _lm["type"] == "search":
+        entry = _lm["entry"]
+        try:
+            _summary, full = await find_restaurants(
+                _lm["query"] or message, device_id=device_id, sessionId=session_id,
+                lat=entry["lat"], lng=entry["lng"])
+        except Exception as _e:  # noqa: BLE001
+            log.warning("landmark search failed: %s", _e)
+            full = {}
+        pick = full.get("pick") if isinstance(full, dict) else None
+        if pick:
+            d = pick.get("distanceKm")
+            if d is not None and d <= 2:
+                where = f"right by {entry['name']}"
+            elif d:
+                where = f"about {round(d)} km from {entry['name']} (closest I found)"
+            else:
+                where = f"near {entry['name']}"
+            yield sse_event("card", full)
+            yield sse_event("token", {"text": f"{pick.get('name')} — {where}. Tap the card for details."})
+            yield sse_event("done", {})
+            return
+        # Nothing usable right by this landmark — be honest, offer nearby ones.
+        alts = [n for n in (e["name"] for e in nearest_of_category(
+            entry["category"], _ctx0.get("lat"), _ctx0.get("lng"), 4)) if n != entry["name"]][:3]
+        yield sse_event("token", {"text": (
+            f"Couldn't find a good spot right by {entry['name']}. "
+            f"Want to try a nearby {CATEGORY_LABEL.get(entry['category'], 'spot')} instead?"
+        )})
+        if alts:
+            yield sse_event("chips", {"chips": [f"near {n}" for n in alts]})
+        yield sse_event("done", {})
+        return
+
     model = build_concierge_llm(model_id).bind_tools([_lc_find, _lc_details, _lc_propose])
 
     ctx = context or {}
