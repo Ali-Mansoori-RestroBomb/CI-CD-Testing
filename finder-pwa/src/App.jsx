@@ -13,6 +13,7 @@ import AuthCallback from './routes/AuthCallback.jsx'
 import ConsentRoute from './routes/ConsentRoute.jsx'
 import PrivacyRoute from './routes/PrivacyRoute.jsx'
 import TermsRoute from './routes/TermsRoute.jsx'
+import { BottomNav, NAV_PATHS } from './components/finder/BottomNav.jsx'
 import { track } from './lib/track'
 import { finderStorage } from './storage/finderStorage'
 import { getConsent } from './lib/consent'
@@ -21,19 +22,12 @@ import { getConsent } from './lib/consent'
 // the policy linked from the consent screen, and OAuth redirects still land).
 const PRE_CONSENT_PATHS = ['/privacy', '/terms', '/auth/callback']
 
-function ConsentGate({ children }) {
+export default function App() {
   const location = useLocation()
+  // Consent lives at App level so granting it re-renders the shell (and the
+  // bottom nav appears) without a navigation.
   const [consented, setConsented] = useState(() => getConsent() !== null)
 
-  // If path is allow-listed, render normally even without consent
-  if (!consented && !PRE_CONSENT_PATHS.includes(location.pathname)) {
-    return <ConsentRoute onDone={() => setConsented(true)} />
-  }
-
-  return children
-}
-
-export default function App() {
   useEffect(() => {
     // track() is already gated by E2 — no-op when analytics consent is absent.
     track('app_open', { returning: !!finderStorage.getDeviceId() })
@@ -42,6 +36,12 @@ export default function App() {
       track('session_start', {})
     }
   }, [])
+
+  const preConsent = PRE_CONSENT_PATHS.includes(location.pathname)
+  const gateToConsent = !consented && !preConsent
+  // The native-style tab bar shows only on the top-level tab destinations once
+  // consented — hidden on chat (own composer), detail, consent + legal screens.
+  const showNav = consented && NAV_PATHS.includes(location.pathname)
 
   return (
     // App shell — a viewport-height flex column so the (optional) RESTROBOMB
@@ -59,7 +59,9 @@ export default function App() {
           normally, while the chat route fills exactly `h-full` and owns its own
           internal scroll so this main never needs to. */}
       <main className="flex-1 min-h-0 overflow-y-auto">
-        <ConsentGate>
+        {gateToConsent ? (
+          <ConsentRoute onDone={() => setConsented(true)} />
+        ) : (
           <Routes>
             <Route path="/"             element={<WelcomeRoute />} />
             <Route path="/find"         element={<FinderRoute />} />
@@ -75,8 +77,9 @@ export default function App() {
             <Route path="/terms"        element={<TermsRoute />} />
             <Route path="*"             element={<Navigate to="/" replace />} />
           </Routes>
-        </ConsentGate>
+        )}
       </main>
+      {showNav && <BottomNav />}
     </div>
   )
 }

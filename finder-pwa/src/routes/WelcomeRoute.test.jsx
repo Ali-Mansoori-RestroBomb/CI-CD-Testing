@@ -52,15 +52,9 @@ describe('WelcomeRoute — hero box is the primary concierge entry', () => {
     expect(screen.queryByText(/ask the concierge/i)).not.toBeInTheDocument()
   })
 
-  it('keeps the guided "step through it" secondary flow', () => {
+  it('no longer renders "step through it" / "decide together" in the page body (moved to the bottom nav)', () => {
     renderRoute()
-    expect(screen.getByText(/step through it/i)).toBeInTheDocument()
-  })
-
-  it('the "decide together" entry opens the group-decision flow', () => {
-    renderRoute()
-    fireEvent.click(screen.getByText(/decide together/i))
-    expect(navigateMock).toHaveBeenCalledWith('/group/new')
-    expect(trackMock).toHaveBeenCalledWith('group_start', { source: 'home' })
+    expect(screen.queryByText(/step through it/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/decide together/i)).not.toBeInTheDocument()
   })
 })

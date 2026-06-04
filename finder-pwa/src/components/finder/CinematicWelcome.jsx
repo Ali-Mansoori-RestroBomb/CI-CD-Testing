@@ -13,7 +13,7 @@ function isReturning() {
   catch { return false }
 }
 
-export function CinematicWelcome({ onSubmitQuery, onStartGuided, onAskGroup = () => {}, city = 'mumbai', initialQuery = '' }) {
+export function CinematicWelcome({ onSubmitQuery, city = 'mumbai', initialQuery = '' }) {
   const [q, setQ] = useState(initialQuery)
   const [returning, setReturning] = useState(true)
 
@@ -82,48 +82,10 @@ export function CinematicWelcome({ onSubmitQuery, onStartGuided, onAskGroup = ()
         <QuickPrompts onPick={handleSubmit} />
       </div>
 
-      {/* Grounded secondary affordance — feels deliberate, not floating */}
-      <div className="relative z-10 px-5 mt-4 mb-3">
-        <div className="glass rounded-card px-4 py-3 flex items-center justify-between gap-3">
-          <button
-            onClick={onStartGuided}
-            className="flex-1 text-left min-h-[44px] flex flex-col justify-center"
-          >
-            <span className="display text-h3 lowercase tight leading-none">
-              step through it
-            </span>
-            <span className="block text-micro font-mono uppercase tracking-[0.18em] text-cream-dim mt-1">
-              mood · budget · area
-            </span>
-          </button>
-          <span className="shrink-0 sticker bg-cyan text-canvas" style={{ '--sticker-tilt': '-3deg' }}>
-            ~3.5k spots
-          </span>
-        </div>
-      </div>
+      {/* "step through it" + "decide together" moved to the bottom tab bar
+          (BottomNav) — the home stays clean: hero + vibes only. */}
 
-      {/* Group decision — the front door to the "ask the group" viral loop.
-          Mirrors the magenta brand of GroupNewRoute's "group decision" sticker. */}
-      <div className="relative z-10 px-5 mt-3 mb-3">
-        <button
-          onClick={onAskGroup}
-          className="glass rounded-card w-full px-4 py-3 flex items-center justify-between gap-3 text-left"
-        >
-          <span className="flex-1 min-h-[44px] flex flex-col justify-center">
-            <span className="display text-h3 lowercase tight leading-none">
-              👥 decide together
-            </span>
-            <span className="block text-micro font-mono uppercase tracking-[0.18em] text-cream-dim mt-1">
-              with friends · share a link
-            </span>
-          </span>
-          <span className="shrink-0 sticker bg-magenta text-cream" style={{ '--sticker-tilt': '3deg' }}>
-            group
-          </span>
-        </button>
-      </div>
-
-      <footer className="relative z-10 px-5 pb-5 pt-1 flex items-center justify-between text-micro font-mono uppercase tracking-[0.2em] text-cream-dim">
+      <footer className="relative z-10 px-5 pb-5 pt-4 flex items-center justify-between text-micro font-mono uppercase tracking-[0.2em] text-cream-dim">
         <span>v0 · earn not buy</span>
         <span>🇮🇳 made for india</span>
       </footer>
