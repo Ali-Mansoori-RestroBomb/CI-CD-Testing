@@ -196,6 +196,46 @@ def _booking_urls(doc: dict) -> BookingUrls:
 
 _TIER_TO_BAND = {"value": "value", "mid": "mid", "premium": "premium", "luxury": "premium"}
 
+# Hero diversity — a broad query ("something in bandra") should NOT show the
+# identical #1 to everyone, every time (the head place hogs traffic + feels
+# stale). The hero rotates among the top NEAR-EQUAL matches, seeded by device +
+# day: varied across people, fresh daily, stable within a device-day session. A
+# query with one clear winner has a band of 1 → fully deterministic (no rotation).
+DIVERSITY_BAND_FRAC = 0.62   # within ~40% of the top score (a high-volume leader
+                             # runs away on review count alone — keep the band wide
+                             # enough that comparably-excellent places still rotate)
+DIVERSITY_BAND_MAX = 4
+
+
+def _diversity_band(ranked: list, floor_strict: bool) -> list:
+    """The top near-equal, floor-passing matches the hero may rotate among."""
+    top_score = ranked[0]["_score"]["score"]
+    if top_score <= 0:
+        return [ranked[0]]
+    band: list = []
+    for r in ranked[:DIVERSITY_BAND_MAX]:
+        s = r["_score"]["score"]
+        if s >= top_score * DIVERSITY_BAND_FRAC and has_acceptable_match(s, floor_strict):
+            band.append(r)
+        else:
+            break  # ranked is sorted desc — once below the band, stop
+    return band or [ranked[0]]
+
+
+def _today_ist() -> str:
+    from src.services.finder.open_hours import IST
+    from datetime import datetime as _dt
+    return _dt.now(IST).date().isoformat()
+
+
+def _pick_hero_index(device_id, day_str: str, band_size: int) -> int:
+    """Deterministic hero index within the band, seeded by device + day."""
+    if band_size <= 1:
+        return 0
+    import hashlib
+    key = f"{device_id or 'anon'}:{day_str}".encode()
+    return int(hashlib.md5(key).hexdigest()[:8], 16) % band_size
+
 
 def _to_out(doc: dict) -> RestaurantOut:
     g = (doc.get("sources") or {}).get("google") or {}
@@ -1084,7 +1124,11 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
             q, rec_id, alternatives=alternatives, relaxed=relaxed_steps,
         )
 
-    pick = top
+    # Hero diversity — rotate the hero among the top near-equal matches (seeded
+    # by device + day) so a broad query doesn't show the same place to everyone.
+    band = _diversity_band(ranked, floor_strict)
+    pick = band[_pick_hero_index(device_id, _today_ist(), len(band))]
+    rest = [r for r in ranked if r is not pick]
     from src.services.finder.card_enrich import fair_slate, premium_spread_slate
     # Spread the slate across price tiers when the user expressed an experience
     # but no explicit price (so they see the range); else the normal fair slate.
@@ -1097,9 +1141,9 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
         or intent_serves_as(q)
     )
     if getattr(q, "price_intent", None) is None and _experience_q:
-        backups = premium_spread_slate(top, ranked[1:], q, k=3)
+        backups = premium_spread_slate(pick, rest, q, k=3)
     else:
-        backups = fair_slate(top, ranked[1:], k=3)
+        backups = fair_slate(pick, rest, k=3)
     # near_miss = honourable mentions NOT already shown as backups. diverse_alternates
     # can reach past ranked[3], so a fixed ranked[3:6] slice could repeat a backup on
     # the /finder results page — exclude the chosen backups by identity.
@@ -1109,13 +1153,13 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
             slug=r["finderSlug"],
             name=r["name"],
             area=r.get("area", ""),
-            would_match_if=explain_why_not_top(r, top, q),
+            would_match_if=explain_why_not_top(r, pick, q),
             score=r["_score"]["score"],
         )
-        for r in ranked[1:] if id(r) not in backup_ids
+        for r in rest if id(r) not in backup_ids
     ][:3]  # 3 honourable mentions below the pick, disjoint from backups
 
-    confidence = derive_confidence(top["_score"], relaxed_steps)
+    confidence = derive_confidence(pick["_score"], relaxed_steps)
     # explain() also does a blocking Anthropic call — offload it too.
     why = await asyncio.to_thread(explain, pick, q)
 
