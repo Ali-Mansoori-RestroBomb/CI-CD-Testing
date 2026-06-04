@@ -582,11 +582,17 @@ def build_base_filter(
     # if q.group_size_exact:
     #     f["attributes.group_size_max"] = {"$gte": q.group_size_exact}
 
-    # v3.1 — bar_required. Hard filter on attributes.bar=True.
-    # NEVER relaxed (pub queries must return pub-type venues, not random
-    # places with thin signal).
+    # v3.1 — bar_required. Hard filter to venues that ARE a bar: either the
+    # enrichment flag attributes.bar=True, OR Google itself tags the cuisines as
+    # a bar/pub/brewery/lounge/... (so a real bar that isn't enriched still
+    # qualifies). NEVER relaxed — pub queries must return pub-type venues. The
+    # bar_fit SCORING term then ranks the dedicated bars first within this pool.
     if q.bar_required:
-        f["attributes.bar"] = True
+        from src.services.finder.scoring import BAR_CUISINE_RE
+        f.setdefault("$and", []).append({"$or": [
+            {"attributes.bar": True},
+            {"cuisines": {"$elemMatch": {"$regex": BAR_CUISINE_RE.pattern, "$options": "i"}}},
+        ]})
 
     # Dessert/ice-cream intent → hard-filter the candidate pool to dessert-cuisine
     # venues (matched against Google's verbose tags by regex — the parser's

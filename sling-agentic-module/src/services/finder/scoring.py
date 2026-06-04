@@ -140,6 +140,35 @@ def _sweet_boost(doc: dict, q: StructuredQuery) -> float:
     return 2.0
 
 
+# Bar/pub intent → rank a DEDICATED bar (Google tags it "Bar"/"Pub"/"Brewery"/
+# "Lounge"/"Sports bar"/...) ABOVE a restaurant that merely also serves alcohol.
+# The bar_required hard filter only gates "serves alcohol"; this is what makes a
+# real bar win for "drink beer near beach". Cuisine-tag based so it needs no
+# enrichment; enrichment serves_as="drinks_bar" is a softer fallback.
+BAR_CUISINE_RE = re.compile(
+    r"\b(?:bar|pub|brewery|brew\s*pub|micro\s*brewery|gastro\s*pub|tap\s*room|"
+    r"tavern|lounge|cocktail|speak\s*easy|sports\s*bar|wine\s*bar|beer\s*bar)\b",
+    re.IGNORECASE,
+)
+BAR_FIT_WEIGHT = 3.0
+
+
+def _bar_fit(doc: dict, q: StructuredQuery) -> float:
+    """1.0 when the diner explicitly wants a bar/pub/drinks AND the doc's Google
+    cuisines tag it as a dedicated bar; 0.6 for an enrichment-only drinks venue;
+    0.0 otherwise (or when there's no bar intent). Gated on q.bar_required so
+    non-bar queries are entirely unaffected."""
+    if not getattr(q, "bar_required", False):
+        return 0.0
+    cuisines = " ".join(str(c) for c in (doc.get("cuisines") or []))
+    if BAR_CUISINE_RE.search(cuisines):
+        return 1.0
+    serves = [str(s).lower() for s in ((doc.get("attributes") or {}).get("serves_as") or [])]
+    if "drinks_bar" in serves:
+        return 0.6
+    return 0.0
+
+
 def _experience_fit(attrs: dict, q) -> float:
     """1.0 when the query wants a fine-dining/occasion experience and the doc's
     serves_as says it IS one; 0.5 on romantic-ambience-only match; 0.0 otherwise
@@ -990,6 +1019,11 @@ def score_one(
     # well the doc matches the food/cuisine intent.
     score += festival_factor
 
+    # Bar intent → lift dedicated bars to the top. Ungated (an explicit "I want
+    # a bar" is its own relevance) and post-confidence; neutral without bar intent.
+    bar_factor = BAR_FIT_WEIGHT * _bar_fit(doc, q)
+    score += bar_factor
+
     return {
         "score": score,
         "trust": trust,
@@ -1006,6 +1040,7 @@ def score_one(
         "experience_fit": experience_factor,
         "price_fit": price_factor,
         "value_fit": value_factor,
+        "bar_fit": bar_factor,
         "vibe_mismatch": vibe_mismatch_factor,
         "review_intelligence": ri_factor,
         "enrichment_conf": enrich_conf,
