@@ -229,6 +229,10 @@ async def main() -> None:
                         help="Use AFFLUENT_AREAS (full premium-belt rollout beyond the slice)")
     parser.add_argument("--category-gaps", action="store_true",
                         help="Use CATEGORY_FULL_AREAS (pilot + major under-covered population centers)")
+    parser.add_argument("--gaps-first", dest="gaps_first", action="store_true",
+                        help="With --category-gaps: scrape the under-served CATEGORY_GAP_AREAS "
+                             "(Navi Mumbai / Panvel / suburb belt) BEFORE the pilot areas, so the "
+                             "genuinely under-covered belt completes first even if the run stalls.")
     parser.add_argument("--insert-only-new", dest="insert_only_new",
                         action="store_true", default=None,
                         help="Discovery mode: skip any scraped place whose Google placeId "
@@ -277,7 +281,10 @@ async def main() -> None:
     elif args.affluent:
         areas = list(AFFLUENT_AREAS)
     elif args.category_gaps:
-        areas = list(CATEGORY_FULL_AREAS)
+        # --gaps-first puts the under-served belt ahead of the pilot areas (which
+        # are mostly checkpointed already and skip fast when reached later).
+        areas = (list(CATEGORY_GAP_AREAS) + list(PILOT_AREAS)) if args.gaps_first \
+            else list(CATEGORY_FULL_AREAS)
     elif args.pilot:
         areas = list(PILOT_AREAS)
     elif args.area:
