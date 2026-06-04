@@ -30,6 +30,20 @@ def test_keeps_mixed_food_plus_nonfood():
     assert _is_food_doc({"cuisines": ["Cafe", "Hardware store"]}) is True
 
 
+def test_excludes_pure_non_restaurant_food_services():
+    # Regression: 'gujarati thali' returned 'Desi Savory tiffin services'
+    # (a Tiffin Service Provider — you can't go eat there).
+    for c in [["Tiffin Service Provider"], ["Tiffin center"], ["Caterer"],
+              ["Catering service"], ["Dabba service"]]:
+        assert _is_food_doc({"cuisines": c}) is False, c
+
+
+def test_keeps_restaurant_that_also_offers_tiffin():
+    # A real eatery that ALSO lists a tiffin/catering tag stays (the food tag wins).
+    assert _is_food_doc({"cuisines": ["Gujarati restaurant", "Tiffin center"]}) is True
+    assert _is_food_doc({"cuisines": ["Vegetarian restaurant", "Caterer"]}) is True
+
+
 def test_empty_cuisines_kept():
     # unknown → don't over-exclude (keep; other signals rank it)
     assert _is_food_doc({"cuisines": []}) is True
@@ -87,8 +101,9 @@ def test_keywords_not_caught_as_substrings():
         ["Bar"],
         ["Food court"],
         ["Hotel"],  # Indian "hotel" == eatery
-        ["Mess"],
-        ["Tiffin service"],
+        ["Mess"],   # canteen-style eatery — kept (not a delivery-only service)
+        # NOTE: ["Tiffin service"] is now intentionally DROPPED — see
+        # test_excludes_pure_non_restaurant_food_services.
         ["Pizza restaurant"],
         ["Seafood restaurant"],
         ["South Indian restaurant"],

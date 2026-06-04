@@ -412,31 +412,35 @@ _NON_FOOD_CATEGORY_REGEX = (
 )
 _NON_FOOD_CATEGORY_RE = re.compile(_NON_FOOD_CATEGORY_REGEX, re.IGNORECASE)
 
+# Non-RESTAURANT food SERVICES — they sell food but you can't go EAT there
+# (tiffin/dabba meal subscriptions, caterers). For "I want to eat <X>" a tiffin
+# service is the wrong answer — e.g. "gujarati thali" returned "Desi Savory
+# tiffin services". Dropped only when EVERY cuisine is one of these (so a real
+# "Gujarati restaurant" that ALSO lists "Tiffin center" still stays).
+_NON_RESTAURANT_SERVICE_RE = re.compile(
+    r"tiffin|dabba|\bcater(?:er|ing)", re.IGNORECASE
+)
+
 
 def _is_food_doc(doc: dict) -> bool:
-    """Backstop guard: return False ONLY when a doc's cuisines are clearly
-    non-food (every populated cuisine matches a non-food marker AND at least one
-    does), True otherwise.
+    """Backstop guard: return False ONLY when a doc's cuisines are ALL non-eatery
+    — every populated cuisine is either a clearly non-food category (real estate,
+    gym, …) OR a non-restaurant food service (tiffin/caterer). True otherwise.
 
     Intentionally conservative — we keep on uncertainty:
       - Empty / missing cuisines → True (unknown; let other signals rank it).
-      - Any cuisine that does NOT look non-food → True (mixed "Cafe, Hardware
-        store" stays; the real food tag wins).
-    Only a doc whose EVERY cuisine is a non-food marker is dropped.
+      - Any cuisine that looks like a real eatery → True (mixed "Cafe, Hardware
+        store" / "Gujarati restaurant, Tiffin" stays; the real food tag wins).
+    Only a doc whose EVERY cuisine is non-food / non-restaurant is dropped.
     """
     cuisines = doc.get("cuisines") or []
     cuisines = [c for c in cuisines if isinstance(c, str) and c.strip()]
     if not cuisines:
         return True  # unknown → don't over-exclude
-    non_food_hits = 0
     for c in cuisines:
-        if _NON_FOOD_CATEGORY_RE.search(c):
-            non_food_hits += 1
-        else:
-            # At least one cuisine that is NOT flagged non-food → keep.
-            return True
-    # Every cuisine was a non-food marker (and there was at least one).
-    return non_food_hits == 0
+        if not (_NON_FOOD_CATEGORY_RE.search(c) or _NON_RESTAURANT_SERVICE_RE.search(c)):
+            return True  # a genuine eatery cuisine → keep
+    return False  # every cuisine was non-food or a non-restaurant service → drop
 
 # P3.2 — Premium experience intent words (separate from the price axis in P3.1).
 # These signal a fine-dining/occasion venue request — NOT a price signal.
