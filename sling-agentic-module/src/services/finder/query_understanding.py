@@ -935,10 +935,56 @@ def _understand_impl_rules_only(raw: str) -> StructuredQuery:
 from functools import lru_cache
 
 
+# ── Mumbai Hinglish / Hindi normalisation ───────────────────────────────────
+# Mumbai diners type in Hinglish ("sasta bata", "kuch tadakta fadakta dikha",
+# "bandra ke aas paas"). Without this the meaningful words are dropped and the
+# engine returns the wrong / unchanged result (the refinement "sasta" → cheaper
+# never fired). Map the food/price/spice/vibe words to the English the rules +
+# scoring already understand; harmless filler/address words ("bacchi", "mujhe",
+# "dikha", "kuch") are simply left in place (the parser ignores them).
+_HINGLISH_PHRASES = [
+    (re.compile(r"\btadakta[\s-]*fadakta\b|\btadka[\s-]*fadka\b|\bchatpata[\s-]*tadka\b"), "spicy"),
+    (re.compile(r"\bek[\s-]+dum[\s-]+spicy\b"), "spicy"),
+    (re.compile(r"\baas[\s-]*p?paas\b|\baas[\s-]*pass\b|\bke[\s-]+paas\b|\bghar[\s-]+ke[\s-]+paas\b"), "nearby"),
+    (re.compile(r"\bpaisa[\s-]*vasool\b|\bpaise[\s-]*vasool\b"), "value for money cheap"),
+    (re.compile(r"\bbhook[h]?[\s-]+lag(?:i|gi|a)\b"), "hungry"),
+    (re.compile(r"\blate[\s-]+raat\b|\braat[\s-]+ko\b"), "late night"),
+]
+_HINGLISH_WORDS = {
+    "sasta": "cheap", "sasti": "cheap", "sastaa": "cheap", "saste": "cheap",
+    "mehenga": "expensive", "mhenga": "expensive", "mahanga": "expensive",
+    "mehnga": "expensive", "menga": "expensive", "mehngi": "expensive", "mehnge": "expensive",
+    "teekha": "spicy", "tikha": "spicy", "teekhi": "spicy", "chatpata": "spicy",
+    "chatpati": "spicy", "masaledar": "spicy", "jhanjhanit": "spicy", "teep": "spicy",
+    "meetha": "sweet", "mitha": "sweet", "meethi": "sweet",
+    "khana": "food", "khaana": "food",
+    "daru": "drinks", "daaru": "drinks", "sharab": "drinks", "theka": "drinks",
+    "shaakahari": "veg", "shakahari": "veg",
+    "mansahari": "non-veg", "maasahari": "non-veg",
+    "nazdeek": "nearby", "najdeek": "nearby",
+    "mast": "great", "jhakaas": "great", "jhakkas": "great", "badhiya": "great",
+    "zabardast": "great", "bhari": "great", "bhaari": "great",
+    "sukoon": "quiet", "shaant": "quiet", "shanti": "quiet", "shaanti": "quiet",
+    "gana": "music", "gaana": "music",
+}
+_HINGLISH_WORD_RE = re.compile(r"\b(" + "|".join(map(re.escape, _HINGLISH_WORDS)) + r")\b")
+
+
+def _hinglish_normalize(s: str) -> str:
+    """Translate Mumbai-Hinglish food/price/spice/vibe words to the English the
+    rules + scoring already match. Operates on already-lowercased text."""
+    out = s
+    for pat, repl in _HINGLISH_PHRASES:
+        out = pat.sub(repl, out)
+    out = _HINGLISH_WORD_RE.sub(lambda m: _HINGLISH_WORDS[m.group(0)], out)
+    return " ".join(out.split())
+
+
 def _norm_query(raw: str) -> str:
     """Normalise so 'Biryani in Bandra ' and 'biryani in bandra' share a cache
-    entry (lowercase + whitespace-collapse)."""
-    return " ".join((raw or "").lower().split())
+    entry (lowercase + whitespace-collapse), and Hinglish is mapped to the
+    English the parser understands (so 'sasta'→cheap drives price_intent)."""
+    return _hinglish_normalize(" ".join((raw or "").lower().split()))
 
 
 @lru_cache(maxsize=8192)

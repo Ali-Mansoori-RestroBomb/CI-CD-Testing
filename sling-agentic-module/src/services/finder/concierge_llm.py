@@ -35,6 +35,24 @@ def _has_area(m: str) -> bool:
     return " in " in m or "near" in m or "around" in m
 
 
+# Distinctive Hindi/Hinglish markers (avoid short ambiguous words like 'hai'/'ke').
+# Their presence routes the turn to the SMART model, which replies in Hinglish and
+# re-searches on refinement far more reliably than the cheap model.
+_HINGLISH_MARKERS = (
+    "mujhe", "muje", "mereko", "kuch ", "kch ", "bata", "batao", "dikha", "dikhao",
+    "chahiye", "chaiye", "mangta", "sasta", "sasti", "mhenga", "mehenga", "mahanga",
+    "accha", "achha", "khana", "khaana", "peena", "bacchi", "bacchu", "yaar",
+    "jhakaas", "jhakkas", "teekha", "tikha", "chatpata", "tadakta", "fadakta",
+    "meetha", "mitha", "daru", "sharab", "bohot", "bahut", "thoda", "aas paas",
+    "aas pass", "ke paas", "nazdeek", "najdeek", "khane", "peene",
+)
+
+
+def _looks_hinglish(message: str) -> bool:
+    m = f" {message.lower()} "
+    return any(t in m for t in _HINGLISH_MARKERS)
+
+
 def _needs_clarification(message: str) -> bool:
     """Heuristic for vague/short turns that will likely need a chip-question.
     True when the ask is very short (≤4 words) OR uses a vague term — in BOTH
@@ -62,6 +80,9 @@ def pick_model(message: str, cheap: str = CHEAP, smart: str = SMART) -> str:
                         "outdoor", "parents", "cheap", "premium")
     hits = sum(1 for w in constraint_words if w in m)
     if len(message) > 90 or hits >= 4:
+        return smart
+    # Hindi/Hinglish turns → smart (reliable Hinglish reply + refinement re-search).
+    if _looks_hinglish(message):
         return smart
     if _needs_clarification(message):
         return smart
