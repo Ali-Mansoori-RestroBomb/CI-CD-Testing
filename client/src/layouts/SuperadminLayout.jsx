@@ -15,6 +15,7 @@ export default function SuperadminLayout() {
     { to: '/superadmin/restaurants/new', label: 'Create restaurant' },
     { to: '/superadmin/system-health', label: 'System Health' },
     { to: '/superadmin/aggregator/health', label: 'Aggregator Health' },
+    { to: '/superadmin/finder-insights', label: 'Finder Insights' },
   ];
 
   if (user?.role === 'root') {
