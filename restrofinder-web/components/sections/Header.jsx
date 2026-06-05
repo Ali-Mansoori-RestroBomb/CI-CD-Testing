@@ -23,14 +23,15 @@ export default function Header() {
       }}
     >
       <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-        {/* Logo lockup */}
-        <a href="/" className="flex items-baseline gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] rounded">
-          <span
-            className="text-xl font-semibold tracking-tight text-[var(--color-primary)]"
+        {/* Logo lockup — two SIBLING links (never nest <a> inside <a>) */}
+        <div className="flex items-baseline gap-2">
+          <a
+            href="/"
+            className="text-xl font-semibold tracking-tight text-[var(--color-primary)] rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
             style={{ fontFamily: "var(--font-serif)" }}
           >
             RestroFinder
-          </span>
+          </a>
           <span className="hidden text-xs text-[var(--color-secondary)] sm:inline">
             by{" "}
             <a
@@ -42,7 +43,7 @@ export default function Header() {
               {BRAND.parent}
             </a>
           </span>
-        </a>
+        </div>
 
         {/* Nav links — hidden on mobile, visible md+ */}
         <nav aria-label="Site navigation" className="hidden items-center gap-8 md:flex">
