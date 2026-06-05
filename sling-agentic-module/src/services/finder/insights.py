@@ -1,0 +1,20 @@
+"""Admin-only finder insights services — read the finder_fn_* aggregation
+functions (Supabase RPC). Mirrors admin.py's safe-degrade pattern: a missing
+function or DB error returns an empty/{error} default, never raises, so the
+dashboard stays up."""
+from src.services.finder.admin import _sb  # reuse the cached service-role client
+
+
+def _rpc(fn: str, days: int):
+    try:
+        res = _sb().rpc(fn, {"days": days}).execute()
+        return res.data if res.data is not None else {}
+    except Exception as e:  # noqa: BLE001
+        return {"error": str(e)}
+
+
+def overview(days: int = 30):          return _rpc("finder_fn_overview", days)
+def demand_gap(days: int = 30):        return _rpc("finder_fn_demand_gap", days)
+def restaurant_demand(days: int = 30): return _rpc("finder_fn_restaurant_demand", days)
+def search_intel(days: int = 30):      return _rpc("finder_fn_search_intel", days)
+def concierge_group(days: int = 30):   return _rpc("finder_fn_concierge_group", days)
