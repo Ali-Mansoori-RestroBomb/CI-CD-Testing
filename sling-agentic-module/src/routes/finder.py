@@ -19,6 +19,7 @@ from src.services.finder.orchestrator import recommend as recommend_svc
 from src.services.finder.feedback import submit_feedback as feedback_svc, get_score as score_svc
 from src.services.finder.restaurant_detail import get_restaurant as get_restaurant_svc
 from src.services.finder.admin import kpi_summary
+from src.services.finder import insights as _insights
 from src.services.finder.trending import get_trending as trending_svc
 from src.services.finder.response_utils import public_recommend_dict
 from src.models.finder_group import CreateGroupReq, JoinReq
@@ -203,6 +204,30 @@ async def search(q: str = "", limit: int = 8):
 @router.get("/admin/kpi", dependencies=[Depends(_require_admin)])
 async def admin_kpi():
     return kpi_summary()
+
+
+def _days(days: int) -> int:
+    return max(1, min(90, days))
+
+@router.get("/admin/overview", dependencies=[Depends(_require_admin)])
+async def admin_overview(days: int = 30):
+    return _insights.overview(_days(days))
+
+@router.get("/admin/demand-gap", dependencies=[Depends(_require_admin)])
+async def admin_demand_gap(days: int = 30):
+    return {"rows": _insights.demand_gap(_days(days))}
+
+@router.get("/admin/restaurant-demand", dependencies=[Depends(_require_admin)])
+async def admin_restaurant_demand(days: int = 30):
+    return {"rows": _insights.restaurant_demand(_days(days))}
+
+@router.get("/admin/search-intel", dependencies=[Depends(_require_admin)])
+async def admin_search_intel(days: int = 30):
+    return _insights.search_intel(_days(days))
+
+@router.get("/admin/concierge-group", dependencies=[Depends(_require_admin)])
+async def admin_concierge_group(days: int = 30):
+    return _insights.concierge_group(_days(days))
 
 
 # ── DPDP data-subject rights (DPDP-3) ────────────────────────────────────────
