@@ -927,18 +927,12 @@ def _log_recommendation_sync(device_id: str, payload: dict) -> int:
         return 0
 
 
-async def _log_recommendation(
-    device_id: str,
-    q: StructuredQuery,
-    candidates: list[dict],
-    pick_slug: str | None,
-    backup_slugs: list[str],
-    scores: dict,
-    confidence: str,
-    no_match: bool = False,
-) -> int:
-    """Write the recommendation event to finder_recommendation_log. Returns recId."""
+def _build_reclog_payload(device_id, session_id, q, candidates, pick_slug,
+                          backup_slugs, scores, confidence, no_match=False):
+    """Pure builder for the finder_recommendation_log row (testable, no I/O)."""
     payload = {
+        "device_id": device_id,
+        "session_id": session_id,
         "query_struct": q.model_dump(),
         "language": q.language,
         "raw_query": q.raw,
@@ -950,6 +944,25 @@ async def _log_recommendation(
     }
     if no_match:
         payload["no_match"] = True
+    return payload
+
+
+async def _log_recommendation(
+    device_id: str,
+    q: StructuredQuery,
+    candidates: list[dict],
+    pick_slug: str | None,
+    backup_slugs: list[str],
+    scores: dict,
+    confidence: str,
+    no_match: bool = False,
+    session_id: str | None = None,
+) -> int:
+    """Write the recommendation event to finder_recommendation_log. Returns recId."""
+    payload = _build_reclog_payload(
+        device_id, session_id, q, candidates, pick_slug,
+        backup_slugs, scores, confidence, no_match,
+    )
     return await asyncio.to_thread(_log_recommendation_sync, device_id, payload)
 
 
@@ -1074,6 +1087,7 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
         # Honest empty state — no candidates even after relaxation.
         rec_id = await _log_recommendation(
             device_id, q, [], None, [], {}, "no_match", no_match=True,
+            session_id=req.sessionId,
         )
         return _no_match_response(q, rec_id, alternatives=[], relaxed=relaxed_steps)
 
@@ -1121,6 +1135,7 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
             # Everything in the candidate pool is closed right now.
             rec_id = await _log_recommendation(
                 device_id, q, [], None, [], {}, "no_match", no_match=True,
+                session_id=req.sessionId,
             )
             return _no_match_response(q, rec_id, alternatives=[], relaxed=relaxed_steps + ["open_now"])
 
@@ -1143,6 +1158,7 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
             device_id, q, ranked, None,
             [a["finderSlug"] for a in alternatives],
             scores_summary, "no_match", no_match=True,
+            session_id=req.sessionId,
         )
         return _no_match_response(
             q, rec_id, alternatives=alternatives, relaxed=relaxed_steps,
@@ -1192,6 +1208,7 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
         pick["finderSlug"],
         [b["finderSlug"] for b in backups],
         scores_summary, confidence,
+        session_id=req.sessionId,
     )
 
     # v3.2b — write back to session (A3.1) so follow-up queries can refer
