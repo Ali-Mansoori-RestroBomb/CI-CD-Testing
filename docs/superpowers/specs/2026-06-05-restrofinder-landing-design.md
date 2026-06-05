@@ -20,7 +20,7 @@ RestroFinder.com is the **consumer marketing front door** for the Finder (an hon
 
 A new **`restrofinder-web/`** Next.js 16 (App Router) app — SSG/ISR for SEO, deployed to RestroFinder.com. Mirrors the existing `website/` Next.js patterns. Tailwind for styling, Framer Motion for hero + reveal motion. Independent of `finder-pwa` (the app) and `website/` (the B2B brand).
 
-- The primary CTA **"Find your place"** links to the PWA via `NEXT_PUBLIC_APP_URL` (e.g. `https://app.restrofinder.com` or `https://finder.restrobomb.com` — config decides; default documented in `.env.example`).
+- The primary CTA **"Find your place"** links to the PWA at **`https://app.restrofinder.com`** (`NEXT_PUBLIC_APP_URL`). The PWA *frontend* moves to that subdomain; its **backend stays the existing Node server + brain (unchanged)** — the landing only links out, it shares no backend.
 - The **waitlist** ("Tell us your city") posts to a Next.js Route Handler → Supabase table `restrofinder_waitlist` (the project already runs Supabase; reuse `SUPABASE_URL`/`SUPABASE_SERVICE_KEY` server-side only).
 
 ## Design system — "Premium Editorial"
