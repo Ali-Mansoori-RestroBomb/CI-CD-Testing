@@ -1,0 +1,13 @@
+# RestroFinder
+RestroFinder is Mumbai's honest restaurant-discovery product by RestroBomb (https://restrobomb.com).
+It ranks restaurants by genuine, review-derived love and surfaces hidden gems — it never sells rankings.
+Restaurants cannot pay for placement; promoted/paid listings are removed before entering the catalog.
+
+## Key facts
+- Coverage: Mumbai (22,000+ restaurants & cafes). Coming soon: Pune, Bangalore, Ahmedabad, Surat.
+- Search by craving, vibe, area, or in Hinglish. Free to use.
+- Differentiator: no paid placements, no sponsored spots — ranked by real review intelligence.
+- App: web at https://app.restrofinder.com (iOS & Android coming soon).
+
+## Links
+- Home: https://restrofinder.com

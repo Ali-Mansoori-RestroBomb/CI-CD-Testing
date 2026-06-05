@@ -7,17 +7,17 @@ export const HERO = {
   ctaPrimary: "Find your place", ctaSecondary: "How we rank",
   teaser: "Free · Web now · iOS & Android coming soon",
 };
-export const PROBLEM = { heading: "The top result isn't the best restaurant. It's the best advertiser.", body: "Open any app and the "top picks" are whoever paid the most — sponsored slots, promoted pins, paid rankings. So you land at the loud, over-marketed place… while the chhupa rustam around the corner — the one your colleague swears by, the one with a quiet queue of regulars — never even shows up. We fixed that." };
+export const PROBLEM = { heading: "The top result isn't the best restaurant. It's the best advertiser.", body: `Open any app and the “top picks” are whoever paid the most — sponsored slots, promoted pins, paid rankings. So you land at the loud, over-marketed place… while the chhupa rustam around the corner — the one your colleague swears by, the one with a quiet queue of regulars — never even shows up. We fixed that.` };
 export const HOW = { heading: "Bolo kya khaana hai. We'll tell you the truth.", steps: [
-  { n: "1", t: "Say it like you'd tell a dost.", d: ""Kuch cheesy near me," "date-night in Bandra," "sasta aur tadakta-fadakta." English, Hinglish, full Mumbai — samajh jaate hain." },
+  { n: "1", t: "Say it like you'd tell a dost.", d: `“Kuch cheesy near me,” “date-night in Bandra,” “sasta aur tadakta-fadakta.” English, Hinglish, full Mumbai — samajh jaate hain.` },
   { n: "2", t: "We read 22,000+ places so you don't have to.", d: "Real review intelligence: what people genuinely love, kya order karna hai, what to skip." },
   { n: "3", t: "One honest pick — aur kyun.", d: "Not 200 confusing options. The one that fits, the dishes to order, the reason it won — plus a hidden gem you'd never have found." },
 ]};
 export const FEATURES = [
   { t: "Search by vibe, not keywords", d: "Cozy, rooftop, paisa-vasool, sea-facing. Mood batao, jagah hum dhoondh denge." },
   { t: "Hidden gems, surfaced", d: "We lift the spots people quietly love above the obvious chains. Chhupa rustam, finally found." },
-  { t: "Decide as a group, drama-free", d: "Drop the link, sab vote karein, table fix. No more 40-message "kahan chalein?" on the group." },
-  { t: "Speaks your language", d: "Hinglish, slang, landmarks ("beach ke paas," "station ke side"). It just gets it." },
+  { t: "Decide as a group, drama-free", d: `Drop the link, sab vote karein, table fix. No more 40-message "kahan chalein?" on the group.` },
+  { t: "Speaks your language", d: `Hinglish, slang, landmarks ("beach ke paas," "station ke side"). It just gets it.` },
   { t: "Real reviews, distilled", d: "What 40+ reviews agree on, in one honest line — the swaad and the heads-up." },
   { t: "Share the find", d: "A beautiful vibe card for the group chat or your story." },
 ];
