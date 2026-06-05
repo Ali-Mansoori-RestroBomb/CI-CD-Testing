@@ -236,7 +236,7 @@ RETURNS json LANGUAGE sql STABLE AS $$
     SELECT (query_struct->>'area') AS area,
            jsonb_array_elements_text(COALESCE(query_struct->'cuisine_tokens','[]'::jsonb)) AS cuisine,
            confidence,
-           (query_struct ? 'no_match') AS no_match
+           no_match
     FROM finder_recommendation_log
     WHERE created_at >= now() - (days || ' days')::interval
   )
@@ -273,7 +273,7 @@ $$;
 CREATE OR REPLACE FUNCTION finder_fn_search_intel(days int DEFAULT 30)
 RETURNS json LANGUAGE sql STABLE AS $$
   WITH r AS (
-    SELECT raw_query, confidence, language, (query_struct ? 'no_match') AS no_match
+    SELECT raw_query, confidence, language, no_match
     FROM finder_recommendation_log
     WHERE created_at >= now() - (days || ' days')::interval
   )
