@@ -22,7 +22,7 @@ export async function createAdmin(req, res, next) {
     if (!['support', 'sales'].includes(role)) {
       return res.status(400).json({ error: 'role must be support or sales' });
     }
-    const VALID_PERMISSIONS = ['dashboard', 'leads', 'restaurants', 'complaints', 'alerts', 'support_queue', 'payments', 'revenue', 'admin_management'];
+    const VALID_PERMISSIONS = ['dashboard', 'leads', 'restaurants', 'complaints', 'alerts', 'support_queue', 'payments', 'revenue', 'admin_management', 'finder_analytics'];
     const validatedPermissions = Array.isArray(permissions)
       ? permissions.filter((p) => VALID_PERMISSIONS.includes(p))
       : [];
