@@ -128,6 +128,11 @@ def _build_query(area_regex: str | None, force: bool) -> dict:
     """
     query: dict = {
         "sources.google": {"$exists": True},
+        # Only enrich docs that actually have review TEXT — the docstring's intent.
+        # Review-less docs would get a near-empty v7 stamp from just the rating line
+        # (wasted spend) and lock them as "done" so a later run (after the deep-review
+        # scrape fills them) couldn't re-enrich. They enrich properly once they have text.
+        "sources.google.reviews.0": {"$exists": True},
         "status": "active",
     }
     if not force:
