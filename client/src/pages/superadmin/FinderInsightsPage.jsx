@@ -6,6 +6,7 @@ import {
 import OverviewTab from './finderInsights/OverviewTab.jsx';
 import DemandGapTab from './finderInsights/DemandGapTab.jsx';
 import RestaurantDemandTab from './finderInsights/RestaurantDemandTab.jsx';
+import SearchIntelTab from './finderInsights/SearchIntelTab.jsx';
 
 const WINDOWS = [7, 30, 90];
 
@@ -15,6 +16,7 @@ const TABS = [
   { key: 'overview', label: 'Overview', fetch: getOverview, Component: OverviewTab },
   { key: 'demand-gap', label: 'Demand Gap', fetch: getDemandGap, Component: DemandGapTab },
   { key: 'restaurant-demand', label: 'Restaurant Demand', fetch: getRestaurantDemand, Component: RestaurantDemandTab },
+  { key: 'search-intel', label: 'Search Intelligence', fetch: getSearchIntel, Component: SearchIntelTab },
 ];
 
 export default function FinderInsightsPage() {
