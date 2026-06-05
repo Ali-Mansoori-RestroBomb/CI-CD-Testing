@@ -4,6 +4,7 @@ import {
   getOverview, getDemandGap, getRestaurantDemand, getSearchIntel, getConciergeGroup,
 } from '../../api/finderInsights.js';
 import OverviewTab from './finderInsights/OverviewTab.jsx';
+import DemandGapTab from './finderInsights/DemandGapTab.jsx';
 
 const WINDOWS = [7, 30, 90];
 
@@ -11,6 +12,7 @@ const WINDOWS = [7, 30, 90];
 // Tabs are added across Tasks 3–7; the shell renders whatever is registered.
 const TABS = [
   { key: 'overview', label: 'Overview', fetch: getOverview, Component: OverviewTab },
+  { key: 'demand-gap', label: 'Demand Gap', fetch: getDemandGap, Component: DemandGapTab },
 ];
 
 export default function FinderInsightsPage() {
