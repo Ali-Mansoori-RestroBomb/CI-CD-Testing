@@ -39,6 +39,7 @@ Reads ANTHROPIC_API_KEY + MONGODB_URI from env.
 """
 import argparse
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -156,9 +157,12 @@ async def select_targets(coll, *, limit, area_regex=None, force=False) -> list[d
 
 
 def _custom_id(doc: dict) -> str:
-    """Stable id mapping a result back to its doc. Prefer finderSlug (the write
-    key); fall back to _id when slug missing."""
-    return str(doc.get("finderSlug") or doc.get("_id"))
+    """Stable join id between a request and its result. MUST be <=64 chars — the
+    Anthropic Batch API caps custom_id at 64 and some finderSlugs exceed it — so
+    hash the slug/_id rather than use it raw. The real write key stays
+    finderSlug/_id via _write_filter / id_to_filter; this is only the join key."""
+    raw = str(doc.get("finderSlug") or doc.get("_id"))
+    return hashlib.md5(raw.encode()).hexdigest()  # 32 hex chars, collision-safe
 
 
 def _write_filter(doc: dict) -> dict:
