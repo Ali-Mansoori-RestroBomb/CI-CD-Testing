@@ -3,6 +3,8 @@ from urllib.parse import quote_plus
 
 from motor.motor_asyncio import AsyncIOMotorClient
 
+from src.services.finder.photos import hosted_or_raw_photos
+
 _client: AsyncIOMotorClient | None = None
 
 
@@ -66,7 +68,7 @@ def public_detail(doc: dict, booking: dict | None = None) -> dict:
 
     # ── Google-sourced public fields ────────────────────────────────────────
     # photoUrls — full list for PhotoGallery; no placeId is in this list.
-    photo_urls: list = g.get("photoUrls") or []
+    photo_urls: list = hosted_or_raw_photos(g)
 
     # ── Review synthesis (folded enrichment field) ──────────────────────────
     # Added later by the v7 enrichment fold — NOT yet in the schema. Read it

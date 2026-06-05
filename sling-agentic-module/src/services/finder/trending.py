@@ -29,6 +29,7 @@ from src.services.finder.calendar import (
     current_festival, festival_boost_for_doc,
 )
 from src.services.finder.scoring import _distance_factor, _haversine_km  # reuse
+from src.services.finder.photos import hosted_or_raw_photos
 
 # Per-area cache: (area_lower, ts, results)
 _TRENDING_CACHE: dict[str, tuple[float, list[dict]]] = {}
@@ -239,7 +240,7 @@ async def get_trending(
     out = []
     for s, d in scored[:limit]:
         g = (d.get("sources") or {}).get("google") or {}
-        photo_urls = g.get("photoUrls") or []
+        photo_urls = hosted_or_raw_photos(g)
         out.append({
             "slug": d["finderSlug"],
             "name": d["name"],

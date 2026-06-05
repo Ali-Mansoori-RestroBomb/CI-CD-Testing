@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.services.finder.photos import hosted_or_raw_photos
+
 SEARCH_INDEX_NAME = "finder_name_search"
 _MIN_QUERY_LEN = 2
 
@@ -50,6 +52,7 @@ def _build_pipeline(q: str, limit: int) -> list[dict[str, Any]]:
                 "area": 1,
                 "priceBand": 1,
                 "sources.google.rating": 1,
+                "sources.google.photoUrlsHosted": {"$slice": ["$sources.google.photoUrlsHosted", 1]},
                 "sources.google.photoUrls": {"$slice": ["$sources.google.photoUrls", 1]},
             }
         },
@@ -62,7 +65,7 @@ def _to_result(d: dict[str, Any]) -> dict[str, Any]:
     Defensive on every field — a malformed doc yields Nones, never raises.
     """
     g = ((d.get("sources") or {}).get("google")) or {}
-    photos = g.get("photoUrls") or []
+    photos = hosted_or_raw_photos(g)
     return {
         "slug": d.get("finderSlug"),
         "name": d.get("name"),

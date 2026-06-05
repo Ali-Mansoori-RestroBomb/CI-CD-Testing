@@ -27,6 +27,7 @@ from src.models.finder import (
     RecommendResponse, RestaurantOut, StructuredQuery,
 )
 from src.services.finder.card_enrich import why_line, diverse_alternates
+from src.services.finder.photos import hosted_or_raw_photos
 from src.services.finder.confidence import explain_no_match, has_acceptable_match
 from src.services.finder.explainer import explain
 from src.services.finder.query_understanding import understand
@@ -239,7 +240,7 @@ def _pick_hero_index(device_id, day_str: str, band_size: int) -> int:
 
 def _to_out(doc: dict) -> RestaurantOut:
     g = (doc.get("sources") or {}).get("google") or {}
-    photo_urls = g.get("photoUrls") or []
+    photo_urls = hosted_or_raw_photos(g)
     attrs = doc.get("attributes") or {}
     dishes = [d for d in (attrs.get("signature_dishes") or []) if isinstance(d, str) and d.strip()][:3]
     # Distance is computed in the scorer (score_one) and stashed on doc["_score"]
