@@ -28,3 +28,38 @@ test('falls back to CLIENT_URL/PWA_URL/FINDER_URL when ALLOWED_ORIGINS unset (pr
   assert.equal(isAllowedOrigin('https://order.restrobomb.com', env), true);
   assert.equal(isAllowedOrigin('https://nope.com', env), false);
 });
+
+test('PWA_DOMAIN opts in to multi-tenant subdomain wildcard (every restaurant PWA), securely', () => {
+  const env = { NODE_ENV: 'production', PWA_DOMAIN: 'restrobomb.com' };
+  // any restaurant subdomain + the apex are allowed
+  assert.equal(isAllowedOrigin('https://joes-pizza.restrobomb.com', env), true);
+  assert.equal(isAllowedOrigin('https://any-slug.restrobomb.com', env), true);
+  assert.equal(isAllowedOrigin('https://restrobomb.com', env), true);
+  // but NOT look-alikes or hijacks
+  assert.equal(isAllowedOrigin('https://evilrestrobomb.com', env), false);       // no dot boundary
+  assert.equal(isAllowedOrigin('https://restrobomb.com.evil.com', env), false);  // suffix trick
+  assert.equal(isAllowedOrigin('https://attacker.com', env), false);
+  // prod is https-only; http subdomain rejected
+  assert.equal(isAllowedOrigin('http://joes-pizza.restrobomb.com', env), false);
+  // malformed / credentialed origins rejected
+  assert.equal(isAllowedOrigin('not-a-url', env), false);
+  assert.equal(isAllowedOrigin('https://user:pass@x.restrobomb.com', env), false);
+});
+
+test('PWA_DOMAIN wildcard works alongside the explicit allowlist + multiple base domains', () => {
+  const env = {
+    NODE_ENV: 'production',
+    ALLOWED_ORIGINS: 'https://app.restrofinder.com',   // explicit fixed origin
+    PWA_DOMAIN: 'restrobomb.com, restrofinder.com',    // wildcard base domains
+  };
+  assert.equal(isAllowedOrigin('https://app.restrofinder.com', env), true);   // explicit
+  assert.equal(isAllowedOrigin('https://joes.restrobomb.com', env), true);    // wildcard #1
+  assert.equal(isAllowedOrigin('https://x.restrofinder.com', env), true);     // wildcard #2
+  assert.equal(isAllowedOrigin('https://x.someoneelse.com', env), false);
+});
+
+test('no PWA_DOMAIN → no subdomain trust (strict allowlist preserved)', () => {
+  const env = { NODE_ENV: 'production', ALLOWED_ORIGINS: 'https://app.restrobomb.com' };
+  assert.equal(isAllowedOrigin('https://app.restrobomb.com', env), true);
+  assert.equal(isAllowedOrigin('https://other.restrobomb.com', env), false);  // wildcard OFF
+});

@@ -1,18 +1,19 @@
 /**
  * cors_origin.js — Pure CORS origin-check helper (P1 security fix).
  *
- * Replaces the previous PWA_DOMAIN wildcard subdomain matching with an
- * explicit allowlist. The wildcard `host.endsWith('.' + pwaDomain)` allowed
- * any subdomain (including `evil.pwadomain`) to pass — this eliminates it.
- *
- * Backwards-compatible when ALLOWED_ORIGINS is not set: falls back to the
- * individual CLIENT_URL / PWA_URL / FINDER_URL / WEBSITE_URL env vars, which
- * is exactly what the previous code used (minus the wildcard).
- *
- * Deploy note: if you rely on per-restaurant subdomains (e.g.
- * myplace.restrobomb.com via PWA_DOMAIN), list every legitimate origin
- * explicitly in ALLOWED_ORIGINS (comma-separated) instead of relying on
- * PWA_DOMAIN. The PWA_DOMAIN env var is no longer read by this helper.
+ * Two complementary allow mechanisms:
+ *   1. Explicit allowlist — ALLOWED_ORIGINS (comma-separated), or the individual
+ *      CLIENT_URL / PWA_URL / FINDER_URL / WEBSITE_URL vars as a fallback. Exact
+ *      string match — auditable, preferred for fixed origins.
+ *   2. Wildcard base domains — PWA_DOMAIN (comma-separated, OPT-IN). Required by
+ *      the multi-tenant model where every restaurant gets its own subdomain
+ *      (<slug>.restrobomb.com) that can't be enumerated. Implemented SECURELY:
+ *      the Origin is parsed with `new URL()` and matched on the real parsed
+ *      hostname (host === domain || host.endsWith('.' + domain)), https-only in
+ *      production. This is NOT the old raw `host.endsWith` on the unparsed
+ *      Origin — malformed / credentialed / non-http origins are rejected, and
+ *      `evilrestrobomb.com` / `restrobomb.com.evil.com` do not match. When
+ *      PWA_DOMAIN is unset, NO subdomain is trusted (strict allowlist only).
  */
 
 /** Dev ports that are allowed in non-production environments. */
@@ -55,6 +56,49 @@ function buildAllowlist(env) {
 }
 
 /**
+ * Base domains whose subdomains are ALL trusted (multi-tenant PWA). Opt-in via
+ * PWA_DOMAIN (comma-separated). Empty → no wildcard trust at all.
+ *
+ * @param {Record<string, string|undefined>} env
+ * @returns {string[]} lowercased bare domains (leading dots stripped)
+ */
+function buildWildcardDomains(env) {
+  return (env.PWA_DOMAIN || '')
+    .split(',')
+    .map((s) => s.trim().replace(/^\.+/, '').toLowerCase())
+    .filter(Boolean);
+}
+
+/**
+ * Securely test whether `origin` is the apex or a subdomain of a configured
+ * PWA_DOMAIN. Parses the Origin (rejects malformed / credentialed / non-http);
+ * https-only in production. Matches on the PARSED hostname, never the raw string,
+ * so `evilrestrobomb.com` and `restrobomb.com.evil.com` are rejected.
+ *
+ * @param {string} origin
+ * @param {Record<string, string|undefined>} env
+ * @returns {boolean}
+ */
+function matchesWildcardDomain(origin, env) {
+  const domains = buildWildcardDomains(env);
+  if (domains.length === 0) return false;
+  let url;
+  try {
+    url = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (url.username || url.password) return false; // origins never carry credentials
+  if (env.NODE_ENV === 'production') {
+    if (url.protocol !== 'https:') return false;
+  } else if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    return false;
+  }
+  const host = url.hostname.toLowerCase();
+  return domains.some((d) => host === d || host.endsWith('.' + d));
+}
+
+/**
  * Returns true if `origin` is permitted to make cross-origin requests.
  *
  * @param {string|null|undefined} origin — the request's Origin header value
@@ -77,5 +121,9 @@ export function isAllowedOrigin(origin, env = process.env) {
   }
 
   const list = buildAllowlist(env);
-  return list.includes(origin);
+  if (list.includes(origin)) return true;
+
+  // Multi-tenant: any subdomain of an OPT-IN base domain (PWA_DOMAIN), e.g.
+  // every restaurant's <slug>.restrobomb.com PWA. Off unless PWA_DOMAIN is set.
+  return matchesWildcardDomain(origin, env);
 }
