@@ -5,8 +5,9 @@
  *   1. Explicit allowlist — ALLOWED_ORIGINS (comma-separated), or the individual
  *      CLIENT_URL / PWA_URL / FINDER_URL / WEBSITE_URL vars as a fallback. Exact
  *      string match — auditable, preferred for fixed origins.
- *   2. Wildcard base domains — PWA_DOMAIN (comma-separated, OPT-IN). Required by
- *      the multi-tenant model where every restaurant gets its own subdomain
+ *   2. Wildcard base domain — PWA_DOMAIN (a SINGLE domain, OPT-IN; the same value
+ *      qr.service.js uses to build <slug>.PWA_DOMAIN URLs). Required by the
+ *      multi-tenant model where every restaurant gets its own subdomain
  *      (<slug>.restrobomb.com) that can't be enumerated. Implemented SECURELY:
  *      the Origin is parsed with `new URL()` and matched on the real parsed
  *      hostname (host === domain || host.endsWith('.' + domain)), https-only in
@@ -56,17 +57,21 @@ function buildAllowlist(env) {
 }
 
 /**
- * Base domains whose subdomains are ALL trusted (multi-tenant PWA). Opt-in via
- * PWA_DOMAIN (comma-separated). Empty → no wildcard trust at all.
+ * The single base domain whose subdomains are ALL trusted (multi-tenant PWA).
+ * Opt-in via PWA_DOMAIN. Empty → no wildcard trust at all.
+ *
+ * IMPORTANT: PWA_DOMAIN is a SINGLE domain (e.g. "restrobomb.com"), NOT a list —
+ * `qr.service.js` builds per-restaurant URLs as `https://<slug>.${PWA_DOMAIN}`,
+ * so a comma here would corrupt every restaurant's QR/subdomain link. Additional
+ * FIXED origins (e.g. the finder PWA) belong in ALLOWED_ORIGINS / FINDER_URL, not
+ * here. A comma'd value won't match any real hostname → wildcard safely off.
  *
  * @param {Record<string, string|undefined>} env
- * @returns {string[]} lowercased bare domains (leading dots stripped)
+ * @returns {string|null} lowercased bare domain (leading dots stripped) or null
  */
-function buildWildcardDomains(env) {
-  return (env.PWA_DOMAIN || '')
-    .split(',')
-    .map((s) => s.trim().replace(/^\.+/, '').toLowerCase())
-    .filter(Boolean);
+function buildWildcardDomain(env) {
+  const d = (env.PWA_DOMAIN || '').trim().replace(/^\.+/, '').toLowerCase();
+  return d || null;
 }
 
 /**
@@ -80,8 +85,8 @@ function buildWildcardDomains(env) {
  * @returns {boolean}
  */
 function matchesWildcardDomain(origin, env) {
-  const domains = buildWildcardDomains(env);
-  if (domains.length === 0) return false;
+  const domain = buildWildcardDomain(env);
+  if (!domain) return false;
   let url;
   try {
     url = new URL(origin);
@@ -95,7 +100,7 @@ function matchesWildcardDomain(origin, env) {
     return false;
   }
   const host = url.hostname.toLowerCase();
-  return domains.some((d) => host === d || host.endsWith('.' + d));
+  return host === domain || host.endsWith('.' + domain);
 }
 
 /**

@@ -46,16 +46,21 @@ test('PWA_DOMAIN opts in to multi-tenant subdomain wildcard (every restaurant PW
   assert.equal(isAllowedOrigin('https://user:pass@x.restrobomb.com', env), false);
 });
 
-test('PWA_DOMAIN wildcard works alongside the explicit allowlist + multiple base domains', () => {
+test('PWA_DOMAIN is a SINGLE base domain (qr.service uses it); fixed origins go in the allowlist', () => {
   const env = {
     NODE_ENV: 'production',
-    ALLOWED_ORIGINS: 'https://app.restrofinder.com',   // explicit fixed origin
-    PWA_DOMAIN: 'restrobomb.com, restrofinder.com',    // wildcard base domains
+    ALLOWED_ORIGINS: 'https://app.restrofinder.com',   // fixed finder origin → explicit
+    PWA_DOMAIN: 'restrobomb.com',                       // single wildcard base domain
   };
   assert.equal(isAllowedOrigin('https://app.restrofinder.com', env), true);   // explicit
-  assert.equal(isAllowedOrigin('https://joes.restrobomb.com', env), true);    // wildcard #1
-  assert.equal(isAllowedOrigin('https://x.restrofinder.com', env), true);     // wildcard #2
+  assert.equal(isAllowedOrigin('https://joes.restrobomb.com', env), true);    // wildcard subdomain
+  assert.equal(isAllowedOrigin('https://x.restrofinder.com', env), false);    // NOT the wildcard base, not listed
   assert.equal(isAllowedOrigin('https://x.someoneelse.com', env), false);
+});
+
+test('a comma in PWA_DOMAIN is NOT split — it safely matches nothing (must stay a single domain)', () => {
+  const env = { NODE_ENV: 'production', PWA_DOMAIN: 'restrobomb.com,restrofinder.com' };
+  assert.equal(isAllowedOrigin('https://joes.restrobomb.com', env), false);   // misconfigured → wildcard off (fail-safe)
 });
 
 test('no PWA_DOMAIN → no subdomain trust (strict allowlist preserved)', () => {
