@@ -1,8 +1,7 @@
 import { useState } from 'react';
 
 export default function ConsentScreen({ onContinue, onCancel }: { onContinue: () => void; onCancel: () => void }) {
-  const [privacyViewed, setPrivacyViewed] = useState(false);
-  const [termsViewed, setTermsViewed] = useState(false);
+  const [agreed, setAgreed] = useState(false);
 
   return (
     <div style={{ padding: 16, width: 320, fontFamily: 'system-ui' }}>
@@ -18,14 +17,25 @@ export default function ConsentScreen({ onContinue, onCancel }: { onContinue: ()
       <p style={{ fontSize: 12, color: '#64748b', marginTop: 12 }}>
         We never store your POS login, never change your POS data, never sell your data.
       </p>
-      <p style={{ fontSize: 12, marginTop: 12 }}>
-        <a href="https://restrobomb.com/legal/privacy" target="_blank" rel="noreferrer" onClick={() => setPrivacyViewed(true)}>Privacy Policy</a>
-        {' · '}
-        <a href="https://restrobomb.com/legal/terms" target="_blank" rel="noreferrer" onClick={() => setTermsViewed(true)}>Terms of Service</a>
-      </p>
+
+      <label style={{ display: 'flex', gap: 8, marginTop: 16, fontSize: 13, color: '#334155', cursor: 'pointer', alignItems: 'flex-start' }}>
+        <input
+          type="checkbox"
+          checked={agreed}
+          onChange={(e) => setAgreed(e.target.checked)}
+          style={{ marginTop: 2, flexShrink: 0 }}
+        />
+        <span>
+          I have read and agree to the{' '}
+          <a href="https://restrobomb.com/legal/privacy" target="_blank" rel="noreferrer">Privacy Policy</a>
+          {' '}and{' '}
+          <a href="https://restrobomb.com/legal/terms" target="_blank" rel="noreferrer">Terms of Service</a>.
+        </span>
+      </label>
+
       <div style={{ display: 'flex', gap: 8, marginTop: 16, justifyContent: 'flex-end' }}>
         <button onClick={onCancel}>Cancel</button>
-        <button onClick={onContinue} disabled={!privacyViewed || !termsViewed}>Continue</button>
+        <button onClick={onContinue} disabled={!agreed}>Continue</button>
       </div>
     </div>
   );

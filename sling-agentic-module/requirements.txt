@@ -13,6 +13,10 @@ pydantic-settings>=2.4.0
 psycopg[binary]>=3.2.0
 psycopg-pool>=3.2.0
 motor>=3.3.0
+# motor 3.7.1's internal cursor uses pymongo's sync API; pymongo 4.17+ broke it
+# (creates a default localhost MongoClient mid-fetch, ignoring the configured URI).
+# Pin until motor publishes a release that adapts to pymongo 4.17+.
+pymongo>=4.6,<4.17
 sqlalchemy[asyncio]>=2.0
 
 # LangGraph + Postgres checkpoint/store
@@ -35,6 +39,15 @@ apscheduler>=3.10.0
 
 # Logging
 structlog>=24.0.0
+
+# Anthropic SDK (LLM query parser for finder)
+anthropic>=0.40.0
+
+# Mongo TLS CA bundle (used by motor on macOS)
+certifi>=2024.0.0
+
+# Supabase Postgres client (used by finder admin KPI endpoint)
+supabase>=2.0.0
 
 # Optional: Langfuse tracing (disabled by default)
 # langfuse>=2.0.0

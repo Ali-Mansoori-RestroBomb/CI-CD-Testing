@@ -7,7 +7,8 @@ import { loadConfig, saveConfig, clearConfig } from '../background/auth';
 import { MSG } from '../shared/messages';
 import type { AgentConfig, SyncStatus } from '../shared/types';
 
-const DEFAULT_SERVER_URL = 'https://api.restrobomb.com';
+// Prod default; overridable at build time for local dev (VITE_CONNECT_SERVER_URL).
+const DEFAULT_SERVER_URL = import.meta.env.VITE_CONNECT_SERVER_URL || 'https://api.restrobomb.com';
 
 function App() {
   const [phase, setPhase] = useState<'loading' | 'consent' | 'pair' | 'home'>('loading');
