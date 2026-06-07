@@ -56,14 +56,12 @@ export default function ComingSoon() {
         </div>
 
         {/* Waitlist form */}
-        <div
-          className="mx-auto mt-12 max-w-lg rounded-2xl border border-[var(--color-border)] bg-white p-8 shadow-sm"
-        >
+        <div className="mx-auto mt-12 max-w-lg rounded-3xl glass-strong p-8">
           {status === "success" ? (
             <div className="flex flex-col items-center gap-4 py-4 text-center">
               <div
                 className="flex h-12 w-12 items-center justify-center rounded-full"
-                style={{ background: "rgba(161,98,7,0.1)" }}
+                style={{ background: "rgba(199,255,60,0.16)", boxShadow: "0 0 28px -6px rgba(199,255,60,0.6)" }}
                 aria-hidden="true"
               >
                 <svg
@@ -117,7 +115,7 @@ export default function ComingSoon() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@example.com"
-                  className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] px-4 py-3 text-sm text-[var(--color-primary)] placeholder-[var(--color-secondary)] transition-colors focus:border-[var(--color-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] focus:ring-offset-1 min-h-[44px]"
+                  className="w-full rounded-xl border border-[var(--color-border)] bg-white/[0.04] px-4 py-3 text-sm text-[var(--color-ink)] placeholder-[var(--color-secondary)] transition-colors focus:border-[var(--color-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] focus:ring-offset-1 min-h-[44px]"
                   aria-required="true"
                   aria-describedby={errorMsg ? "waitlist-error" : undefined}
                 />
@@ -137,7 +135,7 @@ export default function ComingSoon() {
                   required
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
-                  className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] px-4 py-3 text-sm text-[var(--color-primary)] transition-colors focus:border-[var(--color-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] focus:ring-offset-1 min-h-[44px] cursor-pointer"
+                  className="w-full rounded-xl border border-[var(--color-border)] bg-white/[0.04] px-4 py-3 text-sm text-[var(--color-ink)] transition-colors focus:border-[var(--color-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] focus:ring-offset-1 min-h-[44px] cursor-pointer"
                   aria-required="true"
                 >
                   <option value="">Select a city…</option>
@@ -165,12 +163,10 @@ export default function ComingSoon() {
               <button
                 type="submit"
                 disabled={status === "loading"}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-full px-7 py-3.5 text-base font-medium text-white transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-2 cursor-pointer min-h-[44px] disabled:opacity-60 disabled:cursor-not-allowed"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-full px-7 py-3.5 text-base font-extrabold text-[#0A0712] transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-lime)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-bg)] cursor-pointer min-h-[44px] disabled:opacity-60 disabled:cursor-not-allowed hover:-translate-y-0.5"
                 style={{
                   background:
-                    status === "loading"
-                      ? "var(--color-secondary)"
-                      : "var(--color-primary)",
+                    status === "loading" ? "var(--color-ink-dim)" : "var(--color-lime)",
                 }}
                 aria-live="polite"
               >

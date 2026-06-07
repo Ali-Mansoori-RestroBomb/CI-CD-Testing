@@ -86,7 +86,7 @@ export default async function BestPage({ params }) {
             {picks.map((r, i) => (
               <li
                 key={r.slug ?? r.name}
-                className="rounded-2xl border border-[var(--color-border)] bg-white p-6 shadow-sm transition-shadow duration-200 hover:shadow-md"
+                className="rounded-2xl glass p-6 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_14px_44px_-14px_rgba(199,255,60,0.28)]"
               >
                 <div className="flex items-baseline justify-between gap-4 flex-wrap">
                   <h2 className="text-xl font-medium leading-snug">
@@ -131,7 +131,7 @@ export default async function BestPage({ params }) {
           </p>
           <a
             href={BRAND.appUrl}
-            className="inline-flex items-center gap-2 rounded-full bg-[var(--color-primary)] text-white px-6 py-3 text-base font-medium transition-colors hover:bg-[var(--color-accent)]"
+            className="inline-flex items-center gap-2 rounded-full bg-[var(--color-lime)] text-[#0A0712] px-7 py-3.5 text-base font-extrabold transition-all hover:-translate-y-0.5 hover:shadow-[0_14px_44px_-10px_rgba(199,255,60,0.6)]"
           >
             Open RestroFinder →
           </a>

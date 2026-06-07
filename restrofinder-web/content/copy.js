@@ -7,10 +7,35 @@ export const HERO = {
   ctaPrimary: "Find your place", ctaSecondary: "How we rank",
   teaser: "Free · Web now · iOS & Android coming soon",
 };
-export const PROBLEM = { heading: "The top result isn't the best restaurant. It's the best advertiser.", body: `Open any app and the “top picks” are whoever paid the most — sponsored slots, promoted pins, paid rankings. So you land at the loud, over-marketed place… while the chhupa rustam around the corner — the one your colleague swears by, the one with a quiet queue of regulars — never even shows up. We fixed that.` };
+export const PROBLEM = {
+  eyebrow: "The problem",
+  heading: "The top result isn't the best restaurant.",
+  accent: "It's the best advertiser.",
+  line: "Whoever pays the most wins the top spot — so the chhupa rustam around the corner, the one your dost swears by, never even shows up.",
+  tag: "We fixed that.",
+};
+export const EXPOSED = {
+  eyebrow: "The honest difference",
+  heading: "Everyone else sorts by who paid. We sort by who's loved.",
+  sub: "Same city, same restaurants — two completely different lists. One is an auction. One is the truth.",
+  them: {
+    label: "Every other app",
+    caption: "Top of the list = whoever's bidding most. It shuffles all day.",
+  },
+  us: {
+    label: "RestroFinder",
+    caption: "Top of the list = genuinely loved. It never moves for money.",
+    pick: {
+      title: "The one place locals quietly love",
+      tags: ["Most loved by regulars", "Hidden gem"],
+      note: "Surfaced from real review intelligence — not ad spend.",
+      stat: "4,200+ regulars love it · ⭐ 4.7",
+    },
+  },
+};
 export const HOW = { heading: "Bolo kya khaana hai. We'll tell you the truth.", steps: [
   { n: "1", t: "Say it like you'd tell a dost.", d: `“Kuch cheesy near me,” “date-night in Bandra,” “sasta aur tadakta-fadakta.” English, Hinglish, full Mumbai — samajh jaate hain.` },
-  { n: "2", t: "We read 22,000+ places so you don't have to.", d: "Real review intelligence: what people genuinely love, kya order karna hai, what to skip." },
+  { n: "2", t: "We read every place in Mumbai so you don't have to.", d: "Real review intelligence: what people genuinely love, kya order karna hai, what to skip." },
   { n: "3", t: "One honest pick — aur kyun.", d: "Not 200 confusing options. The one that fits, the dishes to order, the reason it won — plus a hidden gem you'd never have found." },
 ]};
 export const FEATURES = [
@@ -26,12 +51,12 @@ export const TRUST = { heading: "We refuse money to rank a place. Yeh raha proof
   { t: "Ranked by genuine love.", d: "We read real review text to score how authentically a place is loved — not stars alone, never ad spend." },
   { t: "Hidden gems over loud chains.", d: "Jab chhota sa place is loved way beyond its fame — woh upar aata hai. That's the whole point." },
 ]};
-export const PROOF = "22,000+ Mumbai places · Real review intelligence · Zero paid rankings.";
+export const PROOF = "Every place in Mumbai · Real review intelligence · Zero paid rankings.";
 export const CITIES = { heading: "Mumbai aaj. Aapka sheher next.", sub: "We're starting where the food obsession runs deepest — then bringing the same honest finder to:", list: ["Pune","Bangalore","Ahmedabad","Surat"], cta: "Tell us your city" };
 export const FAQ = [
   { q: "Is RestroFinder free?", a: "Bilkul. Free to use, no account needed to search." },
   { q: "How is it different from Zomato or Google?", a: "We don't sell rankings. A restaurant can't pay to appear higher — we surface the genuinely best-loved places and hidden gems from real review intelligence." },
-  { q: "Which cities does it cover?", a: "Mumbai today — 22,000+ restaurants and cafes. Pune, Bangalore, Ahmedabad and Surat are coming soon." },
+  { q: "Which cities does it cover?", a: "Every restaurant and cafe in Mumbai today. Pune, Bangalore, Ahmedabad and Surat are coming soon." },
   { q: "Can restaurants pay to rank higher?", a: "Nahi. Paid and promoted listings are removed before they enter our catalog." },
   { q: "Does it understand Hinglish?", a: "Haan — search in English, Hinglish, or full Mumbai slang." },
   { q: "Is there an app?", a: "The web app works now; native iOS & Android are coming soon." },

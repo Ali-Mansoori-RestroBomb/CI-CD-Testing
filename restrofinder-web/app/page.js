@@ -1,6 +1,8 @@
 import Header from "@/components/sections/Header";
 import Hero from "@/components/sections/Hero";
+import Marquee from "@/components/ui/Marquee";
 import Problem from "@/components/sections/Problem";
+import Exposed from "@/components/sections/Exposed";
 import HowItWorks from "@/components/sections/HowItWorks";
 import Features from "@/components/sections/Features";
 import Trust from "@/components/sections/Trust";
@@ -23,11 +25,34 @@ export default function Home() {
       <Header />
       <main>
         <Hero />
+        <Marquee
+          tone="lime"
+          items={[
+            "No ads",
+            "No sponsored spots",
+            "No pay-to-park",
+            "Just khaane ka shauk",
+            "₹0 to rank",
+            "Ranked by genuine love",
+          ]}
+        />
         <Problem />
+        <Exposed />
         <HowItWorks />
         <Features />
         <Trust />
         <Proof />
+        <Marquee
+          tone="heat"
+          reverse
+          items={[
+            "Chhupa rustam, found",
+            "Sasta aur tadakta-fadakta",
+            "Hidden gems over loud chains",
+            "Bolo kya khaana hai",
+            "Real reviews, distilled",
+          ]}
+        />
         <ComingSoon />
         <Faq />
         <FinalCta />

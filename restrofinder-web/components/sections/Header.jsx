@@ -14,57 +14,50 @@ export default function Header() {
 
   return (
     <header
-      className="sticky top-0 z-40 w-full transition-shadow duration-200"
+      className="sticky top-0 z-50 w-full transition-all duration-200"
       style={{
-        background: "rgba(250,250,249,0.92)",
-        backdropFilter: "blur(8px)",
-        WebkitBackdropFilter: "blur(8px)",
-        boxShadow: scrolled ? "0 1px 0 0 var(--color-border)" : "none",
+        background: scrolled ? "rgba(10,7,18,0.72)" : "transparent",
+        backdropFilter: scrolled ? "blur(12px)" : "none",
+        WebkitBackdropFilter: scrolled ? "blur(12px)" : "none",
+        borderBottom: scrolled ? "1px solid var(--color-border)" : "1px solid transparent",
       }}
     >
-      <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
+      <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4 sm:px-6">
         {/* Logo lockup — two SIBLING links (never nest <a> inside <a>) */}
         <div className="flex items-baseline gap-2">
           <a
             href="/"
-            className="text-xl font-semibold tracking-tight text-[var(--color-primary)] rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
-            style={{ fontFamily: "var(--font-serif)" }}
+            className="text-xl font-extrabold tracking-tight text-[var(--color-ink)] rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-lime)]"
           >
-            RestroFinder
+            Restro<span className="text-lime-glow">Finder</span>
           </a>
-          <span className="hidden text-xs text-[var(--color-secondary)] sm:inline">
+          <span className="hidden text-xs text-[var(--color-ink-dim)] sm:inline">
             by{" "}
             <a
               href={BRAND.parentUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="font-medium text-[var(--color-secondary)] transition-colors hover:text-[var(--color-accent)]"
+              className="font-semibold text-[var(--color-ink-dim)] transition-colors hover:text-[var(--color-lime)]"
             >
               {BRAND.parent}
             </a>
           </span>
         </div>
 
-        {/* Nav links — hidden on mobile, visible md+ */}
         <nav aria-label="Site navigation" className="hidden items-center gap-8 md:flex">
-          <a
-            href="#how"
-            className="text-sm font-medium text-[var(--color-secondary)] transition-colors hover:text-[var(--color-accent)]"
-          >
-            How it works
-          </a>
-          <a
-            href="#trust"
-            className="text-sm font-medium text-[var(--color-secondary)] transition-colors hover:text-[var(--color-accent)]"
-          >
-            Our promise
-          </a>
-          <a
-            href="#faq"
-            className="text-sm font-medium text-[var(--color-secondary)] transition-colors hover:text-[var(--color-accent)]"
-          >
-            FAQ
-          </a>
+          {[
+            { href: "#how", label: "How it works" },
+            { href: "#honest", label: "Our promise" },
+            { href: "#faq", label: "FAQ" },
+          ].map((l) => (
+            <a
+              key={l.href}
+              href={l.href}
+              className="text-sm font-semibold text-[var(--color-ink-dim)] transition-colors hover:text-[var(--color-lime)]"
+            >
+              {l.label}
+            </a>
+          ))}
         </nav>
 
         <Button href={BRAND.appUrl} className="text-sm px-5 py-2.5 min-h-[44px]">

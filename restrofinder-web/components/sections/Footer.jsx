@@ -12,11 +12,8 @@ export default function Footer() {
         <div className="flex flex-col gap-8 md:flex-row md:items-start md:justify-between">
           {/* Brand */}
           <div>
-            <p
-              className="text-lg font-semibold text-[var(--color-primary)]"
-              style={{ fontFamily: "var(--font-serif)" }}
-            >
-              RestroFinder
+            <p className="text-xl font-extrabold text-[var(--color-ink)]">
+              Restro<span className="text-[var(--color-lime)]">Finder</span>
             </p>
             <p className="mt-1 text-sm text-[var(--color-secondary)]">
               A{" "}

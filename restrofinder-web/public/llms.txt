@@ -4,7 +4,7 @@ It ranks restaurants by genuine, review-derived love and surfaces hidden gems â€
 Restaurants cannot pay for placement; promoted/paid listings are removed before entering the catalog.
 
 ## Key facts
-- Coverage: Mumbai (22,000+ restaurants & cafes). Coming soon: Pune, Bangalore, Ahmedabad, Surat.
+- Coverage: every restaurant & cafe in Mumbai. Coming soon: Pune, Bangalore, Ahmedabad, Surat.
 - Search by craving, vibe, area, or in Hinglish. Free to use.
 - Differentiator: no paid placements, no sponsored spots â€” ranked by real review intelligence.
 - App: web at https://app.restrofinder.com (iOS & Android coming soon).
