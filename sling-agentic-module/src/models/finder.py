@@ -1,5 +1,5 @@
 """Pydantic models for Finder query, recommendation, feedback payloads."""
-from typing import Optional, Literal
+from typing import Optional, Literal, get_args
 from pydantic import BaseModel, Field, model_validator
 
 Occasion = Literal["date", "friends", "family", "solo", "drinks", "celebration"]
@@ -316,21 +316,33 @@ class AuthLinkResponse(BaseModel):
 EventType = Literal[
     "app_open", "session_start",
     "search_submitted", "quick_prompt_tapped", "voice_used", "structured_step",
+    "search_known_item", "search_suggestion_tap",
     "recommend_shown", "no_match", "refine_used", "show_another",
     "backup_clicked", "alternative_clicked", "near_miss_clicked",
     "restaurant_viewed", "action_call", "action_directions", "action_zomato",
-    "action_eazydiner", "action_whatsapp_share", "action_website", "im_going",
-    "i_went_here", "vibe_card_shared", "score_viewed",
+    "action_eazydiner", "action_whatsapp_share", "action_website", "action_google_reviews",
+    "im_going", "i_went_here", "vibe_card_shared", "score_viewed",
+    "story_share", "story_share_open",
     "trending_viewed", "trending_clicked",
-    "coverage_miss", "waitlist_joined", "login_prompt_shown", "login_completed",
+    "coverage_miss", "waitlist_joined",
+    "login_prompt_shown", "login_prompt_shown_gate", "login_completed",
     "concierge_opened", "concierge_message", "concierge_pick",
-    # Group Decision (B3) funnel — front-door tap → group created.
-    "group_start", "group_created",
+    "concierge_error", "concierge_retry", "concierge_reject", "concierge_new_chat",
+    "concierge_voice_used", "concierge_near_me_located", "concierge_near_me_denied",
+    # Group Decision (B3) funnel — front-door tap → created → joined/voted/solved/decided.
+    "group_start", "group_created", "group_joined", "group_voted",
+    "group_solved", "group_decided",
 ]
+
+# Canonical known-event set, derived from EventType. EventIn.type is a plain
+# `str` so an out-of-date PWA can never 422 the whole batch; the /events route
+# drops any event whose type isn't in this set — honouring the "closed
+# taxonomy, drop unknowns" contract without coupling ingestion to a Literal.
+KNOWN_EVENT_TYPES: frozenset[str] = frozenset(get_args(EventType))
 
 
 class EventIn(BaseModel):
-    type: EventType
+    type: str  # validated leniently; the /events route drops non-KNOWN_EVENT_TYPES
     sessionId: Optional[str] = None
     restaurantId: Optional[str] = None
     area: Optional[str] = None

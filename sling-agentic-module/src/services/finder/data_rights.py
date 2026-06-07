@@ -40,11 +40,11 @@ def _sb():
     """Lazy Supabase client. Tests monkeypatch this function."""
     global _sb_client
     if _sb_client is None:
-        import os
         from supabase import create_client
+        from src.config.settings import settings
 
         _sb_client = create_client(
-            os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_KEY"]
+            settings.supabase_url, settings.supabase_service_key
         )
     return _sb_client
 

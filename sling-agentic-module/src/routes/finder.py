@@ -10,7 +10,7 @@ from src.models.finder import (
     WaitlistRequest, WaitlistResponse,
     RecommendRequest, RecommendResponse,
     FeedbackRequest, FeedbackResponse, ScoreResponse,
-    EventBatch, EventAck,
+    EventBatch, EventAck, KNOWN_EVENT_TYPES,
     ConciergeRequest,
 )
 from src.services.finder.concierge import run_concierge
@@ -135,7 +135,7 @@ async def events(batch: EventBatch, x_finder_device_id: str | None = Header(defa
         "props": e.props or {},
         "source": e.source,
         "created_at": now,
-    } for e in batch.events]
+    } for e in batch.events if e.type in KNOWN_EVENT_TYPES]
     n = await asyncio.to_thread(record_events_sync, rows)
     return EventAck(ok=True, accepted=n)
 

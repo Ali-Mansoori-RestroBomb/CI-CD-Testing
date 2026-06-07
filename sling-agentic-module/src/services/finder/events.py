@@ -12,8 +12,9 @@ _sb = None
 def _client():
     global _sb
     if _sb is None:
-        url = os.environ.get("SUPABASE_URL")
-        key = os.environ.get("SUPABASE_SERVICE_KEY")
+        from src.config.settings import settings
+        url = settings.supabase_url
+        key = settings.supabase_service_key
         if not (url and key):
             return None
         from supabase import create_client
