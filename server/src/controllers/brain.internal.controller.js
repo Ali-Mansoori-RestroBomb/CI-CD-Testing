@@ -3,6 +3,7 @@
  * Protected by X-Brain-Secret === BRAIN_INTERNAL_SECRET. Prefer localhost-only exposure in production.
  */
 
+import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import MenuItem from '../models/MenuItem.js';
 import Offer from '../models/Offer.js';
@@ -12,12 +13,20 @@ import { deleteAICacheByPattern } from '../services/aiCache.service.js';
 import { sendPushToStaffByRole } from '../services/push.service.js';
 import { recalculateComboSavingsForItem } from '../services/combo.service.js';
 
+export function secretsMatch(provided, expected) {
+  if (!provided || !expected) return false;
+  const a = Buffer.from(String(provided));
+  const b = Buffer.from(String(expected));
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 export function requireBrainInternal(req, res, next) {
   const secret = process.env.BRAIN_INTERNAL_SECRET;
   if (!secret) {
     return res.status(503).json({ error: 'Internal brain API not configured' });
   }
-  if (req.get('x-brain-secret') !== secret && req.get('X-Brain-Secret') !== secret) {
+  if (!secretsMatch(req.get('x-brain-secret') || req.get('X-Brain-Secret'), secret)) {
     return res.status(403).json({ error: 'Forbidden' });
   }
   next();

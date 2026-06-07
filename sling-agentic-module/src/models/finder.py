@@ -1,0 +1,366 @@
+"""Pydantic models for Finder query, recommendation, feedback payloads."""
+from typing import Optional, Literal
+from pydantic import BaseModel, Field, model_validator
+
+Occasion = Literal["date", "friends", "family", "solo", "drinks", "celebration"]
+PriceBand = Literal["value", "mid", "premium"]
+Dietary = Literal["veg", "non-veg", "jain", "vegan"]
+Confidence = Literal["verified", "community-light", "public-only", "low-match", "no_match"]
+
+class StructuredQuery(BaseModel):
+    raw: str
+    language: str = "en"
+    mood: list[str] = Field(default_factory=list)
+    cuisine: list[str] = Field(default_factory=list)
+    budget_band: PriceBand = "mid"
+    occasion: Optional[Occasion] = None
+    area: Optional[str] = None
+    radius_km: float = 3.0
+    group_size: Optional[int] = None
+    dietary: list[Dietary] = Field(default_factory=list)
+    # v2 — deeper signal extracted from query, matched against enrichment.v2 fields
+    signature_dish_tokens: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Specific dish names mentioned in the query, lowercased. "
+            "E.g. ['dal makhani', 'sooya chaap']."
+        ),
+    )
+    activity_tokens: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Activity tags from query — closed vocab matching enrichment.activities[]."
+        ),
+    )
+    audience_tokens: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Audience tags from query — closed vocab matching enrichment.audience[]."
+        ),
+    )
+    specialty_cuisine_token: Optional[str] = Field(
+        default=None,
+        description=(
+            "Granular cuisine if user explicitly named one (e.g. 'malvani', 'mughlai')."
+        ),
+    )
+    cuisine_tokens: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Broad cuisine intent (italian/chinese/north indian/...) — drives "
+            "the relevance gate. Populated from explicit cuisine mentions, food "
+            "descriptor expansion (cheesy→italian), and the LLM `cuisine` output."
+        ),
+    )
+    strict_mode: bool = Field(
+        default=False,
+        description=(
+            "True if the query has dish/activity/audience/specialty tokens — "
+            "matcher must score those fields or refuse to return."
+        ),
+    )
+    # ── v3 additions (2026-05-28) — Layer 1 hard constraints + Indian context ──
+    # See docs/finder/v0-ranking-spec.md.
+    budget_max_per_head_inr: Optional[int] = Field(
+        default=None,
+        description=(
+            "Hard upper bound on per-head price in INR. Applied as Mongo "
+            "filter with +20% tolerance. E.g. 'under 1000' → 1000."
+        ),
+    )
+    budget_min_per_head_inr: Optional[int] = Field(
+        default=None,
+        description="Hard lower bound on per-head price in INR.",
+    )
+    seating_required: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Closed vocab — pick zero or more of: indoor, outdoor, rooftop, "
+            "al_fresco, garden, sea_facing. Filter at Layer 1."
+        ),
+    )
+    group_size_exact: Optional[int] = Field(
+        default=None,
+        description=(
+            "Hard group-size requirement (e.g. 'for 6 people' → 6). Distinct "
+            "from the existing soft `group_size` field."
+        ),
+    )
+    dietary_strict: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Closed vocab matching enrichment.dietary_nuance: pure_veg, "
+            "jain_available, halal_certified, sattvic, no_onion_garlic, "
+            "eggless_desserts, vegan_options."
+        ),
+    )
+    indian_occasion: Optional[str] = Field(
+        default=None,
+        description=(
+            "One of the 14 indian_occasions vocab values (family_with_elders, "
+            "office_lunch, first_date, anniversary_couple, kids_birthday, "
+            "late_night_solo, cricket_match_screening, etc.)."
+        ),
+    )
+    must_be_open_now: bool = Field(
+        default=False,
+        description="True if query implies 'right now / tonight / open now'.",
+    )
+    # ── v3.1 (2026-05-29) — drinking + non-veg + group-of-friends gaps ──
+    bar_required: bool = Field(
+        default=False,
+        description=(
+            "True when the query asks for a pub / bar / cocktails / drinks / "
+            "lounge / sports-bar venue. Hard-filtered on attributes.bar=True at "
+            "Layer 1 (never relaxed)."
+        ),
+    )
+    # ── v3.2b (2026-05-29) — festival/season awareness ──
+    festival_token: Optional[str] = Field(
+        default=None,
+        description=(
+            "Festival mentioned in the query (e.g. 'diwali', 'eid_ramzan', "
+            "'holi', 'christmas'). When set, the scorer applies a +0.6 to "
+            "+1.5 boost to docs whose enrichment matches the festival's "
+            "associated cuisine/dish/dietary attributes. See "
+            "services/finder/calendar.py for the mapping."
+        ),
+    )
+    # ── P3.1 (2026-06-01) — bidirectional price intent ──
+    # Parsed independently from experience/occasion words (the dual-axis rule):
+    # 'fine dining' alone is an EXPERIENCE, not a price; price_intent stays None
+    # so the engine shows a spread. Only explicit price language (cheap/splurge/
+    # luxury/budget/etc.) or a low numeric ceiling (≤400) sets this field.
+    price_intent: Optional[Literal["cheap", "premium"]] = Field(
+        default=None,
+        description=(
+            "Explicit price-direction signal. 'cheap' for budget/affordable "
+            "queries; 'premium' for splurge/luxury queries. None when the user "
+            "gave no price signal (e.g. bare 'fine dining') — engine shows a "
+            "spread across price bands. Distinct from budget_band (vibes) and "
+            "budget_max_per_head_inr (hard INR cap)."
+        ),
+    )
+    # ── Best Value (2026-06-03) — paisa-vasool intent ──
+    value_intent: bool = Field(
+        default=False,
+        description=(
+            "Best-value / paisa-vasool intent — rank most-loved-per-rupee "
+            "(distinct from plain 'cheap')."
+        ),
+    )
+
+class Context(BaseModel):
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    area: Optional[str] = None
+    groupSize: Optional[int] = None
+    # Concierge v2 — the card already on screen, so the model can answer "is IT
+    # good for kids?" via restaurant_details(slug) instead of re-searching.
+    # Shape: {"slug": str, "name": str}. Ignored by the recommend engine.
+    lastPick: Optional[dict] = None
+
+class RecommendRequest(BaseModel):
+    rawQuery: str = Field(..., min_length=1, max_length=200)
+    context: Context = Field(default_factory=Context)
+    sessionId: Optional[str] = Field(
+        default=None,
+        description=(
+            "Optional session identifier. When provided, the server tracks the "
+            "last N queries in finder_sessions and merges follow-up intents "
+            "('cheaper', 'in Lower Parel instead', 'different one') with the "
+            "previous query. Generated client-side; server doesn't validate it."
+        ),
+    )
+
+class BookingUrls(BaseModel):
+    """All action-sheet URLs the PWA needs to render Call/Book/Directions/
+    Share buttons. Computed at query time from doc.sources data — no Mongo
+    backfill needed for the search-fallback URLs.
+
+    Fields are Optional so PWA can hide buttons whose URL is None.
+    """
+    tel: Optional[str] = None              # tel:+91xxxxxxxxxx (Call)
+    directions: Optional[str] = None       # Google Maps directions deep link
+    google_maps: Optional[str] = None      # exact-place Google Maps link (place_id) — universal, 100% coverage
+    website: Optional[str] = None          # the place's own website (menu/booking) — ~34% coverage
+    zomato: Optional[str] = None           # zomato.com/mumbai/<slug>/info — direct page (high quality, ~10%)
+    eazydiner: Optional[str] = None        # eazydiner.com direct page (match_eazydiner.py) — high quality
+    # Ground-truth links from Google's `about` panel (dedup commits 4e7f011, e3a77dd).
+    # When present these supersede the website fallback for ordering/booking; website stays as fallback.
+    order_online: Optional[str] = None     # Google "Order online" delivery link (Swiggy/Zomato/etc.) — ground truth
+    reserve: Optional[str] = None          # Google reservation link — ground truth
+    menu: Optional[str] = None             # Google menu link — ground truth
+    whatsapp_share: Optional[str] = None   # wa.me/?text=... preformatted share link
+    # DEPRECATED (2026-06-02): the *_search fields dumped users on a confusing
+    # search-results page. No longer emitted — kept for response back-compat only.
+    zomato_search: Optional[str] = None
+    eazydiner_search: Optional[str] = None
+
+
+class RestaurantOut(BaseModel):
+    slug: str
+    name: str
+    area: str
+    cuisines: list[str]
+    priceBand: PriceBand
+    perHeadInr: Optional[int] = None
+    rating: Optional[float] = None
+    reviewCount: Optional[int] = None
+    photoUrl: Optional[str] = None
+    # v3.2 (2026-05-29) — action-sheet URLs for Phase B1
+    bookingUrls: Optional[BookingUrls] = None
+    # Concierge v2 (2026-05-31) — rich-card real-data fields.
+    signatureDishes: list[str] = Field(default_factory=list)
+    whyLine: Optional[str] = None
+    # Set only on alternates: one-word reason this differs from the hero
+    # ("cheaper" / "fancier" / a cuisine). None on the hero pick.
+    reason: Optional[str] = None
+    # Concierge (2026-06-04) — haversine distance from the user in km, rounded to
+    # 1 decimal, when the query carried GPS coords. None for anonymous / area-only
+    # queries. Powers the card's "1.2 km away" line + near-me trust.
+    distanceKm: Optional[float] = None
+
+class NoMatchPayload(BaseModel):
+    headline: str
+    subline: str
+
+
+class NearMissCandidate(BaseModel):
+    """A doc that didn't make the top pick but is close — surfaced as an
+    'honourable mention' alongside the pick. The PWA can render these as
+    'also worth a look' cards."""
+    slug: str
+    name: str
+    area: str
+    would_match_if: str  # human-readable, e.g. "budget ≤ ₹1500"
+    score: Optional[float] = None
+
+
+class RecommendResponse(BaseModel):
+    pick: Optional[RestaurantOut] = None
+    backups: list[RestaurantOut] = Field(default_factory=list)
+    why: str = ""
+    confidence: Confidence
+    query_struct: StructuredQuery
+    recId: int
+    # Populated only when matchmaker can't clear the confidence floor.
+    no_match: Optional[NoMatchPayload] = None
+    alternatives: list[RestaurantOut] = Field(default_factory=list)
+    # v3 — Layer 1 relaxation hierarchy reporting + honourable mentions.
+    near_miss: list[NearMissCandidate] = Field(default_factory=list)
+    relaxed: list[str] = Field(
+        default_factory=list,
+        description=(
+            "What constraints had to be relaxed to find candidates. "
+            "Examples: 'budget +50%', 'seating += mixed', 'group ±2', "
+            "'specialty broadened'. Area is NEVER relaxed."
+        ),
+    )
+
+class FeedbackRequest(BaseModel):
+    recId: Optional[int] = None
+    restaurantId: str
+    occasion: Occasion
+    type: Literal["tag", "share", "return"]
+    vibeTag: Optional[str] = None
+
+class FeedbackResponse(BaseModel):
+    ok: bool = True
+    newScore: int
+
+class ScoreResponse(BaseModel):
+    score: int
+    tagCount: int
+    shareCount: int
+    returnCount: int
+
+class CoverageCheckRequest(BaseModel):
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    cityHint: Optional[str] = None
+
+    @model_validator(mode="after")
+    def require_one(self):
+        if self.lat is None and self.lng is None and not self.cityHint:
+            raise ValueError("either (lat,lng) or cityHint is required")
+        return self
+
+class CoverageCheckResponse(BaseModel):
+    city: str
+    isLive: bool
+    message: str
+
+class WaitlistRequest(BaseModel):
+    city: str
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    sourceQuery: Optional[str] = None
+
+class WaitlistResponse(BaseModel):
+    ok: bool = True
+    position: int
+
+class AuthLinkRequest(BaseModel):
+    provider: Literal["google", "apple"]
+    idToken: str
+
+class AuthLinkResponse(BaseModel):
+    userId: str
+    score: int
+    linkedAt: str
+
+
+# ── Phase D1 — event stream ────────────────────────────────────────────
+# Closed taxonomy. The PWA may only emit these; the backend drops unknowns.
+EventType = Literal[
+    "app_open", "session_start",
+    "search_submitted", "quick_prompt_tapped", "voice_used", "structured_step",
+    "recommend_shown", "no_match", "refine_used", "show_another",
+    "backup_clicked", "alternative_clicked", "near_miss_clicked",
+    "restaurant_viewed", "action_call", "action_directions", "action_zomato",
+    "action_eazydiner", "action_whatsapp_share", "action_website", "im_going",
+    "i_went_here", "vibe_card_shared", "score_viewed",
+    "trending_viewed", "trending_clicked",
+    "coverage_miss", "waitlist_joined", "login_prompt_shown", "login_completed",
+    "concierge_opened", "concierge_message", "concierge_pick",
+    # Group Decision (B3) funnel — front-door tap → group created.
+    "group_start", "group_created",
+]
+
+
+class EventIn(BaseModel):
+    type: EventType
+    sessionId: Optional[str] = None
+    restaurantId: Optional[str] = None
+    area: Optional[str] = None
+    cuisines: Optional[list[str]] = None
+    query: Optional[str] = Field(default=None, max_length=400)
+    source: Optional[str] = None
+    props: dict = Field(default_factory=dict)
+    ts: Optional[int] = None  # client epoch ms (advisory)
+
+
+class EventBatch(BaseModel):
+    # deviceId carried in the body so navigator.sendBeacon (no custom headers)
+    # works; the route prefers the X-Finder-Device-Id header when present.
+    deviceId: Optional[str] = None
+    events: list[EventIn] = Field(default_factory=list, max_length=100)
+
+
+class EventAck(BaseModel):
+    ok: bool
+    accepted: int
+
+
+# ── Phase B2 — AI Concierge ───────────────────────────────────────────────
+class ConciergeTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+
+
+class ConciergeRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=600)
+    sessionId: Optional[str] = None
+    context: Context = Field(default_factory=Context)
+    history: list[ConciergeTurn] = Field(default_factory=list, max_length=12)

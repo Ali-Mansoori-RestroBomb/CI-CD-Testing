@@ -1,0 +1,428 @@
+"""v3 ranking framework unit tests — Layer 1 (parser/filter) + Layer 2 (trust)
++ Layer 3 (Indian context).
+
+These tests cover the new parser extractors, base-filter construction,
+relaxation hierarchy, the v3 score components, and the explainer for
+near-miss candidates.
+"""
+from unittest.mock import patch
+
+from src.models.finder import StructuredQuery
+from src.services.finder.orchestrator import (
+    SPECIALTY_UMBRELLA,
+    build_base_filter,
+    derive_confidence,
+    explain_why_not_top,
+    relax_budget,
+    relax_seating,
+    relax_specialty,
+)
+from src.services.finder.query_understanding import (
+    _rule_based_parse,
+    _rules_budget,
+    _rules_dietary_strict,
+    _rules_group_size,
+    _rules_indian_occasion,
+    _rules_must_be_open_now,
+    _rules_seating,
+)
+from src.services.finder.scoring import (
+    DISH_MATCH_WEIGHT,
+    NEGATIVE_SIGNAL_PENALTY,
+    OCCASION_FIT_WEIGHT,
+    SPECIALTY_MATCH_WEIGHT,
+    reset_first_party_cache,
+    score_one,
+)
+
+
+# ── Layer 1 — Parser extractors ───────────────────────────────────────
+
+
+def test_rules_budget_extracts_under_1000():
+    assert _rules_budget("malvani in borivali under 1000") == 1000
+
+
+def test_rules_budget_handles_rupee_symbol():
+    assert _rules_budget("anything near me under ₹500") == 500
+
+
+def test_rules_budget_handles_k_suffix():
+    assert _rules_budget("dinner under 1k") == 1000
+
+
+def test_rules_budget_rejects_random_int():
+    # "1am hunger" must NOT register 1 as a budget
+    assert _rules_budget("1am hunger in lower parel") is None
+    # "for 6 people" must NOT register 6 as a budget
+    assert _rules_budget("table for 6 people in andheri") is None
+
+
+def test_rules_budget_rs_suffix():
+    assert _rules_budget("anywhere good 800 rs in mahim") == 800
+
+
+def test_rules_seating_indoor():
+    assert "indoor" in _rules_seating("malvani in borivali indoor")
+
+
+def test_rules_seating_rooftop():
+    assert "rooftop" in _rules_seating("rooftop bar in bandra")
+
+
+def test_rules_seating_sea_facing():
+    assert "sea_facing" in _rules_seating("sea facing dinner in worli")
+
+
+def test_rules_group_size():
+    assert _rules_group_size("table for 6 people in bandra") == 6
+    assert _rules_group_size("party of 12 in juhu") == 12
+
+
+def test_rules_dietary_jain():
+    assert "jain_available" in _rules_dietary_strict("jain thali in ghatkopar")
+
+
+def test_rules_dietary_halal():
+    assert "halal_certified" in _rules_dietary_strict("halal biryani in mahim")
+
+
+def test_rules_dietary_pure_veg():
+    assert "pure_veg" in _rules_dietary_strict("pure veg restaurants in borivali")
+
+
+def test_rules_dietary_eggless():
+    assert "eggless_desserts" in _rules_dietary_strict("eggless cake bakery in dadar")
+
+
+def test_rules_indian_occasion_office_lunch():
+    assert _rules_indian_occasion("office lunch in BKC under 500") == "office_lunch"
+
+
+def test_rules_indian_occasion_family_with_elders():
+    assert (
+        _rules_indian_occasion("family dinner with parents in andheri")
+        == "family_with_elders"
+    )
+
+
+def test_rules_indian_occasion_first_date():
+    assert _rules_indian_occasion("first date spot in bandra") == "first_date"
+
+
+def test_rules_indian_occasion_kids_birthday():
+    assert _rules_indian_occasion("kids birthday party in powai") == "kids_birthday"
+
+
+def test_rules_indian_occasion_late_night_solo():
+    assert _rules_indian_occasion("1am hunger in lower parel") == "late_night_solo"
+
+
+def test_rules_indian_occasion_cricket():
+    assert (
+        _rules_indian_occasion("cricket match screening in worli")
+        == "cricket_match_screening"
+    )
+
+
+def test_rules_must_be_open_now():
+    assert _rules_must_be_open_now("any place open now in bandra") is True
+    assert _rules_must_be_open_now("1am hunger") is True
+    assert _rules_must_be_open_now("good biryani in mahim") is False
+
+
+def test_parser_full_compound_query():
+    """The flagship compound query the spec calls out."""
+    q = _rule_based_parse("best malvani food in borivali under 1000 indoor")
+    assert q.specialty_cuisine_token == "malvani"
+    assert q.budget_max_per_head_inr == 1000
+    assert "indoor" in q.seating_required
+    assert q.strict_mode is True
+
+
+def test_parser_strict_mode_fires_on_budget_alone():
+    q = _rule_based_parse("anywhere under 500")
+    assert q.budget_max_per_head_inr == 500
+    assert q.strict_mode is True
+
+
+def test_parser_strict_mode_off_for_generic_query():
+    q = _rule_based_parse("good restaurants in andheri")
+    assert q.strict_mode is False
+    assert q.budget_max_per_head_inr is None
+    assert q.seating_required == []
+    assert q.dietary_strict == []
+    assert q.indian_occasion is None
+
+
+# ── Layer 1 — Base filter construction ─────────────────────────────────
+
+
+def test_build_base_filter_area_only():
+    q = StructuredQuery(raw="x", area="Bandra")
+    f = build_base_filter(q)
+    assert f["city"] == "mumbai"
+    assert f["status"] == "active"
+    assert "$or" in f
+    assert any("area" in clause for clause in f["$or"])
+
+
+def test_build_base_filter_budget_adds_tolerance():
+    q = StructuredQuery(raw="x", budget_max_per_head_inr=1000)
+    f = build_base_filter(q)
+    # The base $and clause holds the budget ceiling at 1200 (1000 * 1.2)
+    found_lte = False
+    for clause in f.get("$and", []):
+        for sub in clause.get("$or", []):
+            ph = sub.get("perHeadInr")
+            if isinstance(ph, dict) and ph.get("$lte") == 1200:
+                found_lte = True
+    assert found_lte
+
+
+def test_build_base_filter_seating_with_nulls_allowed():
+    q = StructuredQuery(raw="x", seating_required=["indoor"])
+    f = build_base_filter(q)
+    found_in = False
+    for clause in f.get("$and", []):
+        for sub in clause.get("$or", []):
+            st = sub.get("attributes.seating_type")
+            if isinstance(st, dict) and st.get("$in") == ["indoor"]:
+                found_in = True
+    assert found_in
+
+
+def test_build_base_filter_dietary_strict_uses_all():
+    q = StructuredQuery(raw="x", dietary_strict=["jain_available"])
+    f = build_base_filter(q)
+    assert f["attributes.dietary_nuance"] == {"$all": ["jain_available"]}
+
+
+# ── Layer 1 — Relaxation hierarchy ─────────────────────────────────────
+
+
+def test_relax_budget_multiplies_lte():
+    q = StructuredQuery(raw="x", budget_max_per_head_inr=1000)
+    f = build_base_filter(q)
+    relaxed = relax_budget(f, factor=1.5)
+    found_1800 = False  # 1200 * 1.5
+    for clause in relaxed.get("$and", []):
+        for sub in clause.get("$or", []):
+            ph = sub.get("perHeadInr")
+            if isinstance(ph, dict) and ph.get("$lte") == 1800:
+                found_1800 = True
+    assert found_1800
+
+
+def test_relax_seating_adds_mixed():
+    q = StructuredQuery(raw="x", seating_required=["indoor"])
+    f = build_base_filter(q)
+    relaxed = relax_seating(f)
+    found_mixed = False
+    for clause in relaxed.get("$and", []):
+        for sub in clause.get("$or", []):
+            st = sub.get("attributes.seating_type")
+            if isinstance(st, dict) and "mixed" in (st.get("$in") or []):
+                found_mixed = True
+    assert found_mixed
+
+
+def test_relax_specialty_uses_umbrella():
+    q = StructuredQuery(raw="x", specialty_cuisine_token="malvani")
+    f = build_base_filter(q)
+    relaxed = relax_specialty(f, q)
+    # Should include coastal-indian as the umbrella
+    expected = SPECIALTY_UMBRELLA["malvani"]
+    found = False
+    for clause in relaxed.get("$and", []):
+        for sub in clause.get("$or", []):
+            sc = sub.get("attributes.specialty_cuisine")
+            if isinstance(sc, dict) and sc.get("$in") == expected:
+                found = True
+    assert found
+
+
+# ── Layer 2 — Trust scoring components ─────────────────────────────────
+
+
+def _doc(name, **overrides):
+    attrs = {
+        "ambience": [],
+        "noiseLevel": "moderate",
+        "groupFriendly": True,
+        "signature_dishes": [],
+        "activities": [],
+        "audience": [],
+        "specialty_cuisine": None,
+        "dietary_nuance": [],
+        "indian_occasions": [],
+        "negative_signals": [],
+        "specialty_strength": {},
+        "reviewer_cohort_quality": 0.5,
+        "enrichment": {"confidence": 0.8},
+    }
+    for k, v in overrides.items():
+        attrs[k] = v
+    return {
+        "name": name,
+        "finderSlug": name.lower().replace(" ", "-"),
+        "attributes": attrs,
+        "sources": {
+            "google": {"rating": 4.0, "reviewCount": 500},
+        },
+    }
+
+
+def test_dish_match_increments_trust_score():
+    reset_first_party_cache()
+    q = StructuredQuery(raw="dal makhani", signature_dish_tokens=["dal makhani"], strict_mode=True)
+    matching = _doc("Punjabi", signature_dishes=["dal makhani", "butter chicken"])
+    no_match = _doc("Other", signature_dishes=["masala dosa"])
+    s_m = score_one(matching, q)
+    s_n = score_one(no_match, q)
+    # Matching scores at least DISH_MATCH_WEIGHT * 0.8 (enrichment_conf) more than no-match
+    expected_lift = DISH_MATCH_WEIGHT * 1 * 0.8
+    assert s_m["score"] > s_n["score"]
+    assert s_m["breakdown"]["dish_match"] == 1.0
+
+
+def test_specialty_match_dominates_when_set():
+    reset_first_party_cache()
+    q = StructuredQuery(raw="malvani", specialty_cuisine_token="malvani", strict_mode=True)
+    matching = _doc("MalvaniPlace", specialty_cuisine="malvani")
+    other = _doc("MughlaiPlace", specialty_cuisine="mughlai")
+    s_m = score_one(matching, q)
+    s_o = score_one(other, q)
+    assert s_m["score"] > s_o["score"]
+    assert s_m["breakdown"]["specialty_match"] == 1.0
+    assert s_o["breakdown"]["specialty_match"] == 0.0
+
+
+def test_specialty_strength_lifts_when_provided():
+    reset_first_party_cache()
+    q = StructuredQuery(raw="malvani", specialty_cuisine_token="malvani", strict_mode=True)
+    strong = _doc("Strong", specialty_cuisine="malvani", specialty_strength={"malvani": 0.9})
+    weak = _doc("Weak", specialty_cuisine="malvani", specialty_strength={"malvani": 0.1})
+    s_s = score_one(strong, q)
+    s_w = score_one(weak, q)
+    assert s_s["score"] > s_w["score"]
+
+
+def test_negative_signals_penalise():
+    reset_first_party_cache()
+    q = StructuredQuery(raw="bandra", area="Bandra")
+    clean = _doc("Clean", negative_signals=[])
+    bad = _doc("Bad", negative_signals=["slow_service", "rude_staff", "hygiene_concerns"])
+    s_c = score_one(clean, q)
+    s_b = score_one(bad, q)
+    assert s_c["score"] > s_b["score"]
+    # Penalty caps at 3 even if more signals
+    very_bad = _doc(
+        "VeryBad",
+        negative_signals=["a", "b", "c", "d", "e"],
+    )
+    s_vb = score_one(very_bad, q)
+    # Same penalty level as 3-issue doc
+    assert abs(s_vb["score"] - s_b["score"]) < 0.01
+
+
+def test_dietary_fit_only_when_subset_satisfied():
+    reset_first_party_cache()
+    q = StructuredQuery(raw="jain", dietary_strict=["jain_available"], strict_mode=True)
+    jain = _doc("Jain", dietary_nuance=["jain_available", "pure_veg"])
+    non_jain = _doc("NonJain", dietary_nuance=["halal_certified"])
+    s_j = score_one(jain, q)
+    s_n = score_one(non_jain, q)
+    assert s_j["breakdown"]["dietary_fit"] == 1.0
+    assert s_n["breakdown"]["dietary_fit"] == 0.0
+    assert s_j["score"] > s_n["score"]
+
+
+def test_indian_occasion_fit():
+    reset_first_party_cache()
+    q = StructuredQuery(raw="office lunch", indian_occasion="office_lunch", strict_mode=True)
+    fit = _doc("BKCSpot", indian_occasions=["office_lunch", "after_office_crowd"])
+    miss = _doc("KidsPlace", indian_occasions=["kids_birthday"])
+    s_f = score_one(fit, q)
+    s_m = score_one(miss, q)
+    assert s_f["breakdown"]["occasion_fit"] == 1.0
+    assert s_m["breakdown"]["occasion_fit"] == 0.0
+    assert s_f["score"] > s_m["score"]
+
+
+def test_enrichment_confidence_dampens():
+    reset_first_party_cache()
+    q = StructuredQuery(raw="malvani", specialty_cuisine_token="malvani", strict_mode=True)
+    high_conf = _doc(
+        "HighConf",
+        specialty_cuisine="malvani",
+        enrichment={"confidence": 0.95},
+    )
+    low_conf = _doc(
+        "LowConf",
+        specialty_cuisine="malvani",
+        enrichment={"confidence": 0.3},
+    )
+    s_h = score_one(high_conf, q)
+    s_l = score_one(low_conf, q)
+    assert s_h["score"] > s_l["score"]
+
+
+def test_v3_doc_with_no_v3_fields_does_not_crash():
+    """Older docs without v3 enrichment must still score (often near zero)."""
+    reset_first_party_cache()
+    q = StructuredQuery(raw="bandra", area="Bandra")
+    legacy = {
+        "name": "Legacy",
+        "finderSlug": "legacy",
+        "attributes": {"enrichment": {"confidence": 0.5}},
+        "sources": {"google": {"rating": 4.0, "reviewCount": 500}},
+    }
+    s = score_one(legacy, q)
+    # Should not throw. Score should be a finite number.
+    assert isinstance(s["score"], float)
+
+
+# ── Explainer + confidence label ──────────────────────────────────────
+
+
+def test_explain_why_not_top_budget_gap():
+    q = StructuredQuery(raw="x", budget_max_per_head_inr=1000)
+    top = _doc("Top")
+    top["perHeadInr"] = 900
+    top["_score"] = {"breakdown": {"dish_match": 1.0, "negative_signal_count": 0}}
+    rec = _doc("Rec")
+    rec["perHeadInr"] = 1800  # over the +20% tolerance ceiling of 1200
+    rec["_score"] = {"breakdown": {"dish_match": 0.0, "negative_signal_count": 0}}
+    expl = explain_why_not_top(rec, top, q)
+    assert "₹" in expl
+
+
+def test_explain_why_not_top_specialty_gap():
+    q = StructuredQuery(raw="x", specialty_cuisine_token="malvani")
+    top = _doc("Top", specialty_cuisine="malvani")
+    top["_score"] = {"breakdown": {"dish_match": 0, "negative_signal_count": 0}}
+    rec = _doc("Rec", specialty_cuisine="chinese")
+    rec["_score"] = {"breakdown": {"dish_match": 0, "negative_signal_count": 0}}
+    expl = explain_why_not_top(rec, top, q)
+    assert "malvani" in expl.lower() or "chinese" in expl.lower()
+
+
+def test_derive_confidence_low_match_when_relaxed():
+    assert derive_confidence({"breakdown": {}}, ["budget +50%"]) == "low-match"
+
+
+def test_derive_confidence_verified_with_consensus_plus_first_party():
+    label = derive_confidence(
+        {"breakdown": {"cross_source_consensus": 0.66, "first_party_lift": 1.0}},
+        [],
+    )
+    assert label == "verified"
+
+
+def test_derive_confidence_falls_back_to_public_only():
+    label = derive_confidence(
+        {"breakdown": {"cross_source_consensus": 0.33, "first_party_lift": 0.0}},
+        [],
+    )
+    assert label == "public-only"

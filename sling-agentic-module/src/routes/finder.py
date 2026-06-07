@@ -1,0 +1,370 @@
+import asyncio
+import hmac
+import os
+from datetime import datetime, timezone
+from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import BaseModel
+from sse_starlette.sse import EventSourceResponse
+from src.models.finder import (
+    CoverageCheckRequest, CoverageCheckResponse,
+    WaitlistRequest, WaitlistResponse,
+    RecommendRequest, RecommendResponse,
+    FeedbackRequest, FeedbackResponse, ScoreResponse,
+    EventBatch, EventAck,
+    ConciergeRequest,
+)
+from src.services.finder.concierge import run_concierge
+from src.services.finder import coverage as coverage_svc
+from src.services.finder.orchestrator import recommend as recommend_svc
+from src.services.finder.feedback import submit_feedback as feedback_svc, get_score as score_svc
+from src.services.finder.restaurant_detail import get_restaurant as get_restaurant_svc
+from src.services.finder.admin import kpi_summary
+from src.services.finder import insights as _insights
+from src.services.finder.trending import get_trending as trending_svc
+from src.services.finder.response_utils import public_recommend_dict
+from src.models.finder_group import CreateGroupReq, JoinReq
+from src.services.finder import group_store as gstore
+from src.services.finder import name_search
+from src.services.finder import group_solve as gsolve
+
+
+def _group_db():
+    from src.services.finder.orchestrator import _db
+    return _db()
+
+
+def _require_admin(x_finder_admin_token: str | None = Header(default=None)):
+    expected = os.environ.get("FINDER_ADMIN_TOKEN")
+    # Constant-time compare to avoid a timing oracle on the token (audit M7).
+    # Fails closed when the env var is unset.
+    if not expected or not hmac.compare_digest(x_finder_admin_token or "", expected):
+        raise HTTPException(status_code=403, detail="admin only")
+
+router = APIRouter(prefix="/finder", tags=["finder"])
+
+
+@router.get("/healthz")
+async def healthz():
+    return {"status": "ok", "service": "finder"}
+
+
+@router.post("/coverage/check", response_model=CoverageCheckResponse)
+async def coverage_check(req: CoverageCheckRequest):
+    if req.lat is not None and req.lng is not None:
+        city = coverage_svc.detect_city_from_geo(req.lat, req.lng)
+    else:
+        city = coverage_svc.normalise_city_hint(req.cityHint)
+    return coverage_svc.coverage_response(city)
+
+
+@router.post("/waitlist", response_model=WaitlistResponse)
+async def waitlist(
+    req: WaitlistRequest,
+    x_finder_device_id: str | None = Header(default=None),
+):
+    if not x_finder_device_id:
+        raise HTTPException(status_code=400, detail="X-Finder-Device-Id required")
+    pos = await coverage_svc.add_to_waitlist(
+        city=req.city,
+        device_id=x_finder_device_id,
+        phone=req.phone,
+        email=req.email,
+        source_query=req.sourceQuery,
+    )
+    return WaitlistResponse(ok=True, position=pos)
+
+
+
+@router.post("/recommend")
+async def recommend(
+    req: RecommendRequest,
+    x_finder_device_id: str | None = Header(default=None),
+    x_finder_no_llm: str | None = Header(default=None),
+):
+    if not x_finder_device_id:
+        raise HTTPException(status_code=400, detail="X-Finder-Device-Id required")
+    no_llm = (x_finder_no_llm == "1")
+    try:
+        full = await recommend_svc(req, x_finder_device_id, no_llm=no_llm)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    # Strip internal fields before sending to the client (EXPOSURE-1).
+    # response_model is intentionally removed so FastAPI doesn't re-add the
+    # excluded keys during response validation.
+    return public_recommend_dict(full)
+
+
+@router.post("/feedback", response_model=FeedbackResponse)
+async def feedback(
+    req: FeedbackRequest,
+    x_finder_device_id: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+):
+    if not x_finder_device_id:
+        raise HTTPException(status_code=400, detail="X-Finder-Device-Id required")
+    from src.services.finder.auth_verify import verify_supabase_jwt, bearer_from_header
+    user_id = verify_supabase_jwt(bearer_from_header(authorization))
+    if not user_id:
+        raise HTTPException(status_code=401, detail="login required to rate a place")
+    return feedback_svc(req, x_finder_device_id, user_id=user_id)
+
+
+@router.get("/score", response_model=ScoreResponse)
+async def score(x_finder_device_id: str | None = Header(default=None)):
+    if not x_finder_device_id:
+        raise HTTPException(status_code=400, detail="X-Finder-Device-Id required")
+    return score_svc(x_finder_device_id)
+
+
+@router.post("/events", response_model=EventAck)
+async def events(batch: EventBatch, x_finder_device_id: str | None = Header(default=None)):
+    """Phase D1 — batched behavioural events from the PWA (fire-and-forget).
+    Validated against the closed EventType vocab; written to finder_events.
+    Device id is anonymous; rate-limited at the Node proxy."""
+    from src.services.finder.events import record_events_sync
+    now = datetime.now(timezone.utc).isoformat()
+    device_id = x_finder_device_id or batch.deviceId
+    rows = [{
+        "device_id": device_id,
+        "session_id": e.sessionId,
+        "event_type": e.type,
+        "restaurant_id": e.restaurantId,
+        "area": e.area,
+        "cuisines": e.cuisines,
+        "query": e.query,
+        "props": e.props or {},
+        "source": e.source,
+        "created_at": now,
+    } for e in batch.events]
+    n = await asyncio.to_thread(record_events_sync, rows)
+    return EventAck(ok=True, accepted=n)
+
+
+@router.post("/concierge")
+async def concierge(req: ConciergeRequest, x_finder_device_id: str | None = Header(default=None)):
+    """Phase B2 — streaming AI concierge (SSE). Anonymous, device-id scoped."""
+    device_id = x_finder_device_id or "anon"
+    ctx = req.context.model_dump(exclude_none=True) if req.context else {}
+    history = [t.model_dump() for t in req.history]
+    return EventSourceResponse(
+        run_concierge(req.message, history, ctx, device_id, req.sessionId)
+    )
+
+
+@router.get("/restaurant/{slug}")
+async def restaurant_detail(slug: str):
+    doc = await get_restaurant_svc(slug)
+    if not doc:
+        raise HTTPException(status_code=404, detail="not found")
+    return doc
+
+
+@router.get("/trending")
+async def trending(
+    area: str | None = None,
+    limit: int = 10,
+    lat: float | None = None,
+    lng: float | None = None,
+):
+    """Cold-start landing data. Returns top `limit` (default 10) trending
+    picks weighted by community tags + cross-source presence + freshness +
+    enrichment quality + festival calendar.
+
+    Query params:
+      area  — optional area filter (Bandra, Andheri, etc.)
+      limit — max picks to return (default 10, cap 50)
+      lat   — user latitude for proximity-aware ordering
+      lng   — user longitude for proximity-aware ordering
+
+    Cached for 1 hour per (area or "ALL") when lat/lng absent.
+    """
+    limit = max(1, min(limit, 50))
+    return {
+        "picks": await trending_svc(
+            area=area, limit=limit, user_lat=lat, user_lng=lng,
+        ),
+    }
+
+
+@router.get("/search")
+async def search(q: str = "", limit: int = 8):
+    """Anonymous name-prefix search over Google-sourced restaurants.
+
+    Returns up to `limit` (floor 0, cap 20) public-shape results.
+    Empty for queries shorter than 2 chars (handled by name_search).
+    No auth, no LLM.
+    """
+    db = _group_db()
+    results = await name_search.search_restaurants(
+        db.finderrestaurants, q, limit=min(max(limit, 0), 20),
+    )
+    return {"results": results}
+
+
+@router.get("/admin/kpi", dependencies=[Depends(_require_admin)])
+async def admin_kpi():
+    return kpi_summary()
+
+
+def _days(days: int) -> int:
+    return max(1, min(90, days))
+
+@router.get("/admin/overview", dependencies=[Depends(_require_admin)])
+async def admin_overview(days: int = 30):
+    return _insights.overview(_days(days))
+
+@router.get("/admin/demand-gap", dependencies=[Depends(_require_admin)])
+async def admin_demand_gap(days: int = 30):
+    return {"rows": _insights.demand_gap(_days(days))}
+
+@router.get("/admin/restaurant-demand", dependencies=[Depends(_require_admin)])
+async def admin_restaurant_demand(days: int = 30):
+    return {"rows": _insights.restaurant_demand(_days(days))}
+
+@router.get("/admin/search-intel", dependencies=[Depends(_require_admin)])
+async def admin_search_intel(days: int = 30):
+    return _insights.search_intel(_days(days))
+
+@router.get("/admin/concierge-group", dependencies=[Depends(_require_admin)])
+async def admin_concierge_group(days: int = 30):
+    return _insights.concierge_group(_days(days))
+
+
+# ── DPDP data-subject rights (DPDP-3) ────────────────────────────────────────
+
+
+@router.post("/me/export")
+async def me_export(x_finder_device_id: str | None = Header(default=None)):
+    """Return all Supabase rows tied to this device_id (DPDP right of access)."""
+    if not x_finder_device_id:
+        raise HTTPException(status_code=400, detail="X-Finder-Device-Id required")
+    from src.services.finder import data_rights as dr
+    return dr.export_device_data(x_finder_device_id)
+
+
+@router.post("/me/delete")
+async def me_delete(x_finder_device_id: str | None = Header(default=None)):
+    """Erase all data tied to this device_id (DPDP right to erasure)."""
+    if not x_finder_device_id:
+        raise HTTPException(status_code=400, detail="X-Finder-Device-Id required")
+    from src.services.finder import data_rights as dr
+    return await dr.delete_device_data(x_finder_device_id)
+
+
+# ── B3 Group Decision endpoints ──────────────────────────────────────────────
+
+
+@router.post("/group")
+async def create_group(req: CreateGroupReq, x_finder_device_id: str | None = Header(default=None)):
+    if not x_finder_device_id:
+        raise HTTPException(400, "X-Finder-Device-Id required")
+    db = _group_db()
+    await gstore.ensure_indexes(db.finder_groups)
+    g = await gstore.create_group(db.finder_groups, area=req.area, occasion=req.occasion,
+                                  creator_device=x_finder_device_id, creator=req.creator.model_dump())
+    return {"shortCode": g["shortCode"], "status": g["status"]}
+
+
+@router.get("/group/{code}")
+async def get_group(code: str):
+    g = await gstore.get_group(_group_db().finder_groups, code)
+    if not g:
+        raise HTTPException(404, "group not found")
+    g.pop("_id", None)
+    return g
+
+
+@router.post("/group/{code}/join")
+async def join_group(code: str, req: JoinReq, x_finder_device_id: str | None = Header(default=None)):
+    if not x_finder_device_id:
+        raise HTTPException(400, "X-Finder-Device-Id required")
+    db = _group_db()
+    g = await gstore.get_group(db.finder_groups, code)
+    if not g:
+        raise HTTPException(404, "group not found")
+    if g["status"] == "decided":
+        raise HTTPException(409, "group already decided")
+    updated = await gstore.add_member(db.finder_groups, code, device=x_finder_device_id, join=req.model_dump())
+    if len([m for m in updated["members"] if m["deviceId"] == x_finder_device_id]) == 0:
+        raise HTTPException(409, "group is full")
+    updated.pop("_id", None)
+    return updated
+
+
+class _Relax(BaseModel):
+    relax: list[str] = []
+
+
+class _Vote(BaseModel):
+    slug: str
+
+
+class _Nudge(BaseModel):
+    type: str
+
+
+async def _require_creator(db, code, device):
+    g = await gstore.get_group(db.finder_groups, code)
+    if not g:
+        raise HTTPException(404, "group not found")
+    if g["creatorDeviceId"] != device:
+        raise HTTPException(403, "only the group creator can do this")
+    return g
+
+
+@router.post("/group/{code}/solve")
+async def solve_group(code: str, body: _Relax, x_finder_device_id: str | None = Header(default=None)):
+    if not x_finder_device_id:
+        raise HTTPException(400, "X-Finder-Device-Id required")
+    db = _group_db()
+    g = await _require_creator(db, code, x_finder_device_id)
+    merged = gsolve.merge_constraints(g["members"], area=g["area"], occasion=g.get("occasion"))
+    res = await gsolve.solve_group(db, merged, relax=body.relax)
+    await gstore.set_solved(db.finder_groups, code, pick_slugs=res["pickSlugs"],
+                            blocker=res["blocker"], relaxed=res.get("relaxedConstraints", []))
+    out = await gstore.get_group(db.finder_groups, code); out.pop("_id", None)
+    return out
+
+
+@router.post("/group/{code}/vote")
+async def vote_group(code: str, body: _Vote, x_finder_device_id: str | None = Header(default=None)):
+    if not x_finder_device_id:
+        raise HTTPException(400, "X-Finder-Device-Id required")
+    db = _group_db()
+    g = await gstore.get_group(db.finder_groups, code)
+    if not g:
+        raise HTTPException(404, "group not found")
+    if not any(m["deviceId"] == x_finder_device_id for m in g["members"]):
+        raise HTTPException(403, "join the group first")
+    await gstore.vote(db.finder_groups, code, device=x_finder_device_id, slug=body.slug)
+    out = await gstore.get_group(db.finder_groups, code); out.pop("_id", None)
+    return out
+
+
+@router.post("/group/{code}/decide")
+async def decide_group(code: str, x_finder_device_id: str | None = Header(default=None)):
+    db = _group_db()
+    await _require_creator(db, code, x_finder_device_id)
+    pick = await gstore.decide(db.finder_groups, code)
+    return {"finalPick": pick}
+
+
+@router.post("/group/{code}/reopen")
+async def reopen_group(code: str, x_finder_device_id: str | None = Header(default=None)):
+    db = _group_db()
+    await _require_creator(db, code, x_finder_device_id)
+    await gstore.reopen(db.finder_groups, code)
+    return {"ok": True}
+
+
+@router.post("/group/{code}/nudge")
+async def nudge_group(code: str, body: _Nudge, x_finder_device_id: str | None = Header(default=None)):
+    db = _group_db()
+    g = await gstore.get_group(db.finder_groups, code)
+    if not g:
+        raise HTTPException(404, "group not found")
+    me = next((m for m in g["members"] if m["deviceId"] == x_finder_device_id), None)
+    if not me:
+        raise HTTPException(403, "join the group first")
+    await gstore.nudge(db.finder_groups, code, username=me["username"], type_=body.type)
+    return {"ok": True}

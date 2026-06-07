@@ -1,0 +1,349 @@
+"""Session memory + follow-up query merging for AI Concierge.
+
+A3.1 from docs/finder/v0-roadmap.md. Each AI Concierge turn is a separate
+HTTP request, so the chat needs server-side memory to handle follow-ups:
+
+  User: "best biryani in Mahim"
+   Bot: → Grill's & More
+  User: "cheaper"             ← follow-up — area + dish should carry over
+   Bot: [merge with session]  → re-rank Mahim biryani with budget × 0.6
+  User: "in Lower Parel instead"
+   Bot: [merge area]           → re-rank with area=Lower Parel
+
+Storage: finder_sessions Mongo collection with 24h TTL.
+  { sessionId, deviceId, queries: [{raw, parsed, pickedSlug, ts}], updatedAt }
+
+Follow-up detection: conservative — we ONLY merge when the query explicitly
+sounds like a refinement AND we have a previous query. Otherwise we treat
+it as fresh. False-positive merge is worse than false-negative (showing the
+user a brand-new result when they asked for a refinement is fixable; merging
+a fresh "best chinese in Bandra" into a previous "biryani in Andheri"
+session is much more confusing).
+"""
+from __future__ import annotations
+
+import re
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from motor.motor_asyncio import AsyncIOMotorClient
+
+from src.models.finder import StructuredQuery
+
+# 24h session TTL — after that, follow-ups are treated as fresh queries
+SESSION_TTL_HOURS = 24
+SESSION_HISTORY_MAX = 10  # last N queries kept per session
+
+_client: AsyncIOMotorClient | None = None
+
+
+def _db():
+    global _client
+    if _client is None:
+        from src.config.settings import settings
+
+        kwargs = {"serverSelectionTimeoutMS": 5000}
+        if getattr(settings, "mongodb_tls_skip_verify", False):
+            kwargs["tlsAllowInvalidCertificates"] = True
+        _client = AsyncIOMotorClient(settings.mongodb_uri, **kwargs)
+    return _client.get_default_database()
+
+
+# ── Follow-up intent detection ─────────────────────────────────────────
+
+# Refinement keywords — when the raw query is dominated by these and lacks
+# fresh signal (new area / dish / cuisine), it's a follow-up.
+CHEAPER_PATTERN = re.compile(
+    r"\b(?:cheap(?:er|est)?|less\s+expensive|under\s+budget|lower\s+price|"
+    r"affordable|budget(?:[- ]friendly)?|cheaper\s+please|pocket[- ]?friendly|"
+    r"saste|sasta)\b",
+    re.IGNORECASE,
+)
+FANCIER_PATTERN = re.compile(
+    r"\b(?:more\s+expensive|fancier?|fancy(?:\s+place)?|premium|upscale|"
+    r"high[- ]?end|luxe|luxurious|bougie|boujee|splurge|nicer)\b",
+    re.IGNORECASE,
+)
+DIFFERENT_PATTERN = re.compile(
+    r"\b(?:different(?:\s+one)?|another(?:\s+option)?|next|something\s+else|"
+    r"show\s+me\s+more|more\s+options?|alternatives?|other\s+options?|"
+    r"any\s+other|next\s+one)\b",
+    re.IGNORECASE,
+)
+AREA_OVERRIDE_PATTERN = re.compile(
+    # "in X instead", "but in X", "in X area", "switch to X", "make it X"
+    r"\b(?:in\s+([a-z][a-z\s]{2,25}?)\s+instead\b|"
+    r"but\s+in\s+([a-z][a-z\s]{2,25}?)\b|"
+    r"switch\s+to\s+([a-z][a-z\s]{2,25}?)\b)",
+    re.IGNORECASE,
+)
+EXCLUDE_PATTERN = re.compile(
+    r"\bwithout\s+([a-z][a-z\s]{2,20}?)\b",
+    re.IGNORECASE,
+)
+
+
+def detect_followup_signals(raw: str) -> dict:
+    """Parse follow-up signals from raw text.
+
+    Returns a dict with keys:
+      cheaper: bool — budget should shrink
+      fancier: bool — budget should grow / price band → premium
+      different: bool — exclude previous pick(s)
+      override_area: str | None — new area to switch to
+      exclude_terms: list[str] — dish/ingredient to exclude
+    """
+    return {
+        "cheaper": bool(CHEAPER_PATTERN.search(raw)),
+        "fancier": bool(FANCIER_PATTERN.search(raw)),
+        "different": bool(DIFFERENT_PATTERN.search(raw)),
+        "override_area": _extract_area_override(raw),
+        "exclude_terms": _extract_excludes(raw),
+    }
+
+
+def _extract_area_override(raw: str) -> Optional[str]:
+    m = AREA_OVERRIDE_PATTERN.search(raw)
+    if not m:
+        return None
+    # First non-None group is the area
+    for g in m.groups():
+        if g:
+            return g.strip()
+    return None
+
+
+def _extract_excludes(raw: str) -> list[str]:
+    out: list[str] = []
+    for m in EXCLUDE_PATTERN.finditer(raw):
+        term = m.group(1).strip().lower()
+        if term and term not in out:
+            out.append(term)
+    return out
+
+
+def is_followup(raw: str, signals: dict | None = None) -> bool:
+    """True when the raw query reads like a refinement of a previous query.
+
+    Heuristic:
+      - At least one refinement signal present (cheaper/fancier/different/
+        override_area/exclude)
+      - AND the query is short (< 6 words) OR contains no fresh signals
+        (no specific dish/cuisine/area outside the override)
+    """
+    if signals is None:
+        signals = detect_followup_signals(raw)
+    any_signal = (
+        signals["cheaper"] or signals["fancier"] or signals["different"]
+        or signals["override_area"] or signals["exclude_terms"]
+    )
+    if not any_signal:
+        return False
+    # Quick length check — short queries with refinement keywords are
+    # almost always follow-ups
+    words = raw.split()
+    if len(words) <= 5:
+        return True
+    # Long-form follow-ups still count if the only "new" content is the
+    # refinement signal itself. Conservative: treat anything > 8 words as
+    # a fresh query (likely the user re-described their intent).
+    return len(words) <= 8
+
+
+# ── Query merging ──────────────────────────────────────────────────────
+
+
+def merge_with_previous(
+    fresh: StructuredQuery,
+    previous: StructuredQuery,
+    signals: dict,
+) -> StructuredQuery:
+    """Merge a follow-up's fresh-parsed query with the previous turn's query.
+
+    Strategy: previous wins on inherited fields (area, dish, specialty,
+    occasion) unless the follow-up explicitly overrides them. Then signal-
+    specific tweaks apply (budget shrink/grow, exclusions, area override).
+    """
+    merged = previous.model_copy(deep=True)
+
+    # 1. Inherit raw + sentinel fields from fresh, keep dish/area/etc from previous
+    merged.raw = fresh.raw
+    merged.language = fresh.language or previous.language
+
+    # 2. If fresh parsed any meaningful tokens (e.g. user explicitly named
+    #    a new dish or cuisine), those WIN over the previous values
+    if fresh.signature_dish_tokens:
+        merged.signature_dish_tokens = fresh.signature_dish_tokens
+    if fresh.specialty_cuisine_token:
+        merged.specialty_cuisine_token = fresh.specialty_cuisine_token
+    if fresh.dietary_strict:
+        # Append rather than replace — "without garlic" + previously "jain"
+        new_diet = list(dict.fromkeys(previous.dietary_strict + fresh.dietary_strict))
+        merged.dietary_strict = new_diet
+    if fresh.activity_tokens:
+        merged.activity_tokens = fresh.activity_tokens
+    if fresh.audience_tokens:
+        merged.audience_tokens = fresh.audience_tokens
+    if fresh.indian_occasion:
+        merged.indian_occasion = fresh.indian_occasion
+    if fresh.bar_required:
+        merged.bar_required = True
+    if fresh.must_be_open_now:
+        merged.must_be_open_now = True
+    if fresh.festival_token:
+        merged.festival_token = fresh.festival_token
+    if fresh.seating_required:
+        merged.seating_required = fresh.seating_required
+    if fresh.group_size_exact:
+        merged.group_size_exact = fresh.group_size_exact
+
+    # 3. Apply refinement signals — these override even previous values
+    if signals.get("cheaper") and previous.budget_max_per_head_inr:
+        merged.budget_max_per_head_inr = int(previous.budget_max_per_head_inr * 0.6)
+    elif signals.get("cheaper"):
+        # No prior budget — assume 800 as a reasonable "cheaper" ceiling
+        merged.budget_max_per_head_inr = 800
+
+    if signals.get("fancier"):
+        if previous.budget_max_per_head_inr:
+            merged.budget_max_per_head_inr = int(previous.budget_max_per_head_inr * 1.8)
+        else:
+            merged.budget_max_per_head_inr = 2500
+        merged.budget_band = "premium"
+
+    if signals.get("override_area"):
+        merged.area = signals["override_area"].title()
+
+    # 4. Recompute strict_mode based on the merged content
+    merged.strict_mode = bool(
+        merged.signature_dish_tokens or merged.activity_tokens
+        or merged.specialty_cuisine_token
+        or merged.budget_max_per_head_inr is not None
+        or merged.seating_required
+        or merged.group_size_exact is not None
+        or merged.dietary_strict
+        or merged.indian_occasion
+        or merged.bar_required
+    )
+
+    return merged
+
+
+# ── Session persistence ────────────────────────────────────────────────
+
+
+async def get_session(session_id: str | None) -> Optional[dict]:
+    """Fetch the most recent session by id. Returns None if not found or expired.
+
+    Mongo strips tzinfo on roundtrip (stored as BSON UTC datetime, returned
+    as naive UTC). We normalise both sides to naive UTC for comparison so
+    we don't raise "can't compare offset-naive and offset-aware datetimes".
+    """
+    if not session_id:
+        return None
+    cutoff_naive = datetime.utcnow() - timedelta(hours=SESSION_TTL_HOURS)
+    try:
+        doc = await _db().finder_sessions.find_one({"sessionId": session_id})
+        if not doc:
+            return None
+        last = doc.get("updatedAt")
+        if last is not None:
+            # Strip tz if present to match cutoff_naive (naive UTC).
+            last_naive = last.replace(tzinfo=None) if last.tzinfo else last
+            if last_naive < cutoff_naive:
+                return None
+        return doc
+    except Exception as e:
+        # Log but don't crash — session is a nice-to-have, never block.
+        import logging
+        logging.getLogger("finder.session").warning("get_session failed: %s", e)
+        return None
+
+
+async def get_last_query(session_id: str | None) -> Optional[StructuredQuery]:
+    """Return the most recent StructuredQuery from the session, or None."""
+    doc = await get_session(session_id)
+    if not doc or not doc.get("queries"):
+        return None
+    last_entry = doc["queries"][-1]
+    parsed = last_entry.get("parsed")
+    if not parsed:
+        return None
+    try:
+        return StructuredQuery.model_validate(parsed)
+    except Exception:
+        return None
+
+
+async def get_recent_picks(session_id: str | None, n: int = 3) -> list[str]:
+    """Return the last N picked slugs from the session — used to exclude
+    when the user asks 'different one'."""
+    doc = await get_session(session_id)
+    if not doc:
+        return []
+    out: list[str] = []
+    for entry in reversed(doc.get("queries") or []):
+        slug = entry.get("pickedSlug")
+        if slug and slug not in out:
+            out.append(slug)
+            if len(out) >= n:
+                break
+    return out
+
+
+_indexes_ensured = False
+
+
+async def _ensure_indexes() -> None:
+    """Create the finder_sessions TTL index once (audit L2). Auto-purges
+    abandoned sessions 7 days after last activity — well beyond the 24h
+    follow-up window, so it never interferes with active conversations; it
+    just bounds unbounded growth. Idempotent + best-effort."""
+    global _indexes_ensured
+    if _indexes_ensured:
+        return
+    try:
+        await _db().finder_sessions.create_index(
+            "updatedAt", expireAfterSeconds=7 * 24 * 3600,
+        )
+    except Exception:
+        pass
+    _indexes_ensured = True
+
+
+async def append_to_session(
+    session_id: str,
+    device_id: str,
+    raw: str,
+    parsed: StructuredQuery,
+    picked_slug: str | None,
+) -> None:
+    """Append the current turn to the session (or create the session).
+    Trims to SESSION_HISTORY_MAX entries to keep document size bounded."""
+    if not session_id:
+        return
+    await _ensure_indexes()
+    entry = {
+        "ts": datetime.now(timezone.utc),
+        "raw": raw,
+        "parsed": parsed.model_dump(),
+        "pickedSlug": picked_slug,
+    }
+    try:
+        await _db().finder_sessions.update_one(
+            {"sessionId": session_id},
+            {
+                "$set": {
+                    "sessionId": session_id,
+                    "deviceId": device_id,
+                    "updatedAt": entry["ts"],
+                },
+                "$push": {
+                    "queries": {"$each": [entry], "$slice": -SESSION_HISTORY_MAX},
+                },
+            },
+            upsert=True,
+        )
+    except Exception:
+        # Session persistence is a nice-to-have, never block on failure
+        pass

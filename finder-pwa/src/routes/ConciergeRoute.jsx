@@ -1,0 +1,574 @@
+// /chat — AI Concierge. Streaming chat with inline cards + tappable chips.
+import { useEffect, useRef, useState } from 'react'
+import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom'
+import { useConciergeStream } from '../hooks/useConciergeStream'
+import { useStickToBottom } from '../hooks/useStickToBottom'
+import { useViewportKeyboard } from '../hooks/useViewportKeyboard'
+import { ConciergeCard } from '../components/finder/ConciergeCard'
+import { SearchSuggestions } from '../components/finder/SearchSuggestions'
+import { ChipRow } from '../components/finder/ChipRow'
+import { RefineDeck } from '../components/finder/RefineDeck'
+import { StarterPrompts } from '../components/finder/StarterPrompts'
+import { useGeoCity } from '../hooks/useGeoCity'
+import { useFinderAPI } from '../hooks/useFinderAPI'
+import { track } from '../lib/track'
+import { aiConsentGranted, getConsent, setConsent } from '../lib/consent'
+import { isLikelyNameLookup } from '../lib/nameIntent'
+import { isNearMeIntent, requestLocation } from '../lib/geolocate'
+import { isVoiceSupported, startDictation } from '../lib/voice'
+import { loadConversation, saveConversation, clearConversation } from '../lib/conciergeStorage'
+import { fallbackChips, isClarifyingQuestion } from '../lib/chatChips'
+
+// Friendly, rotating "thinking" cues shown on the placeholder bubble while a
+// turn is in-flight but no tokens have arrived yet — anything but a bare "…".
+const STATUS_CUES = [
+  '🔍 finding the perfect spot…',
+  '👀 tasting the options…',
+  '🍽 scanning the area…',
+]
+
+// The seed greeting — a fresh chat (and "🗑 new chat") starts here.
+const GREETING = { role: 'assistant', content: "Hey — what are you in the mood for? I'll find you a spot." }
+
+// Recovery chips shown when a search comes back empty (no_match SSE) so the
+// diner is never stranded on a dead-end apology. {label, value}: the emoji
+// LABEL shows, the clean VALUE is sent as the next turn (loosen one constraint).
+const RECOVERY_CHIPS = [
+  { label: '🍽 anything good here', value: 'just show me the best place here, any cuisine' },
+  { label: '💸 forget the budget', value: 'forget the budget, show me good options' },
+  { label: '📍 try nearby areas', value: 'try nearby areas too' },
+]
+
+// Map a raw error message from the stream hook to friendly, specific copy.
+// Network/fetch failures ("Failed to fetch", "NetworkError", "Load failed") get
+// a clear connection cue; rate/budget/degraded messages are already user-facing
+// (from the cost guard / 429 path) so pass them through; anything else gets a
+// clear, never-bare fallback. Every mapped message implies "tap to retry".
+function friendlyError(raw) {
+  const msg = (raw || '').trim()
+  // Browser fetch-failure shapes across engines (Chrome/Firefox/Safari).
+  if (!msg || /failed to fetch|networkerror|network error|load failed|connection|reach the concierge/i.test(msg)) {
+    return 'Lost connection — tap to retry'
+  }
+  // Already-friendly, user-facing copy from the backend (rate-limit/budget/degraded).
+  // These read like full sentences (end punctuation or known phrases) — keep them.
+  if (/too many|give it a sec|busy|limit|budget|capacity|degraded|try again/i.test(msg) || /[.!?…]$/.test(msg)) {
+    return msg
+  }
+  return "Hmm, that didn't go through — tap to retry"
+}
+
+// Separate component so it can be unit-tested without the full route setup.
+export function AiConsentRequired() {
+  return (
+    // h-full fills the App shell's <main> (header already accounted for there);
+    // minHeight:0 neutralizes `.stage`'s min-height:100dvh so this doesn't
+    // overflow under the app header and push content below the fold.
+    <section className="stage flex flex-col h-full min-h-0" style={{ minHeight: 0 }}>
+      <header className="px-5 pt-4 pb-2">
+        <span className="sticker bg-acid text-canvas" style={{ '--sticker-tilt': '-2deg' }}>✨ concierge</span>
+      </header>
+      <div className="flex-1 flex flex-col items-center justify-center gap-4 px-8 text-center">
+        <p className="text-cream text-base leading-snug">
+          The concierge uses AI to understand your request. Enable AI search in Settings to chat.
+        </p>
+        <Link to="/me" className="btn-pill bg-cream text-canvas px-6 py-2.5 text-sm">
+          Go to Settings
+        </Link>
+      </div>
+    </section>
+  )
+}
+
+// Inner component owns all hooks — only rendered when ai consent is granted,
+// so none of the hook calls violate rules-of-hooks.
+function ConciergeChat() {
+  const { send, stop, streaming, status } = useConciergeStream()
+  // Composer rises above the on-screen keyboard (sets --kb-inset on <html>).
+  useViewportKeyboard()
+  const geo = useGeoCity()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const [searchParams] = useSearchParams()
+  const { get } = useFinderAPI()
+  const [input, setInput] = useState('')
+  const [suggestions, setSuggestions] = useState([])
+  const [chips, setChips] = useState([])
+  // Recovery chips for an empty search (set by the no_match SSE), shown only
+  // until the diner takes the next turn. Lower precedence than the LLM's own
+  // chips, higher than the generic clarifying-question fallback.
+  const [recoveryChips, setRecoveryChips] = useState([])
+  // Whether this mount arrives with a fresh hero handoff (router state or ?q=).
+  // When it does, the auto-send seeds the conversation, so we do NOT restore a
+  // saved one (the new query supersedes it). Computed once at mount.
+  const heroHandoffRef = useRef(
+    Boolean(
+      (typeof location.state?.initialQuery === 'string' && location.state.initialQuery.trim()) ||
+      (typeof searchParams.get('q') === 'string' && (searchParams.get('q') || '').trim()),
+    ),
+  )
+  // msgs: {role:'user'|'assistant', content?, card?}. On a plain /chat open (no
+  // hero query) restore the persisted conversation so a refresh doesn't nuke it;
+  // otherwise start from the seed greeting.
+  const [msgs, setMsgs] = useState(() => {
+    if (heroHandoffRef.current) return [GREETING]
+    const saved = loadConversation()
+    return saved && saved.length ? saved : [GREETING]
+  })
+  const endRef = useRef(null)
+  // The scroll container (the message list). Smart auto-scroll only follows new
+  // content while the user is pinned at the bottom — if they scrolled UP to read
+  // an earlier card while a reply streams, they stay put (a ↓latest pill appears).
+  const scrollRef = useRef(null)
+  const { isAtBottom, scrollToBottom } = useStickToBottom(scrollRef)
+  // Once we've done the initial open-at-bottom snap, later auto-scrolls are
+  // gated on isAtBottom. A ref so strict-mode's double-effect can't double-snap.
+  const didInitialScrollRef = useRef(false)
+  // The card currently on screen, so the next turn can answer "is IT good for
+  // kids?" — a ref because the card handler sets it mid-send and the following
+  // send must read the latest value (state would be stale in the closure).
+  const lastPickRef = useRef(null)
+  // Coords captured by an explicit "near me" this session. Once set, every
+  // follow-up turn stays proximity-aware (the GPS prompt only fires once).
+  const sessionGeoRef = useRef(null)
+  // Fire the landing-page hero query into the chat exactly once. A ref (not
+  // state) so React strict-mode's double-mount can't double-send.
+  const initialSentRef = useRef(false)
+  // The last user text we sent — so an errored turn's "↻ retry" can resend it.
+  const lastUserTextRef = useRef('')
+  // Status cue for the current in-flight turn — picked once per send so it
+  // doesn't flicker between cues on every re-render while we wait for tokens.
+  const [statusCue, setStatusCue] = useState(STATUS_CUES[0])
+  // Voice dictation (Web Speech API). `listening` drives the mic's red/pulse
+  // state; `stopDictationRef` holds the active session's stop() so a second tap
+  // (or unmount) ends it. The mic itself is hidden entirely when unsupported.
+  const [listening, setListening] = useState(false)
+  const voiceSupported = isVoiceSupported()
+  const stopDictationRef = useRef(null)
+
+  useEffect(() => { track('concierge_opened', {}) }, [])
+
+  // Persist the conversation (debounced ~400ms) so a refresh restores it.
+  // Local-only + non-PII food queries (DPDP-light) — but if analytics/ai consent
+  // is revoked we skip persistence entirely. The storage layer is quota-safe and
+  // size-capped (last ~20 turns); a bare seed greeting isn't worth saving.
+  useEffect(() => {
+    const consent = getConsent()
+    if (consent && (!consent.ai || !consent.analytics)) return   // respect revoked consent
+    const onlyGreeting = msgs.length <= 1
+    const t = setTimeout(() => {
+      if (onlyGreeting) clearConversation()
+      else saveConversation(msgs)
+    }, 400)
+    return () => clearTimeout(t)
+  }, [msgs])
+
+  // "🗑 new chat" — forget the persisted conversation and reset to the seed
+  // greeting, clearing any in-progress input / chips / suggestions.
+  function newChat() {
+    if (streaming) stop()
+    clearConversation()
+    setMsgs([GREETING])
+    setInput('')
+    setChips([])
+    setRecoveryChips([])
+    setSuggestions([])
+    initialSentRef.current = true   // suppress any pending hero auto-send replay
+    track('concierge_new_chat', {})
+  }
+
+  // Smart auto-scroll: snap to the latest on first paint, then on every msgs
+  // change (incl. streaming token appends) ONLY follow if the user is at/near
+  // the bottom. Scrolled up to re-read? They stay put + the ↓latest pill shows.
+  useEffect(() => {
+    if (!didInitialScrollRef.current) {
+      didInitialScrollRef.current = true
+      scrollToBottom('auto')   // open at the latest, no animation
+      return
+    }
+    if (isAtBottom) scrollToBottom('smooth')
+  }, [msgs, isAtBottom, scrollToBottom])
+
+  // The landing hero box + vibe chips route here with the typed text as the
+  // initial query (state preferred; ?q= fallback for hard-nav/share links).
+  // Auto-send it once so the concierge IS the primary entry point.
+  useEffect(() => {
+    if (initialSentRef.current) return
+    const fromState = location.state?.initialQuery
+    const fromParam = searchParams.get('q')
+    const initial = (typeof fromState === 'string' && fromState.trim())
+      ? fromState
+      : (typeof fromParam === 'string' && fromParam.trim() ? fromParam : '')
+    if (!initial) return
+    // Defer past React StrictMode's mount→unmount→mount (and any view-transition
+    // remount) so the auto-sent stream isn't aborted by the unmount cleanup then
+    // blocked by the once-guard. The cleanup clears the timer on the StrictMode
+    // unmount; only the stable mount's timer survives and fires once. The guard is
+    // set INSIDE the timeout (when it actually FIRES) — setting it before
+    // scheduling would let mount#1's schedule+clear burn the guard, so mount#2
+    // would skip and the send would be lost.
+    const t = setTimeout(() => {
+      if (initialSentRef.current) return
+      initialSentRef.current = true
+      sendMessage(initial)
+    }, 0)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Deep-Dive P2 — debounced as-you-type name matches under the input. Pure
+  // index lookup (no LLM): type ≥2 chars → /finder/search → suggestions panel.
+  // Stale-response guard: each request captures the query it was fired for and
+  // only commits if that query is still the live input, so out-of-order
+  // responses can never flash an old result set.
+  useEffect(() => {
+    const q = input.trim()
+    if (q.length < 2 || streaming) { setSuggestions([]); return }
+    let cancelled = false
+    const t = setTimeout(async () => {
+      try {
+        const res = await get('/search?q=' + encodeURIComponent(q))
+        if (!cancelled) setSuggestions(res?.results || [])
+      } catch {
+        if (!cancelled) setSuggestions([])
+      }
+    }, 180)
+    return () => { cancelled = true; clearTimeout(t) }
+  }, [input, streaming, get])
+
+  function pickSuggestion(s) {
+    track('search_suggestion_tap', { restaurantId: s.slug })
+    setInput('')
+    setSuggestions([])
+    navigate('/r/' + s.slug)
+  }
+
+  // "👎 not this" on a pick card — fire a negative signal + a refinement turn
+  // so the concierge re-picks something else. Anonymous-safe (no login).
+  function handleReject(pick) {
+    if (!pick) return
+    track('concierge_reject', { slug: pick.slug })
+    sendMessage('show me other options, not ' + pick.name)
+  }
+
+  // Mic toggle. First tap starts dictation (filling the input as the user
+  // speaks); a second tap (or onend) stops. We deliberately do NOT auto-send —
+  // the transcript stays in the input for the user to edit and submit. Cleaned
+  // up on unmount via the effect below so a live session can't outlive the view.
+  function toggleVoice() {
+    if (listening) {
+      stopDictationRef.current?.()
+      return
+    }
+    const stop = startDictation({
+      onResult: (transcript) => setInput(transcript),
+      onEnd: () => { setListening(false); stopDictationRef.current = null },
+      onError: () => { setListening(false); stopDictationRef.current = null },
+    })
+    if (!stop) return            // unsupported / failed to start — stay idle
+    stopDictationRef.current = stop
+    setListening(true)
+    track('concierge_voice_used', {})
+  }
+
+  // Stop any live dictation if the component unmounts mid-listen.
+  useEffect(() => () => { stopDictationRef.current?.() }, [])
+
+  async function sendMessage(text) {
+    const t = (text || '').trim()
+    if (!t || streaming) return
+    lastUserTextRef.current = t        // remembered so an errored turn can retry it
+    setChips([])                       // a new turn supersedes the old chips
+    setRecoveryChips([])               // …and any stale no-match recovery chips
+    setStatusCue(STATUS_CUES[Math.floor(Math.random() * STATUS_CUES.length)])
+    track('concierge_message', { query: t })
+
+    // "Near me" → actually capture GPS before sending. The explicit user action
+    // (typing or tapping "near me") IS the location consent under DPDP, so we
+    // persist location consent and fire the browser permission prompt on demand.
+    // Coords are remembered for the session so follow-ups stay proximity-aware.
+    if (isNearMeIntent(t) && !sessionGeoRef.current) {
+      const c = getConsent()
+      if (c && !c.location) setConsent({ ...c, location: true })   // the tap is the consent
+      const loc = await requestLocation()                          // triggers the prompt
+      if (loc) {
+        sessionGeoRef.current = loc
+        track('concierge_near_me_located', {})
+      } else {
+        // Denied / failed: send anyway. The concierge's LOCATION-REQUIRED rule
+        // then asks for a specific area (its propose_replies area chips), so the
+        // search never silently falls back to a global, Mira-biased result set.
+        track('concierge_near_me_denied', {})
+      }
+    }
+
+    // History = every non-card turn (cards aren't replayed to the LLM). Keep
+    // empty-string assistant turns so an errored turn still appears in context.
+    // Cap at the last 12 turns — the backend ConciergeRequest enforces max_length=12
+    // (and only uses the last 6), so an uncapped history 422s on long conversations.
+    const history = msgs.filter(m => !m.card).map(m => ({ role: m.role, content: m.content || '' })).slice(-12)
+    setMsgs(m => [...m, { role: 'user', content: t }, { role: 'assistant', content: '' }])
+    // Coord priority: this session's "near me" capture → useGeoCity mount fix.
+    const coords = sessionGeoRef.current
+      || (geo.lat && geo.lng ? { lat: geo.lat, lng: geo.lng } : null)
+    const ctx = {
+      ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
+      ...(lastPickRef.current?.slug ? { lastPick: lastPickRef.current } : {}),
+    }
+    // Replace the last message immutably — never mutate the committed state object.
+    const patchLast = (patch) => setMsgs(m => {
+      const c = [...m]
+      const last = c[c.length - 1]
+      c[c.length - 1] = { ...last, ...patch(last) }
+      return c
+    })
+    await send({ message: t, history, context: ctx }, {
+      token: ({ text }) => patchLast((last) => ({ content: (last.content || '') + text })),
+      // Insert the card BEFORE the trailing assistant text bubble so the bubble
+      // stays last and keeps receiving token text (the reply references the card).
+      card: (rec) => {
+        lastPickRef.current = rec?.pick ? { slug: rec.pick.slug, name: rec.pick.name } : lastPickRef.current
+        setMsgs(m => {
+          const c = [...m]
+          c.splice(Math.max(0, c.length - 1), 0, { role: 'assistant', card: rec })
+          return c
+        })
+      },
+      chips: ({ chips }) => setChips(Array.isArray(chips) ? chips : []),
+      // The search came back empty — offer recovery chips so the diner can
+      // loosen one constraint in a tap instead of hitting a dead end.
+      no_match: () => setRecoveryChips(RECOVERY_CHIPS),
+      // Specific, never-bare error copy + an `error` flag so the bubble renders
+      // the warning tint and the "↻ retry" affordance.
+      error: ({ message }) => {
+        track('concierge_error', { query: t })
+        patchLast(() => ({ content: friendlyError(message), error: true }))
+      },
+    })
+  }
+
+  // Re-send the last user message after an error. Drops the errored assistant
+  // turn (it's the trailing bubble) so the retry starts a clean reply, then fires
+  // the same text again. A user-initiated stop is NOT routed here.
+  function retryLast() {
+    const t = lastUserTextRef.current
+    if (!t || streaming) return
+    track('concierge_retry', { query: t })
+    // Remove the trailing errored assistant turn; sendMessage re-appends the
+    // user+assistant pair, so the user bubble isn't duplicated.
+    setMsgs(m => {
+      const c = [...m]
+      // Pop the errored assistant turn and its preceding user turn (we re-add them).
+      if (c.length && c[c.length - 1].error) c.pop()
+      if (c.length && c[c.length - 1].role === 'user') c.pop()
+      return c
+    })
+    sendMessage(t)
+  }
+
+  function submit(e) {
+    e?.preventDefault()
+    const text = input
+    // Deep-Dive P2 — deterministic known-item intent. If the submitted text is
+    // essentially a bare restaurant name with a strong top match, jump straight
+    // to the deep-dive (no LLM). Discovery queries fall through to the concierge.
+    const top = suggestions[0]
+    if (isLikelyNameLookup(input, top)) {
+      track('search_known_item', { restaurantId: top.slug })
+      setInput('')
+      setSuggestions([])
+      navigate('/r/' + top.slug)
+      return
+    }
+    setInput('')
+    setSuggestions([])              // sending supersedes any open name matches
+    sendMessage(text)
+  }
+
+  // Fresh empty-state detection: only the seed greeting is present (no user turn
+  // yet) AND no hero handoff is pending (the auto-send effect runs after first
+  // paint, so we re-derive the initial-query check here to avoid a starters flash
+  // before that effect appends the user bubble). Once any user turn exists, hide.
+  const hasUserTurn = msgs.some(m => m.role === 'user')
+  const hasInitialQuery = Boolean(
+    (typeof location.state?.initialQuery === 'string' && location.state.initialQuery.trim()) ||
+    (typeof searchParams.get('q') === 'string' && (searchParams.get('q') || '').trim()),
+  )
+  const showStarters = !hasUserTurn && !hasInitialQuery && !initialSentRef.current
+
+  // GUARANTEED chips — the diner must never be stranded on a bare clarifying
+  // question with no tappable next step. The LLM's own chips (from
+  // propose_replies) take precedence; when the cheap model forgets them and the
+  // last assistant turn is a question, fill in sensible defaults keyed off what
+  // the question is asking (area / kind-of-food / generic). Chips are
+  // {label, value}; tapping sends the clean `value` (emoji stripped) via the
+  // same sendMessage path, so "📍 near me" sends "near me" → geolocation capture.
+  const lastMsg = msgs[msgs.length - 1]
+  const lastAssistantText = (lastMsg && lastMsg.role === 'assistant' && !lastMsg.card) ? (lastMsg.content || '') : ''
+  const lastAssistantIsQuestion = isClarifyingQuestion(lastAssistantText, { streaming })
+  // Precedence: the LLM's own chips → no-match recovery chips → the generic
+  // clarifying-question fallback. (Recovery chips persist past the streaming end
+  // until the diner's next turn clears them.)
+  const shownChips = chips.length
+    ? chips
+    : (recoveryChips.length
+        ? recoveryChips
+        : (lastAssistantIsQuestion ? fallbackChips(lastAssistantText) : []))
+
+  // RefineDeck (🎲 different · 💸 cheaper · 🕯 cozier · 🔥 livelier) sits under the
+  // latest result once a pick has been shown and the turn is idle. baseQuery is
+  // the diner's most recent typed ask, which the deck appends a modifier to.
+  const hasPick = msgs.some((m) => m.card)
+  const lastUserText = (() => {
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === 'user' && !msgs[i].card) return msgs[i].content || ''
+    }
+    return ''
+  })()
+
+  return (
+    // h-full + minHeight:0 — fill the App shell's <main> exactly (the RESTROBOMB
+    // app header is already laid out above by App.jsx's flex column), so the
+    // chat header + message list + ChipRow + composer all fit within the
+    // viewport and the composer stays pinned at the bottom. `.stage`'s
+    // min-height:100dvh is overridden by the inline minHeight:0 so it can't
+    // re-introduce the overflow that pushed the composer below the fold.
+    <section className="stage relative flex flex-col h-full min-h-0" style={{ minHeight: 0 }}>
+      <header className="px-5 pt-4 pb-2 flex items-center justify-between gap-2 max-w-xl mx-auto w-full">
+        {/* ← back to home */}
+        <Link to="/" aria-label="Back to home"
+          className="btn-pill bg-canvas-700 text-cream hover:bg-canvas-600 px-3 py-1.5 text-base leading-none">
+          ←
+        </Link>
+        <span className="sticker bg-acid text-canvas" style={{ '--sticker-tilt': '-2deg' }}>✨ concierge</span>
+        {/* 🗑 new chat — clears the persisted conversation + resets to greeting */}
+        <button type="button" onClick={newChat} aria-label="New chat"
+          className="btn-pill bg-canvas-700 text-cream hover:bg-canvas-600 px-3 py-1.5 text-base leading-none">
+          🗑
+        </button>
+      </header>
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto [overflow-anchor:auto] px-5 py-3 flex flex-col max-w-xl mx-auto w-full">
+        {/* mt-auto bottom-anchors the whole thread (WhatsApp-style): a short
+            conversation sits at the bottom near the composer, while a long one
+            grows upward and scrolls from the top normally. */}
+        <div className="flex flex-col gap-2 mt-auto">
+        {msgs.map((m, i) => {
+          // In the fresh empty-state the StarterPrompts carries its own
+          // time-aware greeting, so suppress the static seed greeting bubble
+          // (avoids two stacked greetings before the conversation starts).
+          if (showStarters && i === 0 && m.role === 'assistant') return null
+          if (m.card) return <div key={i} className="msg-in shrink-0"><ConciergeCard rec={m.card} onReject={handleReject} /></div>
+          const isLast = i === msgs.length - 1
+          // The streaming bubble is the last assistant turn while a turn is live.
+          const isLive = isLast && m.role === 'assistant' && streaming
+          // No tokens yet → friendly status cue (shimmering placeholder bubble).
+          // text-cream (not -dim) so the cue stays legible UNDER the shimmer
+          // highlight; the `|| STATUS_CUES[0]` guard means it's never a bare
+          // empty pill even on the very first send.
+          if (isLive && !m.content) {
+            return (
+              <div key={i} className="msg-in shrink-0 self-start max-w-[88%] px-3.5 py-2 rounded-2xl text-sm leading-snug bg-canvas-700 text-cream concierge-shimmer" aria-live="polite">
+                {statusCue || STATUS_CUES[0]}
+              </div>
+            )
+          }
+          // Errored assistant turn — subtle warning tint + a one-tap retry that
+          // resends the last user message. (A user-initiated stop is never an
+          // error, so it never lands here.)
+          if (m.error) {
+            return (
+              <div key={i} className="msg-in shrink-0 self-start max-w-[88%] flex flex-col gap-1.5 px-3.5 py-2 rounded-2xl text-sm leading-snug bg-flame/15 text-cream border border-flame/40">
+                <span>{m.content}</span>
+                <button type="button" onClick={retryLast} disabled={streaming}
+                  aria-label="Retry"
+                  className="btn-pill self-start bg-flame text-canvas text-caption px-3 py-1 disabled:opacity-50">
+                  ↻ retry
+                </button>
+              </div>
+            )
+          }
+          return (
+            <div key={i} className={`msg-in shrink-0 max-w-[88%] px-3.5 py-2 rounded-2xl text-sm leading-snug ${m.role === 'user' ? 'self-end bg-magenta text-canvas' : 'self-start bg-canvas-700 text-cream'}`}>
+              {m.content}
+              {/* Blinking caret while tokens are still flowing into this bubble. */}
+              {isLive && m.content ? <span className="concierge-caret" aria-hidden="true">▍</span> : null}
+            </div>
+          )
+        })}
+        {/* Fresh empty-state — time-aware greeting + tappable starter prompts.
+            Hidden the moment a user turn exists or a hero query auto-sent. */}
+        {showStarters && <StarterPrompts onPick={sendMessage} disabled={streaming} />}
+        {/* Refine deck — one-tap "different / cheaper / cozier / livelier" under
+            the latest pick. Only once a pick exists and the turn is idle. */}
+        {hasPick && !streaming && lastUserText && (
+          <div className="shrink-0">
+            <RefineDeck
+              baseQuery={lastUserText}
+              onRefine={(q) => { track('refine_used', { kind: 'deck' }); sendMessage(q) }}
+            />
+          </div>
+        )}
+        <div ref={endRef} />
+        </div>
+      </div>
+      {/* ↓latest pill — only while the user has scrolled UP. Floats over the
+          message list, just above the chips/composer. Tapping snaps to bottom. */}
+      {!isAtBottom && (
+        <button
+          type="button"
+          onClick={() => scrollToBottom('smooth')}
+          aria-label="Scroll to latest"
+          className="concierge-jump absolute left-1/2 -translate-x-1/2 z-10 btn-pill bg-acid text-canvas px-4 py-1.5 text-xs font-semibold shadow-lg"
+        >
+          ↓ latest
+        </button>
+      )}
+      <ChipRow chips={shownChips} onTap={sendMessage} disabled={streaming} />
+      {suggestions.length > 0 && input.trim() && !streaming && (
+        <SearchSuggestions suggestions={suggestions} onPick={pickSuggestion} />
+      )}
+      {/* The shared `concierge-input` view-transition-name matches the home
+          hero search box (CinematicWelcome) so the box MORPHS into this
+          composer when arriving from the landing page submit. */}
+      <form onSubmit={submit} className="px-5 pt-3 flex gap-2 max-w-xl mx-auto w-full"
+        style={{
+          viewTransitionName: 'concierge-input',
+          // Rise above the on-screen keyboard (visualViewport → --kb-inset)
+          // without the layout jumping. Keeps the iOS home-indicator safe-area.
+          paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom, 0px) + var(--kb-inset, 0px))',
+        }}>
+        <input value={input} onChange={e => setInput(e.target.value)}
+          onBlur={() => setTimeout(() => setSuggestions([]), 150)}
+          placeholder={listening ? 'listening…' : 'cozy date night in bandra…'} aria-label="Message the concierge"
+          className="flex-1 rounded-full bg-canvas-700 text-cream px-4 py-3 outline-none placeholder:text-cream-dim" />
+        {/* Voice dictation mic — mirrors the home SearchBar (cyan glow + pulse
+            while listening, 🎤/◉ glyphs). Hidden entirely when unsupported. */}
+        {voiceSupported && (
+          <button type="button" onClick={toggleVoice}
+            aria-label={listening ? 'Stop listening' : 'Voice input'}
+            className={[
+              'btn-pill px-5 transition-all',
+              listening
+                ? 'bg-cyan text-canvas shadow-glow-cyan animate-pulse'
+                : 'bg-canvas-700 text-cream hover:bg-canvas-600',
+            ].join(' ')}>
+            {listening ? '◉' : '🎤'}
+          </button>
+        )}
+        {streaming
+          ? <button type="button" onClick={stop} aria-label="Stop"
+              className="btn-pill bg-canvas-600 text-cream px-5">⏹</button>
+          : <button type="submit" disabled={!input.trim()} aria-label="Send"
+              className="btn-pill bg-cream text-canvas disabled:bg-canvas-600 disabled:text-cream-dim px-5">→</button>}
+      </form>
+    </section>
+  )
+}
+
+export default function ConciergeRoute() {
+  // DPDP §6 — gate the entire concierge on ai consent. ConciergeChat (which
+  // owns all hooks) is only mounted when consent is granted, so the hook-call
+  // order is always stable inside each component.
+  if (!aiConsentGranted()) return <AiConsentRequired />
+  return <ConciergeChat />
+}

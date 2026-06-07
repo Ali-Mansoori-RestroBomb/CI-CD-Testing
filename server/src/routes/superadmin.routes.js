@@ -12,6 +12,7 @@ import * as alertController from '../controllers/alert.controller.js';
 import * as superadminPaymentController from '../controllers/superadminPayment.controller.js';
 import * as leadController from '../controllers/lead.controller.js';
 import { getSystemHealth } from '../controllers/systemHealth.controller.js';
+import * as finderInsights from '../controllers/finderInsights.controller.js';
 
 const router = express.Router();
 router.use(validateObjectId('id'));
@@ -48,6 +49,12 @@ router.get('/payments', ...requirePermission('payments'), superadminPaymentContr
 router.post('/payments', ...requirePermission('payments'), superadminPaymentController.recordPayment);
 router.delete('/payments/:paymentId', ...requirePermission('payments'), superadminPaymentController.deletePayment);
 router.get('/revenue', ...requirePermission('revenue'), superadminPaymentController.getRevenue);
+
+router.get('/finder/overview',          ...requirePermission('finder_analytics'), finderInsights.overview);
+router.get('/finder/demand-gap',        ...requirePermission('finder_analytics'), finderInsights.demandGap);
+router.get('/finder/restaurant-demand', ...requirePermission('finder_analytics'), finderInsights.restaurantDemand);
+router.get('/finder/search-intel',      ...requirePermission('finder_analytics'), finderInsights.searchIntel);
+router.get('/finder/concierge-group',   ...requirePermission('finder_analytics'), finderInsights.conciergeGroup);
 
 router.get('/system-health', ...requirePermission('dashboard'), getSystemHealth);
 router.patch('/admins/me/password', ...requirePermission('dashboard'), changeAdminPassword);

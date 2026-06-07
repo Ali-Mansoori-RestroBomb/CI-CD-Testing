@@ -4,6 +4,27 @@ import jwt from 'jsonwebtoken';
 
 const SALT_ROUNDS = 10;
 
+/**
+ * Asserts that a JWT secret meets the minimum length requirement (32 chars).
+ * Called at sign/verify time — NOT at module load — so tests that don't set
+ * JWT_SECRET can still import this module without it throwing.
+ *
+ * @param {string|undefined} secret
+ * @throws {Error} if secret is missing or shorter than 32 characters
+ */
+export function assertSecretStrength(secret) {
+  if (!secret || String(secret).length < 32) {
+    throw new Error('JWT_SECRET must be at least 32 characters');
+  }
+}
+
+/**
+ * Default JWT expiry. Overridable via JWT_EXPIRES_IN env var.
+ * Shortened from the previous hardcoded '7d' to '24h' to reduce exposure
+ * on token compromise.
+ */
+export const DEFAULT_JWT_EXPIRY = process.env.JWT_EXPIRES_IN || '24h';
+
 /** Safe charset for generated passwords (no 0/O, 1/l). Length 12-16. */
 const PASSWORD_CHARS = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789!@#';
 
@@ -33,13 +54,17 @@ export async function comparePassword(plain, hash) {
   return bcrypt.compare(plain, hash);
 }
 
-export function signToken(payload, expiresIn = null) {
-  return jwt.sign(payload, process.env.JWT_SECRET, {
+export function signToken(payload, expiresIn = DEFAULT_JWT_EXPIRY) {
+  const secret = process.env.JWT_SECRET;
+  assertSecretStrength(secret);
+  return jwt.sign(payload, secret, {
     algorithm: 'HS256',
-    expiresIn: expiresIn || process.env.JWT_EXPIRES_IN || '7d',
+    expiresIn: expiresIn || DEFAULT_JWT_EXPIRY,
   });
 }
 
 export function verifyToken(token) {
-  return jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+  const secret = process.env.JWT_SECRET;
+  assertSecretStrength(secret);
+  return jwt.verify(token, secret, { algorithms: ['HS256'] });
 }

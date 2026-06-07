@@ -1,0 +1,1232 @@
+"""End-to-end /finder/recommend orchestration — v3 (2026-05-28).
+
+Two-phase ranking per docs/finder/v0-ranking-spec.md:
+
+  Phase A — Layer 1 hard-constraint Mongo filter. Survivors only.
+            If 0 survivors, walk the relaxation hierarchy:
+              budget +50% → seating +mixed → group ±2 → specialty broaden
+            Area is NEVER relaxed.
+
+  Phase B — Layer 2 trust + Layer 3 Indian-context scoring among survivors.
+            If the top score can't clear the strict-mode floor, return
+            a clean no_match with alternatives.
+
+  Response — always carries `near_miss` (3 honourable mentions) and
+             `relaxed` (which constraints were dropped).
+"""
+import asyncio
+import logging
+import os
+import re
+from typing import Any
+
+from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
+
+from src.models.finder import (
+    BookingUrls, NearMissCandidate, NoMatchPayload, RecommendRequest,
+    RecommendResponse, RestaurantOut, StructuredQuery,
+)
+from src.services.finder.card_enrich import why_line, diverse_alternates
+from src.services.finder.photos import hosted_or_raw_photos
+from src.services.finder.confidence import explain_no_match, has_acceptable_match
+from src.services.finder.explainer import explain
+from src.services.finder.query_understanding import understand
+from src.services.finder.scoring import (
+    reset_first_party_cache, score_candidates, prefetch_first_party,
+)
+
+log = logging.getLogger("finder.orchestrator")
+
+_mongo_client: AsyncIOMotorClient | None = None
+
+
+def _db():
+    global _mongo_client
+    if _mongo_client is None:
+        # Use the shared settings (pydantic loads .env); reading os.environ
+        # directly silently fell back to localhost:27017 and forcing TLS on it
+        # hung every request. Mirror config/database.init_mongodb's TLS handling.
+        from src.config.settings import settings
+
+        kwargs = {"serverSelectionTimeoutMS": 5000}
+        if getattr(settings, "mongodb_tls_skip_verify", False):
+            kwargs["tlsAllowInvalidCertificates"] = True
+        _mongo_client = AsyncIOMotorClient(settings.mongodb_uri, **kwargs)
+    return _mongo_client.get_default_database()
+
+
+# A2.3 — city-wide sentinels. When the parser captures one of these AS the
+# area, it means "search all of Mumbai", not a specific neighbourhood. Note
+# "navi mumbai"/"thane"/etc. are real regions and deliberately NOT here.
+_CITY_WIDE_SENTINELS = {
+    "mumbai", "bombay", "mumbai city", "bombay city",
+    "all over mumbai", "across mumbai", "all of mumbai", "whole of mumbai",
+    "anywhere in mumbai", "anywhere", "mmr",
+}
+
+
+def _clean_phone_for_tel(phone: str | None) -> str | None:
+    """Convert a free-form phone string to a tel:-compatible value.
+
+    Strips spaces, dashes, parens; keeps + and digits. Returns None for
+    empty or junk input (length < 7 after cleaning).
+    """
+    if not phone or not isinstance(phone, str):
+        return None
+    cleaned = "".join(c for c in phone if c.isdigit() or c == "+")
+    if len(cleaned) < 7:
+        return None
+    return cleaned
+
+
+def _booking_urls(doc: dict) -> BookingUrls:
+    """Build all action-sheet URLs from a doc's source data.
+
+    Computed at query time — no Mongo backfill needed for the search-fallback
+    URLs. The PWA renders each button only if the corresponding field is set.
+
+    Direct URLs (high quality, ~10% coverage): zomato (from scrape)
+    Search-fallback URLs (always present): zomato_search, eazydiner_search
+    Coords-dependent: directions, google_maps
+    Phone-dependent: tel
+    """
+    from urllib.parse import quote_plus
+
+    sources = doc.get("sources") or {}
+    google = sources.get("google") or {}
+    zomato = sources.get("zomato") or {}
+    eazydiner = sources.get("eazydiner") or {}
+
+    name = doc.get("name", "")
+    area = doc.get("area", "")
+    finder_slug = doc.get("finderSlug", "")
+
+    # ── Tap-to-call ────────────────────────────────────────────────
+    tel = None
+    phone_clean = _clean_phone_for_tel(google.get("phone"))
+    if phone_clean:
+        tel = f"tel:{phone_clean}"
+
+    # ── Google Maps directions + plain place link ──────────────────
+    directions = None
+    google_maps = None
+    geo = doc.get("geo") or {}
+    coords = geo.get("coordinates") if isinstance(geo, dict) else None
+    place_id = google.get("placeId")
+    if coords and len(coords) == 2:
+        lng, lat = coords
+        # Directions deep link — opens Google Maps Navigation
+        directions = f"https://www.google.com/maps/dir/?api=1&destination={lat},{lng}"
+        if place_id:
+            directions += f"&destination_place_id={place_id}"
+        # Plain place link (for "view on map" type CTA)
+        google_maps = f"https://www.google.com/maps/search/?api=1&query={lat},{lng}"
+        if place_id:
+            google_maps += f"&query_place_id={place_id}"
+    elif place_id:
+        # No coords but have placeId — search-by-placeId still works
+        directions = f"https://www.google.com/maps/place/?q=place_id:{place_id}"
+        google_maps = directions
+
+    # ── Zomato direct (when scrape captured it) ────────────────────
+    zomato_url = None
+    z_rel = zomato.get("url")
+    if z_rel:
+        # Zomato's JSON-LD parser stored a relative path like
+        # /mumbai/anant-ashram-1-vile-parle-west/info — prepend domain.
+        zomato_url = f"https://www.zomato.com{z_rel}" if z_rel.startswith("/") else z_rel
+
+    # ── EazyDiner direct (when match_eazydiner.py matched a page) ──
+    eazydiner_url = None
+    ed_rel = eazydiner.get("url")
+    if ed_rel:
+        eazydiner_url = (
+            f"https://www.eazydiner.com{ed_rel}" if ed_rel.startswith("/") else ed_rel
+        )
+
+    # ── The place's own website (menu / booking) ───────────────────
+    # The high-value universal link for the ~90% with no direct Zomato page.
+    # Replaces the old confusing "Book on Zomato" search-redirect.
+    website = None
+    site = (google.get("website") or "").strip()
+    if site.startswith("http"):
+        website = site
+
+    # ── Ground-truth order/reserve/menu links (Google `about` panel) ──
+    # Captured by dedup into sources.google.{orderOnline,reservationLinks,menuLink}
+    # (commits 4e7f011, e3a77dd). These supersede the website fallback for the
+    # corresponding action; website stays as a fallback. None when absent → PWA hides.
+    order_online = (google.get("orderOnline") or [None])[0]
+    reserve = (google.get("reservationLinks") or [None])[0]
+    menu = google.get("menuLink") or None
+
+    # NOTE (2026-06-02): the Zomato/EazyDiner *search* fallbacks are GONE — they
+    # dropped users on a search-results PAGE (bad UX). Places without a direct
+    # Zomato/EazyDiner page now use Call + Directions + exact Google Maps + Website.
+    # Real Zomato deep-links are a separate A1.2 backfill.
+    zomato_search = None
+    eazydiner_search = None
+
+    # ── WhatsApp share — pre-filled with our finder deep link ──────
+    whatsapp_share = None
+    if name and finder_slug:
+        # Cleaner to use a generic restrobomb.com/r/<slug> URL; the PWA can
+        # also generate this on the client. Server-side version here is the
+        # canonical one used in vibe-card share text.
+        msg = quote_plus(
+            f"Check this out on Restrobomb Finder: {name} ({area}) — "
+            f"https://finder.restrobomb.com/r/{finder_slug}"
+        )
+        whatsapp_share = f"https://wa.me/?text={msg}"
+
+    return BookingUrls(
+        tel=tel,
+        directions=directions,
+        google_maps=google_maps,
+        website=website,
+        zomato=zomato_url,
+        eazydiner=eazydiner_url,
+        order_online=order_online,
+        reserve=reserve,
+        menu=menu,
+        whatsapp_share=whatsapp_share,
+        zomato_search=zomato_search,        # deprecated — always None now
+        eazydiner_search=eazydiner_search,  # deprecated — always None now
+    )
+
+
+_TIER_TO_BAND = {"value": "value", "mid": "mid", "premium": "premium", "luxury": "premium"}
+
+# Hero diversity — a broad query ("something in bandra") should NOT show the
+# identical #1 to everyone, every time (the head place hogs traffic + feels
+# stale). The hero rotates among the top NEAR-EQUAL matches, seeded by device +
+# day: varied across people, fresh daily, stable within a device-day session. A
+# query with one clear winner has a band of 1 → fully deterministic (no rotation).
+DIVERSITY_BAND_FRAC = 0.62   # within ~40% of the top score (a high-volume leader
+                             # runs away on review count alone — keep the band wide
+                             # enough that comparably-excellent places still rotate)
+DIVERSITY_BAND_MAX = 4
+
+
+def _diversity_band(ranked: list, floor_strict: bool) -> list:
+    """The top near-equal, floor-passing matches the hero may rotate among."""
+    top_score = ranked[0]["_score"]["score"]
+    if top_score <= 0:
+        return [ranked[0]]
+    band: list = []
+    for r in ranked[:DIVERSITY_BAND_MAX]:
+        s = r["_score"]["score"]
+        if s >= top_score * DIVERSITY_BAND_FRAC and has_acceptable_match(s, floor_strict):
+            band.append(r)
+        else:
+            break  # ranked is sorted desc — once below the band, stop
+    return band or [ranked[0]]
+
+
+def _today_ist() -> str:
+    from src.services.finder.open_hours import IST
+    from datetime import datetime as _dt
+    return _dt.now(IST).date().isoformat()
+
+
+def _pick_hero_index(device_id, day_str: str, band_size: int) -> int:
+    """Deterministic hero index within the band, seeded by device + day."""
+    if band_size <= 1:
+        return 0
+    import hashlib
+    key = f"{device_id or 'anon'}:{day_str}".encode()
+    return int(hashlib.md5(key).hexdigest()[:8], 16) % band_size
+
+
+def _to_out(doc: dict) -> RestaurantOut:
+    g = (doc.get("sources") or {}).get("google") or {}
+    photo_urls = hosted_or_raw_photos(g)
+    attrs = doc.get("attributes") or {}
+    dishes = [d for d in (attrs.get("signature_dishes") or []) if isinstance(d, str) and d.strip()][:3]
+    # Distance is computed in the scorer (score_one) and stashed on doc["_score"]
+    # for ranked docs; surface it to the card, rounded to 1 decimal. None when the
+    # query had no GPS (anonymous / area-only) or for un-scored docs.
+    dkm = (doc.get("_score") or {}).get("distance_km")
+    # Prefer the ENRICHED price (attributes.price_tier / price_per_head_inr) over
+    # the sparse top-level Google fields, so once v7 enrichment runs the card +
+    # budget logic reflect a real price. luxury collapses to premium (the card
+    # band is 3-tier); falls back to the Google price_band when un-enriched.
+    _tier = attrs.get("price_tier")
+    _per = attrs.get("price_per_head_inr")
+    return RestaurantOut(
+        slug=doc["finderSlug"],
+        name=doc["name"],
+        area=doc.get("area", ""),
+        cuisines=doc.get("cuisines", []),
+        priceBand=_TIER_TO_BAND.get(_tier) or doc["priceBand"],
+        perHeadInr=_per if isinstance(_per, (int, float)) else doc.get("perHeadInr"),
+        rating=g.get("rating"),
+        reviewCount=g.get("reviewCount"),
+        photoUrl=photo_urls[0] if photo_urls else None,
+        bookingUrls=_booking_urls(doc),
+        signatureDishes=dishes,
+        whyLine=why_line(doc),
+        reason=doc.get("_alt_reason"),
+        distanceKm=round(dkm, 1) if isinstance(dkm, (int, float)) else None,
+    )
+
+
+# ── Layer 1 — base filter + relaxation hierarchy ──────────────────────
+
+
+# v3.1 — Common Indian area-name spelling variants. Google Maps tags
+# inconsistently (Bhayander vs Bhayandar, Bandstand vs Band Stand). When a
+# user types one variant, the regex below matches either form by inserting
+# alternation at the ambiguous character class.
+def _area_spelling_pattern(area: str) -> str:
+    """Return a regex that matches common Indian-area spelling variants.
+
+    Examples:
+      'mira bhayander' → 'mira\\s+bhayand[ae]r' (matches both 'bhayander'
+       and 'bhayandar' since Google Maps + community use both)
+      'bandstand'      → 'band\\s*stand' (matches both 'Bandstand' and
+       'Band Stand')
+
+    Falls through to a literal regex-escaped string when no known variant
+    rule applies.
+    """
+    import re as _re
+    s = area.lower().strip()
+
+    # Apply variant substitutions on the lowercased input, then re-escape.
+    # v3.2c — expanded to cover the common Mumbai naming inconsistencies.
+    SUBSTITUTIONS = [
+        # Mira-Bhayander cluster (Google tags both spellings inconsistently)
+        (r"bhayand[ae]r|mira\s+(bhayand[ae]r|road)", r"(?:bhayand[ae]r|mira(?:\s+road)?)"),
+        # Bandra family
+        (r"bandra\s*kurla|bkc", r"(?:bkc|bandra[\s-]+kurla(?:\s+complex)?|bandra\s+east)"),
+        (r"bandstand|band\s+stand", r"band\s*stand"),
+        (r"bandra\s+west|bandra\s+w\b|bandra-west", r"bandra[\s\-]*west"),
+        (r"bandra\s+east|bandra\s+e\b|bandra-east", r"bandra[\s\-]*east"),
+        # Khar family
+        (r"khar\s*danda|khardanda", r"khar[\s-]*danda"),
+        (r"khar\s+west|khar\s+w\b|khar-west", r"khar[\s\-]*west"),
+        (r"khar\s+east|khar\s+e\b|khar-east", r"khar[\s\-]*east"),
+        # Vile Parle / Parle
+        (r"vile\s+parle|parle(?:\s+east|\s+west)?", r"vile\s+parle"),
+        # Bandra/Andheri W/E common abbreviations
+        (r"andheri\s+west|andheri\s+w\b|andheri-west", r"andheri[\s\-]*west"),
+        (r"andheri\s+east|andheri\s+e\b|andheri-east", r"andheri[\s\-]*east"),
+        (r"borivali|borivli", r"boriv[ai]li"),
+        (r"goregaon|gorgaon|goregaoun", r"goreg[ao]on"),
+        # Lower Parel / Worli / Mahalakshmi typo variants
+        (r"mahalaxmi|mahalakshmi", r"mahala[xks]+hmi"),
+        # Lower Parel and Parel are DISTINCT neighbourhoods — never widen one
+        # into the other (audit M12). Most-specific first; bare "parel" anchors
+        # to the start of the area field so it won't substring-match "Lower
+        # Parel". Area is never relaxed, so this separation must hold.
+        (r"lower\s+parel|\blp\b", r"lower\s+parel"),
+        (r"^parel\b", r"^parel"),
+        # Powai variants
+        (r"powai|hiranandani", r"(?:powai|hiranandani)"),
+        # Versova/Juhu/JVPD/Lokhandwala
+        (r"jvpd|juhu", r"(?:jvpd|juhu)"),
+        (r"lokhandwala|lokhand", r"lokhand(?:wala)?"),
+        (r"versova|7\s+bungalows|four\s+bungalows", r"(?:versova|[47]\s+bungalows)"),
+        # Navi Mumbai
+        (r"navi\s+mumbai|new\s+mumbai", r"navi\s+mumbai"),
+        # NB: bare "kopar" substring-matched "GhatKOPAR" — leaked Vashi/Sanpada/
+        # Kharkopar (Navi Mumbai) into Ghatkopar. Anchor to Kopar Khairane.
+        (r"vashi|sanpada|kopar\s*khairane", r"(?:vashi|sanpada|kopar\s*khairane)"),
+        # Marine Lines / Drive / Fort family
+        (r"marine\s+(lines|drive)|m\s*lines", r"marine\s+(?:lines|drive)"),
+        # Kemps Corner / Walkeshwar variants
+        (r"kemps?\s+corner", r"kemps?\s+corner"),
+        (r"colaba|cuffe\s+parade", r"(?:colaba|cuffe\s+parade)"),
+        # Landmark → area-cluster aliases. Famous food streets that aren't a
+        # catalog "area" — map to the suburbs their restaurants actually live in.
+        # (Mohammed Ali Road biryani/kebab places are tagged Kalbadevi/Mandvi/
+        # Masjid Bandar/Umerkhadi/Bhendi Bazaar, never "Mohammed Ali Road".)
+        (r"mohamm?[ae]d\s+ali|minara\s+masjid|bhendi\s+baz|null\s+baz",
+         r"(?:kalbadevi|mandvi|masjid\s*bandar|umerkhadi|bhendi\s*baz|minara|null\s+baz|mumbai\s+central)"),
+        (r"linking\s+road|hill\s+road", r"bandra"),
+        (r"carter\s+road", r"bandra"),
+    ]
+    # If input has a known ambiguous variant, return the alt pattern. Otherwise,
+    # escape literally so unrelated regex chars don't blow up.
+    for trigger, replacement in SUBSTITUTIONS:
+        if _re.search(trigger, s):
+            return replacement
+    return _re.escape(area)
+
+
+# Umbrella mapping for specialty cuisines (used for relax_specialty).
+# TODO(v0-launch): expand from real specialty cluster analysis in Task 59.
+SPECIALTY_UMBRELLA = {
+    "malvani": ["malvani", "goan", "mangalorean", "coastal-indian"],
+    "goan": ["goan", "malvani", "coastal-indian"],
+    "mangalorean": ["mangalorean", "malvani", "coastal-indian"],
+    "mughlai": ["mughlai", "awadhi", "lucknowi"],
+    "awadhi": ["awadhi", "mughlai", "lucknowi"],
+    "bohri": ["bohri", "mughlai"],
+    "iranian-cafe": ["iranian-cafe", "parsi"],
+    "parsi": ["parsi", "iranian-cafe"],
+    "south-indian": ["south-indian", "chettinad", "hyderabadi"],
+    "chettinad": ["chettinad", "south-indian"],
+    "punjabi-dhaba": ["punjabi-dhaba", "north-indian"],
+}
+
+
+# Strong dessert/ice-cream intent words (NOT bare "cake"/"sweet"/"shake", which
+# are ambiguous). When present, restrict candidates to dessert-cuisine venues.
+_SWEET_INTENT_RE = re.compile(
+    r"\b(?:dessert|ice[\s-]*cream|icecream|gelato|falooda|kulfi|sundae|"
+    r"thick\s*shake|milk\s*shake|milkshake|frozen\s*yog[hu]rt|froyo|mithai)\b",
+    re.IGNORECASE,
+)
+# Matches Google's verbose dessert cuisine tags (Ice cream shop, Dessert
+# restaurant, Bakery, Cafe, etc.). Applied to the `cuisines` array, never the name.
+_SWEET_CUISINE_REGEX = (
+    r"ice[\s-]?cream|dessert|gelato|falooda|kulfi|bakery|cake|pastry|patisserie|"
+    r"\bcafe\b|café|sweet|mithai|frozen|waffle|creamery|chocolate|confection"
+)
+
+# Non-food / non-restaurant Google category markers. gosom/Google scrapes
+# occasionally tag a place whose category is clearly NOT an eatery (real estate,
+# gyms, salons, shops, banks, etc.). These docs pass the coarse cuisine pre-filter
+# and rank in food results — e.g. "Real Estate Builders & Construction Company"
+# ("What's Up Mumbai") ranked #2 for a pasta query. Exclude them.
+#
+# DANGER: this regex must NEVER catch a legit food category. Notes on the
+# carefully-bounded tokens below:
+#   - `store$` (anchored suffix) NOT bare `store` — so "Sweet shop", "Ice cream
+#     shop", "Coffee shop" stay (they end in "shop", not "store"), while
+#     "Hardware store"/"Electronics store" are caught. ("Grocery store"/
+#     "Supermarket" are deliberately non-food for a restaurant finder.)
+#   - `company$` (anchored) — catches "...Construction Company" but not a
+#     hypothetical "Company Bar" prefix.
+#   - `\bpark\b` word-boundary so "sparkling"/"parking" inside a name can't trip it.
+#   - `pharmac` covers pharmacy/pharmaceutical; `jewell` covers jewellery/jeweller.
+# Legit food markers (restaurant, cafe, bar, bakery, sweet, ice cream, dhaba,
+# mess, tiffin, hotel, food, mithai, …) are intentionally absent here.
+_NON_FOOD_CATEGORY_REGEX = (
+    r"real estate|builders|construction|gym|fitness|salon|spa|hospital|clinic|"
+    r"pharmac|chemist|bank|atm|school|college|hostel|pg |society|tower|apartment|"
+    r"residency|hardware|electronic|mobile|garment|boutique|jewell|optic|store$|"
+    r"supermarket|grocery|petrol|automobile|car repair|service center|temple|"
+    r"church|mosque|park\b|stadium|office|coworking|company$"
+)
+_NON_FOOD_CATEGORY_RE = re.compile(_NON_FOOD_CATEGORY_REGEX, re.IGNORECASE)
+
+# Non-RESTAURANT food SERVICES — they sell food but you can't go EAT there
+# (tiffin/dabba meal subscriptions, caterers). For "I want to eat <X>" a tiffin
+# service is the wrong answer — e.g. "gujarati thali" returned "Desi Savory
+# tiffin services". Dropped only when EVERY cuisine is one of these (so a real
+# "Gujarati restaurant" that ALSO lists "Tiffin center" still stays).
+_NON_RESTAURANT_SERVICE_RE = re.compile(
+    r"tiffin|dabba|\bcater(?:er|ing)", re.IGNORECASE
+)
+
+
+def _is_food_doc(doc: dict) -> bool:
+    """Backstop guard: return False ONLY when a doc's cuisines are ALL non-eatery
+    — every populated cuisine is either a clearly non-food category (real estate,
+    gym, …) OR a non-restaurant food service (tiffin/caterer). True otherwise.
+
+    Intentionally conservative — we keep on uncertainty:
+      - Empty / missing cuisines → True (unknown; let other signals rank it).
+      - Any cuisine that looks like a real eatery → True (mixed "Cafe, Hardware
+        store" / "Gujarati restaurant, Tiffin" stays; the real food tag wins).
+    Only a doc whose EVERY cuisine is non-food / non-restaurant is dropped.
+    """
+    cuisines = doc.get("cuisines") or []
+    cuisines = [c for c in cuisines if isinstance(c, str) and c.strip()]
+    if not cuisines:
+        return True  # unknown → don't over-exclude
+    for c in cuisines:
+        if not (_NON_FOOD_CATEGORY_RE.search(c) or _NON_RESTAURANT_SERVICE_RE.search(c)):
+            return True  # a genuine eatery cuisine → keep
+    return False  # every cuisine was non-food or a non-restaurant service → drop
+
+# P3.2 — Premium experience intent words (separate from the price axis in P3.1).
+# These signal a fine-dining/occasion venue request — NOT a price signal.
+# The broad regex covers ALL premium/experience words and is used to TRIGGER
+# the spread slate in recommend(). Only a subset (the narrow hard-gate below)
+# is used to prune the candidate pool via the serves_as gate.
+_PREMIUM_INTENT_RE = re.compile(
+    r"\b(?:fine[\s-]*dining|fine[\s-]*dine|romantic|date[\s-]*night|anniversary|"
+    r"special occasion|celebrat\w*|craft cocktail|cocktail bar|business dinner|"
+    r"upscale|rooftop|tasting menu|chef'?s table|intimate dinner)\b",
+    re.IGNORECASE,
+)
+
+# Only true "I want a fine-dining VENUE" words justify pruning the candidate
+# pool via the serves_as gate. Soft vibe words (romantic, date night,
+# anniversary, celebration) lift via the ranking's experience_fit/occasion_vibe
+# terms (already in scoring.py) but must NOT exclude non-premium-tagged docs.
+_FINE_DINING_GATE_RE = re.compile(
+    r"\b(?:fine[\s-]*dining|fine[\s-]*dine|tasting menu|chef'?s table|upscale|degustation)\b",
+    re.IGNORECASE,
+)
+
+# Stage C — intent → serves_as gate. Maps a query intent to the set of
+# serves_as tags a candidate must overlap. A dessert ask excludes a place whose
+# reviews say it's a savory bakery (serves_as=['bakery_savory']) even when its
+# Google cuisine tag 'Bakery' passed the coarse cuisine pre-filter — the
+# pav-bakery-for-dessert fix. Docs with NO serves_as (un-enriched) are kept.
+_INTENT_SERVES_AS = {
+    "dessert": {"dessert", "ice_cream", "bakery_sweet", "cafe", "drinks_bar"},
+    # P3.2 — premium experience intent maps to fine-dining and occasion venues.
+    # Includes cafe/drinks_bar because high-end cocktail bars and rooftop cafes
+    # are legitimate results for "date night" / "romantic dinner" queries.
+    "premium": {"fine_dining", "date_night", "special_occasion", "drinks_bar", "cafe"},
+}
+
+
+def intent_serves_as(q: StructuredQuery) -> set[str] | None:
+    """Return the allowed serves_as set for the query's intent, or None when
+    the query carries no gated intent.
+
+    Dessert takes precedence over premium when both somehow match (a dessert
+    place for a date is still a dessert venue first). Premium check is second.
+
+    Hard/soft split for premium:
+      HARD gate (_FINE_DINING_GATE_RE) — true venue-type words like "fine
+      dining", "tasting menu", "chef's table". These prune the candidate pool
+      to premium-tagged docs (un-enriched docs are kept).
+      SOFT words (_PREMIUM_INTENT_RE minus the hard set) — "romantic",
+      "date night", "anniversary", etc. These lift via the ranking's
+      experience_fit/occasion_vibe terms but must NOT prune the pool; a
+      "romantic dinner" should surface mid-tier gems, not only fine-dining
+      venues with an explicit premium tag.
+    """
+    if q.raw and _SWEET_INTENT_RE.search(q.raw):
+        return _INTENT_SERVES_AS["dessert"]
+    # Use the narrow hard-gate regex — soft vibe words fall through → None.
+    if q.raw and _FINE_DINING_GATE_RE.search(q.raw):
+        return _INTENT_SERVES_AS["premium"]
+    return None
+
+
+def apply_serves_as_gate(ranked: list[dict], allowed: set[str] | None) -> list[dict]:
+    """Drop candidates whose serves_as is present AND disjoint from `allowed`.
+    Keeps docs with empty/missing serves_as (un-enriched → unknown intent, don't
+    punish). No-op when `allowed` is None."""
+    if not allowed:
+        return ranked
+    kept = []
+    for d in ranked:
+        sa = set((d.get("attributes") or {}).get("serves_as") or [])
+        if not sa or (sa & allowed):
+            kept.append(d)
+    return kept
+
+
+def relax_sweet(filt: dict[str, Any]) -> dict[str, Any]:
+    """Drop the dessert-cuisine restriction — fallback for dessert-thin areas so
+    the engine widens rather than returning no_match."""
+    new_f = _deepcopy_filter(filt)
+    new_and = [
+        c for c in new_f.get("$and", [])
+        if not (isinstance(c, dict) and isinstance(c.get("cuisines"), dict)
+                and "$elemMatch" in c["cuisines"])
+    ]
+    if new_and:
+        new_f["$and"] = new_and
+    elif "$and" in new_f:
+        del new_f["$and"]
+    return new_f
+
+
+def build_base_filter(
+    q: StructuredQuery,
+    user_lat: float | None = None,
+    user_lng: float | None = None,
+) -> dict[str, Any]:
+    """Translate the StructuredQuery into a Mongo filter that enforces
+    Layer 1 hard constraints. Soft signals (mood, cuisine, audience) are
+    scored later — they DON'T filter here.
+
+    v3.2b: When the query is AREA-LESS and the request supplies user
+    lat/lng, add a bounding-box filter so the candidate pool only
+    includes places within ~8km. This prevents "biryani near me" at
+    Borivali from returning Thane (the soft distance penalty alone
+    can't beat very-high-trust far places)."""
+    f: dict[str, Any] = {"city": "mumbai", "status": "active"}
+
+    # Non-food exclusion — never surface real-estate / gym / salon / shop docs in
+    # food results. A doc is dropped only if its cuisines array contains a clearly
+    # non-food category (the `_is_food_doc` Python backstop additionally requires
+    # that NO food category be present before dropping — Mongo can't express that
+    # cheaply, so this clause is the cheap first cut and `_is_food_doc` is the
+    # precise post-query guard). NEVER relaxed.
+    f["$and"] = f.get("$and", []) + [{
+        "cuisines": {"$not": {"$elemMatch": {
+            "$regex": _NON_FOOD_CATEGORY_REGEX, "$options": "i",
+        }}}
+    }]
+
+    # Area — case-insensitive substring on area or subArea. NEVER relaxed.
+    # v3.1: Indian area names have common spelling variants that Google Maps
+    # tags inconsistently. Normalise to a pattern that matches both.
+    if q.area:
+        area_pattern = _area_spelling_pattern(q.area)
+        # Push the area OR-clause into $and rather than a top-level $or, so a
+        # second top-level $or added later (e.g. the area-less attr narrowing)
+        # can never silently clobber the area constraint (audit M13). Area is
+        # NEVER relaxed.
+        f["$and"] = f.get("$and", []) + [{
+            "$or": [
+                {"area": {"$regex": area_pattern, "$options": "i"}},
+                {"subArea": {"$regex": area_pattern, "$options": "i"}},
+            ]
+        }]
+
+    # Budget — perHeadInr ≤ budget × 1.2 tolerance. Allow docs with no perHeadInr
+    # through (data-coverage gap shouldn't drop everything).
+    if q.budget_max_per_head_inr:
+        ceiling = int(q.budget_max_per_head_inr * 1.2)
+        f["$and"] = f.get("$and", []) + [{
+            "$or": [
+                {"perHeadInr": {"$lte": ceiling}},
+                {"perHeadInr": {"$exists": False}},
+                {"perHeadInr": None},
+            ]
+        }]
+    # Budget FLOOR — "above ₹X / premium-only" minimum. Relaxable: docs with no
+    # perHeadInr still pass (coverage gap). Real premium enforcement is the
+    # Phase-4 price_fit ranking term; this only bites for docs that have a price.
+    if q.budget_min_per_head_inr:
+        floor = int(q.budget_min_per_head_inr * 0.8)  # 20% tolerance, mirrors ceiling's 1.2
+        f["$and"] = f.get("$and", []) + [{
+            "$or": [
+                {"perHeadInr": {"$gte": floor}},
+                {"perHeadInr": {"$exists": False}},
+                {"perHeadInr": None},
+            ]
+        }]
+
+    # Seating — split "sea_facing" (dedicated bool field) from other seating
+    # tags (seating_type enum). The old approach of putting "sea_facing" into
+    # the seating_type $in never matched anything — seating_type only carries
+    # table|bar|lounge|mixed|null. Fix: route sea_facing to its own bool field
+    # (relaxable — nulls/missing pass through for pre-enrichment docs), and
+    # keep the remaining tags on the original seating_type $in path.
+    if q.seating_required:
+        rest = [t for t in q.seating_required if t != "sea_facing"]
+        if rest:
+            f["$and"] = f.get("$and", []) + [{
+                "$or": [
+                    {"attributes.seating_type": {"$in": rest}},
+                    {"attributes.seating_type": {"$exists": False}},
+                    {"attributes.seating_type": None},
+                ]
+            }]
+        if "sea_facing" in q.seating_required:
+            f["$and"] = f.get("$and", []) + [{
+                "$or": [
+                    {"attributes.sea_facing": True},
+                    {"attributes.sea_facing": {"$exists": False}},
+                ]
+            }]
+
+    # Dietary strict — query set ⊆ doc.dietary_nuance set.
+    # Mongo $all = doc.dietary_nuance ⊇ query (i.e. doc contains every requested tag).
+    if q.dietary_strict:
+        f["attributes.dietary_nuance"] = {"$all": q.dietary_strict}
+
+    # Group size — doc.group_size_max ≥ requested. TODO(v0-launch): no such field
+    # exists on attributes today; treat as advisory. When schema gains it, switch
+    # to a hard filter.
+    # if q.group_size_exact:
+    #     f["attributes.group_size_max"] = {"$gte": q.group_size_exact}
+
+    # v3.1 — bar_required. Hard filter to venues that ARE a bar: either the
+    # enrichment flag attributes.bar=True, OR Google itself tags the cuisines as
+    # a bar/pub/brewery/lounge/... (so a real bar that isn't enriched still
+    # qualifies). NEVER relaxed — pub queries must return pub-type venues. The
+    # bar_fit SCORING term then ranks the dedicated bars first within this pool.
+    if q.bar_required:
+        from src.services.finder.scoring import BAR_CUISINE_RE
+        f.setdefault("$and", []).append({"$or": [
+            {"attributes.bar": True},
+            {"cuisines": {"$elemMatch": {"$regex": BAR_CUISINE_RE.pattern, "$options": "i"}}},
+        ]})
+
+    # Dessert/ice-cream intent → hard-filter the candidate pool to dessert-cuisine
+    # venues (matched against Google's verbose tags by regex — the parser's
+    # normalised 'Desserts' label never $in-matches 'Ice cream shop'). Without this,
+    # "ice cream in X" returns a high-trust bar/restaurant that happens to be nearby.
+    # Relaxable via relax_sweet so a dessert-thin area falls back instead of no_match.
+    if q.raw and _SWEET_INTENT_RE.search(q.raw):
+        f["$and"] = f.get("$and", []) + [{
+            "cuisines": {"$elemMatch": {"$regex": _SWEET_CUISINE_REGEX, "$options": "i"}}
+        }]
+
+    # v3.2 — When query is area-less but has specific dish/activity/specialty
+    # tokens, narrow the candidate pool at Mongo level. Otherwise the limit=100
+    # returns 100 random docs and the scorer can't find the actual matches
+    # buried elsewhere in the catalog. With area present, the area filter
+    # already does this narrowing implicitly.
+    if not q.area:
+        attr_or_clauses: list[dict] = []
+        if q.signature_dish_tokens:
+            attr_or_clauses.append(
+                {"attributes.signature_dishes": {"$in": q.signature_dish_tokens}}
+            )
+        if q.activity_tokens:
+            attr_or_clauses.append(
+                {"attributes.activities": {"$in": q.activity_tokens}}
+            )
+        if q.specialty_cuisine_token:
+            attr_or_clauses.append(
+                {"attributes.specialty_cuisine": q.specialty_cuisine_token}
+            )
+        if attr_or_clauses:
+            # Match docs that satisfy ANY of these specific-attribute filters.
+            # Use $and to combine with existing $or area patterns cleanly.
+            f["$and"] = f.get("$and", []) + [{"$or": attr_or_clauses}]
+
+        # v3.2b — area-less + user location → hard radius cutoff at 8km.
+        # Without this, very-high-trust far places (e.g. Thane biryani)
+        # beat closer mediocre places when the user explicitly asked for
+        # "near me". The soft distance penalty can't fight raw trust score.
+        if user_lat is not None and user_lng is not None:
+            from src.services.finder.scoring import DISTANCE_HARD_RADIUS_KM
+            # Approximate bounding box for ~8km at Mumbai's latitude.
+            # 1° lat = 111 km. 1° lng at 19°N = ~105 km.
+            lat_delta = DISTANCE_HARD_RADIUS_KM / 111.0
+            import math as _math
+            lng_delta = DISTANCE_HARD_RADIUS_KM / (111.0 * _math.cos(_math.radians(user_lat)))
+            # geo.coordinates is GeoJSON ordering: [lng, lat]
+            f["$and"] = f.get("$and", []) + [{
+                "geo.coordinates.0": {  # longitude
+                    "$gte": user_lng - lng_delta,
+                    "$lte": user_lng + lng_delta,
+                },
+                "geo.coordinates.1": {  # latitude
+                    "$gte": user_lat - lat_delta,
+                    "$lte": user_lat + lat_delta,
+                },
+            }]
+
+    return f
+
+
+def relax_budget(filt: dict[str, Any], factor: float = 1.5) -> dict[str, Any]:
+    """Expand every budget ceiling clause by `factor` (default 1.5 → +50%)."""
+    new_f = _deepcopy_filter(filt)
+    for clause in new_f.get("$and", []):
+        if not (isinstance(clause, dict) and clause.get("$or")):
+            continue
+        for sub in clause["$or"]:
+            ph = sub.get("perHeadInr") if isinstance(sub, dict) else None
+            if isinstance(ph, dict) and "$lte" in ph:
+                sub["perHeadInr"] = {"$lte": int(ph["$lte"] * factor)}
+    return new_f
+
+
+def relax_seating(filt: dict[str, Any]) -> dict[str, Any]:
+    """Add 'mixed' to the accepted seating_type values."""
+    new_f = _deepcopy_filter(filt)
+    new_and: list[dict[str, Any]] = []
+    for clause in new_f.get("$and", []):
+        if isinstance(clause, dict) and clause.get("$or"):
+            for sub in clause["$or"]:
+                st = sub.get("attributes.seating_type") if isinstance(sub, dict) else None
+                if isinstance(st, dict) and "$in" in st:
+                    if "mixed" not in st["$in"]:
+                        st["$in"] = list(st["$in"]) + ["mixed"]
+        new_and.append(clause)
+    if new_and:
+        new_f["$and"] = new_and
+    return new_f
+
+
+def relax_group_size(filt: dict[str, Any]) -> dict[str, Any]:
+    """Group size isn't a hard filter today; this is a no-op placeholder
+    so the relaxation hierarchy still reports the step when it's tried."""
+    # TODO(v0-launch): once attributes.group_size_max exists, expand the $gte by 2.
+    return _deepcopy_filter(filt)
+
+
+def relax_specialty(filt: dict[str, Any], q: StructuredQuery) -> dict[str, Any]:
+    """Broaden specialty_cuisine to the umbrella set (malvani → coastal-indian).
+
+    The base filter doesn't gate on specialty_cuisine today (it's a soft
+    signal in scoring) so this is also mostly a no-op for filter purposes —
+    we add it explicitly to widen the candidate pool when other relaxations
+    haven't helped.
+    """
+    new_f = _deepcopy_filter(filt)
+    if q.specialty_cuisine_token:
+        umbrella = SPECIALTY_UMBRELLA.get(q.specialty_cuisine_token, [q.specialty_cuisine_token])
+        # Add as a positive widener: docs whose specialty_cuisine ∈ umbrella OR null.
+        new_f["$and"] = new_f.get("$and", []) + [{
+            "$or": [
+                {"attributes.specialty_cuisine": {"$in": umbrella}},
+                {"attributes.specialty_cuisine": {"$exists": False}},
+                {"attributes.specialty_cuisine": None},
+            ]
+        }]
+    return new_f
+
+
+def relax_distance(
+    filt: dict[str, Any],
+    user_lat: float | None,
+    user_lng: float | None,
+    radius_km: float = 15.0,
+) -> dict[str, Any]:
+    """Widen the area-less near-me bounding box from the hard 8km cutoff to
+    `radius_km` (audit M10 / A4.3). NEVER relaxes a named area — this only
+    touches the geo bounding-box clause that build_base_filter adds for
+    AREA-LESS queries with user lat/lng. The soft distance penalty in scoring
+    still applies, so widening just lets 8–15km places into the pool to be
+    ranked (and penalised) rather than hard-excluded."""
+    new_f = _deepcopy_filter(filt)
+    if user_lat is None or user_lng is None:
+        return new_f
+    import math as _math
+    lat_delta = radius_km / 111.0
+    lng_delta = radius_km / (111.0 * _math.cos(_math.radians(user_lat)))
+    for clause in new_f.get("$and", []):
+        if isinstance(clause, dict) and "geo.coordinates.0" in clause:
+            clause["geo.coordinates.0"] = {
+                "$gte": user_lng - lng_delta, "$lte": user_lng + lng_delta,
+            }
+            clause["geo.coordinates.1"] = {
+                "$gte": user_lat - lat_delta, "$lte": user_lat + lat_delta,
+            }
+    return new_f
+
+
+def _deepcopy_filter(f: dict[str, Any]) -> dict[str, Any]:
+    """Cheap deep copy for our filter dicts (small, JSON-shaped)."""
+    import copy
+    return copy.deepcopy(f)
+
+
+async def _find_with_filter(
+    db: AsyncIOMotorDatabase, filt: dict[str, Any], limit: int = 100,
+    prioritize_cuisines: list[str] | None = None,
+) -> list[dict]:
+    """Fetch up to `limit` candidate docs. The base fetch has NO relevance sort
+    (Mongo natural order), so on a broad geo query the matching long-tail docs
+    can fall outside the cap and never get scored — e.g. "healthy near me"
+    missed the actual health-food spots. When the query carries a cuisine/
+    category intent, FIRST fetch the docs whose Google cuisine matches (so they
+    are guaranteed in the pool), then fill with the general fetch."""
+    if prioritize_cuisines:
+        pat = "|".join(re.escape(c) for c in prioritize_cuisines if c)
+        cfilt = _deepcopy_filter(filt)
+        cfilt["$and"] = cfilt.get("$and", []) + [
+            {"cuisines": {"$elemMatch": {"$regex": pat, "$options": "i"}}}
+        ]
+        matched = await db.finderrestaurants.find(cfilt).limit(limit).to_list(length=limit)
+        seen = {d["_id"] for d in matched}
+        general = await db.finderrestaurants.find(filt).limit(limit).to_list(length=limit)
+        return matched + [d for d in general if d["_id"] not in seen]
+    cursor = db.finderrestaurants.find(filt).limit(limit)
+    return await cursor.to_list(length=limit)
+
+
+# ── Confidence label derivation ────────────────────────────────────────
+
+
+def derive_confidence(score_breakdown: dict, relaxed_steps: list[str]) -> str:
+    """Pick one of: high-trust-multi-source | high-trust-single-source |
+    low-match | no_match | verified | community-light | public-only.
+
+    v3 confidence labels per spec — but we keep the existing Confidence Literal
+    in models/finder.py for backward compat, so callers map to one of:
+      verified | community-light | public-only | low-match | no_match
+    """
+    if relaxed_steps:
+        return "low-match"
+    # Heuristic: cross_source_consensus ≥ 0.66 (≥2 sources) + first_party_lift > 0
+    # → 'verified' (our closest analogue to high-trust-multi-source).
+    comps = score_breakdown.get("breakdown", {})
+    consensus = comps.get("cross_source_consensus", 0.0)
+    first_party = comps.get("first_party_lift", 0.0)
+    if consensus >= 0.66 and first_party > 0:
+        return "verified"
+    if consensus >= 0.66:
+        return "community-light"
+    return "public-only"
+
+
+def explain_why_not_top(rec: dict, top: dict, q: StructuredQuery) -> str:
+    """One-liner explaining the gap between this near-miss and the chosen top."""
+    bits: list[str] = []
+    rec_attrs = rec.get("attributes") or {}
+    top_attrs = top.get("attributes") or {}
+    rec_breakdown = (rec.get("_score") or {}).get("breakdown", {})
+    top_breakdown = (top.get("_score") or {}).get("breakdown", {})
+
+    # Budget — would be relaxable
+    rec_phi = rec.get("perHeadInr")
+    if q.budget_max_per_head_inr and rec_phi and rec_phi > int(q.budget_max_per_head_inr * 1.2):
+        bits.append(f"budget ≤ ₹{rec_phi}")
+
+    # Specialty
+    if (
+        q.specialty_cuisine_token
+        and rec_attrs.get("specialty_cuisine") != q.specialty_cuisine_token
+    ):
+        rec_spec = rec_attrs.get("specialty_cuisine") or "no specialty tag"
+        bits.append(f"specialty is {rec_spec}, you asked for {q.specialty_cuisine_token}")
+
+    # Dish coverage diff
+    rec_dm = rec_breakdown.get("dish_match", 0.0)
+    top_dm = top_breakdown.get("dish_match", 0.0)
+    if rec_dm < top_dm:
+        bits.append("fewer dish matches than the top pick")
+
+    # Negative signals
+    rec_neg = rec_breakdown.get("negative_signal_count", 0.0)
+    if rec_neg >= 2:
+        bits.append("multiple negative reviews flagged")
+
+    if not bits:
+        return "close but lower trust score"
+    return "; ".join(bits)
+
+
+# ── Supabase logging (singleton client + offloaded to a worker thread) ──
+# LAUNCH PERF: this used to create_client + insert SYNCHRONOUSLY on the event
+# loop every request — under concurrency it serialized all requests (seconds of
+# blocking). Now a reused singleton client and one asyncio.to_thread call keep
+# it off the loop. The recId is still awaited (the response needs it).
+_orch_sb = None
+
+
+def _orch_sb_client():
+    global _orch_sb
+    if _orch_sb is None:
+        sb_url = os.environ.get("SUPABASE_URL")
+        sb_key = os.environ.get("SUPABASE_SERVICE_KEY")
+        if not (sb_url and sb_key):
+            return None
+        from supabase import create_client
+        _orch_sb = create_client(sb_url, sb_key)
+    return _orch_sb
+
+
+def _log_recommendation_sync(device_id: str, payload: dict) -> int:
+    """All-synchronous Supabase work (reused client). Runs in a thread."""
+    sb = _orch_sb_client()
+    if sb is None:
+        return 0
+    try:
+        sel = sb.table("finder_users").select("id").eq("device_id", device_id).limit(1).execute()
+        if sel.data:
+            user_id = sel.data[0]["id"]
+        else:
+            user_id = sb.table("finder_users").insert({"device_id": device_id}).execute().data[0]["id"]
+        payload["user_id"] = user_id
+        res = sb.table("finder_recommendation_log").insert(payload).execute()
+        return res.data[0]["id"] if res.data else 0
+    except Exception as e:
+        log.warning("recommendation log write failed (%s) — returning recId=0", e)
+        return 0
+
+
+def _build_reclog_payload(device_id, session_id, q, candidates, pick_slug,
+                          backup_slugs, scores, confidence, no_match=False):
+    """Pure builder for the finder_recommendation_log row (testable, no I/O)."""
+    payload = {
+        "device_id": device_id,
+        "session_id": session_id,
+        "query_struct": q.model_dump(),
+        "language": q.language,
+        "raw_query": q.raw,
+        "candidate_ids": [c["finderSlug"] for c in candidates],
+        "chosen_id": pick_slug,
+        "backup_ids": backup_slugs,
+        "scores": scores,
+        "confidence": confidence,
+    }
+    if no_match:
+        payload["no_match"] = True
+    return payload
+
+
+async def _log_recommendation(
+    device_id: str,
+    q: StructuredQuery,
+    candidates: list[dict],
+    pick_slug: str | None,
+    backup_slugs: list[str],
+    scores: dict,
+    confidence: str,
+    no_match: bool = False,
+    session_id: str | None = None,
+) -> int:
+    """Write the recommendation event to finder_recommendation_log. Returns recId."""
+    payload = _build_reclog_payload(
+        device_id, session_id, q, candidates, pick_slug,
+        backup_slugs, scores, confidence, no_match,
+    )
+    return await asyncio.to_thread(_log_recommendation_sync, device_id, payload)
+
+
+def _no_match_response(
+    q: StructuredQuery,
+    rec_id: int,
+    *,
+    alternatives: list[dict] | None = None,
+    relaxed: list[str] | None = None,
+) -> RecommendResponse:
+    """Build the no_match response shape (pick=null + payload)."""
+    nm = explain_no_match(q)
+    alts = alternatives or []
+    return RecommendResponse(
+        pick=None,
+        backups=[],
+        why="",
+        confidence="no_match",  # type: ignore[arg-type]
+        query_struct=q,
+        recId=rec_id,
+        no_match=NoMatchPayload(**nm),
+        alternatives=[_to_out(a) for a in alts],
+        near_miss=[],
+        relaxed=relaxed or [],
+    )
+
+
+# ── Main entry ────────────────────────────────────────────────────────
+
+
+async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False) -> RecommendResponse:
+    # New request → clear the in-process first_party_lift cache
+    reset_first_party_cache()
+
+    # understand() does a blocking Anthropic call; run it off the event loop
+    # so concurrent requests don't serialize behind a single sync round-trip.
+    # When no_llm=True (X-Finder-No-LLM: 1 header from a user who declined AI
+    # consent), force the rules-only parse path regardless of FINDER_LLM_PARSE.
+    q = await asyncio.to_thread(understand, req.rawQuery, no_llm)
+
+    # A2.3 — city-wide search (audit finding H3). "best biryani in Mumbai"
+    # parses "mumbai" AS the area, producing an unmatchable area:regex("mumbai")
+    # filter (areas are suburbs like "Bandra West") → no_match. When the parsed
+    # area IS the city itself, clear it so build_base_filter applies no area
+    # constraint and ranks city-wide (distance penalty still applies if the
+    # request carries lat/lng). Also skip the GPS-area fallback below so an
+    # explicit "in Mumbai" intent isn't overridden by the user's location.
+    city_wide = bool(q.area and q.area.strip().lower() in _CITY_WIDE_SENTINELS)
+    if city_wide:
+        q = q.model_copy(update={"area": None})
+
+    if not city_wide and not q.area and req.context.area:
+        q = q.model_copy(update={"area": req.context.area})
+
+    # v3.2b — A3.1 session memory + follow-up merge.
+    # When sessionId is provided and the raw query reads like a refinement
+    # ("cheaper", "in X instead", "different one"), merge it with the
+    # previous turn's parsed query. Fresh queries pass through unchanged.
+    if req.sessionId:
+        from src.services.finder.session import (
+            detect_followup_signals, is_followup, merge_with_previous,
+            get_last_query, get_recent_picks,
+        )
+        signals = detect_followup_signals(req.rawQuery)
+        if is_followup(req.rawQuery, signals):
+            previous = await get_last_query(req.sessionId)
+            if previous:
+                q = merge_with_previous(q, previous, signals)
+                log.info(
+                    "session follow-up detected sid=%s signals=%s merged area=%s "
+                    "dish=%s budget=%s",
+                    req.sessionId[:8], signals, q.area,
+                    q.signature_dish_tokens, q.budget_max_per_head_inr,
+                )
+
+    db = _db()
+
+    # Phase A — hard filter pass.
+    # Pass user lat/lng so area-less queries hard-cutoff at 8km radius.
+    base_filter = build_base_filter(q, user_lat=req.context.lat, user_lng=req.context.lng)
+    docs = await _find_with_filter(
+        db, base_filter, limit=100, prioritize_cuisines=(q.cuisine_tokens or None),
+    )
+    # Python backstop — drop any non-restaurant doc the Mongo clause let through
+    # (e.g. legacy docs indexed before the exclusion clause shipped, or a doc
+    # whose only food-looking tag is actually a non-food marker). _is_food_doc
+    # keeps mixed/empty cuisines, so this never over-prunes real eateries.
+    docs = [d for d in docs if _is_food_doc(d)]
+
+    relaxed_steps: list[str] = []
+
+    if not docs:
+        # Walk the relaxation hierarchy. Drop ONE constraint at a time.
+        relaxations: list[tuple[str, dict[str, Any]]] = []
+        if q.budget_max_per_head_inr:
+            relaxations.append(("budget +50%", relax_budget(base_filter, factor=1.5)))
+        # A4.3 (audit M10) — for area-less near-me queries that hard-cut at 8km
+        # and found nothing, widen to 15km BEFORE loosening softer constraints.
+        # Never triggers for area-named queries (no geo bbox clause to widen).
+        if q.area is None and req.context.lat is not None and req.context.lng is not None:
+            relaxations.append((
+                "distance widened to 15km",
+                relax_distance(base_filter, req.context.lat, req.context.lng, 15.0),
+            ))
+        if q.seating_required:
+            relaxations.append(("seating += mixed", relax_seating(base_filter)))
+        if q.group_size_exact:
+            relaxations.append(("group ±2", relax_group_size(base_filter)))
+        if q.specialty_cuisine_token:
+            relaxations.append(("specialty broadened", relax_specialty(base_filter, q)))
+        if q.raw and _SWEET_INTENT_RE.search(q.raw):
+            relaxations.append(("dessert broadened", relax_sweet(base_filter)))
+
+        for step_name, relaxed_filter in relaxations:
+            docs = await _find_with_filter(db, relaxed_filter, limit=100)
+            docs = [d for d in docs if _is_food_doc(d)]
+            if docs:
+                relaxed_steps.append(step_name)
+                break
+
+    if not docs:
+        # Honest empty state — no candidates even after relaxation.
+        rec_id = await _log_recommendation(
+            device_id, q, [], None, [], {}, "no_match", no_match=True,
+            session_id=req.sessionId,
+        )
+        return _no_match_response(q, rec_id, alternatives=[], relaxed=relaxed_steps)
+
+    # Batch-prefetch first-party signal for ALL candidates in ONE Supabase
+    # query, off the event loop, before scoring (was up to 100 blocking
+    # per-doc round-trips on the loop — the real latency/throughput killer).
+    await asyncio.to_thread(prefetch_first_party, [d.get("finderSlug") for d in docs])
+
+    # Phase B — trust + Indian context scoring among survivors.
+    # v3.2: pass user lat/lng so near-me boost / distance penalty kick in
+    # when the PWA sends device location. Anonymous queries (no location)
+    # get a 0 distance factor — no behavioural change.
+    ranked = score_candidates(
+        docs, q,
+        user_lat=req.context.lat,
+        user_lng=req.context.lng,
+    )
+
+    # Stage C — serves_as intent gate. Refines the pool to places reviewers say
+    # are actually for this intent (kills the savory-bakery-for-dessert class).
+    # Relax (skip the gate) rather than return no_match if it empties the slate.
+    _allowed = intent_serves_as(q)
+    if _allowed:
+        gated = apply_serves_as_gate(ranked, _allowed)
+        if gated:
+            ranked = gated
+        else:
+            relaxed_steps.append("serves_as relaxed")
+
+    # v3.2 — Open-now post-filter (A2.2). When user said "tonight", "right
+    # now", "open now", "1 am", etc., we drop ranked picks that are
+    # explicitly closed. Docs with missing/unparseable hours stay (better to
+    # show a "maybe open" place than to drop 7% of the catalog).
+    if q.must_be_open_now:
+        from src.services.finder.open_hours import is_open_at
+        kept: list[dict] = []
+        for r in ranked:
+            hours = (r.get("sources") or {}).get("google", {}).get("openHours")
+            open_status = is_open_at(hours)
+            if open_status is False:
+                continue   # explicitly closed — drop
+            kept.append(r)  # True or None — keep
+        ranked = kept
+        if not ranked:
+            # Everything in the candidate pool is closed right now.
+            rec_id = await _log_recommendation(
+                device_id, q, [], None, [], {}, "no_match", no_match=True,
+                session_id=req.sessionId,
+            )
+            return _no_match_response(q, rec_id, alternatives=[], relaxed=relaxed_steps + ["open_now"])
+
+    top = ranked[0]
+    top_score_val = top["_score"]["score"]
+
+    scores_summary = {r["finderSlug"]: r["_score"] for r in ranked[:10]}
+
+    # Confidence floor — demand a real positive signal ONLY for SOFT asks
+    # (dish/specialty/activity are soft-scored, so a no-signal top pick would be
+    # a guess). Hard-filter asks (bar/seating/dietary) already guarantee every
+    # survivor matches, so a "bar in Worli" should return the best bar, not
+    # no_match (audit 2026-05-30 — bar-only queries were over-rejecting).
+    floor_strict = bool(
+        q.signature_dish_tokens or q.specialty_cuisine_token or q.activity_tokens
+    )
+    if not has_acceptable_match(top_score_val, floor_strict):
+        alternatives = ranked[:3]
+        rec_id = await _log_recommendation(
+            device_id, q, ranked, None,
+            [a["finderSlug"] for a in alternatives],
+            scores_summary, "no_match", no_match=True,
+            session_id=req.sessionId,
+        )
+        return _no_match_response(
+            q, rec_id, alternatives=alternatives, relaxed=relaxed_steps,
+        )
+
+    # Hero diversity — rotate the hero among the top near-equal matches (seeded
+    # by device + day) so a broad query doesn't show the same place to everyone.
+    band = _diversity_band(ranked, floor_strict)
+    pick = band[_pick_hero_index(device_id, _today_ist(), len(band))]
+    rest = [r for r in ranked if r is not pick]
+    from src.services.finder.card_enrich import fair_slate, premium_spread_slate
+    # Spread the slate across price tiers when the user expressed an experience
+    # but no explicit price (so they see the range); else the normal fair slate.
+    # Broadened trigger: soft experience words (_PREMIUM_INTENT_RE) or an
+    # occasion field trigger the spread even when intent_serves_as returns None
+    # (those soft words don't prune but should still show the price range).
+    _experience_q = bool(
+        (q.raw and _PREMIUM_INTENT_RE.search(q.raw))
+        or getattr(q, "occasion", None)
+        or intent_serves_as(q)
+    )
+    if getattr(q, "price_intent", None) is None and _experience_q:
+        backups = premium_spread_slate(pick, rest, q, k=3)
+    else:
+        backups = fair_slate(pick, rest, k=3)
+    # near_miss = honourable mentions NOT already shown as backups. diverse_alternates
+    # can reach past ranked[3], so a fixed ranked[3:6] slice could repeat a backup on
+    # the /finder results page — exclude the chosen backups by identity.
+    backup_ids = {id(b) for b in backups}
+    near_miss = [
+        NearMissCandidate(
+            slug=r["finderSlug"],
+            name=r["name"],
+            area=r.get("area", ""),
+            would_match_if=explain_why_not_top(r, pick, q),
+            score=r["_score"]["score"],
+        )
+        for r in rest if id(r) not in backup_ids
+    ][:3]  # 3 honourable mentions below the pick, disjoint from backups
+
+    confidence = derive_confidence(pick["_score"], relaxed_steps)
+    # explain() also does a blocking Anthropic call — offload it too.
+    why = await asyncio.to_thread(explain, pick, q)
+
+    rec_id = await _log_recommendation(
+        device_id, q, ranked,
+        pick["finderSlug"],
+        [b["finderSlug"] for b in backups],
+        scores_summary, confidence,
+        session_id=req.sessionId,
+    )
+
+    # v3.2b — write back to session (A3.1) so follow-up queries can refer
+    # back to the previous turn. Fails silently on Mongo error — session
+    # memory is a nice-to-have, never block scoring.
+    if req.sessionId:
+        from src.services.finder.session import append_to_session
+        await append_to_session(
+            req.sessionId, device_id, req.rawQuery, q, pick["finderSlug"],
+        )
+
+    return RecommendResponse(
+        pick=_to_out(pick),
+        backups=[_to_out(b) for b in backups],
+        why=why,
+        confidence=confidence,  # type: ignore[arg-type]
+        query_struct=q,
+        recId=rec_id,
+        near_miss=near_miss,
+        relaxed=relaxed_steps,
+    )

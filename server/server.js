@@ -7,10 +7,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(__dirname, '.env') });
 
 import http from 'http';
+import mongoose from 'mongoose';
 import { Server } from 'socket.io';
 import connectDB from './src/config/db.js';
 import app from './src/app.js';
 import { attachOrderSocket } from './src/sockets/order.socket.js';
+import { attachFinderSocket } from './src/sockets/finder.socket.js';
 import { setIO } from './src/sockets/io.js';
 import { setPrinterIo } from './src/services/printer.service.js';
 import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startInventoryAlertScanCron, startSessionCleanupCron, startAggregatorPollingCron, startAggregatorReconcileCron, startDynoStalePendingCron, startManualAvailabilityExpiryCron, startOrphanRecipeCleanupCron } from './src/services/cron.service.js';
@@ -60,6 +62,7 @@ async function setupRedisAdapter() {
 await setupRedisAdapter();
 setIO(io);
 attachOrderSocket(io);
+attachFinderSocket(io, { groupColl: () => mongoose.connection.db.collection('finder_groups') });
 setPrinterIo(io);
 
 connectDB().then(() => {

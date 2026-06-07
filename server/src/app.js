@@ -52,50 +52,52 @@ import brainExtensionRoutes from './routes/brainExtension.routes.js';
 import * as paymentWebhook from './controllers/payment.controller.js';
 import * as orderController from './controllers/order.controller.js';
 import { sanitizeBody } from './middleware/sanitize.js';
+import finderProxy from './routes/finder-proxy.js';
+import { getFinderLimitConfig, makeSseTracker } from './finder_limits.js';
 import { requireOrderQuota } from './middleware/planFeatures.js';
 import { brain } from './services/brainClient.js';
+import { redactPath } from './log_redact.js';
+import { isAllowedOrigin } from './cors_origin.js';
+import { resolveTrustProxy } from './trust_proxy.js';
 
 const app = express();
 
-// Required when running behind Nginx/reverse proxy so rate-limit and req.ip use X-Forwarded-For correctly
-app.set('trust proxy', 1);
+// Required when running behind Nginx/reverse proxy so rate-limit and req.ip use X-Forwarded-For correctly.
+// Hop count is configurable via TRUST_PROXY_HOPS env var (default 1). Set to the real number of proxy
+// hops in prod (e.g. Cloudflare-only=1, CF+LB=2) so XFF can't be spoofed to bypass per-IP rate limits.
+app.set('trust proxy', resolveTrustProxy());
 
-const ALLOWED_PORTS = [3000, 5173, 5174, 5175, 5176, 5177, 5178, 5179, 5180, 5181];
-/** WEBSITE_URL: marketing site (e.g. https://restrobomb.com) — for lead form CORS. Comma-separate for www + non-www. */
-const websiteUrls = (process.env.WEBSITE_URL || '')
-  .split(',')
-  .map((u) => u.trim())
-  .filter(Boolean);
-const allowedOrigins = [
-  process.env.CLIENT_URL,
-  process.env.PWA_URL,
-  ...websiteUrls,
-  ...(process.env.NODE_ENV !== 'production'
-    ? [...ALLOWED_PORTS.map((p) => `http://localhost:${p}`), ...ALLOWED_PORTS.map((p) => `http://127.0.0.1:${p}`)]
-    : []),
-].filter(Boolean);
-
-/** If set (e.g. restrobomb.com), allow any subdomain for PWA: restaurantname.restrobomb.com */
-const pwaDomain = process.env.PWA_DOMAIN ? process.env.PWA_DOMAIN.trim().toLowerCase() : null;
-
-function isAllowedOrigin(origin) {
-  if (!origin) return false;
-  if (allowedOrigins.includes(origin)) return true;
-  if (pwaDomain && origin) {
-    try {
-      const host = new URL(origin).hostname.toLowerCase();
-      if (host === pwaDomain || host.endsWith('.' + pwaDomain)) return true;
-    } catch (_) {}
-  }
-  return false;
-}
+// HTTP access logger — method, redacted-path, status, IP, latency.
+// NEVER logs: request body, Authorization header, or query string (PII).
+// Skips noisy health-check paths.
+app.use((req, res, next) => {
+  if (
+    req.path === '/healthz' ||
+    req.path === '/status' ||
+    req.path === '/api/v1/health' ||
+    req.path === '/api/v1/brain/health'
+  ) return next();
+  const start = Date.now();
+  res.on('finish', () => {
+    const ms = Date.now() - start;
+    console.log(JSON.stringify({
+      t: new Date().toISOString(),
+      method: req.method,
+      path: redactPath(req.originalUrl),
+      status: res.statusCode,
+      ip: req.ip,
+      ms,
+    }));
+  });
+  next();
+});
 
 app.use(
   helmet({
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'"],
+        scriptSrc: ["'self'"],
         styleSrc: ["'self'", "'unsafe-inline'"],
         imgSrc: ["'self'", 'data:', 'https:'],
         connectSrc: ["'self'"],
@@ -152,6 +154,78 @@ app.post(
 // Dyno aggregator webhooks: token-in-path auth (verifyDynoToken middleware).
 // Healthcheck is public; all other endpoints are gated by /:token.
 app.use('/api/v1/webhooks/aggregator', aggregatorWebhookRoutes);
+
+// Restaurant Finder pass-through proxy to Sling (:8080).
+// MUST mount before express.json() — http-proxy-middleware needs the raw
+// request stream to forward POST bodies; if express.json() runs first the
+// upstream proxy sees an empty body. Same constraint as the webhook routers
+// above.
+//
+// These endpoints are anonymous/public and each /recommend triggers ~2 Claude
+// Haiku calls in Sling, so they MUST be rate-limited here — they sit before the
+// global `limiter` (mount order), which would otherwise never see them.
+// Keyed on IP (the X-Finder-Device-Id header is client-controlled/spoofable).
+// express-rate-limit does NOT read the body, so this is safe before express.json().
+const finderMax = Math.max(20, parseInt(process.env.RATE_LIMIT_FINDER_MAX, 10) || 60);
+const finderLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: finderMax,
+  message: { error: 'Too many requests' },
+  standardHeaders: true,
+  skip: (req) => req.path === '/healthz' || req.path === '/status',
+});
+
+// Tighter per-endpoint limits for the expensive Finder paths.
+// Mount ORDER matters: express runs middleware in registration order, so the
+// specific /finder/recommend and /finder/concierge mounts below run BEFORE the
+// catch-all /finder mount further down. An IP-bouncing attacker defeats these
+// per-IP limits — the brain's global LLM cost-cap (FINDER_DAILY_LLM_TOKENS)
+// is the real wall.
+const _finderCfg = getFinderLimitConfig(process.env);
+
+// /finder/recommend — each call triggers ~2 LLM Haiku invocations in Sling.
+const recommendLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: _finderCfg.recommendMax,
+  standardHeaders: true,
+  message: { error: 'Too many requests' },
+});
+app.use('/finder/recommend', recommendLimiter);
+
+// /finder/concierge — runs a multi-turn LLM loop (streaming SSE).
+// Two guards: request-rate limit + per-IP concurrent-stream cap.
+const conciergeLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: _finderCfg.conciergeMax,
+  standardHeaders: true,
+  message: { error: 'Too many requests' },
+});
+const sseTracker = makeSseTracker(_finderCfg.sseMaxPerIp);
+function sseGuard(req, res, next) {
+  if (!sseTracker.acquire(req.ip)) {
+    return res.status(429).json({ error: 'too many concurrent streams' });
+  }
+  res.on('close', () => sseTracker.release(req.ip));
+  next();
+}
+app.use('/finder/concierge', conciergeLimiter, sseGuard);
+
+// Finder payloads are tiny query JSON. Since this mounts before express.json()
+// (the proxy needs the raw stream), there's no global body cap here — add a
+// best-effort Content-Length guard so an oversized POST isn't streamed to
+// Sling (audit M8). Chunked uploads without Content-Length still stream, but
+// the common abuse case (a large declared body) is rejected cheaply.
+const FINDER_MAX_BODY = 32 * 1024; // 32KB
+function finderBodyGuard(req, res, next) {
+  const len = parseInt(req.headers['content-length'] || '0', 10);
+  if (len > FINDER_MAX_BODY) {
+    return res.status(413).json({ error: 'payload too large' });
+  }
+  next();
+}
+// Catch-all for all /finder/* traffic — runs after the specific mounts above.
+app.use('/finder', finderLimiter, finderBodyGuard, finderProxy);
+
 // JSON body: 1MB global; 10MB only for upload-photo (base64 images)
 app.use((req, res, next) => {
   const limit = req.originalUrl?.includes('/upload-photo') ? '10mb' : '1mb';

@@ -14,6 +14,7 @@ __pycache__/
 *.pyc
 .worktrees/
 .superpowers/
+data/scraped/
 
 # Android print agent
 /print-agent-android/.gradle/
