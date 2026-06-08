@@ -1,0 +1,107 @@
+"""Plan 4 — diverse slate (MMR). Pure assembly helpers: given the ranked pool
+(each doc carrying its v2 `_score`), choose k backups that are individually
+relevant yet collectively varied across cuisine / price / vibe / area, measured
+against the hero and the already-chosen backups. Flag-gated by the caller."""
+from __future__ import annotations
+
+from src.services.finder.card_enrich import _tier  # 4-tier price (value0..luxury3), priceBand fallback
+
+# Facet weights sum to 1.0 → _facet_sim ∈ [0,1]. Calibration constants (spec §16).
+FACET_WEIGHTS = {"cuisine": 0.40, "price": 0.25, "vibe": 0.20, "area": 0.15}
+MMR_LAMBDA = 0.70  # relevance vs diversity; >0.5 keeps backups relevant first
+
+
+def _jaccard(a: set, b: set) -> float:
+    if not a or not b:
+        return 0.0
+    inter = len(a & b)
+    union = len(a | b)
+    return inter / union if union else 0.0
+
+
+def _norm_cuisines(doc: dict) -> set:
+    return {
+        c.lower().replace(" restaurant", "").strip()
+        for c in (doc.get("cuisines") or []) if c and str(c).strip()
+    }
+
+
+def _facets(doc: dict) -> dict:
+    attrs = doc.get("attributes") or {}
+    vibe = {str(v).lower().strip() for v in (attrs.get("ambience") or []) if v}
+    return {
+        "cuisine": _norm_cuisines(doc),
+        "price": _tier(doc),  # int 0..3
+        "vibe": vibe,
+        "area": (doc.get("area") or "").lower().strip(),
+    }
+
+
+def _facet_sim(a: dict, b: dict) -> float:
+    """Weighted facet similarity ∈ [0,1]. 1.0 = same on every facet."""
+    sim = FACET_WEIGHTS["cuisine"] * _jaccard(a["cuisine"], b["cuisine"])
+    pd = abs((a["price"] if a["price"] is not None else 1) - (b["price"] if b["price"] is not None else 1))
+    sim += FACET_WEIGHTS["price"] * max(0.0, 1.0 - pd / 3.0)
+    sim += FACET_WEIGHTS["vibe"] * _jaccard(a["vibe"], b["vibe"])
+    sim += FACET_WEIGHTS["area"] * (1.0 if a["area"] and a["area"] == b["area"] else 0.0)
+    return sim
+
+
+def _rel(doc: dict) -> float:
+    return float((doc.get("_score") or {}).get("score") or 0.0)
+
+
+def _diff_reason(hero_f: dict, cand: dict, cand_f: dict) -> str:
+    """Human label for WHY this backup is on the slate — the facet it differs
+    from the hero on most. Mirrors diverse_alternates' vocabulary."""
+    hp, cp = hero_f["price"], cand_f["price"]
+    if cp is not None and hp is not None and cp < hp:
+        return "cheaper"
+    if cp is not None and hp is not None and cp > hp:
+        return "splurge"
+    diff_cuis = cand_f["cuisine"] - hero_f["cuisine"]
+    if diff_cuis:
+        label = sorted(diff_cuis)[0]
+        return label or "also good"
+    if cand_f["vibe"] and not (cand_f["vibe"] & hero_f["vibe"]):
+        return sorted(cand_f["vibe"])[0]
+    if cand_f["area"] and cand_f["area"] != hero_f["area"]:
+        return f"in {cand.get('area')}"
+    return "also good"
+
+
+def mmr_diverse(hero: dict, candidates: list[dict], k: int = 3, lambda_: float = MMR_LAMBDA) -> list[dict]:
+    """Greedy MMR backups. Each step picks the candidate maximizing
+    `λ·rel_norm − (1−λ)·max_sim_to(hero ∪ chosen)`. Hero-excluded, slug-deduped,
+    each result tagged `_alt_reason`."""
+    hero_slug = hero.get("finderSlug")
+    seen: set = {hero_slug}
+    pool: list[dict] = []
+    for c in candidates:
+        s = c.get("finderSlug")
+        if s in seen:
+            continue
+        seen.add(s)
+        pool.append(c)
+    if not pool:
+        return []
+
+    smax = max((_rel(c) for c in pool), default=0.0) or 1.0
+    hero_f = _facets(hero)
+    chosen: list[dict] = []
+    chosen_f: list[dict] = [hero_f]
+    remaining = list(pool)
+
+    while remaining and len(chosen) < k:
+        best, best_mmr, best_f = None, None, None
+        for c in remaining:
+            cf = _facets(c)
+            max_sim = max((_facet_sim(cf, f) for f in chosen_f), default=0.0)
+            mmr = lambda_ * (_rel(c) / smax) - (1.0 - lambda_) * max_sim
+            if best_mmr is None or mmr > best_mmr:
+                best, best_mmr, best_f = c, mmr, cf
+        best["_alt_reason"] = _diff_reason(hero_f, best, best_f)
+        chosen.append(best)
+        chosen_f.append(best_f)
+        remaining.remove(best)
+    return chosen[:k]
