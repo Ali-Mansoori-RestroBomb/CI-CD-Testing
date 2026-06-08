@@ -34,6 +34,19 @@ function selectionToParams(sel) {
   return {};
 }
 
+/**
+ * Concrete window anchor for the picker's ‹ › stepping.
+ * Day/range selections are self-describing; a preset is only trusted once the server
+ * meta reflects THAT preset — otherwise the picker would step off the previous window
+ * during an in-flight selection change.
+ */
+function pickerResolved(sel, meta) {
+  if (sel?.kind === 'day' && sel.date) return { from: sel.date, to: sel.date };
+  if (sel?.kind === 'range' && sel.from && sel.to) return { from: sel.from, to: sel.to };
+  if (sel?.kind === 'preset' && meta && meta.preset === sel.preset) return { from: meta.from, to: meta.to };
+  return null;
+}
+
 export default function TodayReportCard({ restaurantId, segment, timezone }) {
   const [selection, setSelection] = useState(DEFAULT_SELECTION);
   const [data, setData] = useState(null);
@@ -83,7 +96,7 @@ export default function TodayReportCard({ restaurantId, segment, timezone }) {
   const picker = (
     <ReportDatePicker
       value={selection}
-      resolved={meta ? { from: meta.from, to: meta.to, mode: meta.mode } : null}
+      resolved={pickerResolved(selection, meta)}
       today={meta?.today || null}
       onChange={setSelection}
     />

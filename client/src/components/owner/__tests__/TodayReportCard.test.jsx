@@ -1,5 +1,5 @@
 import { render, screen, act } from '@testing-library/react';
-import { vi, describe, it, expect, beforeEach } from 'vitest';
+import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 
 vi.mock('../../../api/todayReport.js', () => ({ getTodaySummary: vi.fn() }));
 import { getTodaySummary } from '../../../api/todayReport.js';
@@ -21,6 +21,11 @@ function payload(meta) {
 }
 const TODAY_META = { mode: 'day', preset: 'today', from: '2026-06-08', to: '2026-06-08', days: 1, label: 'Today', isLive: true, today: '2026-06-08' };
 const PAST_META = { mode: 'day', preset: 'yesterday', from: '2026-06-07', to: '2026-06-07', days: 1, label: 'Yesterday', isLive: false, today: '2026-06-08' };
+
+// Flush the initial fetch's promise + React passive effects under fake timers.
+async function flushAsync() {
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+}
 
 describe('TodayReportCard', () => {
   beforeEach(() => { getTodaySummary.mockReset(); });
@@ -45,13 +50,26 @@ describe('TodayReportCard', () => {
     expect(await screen.findByText('No orders on Yesterday.')).toBeInTheDocument();
   });
 
-  it('does not poll for a past window', async () => {
-    getTodaySummary.mockResolvedValue(payload(PAST_META));
-    render(<TodayReportCard restaurantId="r1" segment="restro" />);
-    await screen.findByText('Yesterday report'); // initial fetch resolved + rendered
-    vi.useFakeTimers();
-    await act(async () => { vi.advanceTimersByTime(90_000); });
-    vi.useRealTimers();
-    expect(getTodaySummary).toHaveBeenCalledTimes(1);
+  describe('polling', () => {
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('polls every 30s for a live window', async () => {
+      getTodaySummary.mockResolvedValue(payload(TODAY_META));
+      render(<TodayReportCard restaurantId="r1" segment="restro" />);
+      await flushAsync();
+      expect(getTodaySummary).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(getTodaySummary).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not poll for a past window', async () => {
+      getTodaySummary.mockResolvedValue(payload(PAST_META));
+      render(<TodayReportCard restaurantId="r1" segment="restro" />);
+      await flushAsync();
+      expect(getTodaySummary).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
+      expect(getTodaySummary).toHaveBeenCalledTimes(1);
+    });
   });
 });
