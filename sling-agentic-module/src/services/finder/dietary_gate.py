@@ -49,6 +49,10 @@ def _one_tag_or(tag: str) -> dict:
         clause = {"$and": [clause, {"$nor": [
             {"cuisines": {"$elemMatch": {"$regex": _NON_VEG_PATTERN, "$options": "i"}}},
             {"name": {"$regex": _NON_VEG_PATTERN, "$options": "i"}},
+            # the v7 LLM's explicit 'serves meat' signal — trumps a stray
+            # 'pure veg options' review on an ambiguous-cuisine place (e.g. an
+            # 'American restaurant' that actually serves non-veg).
+            {"attributes.dietary_nuance": "has_meat_options"},
         ]}]}
     return clause
 
