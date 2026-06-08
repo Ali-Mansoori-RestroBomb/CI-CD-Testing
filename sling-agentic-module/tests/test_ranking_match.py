@@ -49,3 +49,21 @@ def test_match_strength_south_indian_lands_the_south_indian_place():
     q = StructuredQuery(raw="south indian in bandra", area="bandra", cuisine_tokens=["south indian"])
     assert match_strength(CAT["mysore-thatte-bandra"], q) >= 0.9
     assert match_strength(CAT["biryani-specialist-bandra"], q) <= 0.65
+
+
+def test_south_indian_fragment_does_not_leak_to_north_indian():
+    # I1 guard: 'indian' (a component of the cuisine_token) is NOT mined as a
+    # separate term, so a North-Indian (biryani) place gets 0 on 'south indian'.
+    from src.services.finder.ranking.match import query_food_terms, dish_centrality
+    q = StructuredQuery(raw="south indian in bandra", area="bandra", cuisine_tokens=["south indian"])
+    assert query_food_terms(q) == {"south indian"}
+    assert dish_centrality(CAT["biryani-specialist-bandra"], query_food_terms(q)) == 0.0
+
+
+def test_vibe_query_takes_vibe_path_not_food():
+    # I2 guard: occasion set + only vibe words in raw → must NOT route through the
+    # food path (which would give every doc match 0). A romantic place beats a loud one.
+    romantic = {"name": "R", "cuisines": ["Italian"], "attributes": {"ambience": ["romantic", "cozy"]}}
+    loud = {"name": "L", "cuisines": ["Italian"], "attributes": {"ambience": ["lively"], "dj": True}}
+    q = StructuredQuery(raw="romantic date night", area="bandra", occasion="date")
+    assert match_strength(romantic, q) > match_strength(loud, q)

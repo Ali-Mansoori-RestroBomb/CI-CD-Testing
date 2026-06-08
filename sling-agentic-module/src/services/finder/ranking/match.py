@@ -20,6 +20,11 @@ _STOP = {
     "and", "or", "of", "to", "place", "places", "spot", "spots", "restaurant",
     "restaurants", "food", "eat", "want", "looking", "show", "find", "around",
     "open", "now", "tonight", "today", "nearby", "cheap", "under", "rs",
+    # vibe / occasion / meal words — these are NOT food terms (the occasion is a
+    # separate axis), so don't let them route a vibe query through the food path.
+    "dinner", "lunch", "breakfast", "brunch", "date", "night", "solo", "romantic",
+    "family", "friends", "celebration", "drinks", "hangout", "vibe", "chill",
+    "lively", "quiet", "cozy", "aesthetic",
 }
 # minimal dish→cuisine inference for the 0.4 tier (extended in the parser plan)
 _DISH_CUISINE = {
@@ -30,14 +35,22 @@ _DISH_CUISINE = {
 
 
 def query_food_terms(q: StructuredQuery) -> set[str]:
-    """All food/cuisine relevance terms: structured tokens ∪ salient raw words."""
+    """All food/cuisine relevance terms: structured tokens ∪ salient raw words.
+
+    Raw words that are COMPONENTS of a multi-word structured token (e.g. 'south'
+    and 'indian' from the cuisine_token 'south indian') are NOT mined as separate
+    terms — otherwise the fragment 'indian' would leak-match a North-Indian place
+    and, in a sparse area with no real South-Indian place, return the wrong
+    cuisine instead of an honest no_match (full-token relevance lives in
+    cuisine_fit)."""
     terms = {t.lower() for t in (q.signature_dish_tokens or []) if t}
     terms |= {t.lower() for t in (q.cuisine_tokens or []) if t}
     if q.specialty_cuisine_token:
         terms.add(q.specialty_cuisine_token.lower())
+    component_words = {w for t in terms for w in t.split()}
     area = (q.area or "").lower()
     for w in re.findall(r"[a-z]+", (q.raw or "").lower()):
-        if len(w) >= 3 and w not in _STOP and w not in area:
+        if len(w) >= 3 and w not in _STOP and w not in area and w not in component_words:
             terms.add(w)
     return terms
 
