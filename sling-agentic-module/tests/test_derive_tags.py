@@ -83,6 +83,16 @@ def test_veg_and_nonveg_place_is_NOT_pure_veg():
     assert "pure_veg" not in out["dietary_nuance"]
 
 
+def test_meat_place_not_tagged_pure_veg_even_with_veg_review():
+    # SAFETY: a kebab place whose reviews mention 'pure veg options' must NOT be
+    # tagged pure_veg (the real Riah's Kebab Biryani bug).
+    doc = {"name": "Riah's Kebab Biryani", "cuisines": ["Kebab shop", "Biryani restaurant"],
+           "sources": {"google": {"reviews": [{"text": "great kebabs, also pure veg options available"}]}}}
+    out = derive_dietary(doc)
+    assert "pure_veg" not in out["dietary_nuance"]
+    assert "jain_available" not in out["dietary_nuance"]
+
+
 from src.ingest.derive_tags import derive_categories
 
 

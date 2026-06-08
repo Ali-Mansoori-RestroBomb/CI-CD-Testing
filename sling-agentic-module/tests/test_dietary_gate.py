@@ -78,3 +78,12 @@ def test_pure_veg_name_regex_rejects_jain_surname_nonveg():
     rx = _NAME_RX["pure_veg"]
     assert _re.search(rx, "Jain Chicken Center", _re.I) is None
     assert _re.search(rx, "Shudh Veg Bhojnalay", _re.I) is not None
+
+
+def test_veg_gate_carries_non_veg_exclusion_but_halal_does_not():
+    import json
+    # veg/jain/vegan gates must carry the $nor meat-exclusion net
+    assert "$nor" in json.dumps(_dietary_clause(StructuredQuery(raw="x", dietary_strict=["pure_veg"])))
+    assert "$nor" in json.dumps(_dietary_clause(StructuredQuery(raw="x", dietary_strict=["jain_available"])))
+    # halal is a MEAT diet — it must NOT get the veg meat-exclusion
+    assert "$nor" not in json.dumps(_dietary_clause(StructuredQuery(raw="x", dietary_strict=["halal_certified"])))

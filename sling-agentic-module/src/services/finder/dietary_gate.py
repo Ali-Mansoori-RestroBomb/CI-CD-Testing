@@ -22,6 +22,14 @@ _NAME_RX = {
 }
 
 
+# SAFETY override: a clearly-MEAT place (its cuisines/name) can NEVER satisfy a
+# veg/jain/vegan gate, regardless of a stray mis-tagged pure_veg signal on its
+# dietary_nuance. Defence-in-depth on top of the per-arm guards + the derive_tags
+# non-veg refusal (a review saying 'pure veg options' once mis-tagged a kebab place).
+_NON_VEG_PATTERN = r"\b(chicken|mutton|kebab|kabab|seafood|prawns?|crab|fish|meat|non[\s-]*veg)\b"
+_VEG_FAMILY = {"pure_veg", "jain_available", "vegan_options"}
+
+
 def _one_tag_or(tag: str) -> dict:
     ors: list[dict] = [
         {"attributes.dietary_nuance": tag},
@@ -36,7 +44,13 @@ def _one_tag_or(tag: str) -> dict:
     if tag == "jain_available":
         ors.append({"attributes.dietary_nuance": "pure_veg"})
         ors.append({"attributes.derived.dietary_nuance": "pure_veg"})
-    return {"$or": ors}
+    clause: dict = {"$or": ors}
+    if tag in _VEG_FAMILY:
+        clause = {"$and": [clause, {"$nor": [
+            {"cuisines": {"$elemMatch": {"$regex": _NON_VEG_PATTERN, "$options": "i"}}},
+            {"name": {"$regex": _NON_VEG_PATTERN, "$options": "i"}},
+        ]}]}
+    return clause
 
 
 def _dietary_clause(q: StructuredQuery) -> dict | None:

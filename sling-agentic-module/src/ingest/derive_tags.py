@@ -67,9 +67,11 @@ def derive_dietary(doc: dict) -> dict:
     name = (doc.get("name") or "")
     cuis = " ".join(str(c) for c in (doc.get("cuisines") or []))
     hay = f"{name} {cuis}"
-    # 'Non-Vegetarian' / 'Veg & Non-Veg' contains the 'vegetarian'/'veg' substring
-    # but is NOT a veg/jain kitchen — guard so we never tag it pure_veg/jain.
-    non_veg = bool(re.search(r"non[\s-]*veg", hay, re.I))
+    # A 'Non-Vegetarian' place, OR one whose name/cuisines clearly indicate MEAT
+    # (kebab/chicken/seafood/...), is NOT a veg/jain kitchen — guard so a stray
+    # 'pure veg options' review never tags it pure_veg/jain.
+    non_veg = bool(re.search(
+        r"non[\s-]*veg|\b(chicken|mutton|kebab|kabab|seafood|prawns?|crab|fish|meat)\b", hay, re.I))
 
     tags: set[str] = set()
     strong = False  # an explicit (non-review) signal
