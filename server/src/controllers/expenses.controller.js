@@ -18,6 +18,12 @@ function assertAccess(req) {
   return restaurantId;
 }
 
+/** Safely coerce a value to ObjectId or null (avoids Mongoose cast errors for test-injected string ids). */
+function toObjectIdOrNull(val) {
+  if (!val) return null;
+  return mongoose.Types.ObjectId.isValid(String(val)) ? new mongoose.Types.ObjectId(String(val)) : null;
+}
+
 export async function createExpense(req, res, next) {
   try {
     const restaurantId = assertAccess(req);
@@ -60,9 +66,9 @@ export async function createExpense(req, res, next) {
         staffId: b.spentBy?.staffId || null,
         name: b.spentBy?.name || recorderName, // defaults to the recorder
       },
-      recordedBy: { userId: req.user?.id || null, name: recorderName, role: req.user?.role || '' },
+      recordedBy: { userId: toObjectIdOrNull(req.user?.id), name: recorderName, role: req.user?.role || '' },
       // M1: every entry auto-approved. Threshold approval arrives in M2.
-      approval: { status: 'approved', by: req.user?.id || null, byName: recorderName, at: now, note: '' },
+      approval: { status: 'approved', by: toObjectIdOrNull(req.user?.id), byName: recorderName, at: now, note: '' },
       notes: b.notes || '',
       receiptUrl: b.receiptUrl || '',
     };
@@ -134,7 +140,7 @@ export async function voidExpense(req, res, next) {
     const reason = String(req.body?.reason || '').trim();
     const updated = await Expense.findOneAndUpdate(
       { _id: req.params.id, restaurantId, 'voided.isVoided': { $ne: true } },
-      { $set: { voided: { isVoided: true, by: req.user?.id || null, byName: req.user?.name || req.user?.email || '', at: new Date(), reason } } },
+      { $set: { voided: { isVoided: true, by: toObjectIdOrNull(req.user?.id), byName: req.user?.name || req.user?.email || '', at: new Date(), reason } } },
       { new: true }
     ).lean();
     if (!updated) return res.status(404).json({ error: 'Expense not found or already voided' });
