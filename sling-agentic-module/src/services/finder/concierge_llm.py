@@ -6,6 +6,10 @@ import os
 CHEAP = os.environ.get("CONCIERGE_MODEL", "gpt-4o-mini")
 SMART = os.environ.get("CONCIERGE_MODEL_SMART", "claude-haiku-4-5-20251001")
 _MAX_TOKENS = int(os.environ.get("CONCIERGE_MAX_TOKENS", "700"))
+# Fail fast on 429/timeout → the cost-guard degrade path takes over, instead of
+# LangChain sleeping on retry-after inside the async invoke and blocking the
+# event loop under a spike. Mirrors services/finder/llm_client._MAX_RETRIES.
+_MAX_RETRIES = int(os.environ.get("CONCIERGE_MAX_RETRIES", "0"))
 
 
 def _provider_of(model: str) -> str:
@@ -99,7 +103,7 @@ def build_concierge_llm(model: str):
         key = settings.anthropic_api_key or os.environ.get("ANTHROPIC_API_KEY")
         return ChatAnthropic(
             model=model, api_key=key,
-            max_tokens=_MAX_TOKENS, timeout=20,
+            max_tokens=_MAX_TOKENS, timeout=20, max_retries=_MAX_RETRIES,
         )
     from langchain_openai import ChatOpenAI
     # Same gotcha as the Anthropic path: .env loads into settings, NOT os.environ.
@@ -110,5 +114,5 @@ def build_concierge_llm(model: str):
            or os.environ.get("OPENAI_API_KEY"))
     return ChatOpenAI(
         model=model, base_url=base or None, api_key=key,
-        max_tokens=_MAX_TOKENS, timeout=20,
+        max_tokens=_MAX_TOKENS, timeout=20, max_retries=_MAX_RETRIES,
     )
