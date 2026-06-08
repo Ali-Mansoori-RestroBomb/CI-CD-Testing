@@ -79,10 +79,9 @@ def is_vague(q) -> bool:
     not raw-mined words — location names and stop-word neighbours would otherwise
     false-positive and suppress diversity on genuinely vague queries like
     'good place in Bandra'."""
-    from src.services.finder.ranking.match import query_food_terms
     # Structured food tokens: the exact signal match_strength uses for has_food.
-    # Raw-mined words from query_food_terms may include location names (Bandra,
-    # Andheri) which are not food signals, so we gate on the structured subset.
+    # (Raw-mined words would include location names like Bandra/Andheri, which are
+    # not food signals — so we gate on the structured subset, not query_food_terms.)
     structured_food = bool(
         getattr(q, "signature_dish_tokens", None)
         or getattr(q, "cuisine_tokens", None)
