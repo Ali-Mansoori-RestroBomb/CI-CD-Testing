@@ -67,6 +67,9 @@ def derive_dietary(doc: dict) -> dict:
     name = (doc.get("name") or "")
     cuis = " ".join(str(c) for c in (doc.get("cuisines") or []))
     hay = f"{name} {cuis}"
+    # 'Non-Vegetarian' / 'Veg & Non-Veg' contains the 'vegetarian'/'veg' substring
+    # but is NOT a veg/jain kitchen — guard so we never tag it pure_veg/jain.
+    non_veg = bool(re.search(r"non[\s-]*veg", hay, re.I))
 
     tags: set[str] = set()
     strong = False  # an explicit (non-review) signal
@@ -89,6 +92,12 @@ def derive_dietary(doc: dict) -> dict:
     # jain / vegan imply pure_veg
     if tags & {"jain_available", "vegan_options"}:
         tags.add("pure_veg")
+
+    # Safety-critical: a 'Non-Vegetarian' / 'Veg & Non-Veg' place is never a veg or
+    # jain kitchen, regardless of the 'vegetarian'/'veg' substring or implied tag.
+    if non_veg:
+        tags.discard("pure_veg")
+        tags.discard("jain_available")
 
     if not tags:
         return {"dietary_nuance": [], "dietary_confidence": None}

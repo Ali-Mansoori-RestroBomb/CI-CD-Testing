@@ -66,6 +66,23 @@ def test_non_veg_place_has_no_dietary_tag():
     assert out["dietary_confidence"] is None
 
 
+def test_non_vegetarian_restaurant_is_NOT_tagged_pure_veg():
+    # SAFETY: 'Non Vegetarian Restaurant' contains the 'vegetarian' substring but
+    # is a meat place — must never be tagged pure_veg/jain.
+    doc = {"name": "Khane Khas", "cuisines": ["Non Vegetarian Restaurant", "North Indian restaurant"],
+           "sources": {"google": {}}}
+    out = derive_dietary(doc)
+    assert "pure_veg" not in out["dietary_nuance"]
+    assert "jain_available" not in out["dietary_nuance"]
+
+
+def test_veg_and_nonveg_place_is_NOT_pure_veg():
+    doc = {"name": "Family Dhaba (Veg & Non-Veg)", "cuisines": ["Indian restaurant"],
+           "sources": {"google": {}}}
+    out = derive_dietary(doc)
+    assert "pure_veg" not in out["dietary_nuance"]
+
+
 from src.ingest.derive_tags import derive_categories
 
 
