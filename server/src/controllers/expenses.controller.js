@@ -3,6 +3,7 @@ import Expense from '../models/Expense.js';
 
 const VALID_TYPES = ['expense', 'withdrawal', 'deposit'];
 const VALID_MODES = ['cash', 'upi', 'card', 'bank', 'credit'];
+const VALID_APPROVAL_STATUSES = ['approved', 'pending', 'rejected'];
 
 function assertAccess(req) {
   const restaurantId = req.params.restaurantId;
@@ -24,12 +25,19 @@ export async function createExpense(req, res, next) {
 
     const amount = Number(b.amount);
     if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: 'amount must be greater than 0' });
+    if (amount > 10_000_000) return res.status(400).json({ error: 'amount exceeds the maximum of 10000000' });
 
     const paymentMode = String(b.paymentMode || '');
     if (!VALID_MODES.includes(paymentMode)) return res.status(400).json({ error: 'Invalid paymentMode' });
 
     if ((type === 'expense' || type === 'withdrawal') && !b.category) {
       return res.status(400).json({ error: 'category is required for an expense or withdrawal' });
+    }
+
+    let occurredAt = new Date();
+    if (b.occurredAt) {
+      occurredAt = new Date(b.occurredAt);
+      if (Number.isNaN(occurredAt.getTime())) return res.status(400).json({ error: 'Invalid occurredAt date' });
     }
 
     const recorderName = req.user?.name || req.user?.email || '';
@@ -39,7 +47,7 @@ export async function createExpense(req, res, next) {
       restaurantId,
       type,
       amount,
-      occurredAt: b.occurredAt ? new Date(b.occurredAt) : now,
+      occurredAt,
       category: b.category || null,
       subCategory: b.subCategory || '',
       paymentMode,
@@ -78,15 +86,29 @@ export async function listExpenses(req, res, next) {
 
     if (q.type && VALID_TYPES.includes(q.type)) match.type = q.type;
     if (q.paymentMode && VALID_MODES.includes(q.paymentMode)) match.paymentMode = q.paymentMode;
-    if (q.category) match.category = new mongoose.Types.ObjectId(String(q.category));
-    if (q.spentBy) match['spentBy.staffId'] = new mongoose.Types.ObjectId(String(q.spentBy));
-    if (q.approvalStatus) match['approval.status'] = q.approvalStatus;
+    if (q.category) {
+      if (!mongoose.Types.ObjectId.isValid(String(q.category))) return res.status(400).json({ error: 'Invalid category id' });
+      match.category = new mongoose.Types.ObjectId(String(q.category));
+    }
+    if (q.spentBy) {
+      if (!mongoose.Types.ObjectId.isValid(String(q.spentBy))) return res.status(400).json({ error: 'Invalid spentBy id' });
+      match['spentBy.staffId'] = new mongoose.Types.ObjectId(String(q.spentBy));
+    }
+    if (q.approvalStatus && VALID_APPROVAL_STATUSES.includes(String(q.approvalStatus))) match['approval.status'] = String(q.approvalStatus);
     if (q.includeVoided !== 'true') match['voided.isVoided'] = { $ne: true };
 
     if (q.from || q.to) {
       match.occurredAt = {};
-      if (q.from) match.occurredAt.$gte = new Date(`${q.from}T00:00:00.000Z`);
-      if (q.to) match.occurredAt.$lt = new Date(new Date(`${q.to}T00:00:00.000Z`).getTime() + 24 * 60 * 60 * 1000);
+      if (q.from) {
+        const d = new Date(`${String(q.from)}T00:00:00.000Z`);
+        if (Number.isNaN(d.getTime())) return res.status(400).json({ error: 'Invalid from date' });
+        match.occurredAt.$gte = d;
+      }
+      if (q.to) {
+        const d = new Date(`${String(q.to)}T00:00:00.000Z`);
+        if (Number.isNaN(d.getTime())) return res.status(400).json({ error: 'Invalid to date' });
+        match.occurredAt.$lt = new Date(d.getTime() + 24 * 60 * 60 * 1000);
+      }
     }
 
     const page = Math.max(1, Number(q.page) || 1);

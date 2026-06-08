@@ -52,4 +52,37 @@ describe('expenses.controller create', () => {
     const res = mockRes();
     await ctrl.createExpense(req, res, (e) => { /* assertAccess throws → caught by next */ assert.equal(e.status, 403); });
   });
+
+  it('rejects an invalid occurredAt with 400', async () => {
+    const res = mockRes();
+    await ctrl.createExpense(mockReq({ body: { type: 'deposit', amount: 100, paymentMode: 'cash', occurredAt: 'garbage' } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /occurredAt/i);
+  });
+
+  it('rejects an absurdly large amount with 400', async () => {
+    const res = mockRes();
+    await ctrl.createExpense(mockReq({ body: { type: 'deposit', amount: 50000000, paymentMode: 'cash' } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /maximum/i);
+  });
+});
+
+describe('expenses.controller listExpenses validation', () => {
+  let ctrl;
+  before(async () => { ctrl = await import('./expenses.controller.js'); });
+
+  it('rejects a malformed category id with 400 (not 500)', async () => {
+    const res = mockRes();
+    await ctrl.listExpenses(mockReq({ query: { category: 'not-an-id' } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /category id/i);
+  });
+
+  it('rejects a malformed from date with 400 (not 500)', async () => {
+    const res = mockRes();
+    await ctrl.listExpenses(mockReq({ query: { from: 'nope' } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /from date/i);
+  });
 });
