@@ -57,7 +57,11 @@ function todayInTZ(timeZone) {
   return new Date().toLocaleDateString('en-CA', { timeZone }); // 'YYYY-MM-DD'
 }
 
-const isYmd = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+const isYmd = (s) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  return m >= 1 && m <= 12 && d >= 1 && d <= new Date(Date.UTC(y, m, 0)).getUTCDate();
+};
 
 /** Add n calendar days to a 'YYYY-MM-DD' string (pure date math, TZ-agnostic). */
 function addDaysStr(ymd, n) {
@@ -104,7 +108,7 @@ const PRESET_LABELS = {
   this_month: 'This month', last_7: 'Last 7 days', last_30: 'Last 30 days',
 };
 const PRESETS = new Set(Object.keys(PRESET_LABELS));
-const MAX_RANGE_DAYS = 92;
+const MAX_RANGE_DAYS = 92; // ~1 quarter; caps aggregation cost on this un-gated endpoint
 
 /** Compute UTC [start,end), validate span, derive days/isLive. Returns { error } on bad input. */
 function finalizeWindow({ fromYmd, toYmd, mode, preset, label }, timezone, today) {
@@ -147,6 +151,7 @@ function resolveWindow(query, timezone) {
   if (query.from != null || query.to != null) {
     const fromYmd = String(query.from || '').trim();
     const toYmd = String(query.to || '').trim();
+    if (!fromYmd || !toYmd) return { error: 'Both from and to are required (YYYY-MM-DD)' };
     if (!isYmd(fromYmd) || !isYmd(toYmd)) return { error: 'Invalid date — expected YYYY-MM-DD' };
     if (fromYmd > toYmd) return { error: 'from must be on or before to' };
     const mode = fromYmd === toYmd ? 'day' : 'range';

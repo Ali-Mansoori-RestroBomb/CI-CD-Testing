@@ -340,6 +340,27 @@ describe('todayReport.controller getTodaySummary', () => {
     } finally { aggSpy.mock.restore(); sessSpy.mock.restore(); restSpy.mock.restore(); }
   });
 
+  it('?preset=this_week → range to-date starting Monday', async () => {
+    const restaurant = { _id: RID, segment: 'restro', timezone: 'Asia/Kolkata' };
+    const aggSpy = mock.method(Order, 'aggregate', async () => [{ totals:[],pipeline:[],byChannel:[],byPayment:[],hourly:[],byTimeSlot:[],topItems:[],deliveryStats:[] }]);
+    const sessSpy = mock.method(TableSession, 'find', () => findSelectLean([]));
+    const restSpy = mock.method(Restaurant, 'findById', () => findByIdSelectLean(restaurant));
+    try {
+      const res = mockRes();
+      await getTodaySummary(mockReq({ query: { preset: 'this_week' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 200);
+      const m = res.body.meta;
+      assert.equal(m.mode, 'range');
+      assert.equal(m.preset, 'this_week');
+      assert.equal(m.label, 'This week');
+      assert.equal(m.to, m.today);
+      // from is a Monday and on/before today
+      assert.ok(m.from <= m.today);
+      const dow = new Date(`${m.from}T00:00:00Z`).getUTCDay();
+      assert.equal(dow, 1); // Monday
+    } finally { aggSpy.mock.restore(); sessSpy.mock.restore(); restSpy.mock.restore(); }
+  });
+
   it('custom ?from&to → range, inclusive days', async () => {
     const restaurant = { _id: RID, segment: 'restro', timezone: 'Asia/Kolkata' };
     const aggSpy = mock.method(Order, 'aggregate', async () => [{ totals:[],pipeline:[],byChannel:[],byPayment:[],hourly:[],byTimeSlot:[],topItems:[],deliveryStats:[] }]);
