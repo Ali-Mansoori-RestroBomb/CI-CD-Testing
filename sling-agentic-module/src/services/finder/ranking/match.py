@@ -13,6 +13,7 @@ bypass relevance the way the v1 binary gate did.
 """
 import re
 from src.models.finder import StructuredQuery
+from src.ingest.derive_tags import enriched_or_derived
 
 # words that are never a food/cuisine signal — drop them from raw-term mining
 _STOP = {
@@ -56,9 +57,10 @@ def query_food_terms(q: StructuredQuery) -> set[str]:
 
 
 def _doc_dish_text(doc: dict) -> tuple[str, list[str], str]:
-    a = doc.get("attributes") or {}
-    must = (a.get("must_try_dish") or "").lower()
-    sigs = [str(s).lower() for s in (a.get("signature_dishes") or [])]
+    # Prefer the v7 LLM dish fields; fall back to the cost-free derived tags
+    # (Plan 2/3-A) so a place with thin enrichment still matches its dishes.
+    must = str(enriched_or_derived(doc, "must_try_dish") or "").lower()
+    sigs = [str(s).lower() for s in (enriched_or_derived(doc, "signature_dishes") or [])]
     cuis = " ".join(str(c) for c in (doc.get("cuisines") or [])).lower()
     return must, sigs, cuis
 

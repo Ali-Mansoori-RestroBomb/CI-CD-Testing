@@ -73,3 +73,24 @@ def test_vibe_query_takes_vibe_path_not_food():
     loud = {"name": "L", "cuisines": ["Italian"], "attributes": {"ambience": ["lively"], "dj": True}}
     q = StructuredQuery(raw="romantic date night", area="bandra", occasion="date")
     assert match_strength(romantic, q) > match_strength(loud, q)
+
+
+def test_dish_centrality_uses_derived_when_llm_absent():
+    # No v7 signature/must_try on attributes, but derive_tags wrote derived.must_try
+    doc = {
+        "name": "Lucky Biryani", "cuisines": ["Restaurant"],
+        "attributes": {"derived": {"must_try_dish": "chicken biryani",
+                                   "signature_dishes": ["chicken biryani", "raan"]}},
+    }
+    assert dish_centrality(doc, {"biryani"}) == 1.0   # via derived must_try (fuzzy)
+
+
+def test_dish_centrality_prefers_llm_over_derived():
+    doc = {
+        "name": "X", "cuisines": ["Restaurant"],
+        "attributes": {"must_try_dish": "dal makhani",                 # v7 LLM
+                       "derived": {"must_try_dish": "chicken biryani"}},  # derived
+    }
+    # LLM must_try is 'dal makhani' → 'biryani' should NOT score 1.0 off the derived field
+    assert dish_centrality(doc, {"dal makhani"}) == 1.0
+    assert dish_centrality(doc, {"biryani"}) < 1.0
