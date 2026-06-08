@@ -10,6 +10,7 @@ import { Link } from 'react-router-dom'
 import { useScore } from '../hooks/useScore'
 import { track } from '../lib/track'
 import { SettingsPanel } from '../components/finder/SettingsPanel'
+import { PlateEditor } from '../components/finder/PlateEditor'
 
 export default function MeRoute() {
   const s = useScore()
@@ -133,6 +134,16 @@ export default function MeRoute() {
               ⌖ wip
             </span>
           </button>
+        </div>
+
+        {/* Plate profile — dietary + allergen preferences, applied to every search */}
+        <div className="mt-10">
+          <p className="text-micro font-mono uppercase tracking-[0.22em] text-cream-dim mb-4">
+            ↓ plate profile
+          </p>
+          <div className="surface px-5 py-5">
+            <PlateEditor />
+          </div>
         </div>
 
         {/* Settings + data rights */}
