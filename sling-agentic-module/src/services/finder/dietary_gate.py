@@ -42,3 +42,27 @@ def _dietary_clause(q: StructuredQuery) -> dict | None:
     if not tags:
         return None
     return {"$and": [_one_tag_or(t) for t in tags]}
+
+
+import re
+
+
+def _has_explicit(doc: dict, tag: str) -> bool:
+    """True when the doc carries a DIRECT signal for `tag` (not the lenient
+    pure-veg fallback) — used to decide whether a 'confirm with staff' flag is
+    needed."""
+    a = doc.get("attributes") or {}
+    if tag in (a.get("dietary_nuance") or []) or tag in ((a.get("derived") or {}).get("dietary_nuance") or []):
+        return True
+    hay = f"{doc.get('name','')} {' '.join(str(c) for c in (doc.get('cuisines') or []))}"
+    rx = _CUISINE_RX.get(tag)
+    return bool(rx and re.search(rx, hay, re.I))
+
+
+def dietary_confirm(doc: dict, q: StructuredQuery) -> str | None:
+    """A 'confirm with staff' line when a strict diet was satisfied only via a
+    weak/lenient signal (today: Jain matched via pure-veg, not an explicit Jain
+    tag). None when the match is explicit or no strict diet was asked."""
+    if "jain_available" in (q.dietary_strict or []) and not _has_explicit(doc, "jain_available"):
+        return "Pure-veg here — confirm Jain (no onion/garlic) with staff."
+    return None

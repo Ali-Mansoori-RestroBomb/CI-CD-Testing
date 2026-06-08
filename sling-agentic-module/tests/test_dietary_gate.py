@@ -37,3 +37,23 @@ def test_jain_is_lenient_includes_pure_veg():
 def test_multiple_diets_are_anded():
     c = _dietary_clause(StructuredQuery(raw="x", dietary_strict=["pure_veg", "vegan_options"]))
     assert "$and" in c and len(c["$and"]) == 2
+
+
+from src.services.finder.dietary_gate import dietary_confirm
+
+
+def test_confirm_jain_when_matched_only_via_pure_veg():
+    q = StructuredQuery(raw="jain", dietary_strict=["jain_available"])
+    doc = {"name": "Sharma Veg", "cuisines": ["Vegetarian restaurant"],
+           "attributes": {"dietary_nuance": ["pure_veg"]}}
+    assert dietary_confirm(doc, q) is not None
+    doc2 = {"name": "Jain Bhojnalay", "cuisines": ["Vegetarian restaurant"],
+            "attributes": {"dietary_nuance": ["jain_available", "pure_veg"]}}
+    assert dietary_confirm(doc2, q) is None
+
+
+def test_no_confirm_for_pure_veg_query():
+    q = StructuredQuery(raw="veg", dietary_strict=["pure_veg"])
+    doc = {"name": "Sharma Veg", "cuisines": ["Vegetarian restaurant"],
+           "attributes": {"dietary_nuance": ["pure_veg"]}}
+    assert dietary_confirm(doc, q) is None

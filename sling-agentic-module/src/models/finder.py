@@ -220,6 +220,9 @@ class RestaurantOut(BaseModel):
     # 1 decimal, when the query carried GPS coords. None for anonymous / area-only
     # queries. Powers the card's "1.2 km away" line + near-me trust.
     distanceKm: Optional[float] = None
+    # Plan 3 — set when a strict diet (Jain) was matched via a weak signal; the
+    # PWA renders it as a 'confirm with staff' caption. None otherwise.
+    confirmDietary: Optional[str] = None
 
 class NoMatchPayload(BaseModel):
     headline: str

@@ -34,6 +34,7 @@ from src.services.finder.query_understanding import understand
 from src.services.finder.scoring import (
     reset_first_party_cache, score_candidates, prefetch_first_party,
 )
+from src.services.finder.dietary_gate import _dietary_clause, dietary_confirm
 
 import os as _os
 
@@ -636,10 +637,16 @@ def build_base_filter(
                 ]
             }]
 
-    # Dietary strict — query set ⊆ doc.dietary_nuance set.
-    # Mongo $all = doc.dietary_nuance ⊇ query (i.e. doc contains every requested tag).
+    # Dietary strict. v2: asymmetric union gate (LLM + derived + cuisine + name)
+    # so sparse diets (jain 2%) don't no_match everywhere and a non-veg place is
+    # never matched as veg. v1: the original hard dietary_nuance $all (unchanged).
     if q.dietary_strict:
-        f["attributes.dietary_nuance"] = {"$all": q.dietary_strict}
+        if _os.environ.get("FINDER_RANKING_V2") == "1":
+            _clause = _dietary_clause(q)
+            if _clause:
+                f["$and"] = f.get("$and", []) + [_clause]
+        else:
+            f["attributes.dietary_nuance"] = {"$all": q.dietary_strict}
 
     # Group size — doc.group_size_max ≥ requested. TODO(v0-launch): no such field
     # exists on attributes today; treat as advisory. When schema gains it, switch
@@ -1275,9 +1282,16 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
             req.sessionId, device_id, req.rawQuery, q, pick["finderSlug"],
         )
 
+    pick_out = _to_out(pick)
+    pick_out.confirmDietary = dietary_confirm(pick, q)
+    backups_out = []
+    for b in backups:
+        bo = _to_out(b)
+        bo.confirmDietary = dietary_confirm(b, q)
+        backups_out.append(bo)
     return RecommendResponse(
-        pick=_to_out(pick),
-        backups=[_to_out(b) for b in backups],
+        pick=pick_out,
+        backups=backups_out,
         why=why,
         confidence=confidence,  # type: ignore[arg-type]
         query_struct=q,
