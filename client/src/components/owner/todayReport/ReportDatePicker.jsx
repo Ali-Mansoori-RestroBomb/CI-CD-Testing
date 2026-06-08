@@ -3,10 +3,7 @@ import {
   presetToSelection, stepSelection, labelForRange, diffDaysInclusive, PRESETS,
 } from '../../../utils/reportDates.js';
 
-const PRESET_LABELS = {
-  today: 'Today', yesterday: 'Yesterday', this_week: 'This week',
-  this_month: 'This month', last_7: 'Last 7 days', last_30: 'Last 30 days',
-};
+// Client-side guard — must match MAX_RANGE_DAYS in server todayReport.controller.js
 const MAX_RANGE_DAYS = 92;
 
 /**
@@ -28,6 +25,10 @@ export default function ReportDatePicker({ value, resolved, today, onChange }) {
     document.addEventListener('mousedown', onDoc);
     document.addEventListener('keydown', onEsc);
     return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onEsc); };
+  }, [open]);
+
+  useEffect(() => {
+    if (open) { setFrom(''); setTo(''); setRangeErr(''); }
   }, [open]);
 
   const canStep = !!resolved && !!today;
@@ -71,6 +72,7 @@ export default function ReportDatePicker({ value, resolved, today, onChange }) {
 
       <button
         type="button" onClick={() => setOpen((o) => !o)}
+        aria-haspopup="dialog" aria-expanded={open}
         className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-3 py-1 text-sm font-medium text-gray-800 hover:bg-gray-50"
       >
         <span>{value?.label || 'Today'}</span>
@@ -86,7 +88,7 @@ export default function ReportDatePicker({ value, resolved, today, onChange }) {
       </button>
 
       {open && (
-        <div role="dialog" className="absolute right-0 top-9 z-20 w-64 rounded-xl border border-gray-100 bg-white p-3 shadow-lg">
+        <div role="dialog" aria-label="Date picker" className="absolute right-0 top-9 z-20 w-64 rounded-xl border border-gray-100 bg-white p-3 shadow-lg">
           <ul className="space-y-1">
             {PRESETS.map((p) => (
               <li key={p}>
@@ -94,7 +96,7 @@ export default function ReportDatePicker({ value, resolved, today, onChange }) {
                   type="button" onClick={() => pickPreset(p)}
                   className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-sm hover:bg-gray-50 ${activePreset === p ? 'font-semibold text-orange-600' : 'text-gray-700'}`}
                 >
-                  <span>{PRESET_LABELS[p]}</span>
+                  <span>{presetToSelection(p).label}</span>
                   {activePreset === p && <span aria-hidden>&#9679;</span>}
                 </button>
               </li>
@@ -103,11 +105,13 @@ export default function ReportDatePicker({ value, resolved, today, onChange }) {
 
           <div className="my-2 border-t border-gray-100" />
 
-          <label className="block text-xs font-medium text-gray-500">Pick a day</label>
-          <input
-            type="date" max={today || undefined} onChange={pickDay}
-            className="mt-1 w-full rounded-lg border border-gray-200 px-2 py-1 text-sm"
-          />
+          <label className="block text-xs font-medium text-gray-500">
+            Pick a day
+            <input
+              type="date" max={today || undefined} onChange={pickDay}
+              className="mt-1 w-full rounded-lg border border-gray-200 px-2 py-1 text-sm"
+            />
+          </label>
 
           <div className="my-2 border-t border-gray-100" />
 

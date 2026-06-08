@@ -36,7 +36,7 @@ describe('ReportDatePicker', () => {
 
   it('selecting a preset calls onChange', () => {
     const { onChange } = setup();
-    fireEvent.click(screen.getByText('Today'));          // open popover
+    fireEvent.click(screen.getByRole('button', { name: /today/i, expanded: false })); // open popover
     fireEvent.click(screen.getByText('Yesterday'));      // choose preset
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ kind: 'preset', preset: 'yesterday', unit: 'day' }));
   });
@@ -49,7 +49,7 @@ describe('ReportDatePicker', () => {
 
   it('rejects an invalid custom range', () => {
     const { onChange } = setup();
-    fireEvent.click(screen.getByText('Today'));          // open popover
+    fireEvent.click(screen.getByRole('button', { name: /today/i, expanded: false })); // open popover
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-06-08' } });
     fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-06-01' } });
     fireEvent.click(screen.getByText('Go'));
