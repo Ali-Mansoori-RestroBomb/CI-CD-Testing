@@ -35,6 +35,7 @@ from src.services.finder.scoring import (
     reset_first_party_cache, score_candidates, prefetch_first_party,
 )
 from src.services.finder.dietary_gate import _dietary_clause, dietary_confirm
+from src.services.finder.allergen_gate import _allergen_clause, allergen_confirm
 
 import os as _os
 
@@ -647,6 +648,14 @@ def build_base_filter(
                 f["$and"] = f.get("$and", []) + [_clause]
         else:
             f["attributes.dietary_nuance"] = {"$all": q.dietary_strict}
+
+    # Allergen avoid (medical, v2 only). Exclude places that COMMONLY USE an
+    # avoided allergen; docs with no allergen data still pass (flagged at the
+    # response). Never relaxed.
+    if _os.environ.get("FINDER_RANKING_V2") == "1":
+        _ac = _allergen_clause(q)
+        if _ac:
+            f["$and"] = f.get("$and", []) + [_ac]
 
     # Group size — doc.group_size_max ≥ requested. TODO(v0-launch): no such field
     # exists on attributes today; treat as advisory. When schema gains it, switch
@@ -1282,12 +1291,15 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
             req.sessionId, device_id, req.rawQuery, q, pick["finderSlug"],
         )
 
+    _allergen_msg = allergen_confirm(q)
     pick_out = _to_out(pick)
     pick_out.confirmDietary = dietary_confirm(pick, q)
+    pick_out.allergenConfirm = _allergen_msg
     backups_out = []
     for b in backups:
         bo = _to_out(b)
         bo.confirmDietary = dietary_confirm(b, q)
+        bo.allergenConfirm = _allergen_msg
         backups_out.append(bo)
     return RecommendResponse(
         pick=pick_out,
