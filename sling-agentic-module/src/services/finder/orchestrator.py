@@ -221,6 +221,7 @@ DIVERSITY_BAND_FRAC = 0.62   # within ~40% of the top score (a high-volume leade
 DIVERSITY_BAND_MAX = 4
 DIVERSITY_BAND_MAX_VAGUE = 7
 DIVERSITY_BAND_FRAC_VAGUE = 0.55
+GEM_ROTATE_N = 4  # vague-query gem rotation pool size
 
 
 def _diversity_band(ranked: list, floor_strict: bool, q=None) -> list:
@@ -1270,10 +1271,22 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
         or getattr(q, "occasion", None)
         or intent_serves_as(q)
     )
+    # Plan 4 — rotate the hidden-gem backup slot for VAGUE queries so a broad ask
+    # doesn't pin the same gem every time. Seeded by device+day (salted ":gem" so
+    # it doesn't lockstep with the hero index). Flag-gated; None elsewhere = today.
+    gem_override = None
+    if _os.environ.get("FINDER_RANKING_V2") == "1":
+        from src.services.finder.ranking.assemble import is_vague
+        if is_vague(q):
+            from src.services.finder.card_enrich import top_gems
+            gems = top_gems(pick, rest, n=GEM_ROTATE_N)
+            if gems:
+                gi = _pick_hero_index(f"{device_id}:gem", _today_ist(), len(gems))
+                gem_override = gems[gi]
     if getattr(q, "price_intent", None) is None and _experience_q:
-        backups = premium_spread_slate(pick, rest, q, k=3)
+        backups = premium_spread_slate(pick, rest, q, k=3, gem_override=gem_override)
     else:
-        backups = fair_slate(pick, rest, k=3)
+        backups = fair_slate(pick, rest, k=3, gem_override=gem_override)
     # near_miss = honourable mentions NOT already shown as backups. diverse_alternates
     # can reach past ranked[3], so a fixed ranked[3:6] slice could repeat a backup on
     # the /finder results page — exclude the chosen backups by identity.

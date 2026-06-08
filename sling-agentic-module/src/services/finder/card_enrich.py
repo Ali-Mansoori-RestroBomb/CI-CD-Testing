@@ -109,6 +109,22 @@ def _diversity_fill(hero: dict, candidates: list[dict], k: int) -> list[dict]:
     return diverse_alternates(hero, candidates, k=k)
 
 
+def top_gems(hero: dict, candidates: list[dict], n: int = 4) -> list[dict]:
+    """The top-n in-band hidden gems (gem_signal > 0, review count in band),
+    hero-excluded, sorted by gem_signal desc — the rotation pool for the gem
+    backup slot on vague queries."""
+    scored: list[tuple[float, dict]] = []
+    for c in candidates:
+        if c.get("finderSlug") == hero.get("finderSlug"):
+            continue
+        gem = float((c.get("attributes") or {}).get("gem_signal") or 0.0)
+        count = int(((c.get("sources") or {}).get("google") or {}).get("reviewCount") or 0)
+        if gem > 0.0 and _GEM_BAND_MIN <= count <= _GEM_BAND_MAX:
+            scored.append((gem, c))
+    scored.sort(key=lambda t: t[0], reverse=True)
+    return [c for _, c in scored[:n]]
+
+
 def _best_gem(hero: dict, candidates: list[dict]) -> dict | None:
     """Highest in-band gem_signal candidate (review count in [30,500],
     gem_signal > 0), excluding the hero. None if none qualify."""
@@ -131,16 +147,20 @@ def _is_gem(doc: dict) -> bool:
     return gem >= _GEM_WHY_THRESHOLD and _GEM_BAND_MIN <= int(count or 0) <= _GEM_BAND_MAX
 
 
-def fair_slate(hero: dict, candidates: list[dict], k: int = 3) -> list[dict]:
+def fair_slate(hero: dict, candidates: list[dict], k: int = 3, gem_override: dict | None = None) -> list[dict]:
     """diverse_alternates, but guarantee one hidden gem in the slate. Picks the
     best in-band gem first (reason 'a local gem'), then fills the remaining
     slots with diverse_alternates over the rest. When no gem qualifies — OR the
     hero is itself a gem (the guarantee is already met) — this is exactly
     diverse_alternates, so the slate keeps its 'different angle' diversity
-    instead of stacking a second gem."""
+    instead of stacking a second gem.
+
+    gem_override: when provided, use this doc as the gem slot instead of calling
+    _best_gem — allows the caller (orchestrator) to rotate the gem across vague
+    queries rather than always pinning the single top gem."""
     if _is_gem(hero):
         return _diversity_fill(hero, candidates, k=k)
-    gem = _best_gem(hero, candidates)
+    gem = gem_override if gem_override is not None else _best_gem(hero, candidates)
     if gem is None:
         return _diversity_fill(hero, candidates, k=k)
     gem["_alt_reason"] = "a local gem"
@@ -163,7 +183,7 @@ def _tier(doc: dict) -> int:
     return _PRICE_TIER.get((doc.get("priceBand") or "").lower(), 1)
 
 
-def premium_spread_slate(hero: dict, candidates: list[dict], q: object, k: int = 3) -> list[dict]:
+def premium_spread_slate(hero: dict, candidates: list[dict], q: object, k: int = 3, gem_override: dict | None = None) -> list[dict]:
     """Return a k-slate of backup candidates. When `q.price_intent` is set, the
     user has stated a price preference — delegate to `fair_slate` unchanged.
 
@@ -177,9 +197,13 @@ def premium_spread_slate(hero: dict, candidates: list[dict], q: object, k: int =
     (tagged "a local gem") so the cheaper/splurge slots cannot consume it with
     a different reason. Remaining slots after the gem + cheaper + splurge are
     filled by `diverse_alternates`. All results are hero-excluded and
-    slug-deduped."""
+    slug-deduped.
+
+    gem_override: forwarded to fair_slate (price_intent path) and used in the
+    gem-reservation block (no-price-intent path) instead of _best_gem, so a
+    rotated gem from the orchestrator is honoured in both code paths."""
     if getattr(q, "price_intent", None) is not None:
-        return fair_slate(hero, candidates, k=k)
+        return fair_slate(hero, candidates, k=k, gem_override=gem_override)
 
     hero_tier = _tier(hero)
     hero_slug = hero.get("finderSlug")
@@ -204,7 +228,7 @@ def premium_spread_slate(hero: dict, candidates: list[dict], q: object, k: int =
     # so it doesn't get consumed with a different reason (mirrors fair_slate's
     # gem-first approach). Skip when the hero is already a gem.
     if not _is_gem(hero):
-        gem = _best_gem(hero, pool)
+        gem = gem_override if gem_override is not None else _best_gem(hero, pool)
         if gem is not None:
             _add(gem, "a local gem")
 
