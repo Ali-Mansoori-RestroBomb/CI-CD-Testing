@@ -91,6 +91,16 @@ export function ConciergeCard({ rec, onReject }) {
               <p className="text-caption text-cream mt-1">🍽 {p.signatureDishes.join(' · ')}</p>
             )}
             {p.whyLine && <p className="text-caption text-cream-dim mt-1 italic">"{p.whyLine}"</p>}
+            {p.confirmDietary && (
+              <p className="text-micro text-flame mt-1 leading-snug">
+                ⚠ {p.confirmDietary}
+              </p>
+            )}
+            {p.allergenConfirm && (
+              <p className="text-micro text-flame mt-1 leading-snug">
+                ⚠ {p.allergenConfirm}
+              </p>
+            )}
           </div>
         </button>
         <div className="flex gap-2 px-4 py-3 flex-wrap">

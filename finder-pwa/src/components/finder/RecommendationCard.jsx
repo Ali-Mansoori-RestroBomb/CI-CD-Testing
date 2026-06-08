@@ -249,6 +249,18 @@ export function RecommendationCard({
           </p>
         </blockquote>
 
+        {/* Dietary / allergen safety captions — only rendered when present */}
+        {pick.confirmDietary && (
+          <p className="mt-4 text-micro text-flame leading-snug">
+            ⚠ {pick.confirmDietary}
+          </p>
+        )}
+        {pick.allergenConfirm && (
+          <p className="mt-2 text-micro text-flame leading-snug">
+            ⚠ {pick.allergenConfirm}
+          </p>
+        )}
+
         {/* Primary CTA — full width, dominant */}
         <button
           onClick={onTag}
