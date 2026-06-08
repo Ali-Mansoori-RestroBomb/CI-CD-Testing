@@ -6,6 +6,7 @@ backups that differ from the hero on one axis (cheaper / fancier / cuisine) so
 the alternates feel meaningful rather than next-in-rank.
 """
 import logging
+import os
 
 log = logging.getLogger("finder.card_enrich")
 
@@ -96,6 +97,18 @@ def diverse_alternates(hero: dict, candidates: list[dict], k: int = 3) -> list[d
     return chosen[:k]
 
 
+def _diversity_fill(hero: dict, candidates: list[dict], k: int) -> list[dict]:
+    """Plan 4: multi-facet MMR diversity when FINDER_RANKING_V2 is on, else the
+    legacy single-axis diverse_alternates. Imported lazily to avoid an import
+    cycle (assemble.py imports _tier from this module)."""
+    if k <= 0:
+        return []
+    if os.environ.get("FINDER_RANKING_V2") == "1":
+        from src.services.finder.ranking.assemble import mmr_diverse
+        return mmr_diverse(hero, candidates, k=k)
+    return diverse_alternates(hero, candidates, k=k)
+
+
 def _best_gem(hero: dict, candidates: list[dict]) -> dict | None:
     """Highest in-band gem_signal candidate (review count in [30,500],
     gem_signal > 0), excluding the hero. None if none qualify."""
@@ -126,13 +139,13 @@ def fair_slate(hero: dict, candidates: list[dict], k: int = 3) -> list[dict]:
     diverse_alternates, so the slate keeps its 'different angle' diversity
     instead of stacking a second gem."""
     if _is_gem(hero):
-        return diverse_alternates(hero, candidates, k=k)
+        return _diversity_fill(hero, candidates, k=k)
     gem = _best_gem(hero, candidates)
     if gem is None:
-        return diverse_alternates(hero, candidates, k=k)
+        return _diversity_fill(hero, candidates, k=k)
     gem["_alt_reason"] = "a local gem"
     rest = [c for c in candidates if c.get("finderSlug") != gem.get("finderSlug")]
-    fillers = diverse_alternates(hero, rest, k=max(0, k - 1))
+    fillers = _diversity_fill(hero, rest, k=max(0, k - 1))
     return ([gem] + fillers)[:k]
 
 
@@ -207,11 +220,11 @@ def premium_spread_slate(hero: dict, candidates: list[dict], q: object, k: int =
         best_splurge = max(splurge_pool, key=_rating)
         _add(best_splurge, "splurge")
 
-    # Fill remaining slots with diverse_alternates over the rest
+    # Fill remaining slots with diversity filler over the rest
     remaining_k = max(0, k - len(chosen))
     if remaining_k > 0:
         rest = [c for c in pool if c.get("finderSlug") not in chosen_slugs]
-        fillers = diverse_alternates(hero, rest, k=remaining_k)
+        fillers = _diversity_fill(hero, rest, k=remaining_k)
         for f in fillers:
             _add(f, f.get("_alt_reason", "also good"))
 
