@@ -35,6 +35,17 @@ from src.services.finder.scoring import (
     reset_first_party_cache, score_candidates, prefetch_first_party,
 )
 
+import os as _os
+
+
+def _pick_scorer():
+    """Flag-select the ranking core. v1 stays default; FINDER_RANKING_V2=1 → v2."""
+    if _os.environ.get("FINDER_RANKING_V2") == "1":
+        from src.services.finder.ranking.score_v2 import score_candidates_v2
+        return score_candidates_v2
+    return score_candidates
+
+
 log = logging.getLogger("finder.orchestrator")
 
 _mongo_client: AsyncIOMotorClient | None = None
@@ -1100,11 +1111,23 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
     # v3.2: pass user lat/lng so near-me boost / distance penalty kick in
     # when the PWA sends device location. Anonymous queries (no location)
     # get a 0 distance factor — no behavioural change.
-    ranked = score_candidates(
+    ranked = _pick_scorer()(
         docs, q,
         user_lat=req.context.lat,
         user_lng=req.context.lng,
     )
+
+    # v2 relevance floor: a food query whose best survivor barely matches the
+    # asked dish/cuisine is an honest no_match, not a confident wrong answer.
+    if _os.environ.get("FINDER_RANKING_V2") == "1" and ranked:
+        _top = ranked[0]["_score"]
+        _is_food = bool(q.signature_dish_tokens or q.cuisine_tokens or q.specialty_cuisine_token)
+        if _is_food and _top.get("match_strength", 1.0) < 0.30:
+            rec_id = await _log_recommendation(
+                device_id, q, ranked, None, [], {}, "no_match", no_match=True,
+                session_id=req.sessionId,
+            )
+            return _no_match_response(q, rec_id, alternatives=[], relaxed=relaxed_steps)
 
     # Stage C — serves_as intent gate. Refines the pool to places reviewers say
     # are actually for this intent (kills the savory-bakery-for-dessert class).
