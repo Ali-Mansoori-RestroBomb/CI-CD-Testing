@@ -3,7 +3,7 @@ with a given scorer fn, asserts a PROPERTY of the winner per labeled case.
 
 Usage (offline, default): python -m scripts.eval_ranking
 This is the calibration loop — extend CASES as new intents land."""
-import json, os
+import json, os, sys
 from pathlib import Path
 from src.models.finder import StructuredQuery
 
@@ -46,6 +46,8 @@ def run(scorer) -> list[dict]:
 
 
 def main():
+    if "--live" in sys.argv:
+        return all(r["pass"] for r in run_live())
     from src.services.finder.scoring import score_candidates as v1
     scorer = (lambda docs, q: __import__("src.services.finder.ranking.score_v2", fromlist=["score_candidates_v2"]).score_candidates_v2(docs, q)) \
         if os.environ.get("FINDER_RANKING_V2") == "1" else v1
@@ -55,6 +57,28 @@ def main():
         print(f"  {'PASS' if r['pass'] else 'FAIL'}  {r['label']}  -> {r['winner']}")
     print(f"\n{p}/{len(results)} passed")
     return p == len(results)
+
+
+def run_live(base="http://127.0.0.1:8080/finder/recommend"):
+    """Hit a running brain and check the same property assertions against the
+    REAL Bandra catalog. Run the brain with FINDER_RANKING_V2=1 to test v2."""
+    import json as _j, urllib.request as _u
+    checks = [
+        ("best biryani in bandra", lambda p: _has_dish(p, "biryani")),
+        ("south indian in bandra", lambda p: "south indian" in " ".join(p.get("cuisines") or []).lower()),
+    ]
+    out = []
+    for q, pred in checks:
+        body = _j.dumps({"rawQuery": q, "context": {"lat": 19.0596, "lng": 72.8295}}).encode()
+        req = _u.Request(base, data=body, method="POST",
+                         headers={"Content-Type": "application/json", "x-finder-device-id": "eval-live"})
+        with _u.urlopen(req, timeout=40) as r:
+            d = _j.loads(r.read())
+        p = d.get("pick") or {}
+        out.append({"q": q, "winner": p.get("name"), "pass": bool(p) and pred(p)})
+    for r in out:
+        print(f"  {'PASS' if r['pass'] else 'FAIL'}  {r['q']}  -> {r['winner']}")
+    return out
 
 
 if __name__ == "__main__":
