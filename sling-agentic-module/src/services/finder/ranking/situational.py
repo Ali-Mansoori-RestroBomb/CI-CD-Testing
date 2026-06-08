@@ -1,0 +1,24 @@
+"""situational(doc, q, lat, lng) — additive, ungated, BOUNDED reasons to surface
+a place regardless of cuisine fit: proximity, festival, first-party lift.
+(crowd / open-now land in a later plan.) Reuses scoring.py helpers. Spec §7.3."""
+from src.models.finder import StructuredQuery
+from src.services.finder.scoring import _distance_factor, _first_party_lift
+from src.services.finder.calendar import current_festival, festival_boost_for_doc
+
+SITUATIONAL_CAP = 4.0  # keep situational a nudge, never a dominator
+
+
+def situational(doc: dict, q: StructuredQuery, lat: float | None, lng: float | None) -> float:
+    a = doc.get("attributes") or {}
+
+    dist, _km = _distance_factor(doc, lat, lng)
+    if q.area and dist < 0:          # user named the area → don't penalise distance
+        dist = 0.0
+
+    festival_key = q.festival_token or current_festival()
+    fest = festival_boost_for_doc(festival_key, a)
+
+    fp = _first_party_lift(doc.get("finderSlug") or "")
+
+    total = dist + fest + fp
+    return max(-SITUATIONAL_CAP, min(SITUATIONAL_CAP, total))
