@@ -65,6 +65,13 @@ test('create → list → get → summary → void flow', async () => {
   expect(summary.body.total).toBe(800);
   expect(summary.body.byMode.cash.total).toBe(800);
 
+  // by-who breakdown groups by name even when staffId is null (M1)
+  expect(summary.body.bySpentBy[0].name).toBe('Cashy');
+  expect(summary.body.bySpentBy[0].staffId).toBeNull();
+  // detail fetch populates category
+  const one = await request(app()).get(`/x/expenses/${created.body._id}`);
+  expect(one.body.category.name).toBe('Rent');
+
   const voided = await request(app()).post(`/x/expenses/${created.body._id}/void`).send({ reason: 'duplicate' });
   expect(voided.status).toBe(200);
   expect(voided.body.voided.isVoided).toBe(true);
@@ -89,6 +96,12 @@ test('custom category create + archive', async () => {
   expect(arch.status).toBe(200);
   const list = await request(app()).get('/x/categories');
   expect(list.body.categories.find((c) => c.name === 'Festival Decor')).toBeUndefined(); // archived excluded
+});
+
+test('rejects a custom category that duplicates a global default name', async () => {
+  await seedGlobalExpenseCategories();
+  const res = await request(app('manager')).post('/x/categories').send({ name: 'Rent', kind: 'expense' });
+  expect(res.status).toBe(409);
 });
 
 // Exercises the REAL route file + its auth middleware composition.

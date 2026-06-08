@@ -111,7 +111,7 @@ describe('expenses.controller summary', () => {
       byType: [{ _id: 'expense', total: 900, count: 3 }, { _id: 'withdrawal', total: 500, count: 1 }],
       byMode: [{ _id: 'cash', total: 1400, count: 4 }],
       byCategory: [{ _id: 'c1', name: 'Rent', total: 800, count: 1 }],
-      bySpentBy: [{ _id: 's1', name: 'Mary', total: 1400, count: 4 }],
+      bySpentBy: [{ _id: { staffId: 's1', name: 'Mary' }, total: 1400, count: 4 }],
       grand: [{ _id: null, total: 1400, count: 4 }],
     }];
     const spy = mock.method(Expense, 'aggregate', async () => agg);
@@ -124,6 +124,8 @@ describe('expenses.controller summary', () => {
       assert.equal(res.body.byType.expense.total, 900);
       assert.equal(res.body.byMode.cash.total, 1400);
       assert.equal(res.body.byCategory[0].name, 'Rent');
+      assert.equal(res.body.bySpentBy[0].name, 'Mary');
+      assert.equal(res.body.bySpentBy[0].staffId, 's1');
     } finally { spy.mock.restore(); }
   });
 

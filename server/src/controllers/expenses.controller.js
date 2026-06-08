@@ -91,7 +91,7 @@ export async function createExpense(req, res, next) {
 export async function getExpense(req, res, next) {
   try {
     const restaurantId = assertAccess(req);
-    const exp = await Expense.findOne({ _id: req.params.id, restaurantId }).lean();
+    const exp = await Expense.findOne({ _id: req.params.id, restaurantId }).populate('category', 'name kind').lean();
     if (!exp) return res.status(404).json({ error: 'Expense not found' });
     res.json(exp);
   } catch (err) { next(err); }
@@ -195,7 +195,10 @@ export async function expensesSummary(req, res, next) {
             { $project: { c: 0 } },
             { $sort: { total: -1 } },
           ],
-          bySpentBy: [{ $group: { _id: '$spentBy.staffId', name: { $first: '$spentBy.name' }, total: { $sum: '$amount' }, count: { $sum: 1 } } }],
+          bySpentBy: [
+            { $group: { _id: { staffId: '$spentBy.staffId', name: '$spentBy.name' }, total: { $sum: '$amount' }, count: { $sum: 1 } } },
+            { $sort: { total: -1 } },
+          ],
           grand: [{ $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } }],
         },
       },
@@ -209,7 +212,7 @@ export async function expensesSummary(req, res, next) {
       byType: toMap(agg?.byType),
       byMode: toMap(agg?.byMode),
       byCategory: (agg?.byCategory || []).map((r) => ({ categoryId: r._id ? String(r._id) : null, name: r.name, total: r.total || 0, count: r.count || 0 })),
-      bySpentBy: (agg?.bySpentBy || []).map((r) => ({ staffId: r._id ? String(r._id) : null, name: r.name || 'Unknown', total: r.total || 0, count: r.count || 0 })),
+      bySpentBy: (agg?.bySpentBy || []).map((r) => ({ staffId: r._id?.staffId ? String(r._id.staffId) : null, name: r._id?.name || 'Unknown', total: r.total || 0, count: r.count || 0 })),
     });
   } catch (err) { next(err); }
 }
@@ -232,6 +235,8 @@ export async function createCategory(req, res, next) {
     const kind = String(req.body?.kind || '');
     if (!name) return res.status(400).json({ error: 'name is required' });
     if (!['expense', 'withdrawal'].includes(kind)) return res.status(400).json({ error: 'Invalid kind' });
+    const clashesDefault = await ExpenseCategory.findOne({ restaurantId: null, archived: { $ne: true }, name });
+    if (clashesDefault) return res.status(409).json({ error: 'A default category with that name already exists' });
     // Note: the unique index {restaurantId,name} is case-sensitive ('Rent' ≠ 'rent'); UI enforces canonical casing for M1.
     try {
       const created = await ExpenseCategory.create({ restaurantId, name, kind, isDefault: false, archived: false });
@@ -266,7 +271,13 @@ export async function uploadReceipt(req, res, next) {
     const ext = ALLOWED_RECEIPT_TYPES[req.file.mimetype];
     if (!ext) return res.status(400).json({ error: 'Unsupported file type' });
     const key = `expense-receipts/${restaurantId}/${Date.now()}-${crypto.randomUUID()}.${ext}`;
-    const url = await putPublicObject({ key, body: req.file.buffer, contentType: req.file.mimetype });
+    let url;
+    try {
+      url = await putPublicObject({ key, body: req.file.buffer, contentType: req.file.mimetype });
+    } catch (e) {
+      if (/storage/i.test(e.message || '')) return res.status(503).json({ error: 'Receipt storage is not configured' });
+      throw e;
+    }
     res.status(201).json({ url });
   } catch (err) { next(err); }
 }
