@@ -168,7 +168,7 @@ async def run_concierge(message, history, context, device_id, session_id):
 
     # GR-2: Input scope / moderation guard — refuse clearly off-topic or abusive
     # messages WITHOUT making an LLM call (zero cost, zero latency).
-    if not is_in_scope(message):
+    if not is_in_scope(message, has_history=bool(history)):
         yield sse_event("token", {"text": "I'm your Mumbai food guide — tell me where/what you want to eat! e.g. 'romantic dinner in Bandra under ₹1500' or 'best biryani near me'."})
         yield sse_event("done", {})
         return
