@@ -1,5 +1,8 @@
 import mongoose from 'mongoose';
+import crypto from 'crypto';
 import Expense from '../models/Expense.js';
+import ExpenseCategory from '../models/ExpenseCategory.js';
+import { putPublicObject } from '../services/storage.service.js';
 
 const VALID_TYPES = ['expense', 'withdrawal', 'deposit'];
 const VALID_MODES = ['cash', 'upi', 'card', 'bank', 'credit'];
@@ -136,5 +139,109 @@ export async function voidExpense(req, res, next) {
     ).lean();
     if (!updated) return res.status(404).json({ error: 'Expense not found or already voided' });
     res.json(updated);
+  } catch (err) { next(err); }
+}
+
+export async function expensesSummary(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    const q = req.query || {};
+    const match = {
+      restaurantId: new mongoose.Types.ObjectId(restaurantId),
+      'voided.isVoided': { $ne: true },
+      'approval.status': 'approved',
+    };
+    if (q.from || q.to) {
+      match.occurredAt = {};
+      if (q.from) match.occurredAt.$gte = new Date(`${q.from}T00:00:00.000Z`);
+      if (q.to) match.occurredAt.$lt = new Date(new Date(`${q.to}T00:00:00.000Z`).getTime() + 24 * 60 * 60 * 1000);
+    }
+    if (q.type && VALID_TYPES.includes(q.type)) match.type = q.type;
+
+    const [agg] = await Expense.aggregate([
+      { $match: match },
+      {
+        $facet: {
+          byType: [{ $group: { _id: '$type', total: { $sum: '$amount' }, count: { $sum: 1 } } }],
+          byMode: [{ $group: { _id: '$paymentMode', total: { $sum: '$amount' }, count: { $sum: 1 } } }],
+          byCategory: [
+            { $group: { _id: '$category', total: { $sum: '$amount' }, count: { $sum: 1 } } },
+            { $lookup: { from: 'expensecategories', localField: '_id', foreignField: '_id', as: 'c' } },
+            { $addFields: { name: { $ifNull: [{ $arrayElemAt: ['$c.name', 0] }, 'Uncategorised'] } } },
+            { $project: { c: 0 } },
+            { $sort: { total: -1 } },
+          ],
+          bySpentBy: [{ $group: { _id: '$spentBy.staffId', name: { $first: '$spentBy.name' }, total: { $sum: '$amount' }, count: { $sum: 1 } } }],
+          grand: [{ $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } }],
+        },
+      },
+    ]);
+
+    const toMap = (rows) => Object.fromEntries((rows || []).map((r) => [r._id || 'unknown', { total: r.total || 0, count: r.count || 0 }]));
+    const grand = agg?.grand?.[0] || {};
+    res.json({
+      total: grand.total || 0,
+      count: grand.count || 0,
+      byType: toMap(agg?.byType),
+      byMode: toMap(agg?.byMode),
+      byCategory: (agg?.byCategory || []).map((r) => ({ categoryId: r._id ? String(r._id) : null, name: r.name, total: r.total || 0, count: r.count || 0 })),
+      bySpentBy: (agg?.bySpentBy || []).map((r) => ({ staffId: r._id ? String(r._id) : null, name: r.name || 'Unknown', total: r.total || 0, count: r.count || 0 })),
+    });
+  } catch (err) { next(err); }
+}
+
+export async function listCategories(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    const rows = await ExpenseCategory.find({
+      archived: { $ne: true },
+      $or: [{ restaurantId: null }, { restaurantId }],
+    }).sort({ kind: 1, name: 1 }).lean();
+    res.json({ categories: rows });
+  } catch (err) { next(err); }
+}
+
+export async function createCategory(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    const name = String(req.body?.name || '').trim();
+    const kind = String(req.body?.kind || '');
+    if (!name) return res.status(400).json({ error: 'name is required' });
+    if (!['expense', 'withdrawal'].includes(kind)) return res.status(400).json({ error: 'Invalid kind' });
+    try {
+      const created = await ExpenseCategory.create({ restaurantId, name, kind, isDefault: false, archived: false });
+      res.status(201).json(created);
+    } catch (e) {
+      if (e.code === 11000) return res.status(409).json({ error: 'A category with that name already exists' });
+      throw e;
+    }
+  } catch (err) { next(err); }
+}
+
+export async function archiveCategory(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    // Only a restaurant's own categories may be archived (global defaults are shared).
+    const updated = await ExpenseCategory.findOneAndUpdate(
+      { _id: req.params.id, restaurantId },
+      { $set: { archived: true } },
+      { new: true }
+    ).lean();
+    if (!updated) return res.status(404).json({ error: 'Category not found' });
+    res.json(updated);
+  } catch (err) { next(err); }
+}
+
+const ALLOWED_RECEIPT_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };
+
+export async function uploadReceipt(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+    const ext = ALLOWED_RECEIPT_TYPES[req.file.mimetype];
+    if (!ext) return res.status(400).json({ error: 'Unsupported file type' });
+    const key = `expense-receipts/${restaurantId}/${Date.now()}-${crypto.randomUUID()}.${ext}`;
+    const url = await putPublicObject({ key, body: req.file.buffer, contentType: req.file.mimetype });
+    res.status(201).json({ url });
   } catch (err) { next(err); }
 }

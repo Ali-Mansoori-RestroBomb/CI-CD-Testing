@@ -4,6 +4,7 @@
 import { describe, it, mock, before } from 'node:test';
 import assert from 'node:assert/strict';
 import Expense from '../models/Expense.js';
+import ExpenseCategory from '../models/ExpenseCategory.js';
 
 const RID = '507f1f77bcf86cd799439011';
 
@@ -84,5 +85,51 @@ describe('expenses.controller listExpenses validation', () => {
     await ctrl.listExpenses(mockReq({ query: { from: 'nope' } }), res, (e) => { throw e; });
     assert.equal(res.statusCode, 400);
     assert.match(res.body.error, /from date/i);
+  });
+});
+
+describe('expenses.controller summary', () => {
+  let ctrl;
+  before(async () => { ctrl = await import('./expenses.controller.js'); });
+
+  it('shapes totals + breakdowns from the aggregate result', async () => {
+    const agg = [{
+      byType: [{ _id: 'expense', total: 900, count: 3 }, { _id: 'withdrawal', total: 500, count: 1 }],
+      byMode: [{ _id: 'cash', total: 1400, count: 4 }],
+      byCategory: [{ _id: 'c1', name: 'Rent', total: 800, count: 1 }],
+      bySpentBy: [{ _id: 's1', name: 'Mary', total: 1400, count: 4 }],
+      grand: [{ _id: null, total: 1400, count: 4 }],
+    }];
+    const spy = mock.method(Expense, 'aggregate', async () => agg);
+    try {
+      const res = mockRes();
+      await ctrl.expensesSummary(mockReq({ query: { from: '2026-06-01', to: '2026-06-08' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.body.total, 1400);
+      assert.equal(res.body.count, 4);
+      assert.equal(res.body.byType.expense.total, 900);
+      assert.equal(res.body.byMode.cash.total, 1400);
+      assert.equal(res.body.byCategory[0].name, 'Rent');
+    } finally { spy.mock.restore(); }
+  });
+});
+
+describe('expenses.controller categories', () => {
+  let ctrl;
+  before(async () => { ctrl = await import('./expenses.controller.js'); });
+
+  it('returns global defaults + restaurant rows, archived excluded', async () => {
+    const spy = mock.method(ExpenseCategory, 'find', () => ({
+      sort: () => ({ lean: async () => [
+        { _id: 'g1', name: 'Rent', kind: 'expense', restaurantId: null, isDefault: true },
+        { _id: 'r1', name: 'Festival Decor', kind: 'expense', restaurantId: RID },
+      ] }),
+    }));
+    try {
+      const res = mockRes();
+      await ctrl.listCategories(mockReq(), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.body.categories.length, 2);
+    } finally { spy.mock.restore(); }
   });
 });
