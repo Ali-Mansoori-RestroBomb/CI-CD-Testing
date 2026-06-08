@@ -67,6 +67,20 @@ describe('expenses.controller create', () => {
     assert.equal(res.statusCode, 400);
     assert.match(res.body.error, /maximum/i);
   });
+
+  it('rejects an invalid supplierId with 400', async () => {
+    const res = mockRes();
+    await ctrl.createExpense(mockReq({ body: { type: 'deposit', amount: 100, paymentMode: 'cash', supplierId: 'garbage' } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /supplierId/i);
+  });
+
+  it('rejects an invalid category id (body) with 400', async () => {
+    const res = mockRes();
+    await ctrl.createExpense(mockReq({ body: { type: 'expense', amount: 100, paymentMode: 'cash', category: 'not-an-id' } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /category id/i);
+  });
 });
 
 describe('expenses.controller listExpenses validation', () => {

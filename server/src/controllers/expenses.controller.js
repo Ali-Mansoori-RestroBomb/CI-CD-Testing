@@ -43,6 +43,16 @@ export async function createExpense(req, res, next) {
       return res.status(400).json({ error: 'category is required for an expense or withdrawal' });
     }
 
+    if (b.category && !mongoose.Types.ObjectId.isValid(String(b.category))) {
+      return res.status(400).json({ error: 'Invalid category id' });
+    }
+    if (b.supplierId && !mongoose.Types.ObjectId.isValid(String(b.supplierId))) {
+      return res.status(400).json({ error: 'Invalid supplierId' });
+    }
+    if (b.spentBy?.staffId && !mongoose.Types.ObjectId.isValid(String(b.spentBy.staffId))) {
+      return res.status(400).json({ error: 'Invalid spentBy.staffId' });
+    }
+
     let occurredAt = new Date();
     if (b.occurredAt) {
       occurredAt = new Date(b.occurredAt);

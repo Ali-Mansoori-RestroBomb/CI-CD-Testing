@@ -18,7 +18,19 @@ router.post('/:restaurantId/expenses/categories', requireOwnerOrManager, createC
 router.post('/:restaurantId/expenses/categories/:id/archive', requireOwnerOrManager, validateObjectId('id'), archiveCategory);
 
 // Receipt upload
-router.post('/:restaurantId/expenses/receipt', requireBilling, upload.single('file'), uploadReceipt);
+router.post(
+  '/:restaurantId/expenses/receipt',
+  requireBilling,
+  (req, res, next) => upload.single('file')(req, res, (err) => {
+    if (!err) return next();
+    if (err instanceof multer.MulterError) {
+      const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+      return res.status(status).json({ error: err.message });
+    }
+    return next(err);
+  }),
+  uploadReceipt
+);
 
 // Summary (before :id so 'summary' is not captured as an id)
 router.get('/:restaurantId/expenses/summary', requireBilling, expensesSummary);
