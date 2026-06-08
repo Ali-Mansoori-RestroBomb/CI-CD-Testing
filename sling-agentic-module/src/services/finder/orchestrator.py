@@ -833,6 +833,16 @@ def relax_distance(
     return new_f
 
 
+def _exclude_seen(f: dict, slugs: list[str]) -> dict:
+    """Return a copy of the filter that also excludes already-shown slugs
+    (`finderSlug $nin`). No-op when slugs is empty. Pure — never mutates `f`."""
+    if not slugs:
+        return f
+    g = dict(f)
+    g["$and"] = list(g.get("$and") or []) + [{"finderSlug": {"$nin": slugs}}]
+    return g
+
+
 def _deepcopy_filter(f: dict[str, Any]) -> dict[str, Any]:
     """Cheap deep copy for our filter dicts (small, JSON-shaped)."""
     import copy
@@ -1090,6 +1100,8 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
     # When sessionId is provided and the raw query reads like a refinement
     # ("cheaper", "in X instead", "different one"), merge it with the
     # previous turn's parsed query. Fresh queries pass through unchanged.
+    followup_seen: list[str] = []
+    followup_radius_km: float | None = None
     if req.sessionId:
         from src.services.finder.session import (
             detect_followup_signals, is_followup, merge_with_previous,
@@ -1101,27 +1113,37 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
             if previous:
                 q = merge_with_previous(q, previous, signals)
                 log.info(
-                    "session follow-up detected sid=%s signals=%s merged area=%s "
-                    "dish=%s budget=%s",
+                    "session follow-up sid=%s signals=%s area=%s dish=%s budget=%s",
                     req.sessionId[:8], signals, q.area,
                     q.signature_dish_tokens, q.budget_max_per_head_inr,
                 )
+        # "different / more options" → don't repeat what we've shown, and for an
+        # area-less near-me ask, widen the radius each time so there's fresh range.
+        if signals.get("different"):
+            followup_seen = await get_recent_picks(req.sessionId, n=5)
+            if q.area is None and req.context.lat is not None and req.context.lng is not None:
+                followup_radius_km = min(8.0 + 7.0 * max(1, len(followup_seen)), 30.0)
 
     db = _db()
-
-    # Phase A — hard filter pass.
-    # Pass user lat/lng so area-less queries hard-cutoff at 8km radius.
-    base_filter = build_base_filter(q, user_lat=req.context.lat, user_lng=req.context.lng)
-    docs = await _find_with_filter(
-        db, base_filter, limit=100, prioritize_clause=_prioritize_clause(q),
-    )
-    # Python backstop — drop any non-restaurant doc the Mongo clause let through
-    # (e.g. legacy docs indexed before the exclusion clause shipped, or a doc
-    # whose only food-looking tag is actually a non-food marker). _is_food_doc
-    # keeps mixed/empty cuisines, so this never over-prunes real eateries.
-    docs = [d for d in docs if _is_food_doc(d)]
-
     relaxed_steps: list[str] = []
+
+    # Phase A — hard filter pass. Pass user lat/lng so area-less queries hard-cut at 8km.
+    base_filter = build_base_filter(q, user_lat=req.context.lat, user_lng=req.context.lng)
+    if followup_radius_km is not None:
+        base_filter = relax_distance(base_filter, req.context.lat, req.context.lng, followup_radius_km)
+        relaxed_steps.append(f"search widened to {int(followup_radius_km)}km")
+    search_filter = _exclude_seen(base_filter, followup_seen)
+    docs = await _find_with_filter(
+        db, search_filter, limit=100, prioritize_clause=_prioritize_clause(q),
+    )
+    docs = [d for d in docs if _is_food_doc(d)]
+    # If excluding everything we've shown empties the pool, allow repeats rather
+    # than a false no_match (small area, all gems already surfaced).
+    if not docs and followup_seen:
+        docs = await _find_with_filter(
+            db, base_filter, limit=100, prioritize_clause=_prioritize_clause(q),
+        )
+        docs = [d for d in docs if _is_food_doc(d)]
 
     if not docs:
         # Walk the relaxation hierarchy. Drop ONE constraint at a time.
