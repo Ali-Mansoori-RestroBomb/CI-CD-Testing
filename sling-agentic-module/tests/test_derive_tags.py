@@ -64,3 +64,24 @@ def test_non_veg_place_has_no_dietary_tag():
     out = derive_dietary(doc)
     assert out["dietary_nuance"] == []
     assert out["dietary_confidence"] is None
+
+
+from src.ingest.derive_tags import derive_categories
+
+
+def test_chaat_and_street_food_from_name_and_reviews():
+    doc = {"name": "Elco Pani Puri Centre", "cuisines": ["Fast food restaurant"],
+           "sources": {"google": {"reviews": [{"text": "best pani puri and sev puri, classic chaat"}]}}}
+    cats = derive_categories(doc)
+    assert "chaat" in cats
+    assert "street_food" in cats
+
+
+def test_seafood_from_cuisine():
+    doc = {"name": "Gajalee", "cuisines": ["Seafood restaurant", "Malvani"], "sources": {"google": {}}}
+    assert "seafood" in derive_categories(doc)
+
+
+def test_generic_place_no_special_category():
+    doc = {"name": "Hitchki", "cuisines": ["Bar"], "sources": {"google": {}}}
+    assert derive_categories(doc) == []

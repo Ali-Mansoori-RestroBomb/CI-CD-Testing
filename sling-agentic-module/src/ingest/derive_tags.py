@@ -94,3 +94,27 @@ def derive_dietary(doc: dict) -> dict:
         return {"dietary_nuance": [], "dietary_confidence": None}
     confidence = "high" if (strong or review_hits >= 2) else "low"
     return {"dietary_nuance": sorted(tags), "dietary_confidence": confidence}
+
+
+# category → regex over name + cuisines + reviews. Targets the categories Google
+# barely tags (chaat 0 / street food 17) plus a few useful ones.
+_CATEGORY_SIGNALS = [
+    ("chaat",       re.compile(r"\bchaat\b|pani puri|sev puri|bhel|dahi puri|ragda", re.I)),
+    ("street_food", re.compile(r"street food|pani puri|sev puri|vada pav|pav bhaji|misal|frankie|roll center|khau galli", re.I)),
+    ("seafood",     re.compile(r"seafood|fish curry|prawns|koliwada|malvani|mangalorean|gomantak", re.I)),
+    ("dessert",     re.compile(r"dessert|ice cream|kulfi|falooda|mithai|sweets", re.I)),
+    ("bakery",      re.compile(r"bakery|patisserie|cake shop", re.I)),
+    ("cafe",        re.compile(r"\bcafe\b|coffee", re.I)),
+    ("bbq",         re.compile(r"barbecue|\bbbq\b|grill house|sigri", re.I)),
+]
+
+
+def derive_categories(doc: dict) -> list[str]:
+    """Category tags from name + cuisines + reviews — fills the categories Google
+    leaves untagged (chaat / street food). Returns [] when none fire."""
+    g = (doc.get("sources") or {}).get("google") or {}
+    name = doc.get("name") or ""
+    cuis = " ".join(str(c) for c in (doc.get("cuisines") or []))
+    reviews = " ".join((r.get("text") or "") for r in (g.get("reviews") or []))
+    hay = f"{name} {cuis} {reviews}"
+    return [tag for tag, rx in _CATEGORY_SIGNALS if rx.search(hay)]
