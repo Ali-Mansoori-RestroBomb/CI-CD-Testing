@@ -47,3 +47,28 @@ test('?tz query param overrides settings.timezone', async () => {
   expect(res.status).toBe(200);
   expect(res.body.timezone).toBe('Europe/London');
 });
+
+test('?preset=this_month returns range meta to-date', async () => {
+  const r = await makeRestaurant('Asia/Kolkata');
+  const res = await request(app(r._id)).get(`/r/${r._id}/today?preset=this_month`);
+  expect(res.status).toBe(200);
+  expect(res.body.meta.mode).toBe('range');
+  expect(res.body.meta.preset).toBe('this_month');
+  expect(res.body.meta.from.endsWith('-01')).toBe(true);
+  expect(res.body.meta.to).toBe(res.body.meta.today);
+  expect(res.body.meta.isLive).toBe(true);
+});
+
+test('custom ?from&to computes inclusive days, not live', async () => {
+  const r = await makeRestaurant('Asia/Kolkata');
+  const res = await request(app(r._id)).get(`/r/${r._id}/today?from=2020-01-01&to=2020-01-10`);
+  expect(res.status).toBe(200);
+  expect(res.body.meta.days).toBe(10);
+  expect(res.body.meta.isLive).toBe(false);
+});
+
+test('rejects from>to and >92-day ranges with 400', async () => {
+  const r = await makeRestaurant('Asia/Kolkata');
+  expect((await request(app(r._id)).get(`/r/${r._id}/today?from=2020-02-01&to=2020-01-01`)).status).toBe(400);
+  expect((await request(app(r._id)).get(`/r/${r._id}/today?from=2020-01-01&to=2020-12-31`)).status).toBe(400);
+});
