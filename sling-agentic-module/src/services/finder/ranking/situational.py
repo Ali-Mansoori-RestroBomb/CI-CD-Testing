@@ -13,7 +13,11 @@ def situational(doc: dict, q: StructuredQuery, lat: float | None, lng: float | N
     a = doc.get("attributes") or {}
 
     dist, _km = _distance_factor(doc, lat, lng)
-    if q.area and dist < 0:          # user named the area → don't penalise distance
+    if q.area:
+        # user NAMED an area → rank by quality/relevance, not GPS proximity WITHIN
+        # it. The +1km proximity boost is for area-LESS "near me" queries only;
+        # otherwise a place 200m away dominates every vague/price/vibe query for
+        # that user (e.g. "mehenga fancy dinner in bandra" → the nearest cafe).
         dist = 0.0
 
     festival_key = q.festival_token or current_festival()

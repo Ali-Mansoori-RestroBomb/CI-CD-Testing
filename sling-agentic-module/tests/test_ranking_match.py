@@ -31,10 +31,16 @@ def test_match_strength_vague_is_one_for_all():
     assert match_strength(CAT["biryani-specialist-bandra"], q) == 1.0
 
 
-def test_match_strength_reads_raw_when_parser_missed_the_dish():
-    q = StructuredQuery(raw="best biryani in bandra", area="bandra")
-    assert match_strength(CAT["biryani-specialist-bandra"], q) >= 0.9
-    assert match_strength(CAT["hitchki-bkc"], q) <= 0.2
+def test_price_adjectives_do_not_collapse_match():
+    # 'mehenga'/'fancy' are NOT food — they must not flip has_food and zero
+    # match_strength for every doc (the bagel-shop-for-every-query collapse).
+    # With no structured food token this is a vague/price query → quality+price
+    # decide, and the premium intent lifts the luxe place over the cheap one.
+    q = StructuredQuery(raw="mehenga fancy dinner in bandra", area="bandra", price_intent="premium")
+    luxe = {"name": "L", "cuisines": ["Fine dining restaurant"], "attributes": {"price_tier": "luxury"}}
+    cheap = {"name": "C", "cuisines": ["Cafe"], "attributes": {"price_tier": "value"}}
+    assert match_strength(luxe, q) > 0.0
+    assert match_strength(luxe, q) > match_strength(cheap, q)
 
 
 def test_cuisine_fit_full_token_does_not_leak_fragment():

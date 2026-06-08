@@ -135,10 +135,17 @@ def cuisine_fit(doc: dict, q: StructuredQuery) -> float:
 
 def match_strength(doc: dict, q: StructuredQuery) -> float:
     """Relevance in [0,1], primary-dominated. See module docstring."""
-    # food intent = explicit structured tokens OR salient food words mined from
-    # raw (query_food_terms unions both), so a parser gap can't bypass the gate.
+    # food intent = the parser's STRUCTURED food tokens (dish / cuisine /
+    # specialty). We deliberately do NOT flip has_food on raw-mined words:
+    # adjectives like 'mehenga' / 'fancy' / 'sasta' are not food, and treating
+    # them as food makes dish_centrality 0 for EVERY doc (none match the
+    # adjective) → match_strength collapses to 0 → ranking falls back to
+    # arbitrary Mongo order (the "bagel shop for every vague query" bug). The
+    # rules+LLM parser reliably extracts real dishes/cuisines, so structured
+    # tokens are the right signal. query_food_terms (incl. raw variants) still
+    # builds the MATCH terms once we know there IS food intent.
     food_terms = query_food_terms(q)
-    has_food = bool(food_terms)
+    has_food = bool(q.signature_dish_tokens or q.cuisine_tokens or q.specialty_cuisine_token)
     vibe = _vibe_fit(doc, q)
     has_vibe = q.occasion in ("date", "solo", "celebration")
 
