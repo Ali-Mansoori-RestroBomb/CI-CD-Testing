@@ -30,3 +30,37 @@ def test_review_dish_count_counts_reviews_naming_any_dish():
 def test_no_reviews_is_empty():
     out = derive_dishes([], VOCAB)
     assert out == {"signature_dishes": [], "must_try_dish": None, "review_dish_count": 0}
+
+
+from src.ingest.derive_tags import derive_dietary
+
+
+def test_pure_veg_from_google_cuisine():
+    doc = {"name": "Sharma Bhojnalaya", "cuisines": ["Vegetarian restaurant", "North Indian restaurant"],
+           "sources": {"google": {}}}
+    out = derive_dietary(doc)
+    assert "pure_veg" in out["dietary_nuance"]
+    assert out["dietary_confidence"] == "high"  # explicit Google tag
+
+
+def test_jain_from_name_and_review():
+    doc = {"name": "Jain Bhojnalay", "cuisines": ["Restaurant"],
+           "sources": {"google": {"reviews": [{"text": "great jain food, full jain menu available"}]}}}
+    out = derive_dietary(doc)
+    assert "jain_available" in out["dietary_nuance"]
+    assert "pure_veg" in out["dietary_nuance"]  # jain implies veg
+
+
+def test_vegan_from_about_panel():
+    doc = {"name": "Greens", "cuisines": ["Cafe"],
+           "sources": {"google": {"attributes": {"dietary": ["vegan_options", "vegetarian_options"]}}}}
+    out = derive_dietary(doc)
+    assert "vegan_options" in out["dietary_nuance"]
+
+
+def test_non_veg_place_has_no_dietary_tag():
+    doc = {"name": "Hitchki", "cuisines": ["Bar", "Cocktail bar"],
+           "sources": {"google": {"reviews": [{"text": "great cocktails and chicken wings"}]}}}
+    out = derive_dietary(doc)
+    assert out["dietary_nuance"] == []
+    assert out["dietary_confidence"] is None

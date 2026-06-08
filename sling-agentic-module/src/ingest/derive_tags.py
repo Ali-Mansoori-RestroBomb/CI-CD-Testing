@@ -2,6 +2,7 @@
 already have (reviews + Google about-panel + name + cuisines). Pure functions —
 no DB, no LLM, no network. Output goes under attributes.derived.* and NEVER
 overwrites the v7 LLM enrichment (see scripts/derive_tags.py)."""
+import re
 from collections import Counter
 
 DERIVED_VERSION = 1
@@ -32,3 +33,64 @@ def derive_dishes(reviews: list[dict], dish_vocab, min_mentions: int = 2) -> dic
         "must_try_dish": ordered[0],
         "review_dish_count": reviews_with_a_dish,
     }
+
+
+# (tag, regex) over cuisines + name. Whole-ish word; case-insensitive.
+_DIET_TEXT_SIGNALS = [
+    ("pure_veg",        re.compile(r"pure[\s-]*veg|vegetarian|shudh|sattvic|udupi|\bveg\b", re.I)),
+    ("jain_available",  re.compile(r"\bjain\b", re.I)),
+    ("vegan_options",   re.compile(r"\bvegan\b", re.I)),
+    ("halal_certified", re.compile(r"\bhalal\b", re.I)),
+    ("no_onion_garlic", re.compile(r"no onion(\s*,?\s*no)? garlic|without onion garlic|swaminarayan", re.I)),
+]
+# review-text phrases that count as an EXPLICIT dietary mention.
+_DIET_REVIEW_SIGNALS = [
+    ("jain_available",  re.compile(r"jain (food|menu|thali|options|available)", re.I)),
+    ("vegan_options",   re.compile(r"vegan (food|menu|options|friendly)", re.I)),
+    ("halal_certified", re.compile(r"\bhalal\b", re.I)),
+    ("pure_veg",        re.compile(r"pure veg|only vegetarian|100% veg", re.I)),
+    ("no_onion_garlic", re.compile(r"no onion (no )?garlic|jain (no onion|without)", re.I)),
+]
+# Google about-panel `dietary` values → our tags.
+_ABOUT_DIET_MAP = {
+    "vegetarian_options": "pure_veg", "vegan_options": "vegan_options",
+    "halal_food": "halal_certified", "jain_food": "jain_available",
+}
+
+
+def derive_dietary(doc: dict) -> dict:
+    """Union dietary tags from Google cuisines + name + about-panel + reviews.
+    Jain/vegan imply pure_veg. Confidence 'high' when there is an explicit
+    Google/name/about signal (or >=2 review mentions); 'low' for a single review
+    mention; None when nothing fires (e.g. a clearly non-veg place)."""
+    g = (doc.get("sources") or {}).get("google") or {}
+    name = (doc.get("name") or "")
+    cuis = " ".join(str(c) for c in (doc.get("cuisines") or []))
+    hay = f"{name} {cuis}"
+
+    tags: set[str] = set()
+    strong = False  # an explicit (non-review) signal
+
+    for tag, rx in _DIET_TEXT_SIGNALS:
+        if rx.search(hay):
+            tags.add(tag); strong = True
+
+    for v in (g.get("attributes") or {}).get("dietary") or []:
+        mapped = _ABOUT_DIET_MAP.get(str(v).lower())
+        if mapped:
+            tags.add(mapped); strong = True
+
+    review_hits = 0
+    blob = " ".join((r.get("text") or "") for r in (g.get("reviews") or []))
+    for tag, rx in _DIET_REVIEW_SIGNALS:
+        if rx.search(blob):
+            tags.add(tag); review_hits += 1
+
+    # jain / vegan imply pure_veg
+    if tags & {"jain_available", "vegan_options"}:
+        tags.add("pure_veg")
+
+    if not tags:
+        return {"dietary_nuance": [], "dietary_confidence": None}
+    confidence = "high" if (strong or review_hits >= 2) else "low"
+    return {"dietary_nuance": sorted(tags), "dietary_confidence": confidence}
