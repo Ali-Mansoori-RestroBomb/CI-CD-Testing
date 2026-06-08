@@ -64,6 +64,16 @@ FANCIER_PATTERN = re.compile(
     r"high[- ]?end|luxe|luxurious|bougie|boujee|splurge|nicer)\b",
     re.IGNORECASE,
 )
+COZIER_PATTERN = re.compile(
+    r"\b(?:cozy|cozier|cosy|cosier|quiet(?:er)?|intimate|calm(?:er)?|chill(?:er)?|"
+    r"peaceful|low[- ]?key|relaxed)\b",
+    re.IGNORECASE,
+)
+LIVELIER_PATTERN = re.compile(
+    r"\b(?:lively|livelier|happening|buzz(?:ing|y)?|energetic|vibrant|loud(?:er)?|"
+    r"party|pumping|more\s+lively)\b",
+    re.IGNORECASE,
+)
 DIFFERENT_PATTERN = re.compile(
     r"\b(?:different(?:\s+one)?|another(?:\s+option)?|next|something\s+else|"
     r"show\s+me\s+more|more\s+options?|alternatives?|other\s+options?|"
@@ -99,6 +109,8 @@ def detect_followup_signals(raw: str) -> dict:
         "different": bool(DIFFERENT_PATTERN.search(raw)),
         "override_area": _extract_area_override(raw),
         "exclude_terms": _extract_excludes(raw),
+        "cozier": bool(COZIER_PATTERN.search(raw)),
+        "livelier": bool(LIVELIER_PATTERN.search(raw)),
     }
 
 
@@ -135,6 +147,7 @@ def is_followup(raw: str, signals: dict | None = None) -> bool:
         signals = detect_followup_signals(raw)
     any_signal = (
         signals["cheaper"] or signals["fancier"] or signals["different"]
+        or signals.get("cozier") or signals.get("livelier")
         or signals["override_area"] or signals["exclude_terms"]
     )
     if not any_signal:
