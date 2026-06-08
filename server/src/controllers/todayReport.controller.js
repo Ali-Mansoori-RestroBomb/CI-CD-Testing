@@ -17,7 +17,8 @@
  * Placeholder / test orders are filtered (isPlaceholder / isDummy — tolerated even though
  * the Order schema doesn't define them today — future-proofing the filter).
  *
- * Timezone: restaurant.settings.timezone or 'Asia/Kolkata'. Optional ?date=YYYY-MM-DD query.
+ * Timezone: restaurant.settings.timezone or 'Asia/Kolkata'.
+ * Window: ?preset=<today|yesterday|this_week|this_month|last_7|last_30> | ?from&?to | ?date | default today.
  * Auth: requireOwnerOrManager. No plan gate.
  */
 
@@ -290,7 +291,8 @@ export async function getTodaySummary(req, res, next) {
             },
           ],
 
-          // Hourly buckets (0-23) computed in restaurant timezone.
+          // Hourly buckets (0-23) in restaurant timezone. Over a multi-day window this is
+          // an hour-of-day pattern (totals per hour aggregated across all days in the range).
           hourly: [
             { $match: { status: { $in: LIVE_STATUSES } } },
             {
@@ -387,7 +389,7 @@ export async function getTodaySummary(req, res, next) {
 
     const [agg] = await Order.aggregate(pipeline);
 
-    // Covers estimate — sum of TableSession.partySize for sessions started today.
+    // Covers estimate — sum of TableSession.partySize for sessions started in the window.
     const sessions = await TableSession.find({
       restaurantId: restaurantObjectId,
       startedAt: { $gte: start, $lt: end },
