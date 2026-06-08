@@ -70,6 +70,32 @@ def _diff_reason(hero_f: dict, cand: dict, cand_f: dict) -> str:
     return "also good"
 
 
+def is_vague(q) -> bool:
+    """No primary food/intent axis ⇒ a broad ask where variety (not tight
+    relevance) should drive the hero. Uses the same food-term signal the
+    scorer uses, plus the explicit intent fields.
+
+    NOTE: we check STRUCTURED tokens only (mirrors `has_food` in match_strength),
+    not raw-mined words — location names and stop-word neighbours would otherwise
+    false-positive and suppress diversity on genuinely vague queries like
+    'good place in Bandra'."""
+    from src.services.finder.ranking.match import query_food_terms
+    # Structured food tokens: the exact signal match_strength uses for has_food.
+    # Raw-mined words from query_food_terms may include location names (Bandra,
+    # Andheri) which are not food signals, so we gate on the structured subset.
+    structured_food = bool(
+        getattr(q, "signature_dish_tokens", None)
+        or getattr(q, "cuisine_tokens", None)
+        or getattr(q, "specialty_cuisine_token", None)
+    )
+    if structured_food:
+        return False
+    for attr in ("activity_tokens", "dietary_strict"):
+        if getattr(q, attr, None):
+            return False
+    return True
+
+
 def mmr_diverse(hero: dict, candidates: list[dict], k: int = 3, lambda_: float = MMR_LAMBDA) -> list[dict]:
     """Greedy MMR backups. Each step picks the candidate maximizing
     `λ·rel_norm − (1−λ)·max_sim_to(hero ∪ chosen)`. Hero-excluded, slug-deduped,

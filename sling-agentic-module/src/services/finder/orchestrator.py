@@ -219,17 +219,26 @@ DIVERSITY_BAND_FRAC = 0.62   # within ~40% of the top score (a high-volume leade
                              # runs away on review count alone — keep the band wide
                              # enough that comparably-excellent places still rotate)
 DIVERSITY_BAND_MAX = 4
+DIVERSITY_BAND_MAX_VAGUE = 7
+DIVERSITY_BAND_FRAC_VAGUE = 0.55
 
 
-def _diversity_band(ranked: list, floor_strict: bool) -> list:
-    """The top near-equal, floor-passing matches the hero may rotate among."""
+def _diversity_band(ranked: list, floor_strict: bool, q=None) -> list:
+    """The top near-equal, floor-passing matches the hero may rotate among.
+    Vague queries (no primary axis) widen the band under FINDER_RANKING_V2 so a
+    broad ask shows real variety instead of always the single top place."""
     top_score = ranked[0]["_score"]["score"]
     if top_score <= 0:
         return [ranked[0]]
+    band_max, band_frac = DIVERSITY_BAND_MAX, DIVERSITY_BAND_FRAC
+    if q is not None and _os.environ.get("FINDER_RANKING_V2") == "1":
+        from src.services.finder.ranking.assemble import is_vague
+        if is_vague(q):
+            band_max, band_frac = DIVERSITY_BAND_MAX_VAGUE, DIVERSITY_BAND_FRAC_VAGUE
     band: list = []
-    for r in ranked[:DIVERSITY_BAND_MAX]:
+    for r in ranked[:band_max]:
         s = r["_score"]["score"]
-        if s >= top_score * DIVERSITY_BAND_FRAC and has_acceptable_match(s, floor_strict):
+        if s >= top_score * band_frac and has_acceptable_match(s, floor_strict):
             band.append(r)
         else:
             break  # ranked is sorted desc — once below the band, stop
@@ -1247,7 +1256,7 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
 
     # Hero diversity — rotate the hero among the top near-equal matches (seeded
     # by device + day) so a broad query doesn't show the same place to everyone.
-    band = _diversity_band(ranked, floor_strict)
+    band = _diversity_band(ranked, floor_strict, q=q)
     pick = band[_pick_hero_index(device_id, _today_ist(), len(band))]
     rest = [r for r in ranked if r is not pick]
     from src.services.finder.card_enrich import fair_slate, premium_spread_slate
