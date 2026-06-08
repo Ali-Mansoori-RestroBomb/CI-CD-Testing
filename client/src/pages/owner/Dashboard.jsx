@@ -257,7 +257,7 @@ export default function Dashboard() {
 
       {/* Today's report — operational truth (owner + manager) */}
       {restaurantId && (
-        <TodayReportCard restaurantId={restaurantId} segment={restaurant?.segment} />
+        <TodayReportCard restaurantId={restaurantId} segment={restaurant?.segment} timezone={restaurant?.settings?.timezone} />
       )}
       {restaurantError && !restaurant && (
         <Card className="mb-8">
