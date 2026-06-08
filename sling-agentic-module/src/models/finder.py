@@ -177,6 +177,10 @@ class RecommendRequest(BaseModel):
             "previous query. Generated client-side; server doesn't validate it."
         ),
     )
+    # Plan C3 — remembered Plate profile, injected by the PWA so dietary/allergen
+    # prefs apply on EVERY search even when the query text didn't mention them.
+    dietary: list[str] = Field(default_factory=list)
+    avoidAllergens: list[str] = Field(default_factory=list)
 
 class BookingUrls(BaseModel):
     """All action-sheet URLs the PWA needs to render Call/Book/Directions/

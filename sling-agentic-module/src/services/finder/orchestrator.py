@@ -1042,6 +1042,15 @@ def _no_match_response(
 # ── Main entry ────────────────────────────────────────────────────────
 
 
+def _merge_plate(q: StructuredQuery, req: RecommendRequest) -> None:
+    """Union the device's remembered Plate profile (dietary + allergens) into the
+    parsed query, so the gate applies them even when the text didn't say them."""
+    if getattr(req, "dietary", None):
+        q.dietary_strict = list(dict.fromkeys([*q.dietary_strict, *req.dietary]))
+    if getattr(req, "avoidAllergens", None):
+        q.avoid_allergens = list(dict.fromkeys([*q.avoid_allergens, *req.avoidAllergens]))
+
+
 async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False) -> RecommendResponse:
     # New request → clear the in-process first_party_lift cache
     reset_first_party_cache()
@@ -1051,6 +1060,7 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
     # When no_llm=True (X-Finder-No-LLM: 1 header from a user who declined AI
     # consent), force the rules-only parse path regardless of FINDER_LLM_PARSE.
     q = await asyncio.to_thread(understand, req.rawQuery, no_llm)
+    _merge_plate(q, req)
 
     # A2.3 — city-wide search (audit finding H3). "best biryani in Mumbai"
     # parses "mumbai" AS the area, producing an unmatchable area:regex("mumbai")
