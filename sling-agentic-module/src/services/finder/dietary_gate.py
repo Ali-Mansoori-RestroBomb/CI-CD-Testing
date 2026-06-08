@@ -9,11 +9,15 @@ from src.models.finder import StructuredQuery
 # tag → (cuisine regex, name regex). dietary_nuance (LLM + derived) is matched
 # by the tag value directly.
 _CUISINE_RX = {
-    "pure_veg": "vegetarian|pure veg", "jain_available": "jain",
+    # SAFETY: negative lookbehind so 'Non Vegetarian Restaurant' / 'Non-Veg' is
+    # NOT matched as veg by the substring 'vegetarian'.
+    "pure_veg": r"(?<!non[\s-])vegetarian|pure\s*veg", "jain_available": "jain",
     "vegan_options": "vegan", "halal_certified": "halal",
 }
 _NAME_RX = {
-    "pure_veg": "shudh|sattvic|udupi|pure veg|jain", "jain_available": "jain",
+    # SAFETY: 'jain' removed — a Jain-surname place ('Jain Chicken Center') is a
+    # meat place; jain restaurants are covered by the jain_available arm instead.
+    "pure_veg": "shudh|sattvic|udupi|pure veg", "jain_available": "jain",
     "vegan_options": "vegan", "halal_certified": "halal",
 }
 

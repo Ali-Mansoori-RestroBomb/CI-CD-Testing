@@ -57,3 +57,24 @@ def test_no_confirm_for_pure_veg_query():
     doc = {"name": "Sharma Veg", "cuisines": ["Vegetarian restaurant"],
            "attributes": {"dietary_nuance": ["pure_veg"]}}
     assert dietary_confirm(doc, q) is None
+
+
+def test_pure_veg_cuisine_regex_rejects_non_vegetarian():
+    # SAFETY: the Mongo cuisines regex must not match a meat place via the
+    # 'vegetarian' substring of 'Non Vegetarian Restaurant'.
+    import re as _re
+    from src.services.finder.dietary_gate import _CUISINE_RX
+    rx = _CUISINE_RX["pure_veg"]
+    assert _re.search(rx, "Non Vegetarian Restaurant", _re.I) is None
+    assert _re.search(rx, "Non-Vegetarian Restaurant", _re.I) is None
+    assert _re.search(rx, "Vegetarian restaurant", _re.I) is not None
+    assert _re.search(rx, "Pure Veg Restaurant", _re.I) is not None
+
+
+def test_pure_veg_name_regex_rejects_jain_surname_nonveg():
+    # SAFETY: a Jain-surname meat place must not pass the pure_veg name arm.
+    import re as _re
+    from src.services.finder.dietary_gate import _NAME_RX
+    rx = _NAME_RX["pure_veg"]
+    assert _re.search(rx, "Jain Chicken Center", _re.I) is None
+    assert _re.search(rx, "Shudh Veg Bhojnalay", _re.I) is not None
