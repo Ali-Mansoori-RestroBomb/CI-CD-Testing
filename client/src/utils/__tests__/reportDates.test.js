@@ -65,4 +65,16 @@ describe('stepSelection', () => {
     expect(stepSelection({ unit: 'rolling7' }, { from: '2024-01-08', to: '2024-01-14' }, '2024-03-01', -1))
       .toMatchObject({ kind: 'range', from: '2024-01-01', to: '2024-01-07' });
   });
+  it('week forward into the current partial week clamps to today (collapses to day)', () => {
+    expect(stepSelection({ unit: 'week' }, { from: '2026-06-01', to: '2026-06-07' }, '2026-06-08', 1))
+      .toMatchObject({ kind: 'day', date: '2026-06-08', unit: 'week' });
+  });
+  it('rolling30 shifts the window by 30 days', () => {
+    expect(stepSelection({ unit: 'rolling30' }, { from: '2024-01-01', to: '2024-01-30' }, '2024-03-01', -1))
+      .toMatchObject({ kind: 'range', from: '2023-12-02', to: '2023-12-31' });
+  });
+  it('custom span steps contiguously backward', () => {
+    expect(stepSelection({ unit: 'custom' }, { from: '2026-06-01', to: '2026-06-08' }, '2026-07-01', -1))
+      .toMatchObject({ kind: 'range', from: '2026-05-24', to: '2026-05-31' });
+  });
 });
