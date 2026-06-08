@@ -813,22 +813,44 @@ def _deepcopy_filter(f: dict[str, Any]) -> dict[str, Any]:
     return copy.deepcopy(f)
 
 
+def _prioritize_clause(q: StructuredQuery) -> dict[str, Any] | None:
+    """A Mongo $or that matches docs relevant to the query's food intent —
+    Google cuisines, the cost-free derived categories (chaat/street-food, which
+    Google barely tags), and signature dishes (v7 + derived). None for a vague
+    query (no food intent). Used to GUARANTEE relevant docs are in the candidate
+    pool (the cuisine-first fetch) instead of buried past the natural-order cap."""
+    cuis = [c for c in (q.cuisine_tokens or []) if c]
+    dishes = [d for d in (q.signature_dish_tokens or []) if d]
+    if not (cuis or dishes):
+        return None
+    ors: list[dict] = []
+    if cuis:
+        pat = "|".join(re.escape(c) for c in cuis)
+        ors.append({"cuisines": {"$elemMatch": {"$regex": pat, "$options": "i"}}})
+        ors.append({"attributes.derived.categories": {"$in": cuis}})
+    if dishes:
+        ors.append({"attributes.signature_dishes": {"$in": dishes}})
+        ors.append({"attributes.derived.signature_dishes": {"$in": dishes}})
+    return {"$or": ors}
+
+
 async def _find_with_filter(
     db: AsyncIOMotorDatabase, filt: dict[str, Any], limit: int = 100,
     prioritize_cuisines: list[str] | None = None,
+    prioritize_clause: dict[str, Any] | None = None,
 ) -> list[dict]:
-    """Fetch up to `limit` candidate docs. The base fetch has NO relevance sort
-    (Mongo natural order), so on a broad geo query the matching long-tail docs
-    can fall outside the cap and never get scored — e.g. "healthy near me"
-    missed the actual health-food spots. When the query carries a cuisine/
-    category intent, FIRST fetch the docs whose Google cuisine matches (so they
-    are guaranteed in the pool), then fill with the general fetch."""
-    if prioritize_cuisines:
+    """Fetch up to `limit` candidate docs. When a prioritize signal is given,
+    FIRST fetch the docs that match it (guaranteed in the pool), then fill with
+    the general fetch. `prioritize_clause` (a prebuilt $or over cuisines/derived
+    categories/dishes) takes precedence; `prioritize_cuisines` stays for callers
+    that only have cuisine tokens."""
+    clause = prioritize_clause
+    if clause is None and prioritize_cuisines:
         pat = "|".join(re.escape(c) for c in prioritize_cuisines if c)
+        clause = {"cuisines": {"$elemMatch": {"$regex": pat, "$options": "i"}}}
+    if clause:
         cfilt = _deepcopy_filter(filt)
-        cfilt["$and"] = cfilt.get("$and", []) + [
-            {"cuisines": {"$elemMatch": {"$regex": pat, "$options": "i"}}}
-        ]
+        cfilt["$and"] = cfilt.get("$and", []) + [clause]
         matched = await db.finderrestaurants.find(cfilt).limit(limit).to_list(length=limit)
         seen = {d["_id"] for d in matched}
         general = await db.finderrestaurants.find(filt).limit(limit).to_list(length=limit)
@@ -1055,7 +1077,7 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
     # Pass user lat/lng so area-less queries hard-cutoff at 8km radius.
     base_filter = build_base_filter(q, user_lat=req.context.lat, user_lng=req.context.lng)
     docs = await _find_with_filter(
-        db, base_filter, limit=100, prioritize_cuisines=(q.cuisine_tokens or None),
+        db, base_filter, limit=100, prioritize_clause=_prioritize_clause(q),
     )
     # Python backstop — drop any non-restaurant doc the Mongo clause let through
     # (e.g. legacy docs indexed before the exclusion clause shipped, or a doc
