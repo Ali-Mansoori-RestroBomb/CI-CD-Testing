@@ -1,0 +1,32 @@
+from src.ingest.derive_tags import derive_dishes
+
+VOCAB = ["chicken biryani", "biryani", "mutton biryani", "butter chicken", "dal makhani", "paneer tikka"]
+REVIEWS = [
+    {"text": "The chicken biryani here is the best, came for biryani again", "rating": 5},
+    {"text": "Loved the biryani and the butter chicken", "rating": 5},
+    {"text": "biryani was good, dal makhani too", "rating": 4},
+    {"text": "Nice ambience, great service", "rating": 4},  # names no dish
+]
+
+
+def test_must_try_is_the_most_mentioned_dish():
+    out = derive_dishes(REVIEWS, VOCAB)
+    # 'biryani' appears in 3 reviews → most mentioned
+    assert out["must_try_dish"] == "biryani"
+
+
+def test_signature_dishes_are_those_mentioned_at_least_twice():
+    out = derive_dishes(REVIEWS, VOCAB, min_mentions=2)
+    assert "biryani" in out["signature_dishes"]
+    # butter chicken (1) and dal makhani (1) are below the threshold
+    assert "dal makhani" not in out["signature_dishes"]
+
+
+def test_review_dish_count_counts_reviews_naming_any_dish():
+    out = derive_dishes(REVIEWS, VOCAB)
+    assert out["review_dish_count"] == 3  # the 4th names no dish
+
+
+def test_no_reviews_is_empty():
+    out = derive_dishes([], VOCAB)
+    assert out == {"signature_dishes": [], "must_try_dish": None, "review_dish_count": 0}
