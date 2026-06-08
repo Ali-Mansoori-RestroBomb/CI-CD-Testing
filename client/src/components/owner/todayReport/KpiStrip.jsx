@@ -22,13 +22,13 @@ function Tile({ label, value, hint, tone = 'default' }) {
   );
 }
 
-export default function KpiStrip({ totals, labels }) {
+export default function KpiStrip({ totals, labels, isLive = true }) {
   const t = totals || {};
   const aovLabel = labels?.aov || 'AOV';
   const aov = t.orders ? t.revenue / t.orders : 0;
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-      <Tile label="Revenue" value={formatMoney(t.revenue || 0)} hint="Incl. in-flight orders" />
+      <Tile label="Revenue" value={formatMoney(t.revenue || 0)} hint={isLive ? 'Incl. in-flight orders' : undefined} />
       <Tile label="Orders" value={formatInt(t.orders || 0)} />
       <Tile label={aovLabel} value={t.orders ? formatMoney(Math.round(aov)) : '—'} />
       <Tile
@@ -39,7 +39,7 @@ export default function KpiStrip({ totals, labels }) {
       <Tile
         label="Cancelled"
         value={formatInt(t.cancelled || 0)}
-        hint={t.cancelledAmount ? `${formatMoney(t.cancelledAmount)} voided` : 'None today'}
+        hint={t.cancelledAmount ? `${formatMoney(t.cancelledAmount)} voided` : (isLive ? 'None today' : 'None')}
         tone={t.cancelled > 0 ? 'danger' : 'default'}
       />
     </div>
