@@ -1117,17 +1117,24 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
         user_lng=req.context.lng,
     )
 
-    # v2 relevance floor: a food query whose best survivor barely matches the
-    # asked dish/cuisine is an honest no_match, not a confident wrong answer.
+    # v2 relevance gate: for a food/cuisine query the PICK must come from the
+    # RELEVANT set (match_strength ≥ floor). situational (proximity/festival) is
+    # additive and ungated, so it can lift an irrelevant NEARBY place to the top
+    # score — but a bagel shop next door is not a "biryani" answer. Restrict the
+    # slate to relevant docs (situational then only orders WITHIN them — nearest
+    # biryani wins); honest no_match only when nothing matches the asked food.
     if _os.environ.get("FINDER_RANKING_V2") == "1" and ranked:
-        _top = ranked[0]["_score"]
         _is_food = bool(q.signature_dish_tokens or q.cuisine_tokens or q.specialty_cuisine_token)
-        if _is_food and _top.get("match_strength", 1.0) < 0.30:
-            rec_id = await _log_recommendation(
-                device_id, q, ranked, None, [], {}, "no_match", no_match=True,
-                session_id=req.sessionId,
-            )
-            return _no_match_response(q, rec_id, alternatives=[], relaxed=relaxed_steps)
+        if _is_food:
+            _relevant = [d for d in ranked if d["_score"].get("match_strength", 0.0) >= 0.30]
+            if _relevant:
+                ranked = _relevant
+            else:
+                rec_id = await _log_recommendation(
+                    device_id, q, ranked, None, [], {}, "no_match", no_match=True,
+                    session_id=req.sessionId,
+                )
+                return _no_match_response(q, rec_id, alternatives=[], relaxed=relaxed_steps)
 
     # Stage C — serves_as intent gate. Refines the pool to places reviewers say
     # are actually for this intent (kills the savory-bakery-for-dessert class).
@@ -1175,7 +1182,10 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
     floor_strict = bool(
         q.signature_dish_tokens or q.specialty_cuisine_token or q.activity_tokens
     )
-    if not has_acceptable_match(top_score_val, floor_strict):
+    # v2 owns its no_match decision via the relevance-set gate above; the v1
+    # score-magnitude floor (STRICT_MIN_SCORE) is calibrated for v1's additive
+    # scale and would wrongly reject v2's relevant-but-modest-score picks.
+    if _os.environ.get("FINDER_RANKING_V2") != "1" and not has_acceptable_match(top_score_val, floor_strict):
         alternatives = ranked[:3]
         rec_id = await _log_recommendation(
             device_id, q, ranked, None,
