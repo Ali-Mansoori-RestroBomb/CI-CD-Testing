@@ -20,12 +20,15 @@ export function useRecommend() {
       dispatch({ type: 'SET_RAW_QUERY', value: q })
       track('search_submitted', { query: q, area: state.draft.area || undefined })
       try {
+        const plate = finderStorage.getPlate()
         const data = await api.post('/recommend', {
           rawQuery: q,
           context: contextOverride || { area: state.draft.area || undefined },
           // A3.1 — lets the backend merge follow-up refinements with the
           // previous query in this tab's conversation.
           sessionId: finderStorage.getSessionId(),
+          ...(plate?.dietary?.length ? { dietary: plate.dietary } : {}),
+          ...(plate?.avoidAllergens?.length ? { avoidAllergens: plate.avoidAllergens } : {}),
         })
         const pick = data?.pick
         track(pick ? 'recommend_shown' : 'no_match', {
