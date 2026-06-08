@@ -94,6 +94,11 @@ class StructuredQuery(BaseModel):
             "eggless_desserts, vegan_options."
         ),
     )
+    avoid_allergens: list[str] = Field(
+        default_factory=list,
+        description="Allergens to AVOID (nuts/shellfish/dairy/gluten/egg/soy) — "
+                    "matched against enrichment.allergen_signals ('commonly uses X').",
+    )
     indian_occasion: Optional[str] = Field(
         default=None,
         description=(
@@ -223,6 +228,9 @@ class RestaurantOut(BaseModel):
     # Plan 3 — set when a strict diet (Jain) was matched via a weak signal; the
     # PWA renders it as a 'confirm with staff' caption. None otherwise.
     confirmDietary: Optional[str] = None
+    # Plan C2 — always set when the diner named an allergy; a 'tell staff, can't
+    # guarantee' caption (medical, never an absolute promise). None otherwise.
+    allergenConfirm: Optional[str] = None
 
 class NoMatchPayload(BaseModel):
     headline: str

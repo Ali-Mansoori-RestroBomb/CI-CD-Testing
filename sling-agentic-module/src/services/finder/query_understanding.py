@@ -547,6 +547,32 @@ def _rules_value_intent(s: str) -> bool:
     return bool(_VALUE_RE.search(s or ""))
 
 
+# user allergen phrasing → the enrichment `allergen_signals` vocab.
+_ALLERGEN_SIGNALS = [
+    ("nuts",      re.compile(r"\b(nut|nuts|peanut|peanuts|almond|cashew|tree[\s-]*nut)\b", re.I)),
+    ("shellfish", re.compile(r"\b(shellfish|shrimp|prawn|prawns|crab|lobster)\b", re.I)),
+    ("dairy",     re.compile(r"\b(dairy|lactose|milk[\s-]*allergy)\b", re.I)),
+    ("gluten",    re.compile(r"\b(gluten|gluten[\s-]*free|coeliac|celiac|wheat[\s-]*allergy)\b", re.I)),
+    ("egg",       re.compile(r"\begg[\s-]*(allerg|free)\w*\b", re.I)),
+    ("soy",       re.compile(r"\bsoy[\s-]*(allerg|free)\w*\b", re.I)),
+]
+_ALLERGEN_CUE = re.compile(
+    r"allerg|intoleran|free\b|\bno\b|without|avoid|can'?t (eat|have)|sensitiv", re.I)
+
+
+def _rules_avoid_allergens(raw: str) -> list[str]:
+    """Allergens the diner wants AVOIDED — only when an avoidance/allergy cue is
+    present (so 'cashew chicken' isn't read as 'avoid nuts'). De-duped, ordered."""
+    s = raw or ""
+    if not _ALLERGEN_CUE.search(s):
+        return []
+    out: list[str] = []
+    for tag, rx in _ALLERGEN_SIGNALS:
+        if rx.search(s) and tag not in out:
+            out.append(tag)
+    return out
+
+
 def _rules_mood_extended(s: str) -> list[str]:
     """Apply v3.2 mood expansions on top of whatever Claude/base parser found.
     Returns a list of mood tokens that map into the existing closed mood vocab
@@ -1262,6 +1288,7 @@ def _understand_impl(raw: str) -> StructuredQuery:
             seating_required=rule_seating,
             group_size_exact=rule_group_size_exact,
             dietary_strict=rule_dietary_strict,
+            avoid_allergens=_rules_avoid_allergens(raw),
             indian_occasion=rule_indian_occasion,
             must_be_open_now=rule_must_be_open_now,
             # v3.1
@@ -1483,6 +1510,7 @@ def _rule_based_parse(
         seating_required=seating,
         group_size_exact=group_size_exact,
         dietary_strict=dietary_strict,
+        avoid_allergens=_rules_avoid_allergens(raw),
         indian_occasion=indian_occasion,
         must_be_open_now=must_be_open_now,
         bar_required=bar_required,
