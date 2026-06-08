@@ -112,6 +112,13 @@ describe('expenses.controller summary', () => {
       assert.equal(res.body.byCategory[0].name, 'Rent');
     } finally { spy.mock.restore(); }
   });
+
+  it('rejects a malformed from date with 400', async () => {
+    const res = mockRes();
+    await ctrl.expensesSummary(mockReq({ query: { from: 'nope' } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /from date/i);
+  });
 });
 
 describe('expenses.controller categories', () => {

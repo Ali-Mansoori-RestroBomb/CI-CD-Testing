@@ -153,8 +153,16 @@ export async function expensesSummary(req, res, next) {
     };
     if (q.from || q.to) {
       match.occurredAt = {};
-      if (q.from) match.occurredAt.$gte = new Date(`${q.from}T00:00:00.000Z`);
-      if (q.to) match.occurredAt.$lt = new Date(new Date(`${q.to}T00:00:00.000Z`).getTime() + 24 * 60 * 60 * 1000);
+      if (q.from) {
+        const d = new Date(`${String(q.from)}T00:00:00.000Z`);
+        if (Number.isNaN(d.getTime())) return res.status(400).json({ error: 'Invalid from date' });
+        match.occurredAt.$gte = d;
+      }
+      if (q.to) {
+        const d = new Date(`${String(q.to)}T00:00:00.000Z`);
+        if (Number.isNaN(d.getTime())) return res.status(400).json({ error: 'Invalid to date' });
+        match.occurredAt.$lt = new Date(d.getTime() + 24 * 60 * 60 * 1000);
+      }
     }
     if (q.type && VALID_TYPES.includes(q.type)) match.type = q.type;
 
@@ -208,6 +216,7 @@ export async function createCategory(req, res, next) {
     const kind = String(req.body?.kind || '');
     if (!name) return res.status(400).json({ error: 'name is required' });
     if (!['expense', 'withdrawal'].includes(kind)) return res.status(400).json({ error: 'Invalid kind' });
+    // Note: the unique index {restaurantId,name} is case-sensitive ('Rent' ≠ 'rent'); UI enforces canonical casing for M1.
     try {
       const created = await ExpenseCategory.create({ restaurantId, name, kind, isDefault: false, archived: false });
       res.status(201).json(created);
