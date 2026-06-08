@@ -20,7 +20,7 @@ export function RefineDeck({ baseQuery, onRefine }) {
         {NUDGES.map((n, i) => (
           <button
             key={n.key}
-            onClick={() => onRefine(`${baseQuery} — ${n.suffix}`)}
+            onClick={() => onRefine(n.suffix)}
             aria-label={n.label}
             className={[
               'group relative flex flex-col items-center justify-center gap-1',

@@ -596,7 +596,7 @@ describe('ConciergeRoute — no-match recovery chips', () => {
 })
 
 describe('ConciergeRoute — refine deck under a pick', () => {
-  it('renders the refine deck after a pick; a tap appends a modifier to the last query', async () => {
+  it('renders the refine deck after a pick; a tap sends the clean suffix (no cumulative append)', async () => {
     getMock.mockResolvedValue({ results: [] })
     sendMock.mockImplementationOnce(async (_payload, handlers) => {
       handlers.card?.({ recId: 1, pick: { slug: 'rasile', name: 'Rasile', area: 'Mira Road', bookingUrls: {} } })
@@ -612,8 +612,8 @@ describe('ConciergeRoute — refine deck under a pick', () => {
     sendMock.mockResolvedValueOnce(undefined)
     fireEvent.click(cheaper)
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2))
-    // baseQuery (the last typed ask) + the deck's modifier suffix.
-    expect(sendMock.mock.calls[1][0].message).toBe('biryani in bandra — something cheaper, under 500')
+    // refine chip sends only the clean suffix — no cumulative append.
+    expect(sendMock.mock.calls[1][0].message).toBe('something cheaper, under 500')
     expect(trackMock).toHaveBeenCalledWith('refine_used', { kind: 'deck' })
   })
 
