@@ -85,3 +85,31 @@ def test_seafood_from_cuisine():
 def test_generic_place_no_special_category():
     doc = {"name": "Hitchki", "cuisines": ["Bar"], "sources": {"google": {}}}
     assert derive_categories(doc) == []
+
+
+from src.ingest.derive_tags import derive_tags, enriched_or_derived
+
+DOC = {
+    "name": "Jain Bhojnalay", "cuisines": ["Vegetarian restaurant"],
+    "sources": {"google": {"reviews": [
+        {"text": "best dal makhani, jain menu available, paneer tikka too", "rating": 5},
+        {"text": "dal makhani was great", "rating": 5},
+    ]}},
+    "attributes": {"signature_dishes": ["paneer butter masala"]},  # the v7 LLM field
+}
+
+
+def test_derive_tags_bundles_all_with_provenance():
+    d = derive_tags(DOC)
+    assert d["must_try_dish"] == "dal makhani"
+    assert "pure_veg" in d["dietary_nuance"] and "jain_available" in d["dietary_nuance"]
+    assert "version" in d and "at" in d  # provenance keys present
+
+
+def test_enriched_or_derived_prefers_llm_then_derived():
+    doc = dict(DOC); doc["attributes"] = dict(doc["attributes"])
+    doc["attributes"]["derived"] = derive_tags(DOC)
+    # signature_dishes exists on the LLM field → prefer it
+    assert enriched_or_derived(doc, "signature_dishes") == ["paneer butter masala"]
+    # must_try_dish is ONLY on derived → fall back
+    assert enriched_or_derived(doc, "must_try_dish") == "dal makhani"

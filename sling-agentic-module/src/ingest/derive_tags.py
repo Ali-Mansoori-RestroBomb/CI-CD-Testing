@@ -118,3 +118,31 @@ def derive_categories(doc: dict) -> list[str]:
     reviews = " ".join((r.get("text") or "") for r in (g.get("reviews") or []))
     hay = f"{name} {cuis} {reviews}"
     return [tag for tag, rx in _CATEGORY_SIGNALS if rx.search(hay)]
+
+
+from src.services.finder.query_understanding import DISH_DICTIONARY
+
+
+def derive_tags(doc: dict, dish_vocab=None) -> dict:
+    """Bundle all derivations for one doc. `version` is stamped; `at` is filled
+    by the batch runner (pure here → set to None so the function stays
+    deterministic/clock-free)."""
+    vocab = dish_vocab if dish_vocab is not None else DISH_DICTIONARY
+    g = (doc.get("sources") or {}).get("google") or {}
+    out = derive_dishes(g.get("reviews") or [], vocab)
+    out.update(derive_dietary(doc))
+    out["categories"] = derive_categories(doc)
+    out["version"] = DERIVED_VERSION
+    out["at"] = None
+    return out
+
+
+def enriched_or_derived(doc: dict, field: str):
+    """Read a field preferring the v7 LLM value (attributes.<field>) and falling
+    back to the derived value (attributes.derived.<field>). Empty list / empty
+    string / None on the LLM side counts as 'absent'."""
+    a = doc.get("attributes") or {}
+    val = a.get(field)
+    if val not in (None, "", [], {}):
+        return val
+    return (a.get("derived") or {}).get(field)
