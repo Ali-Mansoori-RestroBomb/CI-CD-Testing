@@ -87,6 +87,9 @@ The PWA already stores the Plate (`finder_plate`). Plan 6 injects `dietary`/`avo
 - **Empty chips** → chips are catalog-valid (area/cuisine from real density) or fixed-universal (vibe/budget).
 - **Regression to today's behavior** → behind a concierge-side flag if needed; the planner falls back to the existing LLM loop on any engine error (degrade-not-down, like the cost guard).
 
+## Bundled bug fix — Enter sends the message, not the first suggestion
+The concierge composer shows a place-autocomplete panel (`SearchSuggestions`, fed by `/finder/search`) as you type. Today `ConciergeRoute.submit()` (the Enter / send handler) runs `isLikelyNameLookup(input, suggestions[0])` and, if it fires, **navigates to the first suggested place instead of sending your typed message** — wrong when you're typing a discovery query. **Fix:** Enter / send ALWAYS calls `sendMessage(text)`; opening a suggested place happens ONLY via a direct tap on a suggestion (`pickSuggestion`). Remove the auto-deep-dive from `submit()`; keep it on the suggestion-row click. (Small, isolated PWA fix — un-flagged.)
+
 ## Out of scope (later)
 - Crowd/`popularTimes`-aware chips; multi-area "crawl" routing; voice; the deep soft-attr data (pet/wifi) that's enrichment-thin.
 
