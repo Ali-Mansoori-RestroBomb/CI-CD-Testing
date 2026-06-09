@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { listExpenses, expensesSummary, voidExpense } from '../../../api/expenses.js';
 import Card from '../../../components/ui/Card.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
@@ -24,22 +24,26 @@ export default function ExpenseLedger({ restaurantId, refreshKey }) {
     return p;
   }, [filters]);
 
+  const genRef = useRef(0);
   const fetchAll = useCallback(async () => {
-    if (!restaurantId) return;
+    if (!restaurantId) { setLoading(false); return; }
+    const gen = ++genRef.current;
     setLoading(true);
     try {
       const p = params();
       const [list, sum] = await Promise.all([
-        listExpenses(restaurantId, p),
+        listExpenses(restaurantId, p), // TODO(M2): paginate — fetches page 1 only
         expensesSummary(restaurantId, p),
       ]);
+      if (gen !== genRef.current) return; // a newer fetch superseded this one
       setRows(list.data?.expenses || []);
       setSummary(sum.data || null);
       setError('');
     } catch (err) {
+      if (gen !== genRef.current) return;
       setError(err?.response?.data?.error || 'Could not load the ledger');
     } finally {
-      setLoading(false);
+      if (gen === genRef.current) setLoading(false);
     }
   }, [restaurantId, params]);
 
