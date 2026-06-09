@@ -852,13 +852,13 @@ def _deepcopy_filter(f: dict[str, Any]) -> dict[str, Any]:
 def _prioritize_clause(q: StructuredQuery) -> dict[str, Any] | None:
     """A Mongo $or that matches docs relevant to the query's food intent —
     Google cuisines, the cost-free derived categories (chaat/street-food, which
-    Google barely tags), and signature dishes (v7 + derived). None for a vague
-    query (no food intent). Used to GUARANTEE relevant docs are in the candidate
-    pool (the cuisine-first fetch) instead of buried past the natural-order cap."""
+    Google barely tags), signature dishes (v7 + derived), and vibe/occasion
+    signals (serves_as/ambience/activities/indian_occasions). None for a truly
+    vague query (no food intent, no occasion, no mood, no activity). Used to
+    GUARANTEE relevant docs are in the candidate pool (the cuisine-first fetch)
+    instead of buried past the natural-order cap."""
     cuis = [c for c in (q.cuisine_tokens or []) if c]
     dishes = [d for d in (q.signature_dish_tokens or []) if d]
-    if not (cuis or dishes):
-        return None
     ors: list[dict] = []
     if cuis:
         pat = "|".join(re.escape(c) for c in cuis)
@@ -867,7 +867,19 @@ def _prioritize_clause(q: StructuredQuery) -> dict[str, Any] | None:
     if dishes:
         ors.append({"attributes.signature_dishes": {"$in": dishes}})
         ors.append({"attributes.derived.signature_dishes": {"$in": dishes}})
-    return {"$or": ors}
+    # Plan 5 — surface experiential matches into the candidate pool so a vibe
+    # query isn't capped out by generic high-rated places.
+    if getattr(q, "occasion", None):
+        ors.append({"attributes.serves_as": {"$exists": True, "$ne": []}})
+        ors.append({"attributes.ambience": {"$exists": True, "$ne": []}})
+    if getattr(q, "mood", None):
+        ors.append({"attributes.ambience": {"$in": list(q.mood)}})
+        ors.append({"attributes.good_for_mood": {"$in": list(q.mood)}})
+    if getattr(q, "activity_tokens", None):
+        ors.append({"attributes.activities": {"$in": list(q.activity_tokens)}})
+    if getattr(q, "indian_occasion", None):
+        ors.append({"attributes.indian_occasions": q.indian_occasion})
+    return {"$or": ors} if ors else None
 
 
 async def _find_with_filter(
