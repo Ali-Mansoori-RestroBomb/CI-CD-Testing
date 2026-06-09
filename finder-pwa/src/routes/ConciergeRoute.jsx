@@ -17,6 +17,7 @@ import { isNearMeIntent, requestLocation } from '../lib/geolocate'
 import { isVoiceSupported, startDictation } from '../lib/voice'
 import { loadConversation, saveConversation, clearConversation } from '../lib/conciergeStorage'
 import { fallbackChips, isClarifyingQuestion } from '../lib/chatChips'
+import { finderStorage } from '../storage/finderStorage'
 
 // Friendly, rotating "thinking" cues shown on the placeholder bubble while a
 // turn is in-flight but no tokens have arrived yet — anything but a bare "…".
@@ -310,9 +311,14 @@ function ConciergeChat() {
     // Coord priority: this session's "near me" capture → useGeoCity mount fix.
     const coords = sessionGeoRef.current
       || (geo.lat && geo.lng ? { lat: geo.lat, lng: geo.lng } : null)
+    // Inject the remembered Plate dietary profile so the concierge respects the
+    // diner's standing dietary/allergen constraints without re-typing them.
+    const plate = finderStorage.getPlate()
     const ctx = {
       ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
       ...(lastPickRef.current?.slug ? { lastPick: lastPickRef.current } : {}),
+      ...(plate?.dietary?.length ? { dietary: plate.dietary } : {}),
+      ...(plate?.avoidAllergens?.length ? { avoidAllergens: plate.avoidAllergens } : {}),
     }
     // Replace the last message immutably — never mutate the committed state object.
     const patchLast = (patch) => setMsgs(m => {

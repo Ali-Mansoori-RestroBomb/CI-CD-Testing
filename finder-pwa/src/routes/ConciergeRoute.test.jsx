@@ -70,6 +70,9 @@ Element.prototype.scrollIntoView = vi.fn()
 Element.prototype.scrollTo = vi.fn()
 
 import ConciergeRoute from './ConciergeRoute.jsx'
+// Real storage (not mocked) — the route reads finderStorage.getPlate() to inject
+// the diner's standing dietary profile into the concierge request context.
+import { finderStorage } from '../storage/finderStorage'
 
 function renderRoute(initialEntries = ['/chat']) {
   return render(
@@ -95,6 +98,7 @@ beforeEach(() => {
   loadedConversation = null
   voiceSupported = false
   streamState = { streaming: false, status: 'idle' }
+  finderStorage.clear()   // no stale Plate leaks between tests
 })
 
 describe('ConciergeRoute — as-you-type suggestions', () => {
@@ -164,6 +168,38 @@ describe('ConciergeRoute — submit always sends to the concierge', () => {
     fireEvent.click(screen.getByLabelText('Send'))
     expect(sendMock).toHaveBeenCalled()
     expect(navigateMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('ConciergeRoute — Plate dietary injected into the request context', () => {
+  it('spreads a remembered Plate (dietary + allergens) into the send context', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockResolvedValue(undefined)
+    finderStorage.setPlate({ dietary: ['pure_veg'], avoidAllergens: ['nuts'] })
+    renderRoute()
+    const input = screen.getByLabelText('Message the concierge')
+    fireEvent.change(input, { target: { value: 'romantic dinner in bandra' } })
+    fireEvent.click(screen.getByLabelText('Send'))
+
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    expect(sendMock.mock.calls[0][0].context).toMatchObject({
+      dietary: ['pure_veg'],
+      avoidAllergens: ['nuts'],
+    })
+  })
+
+  it('omits dietary/allergen keys when no Plate is set', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockResolvedValue(undefined)
+    renderRoute()
+    const input = screen.getByLabelText('Message the concierge')
+    fireEvent.change(input, { target: { value: 'rooftop drinks' } })
+    fireEvent.click(screen.getByLabelText('Send'))
+
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    const ctx = sendMock.mock.calls[0][0].context
+    expect(ctx.dietary).toBeUndefined()
+    expect(ctx.avoidAllergens).toBeUndefined()
   })
 })
 
