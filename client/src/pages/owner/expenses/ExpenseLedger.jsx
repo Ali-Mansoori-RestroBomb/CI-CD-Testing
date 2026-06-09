@@ -8,7 +8,7 @@ const MODES = ['cash', 'upi', 'card', 'bank', 'credit'];
 const formatINR = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 const fmtDate = (d) => { try { return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }); } catch { return ''; } };
 
-export default function ExpenseLedger({ restaurantId, refreshKey }) {
+export default function ExpenseLedger({ restaurantId, refreshKey, canManage = false }) {
   const [filters, setFilters] = useState({ from: '', to: '', type: '', paymentMode: '' });
   const [rows, setRows] = useState([]);
   const [summary, setSummary] = useState(null);
@@ -109,7 +109,9 @@ export default function ExpenseLedger({ restaurantId, refreshKey }) {
                     <td className="uppercase">{r.paymentMode}</td>
                     <td className="text-right font-medium">{formatINR(r.amount)}</td>
                     <td className="text-right">
-                      <button type="button" onClick={() => onVoid(r._id)} className="text-xs text-rose-600 hover:underline">Void</button>
+                      {canManage && (
+                        <button type="button" onClick={() => onVoid(r._id)} className="text-xs text-rose-600 hover:underline">Void</button>
+                      )}
                     </td>
                   </tr>
                 ))}

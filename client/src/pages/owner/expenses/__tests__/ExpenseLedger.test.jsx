@@ -47,10 +47,16 @@ describe('ExpenseLedger', () => {
 
   it('voids a row after confirm', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
-    render(<ExpenseLedger restaurantId="r1" refreshKey={0} />);
+    render(<ExpenseLedger restaurantId="r1" refreshKey={0} canManage />);
     await screen.findByText('Rent');
     fireEvent.click(screen.getByRole('button', { name: /void/i }));
     await waitFor(() => expect(voidExpense).toHaveBeenCalledWith('r1', 'e1', expect.any(String)));
     window.confirm.mockRestore();
+  });
+
+  it('hides the Void button for non-managers', async () => {
+    render(<ExpenseLedger restaurantId="r1" refreshKey={0} canManage={false} />);
+    await screen.findByText('Rent');
+    expect(screen.queryByRole('button', { name: /void/i })).not.toBeInTheDocument();
   });
 });

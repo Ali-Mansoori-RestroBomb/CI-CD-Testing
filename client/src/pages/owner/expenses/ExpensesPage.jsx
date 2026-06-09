@@ -46,7 +46,7 @@ export default function ExpensesPage() {
           onCreated={onCreated}
         />
       ) : (
-        <ExpenseLedger restaurantId={restaurantId} refreshKey={refreshKey} />
+        <ExpenseLedger restaurantId={restaurantId} refreshKey={refreshKey} canManage={['owner', 'manager'].includes(user?.role)} />
       )}
     </div>
   );
