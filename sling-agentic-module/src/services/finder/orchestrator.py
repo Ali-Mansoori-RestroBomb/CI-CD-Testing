@@ -917,9 +917,12 @@ async def _find_with_filter(
         cfilt = _deepcopy_filter(filt)
         cfilt["$and"] = cfilt.get("$and", []) + [clause]
         matched = await db.finderrestaurants.find(cfilt).limit(limit).to_list(length=limit)
-        seen = {d["_id"] for d in matched}
+        # Dedup by finderSlug (the stable business identity, always present)
+        # rather than _id — robust to docs/mocks without an _id, and matches the
+        # slug-based identity used everywhere else (exclusion, scoring, session).
+        seen = {d.get("finderSlug") for d in matched}
         general = await db.finderrestaurants.find(filt).limit(limit).to_list(length=limit)
-        return matched + [d for d in general if d["_id"] not in seen]
+        return matched + [d for d in general if d.get("finderSlug") not in seen]
     cursor = db.finderrestaurants.find(filt).limit(limit)
     return await cursor.to_list(length=limit)
 
