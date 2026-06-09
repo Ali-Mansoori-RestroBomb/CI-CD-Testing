@@ -470,6 +470,39 @@ def _accumulate(prev, fresh):
     return merged
 
 
+def _pick_qa_answer(doc: dict, fallback_name, message: str) -> str:
+    """Grounded answer about the on-screen pick — built from the RAW catalog doc's
+    OWN enrichment (must_try_dish / signature dishes / specialty / dietary),
+    read via enriched_or_derived so the $0 derived dish tags count too (same
+    source as the 🔥 'famous for' card stamp). Never invents a dish."""
+    if not doc:
+        return f"Tap the card for {fallback_name or 'the'} menu and details."
+    from src.ingest.derive_tags import enriched_or_derived
+    name = doc.get("name") or fallback_name or "this place"
+    attrs = doc.get("attributes") or {}
+    must = str(enriched_or_derived(doc, "must_try_dish") or "").strip()
+    dishes = [str(d).strip() for d in (enriched_or_derived(doc, "signature_dishes") or [])
+              if d and str(d).strip()]
+    spec = str(attrs.get("specialty_cuisine") or "").strip()
+    bits: list[str] = []
+    if must:
+        bits.append(f"the must-try is the **{must}**")
+    extras = [d for d in dishes if d.lower() != must.lower()][:2]
+    if extras:
+        bits.append("people also love the " + " and ".join(extras))
+    if spec and not must and not extras:
+        bits.append(f"it's known for its {spec}")
+    low = (message or "").lower()
+    if ("veg" in low or "jain" in low) and attrs.get("dietary_nuance"):
+        nun = ", ".join(str(x).replace("_", " ") for x in (attrs.get("dietary_nuance") or [])[:2])
+        if nun:
+            bits.append(f"diet-wise it's {nun} (confirm with staff)")
+    if not bits:
+        cz = "/".join((doc.get("cuisines") or [])[:2])
+        return f"{name} is known for {cz or 'its food'} — tap the card for the full menu."
+    return f"At {name}, " + "; ".join(bits) + ". Tap the card for the full menu."
+
+
 async def _run_concierge_v2(message, history, context, device_id, session_id):
     """Deterministic planner turn (Plan 6 L3). Yields ServerSentEvents AND, when
     the planner fully owns the turn (CLARIFY / ANSWER / disambiguation / no-match),
@@ -489,6 +522,24 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     from src.services.finder.concierge_tools import find_restaurants as _find
     ctx = context or {}
     has_coords = bool(ctx.get("lat") and ctx.get("lng"))
+
+    # Q&A about the card already on screen ("what's good here / best dish / must
+    # try") → answer from THAT place's details, don't start a new search.
+    from src.services.finder.concierge_planner import is_pick_question
+    last_pick = ctx.get("lastPick") or {}
+    if last_pick.get("slug") and is_pick_question(message):
+        try:
+            # raw catalog doc (NOT the public-whitelisted get_restaurant, which
+            # strips attributes.derived where the must-try dish lives).
+            from src.services.finder.locations import _db as _ldb
+            raw = await _ldb().finderrestaurants.find_one({"finderSlug": last_pick["slug"]})
+            yield sse_event("token", {"text": _pick_qa_answer(raw, last_pick.get("name"), message)})
+        except Exception as _e:
+            log.warning("pick_qa failed: %s", _e)
+            yield sse_event("token", {"text": "Tap the card for its menu and details."})
+        yield sse_event("done", {})
+        yield {"event": "__v2_done__"}
+        return
 
     # understand() is sync + can touch the LLM — keep the event loop free.
     fresh = await asyncio.to_thread(understand, message, False)

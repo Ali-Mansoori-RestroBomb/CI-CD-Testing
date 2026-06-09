@@ -19,6 +19,23 @@ _SMALLTALK_RE = re.compile(
 )
 _MORE_RE = re.compile(r"\b(more|show more|see more|more options?|others?|what else|next few)\b", re.IGNORECASE)
 _DIFFERENT_RE = re.compile(r"\b(different|another|some other|switch it|not (this|that)|else)\b", re.IGNORECASE)
+# A question ABOUT the restaurant already on screen ("what's good here / best dish
+# / must-try / what to order / their specialty"). When the card is up, these
+# should answer about THAT place, not start a new search.
+_PICK_Q_RE = re.compile(
+    r"\b(best dish|what'?s good|whats good|must.?try|what to (order|eat|get|try)|"
+    r"what should i (order|eat|get|try|have)|signature|special(i?ty|ity)|famous for|"
+    r"recommend (a |any )?(dish|something)|good here|what'?s special|their best|top dish|"
+    r"popular dish|what do they (have|serve|make)|is it good|how'?s the (food|place)|"
+    r"worth it|what'?s the (best|must)|menu|veg options?|good for (kids|family|date))\b",
+    re.IGNORECASE,
+)
+
+
+def is_pick_question(message: str) -> bool:
+    """True when the message reads like a question about the on-screen pick
+    (answer from its details) rather than a new search."""
+    return bool(_PICK_Q_RE.search(message or ""))
 
 AREA_CHIPS = [
     {"label": "📍 near me", "value": "near me"},

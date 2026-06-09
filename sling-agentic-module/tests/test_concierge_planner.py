@@ -1,5 +1,6 @@
 from src.services.finder.concierge_planner import (
-    decide_turn, is_smalltalk, is_more, is_different, AREA_CHIPS, VIBE_CHIPS,
+    decide_turn, is_smalltalk, is_more, is_different, is_pick_question,
+    AREA_CHIPS, VIBE_CHIPS,
 )
 from src.models.finder import StructuredQuery
 
@@ -16,6 +17,16 @@ def test_smalltalk_detection():
 def test_more_and_different():
     assert is_more("show me more options") and not is_more("something cheaper")
     assert is_different("a different one") and not is_different("more")
+
+
+def test_pick_question_vs_new_search():
+    assert is_pick_question("what's the best dish of idlay")
+    assert is_pick_question("whats good here")
+    assert is_pick_question("must try?")
+    assert is_pick_question("is it good for family")
+    assert not is_pick_question("cozy date night in bandra")
+    assert not is_pick_question("show me more options")
+    assert not is_pick_question("biryani in andheri")
 
 
 def test_chat_when_smalltalk_and_empty():
