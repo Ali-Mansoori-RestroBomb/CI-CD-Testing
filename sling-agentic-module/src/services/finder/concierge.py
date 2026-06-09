@@ -579,12 +579,24 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     fresh = await asyncio.to_thread(understand, message, False)
     prev = await _sess.get_last_query(session_id) if session_id else None
     signals = _sess.detect_followup_signals(message)
-    if prev and _sess.is_followup(message, signals):
-        # explicit refinement (cheaper/different/cozier/…) → the refine merge
-        intent = _sess.merge_with_previous(fresh, prev, signals)
+    sdoc = await _sess.get_session(session_id) if session_id else None
+    last_asked = (sdoc or {}).get("lastAskedAxis")
+    # Accumulate (inherit the prior area/intent) ONLY on a CONTINUATION — the diner
+    # is answering a clarify we just asked (last_asked set) OR explicitly refining
+    # (cheaper/different/more). A FRESH self-contained query (e.g. tapping a new
+    # vibe tile "late night food" after an earlier "cozy date in bandra") must NOT
+    # inherit the previous turn's area — otherwise every later search sticks to the
+    # first one's neighbourhood (the device session is persistent across taps).
+    # A real refinement is SHORT ("more", "cheaper", "a different one") — NOT a
+    # 7-word self-contained vibe query like "lively place for friends tonight
+    # under 1500" that merely contains a mood word ('lively'/'cozy') matching a
+    # refine pattern. Gate on length so fresh vibe tiles aren't mistaken for
+    # refinements of the previous (different-area) search.
+    _is_follow = _sess.is_followup(message, signals) and len(message.split()) <= 4
+    if prev and (last_asked or _is_follow):
+        intent = _sess.merge_with_previous(fresh, prev, signals) if _is_follow else _accumulate(prev, fresh)
     else:
-        # narrowing accumulation — overlay this turn's axes onto the running intent
-        intent = _accumulate(prev, fresh)
+        intent = fresh
     intent.dietary_strict = list(dict.fromkeys(
         [*(intent.dietary_strict or []), *(ctx.get("dietary") or [])]))
     intent.avoid_allergens = list(dict.fromkeys(
@@ -616,11 +628,10 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     except Exception:
         pass
 
-    sdoc = await _sess.get_session(session_id) if session_id else None
+    # sdoc + last_asked already read above (before the accumulate decision).
     clarify_count = int((sdoc or {}).get("clarifyCount") or 0)
     prev_band = int((sdoc or {}).get("resultBand") or 0)
     prev_seed = int((sdoc or {}).get("rotateSeed") or 0)
-    last_asked = (sdoc or {}).get("lastAskedAxis")
     intent_changed = bool(prev and getattr(prev, "area", None) != getattr(intent, "area", None))
     if intent_changed:
         last_asked = None  # a fresh intent resets the clarify memory

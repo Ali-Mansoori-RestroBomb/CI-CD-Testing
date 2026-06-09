@@ -4,10 +4,12 @@
 // (each tile ≥ 76px wide × 56px tall — comfortable thumb target).
 
 const NUDGES = [
-  { key: 'reroll',   icon: '🎲', label: 'different one', short: 'different', suffix: 'show me a different option' },
+  // suffixes kept SHORT (≤4 words) so the engine reads them as refinements
+  // (is_followup) and keeps the current area, not as a fresh search.
+  { key: 'reroll',   icon: '🎲', label: 'different one', short: 'different', suffix: 'a different one' },
   { key: 'cheaper',  icon: '💸', label: 'cheaper',       short: 'cheaper',   suffix: 'something cheaper, under 500' },
   { key: 'cozier',   icon: '🕯️', label: 'cozier',        short: 'cozier',    suffix: 'something cozier, quieter' },
-  { key: 'livelier', icon: '🔥', label: 'livelier',      short: 'livelier',  suffix: 'somewhere more lively, music maybe' },
+  { key: 'livelier', icon: '🔥', label: 'livelier',      short: 'livelier',  suffix: 'somewhere more lively' },
 ]
 
 export function RefineDeck({ baseQuery, onRefine }) {

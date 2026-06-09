@@ -152,15 +152,14 @@ def is_followup(raw: str, signals: dict | None = None) -> bool:
     )
     if not any_signal:
         return False
-    # Quick length check — short queries with refinement keywords are
-    # almost always follow-ups
-    words = raw.split()
-    if len(words) <= 5:
-        return True
-    # Long-form follow-ups still count if the only "new" content is the
-    # refinement signal itself. Conservative: treat anything > 8 words as
-    # a fresh query (likely the user re-described their intent).
-    return len(words) <= 8
+    # A genuine refinement is SHORT — "cheaper", "more lively", "a different one",
+    # "show me more options" (≤4 words). A LONGER self-contained query that merely
+    # CONTAINS a mood/price word ('cheap good food under 500', 'lively place for
+    # friends tonight under 1500') is a FRESH search, not a follow-up — and must
+    # NOT inherit the previous turn's area. Cap at 4 words (was ≤8, which wrongly
+    # treated whole vibe-tile queries as refinements and stuck them to the prior
+    # search's neighbourhood).
+    return len(raw.split()) <= 4
 
 
 # ── Query merging ──────────────────────────────────────────────────────

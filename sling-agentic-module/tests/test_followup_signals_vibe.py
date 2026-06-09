@@ -8,9 +8,9 @@ def test_cozier_signal():
 
 
 def test_livelier_signal():
-    s = detect_followup_signals("somewhere more lively, music maybe")
+    s = detect_followup_signals("somewhere more lively")
     assert s["livelier"] is True
-    assert is_followup("somewhere more lively, music maybe", s) is True
+    assert is_followup("somewhere more lively", s) is True
 
 
 def test_plain_query_not_a_followup():
