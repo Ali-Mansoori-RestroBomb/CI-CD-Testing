@@ -28,6 +28,7 @@ export default function ShiftReportsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [showClose, setShowClose] = useState(false);
+  const [openingFloat, setOpeningFloat] = useState('');
   const [actualCash, setActualCash] = useState('');
   const [notes, setNotes] = useState('');
   const [closing, setClosing] = useState(false);
@@ -49,10 +50,12 @@ export default function ShiftReportsPage() {
     setClosing(true);
     setError('');
     axios.post(`/restaurants/${restaurantId}/shifts/close`, {
+      openingFloat: openingFloat !== '' ? Number(openingFloat) : undefined,
       actualCash: actualCash !== '' ? Number(actualCash) : undefined,
       notes: notes.trim() || undefined,
     }).then(() => {
       setShowClose(false);
+      setOpeningFloat('');
       setActualCash('');
       setNotes('');
       fetchReports();
@@ -81,6 +84,10 @@ export default function ShiftReportsPage() {
       {showClose && (
         <Card title="Close Shift" className="mb-6">
           <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700">Opening float (₹)</label>
+              <Input type="number" min={0} value={openingFloat} onChange={(e) => setOpeningFloat(e.target.value)} placeholder="Cash in the drawer at open (default 0)" />
+            </div>
             <div>
               <label className="mb-1 block text-sm font-medium text-gray-700">Actual Cash in Drawer (₹)</label>
               <Input type="number" min={0} value={actualCash} onChange={(e) => setActualCash(e.target.value)} placeholder="Leave blank to match expected" />
@@ -124,6 +131,24 @@ export default function ShiftReportsPage() {
               <p className="text-lg font-semibold">
                 ₹{(detail.paymentSummary?.card?.total || 0).toLocaleString()} / ₹{(detail.paymentSummary?.upi?.total || 0).toLocaleString()} / ₹{(detail.paymentSummary?.online?.total || 0).toLocaleString()}
               </p>
+            </div>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="rounded-lg border p-3">
+              <p className="text-xs text-gray-500">Opening float</p>
+              <p className="text-base font-semibold">₹{(detail.openingFloat || 0).toLocaleString()}</p>
+            </div>
+            <div className="rounded-lg border p-3">
+              <p className="text-xs text-gray-500">Cash expenses</p>
+              <p className="text-base font-semibold">₹{(detail.paymentSummary?.cash?.expenses || 0).toLocaleString()}</p>
+            </div>
+            <div className="rounded-lg border p-3">
+              <p className="text-xs text-gray-500">Cash withdrawals</p>
+              <p className="text-base font-semibold">₹{(detail.paymentSummary?.cash?.withdrawals || 0).toLocaleString()}</p>
+            </div>
+            <div className="rounded-lg border p-3">
+              <p className="text-xs text-gray-500">Cash deposits</p>
+              <p className="text-base font-semibold">₹{(detail.paymentSummary?.cash?.payIns || 0).toLocaleString()}</p>
             </div>
           </div>
           {detail.notes && <p className="mt-3 text-sm text-gray-500">Notes: {detail.notes}</p>}
