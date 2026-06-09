@@ -54,9 +54,14 @@ def resolve_location(text: str, known_areas: list[str], *, fuzzy_cutoff: float =
     for a in known_l:
         if norm == a:
             return _resolved(a, text)
-    # typed area is MORE specific than a known one (known ⊂ norm, e.g. 'bandra
-    # west' ⊃ 'bandra') → use the most specific known match.
-    contained = sorted([a for a in known_l if a and a in norm], key=len, reverse=True)
+    # typed area is MORE specific than a known one (known appears as a WHOLE WORD
+    # in norm, e.g. 'bandra' in 'bandra west') → use the most specific such match.
+    # Word-boundary (NOT bare substring) so a junk short catalog area like 'ra'
+    # can't match inside 'bandra' and drag the search to Vasai-Vi-RA / Mi-RA.
+    contained = sorted(
+        [a for a in known_l if a and re.search(rf"\b{re.escape(a)}\b", norm)],
+        key=len, reverse=True,
+    )
     if contained:
         return _resolved(contained[0], text)
     # typed area is a PARENT/prefix of known sub-areas (norm ⊂ known, e.g.
