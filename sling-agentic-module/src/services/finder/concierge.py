@@ -445,6 +445,31 @@ async def run_concierge(message, history, context, device_id, session_id):
     yield sse_event("done", {})
 
 
+_ACCUMULATE_AXES = (
+    "area", "signature_dish_tokens", "cuisine_tokens", "specialty_cuisine_token",
+    "occasion", "mood", "activity_tokens", "indian_occasion", "audience_tokens",
+    "budget_max_per_head_inr", "dietary_strict", "bar_required", "seating_required",
+    "must_be_open_now",
+)
+
+
+def _accumulate(prev, fresh):
+    """Narrowing accumulation — inherit the running intent (prev) and overlay any
+    axis this turn (fresh) provides, so successive answers ('Bandra' → 'date
+    night') compound into one intent. Unlike session.merge_with_previous (which
+    only takes a fresh area via an explicit override signal), this lets a bare
+    area/vibe answer set its axis directly — the right model for narrowing."""
+    if prev is None:
+        return fresh
+    merged = prev.model_copy(deep=True)
+    merged.raw = fresh.raw
+    for axis in _ACCUMULATE_AXES:
+        v = getattr(fresh, axis, None)
+        if v:
+            setattr(merged, axis, v)
+    return merged
+
+
 async def _run_concierge_v2(message, history, context, device_id, session_id):
     """Deterministic planner turn (Plan 6 L3). Yields ServerSentEvents AND, when
     the planner fully owns the turn (CLARIFY / ANSWER / disambiguation / no-match),
@@ -470,9 +495,11 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     prev = await _sess.get_last_query(session_id) if session_id else None
     signals = _sess.detect_followup_signals(message)
     if prev and _sess.is_followup(message, signals):
+        # explicit refinement (cheaper/different/cozier/…) → the refine merge
         intent = _sess.merge_with_previous(fresh, prev, signals)
     else:
-        intent = fresh
+        # narrowing accumulation — overlay this turn's axes onto the running intent
+        intent = _accumulate(prev, fresh)
     intent.dietary_strict = list(dict.fromkeys(
         [*(intent.dietary_strict or []), *(ctx.get("dietary") or [])]))
 
@@ -512,6 +539,12 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
         yield sse_event("token", {"text": plan["question"]})
         yield sse_event("chips", {"chips": plan["chips"]})
         if session_id:
+            # persist the accumulated intent so the NEXT turn inherits it (the
+            # ANSWER path persists via recommend(); CLARIFY must do it itself).
+            try:
+                await _sess.append_to_session(session_id, device_id, message, intent, None)
+            except Exception:
+                pass
             await _sess.update_session_state(session_id, clarifyCount=clarify_count + 1)
         yield sse_event("done", {})
         yield {"event": "__v2_done__"}

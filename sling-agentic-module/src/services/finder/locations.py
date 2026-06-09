@@ -54,14 +54,18 @@ def resolve_location(text: str, known_areas: list[str], *, fuzzy_cutoff: float =
     for a in known_l:
         if norm == a:
             return _resolved(a, text)
-    subs = sorted([a for a in known_l if norm in a or a in norm], key=len)
-    if len(subs) == 1:
-        return _resolved(subs[0], text)
-    if len(subs) > 1:
-        token_exact = [a for a in subs if a == norm]
-        if token_exact:
-            return _resolved(token_exact[0], text)
-        return {"status": "ambiguous", "options": subs[:3], "query": text}
+    # typed area is MORE specific than a known one (known ⊂ norm, e.g. 'bandra
+    # west' ⊃ 'bandra') → use the most specific known match.
+    contained = sorted([a for a in known_l if a and a in norm], key=len, reverse=True)
+    if contained:
+        return _resolved(contained[0], text)
+    # typed area is a PARENT/prefix of known sub-areas (norm ⊂ known, e.g.
+    # 'bandra' ⊂ 'bandra (w)'/'bandra east') → resolve to the typed parent
+    # itself; the downstream area filter regex-matches area OR subArea, so the
+    # parent already covers every sub-area. NOT ambiguous (a clean parent area
+    # must never trigger a "did you mean?" — that derails the narrowing flow).
+    if any(norm in a for a in known_l):
+        return _resolved(norm, text)
     # Score all candidates; sort descending by ratio.
     _DOMINANCE_GAP = 0.06
     scored = sorted(
