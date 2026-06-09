@@ -15,6 +15,7 @@ import AggregatorRingModal from '../../components/aggregator/AggregatorRingModal
 import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx';
 import AggregatorAlertBanner from '../../components/aggregator/AggregatorAlertBanner.jsx';
 import TodayReportCard from '../../components/owner/TodayReportCard.jsx';
+import NetTodayCard from '../../components/owner/NetTodayCard.jsx';
 
 const MAX_READY_ALERTS = 10;
 
@@ -257,7 +258,10 @@ export default function Dashboard() {
 
       {/* Today's report — operational truth (owner + manager) */}
       {restaurantId && (
-        <TodayReportCard restaurantId={restaurantId} segment={restaurant?.segment} timezone={restaurant?.settings?.timezone} />
+        <>
+          <NetTodayCard restaurantId={restaurantId} />
+          <TodayReportCard restaurantId={restaurantId} segment={restaurant?.segment} timezone={restaurant?.settings?.timezone} />
+        </>
       )}
       {restaurantError && !restaurant && (
         <Card className="mb-8">
