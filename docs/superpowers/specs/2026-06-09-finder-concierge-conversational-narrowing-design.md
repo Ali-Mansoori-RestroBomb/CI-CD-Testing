@@ -47,6 +47,22 @@ Every chip's *value* is a phrase the parser already understands, so a tap → a 
 ## Accumulated intent (the key new state)
 Today only `recommend()` writes the session (after a search), so CLARIFY turns wouldn't accumulate. Plan 6 **persists the accumulated intent every turn** (CHAT/CLARIFY included) to `finder_sessions`, so "Bandra" (turn 1) + "date" (turn 2) compound into "date night in Bandra" at ANSWER. Reuses `session.merge_with_previous` + the follow-up signals (incl. cozier/livelier from the concierge-fix).
 
+## Tiered results + transparent rotation (refined per user)
+The ANSWER is not a single pick — it's a **band of 5**, drawn from a **tiered ranking**, and re-asking walks the tiers *transparently* so the user always knows where a suggestion sits. This spreads footfall across many restaurants without sacrificing quality.
+
+- **Ranking emits a HERO TIER of ~6–7 co-equal places** (not one #1). The ranker should *deliberately* group the genuinely-top options into a near-equal hero tier so any of them is hero-worthy — then follow-up tiers down to the **top 30**, bucketed in bands of 5: `1–5 · 6–10 · 11–15 · 16–20 · 21–25 · 26–30`.
+- **The ANSWER shows the best 5** — a rotated hero (chosen from the 6–7 hero tier by session-turn + device + day) + the next 4.
+- **"More / different" walks the bands** through the top 30, and the copy is **transparent about the tier**: "here are our top 5" → "a few more from our top 10" → "…our top 15" … up to 30. The user always knows a deeper pick is ranked ~N of 30 — never a silent downgrade.
+- **Quality-first rotation** (user choice): the hero rotates only within the co-equal hero tier; bands below are genuinely lower-ranked but surfaced *with their rank label*, so it's honest. Exposure-fair rotation (via the analytics moat) is a clean follow-on.
+- **No standalone top-20 list** (user dropped it) — "best 5 + transparent band rotation" replaces it.
+
+This extends Plan 4: the diversity band becomes the **hero tier (6–7)**, MMR still varies facets within the shown 5, and the gem rotation folds in. Implemented in `ranking/assemble.py` (tier construction) + the concierge ANSWER (band walk + labels) + the PWA (5 cards + tier label + "more").
+
+## Robust location resolution (typed OR tapped — per user)
+A chip is only a shortcut: **typing a location must resolve identically.** One `resolve_location(text, coords)` the planner calls in both cases:
+1. exact area → 2. **sub-area / locality** → parent area + finer geo (needs a richer Mumbai locality gazetteer — the main build) → 3. landmark / mall / station → coords (reuse the landmark gazetteer) → 4. **fuzzy** match for typos → 5. still ambiguous → **disambiguate** with "did you mean [X] [Y]?" chips; unknown → gentle re-ask (or "near me" if coords exist).
+So a typed "lokhandwala" / "BKC" / "andehri" (typo) / "near phoenix" all land somewhere real, and we only re-ask when genuinely ambiguous.
+
 ## Dietary in-chat (finishes Plan C3)
 The PWA already stores the Plate (`finder_plate`). Plan 6 injects `dietary`/`avoidAllergens` into the concierge request and merges them into the accumulated intent, so the in-chat search honors veg/Jain/allergens (the recommend()-level merge already exists from C3 — wire it through the concierge request).
 
