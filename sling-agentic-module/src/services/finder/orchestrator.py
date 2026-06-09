@@ -261,6 +261,23 @@ def _pick_hero_index(device_id, day_str: str, band_size: int) -> int:
     return int(hashlib.md5(key).hexdigest()[:8], 16) % band_size
 
 
+def _hero_for_band(ranked: list, band_index: int, device_id, day: str, seed: int):
+    """Plan 6 L1 — return (hero, band_of_5) for the requested result band.
+    Band 0: the hero rotates among the co-equal hero tier (salted by `seed` so
+    re-asking shuffles); the band is the best 5. Deeper bands: shown in rank
+    order (no rotation), transparently labelled by the caller."""
+    from src.services.finder.ranking.assemble import hero_tier, result_band
+    band = result_band(ranked, band_index)
+    if not band:
+        band = ranked[:5]
+    if band_index == 0:
+        tier = hero_tier(ranked)
+        hero = tier[_pick_hero_index(f"{device_id}:{seed}", day, len(tier))]
+        band = [hero] + [d for d in band if d is not hero][:4]
+        return hero, band
+    return band[0], band
+
+
 def _to_out(doc: dict) -> RestaurantOut:
     g = (doc.get("sources") or {}).get("google") or {}
     photo_urls = hosted_or_raw_photos(g)
@@ -1291,8 +1308,14 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
 
     # Hero diversity — rotate the hero among the top near-equal matches (seeded
     # by device + day) so a broad query doesn't show the same place to everyone.
-    band = _diversity_band(ranked, floor_strict, q=q)
-    pick = band[_pick_hero_index(device_id, _today_ist(), len(band))]
+    if _os.environ.get("FINDER_RANKING_V2") == "1":
+        from src.services.finder.ranking.assemble import tier_label
+        pick, _shown5 = _hero_for_band(ranked, req.resultBand, device_id, _today_ist(), req.rotateSeed)
+        _tier_label = tier_label(req.resultBand)
+    else:
+        band = _diversity_band(ranked, floor_strict, q=q)
+        pick = band[_pick_hero_index(device_id, _today_ist(), len(band))]
+        _tier_label = None
     rest = [r for r in ranked if r is not pick]
     from src.services.finder.card_enrich import fair_slate, premium_spread_slate
     # Spread the slate across price tiers when the user expressed an experience
@@ -1317,10 +1340,11 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
             if gems:
                 gi = _pick_hero_index(f"{device_id}:gem", _today_ist(), len(gems))
                 gem_override = gems[gi]
+    _backup_k = 4 if _os.environ.get("FINDER_RANKING_V2") == "1" else 3
     if getattr(q, "price_intent", None) is None and _experience_q:
-        backups = premium_spread_slate(pick, rest, q, k=3, gem_override=gem_override)
+        backups = premium_spread_slate(pick, rest, q, k=_backup_k, gem_override=gem_override)
     else:
-        backups = fair_slate(pick, rest, k=3, gem_override=gem_override)
+        backups = fair_slate(pick, rest, k=_backup_k, gem_override=gem_override)
     # near_miss = honourable mentions NOT already shown as backups. diverse_alternates
     # can reach past ranked[3], so a fixed ranked[3:6] slice could repeat a backup on
     # the /finder results page — exclude the chosen backups by identity.
@@ -1358,12 +1382,15 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
         )
 
     _allergen_msg = allergen_confirm(q)
+    _rank_of = {d["finderSlug"]: i + 1 for i, d in enumerate(ranked)}
     pick_out = _to_out(pick)
+    pick_out.rank = _rank_of.get(pick.get("finderSlug"))
     pick_out.confirmDietary = dietary_confirm(pick, q)
     pick_out.allergenConfirm = _allergen_msg
     backups_out = []
     for b in backups:
         bo = _to_out(b)
+        bo.rank = _rank_of.get(b.get("finderSlug"))
         bo.confirmDietary = dietary_confirm(b, q)
         bo.allergenConfirm = _allergen_msg
         backups_out.append(bo)
@@ -1376,4 +1403,5 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
         recId=rec_id,
         near_miss=near_miss,
         relaxed=relaxed_steps,
+        tierLabel=_tier_label,
     )
