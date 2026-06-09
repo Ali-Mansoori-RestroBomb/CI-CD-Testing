@@ -1,8 +1,10 @@
 """AI Concierge SSE loop — forked from agent/ask_graph.ask_tier2, read-only.
 Streams status/token/card/done/error. Picks a model per turn, binds the two
 finder tools, runs up to 4 iterations, emits a `card` per recommended pick."""
+import asyncio
 import json
 import logging
+import os as _os
 
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, ToolMessage
 
@@ -246,6 +248,28 @@ async def run_concierge(message, history, context, device_id, session_id):
         yield sse_event("done", {})
         return
 
+    # ── Concierge v2 — deterministic planner turn (Plan 6 L3) ─────────────────
+    # Behind FINDER_CONCIERGE_V2=1. The planner decides CHAT / CLARIFY / ANSWER
+    # and emits chips + cards directly, no LLM tool loop. CLARIFY/ANSWER fully
+    # own the turn (they emit `done` + a `__v2_done__` sentinel → we return).
+    # CHAT only emits starter chips and DELIBERATELY falls through to the LLM
+    # loop below for the warm chit-chat reply. Any error degrades to the LLM
+    # loop too — v2 is never allowed to hard-fail a turn.
+    if _os.environ.get("FINDER_CONCIERGE_V2") == "1":
+        _v2_emitted_done = False
+        try:
+            async for ev in _run_concierge_v2(message, history, context, device_id, session_id):
+                if isinstance(ev, dict) and ev.get("event") == "__v2_done__":
+                    _v2_emitted_done = True
+                    continue
+                yield ev
+        except Exception as e:
+            log.warning("concierge_v2 failed, falling back to LLM loop: %s", e)
+            _v2_emitted_done = False
+        if _v2_emitted_done:
+            return
+        # else (CHAT / fallback) → continue into the existing LLM loop below
+
     model = build_concierge_llm(model_id).bind_tools([_lc_find, _lc_details, _lc_propose])
 
     ctx = context or {}
@@ -419,6 +443,114 @@ async def run_concierge(message, history, context, device_id, session_id):
         "I couldn't pin down a spot for that — try naming an area or a cuisine?"
     )})
     yield sse_event("done", {})
+
+
+async def _run_concierge_v2(message, history, context, device_id, session_id):
+    """Deterministic planner turn (Plan 6 L3). Yields ServerSentEvents AND, when
+    the planner fully owns the turn (CLARIFY / ANSWER / disambiguation / no-match),
+    a final `{"event": "__v2_done__"}` sentinel — run_concierge consumes that to
+    know it should `return` instead of falling into the LLM loop.
+
+    CHAT is the one mode that DOESN'T emit the sentinel (and emits no `done`): it
+    yields only the starter chips, then returns silently so run_concierge falls
+    through to the LLM loop for the warm chit-chat reply. The diner thus gets both
+    the starter chips AND a real conversational response.
+    """
+    from src.services.finder.query_understanding import understand
+    from src.services.finder import session as _sess
+    from src.services.finder.concierge_planner import (
+        decide_turn, is_more, is_different, BUDGET_CHIPS,
+    )
+    from src.services.finder.concierge_tools import find_restaurants as _find
+    ctx = context or {}
+    has_coords = bool(ctx.get("lat") and ctx.get("lng"))
+
+    # understand() is sync + can touch the LLM — keep the event loop free.
+    fresh = await asyncio.to_thread(understand, message, False)
+    prev = await _sess.get_last_query(session_id) if session_id else None
+    signals = _sess.detect_followup_signals(message)
+    if prev and _sess.is_followup(message, signals):
+        intent = _sess.merge_with_previous(fresh, prev, signals)
+    else:
+        intent = fresh
+    intent.dietary_strict = list(dict.fromkeys(
+        [*(intent.dietary_strict or []), *(ctx.get("dietary") or [])]))
+
+    # Resolve a typed area (L2). Ambiguous → ask which one; resolved → normalize.
+    if getattr(intent, "area", None):
+        from src.services.finder.locations import resolve_location, known_areas
+        try:
+            r = resolve_location(intent.area, await known_areas())
+            if r.get("status") == "resolved":
+                intent.area = r["area"]
+            elif r.get("status") == "ambiguous":
+                yield sse_event("token", {"text": "Which one did you mean?"})
+                yield sse_event("chips", {"chips": [
+                    {"label": o.title(), "value": o} for o in r["options"]]})
+                yield sse_event("done", {})
+                yield {"event": "__v2_done__"}
+                return
+        except Exception:
+            pass
+
+    sdoc = await _sess.get_session(session_id) if session_id else None
+    clarify_count = int((sdoc or {}).get("clarifyCount") or 0)
+    prev_band = int((sdoc or {}).get("resultBand") or 0)
+    prev_seed = int((sdoc or {}).get("rotateSeed") or 0)
+    intent_changed = bool(prev and getattr(prev, "area", None) != getattr(intent, "area", None))
+
+    plan = decide_turn(intent, message=message, has_coords=has_coords,
+                       clarify_count=clarify_count)
+
+    if plan["mode"] == "CHAT":
+        # No sentinel, no `done` → run_concierge falls through to the LLM loop
+        # so the diner still gets a warm chit-chat reply alongside these chips.
+        yield sse_event("chips", {"chips": plan["chips"]})
+        return
+
+    if plan["mode"] == "CLARIFY":
+        yield sse_event("token", {"text": plan["question"]})
+        yield sse_event("chips", {"chips": plan["chips"]})
+        if session_id:
+            await _sess.update_session_state(session_id, clarifyCount=clarify_count + 1)
+        yield sse_event("done", {})
+        yield {"event": "__v2_done__"}
+        return
+
+    # ANSWER
+    band, seed = _sess.next_band_seed(
+        prev_band, prev_seed,
+        is_more=is_more(message), is_different=is_different(message),
+        intent_changed=intent_changed)
+    summary, full = await _find(
+        intent.raw or message, device_id=device_id, sessionId=session_id,
+        area=getattr(intent, "area", None), lat=ctx.get("lat"), lng=ctx.get("lng"),
+        result_band=band, rotate_seed=seed,
+        dietary=intent.dietary_strict, avoid_allergens=getattr(intent, "avoid_allergens", None),
+    )
+    if not full.get("pick"):
+        yield sse_event("token", {"text": "Hmm, nothing nailed that — want me to widen the search?"})
+        yield sse_event("chips", {"chips": [
+            {"label": "🔁 widen it", "value": "show me more options"},
+            {"label": "📍 near me", "value": "near me"}]})
+        if session_id:
+            await _sess.update_session_state(session_id, clarifyCount=0)
+        yield sse_event("done", {})
+        yield {"event": "__v2_done__"}
+        return
+    yield sse_event("card", full)
+    pick_name = (full.get("pick") or {}).get("name")
+    tl = full.get("tierLabel") or "our top picks"
+    yield sse_event("token", {"text": f"{pick_name} — {tl}. Tap for details, or tweak it:"})
+    yield sse_event("chips", {"chips": [
+        {"label": "🔁 more", "value": "show me more options"},
+        {"label": "🎲 different", "value": "a different one"},
+        *BUDGET_CHIPS[:1]]})
+    if session_id:
+        await _sess.update_session_state(session_id, clarifyCount=0, resultBand=band, rotateSeed=seed)
+    yield sse_event("done", {})
+    yield {"event": "__v2_done__"}
+    return
 
 
 from langchain_core.tools import tool as _tool  # noqa: E402
