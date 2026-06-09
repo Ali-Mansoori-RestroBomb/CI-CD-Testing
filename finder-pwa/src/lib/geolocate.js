@@ -39,3 +39,16 @@ export function requestLocation({ timeout = 10_000, maximumAge = 5 * 60_000 } = 
     }
   })
 }
+
+// True when the browser geolocation permission is ALREADY granted (no prompt
+// needed) — so we can auto-capture coords for a location-aware search without
+// re-prompting the diner. Resolves false when the API is unavailable/blocked.
+export async function locationPermissionGranted() {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.permissions?.query) return false
+    const p = await navigator.permissions.query({ name: 'geolocation' })
+    return p.state === 'granted'
+  } catch {
+    return false
+  }
+}

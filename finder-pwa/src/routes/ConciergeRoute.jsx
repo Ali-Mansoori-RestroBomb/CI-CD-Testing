@@ -12,8 +12,8 @@ import { StarterPrompts } from '../components/finder/StarterPrompts'
 import { useGeoCity } from '../hooks/useGeoCity'
 import { useFinderAPI } from '../hooks/useFinderAPI'
 import { track } from '../lib/track'
-import { aiConsentGranted, getConsent, setConsent } from '../lib/consent'
-import { isNearMeIntent, requestLocation } from '../lib/geolocate'
+import { aiConsentGranted, getConsent, setConsent, hasConsent } from '../lib/consent'
+import { isNearMeIntent, requestLocation, locationPermissionGranted } from '../lib/geolocate'
 import { isVoiceSupported, startDictation } from '../lib/voice'
 import { loadConversation, saveConversation, clearConversation } from '../lib/conciergeStorage'
 import { fallbackChips, isClarifyingQuestion } from '../lib/chatChips'
@@ -312,8 +312,18 @@ function ConciergeChat() {
     const history = msgs.filter(m => !m.card).map(m => ({ role: m.role, content: m.content || '' })).slice(-12)
     setMsgs(m => [...m, { role: 'user', content: t }, { role: 'assistant', content: '' }])
     // Coord priority: this session's "near me" capture → useGeoCity mount fix.
-    const coords = sessionGeoRef.current
+    let coords = sessionGeoRef.current
       || (geo.lat && geo.lng ? { lat: geo.lat, lng: geo.lng } : null)
+    // Location-first: if we have no coords yet but location IS available (app
+    // consent OR the browser permission is already granted), capture them now —
+    // cached up to 5min so it's fast — so EVERY search (incl. the first
+    // auto-sent one from a home vibe tile) respects the diner's location instead
+    // of returning a place 40km away. No new prompt: only auto-capture when
+    // permission is already granted.
+    if (!coords && (hasConsent('location') || await locationPermissionGranted())) {
+      const loc = await requestLocation({ timeout: 4000 })
+      if (loc) { coords = loc; sessionGeoRef.current = loc }
+    }
     // Inject the remembered Plate dietary profile so the concierge respects the
     // diner's standing dietary/allergen constraints without re-typing them.
     const plate = finderStorage.getPlate()

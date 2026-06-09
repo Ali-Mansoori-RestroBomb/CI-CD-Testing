@@ -37,6 +37,7 @@ vi.mock('../lib/consent', () => ({
   // analytics+ai granted so the local conversation-persistence effect is active.
   getConsent: () => ({ version: 2, ai: true, location: false, analytics: true }),
   setConsent: (...a) => setConsentMock(...a),
+  hasConsent: (k) => ({ ai: true, location: false, analytics: true })[k] || false,
 }))
 // requestLocation is the on-demand GPS prompt; the real near-me regex is reused.
 const requestLocationMock = vi.fn()
@@ -148,7 +149,7 @@ describe('ConciergeRoute — submit always sends to the concierge', () => {
     await screen.findByText('Bastian')
 
     fireEvent.click(screen.getByLabelText('Send'))
-    expect(sendMock).toHaveBeenCalled()
+    await waitFor(() => expect(sendMock).toHaveBeenCalled())
     expect(sendMock.mock.calls[0][0]).toMatchObject({ message: 'bastian' })
     // Submit must NOT navigate to a deep-dive on its own.
     expect(navigateMock).not.toHaveBeenCalled()
@@ -166,7 +167,7 @@ describe('ConciergeRoute — submit always sends to the concierge', () => {
     await waitFor(() => expect(getMock).toHaveBeenCalled())
 
     fireEvent.click(screen.getByLabelText('Send'))
-    expect(sendMock).toHaveBeenCalled()
+    await waitFor(() => expect(sendMock).toHaveBeenCalled())
     expect(navigateMock).not.toHaveBeenCalled()
   })
 })
