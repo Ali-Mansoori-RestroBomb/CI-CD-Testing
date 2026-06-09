@@ -47,6 +47,17 @@ describe('RecordExpenseForm', () => {
     expect(onCreated).toHaveBeenCalled();
   });
 
+  it('clears the selected category when the type changes', async () => {
+    render(<RecordExpenseForm restaurantId="r1" categories={CATEGORIES} defaultSpentByName="Mary" onCreated={() => {}} />);
+    fireEvent.change(screen.getByLabelText(/amount/i), { target: { value: '500' } });
+    fireEvent.change(screen.getByLabelText(/category/i), { target: { value: 'c1' } });
+    // switch type → previously chosen expense category must be cleared
+    fireEvent.change(screen.getByLabelText(/type/i), { target: { value: 'withdrawal' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    expect(await screen.findByText(/choose a category/i)).toBeInTheDocument();
+    expect(createExpense).not.toHaveBeenCalled();
+  });
+
   it('hides the category field for a deposit', async () => {
     render(<RecordExpenseForm restaurantId="r1" categories={CATEGORIES} defaultSpentByName="Mary" onCreated={() => {}} />);
     fireEvent.change(screen.getByLabelText(/type/i), { target: { value: 'deposit' } });

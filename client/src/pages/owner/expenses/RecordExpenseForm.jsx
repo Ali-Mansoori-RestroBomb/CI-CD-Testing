@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { createExpense, uploadReceipt } from '../../../api/expenses.js';
 import Card from '../../../components/ui/Card.jsx';
 import Button from '../../../components/ui/Button.jsx';
@@ -22,6 +22,7 @@ export default function RecordExpenseForm({ restaurantId, categories, defaultSpe
   const [spentByName, setSpentByName] = useState(defaultSpentByName || '');
   const [notes, setNotes] = useState('');
   const [file, setFile] = useState(null);
+  const fileInputRef = useRef(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -31,6 +32,12 @@ export default function RecordExpenseForm({ restaurantId, categories, defaultSpe
 
   const reset = () => {
     setAmount(''); setPaidTo(''); setNotes(''); setFile(null); setCategoryId('');
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const onTypeChange = (e) => {
+    setType(e.target.value);
+    setCategoryId(''); // a category from the previous kind must not carry over
   };
 
   const submit = async (e) => {
@@ -73,7 +80,7 @@ export default function RecordExpenseForm({ restaurantId, categories, defaultSpe
       <form onSubmit={submit} noValidate className="grid gap-3 sm:grid-cols-2">
         <label className="text-sm font-medium text-gray-700">
           Type
-          <select aria-label="Type" value={type} onChange={(e) => setType(e.target.value)}
+          <select aria-label="Type" value={type} onChange={onTypeChange}
             className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm">
             {TYPES.map((t) => <option key={t} value={t}>{t[0].toUpperCase() + t.slice(1)}</option>)}
           </select>
@@ -116,6 +123,7 @@ export default function RecordExpenseForm({ restaurantId, categories, defaultSpe
         <label className="text-sm font-medium text-gray-700 sm:col-span-2">
           Receipt (optional)
           <input aria-label="Receipt" type="file" accept="image/*,application/pdf"
+            ref={fileInputRef}
             onChange={(e) => setFile(e.target.files?.[0] || null)}
             className="mt-1 block w-full text-sm" />
         </label>
