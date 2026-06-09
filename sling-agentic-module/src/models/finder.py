@@ -164,6 +164,10 @@ class Context(BaseModel):
     # good for kids?" via restaurant_details(slug) instead of re-searching.
     # Shape: {"slug": str, "name": str}. Ignored by the recommend engine.
     lastPick: Optional[dict] = None
+    # Plan 6 L4 — the remembered Plate profile, carried into the concierge so the
+    # in-chat search honors veg/Jain/allergens.
+    dietary: list[str] = Field(default_factory=list)
+    avoidAllergens: list[str] = Field(default_factory=list)
 
 class RecommendRequest(BaseModel):
     rawQuery: str = Field(..., min_length=1, max_length=200)

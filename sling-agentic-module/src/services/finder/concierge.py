@@ -502,6 +502,8 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
         intent = _accumulate(prev, fresh)
     intent.dietary_strict = list(dict.fromkeys(
         [*(intent.dietary_strict or []), *(ctx.get("dietary") or [])]))
+    intent.avoid_allergens = list(dict.fromkeys(
+        [*(getattr(intent, "avoid_allergens", None) or []), *(ctx.get("avoidAllergens") or [])]))
 
     # Resolve a typed area (L2). Ambiguous → ask which one; resolved → normalize.
     if getattr(intent, "area", None):
