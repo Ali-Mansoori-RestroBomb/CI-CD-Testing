@@ -50,6 +50,20 @@ def _pick_scorer():
 
 log = logging.getLogger("finder.orchestrator")
 
+
+async def _normalize_area(area):
+    """Plan 6 L2 — resolve a typed area against the catalog (alias/typo) so 'bkc'
+    / 'andehri' land on a real area. Unknown/ambiguous → returned unchanged so we
+    never silently rewrite to the wrong place (Layer 3 asks to disambiguate)."""
+    if not area:
+        return area
+    from src.services.finder import locations as _locations
+    try:
+        r = _locations.resolve_location(area, await _locations.known_areas())
+    except Exception:
+        return area
+    return r["area"] if r.get("status") == "resolved" else area
+
 _mongo_client: AsyncIOMotorClient | None = None
 
 
@@ -1159,6 +1173,11 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
 
     db = _db()
     relaxed_steps: list[str] = []
+
+    # Plan 6 L2 — resolve typed area (alias/typo) before building the Mongo filter.
+    # Unknown/ambiguous areas pass through unchanged; Layer 3 (concierge) handles disambiguation.
+    if _os.environ.get("FINDER_RANKING_V2") == "1":
+        q.area = await _normalize_area(q.area)
 
     # Phase A — hard filter pass. Pass user lat/lng so area-less queries hard-cut at 8km.
     base_filter = build_base_filter(q, user_lat=req.context.lat, user_lng=req.context.lng)
