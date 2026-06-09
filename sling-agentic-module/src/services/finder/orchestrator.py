@@ -1344,7 +1344,13 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
                 gi = _pick_hero_index(f"{device_id}:gem", _today_ist(), len(gems))
                 gem_override = gems[gi]
     _backup_k = 4 if _os.environ.get("FINDER_RANKING_V2") == "1" else 3
-    if getattr(q, "price_intent", None) is None and _experience_q:
+    if _os.environ.get("FINDER_RANKING_V2") == "1":
+        # Plan 6 — the shown set IS the literal result band ("our top N"), so the
+        # bands stay transparent and "best 5" means the actual top 5. _shown5 = the
+        # rotated hero + the band's next 4 (supersedes the Plan-4 diverse slate /
+        # gem slot for the v2 answer; the band rotation now spreads footfall).
+        backups = [b for b in _shown5 if b is not pick][:_backup_k]
+    elif getattr(q, "price_intent", None) is None and _experience_q:
         backups = premium_spread_slate(pick, rest, q, k=_backup_k, gem_override=gem_override)
     else:
         backups = fair_slate(pick, rest, k=_backup_k, gem_override=gem_override)
