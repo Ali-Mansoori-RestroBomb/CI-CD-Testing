@@ -80,3 +80,46 @@ def resolve_location(text: str, known_areas: list[str], *, fuzzy_cutoff: float =
     if len(close) == 1:
         return _resolved(close[0], text)
     return {"status": "ambiguous", "options": close[:3], "query": text}
+
+
+# ── cached known-area vocabulary from the catalog ──────────────────────────
+# Mirror the same Motor accessor the orchestrator uses (a local _db() that
+# lazily creates an AsyncIOMotorClient from settings.mongodb_uri).  The
+# monkeypatch in tests replaces this module-level _db, so it MUST be a
+# module attribute.
+
+_locations_client = None
+
+
+def _db():
+    global _locations_client
+    if _locations_client is None:
+        from motor.motor_asyncio import AsyncIOMotorClient
+        from src.config.settings import settings
+        kwargs = {"serverSelectionTimeoutMS": 5000}
+        if getattr(settings, "mongodb_tls_skip_verify", False):
+            kwargs["tlsAllowInvalidCertificates"] = True
+        _locations_client = AsyncIOMotorClient(settings.mongodb_uri, **kwargs)
+    return _locations_client.get_default_database()
+
+
+_known_cache: list[str] = []
+
+
+async def known_areas() -> list[str]:
+    """Distinct lowercased area + subArea strings from the catalog (cached for the
+    process). The fuzzy/validation vocabulary for resolve_location."""
+    if _known_cache:
+        return _known_cache
+    db = _db()
+    areas = await db.finderrestaurants.distinct("area")
+    subs = await db.finderrestaurants.distinct("subArea")
+    seen: list[str] = []
+    out: list[str] = []
+    for v in [*areas, *subs]:
+        s = (str(v or "")).strip().lower()
+        if s and s not in seen:
+            seen.append(s)
+            out.append(s)
+    _known_cache.extend(out)
+    return out
