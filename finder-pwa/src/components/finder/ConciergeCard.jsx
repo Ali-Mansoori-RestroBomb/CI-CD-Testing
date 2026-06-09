@@ -68,6 +68,11 @@ export function ConciergeCard({ rec, onReject }) {
             </div>
           )}
           <div className="px-4 pt-3">
+            {/* Tier label (e.g. "our top 5" / "more — our top 10") — a subtle
+                accent line above the name when the response carries it. */}
+            {rec?.tierLabel && (
+              <p className="text-micro font-mono uppercase tracking-[0.12em] text-acid mb-0.5">{rec.tierLabel}</p>
+            )}
             <p className="text-cream font-medium leading-tight">{p.name}</p>
             <p className="font-mono text-micro text-cream-dim mt-0.5">{meta}</p>
             {distLabel && (

@@ -144,6 +144,15 @@ describe('ConciergeCard — stamps + tier label', () => {
     render(<MemoryRouter><ConciergeCard rec={{ ...rec, pick: { ...rec.pick, stamps: [] } }} /></MemoryRouter>)
     expect(screen.queryByText(/hidden gem|famous for|crowd favorite/)).toBeNull()
   })
+
+  it('renders the tier label when present and omits it otherwise', () => {
+    const { rerender } = render(
+      <MemoryRouter><ConciergeCard rec={{ ...rec, tierLabel: 'our top 5' }} /></MemoryRouter>,
+    )
+    expect(screen.getByText('our top 5')).toBeInTheDocument()
+    rerender(<MemoryRouter><ConciergeCard rec={rec} /></MemoryRouter>)
+    expect(screen.queryByText('our top 5')).toBeNull()
+  })
 })
 
 describe('ConciergeCard — ask the group', () => {
