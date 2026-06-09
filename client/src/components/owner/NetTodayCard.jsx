@@ -1,0 +1,56 @@
+import { useState, useEffect } from 'react';
+import { getTodaySummary } from '../../api/todayReport.js';
+import { expensesSummary } from '../../api/expenses.js';
+
+const formatINR = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+function todayStr() {
+  return new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD (local)
+}
+
+export default function NetTodayCard({ restaurantId }) {
+  const [data, setData] = useState(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!restaurantId) return undefined;
+    let alive = true;
+    const t = todayStr();
+    Promise.all([
+      getTodaySummary(restaurantId),
+      expensesSummary(restaurantId, { from: t, to: t }),
+    ])
+      .then(([report, exp]) => {
+        if (!alive) return;
+        const sales = report.data?.totals?.revenue || 0;
+        const expenses = exp.data?.byType?.expense?.total || 0;
+        setData({ sales, expenses, net: sales - expenses });
+        setFailed(false);
+      })
+      .catch(() => { if (alive) setFailed(true); });
+    return () => { alive = false; };
+  }, [restaurantId]);
+
+  if (failed) return null; // operational card — fail quietly
+  if (!data) {
+    return <div className="mb-6 h-24 animate-pulse rounded-2xl bg-gray-100" />;
+  }
+
+  const netPositive = data.net >= 0;
+  return (
+    <section className="mb-6 grid grid-cols-3 gap-3">
+      <Tile label="Sales today" value={formatINR(data.sales)} />
+      <Tile label="Expenses today" value={formatINR(data.expenses)} />
+      <Tile label="Net" value={formatINR(data.net)} tone={netPositive ? 'good' : 'bad'} />
+    </section>
+  );
+}
+
+function Tile({ label, value, tone }) {
+  const valueClass = tone === 'good' ? 'text-emerald-700' : tone === 'bad' ? 'text-rose-700' : 'text-gray-900';
+  return (
+    <div className="rounded-2xl border border-gray-100 bg-white p-4 shadow-card">
+      <p className="text-xs font-medium uppercase tracking-wide text-gray-500">{label}</p>
+      <p className={`mt-1 text-2xl font-bold ${valueClass}`}>{value}</p>
+    </div>
+  );
+}

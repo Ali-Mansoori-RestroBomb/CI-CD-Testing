@@ -74,6 +74,8 @@ export function requireRestaurantRole(...roles) {
 }
 
 export const requireOwnerOrManager = [authenticate, requireRestaurantRole('owner', 'manager')];
+/** Owner only, scoped to their restaurant (enforces restaurantId at the middleware layer). */
+export const requireRestaurantOwner = [authenticate, requireRestaurantRole('owner')];
 export const requireOrdersTableMap = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor')];
 export const requireKitchen = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen')];
 /** Web push for staff (incl. captain/cashier for guest call alerts). */

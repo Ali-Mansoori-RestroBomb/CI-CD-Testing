@@ -11,6 +11,7 @@
     "dev:cluster": "node --watch cluster.js",
     "seed": "node src/scripts/seedAdmin.js",
     "seed:cafe-menu": "node src/scripts/seedCafeMenu.js",
+    "seed:expense-categories": "node src/scripts/seed-expense-categories.js",
     "test": "node --test src/**/*.test.js",
     "preflight": "node src/scripts/preflight.js"
   },

@@ -50,6 +50,7 @@ import UnifiedInventoryPage from './pages/owner/UnifiedInventoryPage.jsx';
 import InventoryRouteGate from './pages/owner/InventoryRouteGate.jsx';
 import PrepToday from './pages/owner/PrepToday.jsx';
 import ShiftReportsPage from './pages/owner/ShiftReportsPage.jsx';
+import ExpensesPage from './pages/owner/expenses/ExpensesPage.jsx';
 import SettingsPage from './pages/owner/SettingsPage.jsx';
 import SwitchGuidePage from './pages/help/SwitchGuidePage.jsx';
 import QsrPosPage from './pages/owner/QsrPosPage.jsx';
@@ -125,6 +126,7 @@ function App() {
           <Route path="daily-stock" element={<InventoryRouteGate legacy={<InventoryPage />} next={<UnifiedInventoryPage />} legacyQuery="tab=daily-stock" newQuery="view=register" />} />
           <Route path="prep-today" element={<PrepToday />} />
           <Route path="shift-reports" element={<ShiftReportsPage />} />
+          <Route path="expenses" element={<ExpensesPage />} />
           <Route path="onboarding" element={<OnboardingWizard />} />
           <Route path="onboarding/menu" element={<MenuFirst />} />
           <Route path="launchpad" element={<Launchpad />} />

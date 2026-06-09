@@ -1,5 +1,7 @@
 import ShiftReport from '../models/ShiftReport.js';
 import Order from '../models/Order.js';
+import mongoose from 'mongoose';
+import Expense from '../models/Expense.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -56,6 +58,36 @@ export async function closeShift(req, res, next) {
       }
     }
 
+    const cashSales = cashExpected; // the loop above summed cash-payment orders
+
+    const openingFloat = Math.max(0, Number(req.body.openingFloat) || 0);
+    const denominations = Array.isArray(req.body.denominations)
+      ? req.body.denominations
+          .filter((d) => d && typeof d === 'object')
+          .map((d) => ({ note: Number(d.note) || 0, count: Math.max(0, Math.round(Number(d.count) || 0)) }))
+          .filter((d) => d.note > 0 && d.count > 0)
+      : [];
+
+    const cashAgg = await Expense.aggregate([
+      {
+        $match: {
+          restaurantId: new mongoose.Types.ObjectId(restaurantId),
+          paymentMode: 'cash',
+          'approval.status': 'approved',
+          'voided.isVoided': { $ne: true },
+          occurredAt: { $gte: shiftStart, $lte: shiftEnd },
+        },
+      },
+      { $group: { _id: '$type', total: { $sum: '$amount' } } },
+    ]);
+    let cashExpensesTotal = 0, cashWithdrawalsTotal = 0, cashDepositsTotal = 0;
+    for (const row of cashAgg) {
+      if (row._id === 'expense') cashExpensesTotal = row.total || 0;
+      else if (row._id === 'withdrawal') cashWithdrawalsTotal = row.total || 0;
+      else if (row._id === 'deposit') cashDepositsTotal = row.total || 0;
+    }
+    const expectedCash = openingFloat + cashSales + cashDepositsTotal - cashExpensesTotal - cashWithdrawalsTotal;
+
     const report = await ShiftReport.create({
       restaurantId,
       shiftDate: shiftStart,
@@ -63,11 +95,18 @@ export async function closeShift(req, res, next) {
       closedAt: shiftEnd,
       closedBy: req.user.id,
       closedByName: req.user.name || req.user.email,
+      openingFloat,
+      openedBy: req.user.id,
+      openedByName: req.user.name || req.user.email,
+      denominations,
       paymentSummary: {
         cash: {
-          expected: cashExpected,
-          actual: actualCash != null ? Number(actualCash) : cashExpected,
-          variance: actualCash != null ? Number(actualCash) - cashExpected : 0,
+          expected: expectedCash,
+          actual: actualCash != null ? Number(actualCash) : expectedCash,
+          variance: actualCash != null ? Number(actualCash) - expectedCash : 0,
+          payIns: cashDepositsTotal,
+          expenses: cashExpensesTotal,
+          withdrawals: cashWithdrawalsTotal,
         },
         card: { total: cardTotal },
         upi: { total: upiTotal },

@@ -1,0 +1,338 @@
+import mongoose from 'mongoose';
+import crypto from 'crypto';
+import Expense from '../models/Expense.js';
+import ExpenseCategory from '../models/ExpenseCategory.js';
+import Restaurant from '../models/Restaurant.js';
+import { putPublicObject } from '../services/storage.service.js';
+
+const VALID_TYPES = ['expense', 'withdrawal', 'deposit'];
+const VALID_MODES = ['cash', 'upi', 'card', 'bank', 'credit'];
+const VALID_APPROVAL_STATUSES = ['approved', 'pending', 'rejected'];
+
+function assertAccess(req) {
+  const restaurantId = req.params.restaurantId;
+  if (!restaurantId || req.user?.restaurantId?.toString() !== restaurantId) {
+    const err = new Error('Forbidden');
+    err.status = 403;
+    throw err;
+  }
+  return restaurantId;
+}
+
+/** Safely coerce a value to ObjectId or null (avoids Mongoose cast errors for test-injected string ids). */
+function toObjectIdOrNull(val) {
+  if (!val) return null;
+  return mongoose.Types.ObjectId.isValid(String(val)) ? new mongoose.Types.ObjectId(String(val)) : null;
+}
+
+export async function createExpense(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    const b = req.body || {};
+
+    const type = String(b.type || '');
+    if (!VALID_TYPES.includes(type)) return res.status(400).json({ error: 'Invalid type' });
+
+    const amount = Number(b.amount);
+    if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: 'amount must be greater than 0' });
+    if (amount > 10_000_000) return res.status(400).json({ error: 'amount exceeds the maximum of 10000000' });
+
+    const paymentMode = String(b.paymentMode || '');
+    if (!VALID_MODES.includes(paymentMode)) return res.status(400).json({ error: 'Invalid paymentMode' });
+
+    if ((type === 'expense' || type === 'withdrawal') && !b.category) {
+      return res.status(400).json({ error: 'category is required for an expense or withdrawal' });
+    }
+
+    if (b.category && !mongoose.Types.ObjectId.isValid(String(b.category))) {
+      return res.status(400).json({ error: 'Invalid category id' });
+    }
+    if (b.supplierId && !mongoose.Types.ObjectId.isValid(String(b.supplierId))) {
+      return res.status(400).json({ error: 'Invalid supplierId' });
+    }
+    if (b.spentBy?.staffId && !mongoose.Types.ObjectId.isValid(String(b.spentBy.staffId))) {
+      return res.status(400).json({ error: 'Invalid spentBy.staffId' });
+    }
+
+    let occurredAt = new Date();
+    if (b.occurredAt) {
+      occurredAt = new Date(b.occurredAt);
+      if (Number.isNaN(occurredAt.getTime())) return res.status(400).json({ error: 'Invalid occurredAt date' });
+    }
+
+    const recorderName = req.user?.name || req.user?.email || '';
+    const now = new Date();
+
+    // M2: owner-entered = auto-approved; a non-owner entry >= the restaurant threshold needs approval.
+    const role = req.user?.role || '';
+    let approval = { status: 'approved', by: toObjectIdOrNull(req.user?.id), byName: recorderName, at: now, note: '' };
+    if (role !== 'owner') {
+      const rest = await Restaurant.findById(restaurantId).select('settings.expenses.approvalThreshold').lean();
+      const threshold = rest?.settings?.expenses?.approvalThreshold ?? 2000;
+      if (amount >= threshold) {
+        approval = { status: 'pending', by: null, byName: '', at: null, note: '' };
+      }
+    }
+
+    const doc = {
+      restaurantId,
+      type,
+      amount,
+      occurredAt,
+      category: b.category || null,
+      subCategory: b.subCategory || '',
+      paymentMode,
+      paidTo: b.paidTo || '',
+      supplierId: b.supplierId || null,
+      spentBy: {
+        staffId: b.spentBy?.staffId || null,
+        name: b.spentBy?.name || recorderName, // defaults to the recorder
+      },
+      recordedBy: { userId: toObjectIdOrNull(req.user?.id), name: recorderName, role: req.user?.role || '' },
+      approval,
+      notes: b.notes || '',
+      receiptUrl: b.receiptUrl || '',
+    };
+
+    const created = await Expense.create(doc);
+    res.status(201).json(created);
+  } catch (err) { next(err); }
+}
+
+export async function getExpense(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    const exp = await Expense.findOne({ _id: req.params.id, restaurantId }).populate('category', 'name kind').lean();
+    if (!exp) return res.status(404).json({ error: 'Expense not found' });
+    res.json(exp);
+  } catch (err) { next(err); }
+}
+
+export async function listExpenses(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    const q = req.query || {};
+    const match = { restaurantId: new mongoose.Types.ObjectId(restaurantId) };
+
+    if (q.type && VALID_TYPES.includes(q.type)) match.type = q.type;
+    if (q.paymentMode && VALID_MODES.includes(q.paymentMode)) match.paymentMode = q.paymentMode;
+    if (q.category) {
+      if (!mongoose.Types.ObjectId.isValid(String(q.category))) return res.status(400).json({ error: 'Invalid category id' });
+      match.category = new mongoose.Types.ObjectId(String(q.category));
+    }
+    if (q.spentBy) {
+      if (!mongoose.Types.ObjectId.isValid(String(q.spentBy))) return res.status(400).json({ error: 'Invalid spentBy id' });
+      match['spentBy.staffId'] = new mongoose.Types.ObjectId(String(q.spentBy));
+    }
+    if (q.approvalStatus && VALID_APPROVAL_STATUSES.includes(String(q.approvalStatus))) match['approval.status'] = String(q.approvalStatus);
+    if (q.includeVoided !== 'true') match['voided.isVoided'] = { $ne: true };
+
+    if (q.from || q.to) {
+      match.occurredAt = {};
+      if (q.from) {
+        const d = new Date(`${String(q.from)}T00:00:00.000Z`);
+        if (Number.isNaN(d.getTime())) return res.status(400).json({ error: 'Invalid from date' });
+        match.occurredAt.$gte = d;
+      }
+      if (q.to) {
+        const d = new Date(`${String(q.to)}T00:00:00.000Z`);
+        if (Number.isNaN(d.getTime())) return res.status(400).json({ error: 'Invalid to date' });
+        match.occurredAt.$lt = new Date(d.getTime() + 24 * 60 * 60 * 1000);
+      }
+    }
+
+    const page = Math.max(1, Number(q.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(q.limit) || 25));
+    const skip = (page - 1) * limit;
+
+    const [rows, total] = await Promise.all([
+      Expense.find(match).sort({ occurredAt: -1, createdAt: -1 }).skip(skip).limit(limit)
+        .populate('category', 'name kind').lean(),
+      Expense.countDocuments(match),
+    ]);
+
+    res.json({ expenses: rows, total, page, pages: Math.ceil(total / limit) });
+  } catch (err) { next(err); }
+}
+
+export async function voidExpense(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    const reason = String(req.body?.reason || '').trim();
+    const updated = await Expense.findOneAndUpdate(
+      { _id: req.params.id, restaurantId, 'voided.isVoided': { $ne: true } },
+      { $set: { voided: { isVoided: true, by: toObjectIdOrNull(req.user?.id), byName: req.user?.name || req.user?.email || '', at: new Date(), reason } } },
+      { new: true }
+    ).lean();
+    if (!updated) return res.status(404).json({ error: 'Expense not found or already voided' });
+    res.json(updated);
+  } catch (err) { next(err); }
+}
+
+export async function expensesSummary(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    const q = req.query || {};
+    const match = {
+      restaurantId: new mongoose.Types.ObjectId(restaurantId),
+      'voided.isVoided': { $ne: true },
+      'approval.status': 'approved',
+    };
+    if (q.from || q.to) {
+      match.occurredAt = {};
+      if (q.from) {
+        const d = new Date(`${String(q.from)}T00:00:00.000Z`);
+        if (Number.isNaN(d.getTime())) return res.status(400).json({ error: 'Invalid from date' });
+        match.occurredAt.$gte = d;
+      }
+      if (q.to) {
+        const d = new Date(`${String(q.to)}T00:00:00.000Z`);
+        if (Number.isNaN(d.getTime())) return res.status(400).json({ error: 'Invalid to date' });
+        match.occurredAt.$lt = new Date(d.getTime() + 24 * 60 * 60 * 1000);
+      }
+    }
+    if (q.type && VALID_TYPES.includes(q.type)) match.type = q.type;
+
+    const [agg] = await Expense.aggregate([
+      { $match: match },
+      {
+        $facet: {
+          byType: [{ $group: { _id: '$type', total: { $sum: '$amount' }, count: { $sum: 1 } } }],
+          byMode: [{ $group: { _id: '$paymentMode', total: { $sum: '$amount' }, count: { $sum: 1 } } }],
+          byCategory: [
+            { $group: { _id: '$category', total: { $sum: '$amount' }, count: { $sum: 1 } } },
+            { $lookup: { from: 'expensecategories', localField: '_id', foreignField: '_id', as: 'c' } },
+            { $addFields: { name: { $ifNull: [{ $arrayElemAt: ['$c.name', 0] }, 'Uncategorised'] } } },
+            { $project: { c: 0 } },
+            { $sort: { total: -1 } },
+          ],
+          bySpentBy: [
+            { $group: { _id: { staffId: '$spentBy.staffId', name: '$spentBy.name' }, total: { $sum: '$amount' }, count: { $sum: 1 } } },
+            { $sort: { total: -1 } },
+          ],
+          grand: [{ $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } }],
+        },
+      },
+    ]);
+
+    const toMap = (rows) => Object.fromEntries((rows || []).map((r) => [r._id || 'unknown', { total: r.total || 0, count: r.count || 0 }]));
+    const grand = agg?.grand?.[0] || {};
+    res.json({
+      total: grand.total || 0,
+      count: grand.count || 0,
+      byType: toMap(agg?.byType),
+      byMode: toMap(agg?.byMode),
+      byCategory: (agg?.byCategory || []).map((r) => ({ categoryId: r._id ? String(r._id) : null, name: r.name, total: r.total || 0, count: r.count || 0 })),
+      bySpentBy: (agg?.bySpentBy || []).map((r) => ({ staffId: r._id?.staffId ? String(r._id.staffId) : null, name: r._id?.name || 'Unknown', total: r.total || 0, count: r.count || 0 })),
+    });
+  } catch (err) { next(err); }
+}
+
+export async function listCategories(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    const rows = await ExpenseCategory.find({
+      archived: { $ne: true },
+      $or: [{ restaurantId: null }, { restaurantId }],
+    }).sort({ kind: 1, name: 1 }).lean();
+    res.json({ categories: rows });
+  } catch (err) { next(err); }
+}
+
+export async function createCategory(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    const name = String(req.body?.name || '').trim();
+    const kind = String(req.body?.kind || '');
+    if (!name) return res.status(400).json({ error: 'name is required' });
+    if (!['expense', 'withdrawal'].includes(kind)) return res.status(400).json({ error: 'Invalid kind' });
+    const clashesDefault = await ExpenseCategory.findOne({ restaurantId: null, archived: { $ne: true }, name });
+    if (clashesDefault) return res.status(409).json({ error: 'A default category with that name already exists' });
+    // Note: the unique index {restaurantId,name} is case-sensitive ('Rent' ≠ 'rent'); UI enforces canonical casing for M1.
+    try {
+      const created = await ExpenseCategory.create({ restaurantId, name, kind, isDefault: false, archived: false });
+      res.status(201).json(created);
+    } catch (e) {
+      if (e.code === 11000) return res.status(409).json({ error: 'A category with that name already exists' });
+      throw e;
+    }
+  } catch (err) { next(err); }
+}
+
+export async function archiveCategory(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    // Only a restaurant's own categories may be archived (global defaults are shared).
+    const updated = await ExpenseCategory.findOneAndUpdate(
+      { _id: req.params.id, restaurantId },
+      { $set: { archived: true } },
+      { new: true }
+    ).lean();
+    if (!updated) return res.status(404).json({ error: 'Category not found' });
+    res.json(updated);
+  } catch (err) { next(err); }
+}
+
+async function decide(req, res, next, status) {
+  try {
+    const restaurantId = assertAccess(req);
+    const updated = await Expense.findOneAndUpdate(
+      { _id: req.params.id, restaurantId, 'approval.status': 'pending', 'voided.isVoided': { $ne: true } },
+      { $set: { approval: { status, by: toObjectIdOrNull(req.user?.id), byName: req.user?.name || req.user?.email || '', at: new Date(), note: String(req.body?.note || '').slice(0, 500) } } },
+      { new: true, lean: true }
+    );
+    if (!updated) return res.status(404).json({ error: 'No pending expense found' });
+    res.json(updated);
+  } catch (err) { next(err); }
+}
+export function approveExpense(req, res, next) { return decide(req, res, next, 'approved'); }
+export function rejectExpense(req, res, next) { return decide(req, res, next, 'rejected'); }
+
+export async function listPending(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    const rows = await Expense.find({ restaurantId, 'approval.status': 'pending', 'voided.isVoided': { $ne: true } })
+      .sort({ occurredAt: -1 }).limit(500) // pending queues are small; cap defensively
+      .populate('category', 'name kind').lean();
+    res.json({ expenses: rows });
+  } catch (err) { next(err); }
+}
+
+export async function getExpenseSettings(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    const rest = await Restaurant.findById(restaurantId).select('settings.expenses.approvalThreshold').lean();
+    res.json({ approvalThreshold: rest?.settings?.expenses?.approvalThreshold ?? 2000 });
+  } catch (err) { next(err); }
+}
+
+export async function updateExpenseSettings(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    const t = Number(req.body?.approvalThreshold);
+    if (!Number.isFinite(t) || t < 0 || t > 10_000_000) return res.status(400).json({ error: 'approvalThreshold must be between 0 and 10000000' });
+    const result = await Restaurant.updateOne({ _id: restaurantId }, { $set: { 'settings.expenses.approvalThreshold': t } });
+    if (result.matchedCount === 0) return res.status(404).json({ error: 'Restaurant not found' });
+    res.json({ approvalThreshold: t });
+  } catch (err) { next(err); }
+}
+
+const ALLOWED_RECEIPT_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };
+
+export async function uploadReceipt(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+    const ext = ALLOWED_RECEIPT_TYPES[req.file.mimetype];
+    if (!ext) return res.status(400).json({ error: 'Unsupported file type' });
+    const key = `expense-receipts/${restaurantId}/${Date.now()}-${crypto.randomUUID()}.${ext}`;
+    let url;
+    try {
+      url = await putPublicObject({ key, body: req.file.buffer, contentType: req.file.mimetype });
+    } catch (e) {
+      if (/storage/i.test(e.message || '')) return res.status(503).json({ error: 'Receipt storage is not configured' });
+      throw e;
+    }
+    res.status(201).json({ url });
+  } catch (err) { next(err); }
+}

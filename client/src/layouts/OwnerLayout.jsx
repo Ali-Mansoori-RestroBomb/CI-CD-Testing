@@ -51,6 +51,7 @@ const NAV_GROUPS = [
     { to: '/menu-doctor', label: 'Menu Doctor', feature: 'menuMatrix', roles: ['owner'] },
     { to: '/inventory', label: 'Inventory', feature: 'inventory', roles: ['owner', 'manager'] },
     { to: '/shift-reports', label: 'Shift Reports', feature: 'shiftReports', roles: ['owner', 'manager'] },
+    { to: '/expenses', label: 'Expenses & Withdrawal', roles: ['owner', 'manager', 'cashier'] },
     { to: '/payments', label: 'Payments', feature: 'onlinePayments', roles: ['owner', 'manager'] },
   ]},
   { section: 'Team', links: [
@@ -155,7 +156,7 @@ export default function OwnerLayout() {
   if (role === 'captain' && location.pathname !== '/captain') {
     return <Navigate to="/captain" replace />;
   }
-  if (role === 'cashier' && location.pathname !== '/tables' && location.pathname !== '/table-map') {
+  if (role === 'cashier' && location.pathname !== '/tables' && location.pathname !== '/table-map' && location.pathname !== '/expenses') {
     return <Navigate to="/tables" replace />;
   }
 

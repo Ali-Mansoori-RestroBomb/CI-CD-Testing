@@ -17,7 +17,8 @@
  * Placeholder / test orders are filtered (isPlaceholder / isDummy — tolerated even though
  * the Order schema doesn't define them today — future-proofing the filter).
  *
- * Timezone: restaurant.settings.timezone or 'Asia/Kolkata'. Optional ?date=YYYY-MM-DD query.
+ * Timezone: restaurant.settings.timezone or 'Asia/Kolkata'.
+ * Window: ?preset=<today|yesterday|this_week|this_month|last_7|last_30> | ?from&?to | ?date | default today.
  * Auth: requireOwnerOrManager. No plan gate.
  */
 
@@ -57,6 +58,116 @@ function todayInTZ(timeZone) {
   return new Date().toLocaleDateString('en-CA', { timeZone }); // 'YYYY-MM-DD'
 }
 
+const isYmd = (s) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  return m >= 1 && m <= 12 && d >= 1 && d <= new Date(Date.UTC(y, m, 0)).getUTCDate();
+};
+
+/** Add n calendar days to a 'YYYY-MM-DD' string (pure date math, TZ-agnostic). */
+function addDaysStr(ymd, n) {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() + n);
+  return dt.toISOString().slice(0, 10);
+}
+/** Monday of the week containing ymd. */
+function startOfWeekStr(ymd) {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const back = (dt.getUTCDay() + 6) % 7; // days since Monday (Mon=0 … Sun=6)
+  dt.setUTCDate(dt.getUTCDate() - back);
+  return dt.toISOString().slice(0, 10);
+}
+function startOfMonthStr(ymd) {
+  return `${ymd.slice(0, 8)}01`;
+}
+function endOfMonthStr(ymd) {
+  const [y, m] = ymd.split('-').map(Number);
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); // day 0 of next month
+}
+function diffDaysInclusive(fromYmd, toYmd) {
+  const a = Date.parse(`${fromYmd}T00:00:00Z`);
+  const b = Date.parse(`${toYmd}T00:00:00Z`);
+  return Math.round((b - a) / 86400000) + 1;
+}
+
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+/** Human label for a window. Full calendar month → "May 2026". */
+function rangeLabel(fromYmd, toYmd) {
+  const [fy, fm, fd] = fromYmd.split('-').map(Number);
+  const [ty, tm, td] = toYmd.split('-').map(Number);
+  if (fromYmd === toYmd) return `${fd} ${MONTHS[fm - 1]} ${fy}`;
+  if (fd === 1 && toYmd === endOfMonthStr(fromYmd) && fy === ty && fm === tm) return `${MONTHS[fm - 1]} ${fy}`;
+  if (fy === ty && fm === tm) return `${fd}–${td} ${MONTHS[fm - 1]} ${fy}`;
+  if (fy === ty) return `${fd} ${MONTHS[fm - 1]} – ${td} ${MONTHS[tm - 1]} ${fy}`;
+  return `${fd} ${MONTHS[fm - 1]} ${fy} – ${td} ${MONTHS[tm - 1]} ${ty}`;
+}
+
+const PRESET_LABELS = {
+  today: 'Today', yesterday: 'Yesterday', this_week: 'This week',
+  this_month: 'This month', last_7: 'Last 7 days', last_30: 'Last 30 days',
+};
+const PRESETS = new Set(Object.keys(PRESET_LABELS));
+const MAX_RANGE_DAYS = 92; // ~1 quarter; caps aggregation cost on this un-gated endpoint
+
+/** Compute UTC [start,end), validate span, derive days/isLive. Returns { error } on bad input. */
+function finalizeWindow({ fromYmd, toYmd, mode, preset, label }, timezone, today) {
+  const { start } = dateRangeInTZ(fromYmd, timezone);
+  const { end } = dateRangeInTZ(toYmd, timezone);
+  if (!(start instanceof Date) || Number.isNaN(start.getTime()) ||
+      !(end instanceof Date) || Number.isNaN(end.getTime())) {
+    return { error: 'Invalid date' };
+  }
+  const days = diffDaysInclusive(fromYmd, toYmd);
+  if (days > MAX_RANGE_DAYS) return { error: `Range too large — max ${MAX_RANGE_DAYS} days` };
+  const now = Date.now();
+  const isLive = start.getTime() <= now && now < end.getTime();
+  return { start, end, fromYmd, toYmd, mode, preset: preset || null, label, days, isLive, today };
+}
+
+/**
+ * Resolve the report window from query params.
+ * Priority: preset > from/to > date > default(today). All "now" math is in restaurant TZ.
+ * Returns { error } on bad input, else { start, end, fromYmd, toYmd, mode, preset, label, days, isLive, today }.
+ */
+function resolveWindow(query, timezone) {
+  const today = todayInTZ(timezone);
+
+  if (query.preset != null && String(query.preset).trim() !== '') {
+    const preset = String(query.preset).trim();
+    if (!PRESETS.has(preset)) return { error: 'Invalid preset' };
+    let fromYmd, toYmd, mode = 'range';
+    switch (preset) {
+      case 'today':      fromYmd = today;                 toYmd = today;   mode = 'day'; break;
+      case 'yesterday':  fromYmd = addDaysStr(today, -1); toYmd = fromYmd; mode = 'day'; break;
+      case 'this_week':  fromYmd = startOfWeekStr(today);  toYmd = today; break;
+      case 'this_month': fromYmd = startOfMonthStr(today); toYmd = today; break;
+      case 'last_7':     fromYmd = addDaysStr(today, -6);  toYmd = today; break;
+      case 'last_30':    fromYmd = addDaysStr(today, -29); toYmd = today; break;
+    }
+    return finalizeWindow({ fromYmd, toYmd, mode, preset, label: PRESET_LABELS[preset] }, timezone, today);
+  }
+
+  if (query.from != null || query.to != null) {
+    const fromYmd = String(query.from || '').trim();
+    const toYmd = String(query.to || '').trim();
+    if (!fromYmd || !toYmd) return { error: 'Both from and to are required (YYYY-MM-DD)' };
+    if (!isYmd(fromYmd) || !isYmd(toYmd)) return { error: 'Invalid date — expected YYYY-MM-DD' };
+    if (fromYmd > toYmd) return { error: 'from must be on or before to' };
+    const mode = fromYmd === toYmd ? 'day' : 'range';
+    return finalizeWindow({ fromYmd, toYmd, mode, preset: null, label: rangeLabel(fromYmd, toYmd) }, timezone, today);
+  }
+
+  if (query.date != null && String(query.date).trim() !== '') {
+    const d = String(query.date).trim();
+    if (!isYmd(d)) return { error: 'Invalid date — expected YYYY-MM-DD' };
+    return finalizeWindow({ fromYmd: d, toYmd: d, mode: 'day', preset: null, label: rangeLabel(d, d) }, timezone, today);
+  }
+
+  return finalizeWindow({ fromYmd: today, toYmd: today, mode: 'day', preset: 'today', label: 'Today' }, timezone, today);
+}
+
 /** Operational live statuses — count toward totals.revenue. */
 const LIVE_STATUSES = ['received', 'preparing', 'ready', 'served', 'out_for_delivery', 'delivered'];
 /** Pipeline chip statuses (match pipeline-counts, excludes pending_approval / rejected). */
@@ -87,17 +198,11 @@ export async function getTodaySummary(req, res, next) {
     // The previous top-level restaurant.timezone read never resolved, so this silently always
     // defaulted to Asia/Kolkata and ignored any configured timezone.
     const timezone = (req.query.tz && String(req.query.tz).trim()) || restaurant.settings?.timezone || 'Asia/Kolkata';
-    const dateRaw = req.query.date && String(req.query.date).trim()
-      ? String(req.query.date).trim()
-      : todayInTZ(timezone);
-
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateRaw)) {
-      return res.status(400).json({ error: 'Invalid date — expected YYYY-MM-DD' });
+    const win = resolveWindow(req.query, timezone);
+    if (win.error) {
+      return res.status(400).json({ error: win.error });
     }
-    const { start, end } = dateRangeInTZ(dateRaw, timezone);
-    if (!(start instanceof Date) || Number.isNaN(start.getTime())) {
-      return res.status(400).json({ error: 'Invalid date' });
-    }
+    const { start, end, fromYmd, toYmd, mode, preset, label, days, isLive, today } = win;
 
     const restaurantObjectId = new mongoose.Types.ObjectId(restaurantId);
 
@@ -186,7 +291,8 @@ export async function getTodaySummary(req, res, next) {
             },
           ],
 
-          // Hourly buckets (0-23) computed in restaurant timezone.
+          // Hourly buckets (0-23) in restaurant timezone. Over a multi-day window this is
+          // an hour-of-day pattern (totals per hour aggregated across all days in the range).
           hourly: [
             { $match: { status: { $in: LIVE_STATUSES } } },
             {
@@ -283,7 +389,7 @@ export async function getTodaySummary(req, res, next) {
 
     const [agg] = await Order.aggregate(pipeline);
 
-    // Covers estimate — sum of TableSession.partySize for sessions started today.
+    // Covers estimate — sum of TableSession.partySize for sessions started in the window.
     const sessions = await TableSession.find({
       restaurantId: restaurantObjectId,
       startedAt: { $gte: start, $lt: end },
@@ -371,7 +477,7 @@ export async function getTodaySummary(req, res, next) {
       : null;
 
     res.json({
-      date: dateRaw,
+      date: fromYmd,
       timezone,
       segment: restaurant.segment || null,
       roleView: req.user?.role || null,
@@ -383,6 +489,7 @@ export async function getTodaySummary(req, res, next) {
       hourly,
       topItems,
       deliveryAvgMinutes,
+      meta: { mode, preset, from: fromYmd, to: toYmd, days, label, isLive, today },
     });
   } catch (err) {
     next(err);

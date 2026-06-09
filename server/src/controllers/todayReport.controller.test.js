@@ -280,4 +280,124 @@ describe('todayReport.controller getTodaySummary', () => {
       restSpy.mock.restore();
     }
   });
+
+  it('default (no query) → meta day/today/live, single-day window', async () => {
+    const restaurant = { _id: RID, segment: 'restro', timezone: 'Asia/Kolkata' };
+    const aggSpy = mock.method(Order, 'aggregate', async () => [{ totals:[],pipeline:[],byChannel:[],byPayment:[],hourly:[],byTimeSlot:[],topItems:[],deliveryStats:[] }]);
+    const sessSpy = mock.method(TableSession, 'find', () => findSelectLean([]));
+    const restSpy = mock.method(Restaurant, 'findById', () => findByIdSelectLean(restaurant));
+    try {
+      const res = mockRes();
+      await getTodaySummary(mockReq(), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 200);
+      const m = res.body.meta;
+      assert.equal(m.mode, 'day');
+      assert.equal(m.preset, 'today');
+      assert.equal(m.isLive, true);
+      assert.equal(m.from, m.to);
+      assert.equal(m.days, 1);
+      assert.equal(m.label, 'Today');
+      assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(m.today));
+      assert.equal(res.body.date, m.from);
+    } finally { aggSpy.mock.restore(); sessSpy.mock.restore(); restSpy.mock.restore(); }
+  });
+
+  it('?preset=yesterday → past single day, isLive=false', async () => {
+    const restaurant = { _id: RID, segment: 'restro', timezone: 'Asia/Kolkata' };
+    const aggSpy = mock.method(Order, 'aggregate', async () => [{ totals:[],pipeline:[],byChannel:[],byPayment:[],hourly:[],byTimeSlot:[],topItems:[],deliveryStats:[] }]);
+    const sessSpy = mock.method(TableSession, 'find', () => findSelectLean([]));
+    const restSpy = mock.method(Restaurant, 'findById', () => findByIdSelectLean(restaurant));
+    try {
+      const res = mockRes();
+      await getTodaySummary(mockReq({ query: { preset: 'yesterday' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 200);
+      const m = res.body.meta;
+      assert.equal(m.mode, 'day');
+      assert.equal(m.preset, 'yesterday');
+      assert.equal(m.isLive, false);
+      assert.equal(m.days, 1);
+      assert.equal(m.label, 'Yesterday');
+      assert.ok(m.from < m.today);
+    } finally { aggSpy.mock.restore(); sessSpy.mock.restore(); restSpy.mock.restore(); }
+  });
+
+  it('?preset=this_month → range to-date, from=1st, to=today, live', async () => {
+    const restaurant = { _id: RID, segment: 'restro', timezone: 'Asia/Kolkata' };
+    const aggSpy = mock.method(Order, 'aggregate', async () => [{ totals:[],pipeline:[],byChannel:[],byPayment:[],hourly:[],byTimeSlot:[],topItems:[],deliveryStats:[] }]);
+    const sessSpy = mock.method(TableSession, 'find', () => findSelectLean([]));
+    const restSpy = mock.method(Restaurant, 'findById', () => findByIdSelectLean(restaurant));
+    try {
+      const res = mockRes();
+      await getTodaySummary(mockReq({ query: { preset: 'this_month' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 200);
+      const m = res.body.meta;
+      assert.equal(m.mode, 'range');
+      assert.equal(m.preset, 'this_month');
+      assert.equal(m.label, 'This month');
+      assert.ok(m.from.endsWith('-01'));
+      assert.equal(m.to, m.today);
+      assert.equal(m.isLive, true);
+    } finally { aggSpy.mock.restore(); sessSpy.mock.restore(); restSpy.mock.restore(); }
+  });
+
+  it('?preset=this_week → range to-date starting Monday', async () => {
+    const restaurant = { _id: RID, segment: 'restro', timezone: 'Asia/Kolkata' };
+    const aggSpy = mock.method(Order, 'aggregate', async () => [{ totals:[],pipeline:[],byChannel:[],byPayment:[],hourly:[],byTimeSlot:[],topItems:[],deliveryStats:[] }]);
+    const sessSpy = mock.method(TableSession, 'find', () => findSelectLean([]));
+    const restSpy = mock.method(Restaurant, 'findById', () => findByIdSelectLean(restaurant));
+    try {
+      const res = mockRes();
+      await getTodaySummary(mockReq({ query: { preset: 'this_week' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 200);
+      const m = res.body.meta;
+      assert.equal(m.mode, 'range');
+      assert.equal(m.preset, 'this_week');
+      assert.equal(m.label, 'This week');
+      assert.equal(m.to, m.today);
+      // from is a Monday and on/before today
+      assert.ok(m.from <= m.today);
+      const dow = new Date(`${m.from}T00:00:00Z`).getUTCDay();
+      assert.equal(dow, 1); // Monday
+    } finally { aggSpy.mock.restore(); sessSpy.mock.restore(); restSpy.mock.restore(); }
+  });
+
+  it('custom ?from&to → range, inclusive days', async () => {
+    const restaurant = { _id: RID, segment: 'restro', timezone: 'Asia/Kolkata' };
+    const aggSpy = mock.method(Order, 'aggregate', async () => [{ totals:[],pipeline:[],byChannel:[],byPayment:[],hourly:[],byTimeSlot:[],topItems:[],deliveryStats:[] }]);
+    const sessSpy = mock.method(TableSession, 'find', () => findSelectLean([]));
+    const restSpy = mock.method(Restaurant, 'findById', () => findByIdSelectLean(restaurant));
+    try {
+      const res = mockRes();
+      await getTodaySummary(mockReq({ query: { from: '2020-01-01', to: '2020-01-10' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 200);
+      const m = res.body.meta;
+      assert.equal(m.mode, 'range');
+      assert.equal(m.from, '2020-01-01');
+      assert.equal(m.to, '2020-01-10');
+      assert.equal(m.days, 10);
+      assert.equal(m.preset, null);
+      assert.equal(m.isLive, false);
+    } finally { aggSpy.mock.restore(); sessSpy.mock.restore(); restSpy.mock.restore(); }
+  });
+
+  it('rejects from>to, >92-day range, and unknown preset with 400', async () => {
+    const restaurant = { _id: RID, segment: 'restro', timezone: 'Asia/Kolkata' };
+    const restSpy = mock.method(Restaurant, 'findById', () => findByIdSelectLean(restaurant));
+    try {
+      let res = mockRes();
+      await getTodaySummary(mockReq({ query: { from: '2020-02-01', to: '2020-01-01' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 400);
+      assert.match(res.body.error, /on or before/i);
+
+      res = mockRes();
+      await getTodaySummary(mockReq({ query: { from: '2020-01-01', to: '2020-12-31' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 400);
+      assert.match(res.body.error, /max 92 days/i);
+
+      res = mockRes();
+      await getTodaySummary(mockReq({ query: { preset: 'this_decade' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 400);
+      assert.match(res.body.error, /preset/i);
+    } finally { restSpy.mock.restore(); }
+  });
 });
