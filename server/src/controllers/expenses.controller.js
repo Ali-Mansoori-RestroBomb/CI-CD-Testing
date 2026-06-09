@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import crypto from 'crypto';
 import Expense from '../models/Expense.js';
 import ExpenseCategory from '../models/ExpenseCategory.js';
+import Restaurant from '../models/Restaurant.js';
 import { putPublicObject } from '../services/storage.service.js';
 
 const VALID_TYPES = ['expense', 'withdrawal', 'deposit'];
@@ -62,6 +63,17 @@ export async function createExpense(req, res, next) {
     const recorderName = req.user?.name || req.user?.email || '';
     const now = new Date();
 
+    // M2: owner-entered = auto-approved; a non-owner entry >= the restaurant threshold needs approval.
+    const role = req.user?.role || '';
+    let approval = { status: 'approved', by: toObjectIdOrNull(req.user?.id), byName: recorderName, at: now, note: '' };
+    if (role !== 'owner') {
+      const rest = await Restaurant.findById(restaurantId).select('settings.expenses.approvalThreshold').lean();
+      const threshold = rest?.settings?.expenses?.approvalThreshold ?? 2000;
+      if (amount >= threshold) {
+        approval = { status: 'pending', by: null, byName: '', at: null, note: '' };
+      }
+    }
+
     const doc = {
       restaurantId,
       type,
@@ -77,8 +89,7 @@ export async function createExpense(req, res, next) {
         name: b.spentBy?.name || recorderName, // defaults to the recorder
       },
       recordedBy: { userId: toObjectIdOrNull(req.user?.id), name: recorderName, role: req.user?.role || '' },
-      // M1: every entry auto-approved. Threshold approval arrives in M2.
-      approval: { status: 'approved', by: toObjectIdOrNull(req.user?.id), byName: recorderName, at: now, note: '' },
+      approval,
       notes: b.notes || '',
       receiptUrl: b.receiptUrl || '',
     };

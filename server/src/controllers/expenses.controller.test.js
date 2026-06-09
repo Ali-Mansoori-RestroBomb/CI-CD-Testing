@@ -5,6 +5,7 @@ import { describe, it, mock, before } from 'node:test';
 import assert from 'node:assert/strict';
 import Expense from '../models/Expense.js';
 import ExpenseCategory from '../models/ExpenseCategory.js';
+import Restaurant from '../models/Restaurant.js';
 
 const RID = '507f1f77bcf86cd799439011';
 
@@ -14,12 +15,16 @@ function mockRes() {
 function mockReq({ body = {}, query = {}, params = {}, role = 'manager', name = 'Manager Mary' } = {}) {
   return { params: { restaurantId: RID, ...params }, query, body, user: { id: 'u1', role, name, restaurantId: RID } };
 }
+function mockRestaurantThreshold(threshold = 2000) {
+  return mock.method(Restaurant, 'findById', () => ({ select: () => ({ lean: async () => ({ settings: { expenses: { approvalThreshold: threshold } } }) }) }));
+}
 
 describe('expenses.controller create', () => {
   let ctrl;
   before(async () => { ctrl = await import('./expenses.controller.js'); });
 
   it('creates an approved expense, stamping recordedBy from the token', async () => {
+    const restSpy = mockRestaurantThreshold(2000);
     let created = null;
     const spy = mock.method(Expense, 'create', async (doc) => { created = doc; return { _id: 'e1', ...doc }; });
     try {
@@ -28,9 +33,9 @@ describe('expenses.controller create', () => {
       assert.equal(res.statusCode, 201);
       assert.equal(created.recordedBy.name, 'Manager Mary');
       assert.equal(created.recordedBy.role, 'manager');
-      assert.equal(created.approval.status, 'approved'); // M1: auto-approve
+      assert.equal(created.approval.status, 'approved'); // 250 < 2000 threshold → approved
       assert.equal(created.spentBy.name, 'Manager Mary'); // defaults to recorder when omitted
-    } finally { spy.mock.restore(); }
+    } finally { spy.mock.restore(); restSpy.mock.restore(); }
   });
 
   it('rejects amount <= 0 with 400 before touching the DB', async () => {
@@ -80,6 +85,40 @@ describe('expenses.controller create', () => {
     await ctrl.createExpense(mockReq({ body: { type: 'expense', amount: 100, paymentMode: 'cash', category: 'not-an-id' } }), res, (e) => { throw e; });
     assert.equal(res.statusCode, 400);
     assert.match(res.body.error, /category id/i);
+  });
+
+  it('marks a non-owner entry >= threshold as pending', async () => {
+    const restSpy = mockRestaurantThreshold(2000);
+    let created = null;
+    const spy = mock.method(Expense, 'create', async (doc) => { created = doc; return { _id: 'e1', ...doc }; });
+    try {
+      const res = mockRes();
+      await ctrl.createExpense(mockReq({ role: 'manager', body: { type: 'deposit', amount: 5000, paymentMode: 'cash' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 201);
+      assert.equal(created.approval.status, 'pending');
+      assert.equal(created.approval.by, null);
+    } finally { spy.mock.restore(); restSpy.mock.restore(); }
+  });
+
+  it('auto-approves a non-owner entry below threshold', async () => {
+    const restSpy = mockRestaurantThreshold(2000);
+    const spy = mock.method(Expense, 'create', async (doc) => ({ _id: 'e1', ...doc }));
+    try {
+      const res = mockRes();
+      await ctrl.createExpense(mockReq({ role: 'cashier', body: { type: 'deposit', amount: 100, paymentMode: 'cash' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 201);
+      assert.equal(res.body.approval.status, 'approved');
+    } finally { spy.mock.restore(); restSpy.mock.restore(); }
+  });
+
+  it('auto-approves an owner entry even above threshold (no restaurant load)', async () => {
+    const spy = mock.method(Expense, 'create', async (doc) => ({ _id: 'e1', ...doc }));
+    try {
+      const res = mockRes();
+      await ctrl.createExpense(mockReq({ role: 'owner', body: { type: 'deposit', amount: 99999, paymentMode: 'cash' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 201);
+      assert.equal(res.body.approval.status, 'approved');
+    } finally { spy.mock.restore(); }
   });
 });
 
