@@ -151,13 +151,32 @@ function ConciergeChat() {
 
   useEffect(() => { track('concierge_opened', {}) }, [])
 
+  // Restored conversation (refresh, or back from a restaurant detail): rehydrate
+  // the pick context from the last card so "what's good here?" / "best dish?"
+  // still answer about the places that are on screen. Mount-only.
+  useEffect(() => {
+    if (heroHandoffRef.current) return
+    const last = [...msgs].reverse().find((m) => m?.card?.pick?.slug)
+    if (!last) return
+    const rec = last.card
+    lastPickRef.current = { slug: rec.pick.slug, name: rec.pick.name }
+    shownPicksRef.current = [
+      { slug: rec.pick.slug, name: rec.pick.name },
+      ...((rec.backups || []).filter((b) => b?.slug).map((b) => ({ slug: b.slug, name: b.name }))),
+    ]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   // Persist the conversation (debounced ~400ms) so a refresh restores it.
   // Local-only + non-PII food queries (DPDP-light) — but if analytics/ai consent
   // is revoked we skip persistence entirely. The storage layer is quota-safe and
   // size-capped (last ~20 turns); a bare seed greeting isn't worth saving.
   useEffect(() => {
     const consent = getConsent()
-    if (consent && (!consent.ai || !consent.analytics)) return   // respect revoked consent
+    // The chat needs AI consent to run at all; persisting it is local session
+    // continuity (the diner's own conversation, on their device) — not analytics —
+    // so it rides on that same AI consent. Skip only if AI consent is revoked.
+    if (consent && !consent.ai) return
     const onlyGreeting = msgs.length <= 1
     const t = setTimeout(() => {
       if (onlyGreeting) clearConversation()
@@ -214,6 +233,11 @@ function ConciergeChat() {
       if (initialSentRef.current) return
       initialSentRef.current = true
       sendMessage(initial)
+      // Consume the hero handoff: strip the seed query from THIS history entry so
+      // tapping into a restaurant and pressing Back doesn't re-seed — which reset
+      // the chat to the greeting and replayed the first query. With it cleared, the
+      // back-nav remount restores the saved conversation instead.
+      navigate(location.pathname, { replace: true, state: null })
     }, 0)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
