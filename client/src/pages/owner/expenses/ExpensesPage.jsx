@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAuthStore } from '../../../store/authStore.js';
 import { listExpenseCategories } from '../../../api/expenses.js';
+import { listStaff } from '../../../api/staff.js';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
 import RecordExpenseForm from './RecordExpenseForm.jsx';
 import ExpenseLedger from './ExpenseLedger.jsx';
@@ -12,6 +13,7 @@ export default function ExpensesPage() {
   const isOwner = user?.role === 'owner';
   const [tab, setTab] = useState('record');
   const [categories, setCategories] = useState([]);
+  const [staff, setStaff] = useState([]);
   const [refreshKey, setRefreshKey] = useState(0);
 
   const loadCategories = useCallback(async () => {
@@ -25,6 +27,18 @@ export default function ExpensesPage() {
   }, [restaurantId]);
 
   useEffect(() => { loadCategories(); }, [loadCategories]);
+
+  const loadStaff = useCallback(async () => {
+    if (!restaurantId) return;
+    try {
+      const res = await listStaff(restaurantId);
+      setStaff(Array.isArray(res.data) ? res.data : []);
+    } catch {
+      setStaff([]); // staff list is owner/manager-only; cashiers just get the "me" option
+    }
+  }, [restaurantId]);
+
+  useEffect(() => { loadStaff(); }, [loadStaff]);
 
   const onCreated = () => {
     setRefreshKey((k) => k + 1);
@@ -45,6 +59,7 @@ export default function ExpensesPage() {
         <RecordExpenseForm
           restaurantId={restaurantId}
           categories={categories}
+          staff={staff}
           defaultSpentByName={user?.name || ''}
           onCreated={onCreated}
         />

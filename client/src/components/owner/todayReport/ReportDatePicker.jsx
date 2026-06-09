@@ -88,7 +88,7 @@ export default function ReportDatePicker({ value, resolved, today, onChange }) {
       </button>
 
       {open && (
-        <div role="dialog" aria-label="Date picker" className="absolute right-0 top-9 z-20 w-64 rounded-xl border border-gray-100 bg-white p-3 shadow-lg">
+        <div role="dialog" aria-label="Date picker" className="absolute right-0 top-full mt-2 z-30 w-72 max-w-[calc(100vw-2rem)] max-h-[75vh] overflow-y-auto rounded-xl border border-gray-200 bg-white p-3 shadow-xl">
           <ul className="space-y-1">
             {PRESETS.map((p) => (
               <li key={p}>

@@ -67,4 +67,22 @@ describe('RecordExpenseForm', () => {
     await waitFor(() => expect(createExpense).toHaveBeenCalledTimes(1));
     expect(createExpense.mock.calls[0][1]).toMatchObject({ type: 'deposit', amount: 200 });
   });
+
+  it('hides Paid to and Spent by for a deposit', async () => {
+    render(<RecordExpenseForm restaurantId="r1" categories={CATEGORIES} defaultSpentByName="Mary" staff={[]} onCreated={() => {}} />);
+    fireEvent.change(screen.getByLabelText(/type/i), { target: { value: 'deposit' } });
+    expect(screen.queryByLabelText(/paid to/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/spent by/i)).not.toBeInTheDocument();
+  });
+
+  it('spent-by is a staff dropdown that sends the selected staff id + name', async () => {
+    const onCreated = vi.fn();
+    render(<RecordExpenseForm restaurantId="r1" categories={CATEGORIES} defaultSpentByName="Mary" staff={[{ _id: 's1', name: 'Ravi', isActive: true }]} onCreated={onCreated} />);
+    fireEvent.change(screen.getByLabelText(/amount/i), { target: { value: '300' } });
+    fireEvent.change(screen.getByLabelText(/category/i), { target: { value: 'c1' } });
+    fireEvent.change(screen.getByLabelText(/spent by/i), { target: { value: 's1' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(createExpense).toHaveBeenCalledTimes(1));
+    expect(createExpense.mock.calls[0][1].spentBy).toMatchObject({ staffId: 's1', name: 'Ravi' });
+  });
 });

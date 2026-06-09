@@ -11,6 +11,7 @@ vi.mock('../../../../api/expenses.js', () => ({
   getExpenseSettings: vi.fn(() => Promise.resolve({ data: { approvalThreshold: 2000 } })),
   approveExpense: vi.fn(), rejectExpense: vi.fn(), updateExpenseSettings: vi.fn(),
 }));
+vi.mock('../../../../api/staff.js', () => ({ listStaff: vi.fn(() => Promise.resolve({ data: [] })) }));
 import ExpensesPage from '../ExpensesPage.jsx';
 
 describe('ExpensesPage (owner)', () => {

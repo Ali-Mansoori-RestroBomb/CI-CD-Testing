@@ -12,23 +12,31 @@ function todayStr() {
   return new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD (local)
 }
 
-export default function RecordExpenseForm({ restaurantId, categories, defaultSpentByName, onCreated }) {
+export default function RecordExpenseForm({ restaurantId, categories, staff, defaultSpentByName, onCreated }) {
   const [type, setType] = useState('expense');
   const [amount, setAmount] = useState('');
   const [occurredAt, setOccurredAt] = useState(todayStr());
   const [categoryId, setCategoryId] = useState('');
   const [paymentMode, setPaymentMode] = useState('cash');
   const [paidTo, setPaidTo] = useState('');
-  const [spentByName, setSpentByName] = useState(defaultSpentByName || '');
+  const [spentByStaffId, setSpentByStaffId] = useState(''); // '' = the person recording (me)
   const [notes, setNotes] = useState('');
   const [file, setFile] = useState(null);
   const fileInputRef = useRef(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const needsCategory = type === 'expense' || type === 'withdrawal';
+  // 'deposit' is just cash into the drawer — no category / vendor / spent-by.
+  const isDeposit = type === 'deposit';
   const categoryKind = type === 'withdrawal' ? 'withdrawal' : 'expense';
   const visibleCategories = (categories || []).filter((c) => c.kind === categoryKind && !c.archived);
+  const staffList = (staff || []).filter((s) => s.isActive !== false);
+
+  const resolveSpentBy = () => {
+    if (!spentByStaffId) return { staffId: null, name: (defaultSpentByName || '').trim() };
+    const s = staffList.find((x) => String(x._id) === spentByStaffId);
+    return { staffId: s?._id || null, name: (s?.name || defaultSpentByName || '').trim() };
+  };
 
   const reset = () => {
     setAmount(''); setPaidTo(''); setNotes(''); setFile(null); setCategoryId('');
@@ -45,7 +53,7 @@ export default function RecordExpenseForm({ restaurantId, categories, defaultSpe
     setError('');
     const amt = Number(amount);
     if (!Number.isFinite(amt) || amt <= 0) { setError('Enter an amount greater than 0'); return; }
-    if (needsCategory && !categoryId) { setError('Choose a category'); return; }
+    if (!isDeposit && !categoryId) { setError('Choose a category'); return; }
     setSaving(true);
     try {
       let receiptUrl = '';
@@ -58,12 +66,14 @@ export default function RecordExpenseForm({ restaurantId, categories, defaultSpe
         amount: amt,
         occurredAt,
         paymentMode,
-        paidTo: paidTo.trim(),
-        spentBy: { name: spentByName.trim() },
         notes: notes.trim(),
         receiptUrl,
       };
-      if (needsCategory) body.category = categoryId;
+      if (!isDeposit) {
+        body.category = categoryId;
+        body.paidTo = paidTo.trim();
+        body.spentBy = resolveSpentBy();
+      }
       await createExpense(restaurantId, body);
       reset();
       onCreated?.();
@@ -92,7 +102,7 @@ export default function RecordExpenseForm({ restaurantId, categories, defaultSpe
         <Input label="Date" name="occurredAt" type="date" max={todayStr()}
           value={occurredAt} onChange={(e) => setOccurredAt(e.target.value)} />
 
-        {needsCategory && (
+        {!isDeposit && (
           <label className="text-sm font-medium text-gray-700">
             Category
             <select aria-label="Category" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}
@@ -111,8 +121,22 @@ export default function RecordExpenseForm({ restaurantId, categories, defaultSpe
           </select>
         </label>
 
-        <Input label="Paid to" name="paidTo" value={paidTo} onChange={(e) => setPaidTo(e.target.value)} placeholder="Vendor / party" />
-        <Input label="Spent by" name="spentBy" value={spentByName} onChange={(e) => setSpentByName(e.target.value)} />
+        {!isDeposit && (
+          <Input label="Paid to" name="paidTo" value={paidTo} onChange={(e) => setPaidTo(e.target.value)} placeholder="Vendor / party" />
+        )}
+
+        {!isDeposit && (
+          <label className="text-sm font-medium text-gray-700">
+            Spent by
+            <select aria-label="Spent by" value={spentByStaffId} onChange={(e) => setSpentByStaffId(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm">
+              <option value="">{defaultSpentByName ? `${defaultSpentByName} (me)` : 'Me'}</option>
+              {staffList.map((s) => (
+                <option key={s._id} value={String(s._id)}>{s.name || 'Unnamed'}{s.role ? ` · ${s.role}` : ''}</option>
+              ))}
+            </select>
+          </label>
+        )}
 
         <label className="text-sm font-medium text-gray-700 sm:col-span-2">
           Notes

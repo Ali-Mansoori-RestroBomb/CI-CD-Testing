@@ -9,6 +9,7 @@ vi.mock('../../../../api/expenses.js', () => ({
   createExpense: vi.fn(() => Promise.resolve({ data: {} })),
   uploadReceipt: vi.fn(), voidExpense: vi.fn(),
 }));
+vi.mock('../../../../api/staff.js', () => ({ listStaff: vi.fn(() => Promise.resolve({ data: [] })) }));
 import ExpensesPage from '../ExpensesPage.jsx';
 
 describe('ExpensesPage', () => {
