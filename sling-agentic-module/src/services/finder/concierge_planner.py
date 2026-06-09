@@ -89,8 +89,13 @@ def _has_intent(q: StructuredQuery) -> bool:
 
 
 def decide_turn(intent: StructuredQuery, *, message: str, has_coords: bool,
-                clarify_count: int) -> dict:
-    """Return the turn plan: {mode, ask?, question?, chips}. Pure."""
+                clarify_count: int, last_asked: str | None = None) -> dict:
+    """Return the turn plan: {mode, ask?, question?, chips}. Pure.
+
+    `last_asked` = the axis we asked on the PREVIOUS turn. We NEVER re-ask the
+    same axis: if we already asked the vibe and the diner answered (even with
+    something the parser doesn't recognise, like 'quick bite'), we ANSWER and
+    let their words drive the search — never loop the same question."""
     loc = _has_location(intent, has_coords)
     intent_known = _has_intent(intent)
 
@@ -99,11 +104,11 @@ def decide_turn(intent: StructuredQuery, *, message: str, has_coords: bool,
 
     capped = clarify_count >= CLARIFY_CAP
 
-    if not loc and not capped:
+    if not loc and not capped and last_asked != "area":
         return {"mode": "CLARIFY", "ask": "area",
                 "question": "Sure — which part of town are you thinking?",
                 "chips": list(AREA_CHIPS)}
-    if loc and not intent_known and not capped:
+    if loc and not intent_known and not capped and last_asked != "vibe":
         return {"mode": "CLARIFY", "ask": "vibe",
                 "question": "Nice. What's the vibe — or what are you craving?",
                 "chips": list(VIBE_CHIPS)}

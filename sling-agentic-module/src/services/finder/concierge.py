@@ -590,11 +590,20 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     intent.avoid_allergens = list(dict.fromkeys(
         [*(getattr(intent, "avoid_allergens", None) or []), *(ctx.get("avoidAllergens") or [])]))
 
-    # Resolve a typed area (L2). Ambiguous → ask which one; resolved → normalize.
-    if getattr(intent, "area", None):
-        from src.services.finder.locations import resolve_location, known_areas
-        try:
-            r = resolve_location(intent.area, await known_areas())
+    # Resolve the area (L2) AND recover a BARE area name the parser missed. A
+    # tapped area chip / short answer sends just "Bandra" / "marine lines", which
+    # the rules parser (and the cost-degraded rules-only path) drop to area=None
+    # → the search then loses the area entirely and returns a wrong-area pick. So
+    # when no area was parsed, try the whole message as an area name.
+    from src.services.finder.locations import resolve_location, known_areas
+    try:
+        _ka = await known_areas()
+        if not getattr(intent, "area", None):
+            rm = resolve_location(message, _ka)
+            if rm.get("status") == "resolved":
+                intent.area = rm["area"]
+        if getattr(intent, "area", None):
+            r = resolve_location(intent.area, _ka)
             if r.get("status") == "resolved":
                 intent.area = r["area"]
             elif r.get("status") == "ambiguous":
@@ -604,17 +613,20 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
                 yield sse_event("done", {})
                 yield {"event": "__v2_done__"}
                 return
-        except Exception:
-            pass
+    except Exception:
+        pass
 
     sdoc = await _sess.get_session(session_id) if session_id else None
     clarify_count = int((sdoc or {}).get("clarifyCount") or 0)
     prev_band = int((sdoc or {}).get("resultBand") or 0)
     prev_seed = int((sdoc or {}).get("rotateSeed") or 0)
+    last_asked = (sdoc or {}).get("lastAskedAxis")
     intent_changed = bool(prev and getattr(prev, "area", None) != getattr(intent, "area", None))
+    if intent_changed:
+        last_asked = None  # a fresh intent resets the clarify memory
 
     plan = decide_turn(intent, message=message, has_coords=has_coords,
-                       clarify_count=clarify_count)
+                       clarify_count=clarify_count, last_asked=last_asked)
 
     if plan["mode"] == "CHAT":
         # No sentinel, no `done` → run_concierge falls through to the LLM loop
@@ -632,7 +644,8 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
                 await _sess.append_to_session(session_id, device_id, message, intent, None)
             except Exception:
                 pass
-            await _sess.update_session_state(session_id, clarifyCount=clarify_count + 1)
+            await _sess.update_session_state(
+                session_id, clarifyCount=clarify_count + 1, lastAskedAxis=plan["ask"])
         yield sse_event("done", {})
         yield {"event": "__v2_done__"}
         return
@@ -654,7 +667,7 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
             {"label": "🔁 widen it", "value": "show me more options"},
             {"label": "📍 near me", "value": "near me"}]})
         if session_id:
-            await _sess.update_session_state(session_id, clarifyCount=0)
+            await _sess.update_session_state(session_id, clarifyCount=0, lastAskedAxis=None)
         yield sse_event("done", {})
         yield {"event": "__v2_done__"}
         return
@@ -667,7 +680,7 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
         {"label": "🎲 different", "value": "a different one"},
         *BUDGET_CHIPS[:1]]})
     if session_id:
-        await _sess.update_session_state(session_id, clarifyCount=0, resultBand=band, rotateSeed=seed)
+        await _sess.update_session_state(session_id, clarifyCount=0, resultBand=band, rotateSeed=seed, lastAskedAxis=None)
     yield sse_event("done", {})
     yield {"event": "__v2_done__"}
     return

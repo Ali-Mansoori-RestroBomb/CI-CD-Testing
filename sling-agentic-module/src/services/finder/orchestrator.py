@@ -236,6 +236,8 @@ DIVERSITY_BAND_MAX = 4
 DIVERSITY_BAND_MAX_VAGUE = 7
 DIVERSITY_BAND_FRAC_VAGUE = 0.55
 GEM_ROTATE_N = 4  # vague-query gem rotation pool size
+# Whole-city "areas" that should defer to the diner's precise coords when present.
+_BROAD_CITY_AREAS = {"mumbai", "bombay", "navi mumbai", "mumbai mumbai", "mmr"}
 
 
 def _diversity_band(ranked: list, floor_strict: bool, q=None) -> list:
@@ -1178,6 +1180,23 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
     # Unknown/ambiguous areas pass through unchanged; Layer 3 (concierge) handles disambiguation.
     if _os.environ.get("FINDER_RANKING_V2") == "1":
         q.area = await _normalize_area(q.area)
+        # recover a BARE area name the parser dropped (a tapped area / short query
+        # like "marine lines" parses to area=None → would lose the area filter).
+        if not q.area:
+            from src.services.finder import locations as _loc
+            try:
+                _rm = _loc.resolve_location(req.rawQuery, await _loc.known_areas())
+                if _rm.get("status") == "resolved":
+                    q.area = _rm["area"]
+            except Exception:
+                pass
+
+    # Location-first: if the diner shared precise coords and the only "area" is the
+    # whole city (e.g. "in mumbai" / "surprise me in mumbai"), drop it so the search
+    # uses their location (8km proximity) instead of a city-wide pick 40km away.
+    if (req.context.lat is not None and req.context.lng is not None
+            and (q.area or "").strip().lower() in _BROAD_CITY_AREAS):
+        q.area = None
 
     # Phase A — hard filter pass. Pass user lat/lng so area-less queries hard-cut at 8km.
     base_filter = build_base_filter(q, user_lat=req.context.lat, user_lng=req.context.lng)
