@@ -31,3 +31,18 @@ export function uploadReceipt(restaurantId, file) {
     headers: { 'Content-Type': 'multipart/form-data' },
   });
 }
+export function listPending(restaurantId) {
+  return axios.get(`/restaurants/${restaurantId}/expenses/pending`);
+}
+export function approveExpense(restaurantId, id, note) {
+  return axios.post(`/restaurants/${restaurantId}/expenses/${id}/approve`, { note });
+}
+export function rejectExpense(restaurantId, id, note) {
+  return axios.post(`/restaurants/${restaurantId}/expenses/${id}/reject`, { note });
+}
+export function getExpenseSettings(restaurantId) {
+  return axios.get(`/restaurants/${restaurantId}/expenses/settings`);
+}
+export function updateExpenseSettings(restaurantId, body) {
+  return axios.put(`/restaurants/${restaurantId}/expenses/settings`, body);
+}
