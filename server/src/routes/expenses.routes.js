@@ -1,6 +1,6 @@
 import express from 'express';
 import multer from 'multer';
-import { requireBilling, requireOwnerOrManager, requireOwner } from '../middleware/auth.middleware.js';
+import { requireBilling, requireOwnerOrManager, requireRestaurantOwner } from '../middleware/auth.middleware.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import {
   createExpense, getExpense, listExpenses, voidExpense, expensesSummary,
@@ -37,11 +37,11 @@ router.post(
 router.get('/:restaurantId/expenses/summary', requireBilling, expensesSummary);
 
 // Approvals (owner only) — must appear before /:id routes
-router.get('/:restaurantId/expenses/pending', requireOwner, listPending);
-router.get('/:restaurantId/expenses/settings', requireOwner, getExpenseSettings);
-router.put('/:restaurantId/expenses/settings', requireOwner, updateExpenseSettings);
-router.post('/:restaurantId/expenses/:id/approve', requireOwner, validateObjectId('id'), approveExpense);
-router.post('/:restaurantId/expenses/:id/reject', requireOwner, validateObjectId('id'), rejectExpense);
+router.get('/:restaurantId/expenses/pending', requireRestaurantOwner, listPending);
+router.get('/:restaurantId/expenses/settings', requireRestaurantOwner, getExpenseSettings);
+router.put('/:restaurantId/expenses/settings', requireRestaurantOwner, updateExpenseSettings);
+router.post('/:restaurantId/expenses/:id/approve', requireRestaurantOwner, validateObjectId('id'), approveExpense);
+router.post('/:restaurantId/expenses/:id/reject', requireRestaurantOwner, validateObjectId('id'), rejectExpense);
 
 // Ledger
 router.post('/:restaurantId/expenses', requireBilling, createExpense);

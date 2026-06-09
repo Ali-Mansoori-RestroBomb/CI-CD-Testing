@@ -215,7 +215,7 @@ describe('expenses.controller approvals', () => {
     const spy = mock.method(Expense, 'findOneAndUpdate', async () => null);
     try {
       const res = mockRes();
-      await ctrl.rejectExpense(mockReq({ role: 'owner', params: { id: 'e1' } }), res, (e) => { throw e; });
+      await ctrl.approveExpense(mockReq({ role: 'owner', params: { id: 'e1' } }), res, (e) => { throw e; });
       assert.equal(res.statusCode, 404);
     } finally { spy.mock.restore(); }
   });

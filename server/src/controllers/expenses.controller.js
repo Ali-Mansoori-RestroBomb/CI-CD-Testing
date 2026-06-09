@@ -278,7 +278,7 @@ async function decide(req, res, next, status) {
     const restaurantId = assertAccess(req);
     const updated = await Expense.findOneAndUpdate(
       { _id: req.params.id, restaurantId, 'approval.status': 'pending', 'voided.isVoided': { $ne: true } },
-      { $set: { approval: { status, by: toObjectIdOrNull(req.user?.id), byName: req.user?.name || req.user?.email || '', at: new Date(), note: String(req.body?.note || '') } } },
+      { $set: { approval: { status, by: toObjectIdOrNull(req.user?.id), byName: req.user?.name || req.user?.email || '', at: new Date(), note: String(req.body?.note || '').slice(0, 500) } } },
       { new: true, lean: true }
     );
     if (!updated) return res.status(404).json({ error: 'No pending expense found' });
@@ -292,7 +292,8 @@ export async function listPending(req, res, next) {
   try {
     const restaurantId = assertAccess(req);
     const rows = await Expense.find({ restaurantId, 'approval.status': 'pending', 'voided.isVoided': { $ne: true } })
-      .sort({ occurredAt: -1 }).populate('category', 'name kind').lean();
+      .sort({ occurredAt: -1 }).limit(500) // pending queues are small; cap defensively
+      .populate('category', 'name kind').lean();
     res.json({ expenses: rows });
   } catch (err) { next(err); }
 }
@@ -309,8 +310,9 @@ export async function updateExpenseSettings(req, res, next) {
   try {
     const restaurantId = assertAccess(req);
     const t = Number(req.body?.approvalThreshold);
-    if (!Number.isFinite(t) || t < 0) return res.status(400).json({ error: 'approvalThreshold must be a number >= 0' });
-    await Restaurant.updateOne({ _id: restaurantId }, { $set: { 'settings.expenses.approvalThreshold': t } });
+    if (!Number.isFinite(t) || t < 0 || t > 10_000_000) return res.status(400).json({ error: 'approvalThreshold must be between 0 and 10000000' });
+    const result = await Restaurant.updateOne({ _id: restaurantId }, { $set: { 'settings.expenses.approvalThreshold': t } });
+    if (result.matchedCount === 0) return res.status(404).json({ error: 'Restaurant not found' });
     res.json({ approvalThreshold: t });
   } catch (err) { next(err); }
 }
