@@ -229,3 +229,16 @@ So the **"why this place" line is generated from the top contributing axes of th
 - Crawl routing quality (walking-distance clustering heuristic) — v1 simple, refine later.
 - Exact weight values + the [0.6,1.4] / [0.5,1.0] / no-match-floor constants — set by calibration, not in this spec.
 - RN mobile app inherits this engine via the same `/finder` API — no engine change.
+
+
+ Coverage / do we need to scrape
+
+  - Stations/areas: no major station missing; ~94 areas are thin/sparse (5–19
+  docs), mostly outer MMR (Virar, Dombivli, Mankhurd, Kharkopar…).
+  - Categories: strong on the big ones; thin on rare cuisines (korean 51, ramen
+  31, bengali 14, vietnamese 11, andhra/peri 6, waffle 1); zero-tagged chaat 0 /
+  jain 0 / street food 17 — a tagging gap, not supply.
+  - Verdict: mostly NOT scraping. Biggest wins are enrichment (derive
+  chaat/jain/street-food tags from reviews) + the dish→cuisine map. Targeted
+  scraping only for genuinely-rare cuisines + outer-MMR thickening (gosom +
+  Zomato backfill_zomato_urls.py).
