@@ -242,6 +242,43 @@ def merge_with_previous(
     return merged
 
 
+# ── Band / seed state helpers ─────────────────────────────────────────
+
+
+def next_band_seed(
+    prev_band: int,
+    prev_seed: int,
+    *,
+    is_more: bool,
+    is_different: bool,
+    intent_changed: bool,
+) -> tuple[int, int]:
+    """Plan 6 — evolve the (resultBand, rotateSeed) for the next answer.
+    A materially-new intent resets both; 'more' walks the band; 'different'
+    rotates the hero (new seed) back at band 0; else keep state."""
+    if intent_changed:
+        return 0, 0
+    if is_different:
+        return 0, prev_seed + 1
+    if is_more:
+        return prev_band + 1, prev_seed
+    return prev_band, prev_seed
+
+
+async def update_session_state(session_id: str | None, **fields) -> None:
+    """$set top-level state keys (clarifyCount/resultBand/rotateSeed) on the
+    session doc. Best-effort — session state is a nice-to-have, never blocks."""
+    if not session_id or not fields:
+        return
+    try:
+        await _db().finder_sessions.update_one(
+            {"sessionId": session_id}, {"$set": fields}, upsert=True,
+        )
+    except Exception as e:
+        import logging
+        logging.getLogger("finder.session").warning("update_session_state failed: %s", e)
+
+
 # ── Session persistence ────────────────────────────────────────────────
 
 
