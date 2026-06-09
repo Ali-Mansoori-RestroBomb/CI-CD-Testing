@@ -9,12 +9,15 @@ vi.mock('../../services/storage.service.js', () => ({ putPublicObject: vi.fn(asy
 import Expense from '../../models/Expense.js';
 import ExpenseCategory from '../../models/ExpenseCategory.js';
 import Restaurant from '../../models/Restaurant.js';
+import Order from '../../models/Order.js';
+import ShiftReport from '../../models/ShiftReport.js';
 import { seedGlobalExpenseCategories } from '../../scripts/seed-expense-categories.js';
 import {
   createExpense, getExpense, listExpenses, voidExpense, expensesSummary,
   listCategories, createCategory, archiveCategory, uploadReceipt,
   approveExpense, rejectExpense, listPending, getExpenseSettings, updateExpenseSettings,
 } from '../expenses.controller.js';
+import { closeShift } from '../shift.controller.js';
 import expensesRouter from '../../routes/expenses.routes.js'; // the real route file (Task 6 Step 3)
 
 let mongo;
@@ -22,7 +25,13 @@ const RID = new mongoose.Types.ObjectId().toString();
 
 beforeAll(async () => { mongo = await MongoMemoryServer.create(); await mongoose.connect(mongo.getUri()); });
 afterAll(async () => { await mongoose.disconnect(); await mongo.stop(); });
-beforeEach(async () => { await Expense.deleteMany({}); await ExpenseCategory.deleteMany({}); await Restaurant.deleteMany({}); });
+beforeEach(async () => {
+  await Expense.deleteMany({});
+  await ExpenseCategory.deleteMany({});
+  await Restaurant.deleteMany({});
+  await Order.deleteMany({});
+  await ShiftReport.deleteMany({});
+});
 
 // Minimal app injecting a user of role `role` for this restaurant.
 function app(role = 'cashier') {
@@ -141,4 +150,48 @@ test('threshold approval flow: pending → approve', async () => {
   // and is gone from the pending queue
   const after = await request(app('owner')).get('/x/expenses/pending');
   expect(after.body.expenses.length).toBe(0);
+});
+
+test('closeShift nets only approved + non-voided + cash + in-window expenses', async () => {
+  const ridObj = new mongoose.Types.ObjectId(RID);
+  const now = new Date();
+
+  // cash sales = 1000 (raw insert bypasses Order required-field validation;
+  // explicit orderNumber avoids the unique (restaurantId, orderNumber) collision on null;
+  // explicit externalOrderId avoids the sparse unique (restaurantId, externalVendor, externalOrderId)
+  // collision — MongoMemoryServer 7 treats absent-field as null in that index)
+  await Order.collection.insertMany([
+    { restaurantId: ridObj, status: 'received', totalAmount: 600, paymentMethod: 'cash', orderNumber: 'ORD-0001', externalOrderId: 'ext-1', createdAt: now },
+    { restaurantId: ridObj, status: 'received', totalAmount: 400, paymentMethod: 'cash', orderNumber: 'ORD-0002', externalOrderId: 'ext-2', createdAt: now },
+  ]);
+
+  const base = { restaurantId: ridObj, paymentMode: 'cash', occurredAt: now, approval: { status: 'approved' }, voided: { isVoided: false } };
+  await Expense.create([
+    { ...base, type: 'expense', amount: 300 },
+    { ...base, type: 'withdrawal', amount: 200 },
+    { ...base, type: 'deposit', amount: 100 },
+    { ...base, type: 'expense', amount: 999, approval: { status: 'pending' } },          // excluded: pending
+    { ...base, type: 'expense', amount: 999, voided: { isVoided: true } },               // excluded: voided
+    { restaurantId: ridObj, type: 'expense', amount: 999, paymentMode: 'upi', occurredAt: now, approval: { status: 'approved' } }, // excluded: non-cash
+    { ...base, type: 'expense', amount: 999, occurredAt: new Date('2020-01-01T00:00:00.000Z') }, // excluded: out of window
+  ]);
+
+  let body = null;
+  const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(d) { body = d; return this; } };
+  const req = {
+    params: { restaurantId: RID },
+    body: { openingFloat: 500, actualCash: 1050 },
+    user: { id: new mongoose.Types.ObjectId().toString(), name: 'Owner', role: 'owner', restaurantId: RID },
+  };
+  await closeShift(req, res, (e) => { throw e; });
+  expect(res.statusCode).toBe(201);
+
+  const saved = await ShiftReport.findOne({ restaurantId: ridObj }).lean();
+  // expected = 500 float + 1000 sales + 100 deposit - 300 expense - 200 withdrawal = 1100
+  expect(saved.paymentSummary.cash.expected).toBe(1100);
+  expect(saved.paymentSummary.cash.expenses).toBe(300);
+  expect(saved.paymentSummary.cash.withdrawals).toBe(200);
+  expect(saved.paymentSummary.cash.payIns).toBe(100);
+  expect(saved.paymentSummary.cash.variance).toBe(-50); // 1050 actual - 1100 expected
+  expect(saved.openingFloat).toBe(500);
 });
