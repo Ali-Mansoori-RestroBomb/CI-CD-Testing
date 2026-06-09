@@ -888,6 +888,38 @@ _DESCRIPTOR_EXPANSION: dict[str, dict] = {
     "pancakes":     {"dishes": [], "cuisines": ["cafe", "american"]},
     "waffle":       {"dishes": [], "cuisines": ["cafe", "dessert"]},
     "waffles":      {"dishes": [], "cuisines": ["cafe", "dessert"]},
+    # ── Dessert / chocolate intent (2026-06-09, Plan 5 Task 4) — these
+    # asks carry NO structured food token today, so they fall through to a
+    # vague parse and quality alone ranks them (the "jain → chocolate"
+    # softness). Map them to the SAME category tokens derive_tags.py emits:
+    # `dessert` (dessert|ice cream|kulfi|falooda|mithai|sweets) and `bakery`
+    # (bakery|patisserie|cake shop). CUISINE-ONLY (no dishes) like every other
+    # category intent, so cuisine_fit substring-matches the always-present
+    # Google category instead of the hard signature_dishes filter on
+    # un-enriched docs.
+    "chocolate":    {"dishes": [], "cuisines": ["dessert", "cafe"]},
+    "dessert":      {"dishes": [], "cuisines": ["dessert"]},
+    "desserts":     {"dishes": [], "cuisines": ["dessert"]},
+    "brownie":      {"dishes": [], "cuisines": ["dessert", "bakery"]},
+    "brownies":     {"dishes": [], "cuisines": ["dessert", "bakery"]},
+    "cheesecake":   {"dishes": [], "cuisines": ["dessert", "bakery"]},
+    "tiramisu":     {"dishes": [], "cuisines": ["dessert", "cafe"]},
+    "ice cream":    {"dishes": [], "cuisines": ["dessert", "ice cream"]},
+    "gelato":       {"dishes": [], "cuisines": ["dessert", "ice cream"]},
+    "kulfi":        {"dishes": [], "cuisines": ["dessert"]},
+    "falooda":      {"dishes": [], "cuisines": ["dessert"]},
+    "cake":         {"dishes": [], "cuisines": ["bakery", "dessert"]},
+    "cakes":        {"dishes": [], "cuisines": ["bakery", "dessert"]},
+    "pastry":       {"dishes": [], "cuisines": ["bakery", "patisserie"]},
+    "pastries":     {"dishes": [], "cuisines": ["bakery", "patisserie"]},
+    "cupcake":      {"dishes": [], "cuisines": ["bakery", "dessert"]},
+    "cupcakes":     {"dishes": [], "cuisines": ["bakery", "dessert"]},
+    "donut":        {"dishes": [], "cuisines": ["bakery", "dessert"]},
+    "donuts":       {"dishes": [], "cuisines": ["bakery", "dessert"]},
+    "doughnut":     {"dishes": [], "cuisines": ["bakery", "dessert"]},
+    "doughnuts":    {"dishes": [], "cuisines": ["bakery", "dessert"]},
+    "macaron":      {"dishes": [], "cuisines": ["bakery", "patisserie"]},
+    "macarons":     {"dishes": [], "cuisines": ["bakery", "patisserie"]},
     "sizzler":      {"dishes": [], "cuisines": ["continental"]},
     "biryani":      {"dishes": [], "cuisines": ["biryani", "mughlai"]},
     "kebab":        {"dishes": [], "cuisines": ["mughlai", "north indian"]},
