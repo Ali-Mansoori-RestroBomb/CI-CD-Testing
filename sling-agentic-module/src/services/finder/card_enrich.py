@@ -169,6 +169,30 @@ def fair_slate(hero: dict, candidates: list[dict], k: int = 3, gem_override: dic
     return ([gem] + fillers)[:k]
 
 
+_CROWD_FAV_LOVE = 0.7   # genuine_love at/above this = a crowd favorite
+
+
+def card_stamps(doc: dict) -> list[str]:
+    """Short 'stamp' badges for a result card, from the doc's own enrichment —
+    so the gem signal, a signature dish, and crowd love show as badges instead
+    of needing a dedicated slate slot. Ordered by salience, capped at 3."""
+    from src.ingest.derive_tags import enriched_or_derived  # match.py's import path
+    a = doc.get("attributes") or {}
+    g = (doc.get("sources") or {}).get("google") or {}
+    stamps: list[str] = []
+    if _is_gem(doc):
+        stamps.append("💎 hidden gem")
+    must = enriched_or_derived(doc, "must_try_dish")
+    if must and str(must).strip():
+        stamps.append(f"🔥 famous for {str(must).strip()}")
+    love = float(a.get("genuine_love") or 0.0)
+    rating = float(g.get("rating") or 0.0)
+    rc = int(g.get("reviewCount") or 0)
+    if love >= _CROWD_FAV_LOVE or (rating >= 4.5 and rc >= 500):
+        stamps.append("❤️ crowd favorite")
+    return stamps[:3]
+
+
 def _tier(doc: dict) -> int:
     """Numeric price tier for `doc`. Prefers the 4-tier `attributes.price_tier`
     field (value=0, mid=1, premium=2, luxury=3); falls back to the top-level

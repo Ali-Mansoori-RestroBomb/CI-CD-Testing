@@ -240,6 +240,7 @@ class RestaurantOut(BaseModel):
     # guarantee' caption (medical, never an absolute promise). None otherwise.
     allergenConfirm: Optional[str] = None
     rank: Optional[int] = None          # 1-based position in the full ranking (transparency)
+    stamps: list[str] = Field(default_factory=list)   # card badges: gem / famous-for / crowd-favorite
 
 class NoMatchPayload(BaseModel):
     headline: str

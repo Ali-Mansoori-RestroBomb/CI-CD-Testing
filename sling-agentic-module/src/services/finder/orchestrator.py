@@ -26,7 +26,7 @@ from src.models.finder import (
     BookingUrls, NearMissCandidate, NoMatchPayload, RecommendRequest,
     RecommendResponse, RestaurantOut, StructuredQuery,
 )
-from src.services.finder.card_enrich import why_line, diverse_alternates
+from src.services.finder.card_enrich import why_line, diverse_alternates, card_stamps
 from src.services.finder.photos import hosted_or_raw_photos
 from src.services.finder.confidence import explain_no_match, has_acceptable_match
 from src.services.finder.explainer import explain
@@ -308,6 +308,7 @@ def _to_out(doc: dict) -> RestaurantOut:
         whyLine=why_line(doc),
         reason=doc.get("_alt_reason"),
         distanceKm=round(dkm, 1) if isinstance(dkm, (int, float)) else None,
+        stamps=card_stamps(doc),
     )
 
 
