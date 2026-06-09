@@ -205,6 +205,16 @@ export function RecommendationCard({
           )}
         </p>
 
+        {/* Provenance stamps (💎 hidden gem / 🔥 famous for / ❤️ crowd favorite)
+            — small badges from the recommend response. */}
+        {pick.stamps?.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1">
+            {pick.stamps.map((s, i) => (
+              <span key={i} className="text-micro font-mono px-1.5 py-0.5 rounded-full bg-canvas-700 border border-canvas-500 text-cream-muted">{s}</span>
+            ))}
+          </div>
+        )}
+
         {/* Rating + price — tight sticker row */}
         <div className="mt-4 flex flex-wrap items-center gap-2">
           {pick.rating != null && (

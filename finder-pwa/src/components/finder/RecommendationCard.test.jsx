@@ -44,3 +44,18 @@ describe('RecommendationCard paisa-vasool badge', () => {
     expect(screen.queryByTestId('paisa-vasool-badge')).toBeNull()
   })
 })
+
+describe('RecommendationCard — provenance stamps', () => {
+  it('renders each stamp when present', () => {
+    render(
+      <RecommendationCard {...baseProps} pick={{ ...basePick, stamps: ['💎 hidden gem', '❤️ crowd favorite'] }} />
+    )
+    expect(screen.getByText('💎 hidden gem')).toBeInTheDocument()
+    expect(screen.getByText('❤️ crowd favorite')).toBeInTheDocument()
+  })
+
+  it('renders no stamps when absent', () => {
+    render(<RecommendationCard {...baseProps} pick={basePick} />)
+    expect(screen.queryByText(/hidden gem|crowd favorite|famous for/)).toBeNull()
+  })
+})

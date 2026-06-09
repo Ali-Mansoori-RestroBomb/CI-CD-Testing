@@ -132,6 +132,20 @@ describe('ConciergeCard paisa-vasool badge', () => {
   })
 })
 
+describe('ConciergeCard — stamps + tier label', () => {
+  it('renders each provenance stamp when present', () => {
+    const r = { ...rec, pick: { ...rec.pick, stamps: ['💎 hidden gem', '🔥 famous for biryani'] } }
+    render(<MemoryRouter><ConciergeCard rec={r} /></MemoryRouter>)
+    expect(screen.getByText('💎 hidden gem')).toBeInTheDocument()
+    expect(screen.getByText('🔥 famous for biryani')).toBeInTheDocument()
+  })
+
+  it('renders no stamp badges when stamps are absent or empty', () => {
+    render(<MemoryRouter><ConciergeCard rec={{ ...rec, pick: { ...rec.pick, stamps: [] } }} /></MemoryRouter>)
+    expect(screen.queryByText(/hidden gem|famous for|crowd favorite/)).toBeNull()
+  })
+})
+
 describe('ConciergeCard — ask the group', () => {
   it('opens the group flow pre-seeded with the pick\'s area', () => {
     navigateMock.mockReset()

@@ -91,6 +91,15 @@ export function ConciergeCard({ rec, onReject }) {
               <p className="text-caption text-cream mt-1">🍽 {p.signatureDishes.join(' · ')}</p>
             )}
             {p.whyLine && <p className="text-caption text-cream-dim mt-1 italic">"{p.whyLine}"</p>}
+            {/* Provenance stamps (💎 hidden gem / 🔥 famous for / ❤️ crowd favorite)
+                — small badges from the recommend response. */}
+            {p.stamps?.length > 0 && (
+              <div className="flex flex-wrap gap-1 mt-1.5">
+                {p.stamps.map((s, i) => (
+                  <span key={i} className="text-micro font-mono px-1.5 py-0.5 rounded-full bg-canvas-700 border border-canvas-500 text-cream-muted">{s}</span>
+                ))}
+              </div>
+            )}
             {p.confirmDietary && (
               <p className="text-micro text-flame mt-1 leading-snug">
                 ⚠ {p.confirmDietary}
