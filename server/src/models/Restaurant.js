@@ -190,6 +190,9 @@ const RestaurantSchema = new Schema(
         ringSeconds: { type: Number, default: 80, min: 30, max: 120 },
         reescalateSeconds: { type: Number, default: 30 },
       },
+      expenses: {
+        approvalThreshold: { type: Number, default: 2000 },
+      },
     },
     onboarding: {
       phase: {
