@@ -128,11 +128,14 @@ describe('ConciergeRoute — as-you-type suggestions', () => {
   })
 })
 
-describe('ConciergeRoute — known-item intent routing', () => {
-  it('submitting the exact name jumps to the deep-dive and never sends to the concierge', async () => {
+describe('ConciergeRoute — submit always sends to the concierge', () => {
+  it('submitting the exact name still SENDS to the concierge and never silently navigates', async () => {
+    // Even with a strong top name match present, submit/Enter must send the
+    // message — a place opens ONLY on a direct suggestion-row tap.
     getMock.mockResolvedValue({
       results: [{ slug: 'bastian-bandra', name: 'Bastian', area: 'Bandra West', rating: 4.5 }],
     })
+    sendMock.mockResolvedValue(undefined)
     renderRoute()
     const input = screen.getByLabelText('Message the concierge')
     // Type the full name so the suggestion (and strong top match) is present.
@@ -141,9 +144,11 @@ describe('ConciergeRoute — known-item intent routing', () => {
     await screen.findByText('Bastian')
 
     fireEvent.click(screen.getByLabelText('Send'))
-    expect(navigateMock).toHaveBeenCalledWith('/r/bastian-bandra')
-    expect(trackMock).toHaveBeenCalledWith('search_known_item', { restaurantId: 'bastian-bandra' })
-    expect(sendMock).not.toHaveBeenCalled()
+    expect(sendMock).toHaveBeenCalled()
+    expect(sendMock.mock.calls[0][0]).toMatchObject({ message: 'bastian' })
+    // Submit must NOT navigate to a deep-dive on its own.
+    expect(navigateMock).not.toHaveBeenCalled()
+    expect(trackMock).not.toHaveBeenCalledWith('search_known_item', expect.anything())
   })
 
   it('submitting a discovery query sends to the concierge and does not navigate', async () => {

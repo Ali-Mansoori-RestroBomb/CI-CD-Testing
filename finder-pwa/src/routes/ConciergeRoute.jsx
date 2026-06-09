@@ -13,7 +13,6 @@ import { useGeoCity } from '../hooks/useGeoCity'
 import { useFinderAPI } from '../hooks/useFinderAPI'
 import { track } from '../lib/track'
 import { aiConsentGranted, getConsent, setConsent } from '../lib/consent'
-import { isLikelyNameLookup } from '../lib/nameIntent'
 import { isNearMeIntent, requestLocation } from '../lib/geolocate'
 import { isVoiceSupported, startDictation } from '../lib/voice'
 import { loadConversation, saveConversation, clearConversation } from '../lib/conciergeStorage'
@@ -369,17 +368,9 @@ function ConciergeChat() {
   function submit(e) {
     e?.preventDefault()
     const text = input
-    // Deep-Dive P2 — deterministic known-item intent. If the submitted text is
-    // essentially a bare restaurant name with a strong top match, jump straight
-    // to the deep-dive (no LLM). Discovery queries fall through to the concierge.
-    const top = suggestions[0]
-    if (isLikelyNameLookup(input, top)) {
-      track('search_known_item', { restaurantId: top.slug })
-      setInput('')
-      setSuggestions([])
-      navigate('/r/' + top.slug)
-      return
-    }
+    // Enter/submit ALWAYS sends the message to the concierge. Opening a suggested
+    // place happens ONLY via a direct tap on a suggestion row (pickSuggestion) —
+    // submitting must never silently navigate away to a deep-dive.
     setInput('')
     setSuggestions([])              // sending supersedes any open name matches
     sendMessage(text)
