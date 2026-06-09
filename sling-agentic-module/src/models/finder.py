@@ -181,6 +181,10 @@ class RecommendRequest(BaseModel):
     # prefs apply on EVERY search even when the query text didn't mention them.
     dietary: list[str] = Field(default_factory=list)
     avoidAllergens: list[str] = Field(default_factory=list)
+    # Plan 6 L1 — tiered results: which band of 5 to return (0 = best 5) +
+    # a rotation seed so re-asking the same intent shuffles the hero.
+    resultBand: int = 0
+    rotateSeed: int = 0
 
 class BookingUrls(BaseModel):
     """All action-sheet URLs the PWA needs to render Call/Book/Directions/
@@ -235,6 +239,7 @@ class RestaurantOut(BaseModel):
     # Plan C2 — always set when the diner named an allergy; a 'tell staff, can't
     # guarantee' caption (medical, never an absolute promise). None otherwise.
     allergenConfirm: Optional[str] = None
+    rank: Optional[int] = None          # 1-based position in the full ranking (transparency)
 
 class NoMatchPayload(BaseModel):
     headline: str
@@ -262,6 +267,7 @@ class RecommendResponse(BaseModel):
     # Populated only when matchmaker can't clear the confidence floor.
     no_match: Optional[NoMatchPayload] = None
     alternatives: list[RestaurantOut] = Field(default_factory=list)
+    tierLabel: Optional[str] = None     # e.g. "our top 5" / "more — our top 15"
     # v3 — Layer 1 relaxation hierarchy reporting + honourable mentions.
     near_miss: list[NearMissCandidate] = Field(default_factory=list)
     relaxed: list[str] = Field(
