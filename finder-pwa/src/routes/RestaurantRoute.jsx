@@ -190,7 +190,7 @@ export default function RestaurantRoute() {
           }}
         />
         <span aria-hidden className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-canvas/60 to-transparent" />
-        <span aria-hidden className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-b from-transparent to-canvas-900" />
+        <span aria-hidden className="absolute inset-x-0 bottom-0 h-56 bg-gradient-to-b from-transparent via-canvas-900/85 to-canvas-900" />
         <span aria-hidden className="absolute inset-0 bg-grain-dark opacity-50 mix-blend-overlay" />
 
         <button
@@ -208,7 +208,8 @@ export default function RestaurantRoute() {
           >
             ★ {google.rating?.toFixed(1) || '—'} ({(google.reviewCount || 0).toLocaleString('en-IN')})
           </span>
-          <h1 className="display text-h1 sm:text-mega tight text-cream leading-[0.95] max-w-xl">
+          <h1 className="display text-h1 sm:text-mega tight text-cream leading-[0.95] max-w-xl"
+              style={{ textShadow: '0 2px 18px rgba(0,0,0,0.92), 0 1px 4px rgba(0,0,0,0.95)' }}>
             {doc.name}
           </h1>
         </div>

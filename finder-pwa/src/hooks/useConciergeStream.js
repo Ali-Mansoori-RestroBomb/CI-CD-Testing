@@ -82,10 +82,29 @@ export function useConciergeStream() {
       })
       // A non-2xx (429 rate-limit, 422 validation, 502 proxy) returns a JSON body,
       // not an SSE stream — surface it instead of silently parsing it as frames.
-      if (!res.ok || !res.body) {
+      if (!res.ok) {
         const msg = res.status === 429 ? 'Too many messages — give it a sec.' : 'Could not reach the concierge — try again?'
         handlers.error?.({ message: msg })
         setStatus('error')
+        return
+      }
+      // Old iOS Safari (< 14.5) has no fetch ReadableStream (res.body is null / no
+      // getReader) → without this the ENTIRE concierge reply (chips, card, text)
+      // silently failed on those devices. Fall back to reading the FULL response
+      // and parsing all SSE frames at once — no live typing, but everything lands.
+      if (!res.body || typeof res.body.getReader !== 'function') {
+        const text = await res.text()
+        const { events } = parseSse(text.endsWith('\n\n') ? text : text + '\n\n')
+        for (const ev of events) {
+          if (ev.event === 'token' && typeof ev.data?.text === 'string') {
+            tokenBufRef.current += ev.data.text
+          } else {
+            flushTokens()
+            handlers[ev.event]?.(ev.data)
+          }
+        }
+        flushTokens()
+        setStatus('idle')
         return
       }
       reader = res.body.getReader()
