@@ -59,4 +59,13 @@ describe('ExpenseLedger', () => {
     await screen.findByText('Rent');
     expect(screen.queryByRole('button', { name: /void/i })).not.toBeInTheDocument();
   });
+
+  it('badges a pending row', async () => {
+    listExpenses.mockResolvedValue({ data: { expenses: [
+      { _id: 'e2', type: 'expense', amount: 700, occurredAt: '2026-06-08T05:00:00.000Z', category: { name: 'Gas' }, paymentMode: 'cash', paidTo: 'X', spentBy: { name: 'Sam' }, approval: { status: 'pending' }, voided: { isVoided: false } },
+    ], total: 1, page: 1, pages: 1 } });
+    render(<ExpenseLedger restaurantId="r1" refreshKey={0} />);
+    expect(await screen.findByText('Gas')).toBeInTheDocument();
+    expect(screen.getByText(/pending/i)).toBeInTheDocument();
+  });
 });

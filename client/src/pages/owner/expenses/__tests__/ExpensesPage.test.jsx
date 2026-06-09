@@ -20,5 +20,6 @@ describe('ExpensesPage', () => {
     // switch to Ledger
     fireEvent.click(screen.getByRole('button', { name: /ledger/i }));
     expect(await screen.findByText(/Total out/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /approvals/i })).toBeNull();
   });
 });

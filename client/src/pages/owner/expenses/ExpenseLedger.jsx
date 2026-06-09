@@ -102,7 +102,15 @@ export default function ExpenseLedger({ restaurantId, refreshKey, canManage = fa
                 {rows.map((r) => (
                   <tr key={r._id} className="border-t border-gray-100">
                     <td className="py-2">{fmtDate(r.occurredAt)}</td>
-                    <td className="capitalize">{r.type}</td>
+                    <td className="capitalize">
+                      {r.type}
+                      {r.approval?.status === 'pending' && (
+                        <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium uppercase text-amber-700">Pending</span>
+                      )}
+                      {r.approval?.status === 'rejected' && (
+                        <span className="ml-1 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-medium uppercase text-rose-700">Rejected</span>
+                      )}
+                    </td>
                     <td>{r.category?.name || '—'}</td>
                     <td>{r.paidTo || '—'}</td>
                     <td>{r.spentBy?.name || '—'}</td>
