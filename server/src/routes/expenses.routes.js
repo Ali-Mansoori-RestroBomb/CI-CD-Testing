@@ -1,10 +1,11 @@
 import express from 'express';
 import multer from 'multer';
-import { requireBilling, requireOwnerOrManager } from '../middleware/auth.middleware.js';
+import { requireBilling, requireOwnerOrManager, requireOwner } from '../middleware/auth.middleware.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import {
   createExpense, getExpense, listExpenses, voidExpense, expensesSummary,
   listCategories, createCategory, archiveCategory, uploadReceipt,
+  approveExpense, rejectExpense, listPending, getExpenseSettings, updateExpenseSettings,
 } from '../controllers/expenses.controller.js';
 
 const router = express.Router();
@@ -34,6 +35,13 @@ router.post(
 
 // Summary (before :id so 'summary' is not captured as an id)
 router.get('/:restaurantId/expenses/summary', requireBilling, expensesSummary);
+
+// Approvals (owner only) — must appear before /:id routes
+router.get('/:restaurantId/expenses/pending', requireOwner, listPending);
+router.get('/:restaurantId/expenses/settings', requireOwner, getExpenseSettings);
+router.put('/:restaurantId/expenses/settings', requireOwner, updateExpenseSettings);
+router.post('/:restaurantId/expenses/:id/approve', requireOwner, validateObjectId('id'), approveExpense);
+router.post('/:restaurantId/expenses/:id/reject', requireOwner, validateObjectId('id'), rejectExpense);
 
 // Ledger
 router.post('/:restaurantId/expenses', requireBilling, createExpense);

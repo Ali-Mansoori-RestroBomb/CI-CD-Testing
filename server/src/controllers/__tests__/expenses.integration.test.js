@@ -8,10 +8,12 @@ vi.mock('../../services/storage.service.js', () => ({ putPublicObject: vi.fn(asy
 
 import Expense from '../../models/Expense.js';
 import ExpenseCategory from '../../models/ExpenseCategory.js';
+import Restaurant from '../../models/Restaurant.js';
 import { seedGlobalExpenseCategories } from '../../scripts/seed-expense-categories.js';
 import {
   createExpense, getExpense, listExpenses, voidExpense, expensesSummary,
   listCategories, createCategory, archiveCategory, uploadReceipt,
+  approveExpense, rejectExpense, listPending, getExpenseSettings, updateExpenseSettings,
 } from '../expenses.controller.js';
 import expensesRouter from '../../routes/expenses.routes.js'; // the real route file (Task 6 Step 3)
 
@@ -20,7 +22,7 @@ const RID = new mongoose.Types.ObjectId().toString();
 
 beforeAll(async () => { mongo = await MongoMemoryServer.create(); await mongoose.connect(mongo.getUri()); });
 afterAll(async () => { await mongoose.disconnect(); await mongo.stop(); });
-beforeEach(async () => { await Expense.deleteMany({}); await ExpenseCategory.deleteMany({}); });
+beforeEach(async () => { await Expense.deleteMany({}); await ExpenseCategory.deleteMany({}); await Restaurant.deleteMany({}); });
 
 // Minimal app injecting a user of role `role` for this restaurant.
 function app(role = 'cashier') {
@@ -30,8 +32,13 @@ function app(role = 'cashier') {
   a.post('/x/expenses', inject, createExpense);
   a.get('/x/expenses', inject, listExpenses);
   a.get('/x/expenses/summary', inject, expensesSummary);
+  a.get('/x/expenses/pending', inject, listPending);
+  a.get('/x/expenses/settings', inject, getExpenseSettings);
+  a.put('/x/expenses/settings', inject, updateExpenseSettings);
   a.get('/x/expenses/:id', inject, getExpense);
   a.post('/x/expenses/:id/void', inject, voidExpense);
+  a.post('/x/expenses/:id/approve', inject, approveExpense);
+  a.post('/x/expenses/:id/reject', inject, rejectExpense);
   a.get('/x/categories', inject, listCategories);
   a.post('/x/categories', inject, createCategory);
   a.post('/x/categories/:id/archive', inject, archiveCategory);
@@ -111,4 +118,27 @@ test('router is mounted behind auth (401 without a token)', async () => {
   a.use('/api/v1/restaurants', expensesRouter);
   const res = await request(a).get(`/api/v1/restaurants/${RID}/expenses`);
   expect([401, 403]).toContain(res.status); // authenticate rejects the missing token
+});
+
+test('threshold approval flow: pending → approve', async () => {
+  // raw insert avoids Restaurant required-field validation — we only need the threshold readable
+  await Restaurant.collection.insertOne({ _id: new mongoose.Types.ObjectId(RID), name: 'T', settings: { expenses: { approvalThreshold: 100 } } });
+
+  // manager creates a 500 deposit → over the 100 threshold → pending
+  const made = await request(app('manager')).post('/x/expenses').send({ type: 'deposit', amount: 500, paymentMode: 'cash' });
+  expect(made.status).toBe(201);
+  expect(made.body.approval.status).toBe('pending');
+
+  // appears in the owner pending queue
+  const pending = await request(app('owner')).get('/x/expenses/pending');
+  expect(pending.body.expenses.length).toBe(1);
+
+  // owner approves
+  const ok = await request(app('owner')).post(`/x/expenses/${made.body._id}/approve`).send({ note: 'fine' });
+  expect(ok.status).toBe(200);
+  expect(ok.body.approval.status).toBe('approved');
+
+  // and is gone from the pending queue
+  const after = await request(app('owner')).get('/x/expenses/pending');
+  expect(after.body.expenses.length).toBe(0);
 });

@@ -195,3 +195,34 @@ describe('expenses.controller categories', () => {
     } finally { spy.mock.restore(); }
   });
 });
+
+describe('expenses.controller approvals', () => {
+  let ctrl;
+  before(async () => { ctrl = await import('./expenses.controller.js'); });
+
+  it('approveExpense flips a pending entry to approved', async () => {
+    let filter = null;
+    const spy = mock.method(Expense, 'findOneAndUpdate', async (f, u) => { filter = f; return { _id: 'e1', approval: { status: 'approved' } }; });
+    try {
+      const res = mockRes();
+      await ctrl.approveExpense(mockReq({ role: 'owner', params: { id: 'e1' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 200);
+      assert.equal(filter['approval.status'], 'pending'); // only pending rows can be decided
+    } finally { spy.mock.restore(); }
+  });
+
+  it('approveExpense 404s when nothing pending matched', async () => {
+    const spy = mock.method(Expense, 'findOneAndUpdate', async () => null);
+    try {
+      const res = mockRes();
+      await ctrl.rejectExpense(mockReq({ role: 'owner', params: { id: 'e1' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 404);
+    } finally { spy.mock.restore(); }
+  });
+
+  it('updateExpenseSettings rejects a negative threshold', async () => {
+    const res = mockRes();
+    await ctrl.updateExpenseSettings(mockReq({ role: 'owner', body: { approvalThreshold: -1 } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+  });
+});

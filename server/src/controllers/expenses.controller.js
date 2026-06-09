@@ -273,6 +273,48 @@ export async function archiveCategory(req, res, next) {
   } catch (err) { next(err); }
 }
 
+async function decide(req, res, next, status) {
+  try {
+    const restaurantId = assertAccess(req);
+    const updated = await Expense.findOneAndUpdate(
+      { _id: req.params.id, restaurantId, 'approval.status': 'pending', 'voided.isVoided': { $ne: true } },
+      { $set: { approval: { status, by: toObjectIdOrNull(req.user?.id), byName: req.user?.name || req.user?.email || '', at: new Date(), note: String(req.body?.note || '') } } },
+      { new: true, lean: true }
+    );
+    if (!updated) return res.status(404).json({ error: 'No pending expense found' });
+    res.json(updated);
+  } catch (err) { next(err); }
+}
+export function approveExpense(req, res, next) { return decide(req, res, next, 'approved'); }
+export function rejectExpense(req, res, next) { return decide(req, res, next, 'rejected'); }
+
+export async function listPending(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    const rows = await Expense.find({ restaurantId, 'approval.status': 'pending', 'voided.isVoided': { $ne: true } })
+      .sort({ occurredAt: -1 }).populate('category', 'name kind').lean();
+    res.json({ expenses: rows });
+  } catch (err) { next(err); }
+}
+
+export async function getExpenseSettings(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    const rest = await Restaurant.findById(restaurantId).select('settings.expenses.approvalThreshold').lean();
+    res.json({ approvalThreshold: rest?.settings?.expenses?.approvalThreshold ?? 2000 });
+  } catch (err) { next(err); }
+}
+
+export async function updateExpenseSettings(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    const t = Number(req.body?.approvalThreshold);
+    if (!Number.isFinite(t) || t < 0) return res.status(400).json({ error: 'approvalThreshold must be a number >= 0' });
+    await Restaurant.updateOne({ _id: restaurantId }, { $set: { 'settings.expenses.approvalThreshold': t } });
+    res.json({ approvalThreshold: t });
+  } catch (err) { next(err); }
+}
+
 const ALLOWED_RECEIPT_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };
 
 export async function uploadReceipt(req, res, next) {
