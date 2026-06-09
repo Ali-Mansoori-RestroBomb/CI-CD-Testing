@@ -1,0 +1,44 @@
+[
+  {
+    "finderSlug": "biryani-specialist-bandra",
+    "name": "Bismillah Biryani House",
+    "area": "Bandra West",
+    "cuisines": ["Biryani", "Mughlai", "North Indian restaurant"],
+    "geo": {"type": "Point", "coordinates": [72.8295, 19.0596]},
+    "sources": {"google": {"rating": 4.3, "reviewCount": 320, "reviewHistogram": {"1": 8, "2": 10, "3": 30, "4": 120, "5": 152}}},
+    "attributes": {
+      "must_try_dish": "chicken biryani",
+      "signature_dishes": ["chicken biryani", "mutton biryani", "seekh kebab"],
+      "genuine_love": 0.72, "price_tier": "value",
+      "enrichment": {"confidence": 0.85}
+    }
+  },
+  {
+    "finderSlug": "hitchki-bkc",
+    "name": "Hitchki, BKC",
+    "area": "Bandra East",
+    "cuisines": ["Bar", "Cocktail bar", "Event venue"],
+    "geo": {"type": "Point", "coordinates": [72.8697, 19.0680]},
+    "sources": {"google": {"rating": 4.4, "reviewCount": 9349, "reviewHistogram": {"1": 180, "2": 220, "3": 900, "4": 3200, "5": 4849}}},
+    "attributes": {
+      "must_try_dish": "loaded nachos",
+      "signature_dishes": ["loaded nachos", "cocktails", "pizza", "pasta"],
+      "genuine_love": 0.78, "price_tier": "premium", "bar": true,
+      "enrichment": {"confidence": 0.9}
+    }
+  },
+  {
+    "finderSlug": "mysore-thatte-bandra",
+    "name": "Mysore Thatte Tales",
+    "area": "Bandra West",
+    "cuisines": ["South Indian restaurant", "Vegetarian restaurant"],
+    "geo": {"type": "Point", "coordinates": [72.8270, 19.0610]},
+    "sources": {"google": {"rating": 4.5, "reviewCount": 210, "reviewHistogram": {"1": 4, "2": 6, "3": 20, "4": 80, "5": 100}}},
+    "attributes": {
+      "must_try_dish": "masala dosa",
+      "signature_dishes": ["masala dosa", "filter coffee", "idli"],
+      "genuine_love": 0.7, "price_tier": "value",
+      "enrichment": {"confidence": 0.8}
+    }
+  }
+]
