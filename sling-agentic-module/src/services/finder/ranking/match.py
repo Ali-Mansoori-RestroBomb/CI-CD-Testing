@@ -92,18 +92,9 @@ def dish_centrality(doc: dict, terms: set[str]) -> float:
 
 
 def _vibe_fit(doc: dict, q: StructuredQuery) -> float:
-    """Coarse experiential fit in [0,1] for date/celebration/quiet intents.
-    Full occasion math lands in Plan 5; this keeps vibe queries non-vague."""
-    a = doc.get("attributes") or {}
-    if q.occasion in ("date", "solo", "celebration"):
-        amb = {x.lower() for x in (a.get("ambience") or [])}
-        serves = {x.lower() for x in (a.get("serves_as") or [])}
-        if serves & {"fine_dining", "date_night", "special_occasion"}:
-            return 1.0
-        if amb & {"romantic", "cozy", "classy", "quiet", "intimate"}:
-            return 0.7
-        return 0.3
-    return 0.0
+    """Experiential fit — full occasion/mood/activity/audience engine (Plan 5)."""
+    from src.services.finder.ranking.vibe import vibe_fit
+    return vibe_fit(doc, q)
 
 
 def _secondary_match(doc: dict, q: StructuredQuery) -> float:
@@ -116,6 +107,9 @@ def _secondary_match(doc: dict, q: StructuredQuery) -> float:
             parts.append({"value": 1.0, "mid": 0.6, "premium": 0.2, "luxury": 0.0}.get(tier, 0.5))
         else:
             parts.append({"luxury": 1.0, "premium": 0.8, "mid": 0.3, "value": 0.1}.get(tier, 0.5))
+    from src.services.finder.ranking.vibe import is_experiential, vibe_fit
+    if is_experiential(q):
+        parts.append(vibe_fit(doc, q))
     if not parts:
         return 1.0
     return sum(parts) / len(parts)
@@ -149,7 +143,8 @@ def match_strength(doc: dict, q: StructuredQuery) -> float:
     food_terms = query_food_terms(q)
     has_food = bool(q.signature_dish_tokens or q.cuisine_tokens or q.specialty_cuisine_token)
     vibe = _vibe_fit(doc, q)
-    has_vibe = q.occasion in ("date", "solo", "celebration")
+    from src.services.finder.ranking.vibe import is_experiential
+    has_vibe = is_experiential(q)
 
     if has_food:
         # full-token cuisine match beats the fragment-mined dish_centrality, so

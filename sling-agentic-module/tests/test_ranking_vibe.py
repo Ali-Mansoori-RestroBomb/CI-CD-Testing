@@ -54,3 +54,21 @@ def test_indian_occasion_match():
     hit = _doc(indian_occasions=["kids_birthday"], group_friendly=True)
     miss = _doc(indian_occasions=["late_night_solo"])
     assert vibe_fit(hit, q) > vibe_fit(miss, q)
+
+
+from src.services.finder.ranking.match import match_strength
+
+
+def test_romantic_query_ranks_intimate_place_over_loud_bar():
+    q = StructuredQuery(raw="romantic place in bandra", occasion="date", mood=["romantic"])
+    intimate = _doc(ambience=["romantic", "intimate"], serves_as=["date_night"], noise_level="quiet")
+    loud_bar = _doc(ambience=["lively"], bar=True, dj=True, noise_level="loud")
+    assert match_strength(intimate, q) > match_strength(loud_bar, q)
+
+
+def test_food_plus_vibe_modulates_not_gates():
+    q = StructuredQuery(raw="romantic biryani place", signature_dish_tokens=["biryani"], occasion="date", mood=["romantic"])
+    biryani_romantic = {"cuisines": ["biryani"], "attributes": {"must_try_dish": "biryani", "ambience": ["romantic"], "serves_as": ["date_night"]}}
+    biryani_loud = {"cuisines": ["biryani"], "attributes": {"must_try_dish": "biryani", "ambience": ["lively"], "noise_level": "loud", "dj": True}}
+    assert match_strength(biryani_romantic, q) > match_strength(biryani_loud, q)
+    assert match_strength(biryani_loud, q) > 0.3
