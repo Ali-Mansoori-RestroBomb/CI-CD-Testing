@@ -15,6 +15,7 @@ export default function ApprovalsPanel({ restaurantId }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState(null);
+  const [thresholdSaving, setThresholdSaving] = useState(false);
 
   const load = useCallback(async () => {
     if (!restaurantId) return;
@@ -37,9 +38,10 @@ export default function ApprovalsPanel({ restaurantId }) {
 
   const decide = async (id, kind) => {
     setBusyId(id);
+    setError('');
     try {
       if (kind === 'approve') await approveExpense(restaurantId, id);
-      else await rejectExpense(restaurantId, id);
+      else await rejectExpense(restaurantId, id); // TODO(M3): capture a rejection reason via a prompt/modal
       setRows((rs) => rs.filter((r) => r._id !== id));
     } catch (err) {
       setError(err?.response?.data?.error || 'Action failed');
@@ -51,12 +53,15 @@ export default function ApprovalsPanel({ restaurantId }) {
   const saveThreshold = async () => {
     const t = Number(threshold);
     if (!Number.isFinite(t) || t < 0) { setError('Threshold must be 0 or more'); return; }
+    setThresholdSaving(true);
     try {
       const res = await updateExpenseSettings(restaurantId, { approvalThreshold: t });
       setSavedThreshold(res.data?.approvalThreshold ?? t);
       setError('');
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not save threshold');
+    } finally {
+      setThresholdSaving(false);
     }
   };
 
@@ -68,7 +73,7 @@ export default function ApprovalsPanel({ restaurantId }) {
           <div className="w-40">
             <Input label="Threshold (₹)" name="threshold" type="number" min="0" value={threshold} onChange={(e) => setThreshold(e.target.value)} />
           </div>
-          <Button type="button" onClick={saveThreshold}>Save</Button>
+          <Button type="button" onClick={saveThreshold} disabled={thresholdSaving}>{thresholdSaving ? 'Saving…' : 'Save'}</Button>
           {savedThreshold != null && <span className="pb-2 text-xs text-gray-400">Current: {formatINR(savedThreshold)}</span>}
         </div>
       </Card>
