@@ -72,7 +72,7 @@ print(f"   'good food in mumbai' + Mira coords -> {str(n)[:26]:26} @{a}  ({'✓ 
 
 print("\n5) quick-bite no-loop (surprise->vibe->answer should NOT re-ask vibe)")
 sid = "ab_qb"
-t1, _, _, _ = con("surprise me with a great spot in mumbai", [], {"lat": 19.28, "lng": 72.87}, sid)
+t1, _, _, _ = con("surprise me with a great spot", [], {"lat": 19.28, "lng": 72.87}, sid)
 H = [{"role": "user", "content": "surprise me"}, {"role": "assistant", "content": t1}]
 t2, p2, a2, _ = con("quick bite", H, {"lat": 19.28, "lng": 72.87}, sid)
 re_asked = "vibe" in t2.lower() or "craving" in t2.lower()

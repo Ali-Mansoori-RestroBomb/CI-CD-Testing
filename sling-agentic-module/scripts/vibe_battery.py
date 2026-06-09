@@ -9,15 +9,15 @@ MIRA = (19.28, 72.87)   # the friend's location (Mira Road)
 
 # the exact queries the home vibe tiles send (QuickPrompts.PRESETS)
 VIBES = [
-    ("surprise me",   "surprise me with a great spot in mumbai"),
-    ("cozy date",     "cozy romantic date spot in bandra west under 1500"),
+    ("surprise me",   "surprise me with a great spot"),
+    ("cozy date",     "cozy romantic date spot under 1500"),
     ("friends night", "lively place for friends tonight under 1500"),
     ("1am hunger",    "late night food open after 11pm"),
     ("cheap eats",    "cheap good food under 500"),
     ("solo comfort",  "cozy quiet solo dinner, comfort food, anywhere"),
     ("anniversary",   "classy romantic anniversary dinner premium"),
     ("birthday",      "lively fun birthday spot with friends"),
-    ("rainy day",     "cozy comfort food for a rainy mumbai day"),
+    ("rainy day",     "cozy comfort food for a rainy day"),
 ]
 # rough area centroids (lat,lng) to estimate distance-from-Mira for the pick
 AREA_LL = {

@@ -7,8 +7,11 @@ import { useState } from 'react'
 import { track } from '../../lib/track'
 
 const PRESETS = [
-  { emoji: '🎲', label: 'surprise me',   q: 'surprise me with a great spot in mumbai',            vibe: '#ff5a2e', feature: true },
-  { emoji: '💛', label: 'cozy date',     q: 'cozy romantic date spot in bandra west under 1500',  vibe: '#ff007a' },
+  // No static area in any query — the vibe + the user's live location decide
+  // where; a hardcoded neighbourhood (e.g. "in bandra west") sent every tapper
+  // to that area regardless of where they are.
+  { emoji: '🎲', label: 'surprise me',   q: 'surprise me with a great spot',                      vibe: '#ff5a2e', feature: true },
+  { emoji: '💛', label: 'cozy date',     q: 'cozy romantic date spot under 1500',                 vibe: '#ff007a' },
   { emoji: '🥂', label: 'friends night', q: 'lively place for friends tonight under 1500',         vibe: '#ffb020' },
   { emoji: '🌃', label: '1am hunger',    q: 'late night food open after 11pm',                     vibe: '#8b5cf6' },
   { emoji: '💸', label: 'cheap eats',    q: 'cheap good food under 500',                           vibe: '#c4ff00' },
@@ -16,7 +19,7 @@ const PRESETS = [
   { emoji: '🍜', label: 'solo comfort',  q: 'cozy quiet solo dinner, comfort food, anywhere',      vibe: '#00d9ff' },
   { emoji: '🌹', label: 'anniversary',   q: 'classy romantic anniversary dinner premium',          vibe: '#ff3a98' },
   { emoji: '🎉', label: 'birthday',      q: 'lively fun birthday spot with friends',               vibe: '#ea580c' },
-  { emoji: '🌧️', label: 'rainy day',     q: 'cozy comfort food for a rainy mumbai day',            vibe: '#5ce6ff' },
+  { emoji: '🌧️', label: 'rainy day',     q: 'cozy comfort food for a rainy day',                  vibe: '#5ce6ff' },
 ]
 
 const VISIBLE = 5   // feature + two rows of two
