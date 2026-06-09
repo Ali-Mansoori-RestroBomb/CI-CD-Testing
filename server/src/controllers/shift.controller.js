@@ -60,8 +60,13 @@ export async function closeShift(req, res, next) {
 
     const cashSales = cashExpected; // the loop above summed cash-payment orders
 
-    const openingFloat = Number(req.body.openingFloat) || 0;
-    const denominations = Array.isArray(req.body.denominations) ? req.body.denominations : [];
+    const openingFloat = Math.max(0, Number(req.body.openingFloat) || 0);
+    const denominations = Array.isArray(req.body.denominations)
+      ? req.body.denominations
+          .filter((d) => d && typeof d === 'object')
+          .map((d) => ({ note: Number(d.note) || 0, count: Math.max(0, Math.round(Number(d.count) || 0)) }))
+          .filter((d) => d.note > 0 && d.count > 0)
+      : [];
 
     const cashAgg = await Expense.aggregate([
       {

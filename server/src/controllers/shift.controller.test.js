@@ -39,4 +39,18 @@ describe('shift.controller closeShift cash reconciliation', () => {
       assert.equal(saved.paymentSummary.cash.variance, -50);
     } finally { orderSpy.mock.restore(); expSpy.mock.restore(); shiftSpy.mock.restore(); }
   });
+
+  it('clamps a negative opening float and sanitises denominations', async () => {
+    const orderSpy = mock.method(Order, 'find', () => findLean([]));
+    const expSpy = mock.method(Expense, 'aggregate', async () => ([]));
+    let saved = null;
+    const shiftSpy = mock.method(ShiftReport, 'create', async (doc) => { saved = doc; return { _id: 's2', ...doc }; });
+    try {
+      const res = mockRes();
+      await closeShift(mockReq({ openingFloat: -100, denominations: [{ note: 500, count: 2 }, { note: 0, count: 5 }, 'bad', { note: 100, count: -1 }] }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 201);
+      assert.equal(saved.openingFloat, 0); // negative clamped to 0
+      assert.deepEqual(saved.denominations, [{ note: 500, count: 2 }]); // only the valid row survives
+    } finally { orderSpy.mock.restore(); expSpy.mock.restore(); shiftSpy.mock.restore(); }
+  });
 });
