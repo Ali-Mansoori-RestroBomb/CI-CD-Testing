@@ -230,6 +230,72 @@ async def admin_concierge_group(days: int = 30):
     return _insights.concierge_group(_days(days))
 
 
+# ── Web push (Phase 2 notifications) ─────────────────────────────────────────
+
+
+class _PushSub(BaseModel):
+    subscription: dict
+    topics: list[str] | None = None
+
+
+class _PushUnsub(BaseModel):
+    endpoint: str
+
+
+class _Broadcast(BaseModel):
+    title: str
+    body: str = ""
+    url: str = "/"
+    icon: str | None = None
+    topic: str | None = None   # segment filter (group|reengage|activity|place); None = everyone
+    tag: str | None = None     # collapse key so repeats replace, not stack
+
+
+@router.get("/push/public-key")
+async def push_public_key():
+    """The browser needs the VAPID public key to create a subscription."""
+    from src.services.finder import push_sender as ps
+    return {"publicKey": ps.public_key(), "configured": ps.is_configured()}
+
+
+@router.post("/push/subscribe")
+async def push_subscribe(body: _PushSub,
+                         x_finder_device_id: str | None = Header(default=None),
+                         user_agent: str | None = Header(default=None)):
+    from src.services.finder import push_sender as ps
+    try:
+        await ps.store_subscription(x_finder_device_id or "anon",
+                                    body.subscription, user_agent, body.topics)
+    except ValueError:
+        raise HTTPException(400, "invalid subscription")
+    return {"ok": True}
+
+
+@router.post("/push/unsubscribe")
+async def push_unsubscribe(body: _PushUnsub):
+    from src.services.finder import push_sender as ps
+    await ps.delete_subscription(body.endpoint)
+    return {"ok": True}
+
+
+@router.get("/admin/push/stats", dependencies=[Depends(_require_admin)])
+async def admin_push_stats():
+    from src.services.finder import push_sender as ps
+    return {"configured": ps.is_configured(),
+            "subscribers": await ps.subscriber_count()}
+
+
+@router.post("/admin/push/broadcast", dependencies=[Depends(_require_admin)])
+async def admin_push_broadcast(body: _Broadcast):
+    """The marketing 'send' command — push a notification to all subscribers
+    (optionally a topic segment). Prunes expired endpoints. Returns counts."""
+    from src.services.finder import push_sender as ps
+    if not (body.title or "").strip():
+        raise HTTPException(400, "title required")
+    return await ps.send_broadcast(body.title, body.body,
+                                   body.url, body.icon, body.topic, body.tag)
+
+
 # ── DPDP data-subject rights (DPDP-3) ────────────────────────────────────────
 
 

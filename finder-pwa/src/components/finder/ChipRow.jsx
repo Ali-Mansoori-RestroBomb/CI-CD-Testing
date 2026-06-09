@@ -12,11 +12,11 @@ export function ChipRow({ chips, onTap, disabled = false }) {
     .filter((c) => c.value)
   if (items.length === 0) return null
   return (
-    <div className="flex flex-wrap gap-2 px-5 pb-2 max-w-xl mx-auto w-full">
+    <div className="flex flex-wrap gap-1.5 px-5 pb-2 max-w-xl mx-auto w-full">
       {items.map((c, i) => (
         <button key={`${c.value}-${i}`} type="button" disabled={disabled}
           onClick={() => !disabled && onTap(c.value)}
-          className="btn-pill bg-canvas-700 text-cream text-caption px-3 py-1.5 border border-acid/40 disabled:opacity-50">
+          className="chip">
           {c.label}
         </button>
       ))}

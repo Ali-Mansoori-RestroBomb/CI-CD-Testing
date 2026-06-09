@@ -117,7 +117,7 @@ describe('RestaurantRoute deep-dive sections', () => {
     await waitFor(() => expect(screen.getByText('Bastian')).toBeInTheDocument())
     // Sheet starts closed
     expect(screen.queryByTestId('share-sheet')).toBeNull()
-    fireEvent.click(screen.getByText('↑ share to story'))
+    fireEvent.click(screen.getByText('share to story'))
     expect(screen.getByTestId('share-sheet')).toBeInTheDocument()
     expect(shareProps.current.open).toBe(true)
     expect(shareProps.current.doc.slug).toBe('bastian-bandra')

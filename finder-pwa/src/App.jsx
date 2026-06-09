@@ -13,14 +13,18 @@ import AuthCallback from './routes/AuthCallback.jsx'
 import ConsentRoute from './routes/ConsentRoute.jsx'
 import PrivacyRoute from './routes/PrivacyRoute.jsx'
 import TermsRoute from './routes/TermsRoute.jsx'
+import AdminRoute from './routes/AdminRoute.jsx'
 import { BottomNav, NAV_PATHS } from './components/finder/BottomNav.jsx'
+import { InstallPrompt } from './components/finder/InstallPrompt.jsx'
+import { Toaster } from './components/finder/Toaster.jsx'
+import { notify } from './lib/notifications'
 import { track } from './lib/track'
 import { finderStorage } from './storage/finderStorage'
 import { getConsent } from './lib/consent'
 
 // Paths that must be accessible before consent is given (so the user can read
 // the policy linked from the consent screen, and OAuth redirects still land).
-const PRE_CONSENT_PATHS = ['/privacy', '/terms', '/auth/callback']
+const PRE_CONSENT_PATHS = ['/privacy', '/terms', '/auth/callback', '/admin']
 
 export default function App() {
   const location = useLocation()
@@ -36,6 +40,22 @@ export default function App() {
       track('session_start', {})
     }
   }, [])
+
+  // One-time welcome notification (fires once ever, after consent) — seeds the
+  // notification centre so it's never empty on first run.
+  useEffect(() => {
+    if (!consented) return
+    try {
+      if (localStorage.getItem('rf_welcomed')) return
+      localStorage.setItem('rf_welcomed', '1')
+    } catch { return }
+    notify({
+      type: 'reengage',
+      title: 'welcome to Restrobomb 🍽',
+      body: 'find where to eat in Mumbai — your group decisions and updates land in the bell.',
+      link: '/find',
+    })
+  }, [consented])
 
   const preConsent = PRE_CONSENT_PATHS.includes(location.pathname)
   const gateToConsent = !consented && !preConsent
@@ -53,6 +73,7 @@ export default function App() {
     // (min-height:100dvh) still render fine inside flex-1 — they just scroll
     // when taller than the available space.
     <div className="h-[100dvh] flex flex-col overflow-hidden">
+      <Toaster />
       <Header className="shrink-0" />
       {/* flex-1 min-h-0 = fill the remaining height; overflow-y-auto lets the
           tall `.stage` routes (Welcome/Finder/Group, min-height:100dvh) scroll
@@ -75,11 +96,18 @@ export default function App() {
             <Route path="/consent"      element={<Navigate to="/" replace />} />
             <Route path="/privacy"      element={<PrivacyRoute />} />
             <Route path="/terms"        element={<TermsRoute />} />
+            <Route path="/admin"        element={<AdminRoute />} />
             <Route path="*"             element={<Navigate to="/" replace />} />
           </Routes>
         )}
       </main>
       {showNav && <BottomNav />}
+      {/* Install-to-home-screen banner — only after consent, and not on routes
+          that own a bottom CTA (chat composer, restaurant sticky CTA). Lifts
+          above the bottom nav when it's showing. */}
+      {consented && location.pathname !== '/chat' && !location.pathname.startsWith('/r/') && (
+        <InstallPrompt lift={showNav} />
+      )}
     </div>
   )
 }

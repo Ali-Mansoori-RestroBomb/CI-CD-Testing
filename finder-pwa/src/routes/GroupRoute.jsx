@@ -15,6 +15,7 @@ import { useFinderAPI } from '../hooks/useFinderAPI'
 import { useDeviceId } from '../hooks/useDeviceId'
 import { createGroupSocket } from '../lib/groupSocket'
 import { track } from '../lib/track'
+import { notify } from '../lib/notifications'
 import { PrefsForm } from '../components/group/PrefsForm'
 import { MemberList } from '../components/group/MemberList'
 import { ChatPanel } from '../components/group/ChatPanel'
@@ -90,6 +91,26 @@ export default function GroupRoute() {
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code])
+
+  // ── Notify when the group lands on a pick (real-time, via socket re-GET) ──
+  const prevStatusRef = useRef(null)
+  useEffect(() => {
+    const status = group?.status
+    if (!status) return
+    const prev = prevStatusRef.current
+    prevStatusRef.current = status
+    // Only on a live transition INTO 'decided' (not on initial load of an
+    // already-decided group), and only while we're a member in the room.
+    if (prev && prev !== 'decided' && status === 'decided' && group?.finalPick && phase === 'room') {
+      notify({
+        type: 'group',
+        title: 'your group decided! 🎉',
+        body: 'the group landed on a place — tap to see the pick.',
+        link: `/group/${code}`,
+        dedupeKey: `group_decided_${code}`,
+      })
+    }
+  }, [group?.status, group?.finalPick, phase, code])
 
   // ── Socket + fallback poll: only once we're in the room ─────────────
   useEffect(() => {

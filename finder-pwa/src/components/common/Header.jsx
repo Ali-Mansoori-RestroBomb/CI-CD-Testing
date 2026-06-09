@@ -3,6 +3,7 @@
 
 import { Link, useLocation } from 'react-router-dom'
 import { useScore } from '../../hooks/useScore'
+import { NotificationBell } from '../finder/NotificationBell'
 
 export function Header({ className = '' }) {
   const loc = useLocation()
@@ -19,6 +20,8 @@ export function Header({ className = '' }) {
         >
           ● Restrobomb
         </Link>
+        <div className="flex items-center gap-2">
+        <NotificationBell />
         <Link
           to="/me"
           className="flex items-center gap-2 px-3 py-1.5 rounded-chip bg-canvas-700 hover:bg-canvas-600 transition"
@@ -32,6 +35,7 @@ export function Header({ className = '' }) {
             score
           </span>
         </Link>
+        </div>
       </div>
     </header>
   )

@@ -6,6 +6,8 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { track } from '../../lib/track'
 import { buildCardActions } from './cardActions'
+import { ACTION_ICONS, stampParts } from './actionIcons'
+import { Sparkles, Users } from 'lucide-react'
 import { formatDistance } from '../../lib/distance'
 import { ConciergeAlternates } from './ConciergeAlternates'
 import ShareStorySheet from './ShareStorySheet'
@@ -99,10 +101,16 @@ export function ConciergeCard({ rec, onReject }) {
             {/* Provenance stamps (💎 hidden gem / 🔥 famous for / ❤️ crowd favorite)
                 — small badges from the recommend response. */}
             {p.stamps?.length > 0 && (
-              <div className="flex flex-wrap gap-1 mt-1.5">
-                {p.stamps.map((s, i) => (
-                  <span key={i} className="text-micro font-mono px-1.5 py-0.5 rounded-full bg-canvas-700 border border-canvas-500 text-cream-muted">{s}</span>
-                ))}
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {p.stamps.map((s, i) => {
+                  const { Icon, text } = stampParts(s)
+                  return (
+                    <span key={i} className="stamp">
+                      {Icon && <Icon size={12} strokeWidth={2} aria-hidden />}
+                      {text}
+                    </span>
+                  )
+                })}
               </div>
             )}
             {p.confirmDietary && (
@@ -117,21 +125,26 @@ export function ConciergeCard({ rec, onReject }) {
             )}
           </div>
         </button>
-        <div className="flex gap-2 px-4 py-3 flex-wrap">
-          {actions.map(a => (
-            <a key={a.key} href={a.href} onClick={() => onAction(a)}
-              {...(a.ext ? { target: '_blank', rel: 'noreferrer' } : {})}
-              className="btn-pill bg-cream text-canvas text-caption px-3 py-1.5">
-              {a.label}
-            </a>
-          ))}
+        <div className="flex gap-1.5 px-4 py-3 flex-wrap">
+          {actions.map(a => {
+            const Icon = ACTION_ICONS[a.iconKey]
+            return (
+              <a key={a.key} href={a.href} onClick={() => onAction(a)}
+                {...(a.ext ? { target: '_blank', rel: 'noreferrer' } : {})}
+                className={`chip chip-action${a.key === 'call' ? ' chip--cyan chip--accent' : ''}`}>
+                {Icon && <Icon size={15} strokeWidth={2} aria-hidden />}
+                {a.label}
+              </a>
+            )
+          })}
           <button
             onClick={() => {
               track('story_share_open', { slug: p.slug, source: 'concierge' })
               setShareOpen(true)
             }}
-            className="btn-pill bg-flame text-canvas text-caption px-3 py-1.5">
-            ↑ share to story
+            className="chip chip-action chip--flame chip--accent">
+            <Sparkles size={15} strokeWidth={2} aria-hidden />
+            share to story
           </button>
           {/* Ask the group — the B3 viral loop's front door, pre-seeded with this
               pick's area so the group form opens ready to share. */}
@@ -140,8 +153,9 @@ export function ConciergeCard({ rec, onReject }) {
               track('group_start', { source: 'concierge_card', slug: p.slug })
               nav('/group/new', { state: { area: p.area } })
             }}
-            className="btn-pill bg-magenta text-cream text-caption px-3 py-1.5">
-            👥 ask the group
+            className="chip chip-action chip--magenta chip--accent">
+            <Users size={15} strokeWidth={2} aria-hidden />
+            ask the group
           </button>
         </div>
         {/* Subtle "not this" refinement — a negative signal + a re-pick prompt.

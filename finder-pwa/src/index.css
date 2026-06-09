@@ -132,6 +132,21 @@
     .glass { background: rgba(26, 26, 26, 0.92); }
   }
 
+  /* Opaque glass for FLOATING OVERLAYS (notification centre, toasts, install
+     banner) that sit over arbitrary page content. Unlike .glass (translucent,
+     for cards over the glow base), this stays readable no matter what's behind —
+     near-solid dark fill + blur + hairline edge. */
+  .glass-panel {
+    background: rgba(18, 18, 18, 0.97);
+    backdrop-filter: blur(22px) saturate(140%);
+    -webkit-backdrop-filter: blur(22px) saturate(140%);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    box-shadow: 0 20px 60px -18px rgba(0, 0, 0, 0.88);
+  }
+  @supports not ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
+    .glass-panel { background: rgba(18, 18, 18, 0.99); }
+  }
+
   /* Flavor orb — soft glowing blob behind the hero. Pure CSS, no asset: stacked
      neon radial gradients, heavily blurred, slow breathing. */
   .flavor-orb {
@@ -147,22 +162,119 @@
     animation: orbBreathe 7s ease-in-out infinite;
   }
 
-  /* Vibe bento tile — frosted glass with its own colored glow bloom (--vibe). */
-  .vibe-tile { position: relative; overflow: hidden; }
+  /* Vibe bento tile — Apple-style frosted glass with its own colored glow bloom
+     (--vibe). The hairline edge + inner top sheen give the panel real depth so it
+     reads as glass, not a flat grey block. */
+  .vibe-tile {
+    position: relative;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.13),
+      0 18px 50px -28px rgba(0, 0, 0, 0.72);
+  }
+  /* Top-down sheen — ::before paints under the children, so it never veils the
+     icon/label (an ::after would sit on top of them). */
+  .vibe-tile::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0) 40%);
+    pointer-events: none;
+  }
   .vibe-tile .vibe-bloom {
     position: absolute;
-    top: -28%;
-    right: -28%;
-    width: 78%;
-    height: 78%;
+    top: -30%;
+    right: -30%;
+    width: 80%;
+    height: 80%;
     background: radial-gradient(circle, var(--vibe, #ff007a), transparent 68%);
-    filter: blur(22px);
-    opacity: 0.42;
+    filter: blur(24px);
+    opacity: 0.38;
     transition: opacity 0.45s ease, transform 0.45s ease;
     pointer-events: none;
   }
   .vibe-tile:hover .vibe-bloom,
-  .vibe-tile:active .vibe-bloom { opacity: 0.85; transform: scale(1.22); }
+  .vibe-tile:active .vibe-bloom { opacity: 0.82; transform: scale(1.22); }
+
+  /* iOS app-icon style tile holding the line icon — frosted square, the glyph
+     tinted in the vibe colour. Sits above the bloom/sheen (z-index:1). */
+  .vibe-ic {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  }
+  .vibe-ic--lg { width: 48px; height: 48px; border-radius: 14px; }
+
+  /* Minimalist chip — compact, glassy, low-key. Replaces the heavy 56px btn-pill
+     for concierge quick-reply / area / refine chips. ~33px tall, weight 500. */
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 33px;
+    padding: 0 13px;
+    border-radius: 9999px;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    color: rgba(254, 244, 232, 0.92);
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    backdrop-filter: blur(14px) saturate(140%);
+    -webkit-backdrop-filter: blur(14px) saturate(140%);
+    transition: background-color 0.18s ease, border-color 0.18s ease,
+                transform 0.12s ease, color 0.18s ease;
+  }
+  .chip:hover { background: rgba(255, 255, 255, 0.10); border-color: rgba(255, 255, 255, 0.20); color: #fef4e8; }
+  .chip:active { transform: scale(0.96); }
+  .chip:disabled { opacity: 0.4; cursor: not-allowed; }
+  .chip > svg { flex: none; opacity: 0.82; }
+  @supports not ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
+    .chip { background: rgba(38, 38, 38, 0.92); }
+  }
+
+  /* Action chip — same minimalist glass as .chip, a touch taller (38px) for the
+     Call / Directions / Order primary row under a result. */
+  .chip-action { height: 38px; padding: 0 15px; font-size: 13.5px; }
+
+  /* Accent-tinted chips — the glyph + label glow in the accent, the surface stays
+     glass (minimalist, not a heavy filled block). For Call (cyan), share-to-story
+     (flame), ask-the-group (magenta). */
+  .chip--cyan    { color: #00d9ff; border-color: rgba(0, 217, 255, 0.40); }
+  .chip--cyan:hover    { background: rgba(0, 217, 255, 0.12); border-color: rgba(0, 217, 255, 0.62); color: #5ce6ff; }
+  .chip--flame   { color: #f97316; border-color: rgba(234, 88, 12, 0.42); }
+  .chip--flame:hover   { background: rgba(234, 88, 12, 0.14); border-color: rgba(234, 88, 12, 0.64); color: #fb923c; }
+  .chip--magenta { color: #ff007a; border-color: rgba(255, 0, 122, 0.42); }
+  .chip--magenta:hover { background: rgba(255, 0, 122, 0.14); border-color: rgba(255, 0, 122, 0.64); color: #ff3a98; }
+  .chip--accent > svg { opacity: 1; }
+
+  /* Provenance stamp — tiny glass pill (💎 hidden gem / 🔥 famous for / ❤️ fave). */
+  .stamp {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 9999px;
+    font-size: 11px;
+    line-height: 1;
+    letter-spacing: 0.01em;
+    color: rgba(254, 244, 232, 0.66);
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+  }
+  .stamp > svg { flex: none; opacity: 0.85; }
 }
 
 @layer utilities {

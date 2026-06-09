@@ -37,15 +37,15 @@ describe('ConciergeCard', () => {
     expect(screen.getByText(/Dal Makhani · Kulcha/)).toBeInTheDocument()
     expect(screen.getByText(/known for Dal Makhani/)).toBeInTheDocument()
     expect(screen.getByText(/⭐ 4.3 \(210\)/)).toBeInTheDocument()
-    expect(screen.getByText('☎ Call').closest('a')).toHaveAttribute('href', 'tel:0123')
-    expect(screen.getByText('🍽 Zomato').closest('a')).toHaveAttribute('href', 'https://zomato')
+    expect(screen.getByText('Call').closest('a')).toHaveAttribute('href', 'tel:0123')
+    expect(screen.getByText('Zomato').closest('a')).toHaveAttribute('href', 'https://zomato')
   })
 
   it('opens the Share-to-Story sheet with the pick when "share to story" is clicked', () => {
     shareProps.current = null
     render(<MemoryRouter><ConciergeCard rec={rec} /></MemoryRouter>)
     expect(screen.queryByTestId('share-sheet')).toBeNull()
-    fireEvent.click(screen.getByText('↑ share to story'))
+    fireEvent.click(screen.getByText('share to story'))
     expect(screen.getByTestId('share-sheet')).toBeInTheDocument()
     expect(shareProps.current.open).toBe(true)
     expect(shareProps.current.doc.slug).toBe('rasile')
@@ -54,8 +54,8 @@ describe('ConciergeCard', () => {
   it('hides action buttons whose URL is missing and renders nothing without a pick', () => {
     const r2 = { recId: 1, pick: { ...rec.pick, bookingUrls: { tel: 'tel:9' } } }
     const { rerender, container } = render(<MemoryRouter><ConciergeCard rec={r2} /></MemoryRouter>)
-    expect(screen.getByText('☎ Call')).toBeInTheDocument()
-    expect(screen.queryByText('🍽 Zomato')).toBeNull()
+    expect(screen.getByText('Call')).toBeInTheDocument()
+    expect(screen.queryByText('Zomato')).toBeNull()
     rerender(<MemoryRouter><ConciergeCard rec={{}} /></MemoryRouter>)
     expect(container.querySelector('img,button')).toBeNull()
   })
@@ -136,8 +136,8 @@ describe('ConciergeCard — stamps + tier label', () => {
   it('renders each provenance stamp when present', () => {
     const r = { ...rec, pick: { ...rec.pick, stamps: ['💎 hidden gem', '🔥 famous for biryani'] } }
     render(<MemoryRouter><ConciergeCard rec={r} /></MemoryRouter>)
-    expect(screen.getByText('💎 hidden gem')).toBeInTheDocument()
-    expect(screen.getByText('🔥 famous for biryani')).toBeInTheDocument()
+    expect(screen.getByText('hidden gem')).toBeInTheDocument()
+    expect(screen.getByText('famous for biryani')).toBeInTheDocument()
   })
 
   it('renders no stamp badges when stamps are absent or empty', () => {
@@ -159,7 +159,7 @@ describe('ConciergeCard — ask the group', () => {
   it('opens the group flow pre-seeded with the pick\'s area', () => {
     navigateMock.mockReset()
     render(<MemoryRouter><ConciergeCard rec={rec} /></MemoryRouter>)
-    fireEvent.click(screen.getByText('👥 ask the group'))
+    fireEvent.click(screen.getByText('ask the group'))
     expect(navigateMock).toHaveBeenCalledWith('/group/new', { state: { area: 'Mira Road' } })
   })
 })

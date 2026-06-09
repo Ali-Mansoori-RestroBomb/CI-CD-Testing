@@ -18,6 +18,9 @@ import { VibeCard } from '../components/finder/VibeCard'
 import { PhotoGallery } from '../components/finder/PhotoGallery'
 import { LoginPrompt, isDismissed } from '../components/finder/LoginPrompt'
 import ShareStorySheet from '../components/finder/ShareStorySheet'
+import { ACTION_ICONS } from '../components/finder/actionIcons'
+import { Sparkles } from 'lucide-react'
+import { notify } from '../lib/notifications'
 import { track } from '../lib/track'
 
 const PRICE_MARK = { value: '₹', mid: '₹₹', premium: '₹₹₹' }
@@ -80,22 +83,22 @@ export default function RestaurantRoute() {
   const actions = useMemo(() => {
     const bk = doc?.bookingUrls || {}
     const out = []
-    if (bk.tel) out.push({ key: 'call', ev: 'action_call', href: bk.tel, label: '☎ call', primary: true, tilt: 3 })
-    if (bk.directions) out.push({ key: 'dir', ev: 'action_directions', href: bk.directions, ext: true, label: '🗺 directions', tilt: -1 })
+    if (bk.tel) out.push({ key: 'call', ev: 'action_call', href: bk.tel, iconKey: 'call', label: 'call', primary: true, tilt: 3 })
+    if (bk.directions) out.push({ key: 'dir', ev: 'action_directions', href: bk.directions, ext: true, iconKey: 'directions', label: 'directions', tilt: -1 })
     // Ground-truth Google deep-links (order/reserve/menu) — high-value, surfaced
     // near the top. Absent fields are null, so the buttons stay hidden.
-    if (bk.order_online) out.push({ key: 'order', ev: 'action_order_online', href: bk.order_online, ext: true, label: '🛵 order online', tilt: 2 })
-    if (bk.reserve) out.push({ key: 'reserve', ev: 'action_reserve', href: bk.reserve, ext: true, label: '📅 reserve', tilt: -2 })
-    if (bk.menu) out.push({ key: 'menu', ev: 'action_menu', href: bk.menu, ext: true, label: '📋 menu', tilt: 1 })
+    if (bk.order_online) out.push({ key: 'order', ev: 'action_order_online', href: bk.order_online, ext: true, iconKey: 'order', label: 'order online', tilt: 2 })
+    if (bk.reserve) out.push({ key: 'reserve', ev: 'action_reserve', href: bk.reserve, ext: true, iconKey: 'reserve', label: 'reserve', tilt: -2 })
+    if (bk.menu) out.push({ key: 'menu', ev: 'action_menu', href: bk.menu, ext: true, iconKey: 'menu', label: 'menu', tilt: 1 })
     const zomato = bk.zomato || bk.zomato_search
-    if (zomato) out.push({ key: 'zomato', ev: 'action_zomato', href: zomato, ext: true, label: '🍽 zomato', tilt: 2 })
+    if (zomato) out.push({ key: 'zomato', ev: 'action_zomato', href: zomato, ext: true, iconKey: 'zomato', label: 'zomato', tilt: 2 })
     const eazy = bk.eazydiner || bk.eazydiner_search
     if (doc?.priceBand === 'premium' && eazy)
-      out.push({ key: 'eazy', ev: 'action_eazydiner', href: eazy, ext: true, label: '🍽 eazydiner', tilt: -2 })
+      out.push({ key: 'eazy', ev: 'action_eazydiner', href: eazy, ext: true, iconKey: 'eazy', label: 'eazydiner', tilt: -2 })
     if (bk.whatsapp_share)
-      out.push({ key: 'share', ev: 'action_whatsapp_share', href: bk.whatsapp_share, ext: true, label: '↗ share', tilt: 2, onShare: true })
+      out.push({ key: 'share', ev: 'action_whatsapp_share', href: bk.whatsapp_share, ext: true, iconKey: 'share', label: 'share', tilt: 2, onShare: true })
     if (google?.website)
-      out.push({ key: 'web', ev: 'action_website', href: google.website, ext: true, label: '↗ website', tilt: -1 })
+      out.push({ key: 'web', ev: 'action_website', href: google.website, ext: true, iconKey: 'website', label: 'website', tilt: -1 })
     return out
   }, [doc])
 
@@ -130,6 +133,12 @@ export default function RestaurantRoute() {
       setPicked(tagKey)
       score.refresh()
       setPhase('shared')
+      notify({
+        type: 'activity',
+        title: `tagged ${doc?.name || 'this place'} · +1 to your score`,
+        body: 'your taste profile just got sharper.',
+        link: '/me',
+      })
       maybeScheduleLoginPrompt()
     } catch (e) {
       // Even if the backend write fails (RLS, etc.), show the celebration —
@@ -178,29 +187,34 @@ export default function RestaurantRoute() {
 
   // ────────────────────────────── DETAIL
   return (
-    <section className="stage flex flex-col pb-12">
-      {/* Hero photo — slightly shorter on phone to leave room for content */}
-      <div className="relative h-72 sm:h-96 overflow-hidden">
-        <div
-          className="absolute inset-0 bg-cover bg-center"
-          style={{
-            backgroundImage: google?.photoUrls?.[0]
-              ? `url("${google.photoUrls[0]}")`
-              : 'linear-gradient(135deg, #ff007a 0%, #ea580c 50%, #c4ff00 120%)',
-          }}
-        />
-        <span aria-hidden className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-canvas/60 to-transparent" />
-        <span aria-hidden className="absolute inset-x-0 bottom-0 h-56 bg-gradient-to-b from-transparent via-canvas-900/85 to-canvas-900" />
-        <span aria-hidden className="absolute inset-0 bg-grain-dark opacity-50 mix-blend-overlay" />
+    <section className={`stage flex flex-col ${phase === 'detail' ? 'pb-36' : 'pb-12'}`}>
+      {/* Hero photo — slightly shorter on phone to leave room for content. The
+          title lives OUTSIDE the clipped photo box (below) so its lower half is
+          never cut off by the box's overflow-hidden. */}
+      <div className="relative">
+        <div className="relative h-72 sm:h-96 overflow-hidden">
+          <div
+            className="absolute inset-0 bg-cover bg-center"
+            style={{
+              backgroundImage: google?.photoUrls?.[0]
+                ? `url("${google.photoUrls[0]}")`
+                : 'linear-gradient(135deg, #ff007a 0%, #ea580c 50%, #c4ff00 120%)',
+            }}
+          />
+          <span aria-hidden className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-canvas/60 to-transparent" />
+          <span aria-hidden className="absolute inset-x-0 bottom-0 h-56 bg-gradient-to-b from-transparent via-canvas-900/85 to-canvas-900" />
+          <span aria-hidden className="absolute inset-0 bg-grain-dark opacity-50 mix-blend-overlay" />
 
-        <button
-          onClick={() => nav(-1)}
-          className="absolute top-4 left-4 min-h-[44px] px-3 rounded-chip bg-canvas/80 backdrop-blur text-cream font-mono text-caption uppercase tracking-[0.18em] hover:bg-canvas flex items-center"
-        >
-          ← back
-        </button>
+          <button
+            onClick={() => nav(-1)}
+            className="absolute top-4 left-4 min-h-[44px] px-3 rounded-chip bg-canvas/80 backdrop-blur text-cream font-mono text-caption uppercase tracking-[0.18em] hover:bg-canvas flex items-center"
+          >
+            ← back
+          </button>
+        </div>
 
-        {/* Title block bleeding the photo edge */}
+        {/* Title block bleeding the photo edge — sibling of the clip box, so it
+            overhangs freely without being cropped. */}
         <div className="absolute -bottom-5 left-0 right-0 px-5 stagger">
           <span
             className="sticker bg-acid text-canvas inline-flex mb-3"
@@ -235,28 +249,33 @@ export default function RestaurantRoute() {
             {PRICE_MARK[doc.priceBand] || '₹₹'}
             {google.priceRange ? ` · ${google.priceRange}` : ''}
           </span>
-          {actions.map((a) => (
-            <a
-              key={a.key}
-              href={a.href}
-              target={a.ext ? '_blank' : undefined}
-              rel={a.ext ? 'noopener noreferrer' : undefined}
-              onClick={() => onAction(a)}
-              className={`sticker !py-2 !px-3 ${a.primary ? 'bg-cyan text-canvas' : 'bg-canvas-700 text-cream'}`}
-              style={{ '--sticker-tilt': `${a.tilt}deg` }}
-            >
-              {a.label}
-            </a>
-          ))}
+          {actions.map((a) => {
+            const Icon = ACTION_ICONS[a.iconKey]
+            return (
+              <a
+                key={a.key}
+                href={a.href}
+                target={a.ext ? '_blank' : undefined}
+                rel={a.ext ? 'noopener noreferrer' : undefined}
+                onClick={() => onAction(a)}
+                className={`sticker !py-2 !px-3 inline-flex items-center gap-1.5 ${a.primary ? 'bg-cyan text-canvas' : 'bg-canvas-700 text-cream'}`}
+                style={{ '--sticker-tilt': `${a.tilt}deg` }}
+              >
+                {Icon && <Icon size={14} strokeWidth={2.25} aria-hidden />}
+                {a.label}
+              </a>
+            )
+          })}
           <button
             onClick={() => {
               track('story_share_open', { slug, source: 'detail' })
               setShareOpen(true)
             }}
-            className="sticker !py-2 !px-3 bg-flame text-canvas"
+            className="sticker !py-2 !px-3 inline-flex items-center gap-1.5 bg-flame text-canvas"
             style={{ '--sticker-tilt': '2deg' }}
           >
-            ↑ share to story
+            <Sparkles size={14} strokeWidth={2.25} aria-hidden />
+            share to story
           </button>
         </div>
 
@@ -410,25 +429,10 @@ export default function RestaurantRoute() {
           </div>
         )}
 
-        {/* CTA OR TagPrompt OR ShareCard */}
+        {/* TagPrompt / ShareCard. The detail-phase "i went here" CTA is a sticky
+            bottom bar (below, outside this flow) so it stays highlighted on scroll. */}
+        {phase !== 'detail' && (
         <div className="mt-10">
-          {phase === 'detail' && (
-            <button
-              onClick={() => {
-                if (!user) {
-                  // Gate: require login before entering the tag flow.
-                  setShowLogin(true)
-                  track('login_prompt_shown_gate', { restaurantId: slug })
-                  return
-                }
-                setPhase('tag')
-              }}
-              className="btn-pill w-full bg-flame text-canvas hover:bg-flame-500 shadow-glow-flame"
-            >
-              i went here · tag it →
-            </button>
-          )}
-
           {phase === 'tag' && (
             <VibeTagPrompt
               submitting={submitting}
@@ -487,8 +491,34 @@ export default function RestaurantRoute() {
             </div>
           )}
         </div>
+        )}
 
       </div>
+
+      {/* Sticky CTA — stays pinned + highlighted as the diner scrolls the page. */}
+      {phase === 'detail' && (
+        <div className="fixed inset-x-0 bottom-0 z-40">
+          <div aria-hidden className="h-10 bg-gradient-to-t from-canvas-900 via-canvas-900/85 to-transparent pointer-events-none" />
+          <div className="bg-canvas-900/90 backdrop-blur-md border-t border-white/5 px-5 pt-2.5 pb-[calc(env(safe-area-inset-bottom,0px)+14px)]">
+            <div className="max-w-xl mx-auto">
+              <button
+                onClick={() => {
+                  if (!user) {
+                    // Gate: require login before entering the tag flow.
+                    setShowLogin(true)
+                    track('login_prompt_shown_gate', { restaurantId: slug })
+                    return
+                  }
+                  setPhase('tag')
+                }}
+                className="btn-pill w-full bg-flame text-canvas hover:bg-flame-500 shadow-glow-flame"
+              >
+                i went here · tag it →
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showLogin && (
         <LoginPrompt onDismiss={() => setShowLogin(false)} />
