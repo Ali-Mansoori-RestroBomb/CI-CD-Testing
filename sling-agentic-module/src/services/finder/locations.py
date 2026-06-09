@@ -1,0 +1,82 @@
+"""Plan 6 Layer 2 — robust AREA/locality resolution so a TYPED location resolves
+as well as a tapped chip. Alias map (colloquial → canonical) + exact/substring +
+difflib fuzzy match against the catalog's known areas. Returns resolved /
+ambiguous / unknown; the concierge (Layer 3) turns ambiguous/unknown into a
+disambiguation chip-question. POIs ('near phoenix') stay in landmarks.py."""
+from __future__ import annotations
+
+import difflib
+import re
+
+_ALIAS_MAP = {
+    "bkc": "bandra kurla complex",
+    "sobo": "colaba", "so bo": "colaba", "south bombay": "colaba",
+    "south mumbai": "colaba", "town": "fort", "ccity": "colaba",
+    "lokhandwala andheri": "lokhandwala",
+    "amboli": "andheri west", "four bungalows": "andheri west",
+    "seven bungalows": "andheri west", "yari road": "versova",
+    "hiranandani": "powai", "hiranandani powai": "powai",
+    "linking road": "bandra west", "hill road": "bandra west",
+    "pali hill": "bandra west", "pali naka": "bandra west",
+    "carter road": "bandra west", "bandstand": "bandra west",
+    "kemps corner": "kemps corner", "nepean sea road": "malabar hill",
+    "lbs": "kurla", "ghatla": "chembur", "the suburbs": "andheri",
+    "western suburbs": "andheri", "central suburbs": "ghatkopar",
+}
+
+_CLEAN_RE = re.compile(r"[^a-z\s]")
+
+
+def _clean(text: str) -> str:
+    return _CLEAN_RE.sub("", (text or "").lower()).strip()
+
+
+def normalize_alias(text: str) -> str:
+    """Map a colloquial/abbreviated location to its canonical form (or return the
+    cleaned text unchanged)."""
+    c = _clean(text)
+    return _ALIAS_MAP.get(c, c)
+
+
+def _resolved(area: str, matched: str) -> dict:
+    return {"status": "resolved", "area": area, "matched": matched}
+
+
+def resolve_location(text: str, known_areas: list[str], *, fuzzy_cutoff: float = 0.82) -> dict:
+    """Resolve a typed location against the catalog's known area/subArea strings.
+    Returns {status: resolved, area} | {status: ambiguous, options} |
+    {status: unknown, query}. `known_areas` are canonical (any case)."""
+    norm = normalize_alias(text)
+    if not norm:
+        return {"status": "unknown", "query": text}
+    known_l = [a.lower() for a in known_areas if a]
+
+    for a in known_l:
+        if norm == a:
+            return _resolved(a, text)
+    subs = sorted([a for a in known_l if norm in a or a in norm], key=len)
+    if len(subs) == 1:
+        return _resolved(subs[0], text)
+    if len(subs) > 1:
+        token_exact = [a for a in subs if a == norm]
+        if token_exact:
+            return _resolved(token_exact[0], text)
+        return {"status": "ambiguous", "options": subs[:3], "query": text}
+    # Score all candidates; sort descending by ratio.
+    _DOMINANCE_GAP = 0.06
+    scored = sorted(
+        [(difflib.SequenceMatcher(None, norm, a).ratio(), a) for a in known_l],
+        reverse=True,
+    )
+    top_ratio, top_area = scored[0]
+    if top_ratio < fuzzy_cutoff:
+        return {"status": "unknown", "query": text}
+    # If top candidate dominates the second by ≥ _DOMINANCE_GAP, resolve it.
+    second_ratio = scored[1][1] and scored[1][0] if len(scored) > 1 else 0.0
+    if len(scored) < 2 or top_ratio - scored[1][0] >= _DOMINANCE_GAP:
+        return _resolved(top_area, text)
+    # Otherwise collect all that meet the cutoff and surface as ambiguous.
+    close = [a for r, a in scored if r >= fuzzy_cutoff]
+    if len(close) == 1:
+        return _resolved(close[0], text)
+    return {"status": "ambiguous", "options": close[:3], "query": text}
