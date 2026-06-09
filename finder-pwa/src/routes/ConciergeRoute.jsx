@@ -128,6 +128,9 @@ function ConciergeChat() {
   // kids?" — a ref because the card handler sets it mid-send and the following
   // send must read the latest value (state would be stale in the closure).
   const lastPickRef = useRef(null)
+  // pick + backups of the last result card, so "what's good at <name>?" can be
+  // answered about ANY of the shown places, not just the hero.
+  const shownPicksRef = useRef([])
   // Coords captured by an explicit "near me" this session. Once set, every
   // follow-up turn stays proximity-aware (the GPS prompt only fires once).
   const sessionGeoRef = useRef(null)
@@ -317,6 +320,7 @@ function ConciergeChat() {
     const ctx = {
       ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
       ...(lastPickRef.current?.slug ? { lastPick: lastPickRef.current } : {}),
+      ...(shownPicksRef.current?.length ? { shownPicks: shownPicksRef.current } : {}),
       ...(plate?.dietary?.length ? { dietary: plate.dietary } : {}),
       ...(plate?.avoidAllergens?.length ? { avoidAllergens: plate.avoidAllergens } : {}),
     }
@@ -333,6 +337,12 @@ function ConciergeChat() {
       // stays last and keeps receiving token text (the reply references the card).
       card: (rec) => {
         lastPickRef.current = rec?.pick ? { slug: rec.pick.slug, name: rec.pick.name } : lastPickRef.current
+        if (rec?.pick?.slug) {
+          shownPicksRef.current = [
+            { slug: rec.pick.slug, name: rec.pick.name },
+            ...((rec.backups || []).filter(b => b?.slug).map(b => ({ slug: b.slug, name: b.name }))),
+          ]
+        }
         setMsgs(m => {
           const c = [...m]
           c.splice(Math.max(0, c.length - 1), 0, { role: 'assistant', card: rec })

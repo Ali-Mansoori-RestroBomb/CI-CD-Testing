@@ -164,6 +164,10 @@ class Context(BaseModel):
     # good for kids?" via restaurant_details(slug) instead of re-searching.
     # Shape: {"slug": str, "name": str}. Ignored by the recommend engine.
     lastPick: Optional[dict] = None
+    # Plan 6 — all restaurants on the last result card (pick + backups), so "what's
+    # good at <name>?" can answer about ANY of the shown places, not just the hero.
+    # Shape: [{"slug": str, "name": str}, ...].
+    shownPicks: list[dict] = Field(default_factory=list)
     # Plan 6 L4 — the remembered Plate profile, carried into the concierge so the
     # in-chat search honors veg/Jain/allergens.
     dietary: list[str] = Field(default_factory=list)

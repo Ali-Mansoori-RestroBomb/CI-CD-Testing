@@ -503,6 +503,37 @@ def _pick_qa_answer(doc: dict, fallback_name, message: str) -> str:
     return f"At {name}, " + "; ".join(bits) + ". Tap the card for the full menu."
 
 
+_PICK_STOP = {"the", "and", "cafe", "restaurant", "bar", "for", "by", "of", "co",
+              "hotel", "kitchen", "house", "grill", "lounge", "bistro", "food",
+              "mumbai", "bandra", "andheri", "new", "dining", "family"}
+
+
+def _match_shown_pick(message: str, shown: list, last_pick: dict | None) -> dict | None:
+    """Which on-screen restaurant the question is about. Matches the significant
+    name tokens of each shown place against the message; falls back to the hero
+    (last_pick) when the question names no place ('what's good here?')."""
+    import re as _re
+    low = " " + (message or "").lower() + " "
+    candidates: list = []
+    if last_pick and last_pick.get("slug"):
+        candidates.append(last_pick)
+    for s in (shown or []):
+        if s.get("slug") and s not in candidates:
+            candidates.append(s)
+    best, best_hits = None, 0
+    for s in candidates:
+        toks = {t for t in _re.findall(r"[a-z]{3,}", (s.get("name") or "").lower())
+                if t not in _PICK_STOP}
+        hits = sum(1 for t in toks if t in low)
+        if hits > best_hits:
+            best, best_hits = s, hits
+    if best_hits >= 1:
+        return best
+    # no place named → the hero (or the first shown)
+    return (last_pick if last_pick and last_pick.get("slug") else None) or \
+           (candidates[0] if candidates else None)
+
+
 async def _run_concierge_v2(message, history, context, device_id, session_id):
     """Deterministic planner turn (Plan 6 L3). Yields ServerSentEvents AND, when
     the planner fully owns the turn (CLARIFY / ANSWER / disambiguation / no-match),
@@ -527,19 +558,22 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     # try") → answer from THAT place's details, don't start a new search.
     from src.services.finder.concierge_planner import is_pick_question
     last_pick = ctx.get("lastPick") or {}
-    if last_pick.get("slug") and is_pick_question(message):
-        try:
-            # raw catalog doc (NOT the public-whitelisted get_restaurant, which
-            # strips attributes.derived where the must-try dish lives).
-            from src.services.finder.locations import _db as _ldb
-            raw = await _ldb().finderrestaurants.find_one({"finderSlug": last_pick["slug"]})
-            yield sse_event("token", {"text": _pick_qa_answer(raw, last_pick.get("name"), message)})
-        except Exception as _e:
-            log.warning("pick_qa failed: %s", _e)
-            yield sse_event("token", {"text": "Tap the card for its menu and details."})
-        yield sse_event("done", {})
-        yield {"event": "__v2_done__"}
-        return
+    shown = ctx.get("shownPicks") or []
+    if (last_pick.get("slug") or shown) and is_pick_question(message):
+        target = _match_shown_pick(message, shown, last_pick)
+        if target and target.get("slug"):
+            try:
+                # raw catalog doc (NOT the public-whitelisted get_restaurant, which
+                # strips attributes.derived where the must-try dish lives).
+                from src.services.finder.locations import _db as _ldb
+                raw = await _ldb().finderrestaurants.find_one({"finderSlug": target["slug"]})
+                yield sse_event("token", {"text": _pick_qa_answer(raw, target.get("name"), message)})
+            except Exception as _e:
+                log.warning("pick_qa failed: %s", _e)
+                yield sse_event("token", {"text": "Tap the card for its menu and details."})
+            yield sse_event("done", {})
+            yield {"event": "__v2_done__"}
+            return
 
     # understand() is sync + can touch the LLM — keep the event loop free.
     fresh = await asyncio.to_thread(understand, message, False)
