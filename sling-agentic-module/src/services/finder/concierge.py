@@ -452,6 +452,38 @@ _ACCUMULATE_AXES = (
     "must_be_open_now",
 )
 
+# The 'what' axes — everything that describes WHAT the diner wants, as opposed to
+# WHERE (area) or persistent constraints (dietary, injected from ctx not the
+# message). Used to detect a bare-area message and to carry a vibe across one.
+_WHAT_AXES = tuple(a for a in _ACCUMULATE_AXES if a not in ("area", "dietary_strict"))
+
+
+def _is_bare_what(q) -> bool:
+    """True when q names no 'what' axis at all — it's just an area (or empty)."""
+    return not any(getattr(q, a, None) for a in _WHAT_AXES)
+
+
+def _carry_vibe_on_bare_area(intent, fresh, prev, continued):
+    """Bare-area SWAP keeps the prior vibe. When a turn was treated as a fresh
+    search but specifies ONLY an area ("andheri" after "cozy date in bandra"),
+    copy the previous turn's 'what' axes (mood/cuisine/budget/...) onto the new
+    area — swapping WHERE without losing WHAT. Safe direction of accumulation:
+    the vibe travels forward, the AREA never does (so this can't reintroduce the
+    area-leak that fresh-vibe tiles caused). No-op on continuations, when there's
+    no prior vibe, or when this turn brought its own 'what'. Mutates + returns
+    intent."""
+    if continued or prev is None:
+        return intent
+    if not getattr(intent, "area", None):
+        return intent
+    if not _is_bare_what(fresh) or _is_bare_what(prev):
+        return intent
+    for axis in _WHAT_AXES:
+        v = getattr(prev, axis, None)
+        if v and not getattr(intent, axis, None):
+            setattr(intent, axis, v)
+    return intent
+
 
 def _accumulate(prev, fresh):
     """Narrowing accumulation — inherit the running intent (prev) and overlay any
@@ -593,7 +625,8 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     # refine pattern. Gate on length so fresh vibe tiles aren't mistaken for
     # refinements of the previous (different-area) search.
     _is_follow = _sess.is_followup(message, signals) and len(message.split()) <= 4
-    if prev and (last_asked or _is_follow):
+    _continued = bool(prev and (last_asked or _is_follow))
+    if _continued:
         intent = _sess.merge_with_previous(fresh, prev, signals) if _is_follow else _accumulate(prev, fresh)
     else:
         intent = fresh
@@ -627,6 +660,11 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
                 return
     except Exception:
         pass
+
+    # WHERE-only message keeps the prior WHAT: "andheri" after "cozy date in
+    # bandra" swaps the area but inherits the date vibe (→ answer, not re-ask).
+    # Runs AFTER area recovery so intent.area is populated for the bare name.
+    intent = _carry_vibe_on_bare_area(intent, fresh, prev, _continued)
 
     # sdoc + last_asked already read above (before the accumulate decision).
     clarify_count = int((sdoc or {}).get("clarifyCount") or 0)
