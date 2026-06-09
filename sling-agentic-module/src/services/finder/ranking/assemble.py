@@ -130,3 +130,43 @@ def mmr_diverse(hero: dict, candidates: list[dict], k: int = 3, lambda_: float =
         chosen_f.append(best_f)
         remaining.remove(best)
     return chosen[:k]
+
+
+# ── Plan 6 Layer 1 — tiered results ────────────────────────────────────────
+HERO_TIER_MAX = 7      # the co-equal "any of these is hero-worthy" tier
+HERO_TIER_FRAC = 0.85  # within 15% of the #1 score (quality-first per user)
+RESULT_BAND_SIZE = 5   # show the best 5
+RESULT_TOP_N = 30      # rotation/band-walk pool
+
+
+def hero_tier(ranked: list, max_n: int = HERO_TIER_MAX, frac: float = HERO_TIER_FRAC) -> list:
+    """The co-equal top places (score within `frac` of #1), capped at `max_n` —
+    all hero-worthy; the shown hero rotates among them."""
+    if not ranked:
+        return []
+    top = _rel(ranked[0])
+    if top <= 0:
+        return ranked[:1]
+    out: list = []
+    for r in ranked[:max_n]:
+        if _rel(r) >= top * frac:
+            out.append(r)
+        else:
+            break
+    return out or ranked[:1]
+
+
+def result_band(ranked: list, band_index: int, size: int = RESULT_BAND_SIZE,
+                top_n: int = RESULT_TOP_N) -> list:
+    """The `size` docs for band `band_index` (ranks band*size .. +size), within top_n."""
+    start = band_index * size
+    if start >= min(len(ranked), top_n):
+        return []
+    return ranked[start:min(start + size, top_n)]
+
+
+def tier_label(band_index: int, size: int = RESULT_BAND_SIZE) -> str:
+    """Transparent label: 0→'our top 5', 1→'more — our top 10', … so the diner
+    always knows how deep a suggestion sits in the ranking."""
+    upper = (band_index + 1) * size
+    return f"our top {upper}" if band_index == 0 else f"more — our top {upper}"
