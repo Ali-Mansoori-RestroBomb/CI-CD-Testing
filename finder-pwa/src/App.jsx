@@ -15,6 +15,7 @@ import PrivacyRoute from './routes/PrivacyRoute.jsx'
 import TermsRoute from './routes/TermsRoute.jsx'
 import { BottomNav, NAV_PATHS } from './components/finder/BottomNav.jsx'
 import { InstallPrompt } from './components/finder/InstallPrompt.jsx'
+import { PushSoftAsk } from './components/finder/PushSoftAsk.jsx'
 import { Toaster } from './components/finder/Toaster.jsx'
 import { notify } from './lib/notifications'
 import { getPendingCheckins } from './lib/intent'
@@ -31,6 +32,9 @@ export default function App() {
   // Consent lives at App level so granting it re-renders the shell (and the
   // bottom nav appears) without a navigation.
   const [consented, setConsented] = useState(() => getConsent() !== null)
+  // True while the push soft-ask card is on screen — used to suppress the install
+  // banner so two bottom cards never stack.
+  const [pushAskShown, setPushAskShown] = useState(false)
 
   useEffect(() => {
     // track() is already gated by E2 — no-op when analytics consent is absent.
@@ -119,10 +123,18 @@ export default function App() {
         )}
       </main>
       {showNav && <BottomNav />}
-      {/* Install-to-home-screen banner — only after consent, and not on routes
-          that own a bottom CTA (chat composer, restaurant sticky CTA). Lifts
-          above the bottom nav when it's showing. */}
+      {/* Push opt-in soft-ask — global double opt-in. Mounts shortly after the
+          app loads and re-asks ~daily until enabled or opted out. Fires the OS
+          prompt only on the Enable tap. Skipped on routes that own a bottom CTA
+          (chat composer, restaurant sticky CTA). */}
       {consented && location.pathname !== '/chat' && !location.pathname.startsWith('/r/') && (
+        <PushSoftAsk lift={showNav} onShownChange={setPushAskShown} />
+      )}
+      {/* Install-to-home-screen banner — only after consent, and not on routes
+          that own a bottom CTA (chat composer, restaurant sticky CTA). Hidden
+          while the push soft-ask is up so the two never stack. Lifts above the
+          bottom nav when it's showing. */}
+      {consented && !pushAskShown && location.pathname !== '/chat' && !location.pathname.startsWith('/r/') && (
         <InstallPrompt lift={showNav} />
       )}
     </div>
