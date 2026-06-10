@@ -31,9 +31,15 @@ from motor.motor_asyncio import AsyncIOMotorClient
 # subArea → (lat, lng, radius_m, parent-area regex). Radii sized to the locality
 # (these are walkable pockets, not whole suburbs).
 GAZETTEER = {
+    # Kandivali
     "Mahavir Nagar":  (19.2105, 72.8425, 700,  r"kandivali"),
     "Thakur Village": (19.2092, 72.8743, 900,  r"kandivali"),
     "Charkop":        (19.2152, 72.8270, 1000, r"kandivali"),
+    # Borivali — localities currently buried under "Borivali West"
+    "IC Colony":      (19.2463, 72.8512, 700,  r"borivali"),
+    "Eksar":          (19.2330, 72.8425, 700,  r"borivali"),
+    "Shimpoli":       (19.2240, 72.8492, 700,  r"borivali"),
+    "LIC Colony":     (19.2419, 72.8513, 600,  r"borivali|lic colony"),
 }
 
 EARTH_RADIUS_M = 6_378_137.0
