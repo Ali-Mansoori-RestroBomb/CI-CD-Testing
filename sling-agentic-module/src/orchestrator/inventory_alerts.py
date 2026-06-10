@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -234,16 +235,25 @@ async def compute_inventory_alerts(restaurant_id: str, *, generate_actions: bool
     expiring = await _query_expiring(restaurant_id)
     all_raw = expiring + low_stock
 
-    all_alerts = []
-    for i, a in enumerate(all_raw):
-        entry = {**a}
-        if generate_actions and i < MAX_LLM_ACTIONS:
-            entry["action"] = await _generate_action(entry, restaurant_name)
-        elif generate_actions:
+    # LLM actions for the head of the list run CONCURRENTLY (bounded) — the
+    # sequential awaits here used to cost ~1s × N alerts per request.
+    all_alerts = [{**a} for a in all_raw]
+    if generate_actions:
+        sem = asyncio.Semaphore(5)
+
+        async def _one(entry: dict) -> str:
+            async with sem:
+                return await _generate_action(entry, restaurant_name)
+
+        head = all_alerts[:MAX_LLM_ACTIONS]
+        actions = await asyncio.gather(*[_one(e) for e in head], return_exceptions=True)
+        for entry, action in zip(head, actions):
+            entry["action"] = action if isinstance(action, str) else _fallback_action(entry)
+        for entry in all_alerts[MAX_LLM_ACTIONS:]:
             entry["action"] = _fallback_action(entry)
-        else:
+    else:
+        for entry in all_alerts:
             entry["action"] = ""
-        all_alerts.append(entry)
 
     severity_rank = {"critical": 2, "warning": 1, "info": 0}
 

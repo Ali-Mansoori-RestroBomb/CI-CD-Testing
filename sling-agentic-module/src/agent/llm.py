@@ -44,8 +44,9 @@ def build_agent_llm(
 ) -> BaseChatModel:
     """Build an LLM with a fallback chain.
 
-    The default chain uses two local Ollama models with an optional cloud
-    fallback.  Replace or extend the chain for your deployment.
+    Default (production): Anthropic primary (settings.primary_model) with
+    settings.cloud_fallback_model as fallback. Set PREFER_LOCAL_LLM=true to use
+    a local-first Ollama chain instead (dev boxes running Ollama).
 
     Args:
         thinking: Enable extended reasoning mode (model-dependent).
@@ -55,56 +56,67 @@ def build_agent_llm(
     Returns:
         A langchain model with ``.with_fallbacks()`` configured.
     """
-    # CUSTOMIZE: Point to your LLM inference endpoint (Ollama, vLLM, etc.)
     ollama_base = settings.local_api_base.rstrip("/").removesuffix("/v1")
     max_tokens = settings.assistant_max_response_tokens
 
-    # Primary model — CUSTOMIZE: set your preferred primary model
-    primary = ChatOllama(
-        model=settings.primary_model,
-        base_url=ollama_base,
-        temperature=temperature,
-        num_predict=max_tokens,
-        reasoning=thinking,
-    )
+    # Production chain: Anthropic FIRST. The template's original Ollama-first
+    # chain meant every agent call on a box without Ollama burned two failed
+    # connection attempts before reaching Anthropic — latency on every Ask
+    # reply (and settings.primary_model is an Anthropic model id, which Ollama
+    # can never serve). Ollama-first is now an explicit dev opt-in
+    # (PREFER_LOCAL_LLM=true) and Ollama is otherwise left out entirely.
+    use_anthropic_primary = bool(settings.anthropic_api_key) and not settings.prefer_local_llm
 
-    # Fallback 1: lighter local model on the same instance
-    # CUSTOMIZE: set a faster/cheaper model as first fallback
-    fallback_light = ChatOllama(
-        model=settings.fallback_model,
-        base_url=ollama_base,
-        temperature=temperature,
-        num_predict=max_tokens,
-        reasoning=thinking,
-    )
+    if use_anthropic_primary:
+        from langchain_anthropic import ChatAnthropic
 
-    fallbacks: list[BaseChatModel] = [fallback_light]
-
-    # Fallback 2: cloud API (optional — requires API key)
-    # CUSTOMIZE: add any cloud provider as final fallback
-    if settings.anthropic_api_key:
-        try:
-            from langchain_anthropic import ChatAnthropic
-
-            fallback_cloud = ChatAnthropic(
+        primary = ChatAnthropic(
+            model=settings.primary_model,
+            api_key=settings.anthropic_api_key,
+            max_tokens=max_tokens,
+            temperature=temperature,
+        )
+        fallbacks: list[BaseChatModel] = []
+        if settings.cloud_fallback_model and settings.cloud_fallback_model != settings.primary_model:
+            fallbacks.append(ChatAnthropic(
                 model=settings.cloud_fallback_model,
                 api_key=settings.anthropic_api_key,
                 max_tokens=max_tokens,
                 temperature=temperature,
-            )
-            fallbacks.append(fallback_cloud)
-            log.debug("fallback_chain_built", models=[
-                settings.primary_model,
-                settings.fallback_model,
-                settings.cloud_fallback_model,
-            ])
-        except ImportError:
-            log.warning("langchain_anthropic_not_installed", fallback="local_only")
+            ))
+        log.debug("llm_chain_built", primary=settings.primary_model,
+                  fallbacks=[settings.cloud_fallback_model] if fallbacks else [])
     else:
-        log.debug("fallback_chain_built", models=[
-            settings.primary_model,
-            settings.fallback_model,
-        ], note="no_cloud_api_key")
+        # Dev / local-first chain (PREFER_LOCAL_LLM=true, or no Anthropic key).
+        primary = ChatOllama(
+            model=settings.primary_model,
+            base_url=ollama_base,
+            temperature=temperature,
+            num_predict=max_tokens,
+            reasoning=thinking,
+        )
+        fallback_light = ChatOllama(
+            model=settings.fallback_model,
+            base_url=ollama_base,
+            temperature=temperature,
+            num_predict=max_tokens,
+            reasoning=thinking,
+        )
+        fallbacks = [fallback_light]
+        if settings.anthropic_api_key:
+            try:
+                from langchain_anthropic import ChatAnthropic
+
+                fallbacks.append(ChatAnthropic(
+                    model=settings.cloud_fallback_model,
+                    api_key=settings.anthropic_api_key,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                ))
+            except ImportError:
+                log.warning("langchain_anthropic_not_installed", fallback="local_only")
+        log.debug("llm_chain_built", primary=settings.primary_model,
+                  fallbacks=[settings.fallback_model], note="local_first")
 
     # Bind tools before chaining fallbacks (each model needs its own binding)
     if with_tools:

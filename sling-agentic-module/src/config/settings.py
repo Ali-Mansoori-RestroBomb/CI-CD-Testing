@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     node_internal_secret: str = ""
 
     # Existing Sling agent settings (for LangGraph nodes)
+    # Opt-in: route the agent chain through local Ollama FIRST (for dev boxes
+    # actually running Ollama). Default off — production is Anthropic-only and
+    # an Ollama-first chain burns failed connection attempts before every reply.
+    prefer_local_llm: bool = False
     local_api_base: str = "http://localhost:11434"
     assistant_max_response_tokens: int = 2048
     assistant_context_window: int = 128000
