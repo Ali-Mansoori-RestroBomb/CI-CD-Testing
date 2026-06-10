@@ -1,9 +1,15 @@
-"""LLM-driven vibe enrichment for restaurant catalog docs.
+"""Vibe enrichment for restaurant catalog docs — rules-first, LLM only where it
+adds something rules can't (prose synthesis + judgment scores on review-rich docs).
 
 Provider is selected by env var ENRICH_PROVIDER:
+  - "openai"    → OpenAI gpt-4o-mini (cheapest paid tier; JSON mode)
   - "anthropic" → Claude Haiku via the brain's existing ANTHROPIC_API_KEY
   - "groq"      → Groq Llama 3.3 70B (free, 30 RPM, 14400/day)
   - "gemini"    → Google Gemini 2.5 Flash-lite (paid recommended; free is 20/day)
+
+Docs with too few real reviews to justify an API call get `enrich_rules_only`
+instead — the $0 derive_tags pass written into the SAME EnrichedAttributes
+shape (gate: ENRICH_MIN_REVIEWS in scripts/enrich_pending.py).
 
 Either way, returns the same EnrichedAttributes shape downstream code
 expects. Provider failures fall back to a parsefail stub so callers
@@ -16,6 +22,7 @@ from datetime import datetime
 
 from src.ingest.schemas import EnrichedAttributes, EnrichmentMeta
 
+OPENAI_MODEL = os.environ.get("OPENAI_ENRICH_MODEL", "gpt-4o-mini")
 ANTHROPIC_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001")
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash-lite")
@@ -841,7 +848,67 @@ def _stub(source_tag: str) -> EnrichedAttributes:
     )
 
 
+# ── Rules-only enrichment (no API) ─────────────────────────────────────────
+
+
+def enrich_rules_only(doc: dict) -> EnrichedAttributes:
+    """$0 enrichment from the derive_tags rules pass, written into the same
+    EnrichedAttributes shape the LLM produces — so low-review docs still get
+    ranking-facing fields (ambience/audience/occasions/dishes/dietary) without
+    an API call. Prose fields (review_synthesis) stay empty: rules can count,
+    not write."""
+    from src.ingest.derive_tags import derive_tags
+    d = derive_tags(doc)
+    return EnrichedAttributes(
+        ambience=d.get("ambience") or [],
+        dj=bool(d.get("dj")),
+        live_music=bool(d.get("live_music")),
+        bar=bool(d.get("bar")),
+        outdoor=bool(d.get("outdoor")),
+        noise_level=d.get("noise_level") or "moderate",
+        group_friendly=bool(d.get("group_friendly")),
+        signature_dishes=(d.get("signature_dishes") or [])[:6],
+        activities=d.get("activities") or [],
+        audience=(d.get("audience") or [])[:4],
+        dietary_nuance=d.get("dietary_nuance") or [],
+        indian_occasions=d.get("indian_occasions") or [],
+        negative_signals=d.get("negative_signals") or [],
+        must_try_dish=d.get("must_try_dish"),
+        good_for_mood=d.get("good_for_mood") or [],
+        enrichment=EnrichmentMeta(
+            source="rules-v2",
+            # phrase mining is high-precision / lower-recall — score it below a
+            # successful LLM pass but above a stub, so redo tooling can target it.
+            confidence=0.4,
+            enriched_at=datetime.utcnow(),
+        ),
+    )
+
+
 # ── Provider implementations ───────────────────────────────────────────────
+
+
+def _call_openai(
+    name: str, area: str, reviews: list[str], attributes: dict | None = None,
+    histogram: dict | None = None,
+) -> dict | None:
+    from openai import OpenAI
+
+    api_key = os.environ.get("OPENAI_API_KEY")
+    if not api_key:
+        raise RuntimeError("OPENAI_API_KEY env var not set")
+    client = OpenAI(api_key=api_key)
+    resp = client.chat.completions.create(
+        model=OPENAI_MODEL,
+        messages=[
+            {"role": "system", "content": _SYSTEM},
+            {"role": "user", "content": _build_prompt(name, area, reviews, attributes, histogram)},
+        ],
+        temperature=0.2,
+        response_format={"type": "json_object"},
+        max_tokens=2200,  # same headroom as the other providers (review_synthesis prose)
+    )
+    return _parse_json_response(resp.choices[0].message.content)
 
 
 def _call_groq(
@@ -960,7 +1027,8 @@ def enrich_restaurant(
     """
     provider = (provider or _current_provider()).lower()
     model_tag = (
-        ANTHROPIC_MODEL if provider == "anthropic"
+        OPENAI_MODEL if provider == "openai"
+        else ANTHROPIC_MODEL if provider == "anthropic"
         else GROQ_MODEL if provider == "groq"
         else GEMINI_MODEL
     )
@@ -969,7 +1037,9 @@ def enrich_restaurant(
         return _stub(f"{model_tag}-noreviews")
 
     try:
-        if provider == "anthropic":
+        if provider == "openai":
+            data = _call_openai(name, area, reviews, attributes, histogram)
+        elif provider == "anthropic":
             data = _call_anthropic(name, area, reviews, attributes, histogram)
         elif provider == "groq":
             data = _call_groq(name, area, reviews, attributes, histogram)

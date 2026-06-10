@@ -37,11 +37,16 @@ except ImportError:
 import certifi
 from motor.motor_asyncio import AsyncIOMotorClient
 
-from src.ingest.enrich_vibe import enrich_restaurant
+from src.ingest.enrich_vibe import enrich_restaurant, enrich_rules_only
 from src.ingest.persist import attach_enrichment
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("enrich")
+
+# Rules-first gate: docs with fewer REAL Google reviews than this get the $0
+# enrich_rules_only pass (no API call). The LLM's unique value is prose
+# synthesis + judgment scores — which need review volume to mean anything.
+ENRICH_MIN_REVIEWS = int(os.environ.get("ENRICH_MIN_REVIEWS", "4"))
 
 
 def _mongo_uri() -> str | None:
@@ -102,6 +107,22 @@ async def process_one(db, doc: dict, dry_run: bool) -> bool:
     reviews, ids = _reviews_from_doc(doc)
     name = doc.get("name", "?")
     area = doc.get("area", "?")
+
+    # Rules-first: too few real reviews → $0 derive_tags enrichment, no API.
+    # `ids` counts ACTUAL Google review texts (the fallback description lines
+    # carry no ids), so this gates on genuine review signal.
+    if len(ids) < ENRICH_MIN_REVIEWS:
+        attrs = enrich_rules_only(doc)
+        from src.ingest.price_fill import fill_price
+        per, tier = fill_price(doc, attrs.price_per_head_inr, attrs.price_tier)
+        attrs.price_per_head_inr = per
+        attrs.price_tier = tier
+        if dry_run:
+            log.info("DRY rules-only %s | %s | amb=%s reviews=%d",
+                     doc.get("finderSlug"), name[:30], attrs.ambience, len(ids))
+            return True
+        await attach_enrichment(db.finderrestaurants, doc["finderSlug"], attrs)
+        return True
     # Google ground-truth panel (parsed by parse_about during dedup). Absent on
     # most docs until the about-backfill runs — enrich degrades gracefully.
     attributes = (
@@ -140,8 +161,13 @@ async def process_one(db, doc: dict, dry_run: bool) -> bool:
 
 
 async def run(args):
-    if not os.environ.get("GEMINI_API_KEY"):
-        log.error("GEMINI_API_KEY not set. Add to sling-agentic-module/.env or export.")
+    # Provider-aware key check (ENRICH_PROVIDER selects the LLM; default groq).
+    provider = os.environ.get("ENRICH_PROVIDER", "groq").lower()
+    key_var = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY",
+               "groq": "GROQ_API_KEY", "gemini": "GEMINI_API_KEY"}.get(provider)
+    if key_var and not os.environ.get(key_var):
+        log.error("%s not set (ENRICH_PROVIDER=%s). Add to sling-agentic-module/.env or export.",
+                  key_var, provider)
         sys.exit(2)
 
     uri = _mongo_uri()
