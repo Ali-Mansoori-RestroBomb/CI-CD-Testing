@@ -5,7 +5,7 @@ overwrites the v7 LLM enrichment (see scripts/derive_tags.py)."""
 import re
 from collections import Counter
 
-DERIVED_VERSION = 2   # v2: + vibe/audience/occasion/negative mining, dish-sentiment window
+DERIVED_VERSION = 3   # v3: + ice-cream/pizza/biryani/juice/home-food categories (query-token aligned)
 
 
 # Complaint words that, when found NEAR a dish mention, mean the mention is a
@@ -132,28 +132,46 @@ def derive_dietary(doc: dict) -> dict:
     return {"dietary_nuance": sorted(tags), "dietary_confidence": confidence}
 
 
-# category → regex over name + cuisines + reviews. Targets the categories Google
-# barely tags (chaat 0 / street food 17) plus a few useful ones.
-_CATEGORY_SIGNALS = [
-    ("chaat",       re.compile(r"\bchaat\b|pani puri|sev puri|bhel|dahi puri|ragda", re.I)),
-    ("street_food", re.compile(r"street food|pani puri|sev puri|vada pav|pav bhaji|misal|frankie|roll center|khau galli", re.I)),
-    ("seafood",     re.compile(r"seafood|fish curry|prawns|koliwada|malvani|mangalorean|gomantak", re.I)),
-    ("dessert",     re.compile(r"dessert|ice cream|kulfi|falooda|mithai|sweets", re.I)),
-    ("bakery",      re.compile(r"bakery|patisserie|cake shop", re.I)),
-    ("cafe",        re.compile(r"\bcafe\b|coffee", re.I)),
-    ("bbq",         re.compile(r"barbecue|\bbbq\b|grill house|sigri", re.I)),
+# Category tags. The tag STRINGS match the query category-intent cuisine tokens
+# (query_understanding.CATEGORY_INTENTS), so retrieval's
+# `attributes.derived.categories: {$in: cuisine_tokens}` matches.
+#
+# IDENTITY categories define WHAT A PLACE IS — matched on NAME + CUISINES only.
+# Using review text here is a precision trap: a restaurant whose review merely
+# mentions "had pizza for dessert" must NOT become a pizza result.
+_IDENTITY_CATEGORY_SIGNALS = [
+    ("ice cream", re.compile(r"ice ?cream|\bgelato\b|\bkulfi\b|\bfalooda\b|froyo|frozen yogurt|\bsundae\b|\bscoop\b", re.I)),
+    ("pizza",     re.compile(r"\bpizza\b|pizzeria|napolitana|neapolitan", re.I)),
+    ("biryani",   re.compile(r"\bbiryani\b|\bbiriyani\b|\bbiryani center\b", re.I)),
+    ("juice",     re.compile(r"\bjuice\b|smoothie|cold coco|juice (bar|center|centre|corner)", re.I)),
+    ("home food", re.compile(r"\btiffin\b|ghar ka khana|home[- ]?style|home ?made food|\bmess\b|home kitchen", re.I)),
+    ("bakery",    re.compile(r"bakery|patisserie|\bcake\b|cake shop|confection|\bbakers?\b|donut|croissant", re.I)),
+    ("cafe",      re.compile(r"\bcafe\b|\bcafé\b|coffee|roaster", re.I)),
+]
+# SERVES categories — a place can be KNOWN FOR these without being exclusively
+# them, so review text is fair signal ("great chaat", "best seafood here").
+_SERVES_CATEGORY_SIGNALS = [
+    ("chaat",       re.compile(r"\bchaat\b|pani puri|sev puri|bhel|dahi puri|ragda|golgappa", re.I)),
+    ("street_food", re.compile(r"street food|pani puri|sev puri|vada ?pav|pav bhaji|\bmisal\b|frankie|roll center|khau galli", re.I)),
+    ("seafood",     re.compile(r"seafood|fish curry|prawns|koliwada|malvani|mangalorean|gomantak|\bsurmai\b|\bbombil\b", re.I)),
+    ("dessert",     re.compile(r"\bdessert|\bmithai\b|\bsweets?\b|\bwaffle\b|\bpancake|\bsundae\b|gelato|kulfi|falooda", re.I)),
+    ("bbq",         re.compile(r"barbecue|\bbbq\b|grill house|\bsigri\b", re.I)),
 ]
 
 
 def derive_categories(doc: dict) -> list[str]:
-    """Category tags from name + cuisines + reviews — fills the categories Google
-    leaves untagged (chaat / street food). Returns [] when none fire."""
+    """Category tags. Identity categories (ice cream / pizza / biryani / cafe /
+    bakery / ...) match NAME + CUISINES only; serves categories (chaat / seafood
+    / dessert / ...) also match review text. Returns [] when none fire."""
     g = (doc.get("sources") or {}).get("google") or {}
     name = doc.get("name") or ""
     cuis = " ".join(str(c) for c in (doc.get("cuisines") or []))
+    identity = f"{name} {cuis}"
     reviews = " ".join((r.get("text") or "") for r in (g.get("reviews") or []))
-    hay = f"{name} {cuis} {reviews}"
-    return [tag for tag, rx in _CATEGORY_SIGNALS if rx.search(hay)]
+    full = f"{identity} {reviews}"
+    out = [tag for tag, rx in _IDENTITY_CATEGORY_SIGNALS if rx.search(identity)]
+    out += [tag for tag, rx in _SERVES_CATEGORY_SIGNALS if rx.search(full)]
+    return out
 
 
 # ── Vibe / audience / occasion / negative-signal mining ─────────────────────

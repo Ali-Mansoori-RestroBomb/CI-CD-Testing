@@ -1,7 +1,32 @@
 """Rules-first enrichment: derive_vibe mining + the dish-sentiment window +
 enrich_rules_only (the $0 EnrichedAttributes path for low-review docs)."""
-from src.ingest.derive_tags import derive_dishes, derive_vibe
+from src.ingest.derive_tags import derive_dishes, derive_vibe, derive_categories
 from src.ingest.enrich_vibe import enrich_rules_only
+
+
+def _cdoc(name, cuisines, review_texts):
+    return {"name": name, "cuisines": cuisines,
+            "sources": {"google": {"reviews": [{"text": t} for t in review_texts]}}}
+
+
+def test_identity_category_ignores_review_only_mentions():
+    # an Asian place whose reviews merely mention pizza must NOT become a pizza
+    # result (the Donna Deli bug — identity matches name/cuisines, not reviews)
+    doc = _cdoc("Donna Deli", ["Asian restaurant"],
+                ["great asian food, the pizza on weekends is decent", "noodles + pizza, both ok"])
+    assert "pizza" not in derive_categories(doc)
+
+
+def test_identity_category_matches_name_no_reviews():
+    doc = _cdoc("UK14 Ice Cream", ["Restaurant"], [])
+    assert "ice cream" in derive_categories(doc)
+
+
+def test_serves_category_still_uses_reviews():
+    # "known for chaat" is a fair serves-signal even without it in the name
+    doc = _cdoc("Sharma Snacks", ["Restaurant"],
+                ["the chaat here is amazing", "best pani puri and sev puri in the area"])
+    assert "chaat" in derive_categories(doc)
 
 
 def _doc(reviews, attrs=None):
