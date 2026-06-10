@@ -362,6 +362,11 @@ EventType = Literal[
     # Group Decision (B3) funnel — front-door tap → created → joined/voted/solved/decided.
     "group_start", "group_created", "group_joined", "group_voted",
     "group_solved", "group_decided",
+    # Demand receipts — search/poll attribution + lifecycle events.
+    "search_impression", "poll_option_impression", "poll_vote", "poll_won",
+    "detail_view", "share_card_generated", "deck_opened", "deck_swipe",
+    "redemption_screen_shown", "claim_link_clicked",
+    "profile_claim_started", "profile_claim_completed",
 ]
 
 # Canonical known-event set, derived from EventType. EventIn.type is a plain

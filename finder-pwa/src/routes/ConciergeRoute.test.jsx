@@ -28,7 +28,7 @@ vi.mock('../hooks/useConciergeStream', () => ({
 }))
 vi.mock('../hooks/useGeoCity', () => ({ useGeoCity: () => ({}) }))
 const trackMock = vi.fn()
-vi.mock('../lib/track', () => ({ track: (...a) => trackMock(...a) }))
+vi.mock('../lib/track', () => ({ track: (...a) => trackMock(...a), trackImpressions: vi.fn() }))
 // AI consent granted so ConciergeChat (which owns the suggestion hooks) mounts.
 // getConsent/setConsent are stubbed so the near-me consent write is observable.
 const setConsentMock = vi.fn()

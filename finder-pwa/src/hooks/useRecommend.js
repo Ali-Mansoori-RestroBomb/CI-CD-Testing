@@ -6,7 +6,7 @@ import { useCallback } from 'react'
 import { useFinderAPI } from './useFinderAPI'
 import { useFinderSession } from '../context/FinderSessionContext'
 import { finderStorage } from '../storage/finderStorage'
-import { track } from '../lib/track'
+import { track, trackImpressions } from '../lib/track'
 
 export function useRecommend() {
   const api = useFinderAPI()
@@ -39,6 +39,7 @@ export function useRecommend() {
           confidence: data?.confidence,
           relaxed: data?.relaxed?.length || 0,
         })
+        if (pick) trackImpressions(data, 'find')
         dispatch({ type: 'RECOMMENDATION_OK', payload: data })
         return data
       } catch (e) {

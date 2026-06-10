@@ -11,7 +11,7 @@ import { RefineDeck } from '../components/finder/RefineDeck'
 import { StarterPrompts } from '../components/finder/StarterPrompts'
 import { useGeoCity } from '../hooks/useGeoCity'
 import { useFinderAPI } from '../hooks/useFinderAPI'
-import { track } from '../lib/track'
+import { track, trackImpressions } from '../lib/track'
 import { aiConsentGranted, getConsent, setConsent, hasConsent } from '../lib/consent'
 import { isNearMeIntent, requestLocation, locationPermissionGranted } from '../lib/geolocate'
 import { isVoiceSupported, startDictation } from '../lib/voice'
@@ -377,6 +377,7 @@ function ConciergeChat() {
             ...((rec.backups || []).filter(b => b?.slug).map(b => ({ slug: b.slug, name: b.name }))),
           ]
         }
+        trackImpressions(rec, 'concierge')
         setMsgs(m => {
           const c = [...m]
           c.splice(Math.max(0, c.length - 1), 0, { role: 'assistant', card: rec })

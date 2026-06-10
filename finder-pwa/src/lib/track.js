@@ -64,6 +64,16 @@ export function track(type, props = {}) {
   return true
 }
 
+// Fire one search_impression per restaurant shown in a result list (pick=0,
+// backups=1..N). v1: counts 'rendered in the response list', not viewport-visible.
+export function trackImpressions(rec, source) {
+  if (!rec) return
+  const items = [rec.pick, ...(rec.backups || [])].filter(Boolean)
+  items.forEach((it, i) => {
+    if (it.slug) track('search_impression', { restaurantId: it.slug, resultPosition: i, source })
+  })
+}
+
 // Flush whatever's buffered when the tab is hidden or closing.
 if (typeof window !== 'undefined') {
   const onHide = () => { if (document.visibilityState === 'hidden') flush() }

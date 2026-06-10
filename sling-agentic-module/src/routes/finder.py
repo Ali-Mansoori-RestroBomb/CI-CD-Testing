@@ -1,6 +1,7 @@
 import asyncio
 import hmac
 import os
+from collections import Counter
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
@@ -26,6 +27,10 @@ from src.models.finder_group import CreateGroupReq, JoinReq
 from src.services.finder import group_store as gstore
 from src.services.finder import name_search
 from src.services.finder import group_solve as gsolve
+from src.services.finder.poll_events import (
+    build_poll_vote_row, build_poll_won_row, build_poll_option_impression_rows,
+    emit_poll_events,
+)
 
 
 def _group_db():
@@ -452,10 +457,21 @@ async def solve_group(code: str, body: _Relax, x_finder_device_id: str | None = 
         raise HTTPException(400, "X-Finder-Device-Id required")
     db = _group_db()
     g = await _require_creator(db, code, x_finder_device_id)
+    # Capture status before mutating so we can guard the once-only impression emit.
+    was_solved = g.get("status") == "solved"
     merged = gsolve.merge_constraints(g["members"], area=g["area"], occasion=g.get("occasion"))
     res = await gsolve.solve_group(db, merged, relax=body.relax)
     await gstore.set_solved(db.finder_groups, code, pick_slugs=res["pickSlugs"],
                             blocker=res["blocker"], relaxed=res.get("relaxedConstraints", []))
+    # Emit poll_option_impression exactly once — on the FIRST transition into
+    # solved state.  Re-solves (creator taps again) do NOT re-emit, avoiding
+    # the ~125× duplicate problem that existed when this fired on every GET.
+    if not was_solved:
+        pick_slugs = res.get("pickSlugs", [])
+        if pick_slugs:
+            await emit_poll_events(
+                build_poll_option_impression_rows(code=code, slugs=pick_slugs)
+            )
     out = await gstore.get_group(db.finder_groups, code); out.pop("_id", None)
     return out
 
@@ -471,6 +487,7 @@ async def vote_group(code: str, body: _Vote, x_finder_device_id: str | None = He
     if not any(m["deviceId"] == x_finder_device_id for m in g["members"]):
         raise HTTPException(403, "join the group first")
     await gstore.vote(db.finder_groups, code, device=x_finder_device_id, slug=body.slug)
+    await emit_poll_events([build_poll_vote_row(code=code, slug=body.slug)])
     out = await gstore.get_group(db.finder_groups, code); out.pop("_id", None)
     return out
 
@@ -478,8 +495,32 @@ async def vote_group(code: str, body: _Vote, x_finder_device_id: str | None = He
 @router.post("/group/{code}/decide")
 async def decide_group(code: str, x_finder_device_id: str | None = Header(default=None)):
     db = _group_db()
-    await _require_creator(db, code, x_finder_device_id)
+    # Read the group BEFORE decide() clears votes so we can compute margin/losing.
+    g_before = await _require_creator(db, code, x_finder_device_id)
     pick = await gstore.decide(db.finder_groups, code)
+    if pick:
+        votes = list((g_before.get("votes") or {}).values())
+        total_votes = len(votes)
+        if votes:
+            counts = Counter(votes)
+            sorted_counts = sorted(counts.values(), reverse=True)
+            winner_count = sorted_counts[0]
+            second_count = sorted_counts[1] if len(sorted_counts) > 1 else 0
+            margin = winner_count - second_count
+            losing = [slug for slug in counts if slug != pick]
+        else:
+            margin = 0
+            losing = []
+        # Emit poll_won at most once per decided poll.  Guard on the pre-decide
+        # status so that a creator double-tapping "Decide" (or a reopen→decide
+        # from the same already-decided state) does not emit a duplicate row.
+        # A genuine reopen clears status back to "solved", so a real re-decision
+        # after a reopen will still emit correctly.
+        if g_before.get("status") != "decided":
+            await emit_poll_events([build_poll_won_row(
+                code=code, winner_slug=pick,
+                total_votes=total_votes, margin=margin, losing=losing,
+            )])
     return {"finalPick": pick}
 
 
