@@ -12,14 +12,19 @@ import structlog
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
-# Finder v2 launch — default the ranking-v2 + conversational-concierge feature
-# flags ON when the real server boots (no users yet, ship everything live). The
-# flags are read via os.environ at request time and the prod brain has no
-# load_dotenv, so we set them here. setdefault means a real env var (systemd
-# Environment=FINDER_RANKING_V2=0) can still turn either back OFF for rollback.
-# Skipped under pytest so the test-suite's flag-off defaults + monkeypatching
-# (which assume OFF unless explicitly set) keep working unchanged.
+# Load this module's .env INTO os.environ. The brain reads several values via
+# os.environ at request time (FINDER_ADMIN_TOKEN, SUPABASE_*, VAPID_*); without
+# this, those only existed if the launcher happened to export them, so editing
+# .env + restart silently did nothing. override=False → a real/systemd env var
+# still wins (rollback-safe). Skipped under pytest so the suite's env stays
+# controlled. pydantic-settings still reads .env independently for `settings`.
 if "pytest" not in sys.modules:
+    from pathlib import Path
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
+    # Finder v2 launch — default ranking-v2 + conversational-concierge ON (no
+    # users yet, ship everything live). setdefault means a real env var
+    # (FINDER_RANKING_V2=0) can still turn either back OFF for rollback.
     os.environ.setdefault("FINDER_RANKING_V2", "1")
     os.environ.setdefault("FINDER_CONCIERGE_V2", "1")
 
