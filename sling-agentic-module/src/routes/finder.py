@@ -263,6 +263,69 @@ async def admin_funnel(days: int = 30):
     return counts
 
 
+# ── Demand-receipt dashboard RPCs (Phase 4) ──────────────────────────────────
+
+
+@router.get("/admin/receipt-funnel", dependencies=[Depends(_require_admin)])
+async def admin_receipt_funnel(week_start: str | None = None):
+    """Receipt funnel for a given week (sent → clicked → claim_started → claimed).
+
+    ``week_start`` is an ISO date string (YYYY-MM-DD, must be a Monday).
+    When omitted, defaults to the previous complete IST Mon–Sun week.
+    Numbers come directly from the ``finder_fn_receipt_funnel`` RPC so they
+    match the owner-facing receipt rows exactly.
+    """
+    from src.services.finder.weekly_rollup import previous_ist_week_start
+    from src.services.finder.admin import _sb
+
+    if week_start:
+        try:
+            ws = date.fromisoformat(week_start)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="week_start must be an ISO date string (YYYY-MM-DD)")
+        if ws.weekday() != 0:
+            raise HTTPException(status_code=400, detail="week_start must be a Monday")
+    else:
+        ws = previous_ist_week_start()
+
+    def _fetch():
+        sb = _sb()
+        res = sb.rpc("finder_fn_receipt_funnel", {"p_week_start": ws.isoformat()}).execute()
+        return res.data
+
+    result = await asyncio.to_thread(_fetch)
+    # RPC returns a single JSON object; Supabase wraps scalar RPC returns in a list
+    if isinstance(result, list):
+        result = result[0] if result else {}
+    return result or {}
+
+
+@router.get("/admin/area-trend", dependencies=[Depends(_require_admin)])
+async def admin_area_trend(weeks: int = 8):
+    """Per-area weekly trend for the last N weeks (1–26, default 8).
+
+    Aggregated directly from ``finder_events`` (the catalog lives in MongoDB,
+    not Postgres).  Returns RAW directional event counts — not the deduped
+    owner-facing rollup numbers.
+    """
+    from src.services.finder.admin import _sb
+
+    p_weeks = max(1, min(26, weeks))
+
+    def _fetch():
+        sb = _sb()
+        res = sb.rpc("finder_fn_area_weekly_trend", {"p_weeks": p_weeks}).execute()
+        return res.data
+
+    result = await asyncio.to_thread(_fetch)
+    # RPC returns a JSON array; Supabase may wrap in a list-of-one
+    if isinstance(result, list) and len(result) == 1 and not isinstance(result[0], dict):
+        result = result[0]
+    if result is None:
+        result = []
+    return {"weeks": p_weeks, "rows": result}
+
+
 # ── Web push (Phase 2 notifications) ─────────────────────────────────────────
 
 

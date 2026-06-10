@@ -10,6 +10,7 @@ import RestaurantDemandTab from './finderInsights/RestaurantDemandTab.jsx';
 import SearchIntelTab from './finderInsights/SearchIntelTab.jsx';
 import ConciergeGroupTab from './finderInsights/ConciergeGroupTab.jsx';
 import MarketingTab from './finderInsights/MarketingTab.jsx';
+import ReceiptsTab from './finderInsights/ReceiptsTab.jsx';
 
 const WINDOWS = [7, 30, 90];
 
@@ -24,6 +25,8 @@ const TABS = [
   { key: 'concierge-group', label: 'Concierge & Group', fetch: getConciergeGroup, Component: ConciergeGroupTab },
   // Interactive tab — owns its own data + actions (compose + send a push).
   { key: 'marketing', label: 'Marketing', Component: MarketingTab, interactive: true },
+  // Interactive tab — fetches both receipt-funnel + area-trend with its own controls.
+  { key: 'receipts', label: 'Receipts', Component: ReceiptsTab, interactive: true },
 ];
 
 export default function FinderInsightsPage() {

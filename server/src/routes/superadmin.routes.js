@@ -56,6 +56,8 @@ router.get('/finder/restaurant-demand', ...requirePermission('finder_analytics')
 router.get('/finder/search-intel',      ...requirePermission('finder_analytics'), finderInsights.searchIntel);
 router.get('/finder/concierge-group',   ...requirePermission('finder_analytics'), finderInsights.conciergeGroup);
 router.get('/finder/funnel',             ...requirePermission('finder_analytics'), finderInsights.funnel);
+router.get('/finder/receipt-funnel',     ...requirePermission('finder_analytics'), finderInsights.receiptFunnel);
+router.get('/finder/area-trend',         ...requirePermission('finder_analytics'), finderInsights.areaTrend);
 router.get('/finder/push/stats',         ...requirePermission('finder_analytics'), finderInsights.pushStats);
 router.post('/finder/push/broadcast',    ...requirePermission('finder_analytics'), finderInsights.pushBroadcast);
 

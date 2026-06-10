@@ -23,6 +23,32 @@ export const searchIntel      = makeHandler(getFinderAdmin, '/finder/admin/searc
 export const conciergeGroup   = makeHandler(getFinderAdmin, '/finder/admin/concierge-group');
 export const funnel           = makeHandler(getFinderAdmin, '/finder/admin/funnel');
 
+// ── Demand-receipt dashboard (Phase 4) ───────────────────────────────────────
+// makeHandler is not used here because these endpoints take different params
+// (week_start / weeks) rather than the `days` window the existing tabs use.
+
+export async function receiptFunnel(req, res, next) {
+  try {
+    const qs = req.query.week_start ? `?week_start=${encodeURIComponent(req.query.week_start)}` : '';
+    const data = await getFinderAdmin(`/finder/admin/receipt-funnel${qs}`);
+    if (data === null) return res.status(502).json({ error: 'Finder brain unavailable' });
+    return res.json(data);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function areaTrend(req, res, next) {
+  try {
+    const weeks = Math.max(1, Math.min(26, parseInt(req.query.weeks, 10) || 8));
+    const data = await getFinderAdmin(`/finder/admin/area-trend?weeks=${weeks}`);
+    if (data === null) return res.status(502).json({ error: 'Finder brain unavailable' });
+    return res.json(data);
+  } catch (err) {
+    return next(err);
+  }
+}
+
 // ── Push / marketing ──────────────────────────────────────────────────────
 // Subscriber count + the "send a push" broadcast command, proxied to the brain.
 export async function pushStats(req, res, next) {
