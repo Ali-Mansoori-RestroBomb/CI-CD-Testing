@@ -14,7 +14,7 @@ let timer = null
 
 function flush() {
   if (!buffer.length) return
-  const batch = { deviceId: finderStorage.getDeviceId(), events: buffer.slice(0, MAX_BATCH) }
+  const batch = { deviceId: finderStorage.getDeviceId(), viewerId: finderStorage.getViewerId(), events: buffer.slice(0, MAX_BATCH) }
   buffer = buffer.slice(MAX_BATCH)
   const body = JSON.stringify(batch)
   try {
@@ -50,6 +50,7 @@ export function track(type, props = {}) {
   buffer.push({
     type,
     sessionId: finderStorage.getSessionId(),
+    viewerId: finderStorage.getViewerId(),
     restaurantId: restaurantId || null,
     area: area || null,
     cuisines: cuisines || null,

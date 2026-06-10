@@ -381,6 +381,9 @@ class EventIn(BaseModel):
     source: Optional[str] = None
     props: dict = Field(default_factory=dict)
     ts: Optional[int] = None  # client epoch ms (advisory)
+    viewerId: Optional[str] = None
+    pollId: Optional[str] = None
+    resultPosition: Optional[int] = None
 
 
 class EventBatch(BaseModel):

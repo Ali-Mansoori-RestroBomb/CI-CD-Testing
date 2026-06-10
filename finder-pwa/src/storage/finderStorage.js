@@ -3,6 +3,8 @@ const KEY_LANG   = 'finder_language_pref'
 const KEY_SCORE  = 'finder_score_cache'
 const KEY_SESSION = 'finder_session_id'
 const KEY_PLATE  = 'finder_plate'
+const KEY_VIEWER = 'finder_viewer_id'
+const VIEWER_TTL_MS = 30 * 24 * 60 * 60 * 1000
 
 function randomId() {
   return crypto.randomUUID
@@ -30,6 +32,15 @@ export const finderStorage = {
     let v = sessionStorage.getItem(KEY_SESSION)
     if (!v) { v = randomId(); sessionStorage.setItem(KEY_SESSION, v) }
     return v
+  },
+  getViewerId: () => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(KEY_VIEWER) || 'null')
+      if (raw && raw.id && (Date.now() - raw.at) < VIEWER_TTL_MS) return raw.id
+      const id = randomId()
+      localStorage.setItem(KEY_VIEWER, JSON.stringify({ id, at: Date.now() }))
+      return id
+    } catch { return null }
   },
   clear: () => [KEY_DEVICE, KEY_LANG, KEY_SCORE, KEY_PLATE].forEach(k => localStorage.removeItem(k))
 }

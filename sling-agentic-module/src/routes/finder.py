@@ -122,20 +122,28 @@ async def events(batch: EventBatch, x_finder_device_id: str | None = Header(defa
     Validated against the closed EventType vocab; written to finder_events.
     Device id is anonymous; rate-limited at the Node proxy."""
     from src.services.finder.events import record_events_sync
+    from src.services.finder.event_area import strip_coords, coarse_area, area_for_restaurant
     now = datetime.now(timezone.utc).isoformat()
     device_id = x_finder_device_id or batch.deviceId
-    rows = [{
-        "device_id": device_id,
-        "session_id": e.sessionId,
-        "event_type": e.type,
-        "restaurant_id": e.restaurantId,
-        "area": e.area,
-        "cuisines": e.cuisines,
-        "query": e.query,
-        "props": e.props or {},
-        "source": e.source,
-        "created_at": now,
-    } for e in batch.events if e.type in KNOWN_EVENT_TYPES]
+    rows = []
+    for e in batch.events:
+        if e.type not in KNOWN_EVENT_TYPES:
+            continue
+        rows.append({
+            "device_id": device_id,
+            "session_id": e.sessionId,
+            "event_type": e.type,
+            "restaurant_id": e.restaurantId,
+            "area": (await area_for_restaurant(e.restaurantId)) or coarse_area(e.area),
+            "cuisines": e.cuisines,
+            "query": e.query,
+            "props": strip_coords(e.props or {}),
+            "source": e.source,
+            "created_at": now,
+            "viewer_id": e.viewerId,
+            "poll_id": e.pollId,
+            "result_position": e.resultPosition,
+        })
     n = await asyncio.to_thread(record_events_sync, rows)
     return EventAck(ok=True, accepted=n)
 
