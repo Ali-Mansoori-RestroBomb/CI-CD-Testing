@@ -2,7 +2,7 @@ import asyncio
 import hmac
 import os
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
@@ -324,6 +324,35 @@ async def admin_push_broadcast(body: _Broadcast):
         raise HTTPException(400, "title required")
     return await ps.send_broadcast(body.title, body.body,
                                    body.url, body.icon, body.topic, body.tag)
+
+
+# ── Weekly demand-receipt rollup (admin) ─────────────────────────────────────
+
+
+class _WeeklyRollupBody(BaseModel):
+    week_start: str | None = None  # ISO date string "YYYY-MM-DD"; omit → last complete week
+
+
+@router.post("/admin/weekly-rollup", dependencies=[Depends(_require_admin)])
+async def admin_weekly_rollup(body: _WeeklyRollupBody = _WeeklyRollupBody()):
+    """Trigger an idempotent rollup of finder_events → restaurant_weekly_stats.
+
+    Accepts an optional ``week_start`` ISO date (must be a Monday).  When
+    omitted the previous complete IST Mon-Sun week is used.  Re-running for
+    the same week_start produces identical rows (upsert).
+    """
+    from src.services.finder.weekly_rollup import run_weekly_rollup, previous_ist_week_start
+
+    ws: date | None = None
+    if body.week_start:
+        try:
+            ws = date.fromisoformat(body.week_start)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="week_start must be an ISO date string (YYYY-MM-DD)")
+        if ws.weekday() != 0:
+            raise HTTPException(status_code=400, detail="week_start must be a Monday")
+
+    return await run_weekly_rollup(ws)
 
 
 # ── Visit intent loop (i'm going → did you go? → went + tag) ──────────────────

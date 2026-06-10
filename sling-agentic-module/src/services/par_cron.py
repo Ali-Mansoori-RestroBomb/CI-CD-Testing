@@ -111,6 +111,16 @@ def start_par_cron() -> None:
         id="finder_checkin_pushes",
         replace_existing=True,
     )
+    # Weekly demand-receipt rollup: runs every Monday at 06:00 IST, after the
+    # Sun→Mon midnight boundary so the prior full Mon-Sun week is complete.
+    # Idempotent — re-running for the same week_start upserts identical rows.
+    # Gated by ENABLE_CRON (same as par_suggester + checkin_pushes above).
+    scheduler.add_job(
+        _run_weekly,
+        CronTrigger(day_of_week="mon", hour=6, minute=0, timezone="Asia/Kolkata"),
+        id="finder_weekly_rollup",
+        replace_existing=True,
+    )
     scheduler.start()
     _scheduler = scheduler
     log.info("par_cron_scheduled", when="02:00 IST par + hourly IST check-in")
@@ -124,6 +134,18 @@ async def _run_checkin_pushes() -> None:
             log.info("finder_checkin_pushes", **res)
     except Exception as e:
         log.error("finder_checkin_pushes_failed", error=str(e))
+
+
+async def _run_weekly() -> None:
+    """Monday 06:00 IST rollup — collapses the prior week's finder_events into
+    restaurant_weekly_stats (idempotent; safe to re-run manually via admin API).
+    Phase 3 will also call generate_demand_receipts(ws) here."""
+    try:
+        from src.services.finder.weekly_rollup import run_weekly_rollup
+        result = await run_weekly_rollup()
+        log.info("finder_weekly_rollup_done", week_start=result.get("week_start"))
+    except Exception as e:
+        log.error("finder_weekly_rollup_failed", error=str(e))
 
 
 def stop_par_cron() -> None:
