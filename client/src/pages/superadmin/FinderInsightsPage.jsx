@@ -8,6 +8,7 @@ import DemandGapTab from './finderInsights/DemandGapTab.jsx';
 import RestaurantDemandTab from './finderInsights/RestaurantDemandTab.jsx';
 import SearchIntelTab from './finderInsights/SearchIntelTab.jsx';
 import ConciergeGroupTab from './finderInsights/ConciergeGroupTab.jsx';
+import MarketingTab from './finderInsights/MarketingTab.jsx';
 
 const WINDOWS = [7, 30, 90];
 
@@ -19,6 +20,8 @@ const TABS = [
   { key: 'restaurant-demand', label: 'Restaurant Demand', fetch: getRestaurantDemand, Component: RestaurantDemandTab },
   { key: 'search-intel', label: 'Search Intelligence', fetch: getSearchIntel, Component: SearchIntelTab },
   { key: 'concierge-group', label: 'Concierge & Group', fetch: getConciergeGroup, Component: ConciergeGroupTab },
+  // Interactive tab — owns its own data + actions (compose + send a push).
+  { key: 'marketing', label: 'Marketing', Component: MarketingTab, interactive: true },
 ];
 
 export default function FinderInsightsPage() {
@@ -31,6 +34,7 @@ export default function FinderInsightsPage() {
   const active = TABS.find((t) => t.key === tab) || TABS[0];
 
   useEffect(() => {
+    if (active.interactive) { setLoading(false); setError(''); return undefined; }
     let cancelled = false;
     setLoading(true); setError(''); setData(null);
     active.fetch(days)
@@ -44,14 +48,16 @@ export default function FinderInsightsPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-semibold text-gray-900">Finder Insights</h1>
-        <div className="flex gap-1 rounded-lg bg-gray-100 p-1">
-          {WINDOWS.map((w) => (
-            <button key={w} onClick={() => setDays(w)}
-              className={`rounded-md px-3 py-1 text-sm ${days === w ? 'bg-white shadow font-medium' : 'text-gray-500'}`}>
-              {w}d
-            </button>
-          ))}
-        </div>
+        {!active.interactive && (
+          <div className="flex gap-1 rounded-lg bg-gray-100 p-1">
+            {WINDOWS.map((w) => (
+              <button key={w} onClick={() => setDays(w)}
+                className={`rounded-md px-3 py-1 text-sm ${days === w ? 'bg-white shadow font-medium' : 'text-gray-500'}`}>
+                {w}d
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="flex flex-wrap gap-2 border-b border-gray-200">
@@ -63,15 +69,21 @@ export default function FinderInsightsPage() {
         ))}
       </div>
 
-      {loading && (
-        <div className="flex h-64 items-center justify-center">
-          <div className="h-8 w-8 animate-spin rounded-full border-2 border-gray-200 border-t-gray-900" />
-        </div>
+      {active.interactive ? (
+        <active.Component />
+      ) : (
+        <>
+          {loading && (
+            <div className="flex h-64 items-center justify-center">
+              <div className="h-8 w-8 animate-spin rounded-full border-2 border-gray-200 border-t-gray-900" />
+            </div>
+          )}
+          {!loading && error && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">{error}</div>
+          )}
+          {!loading && !error && <active.Component data={data} />}
+        </>
       )}
-      {!loading && error && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">{error}</div>
-      )}
-      {!loading && !error && <active.Component data={data} />}
     </div>
   );
 }

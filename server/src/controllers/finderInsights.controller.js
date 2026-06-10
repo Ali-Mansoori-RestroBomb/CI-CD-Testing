@@ -1,5 +1,5 @@
 // server/src/controllers/finderInsights.controller.js
-import { getFinderAdmin } from '../services/brainClient.js';
+import { getFinderAdmin, postFinderAdmin } from '../services/brainClient.js';
 
 // makeHandler(fetcher, brainPath) — fetcher(path) returns brain JSON or null.
 // Exported factory keeps the proxy testable without a live brain.
@@ -21,3 +21,27 @@ export const demandGap        = makeHandler(getFinderAdmin, '/finder/admin/deman
 export const restaurantDemand = makeHandler(getFinderAdmin, '/finder/admin/restaurant-demand');
 export const searchIntel      = makeHandler(getFinderAdmin, '/finder/admin/search-intel');
 export const conciergeGroup   = makeHandler(getFinderAdmin, '/finder/admin/concierge-group');
+
+// ── Push / marketing ──────────────────────────────────────────────────────
+// Subscriber count + the "send a push" broadcast command, proxied to the brain.
+export async function pushStats(req, res, next) {
+  try {
+    const data = await getFinderAdmin('/finder/admin/push/stats');
+    if (data === null) return res.status(502).json({ error: 'Finder brain unavailable' });
+    return res.json(data);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function pushBroadcast(req, res, next) {
+  try {
+    const { title, body = '', url = '/', icon, topic, tag } = req.body || {};
+    if (!title || !String(title).trim()) return res.status(400).json({ error: 'title is required' });
+    const data = await postFinderAdmin('/finder/admin/push/broadcast', { title, body, url, icon, topic, tag });
+    if (data === null) return res.status(502).json({ error: 'Finder brain unavailable' });
+    return res.json(data);
+  } catch (err) {
+    return next(err);
+  }
+}

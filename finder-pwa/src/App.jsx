@@ -13,7 +13,6 @@ import AuthCallback from './routes/AuthCallback.jsx'
 import ConsentRoute from './routes/ConsentRoute.jsx'
 import PrivacyRoute from './routes/PrivacyRoute.jsx'
 import TermsRoute from './routes/TermsRoute.jsx'
-import AdminRoute from './routes/AdminRoute.jsx'
 import { BottomNav, NAV_PATHS } from './components/finder/BottomNav.jsx'
 import { InstallPrompt } from './components/finder/InstallPrompt.jsx'
 import { Toaster } from './components/finder/Toaster.jsx'
@@ -24,7 +23,7 @@ import { getConsent } from './lib/consent'
 
 // Paths that must be accessible before consent is given (so the user can read
 // the policy linked from the consent screen, and OAuth redirects still land).
-const PRE_CONSENT_PATHS = ['/privacy', '/terms', '/auth/callback', '/admin']
+const PRE_CONSENT_PATHS = ['/privacy', '/terms', '/auth/callback']
 
 export default function App() {
   const location = useLocation()
@@ -96,7 +95,6 @@ export default function App() {
             <Route path="/consent"      element={<Navigate to="/" replace />} />
             <Route path="/privacy"      element={<PrivacyRoute />} />
             <Route path="/terms"        element={<TermsRoute />} />
-            <Route path="/admin"        element={<AdminRoute />} />
             <Route path="*"             element={<Navigate to="/" replace />} />
           </Routes>
         )}

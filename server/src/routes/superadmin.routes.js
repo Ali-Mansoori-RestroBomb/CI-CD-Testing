@@ -55,6 +55,8 @@ router.get('/finder/demand-gap',        ...requirePermission('finder_analytics')
 router.get('/finder/restaurant-demand', ...requirePermission('finder_analytics'), finderInsights.restaurantDemand);
 router.get('/finder/search-intel',      ...requirePermission('finder_analytics'), finderInsights.searchIntel);
 router.get('/finder/concierge-group',   ...requirePermission('finder_analytics'), finderInsights.conciergeGroup);
+router.get('/finder/push/stats',         ...requirePermission('finder_analytics'), finderInsights.pushStats);
+router.post('/finder/push/broadcast',    ...requirePermission('finder_analytics'), finderInsights.pushBroadcast);
 
 router.get('/system-health', ...requirePermission('dashboard'), getSystemHealth);
 router.patch('/admins/me/password', ...requirePermission('dashboard'), changeAdminPassword);

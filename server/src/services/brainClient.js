@@ -155,6 +155,31 @@ export async function getFinderAdmin(path, timeoutMs = BRAIN_TIMEOUT_MS) {
 }
 
 /**
+ * POST to brain with the finder admin token forwarded.
+ * Used by the superadmin finder push/marketing proxy.
+ * Returns parsed JSON or null on failure.
+ */
+export async function postFinderAdmin(path, body, timeoutMs = BRAIN_TIMEOUT_MS) {
+  try {
+    const res = await fetch(`${BRAIN_URL}${path}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'x-finder-admin-token': process.env.FINDER_ADMIN_TOKEN || '',
+      },
+      body: JSON.stringify(body || {}),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) throw new Error(`Brain ${res.status}`);
+    return await res.json();
+  } catch (err) {
+    console.error('[brainClient] postFinderAdmin error:', err.message);
+    return null;
+  }
+}
+
+/**
  * Brain API — methods match spec Section 5.
  * chatSync: non-streaming JSON for menu chat (PWA expects JSON).
  * chat: streaming SSE for future use (data, req, res).
