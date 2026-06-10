@@ -13,6 +13,7 @@ import AuthCallback from './routes/AuthCallback.jsx'
 import ConsentRoute from './routes/ConsentRoute.jsx'
 import PrivacyRoute from './routes/PrivacyRoute.jsx'
 import TermsRoute from './routes/TermsRoute.jsx'
+import ClaimRoute from './routes/ClaimRoute.jsx'
 import { BottomNav, NAV_PATHS } from './components/finder/BottomNav.jsx'
 import { InstallPrompt } from './components/finder/InstallPrompt.jsx'
 import { PushSoftAsk } from './components/finder/PushSoftAsk.jsx'
@@ -25,6 +26,8 @@ import { getConsent } from './lib/consent'
 
 // Paths that must be accessible before consent is given (so the user can read
 // the policy linked from the consent screen, and OAuth redirects still land).
+// The claim route is for RESTAURANT OWNERS, not diners — it must never be
+// blocked by the diner consent gate.
 const PRE_CONSENT_PATHS = ['/privacy', '/terms', '/auth/callback']
 
 export default function App() {
@@ -79,11 +82,13 @@ export default function App() {
     }).catch(() => {})
   }, [consented])
 
-  const preConsent = PRE_CONSENT_PATHS.includes(location.pathname)
+  const isClaimPath = location.pathname.startsWith('/claim')
+  const preConsent = PRE_CONSENT_PATHS.includes(location.pathname) || isClaimPath
   const gateToConsent = !consented && !preConsent
   // The native-style tab bar shows only on the top-level tab destinations once
-  // consented — hidden on chat (own composer), detail, consent + legal screens.
-  const showNav = consented && NAV_PATHS.includes(location.pathname)
+  // consented — hidden on chat (own composer), detail, consent + legal screens,
+  // and the owner claim flow.
+  const showNav = consented && NAV_PATHS.includes(location.pathname) && !isClaimPath
 
   return (
     // App shell — a viewport-height flex column so the (optional) RESTROBOMB
@@ -118,6 +123,7 @@ export default function App() {
             <Route path="/consent"      element={<Navigate to="/" replace />} />
             <Route path="/privacy"      element={<PrivacyRoute />} />
             <Route path="/terms"        element={<TermsRoute />} />
+            <Route path="/claim/:receiptId" element={<ClaimRoute />} />
             <Route path="*"             element={<Navigate to="/" replace />} />
           </Routes>
         )}
@@ -127,14 +133,14 @@ export default function App() {
           app loads and re-asks ~daily until enabled or opted out. Fires the OS
           prompt only on the Enable tap. Skipped on routes that own a bottom CTA
           (chat composer, restaurant sticky CTA). */}
-      {consented && location.pathname !== '/chat' && !location.pathname.startsWith('/r/') && (
+      {consented && !isClaimPath && location.pathname !== '/chat' && !location.pathname.startsWith('/r/') && (
         <PushSoftAsk lift={showNav} onShownChange={setPushAskShown} />
       )}
       {/* Install-to-home-screen banner — only after consent, and not on routes
           that own a bottom CTA (chat composer, restaurant sticky CTA). Hidden
           while the push soft-ask is up so the two never stack. Lifts above the
-          bottom nav when it's showing. */}
-      {consented && !pushAskShown && location.pathname !== '/chat' && !location.pathname.startsWith('/r/') && (
+          bottom nav when it's showing. Also suppressed on owner claim flow. */}
+      {consented && !isClaimPath && !pushAskShown && location.pathname !== '/chat' && !location.pathname.startsWith('/r/') && (
         <InstallPrompt lift={showNav} />
       )}
     </div>

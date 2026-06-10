@@ -139,13 +139,29 @@ async def _run_checkin_pushes() -> None:
 async def _run_weekly() -> None:
     """Monday 06:00 IST rollup — collapses the prior week's finder_events into
     restaurant_weekly_stats (idempotent; safe to re-run manually via admin API).
-    Phase 3 will also call generate_demand_receipts(ws) here."""
+    After the rollup succeeds, generates demand receipts for the same week."""
     try:
         from src.services.finder.weekly_rollup import run_weekly_rollup
         result = await run_weekly_rollup()
-        log.info("finder_weekly_rollup_done", week_start=result.get("week_start"))
+        ws_iso = result.get("week_start")
+        log.info("finder_weekly_rollup_done", week_start=ws_iso)
     except Exception as e:
         log.error("finder_weekly_rollup_failed", error=str(e))
+        return  # don't attempt receipts if the rollup itself failed
+
+    try:
+        from datetime import date
+        from src.services.finder.receipts import generate_demand_receipts
+        ws = date.fromisoformat(ws_iso)
+        receipt_result = await generate_demand_receipts(ws)
+        log.info(
+            "finder_weekly_receipts_done",
+            week_start=ws_iso,
+            generated=receipt_result.get("generated"),
+            skipped=receipt_result.get("skipped"),
+        )
+    except Exception as e:
+        log.error("finder_weekly_receipts_failed", week_start=ws_iso, error=str(e))
 
 
 def stop_par_cron() -> None:

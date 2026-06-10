@@ -1,9 +1,12 @@
 import asyncio
 import hmac
+import io
+import csv
 import os
 from collections import Counter
 from datetime import date, datetime, timezone
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 from src.models.finder import (
@@ -353,6 +356,300 @@ async def admin_weekly_rollup(body: _WeeklyRollupBody = _WeeklyRollupBody()):
             raise HTTPException(status_code=400, detail="week_start must be a Monday")
 
     return await run_weekly_rollup(ws)
+
+
+# ── Demand-receipt admin endpoints ────────────────────────────────────────────
+
+
+class _ReceiptGenerateBody(BaseModel):
+    week_start: str  # ISO date "YYYY-MM-DD", must be a Monday
+
+
+@router.post("/admin/receipts/generate", dependencies=[Depends(_require_admin)])
+async def admin_receipts_generate(body: _ReceiptGenerateBody):
+    """Generate (or re-generate idempotently) demand receipts for a week.
+
+    Reads restaurant_weekly_stats, filters by threshold, looks up names from
+    Mongo, and upserts finder_receipts rows.  Re-running is safe: the
+    receipt_id (and therefore the claim URL) is stable once created.
+    """
+    try:
+        ws = date.fromisoformat(body.week_start)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="week_start must be an ISO date string (YYYY-MM-DD)")
+    if ws.weekday() != 0:
+        raise HTTPException(status_code=400, detail="week_start must be a Monday")
+
+    from src.services.finder.receipts import generate_demand_receipts
+    return await generate_demand_receipts(ws)
+
+
+@router.get("/admin/receipts", dependencies=[Depends(_require_admin)])
+async def admin_receipts_list(
+    week_start: str = Query(..., description="ISO date YYYY-MM-DD (Monday)"),
+    format: str = Query("json", description="json or csv"),
+):
+    """Return stored finder_receipts for the given week.
+
+    ``format=csv`` returns CSV text with columns:
+      restaurant_id, week_start, status, claim_url, message_text
+    """
+    try:
+        date.fromisoformat(week_start)  # validate format only
+    except ValueError:
+        raise HTTPException(status_code=400, detail="week_start must be an ISO date string (YYYY-MM-DD)")
+
+    def _fetch() -> list[dict]:
+        from src.services.finder.admin import _sb
+        sb = _sb()
+        res = (
+            sb.from_("finder_receipts")
+            .select("*")
+            .eq("week_start", week_start)
+            .execute()
+        )
+        return res.data or []
+
+    rows = await asyncio.to_thread(_fetch)
+
+    if format == "csv":
+        output = io.StringIO()
+        writer = csv.DictWriter(
+            output,
+            fieldnames=["restaurant_id", "week_start", "status", "claim_url", "message_text"],
+            extrasaction="ignore",
+            quoting=csv.QUOTE_ALL,
+        )
+        writer.writeheader()
+        writer.writerows(rows)
+        return Response(content=output.getvalue(), media_type="text/csv")
+
+    return {"week_start": week_start, "count": len(rows), "receipts": rows}
+
+
+# ── Claim attribution hop (PUBLIC) ────────────────────────────────────────────
+
+
+@router.get("/claim/{receipt_id}")
+async def claim_link_click(
+    receipt_id: str,
+    r: str = Query(default="", description="restaurant_id from the claim URL"),
+):
+    """Attribution hop — records claim_link_clicked, bumps receipt status, then
+    302-redirects to the PWA claim page.  Never 500s: the redirect always fires.
+    """
+    _app_base = os.environ.get("RECEIPT_APP_BASE", "https://app.restrofinder.com")
+    redirect_url = f"{_app_base}/claim/{receipt_id}?r={r}"
+
+    restaurant_id = r or None
+
+    # Fire-and-forget: record the click event (best-effort, never blocks redirect)
+    async def _record_click():
+        try:
+            from src.services.finder.events import record_events_sync
+            now = datetime.now(timezone.utc).isoformat()
+            await asyncio.to_thread(
+                record_events_sync,
+                [{
+                    "device_id":       None,
+                    "session_id":      None,
+                    "viewer_id":       None,
+                    "event_type":      "claim_link_clicked",
+                    "restaurant_id":   restaurant_id,
+                    "area":            None,
+                    "cuisines":        None,
+                    "query":           None,
+                    "result_position": None,
+                    "poll_id":         None,
+                    "props":           {"receipt_id": receipt_id},
+                    "source":          "claim",
+                    "created_at":      now,
+                }],
+            )
+        except Exception:
+            pass  # analytics must never break the redirect
+
+    # Bump receipt status pending/sent → clicked (never downgrade)
+    async def _bump_status():
+        try:
+            from src.services.finder.admin import _sb
+            def _do():
+                sb = _sb()
+                # Fetch first so we don't downgrade claim_started / claimed
+                res = (
+                    sb.from_("finder_receipts")
+                    .select("status")
+                    .eq("receipt_id", receipt_id)
+                    .limit(1)
+                    .execute()
+                )
+                row = (res.data or [None])[0]
+                if row and row["status"] in ("pending", "sent"):
+                    sb.from_("finder_receipts").update(
+                        {"status": "clicked", "updated_at": datetime.now(timezone.utc).isoformat()}
+                    ).eq("receipt_id", receipt_id).execute()
+            await asyncio.to_thread(_do)
+        except Exception:
+            pass
+
+    # Launch both tasks concurrently but do NOT await — fire and forget
+    asyncio.create_task(_record_click())
+    asyncio.create_task(_bump_status())
+
+    return RedirectResponse(url=redirect_url, status_code=302)
+
+
+# ── Claim flow endpoints (PUBLIC) ─────────────────────────────────────────────
+
+
+@router.post("/claim/{receipt_id}/start")
+async def claim_start(receipt_id: str):
+    """Record profile_claim_started and advance receipt status → claim_started."""
+
+    def _fetch_and_advance():
+        from src.services.finder.admin import _sb
+        sb = _sb()
+        res = (
+            sb.from_("finder_receipts")
+            .select("receipt_id, restaurant_id, status")
+            .eq("receipt_id", receipt_id)
+            .limit(1)
+            .execute()
+        )
+        row = (res.data or [None])[0]
+        if not row:
+            return None, None
+        rid = row["restaurant_id"]
+        current_status = row["status"]
+        # Only advance forward; don't downgrade 'claimed'
+        if current_status in ("pending", "sent", "clicked"):
+            sb.from_("finder_receipts").update(
+                {"status": "claim_started", "updated_at": datetime.now(timezone.utc).isoformat()}
+            ).eq("receipt_id", receipt_id).execute()
+        return rid, current_status
+
+    try:
+        restaurant_id, _status = await asyncio.to_thread(_fetch_and_advance)
+    except Exception:
+        restaurant_id = None
+
+    if restaurant_id is None:
+        raise HTTPException(status_code=404, detail="receipt not found")
+
+    # Emit event fire-and-forget
+    async def _emit():
+        try:
+            from src.services.finder.events import record_events_sync
+            now = datetime.now(timezone.utc).isoformat()
+            await asyncio.to_thread(
+                record_events_sync,
+                [{
+                    "device_id":       None,
+                    "session_id":      None,
+                    "viewer_id":       None,
+                    "event_type":      "profile_claim_started",
+                    "restaurant_id":   restaurant_id,
+                    "area":            None,
+                    "cuisines":        None,
+                    "query":           None,
+                    "result_position": None,
+                    "poll_id":         None,
+                    "props":           {"receipt_id": receipt_id},
+                    "source":          "claim",
+                    "created_at":      now,
+                }],
+            )
+        except Exception:
+            pass
+
+    asyncio.create_task(_emit())
+
+    # Attempt to look up the restaurant name from Mongo
+    name: str | None = None
+    try:
+        from src.services.finder.orchestrator import _db as _motor_db
+        doc = await _motor_db().finderrestaurants.find_one(
+            {"finderSlug": restaurant_id}, {"name": 1, "_id": 0}
+        )
+        if doc:
+            name = doc.get("name")
+    except Exception:
+        pass
+
+    return {"ok": True, "restaurant_id": restaurant_id, "name": name}
+
+
+class _ClaimCompleteBody(BaseModel):
+    ownerPhone: str
+
+
+@router.post("/claim/{receipt_id}/complete")
+async def claim_complete(receipt_id: str, body: _ClaimCompleteBody):
+    """Store owner phone, emit profile_claim_completed, set status → claimed."""
+    if not body.ownerPhone or not body.ownerPhone.strip():
+        raise HTTPException(status_code=400, detail="ownerPhone is required")
+
+    def _complete():
+        from src.services.finder.admin import _sb
+        sb = _sb()
+        res = (
+            sb.from_("finder_receipts")
+            .select("restaurant_id, status")
+            .eq("receipt_id", receipt_id)
+            .limit(1)
+            .execute()
+        )
+        row = (res.data or [None])[0]
+        if not row:
+            return None
+        # Advance to claimed regardless of current status (any forward step is fine)
+        sb.from_("finder_receipts").update({
+            "status":      "claimed",
+            "owner_phone": body.ownerPhone.strip(),
+            "updated_at":  datetime.now(timezone.utc).isoformat(),
+        }).eq("receipt_id", receipt_id).execute()
+        return row["restaurant_id"]
+
+    try:
+        restaurant_id = await asyncio.to_thread(_complete)
+    except Exception:
+        raise HTTPException(status_code=500, detail="could not complete claim")
+
+    if restaurant_id is None:
+        raise HTTPException(status_code=404, detail="receipt not found")
+
+    # Emit event fire-and-forget (no PII in props — DPDP)
+    async def _emit():
+        try:
+            from src.services.finder.events import record_events_sync
+            now = datetime.now(timezone.utc).isoformat()
+            await asyncio.to_thread(
+                record_events_sync,
+                [{
+                    "device_id":       None,
+                    "session_id":      None,
+                    "viewer_id":       None,
+                    "event_type":      "profile_claim_completed",
+                    "restaurant_id":   restaurant_id,
+                    "area":            None,
+                    "cuisines":        None,
+                    "query":           None,
+                    "result_position": None,
+                    "poll_id":         None,
+                    "props":           {
+                        "receipt_id":         receipt_id,
+                        "owner_phone_present": True,
+                    },
+                    "source":          "claim",
+                    "created_at":      datetime.now(timezone.utc).isoformat(),
+                }],
+            )
+        except Exception:
+            pass
+
+    asyncio.create_task(_emit())
+
+    return {"ok": True}
 
 
 # ── Visit intent loop (i'm going → did you go? → went + tag) ──────────────────
