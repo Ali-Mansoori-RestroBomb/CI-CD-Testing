@@ -7,10 +7,12 @@ import { useNavigate } from 'react-router-dom'
 import { track } from '../../lib/track'
 import { buildCardActions } from './cardActions'
 import { ACTION_ICONS, stampParts } from './actionIcons'
-import { Sparkles, Users } from 'lucide-react'
+import { Sparkles, Users, CalendarCheck, Check } from 'lucide-react'
 import { formatDistance } from '../../lib/distance'
 import { ConciergeAlternates } from './ConciergeAlternates'
 import ShareStorySheet from './ShareStorySheet'
+import { markGoing } from '../../lib/intent'
+import { notify } from '../../lib/notifications'
 
 // Branded fallback gradients — used when a place has no photo, or when its
 // Google photo URL has expired (gps-cs-s/... links 404 after a while). Picked
@@ -25,6 +27,7 @@ const PLACEHOLDER_GRADIENTS = [
 export function ConciergeCard({ rec, onReject }) {
   const nav = useNavigate()
   const [shareOpen, setShareOpen] = useState(false)
+  const [going, setGoing] = useState(false)
   // Track photo load failure so an expired/404'd Google URL doesn't leave a
   // broken-image icon — we swap in a branded gradient placeholder instead.
   const [imgError, setImgError] = useState(false)
@@ -126,6 +129,26 @@ export function ConciergeCard({ rec, onReject }) {
           </div>
         </button>
         <div className="flex gap-1.5 px-4 py-3 flex-wrap">
+          {/* "i'm going" — the highest-value, lowest-friction signal. Anonymous,
+              one tap; arms the next-day "did you go?" check-in loop. */}
+          <button
+            onClick={() => {
+              if (going) return
+              setGoing(true)
+              track('im_going', { restaurantId: p.slug, area: p.area })
+              markGoing(p.slug, p.name, p.area)
+              notify({
+                type: 'activity',
+                title: `nice — going to ${p.name}`,
+                body: 'we’ll check in after so you can tell us how it was.',
+                toast: true,
+              })
+            }}
+            disabled={going}
+            className={`chip chip-action chip--accent ${going ? 'chip--acid' : 'chip--acid'}`}>
+            {going ? <Check size={15} strokeWidth={2.4} aria-hidden /> : <CalendarCheck size={15} strokeWidth={2} aria-hidden />}
+            {going ? 'going' : 'i’m going'}
+          </button>
           {actions.map(a => {
             const Icon = ACTION_ICONS[a.iconKey]
             return (

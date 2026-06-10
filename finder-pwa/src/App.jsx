@@ -17,6 +17,7 @@ import { BottomNav, NAV_PATHS } from './components/finder/BottomNav.jsx'
 import { InstallPrompt } from './components/finder/InstallPrompt.jsx'
 import { Toaster } from './components/finder/Toaster.jsx'
 import { notify } from './lib/notifications'
+import { getPendingCheckins } from './lib/intent'
 import { track } from './lib/track'
 import { finderStorage } from './storage/finderStorage'
 import { getConsent } from './lib/consent'
@@ -54,6 +55,24 @@ export default function App() {
       body: 'find where to eat in Mumbai — your group decisions and updates land in the bell.',
       link: '/find',
     })
+  }, [consented])
+
+  // In-app "did you go?" check-in — the fallback for users without push (e.g.
+  // iOS in a tab). On open, surface the oldest pending visit-intent as a toast
+  // deep-linking into the check-in flow. dedupeKey → never stacks.
+  useEffect(() => {
+    if (!consented) return
+    getPendingCheckins().then((pending) => {
+      const top = pending[0]
+      if (!top) return
+      notify({
+        type: 'activity',
+        title: `did you make it to ${top.name || 'that spot'}?`,
+        body: 'tap to tell us how it was — it sharpens your picks.',
+        link: `/r/${top.slug}?checkin=1`,
+        dedupeKey: `checkin_${top.slug}`,
+      })
+    }).catch(() => {})
   }, [consented])
 
   const preConsent = PRE_CONSENT_PATHS.includes(location.pathname)

@@ -10,6 +10,7 @@ export const getDemandGap = (days = 30) => get('demand-gap', days);
 export const getRestaurantDemand = (days = 30) => get('restaurant-demand', days);
 export const getSearchIntel = (days = 30) => get('search-intel', days);
 export const getConciergeGroup = (days = 30) => get('concierge-group', days);
+export const getFunnel = (days = 30) => get('funnel', days);
 
 // Push / marketing — subscriber count + the "send a push" broadcast command.
 export const getPushStats = () =>

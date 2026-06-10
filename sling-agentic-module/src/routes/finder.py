@@ -230,6 +230,23 @@ async def admin_concierge_group(days: int = 30):
     return _insights.concierge_group(_days(days))
 
 
+@router.get("/admin/funnel", dependencies=[Depends(_require_admin)])
+async def admin_funnel(days: int = 30):
+    """The visit funnel: viewed → going → went → tagged, with conversion rates.
+    going/went/tagged from the Mongo intent lifecycle; viewed from finder_events."""
+    from src.services.finder import intents
+    d = _days(days)
+    counts = await intents.funnel_totals(d)
+    counts["viewed"] = await asyncio.to_thread(_insights.view_count, d)
+    v, g, w, t = counts["viewed"], counts["going"], counts["went"], counts["tagged"]
+    counts["rates"] = {
+        "view_to_going": round(g / v, 4) if v else 0.0,
+        "going_to_went": round(w / g, 4) if g else 0.0,
+        "went_to_tagged": round(t / w, 4) if w else 0.0,
+    }
+    return counts
+
+
 # ── Web push (Phase 2 notifications) ─────────────────────────────────────────
 
 
@@ -294,6 +311,49 @@ async def admin_push_broadcast(body: _Broadcast):
         raise HTTPException(400, "title required")
     return await ps.send_broadcast(body.title, body.body,
                                    body.url, body.icon, body.topic, body.tag)
+
+
+# ── Visit intent loop (i'm going → did you go? → went + tag) ──────────────────
+
+
+class _Intent(BaseModel):
+    slug: str
+    name: str | None = None
+    area: str | None = None
+
+
+class _IntentConfirm(BaseModel):
+    slug: str
+    went: bool = True
+    vibeTag: str | None = None
+    name: str | None = None
+
+
+@router.post("/intent")
+async def create_intent(body: _Intent, x_finder_device_id: str | None = Header(default=None)):
+    """'I'm going' — record intent to visit (anonymous, device-scoped)."""
+    if not x_finder_device_id:
+        raise HTTPException(400, "X-Finder-Device-Id required")
+    from src.services.finder import intents
+    return await intents.create_going(x_finder_device_id, body.slug, body.name, body.area)
+
+
+@router.post("/intent/confirm")
+async def confirm_intent(body: _IntentConfirm, x_finder_device_id: str | None = Header(default=None)):
+    """Close the loop — went (optionally with a vibe tag) or skipped."""
+    if not x_finder_device_id:
+        raise HTTPException(400, "X-Finder-Device-Id required")
+    from src.services.finder import intents
+    return await intents.confirm(x_finder_device_id, body.slug, body.went, body.vibeTag, body.name)
+
+
+@router.get("/intent/pending")
+async def pending_intents(x_finder_device_id: str | None = Header(default=None)):
+    """In-app check-in fallback — going-intents old enough to ask about."""
+    if not x_finder_device_id:
+        return {"pending": []}
+    from src.services.finder import intents
+    return {"pending": await intents.pending_for_device(x_finder_device_id)}
 
 
 # ── DPDP data-subject rights (DPDP-3) ────────────────────────────────────────

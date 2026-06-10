@@ -112,21 +112,25 @@ async def _mark_failure(coll, sub, err):
         pass
 
 
-async def send_broadcast(title: str, body: str = "", url: str = "/", icon: str | None = None,
-                         topic: str | None = None, tag: str | None = None) -> dict:
-    """Send a push to every subscription (optionally filtered to a topic/segment).
-    Returns {configured, library, total, sent, failed, pruned}."""
+def _guard():
+    """Returns (webpush, WebPushException) or a no-op result dict explaining why."""
     if not is_configured():
-        return {"configured": False, "library": True, "total": 0, "sent": 0, "failed": 0, "pruned": 0,
-                "detail": "VAPID keys not set"}
+        return None, {"configured": False, "library": True, "total": 0, "sent": 0, "failed": 0,
+                      "pruned": 0, "detail": "VAPID keys not set"}
     try:
         from pywebpush import webpush, WebPushException
+        return (webpush, WebPushException), None
     except ImportError:
-        return {"configured": True, "library": False, "total": 0, "sent": 0, "failed": 0, "pruned": 0,
-                "detail": "pywebpush not installed — `pip install pywebpush`"}
+        return None, {"configured": True, "library": False, "total": 0, "sent": 0, "failed": 0,
+                      "pruned": 0, "detail": "pywebpush not installed — `pip install pywebpush`"}
 
+
+async def _dispatch(subs: list[dict], title, body, url, icon, tag) -> dict:
+    libs, no_op = _guard()
+    if no_op is not None:
+        return {**no_op, "total": len(subs)}
+    webpush, WebPushException = libs
     coll = _coll()
-    subs = await _list(topic)
     payload = json.dumps({"title": title, "body": body, "url": url,
                           "icon": icon or "/icon-192.png", "tag": tag})
     claims = {"sub": os.environ.get("VAPID_SUBJECT") or _DEFAULT_SUBJECT}
@@ -157,3 +161,22 @@ async def send_broadcast(title: str, body: str = "", url: str = "/", icon: str |
     pruned = sum(1 for r, st in results if r == "failed" and st in (404, 410))
     return {"configured": True, "library": True, "total": len(subs),
             "sent": sent, "failed": failed, "pruned": pruned}
+
+
+async def send_broadcast(title: str, body: str = "", url: str = "/", icon: str | None = None,
+                         topic: str | None = None, tag: str | None = None) -> dict:
+    """Send a push to every subscription (optionally filtered to a topic/segment)."""
+    if not is_configured():
+        return {"configured": False, "library": True, "total": 0, "sent": 0, "failed": 0, "pruned": 0,
+                "detail": "VAPID keys not set"}
+    subs = await _list(topic)
+    return await _dispatch(subs, title, body, url, icon, tag)
+
+
+async def send_to_device(device_id: str, title: str, body: str = "", url: str = "/",
+                         icon: str | None = None, tag: str | None = None) -> dict:
+    """Send a push to one device's subscriptions (the close-the-loop check-in)."""
+    if not is_configured():
+        return {"configured": False, "library": True, "total": 0, "sent": 0, "failed": 0, "pruned": 0}
+    subs = await _coll().find({"deviceId": device_id}).to_list(length=20)
+    return await _dispatch(subs, title, body, url, icon, tag)

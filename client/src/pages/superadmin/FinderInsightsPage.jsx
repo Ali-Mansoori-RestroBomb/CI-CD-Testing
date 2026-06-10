@@ -1,9 +1,10 @@
 // client/src/pages/superadmin/FinderInsightsPage.jsx
 import { useState, useEffect } from 'react';
 import {
-  getOverview, getDemandGap, getRestaurantDemand, getSearchIntel, getConciergeGroup,
+  getOverview, getDemandGap, getRestaurantDemand, getSearchIntel, getConciergeGroup, getFunnel,
 } from '../../api/finderInsights.js';
 import OverviewTab from './finderInsights/OverviewTab.jsx';
+import FunnelTab from './finderInsights/FunnelTab.jsx';
 import DemandGapTab from './finderInsights/DemandGapTab.jsx';
 import RestaurantDemandTab from './finderInsights/RestaurantDemandTab.jsx';
 import SearchIntelTab from './finderInsights/SearchIntelTab.jsx';
@@ -16,6 +17,7 @@ const WINDOWS = [7, 30, 90];
 // Tabs are added across Tasks 3–7; the shell renders whatever is registered.
 const TABS = [
   { key: 'overview', label: 'Overview', fetch: getOverview, Component: OverviewTab },
+  { key: 'funnel', label: 'Funnel', fetch: getFunnel, Component: FunnelTab },
   { key: 'demand-gap', label: 'Demand Gap', fetch: getDemandGap, Component: DemandGapTab },
   { key: 'restaurant-demand', label: 'Restaurant Demand', fetch: getRestaurantDemand, Component: RestaurantDemandTab },
   { key: 'search-intel', label: 'Search Intelligence', fetch: getSearchIntel, Component: SearchIntelTab },

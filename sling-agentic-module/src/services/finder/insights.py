@@ -13,6 +13,18 @@ def _rpc(fn: str, days: int):
         return {"error": str(e)}
 
 
+def view_count(days: int = 30) -> int:
+    """restaurant_viewed events over the window — top of the visit funnel."""
+    from datetime import datetime, timezone, timedelta
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    try:
+        res = (_sb().table("finder_events").select("id", count="exact")
+               .eq("event_type", "restaurant_viewed").gte("created_at", since).execute())
+        return res.count or 0
+    except Exception:
+        return 0
+
+
 def overview(days: int = 30):          return _rpc("finder_fn_overview", days)
 def demand_gap(days: int = 30):        return _rpc("finder_fn_demand_gap", days)
 def restaurant_demand(days: int = 30): return _rpc("finder_fn_restaurant_demand", days)

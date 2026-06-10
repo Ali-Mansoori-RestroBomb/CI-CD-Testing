@@ -8,7 +8,7 @@
 // VibeCard with Web Share API.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useParams, useLocation } from 'react-router-dom'
+import { useNavigate, useParams, useLocation, useSearchParams } from 'react-router-dom'
 import { useFinderAPI } from '../hooks/useFinderAPI'
 import { useFinderSession } from '../context/FinderSessionContext'
 import { useScore } from '../hooks/useScore'
@@ -21,6 +21,7 @@ import ShareStorySheet from '../components/finder/ShareStorySheet'
 import { ACTION_ICONS } from '../components/finder/actionIcons'
 import { Sparkles } from 'lucide-react'
 import { notify } from '../lib/notifications'
+import { confirmVisit } from '../lib/intent'
 import { track } from '../lib/track'
 
 const PRICE_MARK = { value: '₹', mid: '₹₹', premium: '₹₹₹' }
@@ -45,6 +46,12 @@ export default function RestaurantRoute() {
   const [showLogin, setShowLogin] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const loginTimerRef = useRef(null)
+
+  // Close-the-loop check-in: arriving from the "did you go?" push (?checkin=1)
+  // shows a "did you make it?" prompt that routes into the tag flow.
+  const [searchParams] = useSearchParams()
+  const [checkinDone, setCheckinDone] = useState(false)
+  const wantsCheckin = searchParams.get('checkin') === '1' && !checkinDone
 
   useEffect(() => {
     let alive = true
@@ -122,6 +129,8 @@ export default function RestaurantRoute() {
   async function submitTag(tagKey) {
     setSubmitting(true)
     track('i_went_here', { restaurantId: slug, area: doc?.area, vibeTag: tagKey })
+    confirmVisit(slug, true, tagKey, doc?.name)   // close the intent loop: went + tag
+    setCheckinDone(true)
     try {
       const result = await api.post('/feedback', {
         recId: navState?.recId,
@@ -135,8 +144,8 @@ export default function RestaurantRoute() {
       setPhase('shared')
       notify({
         type: 'activity',
-        title: `tagged ${doc?.name || 'this place'} · +1 to your score`,
-        body: 'your taste profile just got sharper.',
+        title: `tagged ${doc?.name || 'this place'} · +1`,
+        body: `noted — we’ll surface more spots like ${doc?.name || 'this'}.`,
         link: '/me',
       })
       maybeScheduleLoginPrompt()
@@ -455,7 +464,7 @@ export default function RestaurantRoute() {
                 </span>
                 <p className="display text-h2 tight">noted.</p>
                 <p className="mt-2 text-cream-muted text-caption">
-                  your taste profile just got sharper.
+                  we’ll lean your next picks toward places like {doc.name}.
                 </p>
               </div>
 
@@ -482,10 +491,14 @@ export default function RestaurantRoute() {
                   see my score
                 </button>
                 <button
-                  onClick={() => nav('/')}
+                  onClick={() => {
+                    // Concrete payoff: the tag turns into a sharper next search.
+                    track('tag_more_like_this', { restaurantId: slug, vibeTag: picked })
+                    nav('/chat', { state: { initialQuery: `more spots like ${doc.name}` } })
+                  }}
                   className="btn-pill flex-1 bg-cream text-canvas hover:bg-cream-200"
                 >
-                  find another →
+                  more like this →
                 </button>
               </div>
             </div>
@@ -501,20 +514,32 @@ export default function RestaurantRoute() {
           <div aria-hidden className="h-10 bg-gradient-to-t from-canvas-900 via-canvas-900/85 to-transparent pointer-events-none" />
           <div className="bg-canvas-900/90 backdrop-blur-md border-t border-white/5 px-5 pt-2.5 pb-[calc(env(safe-area-inset-bottom,0px)+14px)]">
             <div className="max-w-xl mx-auto">
-              <button
-                onClick={() => {
-                  if (!user) {
-                    // Gate: require login before entering the tag flow.
-                    setShowLogin(true)
-                    track('login_prompt_shown_gate', { restaurantId: slug })
-                    return
-                  }
-                  setPhase('tag')
-                }}
-                className="btn-pill w-full bg-flame text-canvas hover:bg-flame-500 shadow-glow-flame"
-              >
-                i went here · tag it →
-              </button>
+              {wantsCheckin ? (
+                <>
+                  <p className="text-cream text-center text-caption mb-2">did you make it to {doc.name}?</p>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => { confirmVisit(slug, false, null, doc.name); setCheckinDone(true); track('checkin_skip', { restaurantId: slug }) }}
+                      className="btn-pill flex-1 bg-canvas-700 text-cream hover:bg-canvas-600">
+                      not yet
+                    </button>
+                    <button
+                      onClick={() => { track('checkin_yes', { restaurantId: slug }); setPhase('tag') }}
+                      className="btn-pill flex-1 bg-flame text-canvas hover:bg-flame-500 shadow-glow-flame">
+                      yes, I went →
+                    </button>
+                  </div>
+                </>
+              ) : (
+                // No login gate — tagging is anonymous; login stays an optional
+                // post-tag nudge for cross-device sync only.
+                <button
+                  onClick={() => setPhase('tag')}
+                  className="btn-pill w-full bg-flame text-canvas hover:bg-flame-500 shadow-glow-flame"
+                >
+                  i went here · tag it →
+                </button>
+              )}
             </div>
           </div>
         </div>

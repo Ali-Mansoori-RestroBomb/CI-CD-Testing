@@ -102,9 +102,28 @@ def start_par_cron() -> None:
         id="par_suggester_fleet",
         replace_existing=True,
     )
+    # Close-the-loop "did you go?" check-in push, hourly (07:00–22:00 IST so the
+    # nudge lands at a humane hour). The service self-gates: matured intents only,
+    # no-op when push isn't configured.
+    scheduler.add_job(
+        _run_checkin_pushes,
+        CronTrigger(hour="7-22", minute=15, timezone="Asia/Kolkata"),
+        id="finder_checkin_pushes",
+        replace_existing=True,
+    )
     scheduler.start()
     _scheduler = scheduler
-    log.info("par_cron_scheduled", when="02:00 Asia/Kolkata daily")
+    log.info("par_cron_scheduled", when="02:00 IST par + hourly IST check-in")
+
+
+async def _run_checkin_pushes() -> None:
+    try:
+        from src.services.finder.intents import run_checkin_pushes
+        res = await run_checkin_pushes()
+        if res.get("matured"):
+            log.info("finder_checkin_pushes", **res)
+    except Exception as e:
+        log.error("finder_checkin_pushes_failed", error=str(e))
 
 
 def stop_par_cron() -> None:

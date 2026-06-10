@@ -257,6 +257,9 @@
   .chip--flame:hover   { background: rgba(234, 88, 12, 0.14); border-color: rgba(234, 88, 12, 0.64); color: #fb923c; }
   .chip--magenta { color: #ff007a; border-color: rgba(255, 0, 122, 0.42); }
   .chip--magenta:hover { background: rgba(255, 0, 122, 0.14); border-color: rgba(255, 0, 122, 0.64); color: #ff3a98; }
+  .chip--acid    { color: #c4ff00; border-color: rgba(196, 255, 0, 0.42); }
+  .chip--acid:hover    { background: rgba(196, 255, 0, 0.14); border-color: rgba(196, 255, 0, 0.64); color: #daff5e; }
+  .chip--acid:disabled { opacity: 1; color: #c4ff00; }
   .chip--accent > svg { opacity: 1; }
 
   /* Provenance stamp — tiny glass pill (💎 hidden gem / 🔥 famous for / ❤️ fave). */

@@ -21,6 +21,7 @@ export const demandGap        = makeHandler(getFinderAdmin, '/finder/admin/deman
 export const restaurantDemand = makeHandler(getFinderAdmin, '/finder/admin/restaurant-demand');
 export const searchIntel      = makeHandler(getFinderAdmin, '/finder/admin/search-intel');
 export const conciergeGroup   = makeHandler(getFinderAdmin, '/finder/admin/concierge-group');
+export const funnel           = makeHandler(getFinderAdmin, '/finder/admin/funnel');
 
 // ── Push / marketing ──────────────────────────────────────────────────────
 // Subscriber count + the "send a push" broadcast command, proxied to the brain.
