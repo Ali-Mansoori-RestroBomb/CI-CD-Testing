@@ -16,6 +16,7 @@ from src.services.finder.orchestrator import (
     relax_budget,
     relax_seating,
     relax_specialty,
+    relax_sweet,
 )
 from src.services.finder.query_understanding import (
     _rule_based_parse,
@@ -196,6 +197,75 @@ def test_build_base_filter_dietary_strict_uses_all():
     q = StructuredQuery(raw="x", dietary_strict=["jain_available"])
     f = build_base_filter(q)
     assert f["attributes.dietary_nuance"] == {"$all": ["jain_available"]}
+
+
+def test_build_base_filter_sweet_intent_includes_serves_as_and_derived():
+    """Fix 2 (UK14-class bug): sweet-intent filter must include serves_as and
+    derived.categories so places tagged as ice_cream/dessert in enrichment are
+    not excluded when their Google cuisine is generic ['Restaurant']."""
+    q = StructuredQuery(raw="ice cream in mahavir nagar", area="Mahavir Nagar")
+    f = build_base_filter(q)
+    # Locate the sweet-intent $or clause inside $and
+    sweet_or = None
+    for clause in f.get("$and", []):
+        if isinstance(clause, dict) and "$or" in clause:
+            ors = clause["$or"]
+            # Identify by the first element being the cuisines $elemMatch
+            if ors and isinstance(ors[0].get("cuisines"), dict):
+                sweet_or = ors
+                break
+    assert sweet_or is not None, "sweet-intent $or clause not found in $and"
+    # Must have cuisines regex branch
+    assert any("cuisines" in c and "$elemMatch" in c["cuisines"] for c in sweet_or)
+    # Must have serves_as branch covering ice_cream and dessert
+    serves_as_clause = next(
+        (c for c in sweet_or if "attributes.serves_as" in c), None
+    )
+    assert serves_as_clause is not None, "serves_as branch missing"
+    in_vals = serves_as_clause["attributes.serves_as"].get("$in", [])
+    assert "ice_cream" in in_vals and "dessert" in in_vals
+    # Must have derived.categories branch
+    derived_clause = next(
+        (c for c in sweet_or if "attributes.derived.categories" in c), None
+    )
+    assert derived_clause is not None, "derived.categories branch missing"
+    derived_vals = derived_clause["attributes.derived.categories"].get("$in", [])
+    assert "ice cream" in derived_vals and "dessert" in derived_vals
+
+
+def test_build_base_filter_non_sweet_query_unchanged():
+    """Fix 2 sanity: a non-sweet query must NOT get a sweet $or injected."""
+    q = StructuredQuery(raw="biryani in bandra", area="Bandra",
+                        signature_dish_tokens=["biryani"])
+    f = build_base_filter(q)
+    for clause in f.get("$and", []):
+        if isinstance(clause, dict) and "$or" in clause:
+            ors = clause["$or"]
+            # Any $or whose first member is a cuisines $elemMatch is the sweet clause
+            if ors and isinstance(ors[0].get("cuisines"), dict):
+                assert False, "Sweet filter should not appear for a biryani query"
+
+
+def test_relax_sweet_removes_new_or_clause():
+    """relax_sweet must drop the new $or-shaped sweet clause (not just the old
+    single-key form)."""
+    q = StructuredQuery(raw="ice cream near me")
+    f = build_base_filter(q)
+    # Confirm the sweet clause is present before relaxation
+    has_sweet = any(
+        isinstance(c, dict) and "$or" in c and c["$or"]
+        and isinstance(c["$or"][0].get("cuisines"), dict)
+        for c in f.get("$and", [])
+    )
+    assert has_sweet, "Precondition: sweet clause must be present before relax"
+    relaxed = relax_sweet(f)
+    # After relax it must be gone
+    still_has = any(
+        isinstance(c, dict) and "$or" in c and c["$or"]
+        and isinstance(c["$or"][0].get("cuisines"), dict)
+        for c in relaxed.get("$and", [])
+    )
+    assert not still_has, "Sweet clause must be removed after relax_sweet"
 
 
 # ── Layer 1 — Relaxation hierarchy ─────────────────────────────────────

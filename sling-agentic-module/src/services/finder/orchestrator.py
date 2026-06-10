@@ -574,15 +574,33 @@ def apply_serves_as_gate(ranked: list[dict], allowed: set[str] | None) -> list[d
     return kept
 
 
+def _is_sweet_clause(clause: dict) -> bool:
+    """Detect a $and element that was inserted by the sweet-intent filter.
+
+    Old shape (pre-fix):  {"cuisines": {"$elemMatch": ...}}
+    New shape (post-fix): {"$or": [{"cuisines": {"$elemMatch": ...}}, ...]}
+
+    Both are dropped by relax_sweet — the caller wants to widen to all venues
+    when a dessert-thin area has no results.
+    """
+    if not isinstance(clause, dict):
+        return False
+    # New shape: top-level $or whose first element is the cuisines $elemMatch
+    if "$or" in clause and isinstance(clause.get("$or"), list):
+        first = clause["$or"][0] if clause["$or"] else {}
+        if isinstance(first.get("cuisines"), dict) and "$elemMatch" in first["cuisines"]:
+            return True
+    # Old shape (kept for forward-compat during any partial migration)
+    if isinstance(clause.get("cuisines"), dict) and "$elemMatch" in clause["cuisines"]:
+        return True
+    return False
+
+
 def relax_sweet(filt: dict[str, Any]) -> dict[str, Any]:
     """Drop the dessert-cuisine restriction — fallback for dessert-thin areas so
     the engine widens rather than returning no_match."""
     new_f = _deepcopy_filter(filt)
-    new_and = [
-        c for c in new_f.get("$and", [])
-        if not (isinstance(c, dict) and isinstance(c.get("cuisines"), dict)
-                and "$elemMatch" in c["cuisines"])
-    ]
+    new_and = [c for c in new_f.get("$and", []) if not _is_sweet_clause(c)]
     if new_and:
         new_f["$and"] = new_and
     elif "$and" in new_f:
@@ -724,9 +742,20 @@ def build_base_filter(
     # normalised 'Desserts' label never $in-matches 'Ice cream shop'). Without this,
     # "ice cream in X" returns a high-trust bar/restaurant that happens to be nearby.
     # Relaxable via relax_sweet so a dessert-thin area falls back instead of no_match.
+    #
+    # UK14-class fix: places whose Google cuisine is generic ['Restaurant'] but
+    # whose enrichment (serves_as / derived.categories) marks them as a dessert
+    # or ice-cream venue were excluded before scoring. Extend with an $or so any of
+    # the three signals (cuisines regex, serves_as, derived.categories, or name
+    # keyword) qualifies a place as a dessert candidate.
     if q.raw and _SWEET_INTENT_RE.search(q.raw):
         f["$and"] = f.get("$and", []) + [{
-            "cuisines": {"$elemMatch": {"$regex": _SWEET_CUISINE_REGEX, "$options": "i"}}
+            "$or": [
+                {"cuisines": {"$elemMatch": {"$regex": _SWEET_CUISINE_REGEX, "$options": "i"}}},
+                {"attributes.serves_as": {"$in": ["ice_cream", "dessert", "bakery_sweet"]}},
+                {"attributes.derived.categories": {"$in": ["ice cream", "dessert", "kulfi", "gelato", "falooda"]}},
+                {"name": {"$regex": r"ice\s*cream|gelato|kulfi|falooda", "$options": "i"}},
+            ]
         }]
 
     # v3.2 — When query is area-less but has specific dish/activity/specialty

@@ -27,7 +27,9 @@ _PICK_Q_RE = re.compile(
     r"what should i (order|eat|get|try|have)|signature|special(i?ty|ity)|famous for|"
     r"recommend (a |any )?(dish|something)|good here|what'?s special|their best|top dish|"
     r"popular dish|what do they (have|serve|make)|is it good|how'?s the (food|place)|"
-    r"worth it|what'?s the (best|must)|menu|veg options?|good for (kids|family|date))\b",
+    r"worth it|what'?s the (best|must)|menu|veg options?|good for (kids|family|date)|"
+    r"why (this|it|here)|why recommend(ed)?|why (did you )?(pick|suggest|choose)( (this|it))?|"
+    r"what makes (it|this) (special|good)|tell me more)\b",
     re.IGNORECASE,
 )
 

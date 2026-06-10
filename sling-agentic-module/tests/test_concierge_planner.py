@@ -66,3 +66,26 @@ def test_clarify_cap_forces_answer():
     d = decide_turn(_q(raw="bandra", area="Bandra"), message="hmm",
                     has_coords=False, clarify_count=2)
     assert d["mode"] == "ANSWER"
+
+
+def test_pick_question_why_variants():
+    """Fix 1: 'why this?' and similar must be recognised as pick questions so
+    the diner gets 'At X, the must-try is ...' rather than 'What's the vibe?'"""
+    # True — why-about-the-pick patterns
+    assert is_pick_question("Why this?")
+    assert is_pick_question("why this")
+    assert is_pick_question("why it")
+    assert is_pick_question("why here")
+    assert is_pick_question("why recommend")
+    assert is_pick_question("why recommended")
+    assert is_pick_question("why did you pick this")
+    assert is_pick_question("why pick it")
+    assert is_pick_question("why suggest this")
+    assert is_pick_question("why choose it")
+    assert is_pick_question("what makes it special")
+    assert is_pick_question("what makes this good")
+    assert is_pick_question("tell me more")
+    # False — generic "why" unrelated to the on-screen pick
+    assert not is_pick_question("sushi in bandra")
+    assert not is_pick_question("why is mumbai so hot")
+    assert not is_pick_question("why are restaurants so expensive")
