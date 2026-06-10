@@ -52,3 +52,17 @@ export async function locationPermissionGranted() {
     return false
   }
 }
+
+// Returns 'granted' | 'denied' | 'prompt' | 'unknown'.
+// Used by the concierge near-me flow to distinguish a denied permission (where
+// calling requestLocation() is pointless and we should surface settings guidance)
+// from a promptable one (where we should fire the browser permission prompt).
+export async function queryLocationPermissionState() {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.permissions?.query) return 'unknown'
+    const p = await navigator.permissions.query({ name: 'geolocation' })
+    return p.state
+  } catch {
+    return 'unknown'
+  }
+}

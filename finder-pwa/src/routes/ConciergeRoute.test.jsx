@@ -40,10 +40,14 @@ vi.mock('../lib/consent', () => ({
   hasConsent: (k) => ({ ai: true, location: false, analytics: true })[k] || false,
 }))
 // requestLocation is the on-demand GPS prompt; the real near-me regex is reused.
+// queryLocationPermissionState defaults to 'prompt' so all existing tests keep
+// their pre-fix behaviour (requestLocation is called normally).
 const requestLocationMock = vi.fn()
+const queryLocationPermissionStateMock = vi.fn().mockResolvedValue('prompt')
 vi.mock('../lib/geolocate', async (orig) => ({
   ...(await orig()),
   requestLocation: (...a) => requestLocationMock(...a),
+  queryLocationPermissionState: (...a) => queryLocationPermissionStateMock(...a),
 }))
 // Voice dictation — mutable support flag so individual tests drive the mic's
 // presence; startDictation returns a stop fn and exposes the wired handlers.
@@ -92,6 +96,7 @@ beforeEach(() => {
   stopMock.mockReset()
   setConsentMock.mockReset()
   requestLocationMock.mockReset()
+  queryLocationPermissionStateMock.mockReset().mockResolvedValue('prompt')
   startDictationMock.mockReset()
   voiceStopMock.mockReset()
   saveConversationMock.mockReset()
@@ -782,5 +787,135 @@ describe('ConciergeRoute — conversation persistence + new chat', () => {
     const back = screen.getByLabelText('Back to home')
     expect(back).toBeInTheDocument()
     expect(back).toHaveAttribute('href', '/')
+  })
+})
+
+describe('ConciergeRoute — denied location permission is not a silent dead end', () => {
+  function typeAndSend(value) {
+    const input = screen.getByLabelText('Message the concierge')
+    fireEvent.change(input, { target: { value } })
+    fireEvent.click(screen.getByLabelText('Send'))
+  }
+
+  it('denied permission: does NOT call requestLocation, shows the settings guidance note, and still sends', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockResolvedValue(undefined)
+    queryLocationPermissionStateMock.mockResolvedValue('denied')
+    renderRoute()
+
+    typeAndSend('best biryani near me')
+
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    // requestLocation must never be called when the permission is already denied.
+    expect(requestLocationMock).not.toHaveBeenCalled()
+    // The tracking event still fires.
+    expect(trackMock).toHaveBeenCalledWith('concierge_near_me_denied', {})
+    // A friendly settings-guidance note appears in the chat (as an assistant bubble).
+    expect(await screen.findByText(/Location is blocked for this site/)).toBeInTheDocument()
+    // The send still fires — searching without coords.
+    const ctx = sendMock.mock.calls[0][0].context
+    expect(ctx.lat).toBeUndefined()
+    expect(ctx.lng).toBeUndefined()
+  })
+
+  it('prompt permission: requestLocation IS called (existing flow unchanged)', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockResolvedValue(undefined)
+    queryLocationPermissionStateMock.mockResolvedValue('prompt')
+    requestLocationMock.mockResolvedValue({ lat: 19.07, lng: 72.87 })
+    renderRoute()
+
+    typeAndSend('cheap eats near me')
+
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    // prompt state → browser prompt fired → coords captured.
+    expect(requestLocationMock).toHaveBeenCalled()
+    expect(sendMock.mock.calls[0][0].context).toMatchObject({ lat: 19.07, lng: 72.87 })
+    // No settings-guidance note.
+    expect(screen.queryByText(/Location is blocked/)).not.toBeInTheDocument()
+  })
+})
+
+describe('ConciergeRoute — single chip source: card + RefineDeck suppresses fallback chips', () => {
+  it('after a card turn (idle), fallback chips are suppressed (RefineDeck is the affordance)', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    // The turn emits a card + a trailing clarifying question (no LLM chips).
+    // Without the fix this would render BOTH the RefineDeck AND fallback chips.
+    sendMock.mockImplementationOnce(async (_payload, handlers) => {
+      handlers.card?.({ recId: 1, pick: { slug: 'rasile', name: 'Rasile', area: 'Mira Road', bookingUrls: {} } })
+      handlers.token?.({ text: 'Want me to check other areas?' })
+    })
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'biryani in bandra' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    // The card rendered — RefineDeck is present.
+    expect(await screen.findByLabelText('cheaper')).toBeInTheDocument()
+    // No fallback chips because a card turn is the last turn and the turn is idle.
+    expect(screen.queryByText('Bandra')).not.toBeInTheDocument()
+    expect(screen.queryByText('📍 near me')).not.toBeInTheDocument()
+  })
+
+  it('no_match turn after an old card: recovery chips still show (card from previous turn does not suppress)', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    // First turn: delivers a card.
+    sendMock.mockImplementationOnce(async (_payload, handlers) => {
+      handlers.card?.({ recId: 1, pick: { slug: 'rasile', name: 'Rasile', area: 'Mira Road', bookingUrls: {} } })
+    })
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'biryani in bandra' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    await screen.findByLabelText('cheaper')
+
+    // Second turn: no_match — the previous card is still in msgs but this turn has no card.
+    sendMock.mockImplementationOnce(async (_payload, handlers) => {
+      handlers.token?.({ text: "I couldn't find a match for that here." })
+      handlers.no_match?.({})
+    })
+    const input = screen.getByLabelText('Message the concierge')
+    fireEvent.change(input, { target: { value: 'vegan sushi here' } })
+    fireEvent.click(screen.getByLabelText('Send'))
+
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2))
+    // Recovery chips render — this turn had no card, so suppression must not trigger.
+    expect(await screen.findByText('🍽 anything good here')).toBeInTheDocument()
+    expect(screen.getByText('💸 forget the budget')).toBeInTheDocument()
+  })
+
+  it('LLM chips after a card turn always win (never suppressed)', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockImplementationOnce(async (_payload, handlers) => {
+      handlers.card?.({ recId: 1, pick: { slug: 'rasile', name: 'Rasile', area: 'Mira Road', bookingUrls: {} } })
+      handlers.chips?.({ chips: ['try Bandra instead', 'try Andheri instead'] })
+    })
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'biryani' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('try Bandra instead')).toBeInTheDocument()
+    expect(screen.getByText('try Andheri instead')).toBeInTheDocument()
+  })
+
+  it('no-card turn with a clarifying question still shows fallback chips', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockImplementationOnce(async (_payload, handlers) => {
+      handlers.token?.({ text: 'Which area are you in?' })
+    })
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'biryani' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    // No card → fallback chips must still appear.
+    expect(await screen.findByText('Bandra')).toBeInTheDocument()
+    expect(screen.getByText('📍 near me')).toBeInTheDocument()
   })
 })

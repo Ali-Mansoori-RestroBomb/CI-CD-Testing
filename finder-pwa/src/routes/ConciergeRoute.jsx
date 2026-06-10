@@ -13,7 +13,7 @@ import { useGeoCity } from '../hooks/useGeoCity'
 import { useFinderAPI } from '../hooks/useFinderAPI'
 import { track, trackImpressions } from '../lib/track'
 import { aiConsentGranted, getConsent, setConsent, hasConsent } from '../lib/consent'
-import { isNearMeIntent, requestLocation, locationPermissionGranted } from '../lib/geolocate'
+import { isNearMeIntent, requestLocation, locationPermissionGranted, queryLocationPermissionState } from '../lib/geolocate'
 import { isVoiceSupported, startDictation } from '../lib/voice'
 import { loadConversation, saveConversation, clearConversation } from '../lib/conciergeStorage'
 import { fallbackChips, isClarifyingQuestion } from '../lib/chatChips'
@@ -315,17 +315,32 @@ function ConciergeChat() {
     // persist location consent and fire the browser permission prompt on demand.
     // Coords are remembered for the session so follow-ups stay proximity-aware.
     if (isNearMeIntent(t) && !sessionGeoRef.current) {
-      const c = getConsent()
-      if (c && !c.location) setConsent({ ...c, location: true })   // the tap is the consent
-      const loc = await requestLocation()                          // triggers the prompt
-      if (loc) {
-        sessionGeoRef.current = loc
-        track('concierge_near_me_located', {})
-      } else {
-        // Denied / failed: send anyway. The concierge's LOCATION-REQUIRED rule
-        // then asks for a specific area (its propose_replies area chips), so the
-        // search never silently falls back to a global, Mira-biased result set.
+      const permState = await queryLocationPermissionState()
+      if (permState === 'denied') {
+        // Permission already denied — requestLocation() can't prompt. Surface
+        // settings guidance as an assistant note BEFORE the user bubble, then
+        // continue sending without coords (the concierge will ask for an area).
         track('concierge_near_me_denied', {})
+        setMsgs(m => [
+          ...m,
+          {
+            role: 'assistant',
+            content: '📍 Location is blocked for this site — to use near me, allow location for restrofinder.com in your browser settings (iPhone: Settings → Safari → Location). I\'ll search without it for now.',
+          },
+        ])
+      } else {
+        // 'prompt' | 'granted' | 'unknown' — fire the browser prompt (or use the
+        // already-granted coords). The tap itself is the DPDP location consent.
+        const c = getConsent()
+        if (c && !c.location) setConsent({ ...c, location: true })   // the tap is the consent
+        const loc = await requestLocation()                          // triggers the prompt
+        if (loc) {
+          sessionGeoRef.current = loc
+          track('concierge_near_me_located', {})
+        } else {
+          // Prompt was dismissed or position unavailable — send without coords.
+          track('concierge_near_me_denied', {})
+        }
       }
     }
 
@@ -448,14 +463,23 @@ function ConciergeChat() {
   const lastMsg = msgs[msgs.length - 1]
   const lastAssistantText = (lastMsg && lastMsg.role === 'assistant' && !lastMsg.card) ? (lastMsg.content || '') : ''
   const lastAssistantIsQuestion = isClarifyingQuestion(lastAssistantText, { streaming })
-  // Precedence: the LLM's own chips → no-match recovery chips → the generic
-  // clarifying-question fallback. (Recovery chips persist past the streaming end
-  // until the diner's next turn clears them.)
+  // Single chip source: when the CURRENT turn produced a card and the turn is
+  // idle, RefineDeck is the refinement affordance — suppress fallback and
+  // recovery chips so they don't double up. LLM-emitted chips are always kept
+  // (they're intentional). "The current turn produced a card" is detected by the
+  // card being the second-to-last message (cards are spliced just before the
+  // trailing assistant text bubble). A no_match follow-up has no card insertion,
+  // so its second-to-last message is the user bubble → recovery chips still show.
+  const lastTurnHasCard = !streaming && msgs.length >= 2 && Boolean(msgs[msgs.length - 2]?.card)
+  // Precedence: the LLM's own chips → (no-match recovery chips | fallback) unless
+  // the last turn already delivered a card (RefineDeck covers that affordance).
   const shownChips = chips.length
     ? chips
-    : (recoveryChips.length
-        ? recoveryChips
-        : (lastAssistantIsQuestion ? fallbackChips(lastAssistantText) : []))
+    : lastTurnHasCard
+      ? []
+      : (recoveryChips.length
+          ? recoveryChips
+          : (lastAssistantIsQuestion ? fallbackChips(lastAssistantText) : []))
 
   // RefineDeck (🎲 different · 💸 cheaper · 🕯 cozier · 🔥 livelier) sits under the
   // latest result once a pick has been shown and the turn is idle. baseQuery is

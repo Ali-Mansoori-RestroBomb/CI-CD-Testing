@@ -320,7 +320,7 @@
      Sits clear of the chips/composer + the iOS home indicator (safe-area), and
      rises with the keyboard (--kb-inset) so it never hides behind the composer. */
   .concierge-jump {
-    bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px) + var(--kb-inset, 0px));
+    bottom: calc(7.5rem + env(safe-area-inset-bottom, 0px) + var(--kb-inset, 0px));
     animation: jumpIn 0.18s ease-out both;
   }
 
