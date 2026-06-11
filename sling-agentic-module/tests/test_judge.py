@@ -12,40 +12,45 @@ CANDS = [
      "rating": 4.4, "reviews": 100, "price_tier": 2}
     for i, s in enumerate(["a", "b", "c", "d"])
 ]
+# id contract: candidates are 1..4 in the digest; slugs never reach the model.
 
 
 def setup_function(_fn):
     _CACHE.clear()
 
 
-def test_digest_contains_no_free_text_fields():
+def test_digest_is_id_keyed_and_slug_free():
     d = build_digest({"intent": "sushi"}, CANDS)
     assert "review_text" not in str(d).lower()
-    # digest carries only the whitelisted evidence fields per candidate
+    assert "slug" not in str(d)            # token-lean id contract
+    assert [c["id"] for c in d["candidates"]] == [1, 2, 3, 4]
     assert set(d["candidates"][0].keys()) <= {
-        "slug", "score", "distance_km", "tags", "rating", "reviews", "price_tier",
+        "id", "score", "distance_km", "tags", "rating", "reviews", "price_tier",
     }
 
 
 def test_valid_verdict_reorders_within_set():
-    v = {"order": ["b", "a", "c", "d"], "hero": "b", "reasons": {"b": "closest fit"}}
+    v = {"order": [2, 1, 3, 4], "hero": 2, "reasons": {"2": "closest fit"}}
     assert validate_verdict(v, CANDS) is True
+    # string ids (JSON keys) accepted too
+    v2 = {"order": ["2", "1", "3", "4"], "hero": "2", "reasons": {}}
+    assert validate_verdict(v2, CANDS) is True
 
 
-def test_verdict_with_foreign_slug_rejected():
-    v = {"order": ["z", "a", "b", "c"], "hero": "z", "reasons": {}}
+def test_verdict_with_foreign_id_rejected():
+    v = {"order": [9, 1, 2, 3], "hero": 9, "reasons": {}}
     assert validate_verdict(v, CANDS) is False
 
 
-def test_verdict_missing_slug_rejected():
-    v = {"order": ["a", "b", "c"], "hero": "a", "reasons": {}}  # 'd' dropped
+def test_verdict_missing_id_rejected():
+    v = {"order": [1, 2, 3], "hero": 1, "reasons": {}}  # 4 dropped
     assert validate_verdict(v, CANDS) is False
 
 
 def test_late_llm_means_deterministic():
     async def slow_llm(_digest):
         await asyncio.sleep(2)
-        return {"order": ["d", "c", "b", "a"], "hero": "d", "reasons": {}}
+        return {"order": [4, 3, 2, 1], "hero": 4, "reasons": {}}
     out = asyncio.run(judge_rerank({"intent": "x"}, CANDS, call_llm=slow_llm,
                                    deadline_s=0.05))
     assert out is None
@@ -72,21 +77,21 @@ def test_valid_verdict_returned_and_cached():
 
     async def good_llm(_digest):
         calls["n"] += 1
-        return {"order": ["b", "a", "c", "d"], "hero": "b", "reasons": {"b": "fit"}}
+        return {"order": [2, 1, 3, 4], "hero": 2, "reasons": {"2": "fit"}}
 
     out1 = asyncio.run(judge_rerank({"intent": "x"}, CANDS, call_llm=good_llm,
                                     deadline_s=1.0))
     out2 = asyncio.run(judge_rerank({"intent": "x"}, CANDS, call_llm=good_llm,
                                     deadline_s=1.0))
-    assert out1 == out2 and out1["hero"] == "b"
+    assert out1 == out2 and out1["hero"] == 2
     assert calls["n"] == 1   # second call served from the day cache
 
 
 def test_parse_verdict_text_rejects_prose_accepts_json():
     from src.services.finder.judge_llm import _parse_verdict
     assert _parse_verdict("Sorry, I think B is best!") is None
-    assert _parse_verdict('{"order": ["b","a"], "hero": "b", "reasons": {}}') == {
-        "order": ["b", "a"], "hero": "b", "reasons": {},
+    assert _parse_verdict('{"order": [2, 1], "hero": 2, "reasons": {}}') == {
+        "order": [2, 1], "hero": 2, "reasons": {},
     }
     # tolerate a fenced block (models love fences)
-    assert _parse_verdict('```json\n{"order": ["a"], "hero": "a", "reasons": {}}\n```') is not None
+    assert _parse_verdict('```json\n{"order": [1], "hero": 1, "reasons": {}}\n```') is not None

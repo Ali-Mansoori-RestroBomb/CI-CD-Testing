@@ -10,11 +10,12 @@ import re
 
 _SYSTEM = (
     "You are a re-ranking judge for a Mumbai restaurant finder. You receive a "
-    "diner intent and N candidates with derived evidence (tags, score, distance "
-    "km, rating, review count, price tier). Reorder them best-first for THIS "
-    "intent. You MUST use every slug exactly once and MUST NOT add any. Reply "
-    "ONLY with JSON: {\"order\": [slugs best-first], \"hero\": slug, "
-    "\"reasons\": {slug: one-line reason}} with reasons for the top 3 only."
+    "diner intent and N candidates (each with an integer id) with derived "
+    "evidence (tags, score, distance km, rating, review count, price tier). "
+    "Reorder them best-first for THIS intent. You MUST use every id exactly "
+    "once and MUST NOT add any. Reply ONLY with JSON: "
+    "{\"order\": [ids best-first], \"hero\": id, "
+    "\"reasons\": {id: one-line reason}} with reasons for the top 3 only."
 )
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
@@ -41,7 +42,7 @@ async def call_judge_llm(digest: dict) -> dict | None:
     user = json.dumps(digest, default=str)
 
     def _call() -> str:
-        return complete(_SYSTEM, user, max_tokens=300, model=model)
+        return complete(_SYSTEM, user, max_tokens=400, model=model)
 
     text = await asyncio.to_thread(_call)
     return _parse_verdict(text)

@@ -26,33 +26,49 @@ DEADLINE_S = float(os.environ.get("JUDGE_DEADLINE_S", "0.6"))
 # (rotation is likewise day-seeded). Server-lifetime dict; restarts clear it.
 _CACHE: dict = {}
 
-_DIGEST_FIELDS = ("slug", "score", "distance_km", "tags", "rating", "reviews",
+_DIGEST_FIELDS = ("score", "distance_km", "tags", "rating", "reviews",
                   "price_tier")
 
 
 def build_digest(intent: dict, candidates: list[dict]) -> dict:
     """Compact, injection-safe judge input: the diner intent + per-candidate
-    whitelisted evidence fields. Anything not in _DIGEST_FIELDS never reaches
+    whitelisted evidence fields, keyed by a 1-based `id` (NOT the slug —
+    50-char slugs blew the output token budget and slowed the verdict; ids
+    keep the reply ~30 tokens). Anything not in _DIGEST_FIELDS never reaches
     the model."""
     return {
         "intent": intent,
-        "candidates": [{k: c.get(k) for k in _DIGEST_FIELDS} for c in candidates],
+        "candidates": [
+            {"id": i + 1, **{k: c.get(k) for k in _DIGEST_FIELDS}}
+            for i, c in enumerate(candidates)
+        ],
     }
 
 
+def _as_id(x) -> int | None:
+    try:
+        return int(x)
+    except (TypeError, ValueError):
+        return None
+
+
 def validate_verdict(v, candidates: list[dict]) -> bool:
-    """A verdict must use every candidate slug exactly once, pick the hero
-    from the set, and carry a reasons dict. Anything else is rejected and the
-    deterministic order stands."""
+    """A verdict must use every candidate id (1..N) exactly once, pick the
+    hero from the set, and carry a reasons dict. Anything else is rejected
+    and the deterministic order stands. Ids arrive as ints or strings (JSON
+    object keys are strings) — both accepted."""
     if not isinstance(v, dict):
         return False
-    slugs = {c["slug"] for c in candidates}
+    want = set(range(1, len(candidates) + 1))
     order = v.get("order")
+    if not isinstance(order, list):
+        return False
+    ids = [_as_id(x) for x in order]
     return (
-        isinstance(order, list)
-        and set(order) == slugs
-        and len(order) == len(slugs)
-        and v.get("hero") in slugs
+        None not in ids
+        and set(ids) == want
+        and len(ids) == len(want)
+        and _as_id(v.get("hero")) in want
         and isinstance(v.get("reasons"), dict)
     )
 

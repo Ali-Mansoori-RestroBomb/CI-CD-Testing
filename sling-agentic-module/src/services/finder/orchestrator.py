@@ -1547,7 +1547,6 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
             and not no_llm and ranked):
         from src.services.finder.judge import judge_rerank
         _digest_cands = [{
-            "slug": r.get("finderSlug"),
             "score": round((r.get("_score") or {}).get("score") or 0.0, 3),
             "distance_km": (r.get("_score") or {}).get("distance_km"),
             "tags": (((r.get("attributes") or {}).get("derived") or {}).get("categories")
@@ -1563,13 +1562,21 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
             _digest_cands,
         )
         if _verdict:
-            _by_slug = {r.get("finderSlug"): r for r in ranked[:10]}
-            _judged = [_by_slug[s] for s in _verdict["order"] if s in _by_slug]
-            _hero_doc = _by_slug.get(_verdict["hero"])
-            if _hero_doc is not None:
-                _judged = [_hero_doc] + [d for d in _judged if d is not _hero_doc]
+            # Verdict uses 1-based candidate ids (token-lean contract) — map
+            # back to the docs, hero first; reasons re-keyed by slug for the
+            # response/receipts.
+            _top = ranked[:10]
+            _ids = [int(x) for x in _verdict["order"]]
+            _judged = [_top[i - 1] for i in _ids if 1 <= i <= len(_top)]
+            _hero_doc = _top[int(_verdict["hero"]) - 1]
+            _judged = [_hero_doc] + [d for d in _judged if d is not _hero_doc]
             ranked = _judged + ranked[10:]
-            _judge_reasons = _verdict.get("reasons") or None
+            _reasons_by_slug = {
+                _top[int(k) - 1].get("finderSlug"): str(v)
+                for k, v in (_verdict.get("reasons") or {}).items()
+                if str(k).isdigit() and 1 <= int(k) <= len(_top)
+            }
+            _judge_reasons = _reasons_by_slug or None
 
     top = ranked[0]
     top_score_val = top["_score"]["score"]
