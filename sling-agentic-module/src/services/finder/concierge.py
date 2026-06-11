@@ -255,6 +255,26 @@ async def run_concierge(message, history, context, device_id, session_id):
     # CHAT only emits starter chips and DELIBERATELY falls through to the LLM
     # loop below for the warm chit-chat reply. Any error degrades to the LLM
     # loop too — v2 is never allowed to hard-fail a turn.
+    # ── Concierge v3 — LLM-first turn handling (spec §6) ──────────────────
+    # Runs BEFORE v2: the LLM classifies + answers the turn with the session
+    # ledger (numbered rail, sticky axes, register mirroring). Owns answer/chat
+    # turns via the __v3_done__ sentinel; search/refine turns fall through so
+    # the deterministic pipeline (v2 below) runs the actual search. Any error
+    # falls through too — v3 can never hard-fail a turn.
+    if _os.environ.get("FINDER_CONCIERGE_V3") == "1":
+        _v3_emitted_done = False
+        try:
+            async for ev in _run_concierge_v3(message, history, context, device_id, session_id):
+                if isinstance(ev, dict) and ev.get("event") == "__v3_done__":
+                    _v3_emitted_done = True
+                    continue
+                yield ev
+        except Exception as e:
+            log.warning("concierge_v3 failed, falling through: %s", e)
+            _v3_emitted_done = False
+        if _v3_emitted_done:
+            return
+
     if _os.environ.get("FINDER_CONCIERGE_V2") == "1":
         _v2_emitted_done = False
         try:
@@ -766,3 +786,186 @@ def _lc_propose(message: str, chips: list[str]) -> str:
     spicier / keep it veg). `message` is your short question or comment; `chips`
     are 2-4 short tap options. This ends your turn and waits for the diner."""
     return ""  # executed inline in run_concierge
+
+
+# ── Concierge v3 — LLM-first turn handling (spec §6) ──────────────────────────
+# Inverts v2's order: every turn goes to the LLM FIRST with the session ledger
+# (sticky axes + the rail as a NUMBERED list + rejected slugs); the LLM decides
+# what the turn IS and answers like a friend. The rules path survives only as
+# the fallback (LLM down / invalid output). Search itself stays the
+# deterministic pipeline — the LLM talks, the pipeline ranks.
+
+
+def detect_register(text: str) -> str:
+    """'hinglish' | 'english' — reuses the proven lexicon heuristic."""
+    from src.services.finder.concierge_llm import _looks_hinglish
+    return "hinglish" if _looks_hinglish(text or "") else "english"
+
+
+_SYS_V3 = (
+    "You are RestroFinder's concierge — a warm, sharp friend who knows Mumbai's "
+    "food scene. You receive the diner's message plus a session LEDGER: known "
+    "axes (area, mood, dietary, budget), a NUMBERED rail of places already shown "
+    "(1..N with evidence), and rejected slugs.\n"
+    "Decide what this turn IS and reply ONLY with JSON, one of:\n"
+    '  {"act":"answer_about_place","slug":"<slug from the rail>","text":"<2-3 warm '
+    "sentences answering the diner's question about that place, grounded ONLY in "
+    'the rail data provided — if the data does not say, admit it and point at the card>"}\n'
+    '  {"act":"search","query":"<the food/place ask, self-contained>","area":"<area or null>",'
+    '"mood":"<mood or null>"}\n'
+    '  {"act":"chat","text":"<short friendly reply>"}\n'
+    "Rules: positional words (1st/pehla, 2nd/doosra, ...) refer to the numbered "
+    "rail. NEVER invent dishes, prices, or facts not in the ledger. NEVER re-ask "
+    "for an axis the ledger already has. Mirror the diner's language register "
+    "({register}): Hinglish in -> Hinglish out (Latin script, natural mix), "
+    "English in -> English out. No markdown, no prose outside the JSON."
+)
+
+_V3_ACTS = {"answer_about_place", "search", "refine", "chat"}
+
+
+def _v3_user_payload(message: str, ledger: dict, history) -> str:
+    import json as _json
+    rail = [
+        {"n": i + 1, "slug": e.get("slug"), "name": e.get("name"),
+         "tags": e.get("tags"), "rating": e.get("rating"),
+         "distance_km": e.get("distance_km")}
+        for i, e in enumerate((ledger.get("rail") or [])[:5])
+        if isinstance(e, dict)
+    ]
+    hist = []
+    for t in (history or [])[-4:]:
+        role = t.get("role") if isinstance(t, dict) else getattr(t, "role", "")
+        content = t.get("content") if isinstance(t, dict) else getattr(t, "content", "")
+        if content:
+            hist.append({"role": role, "content": str(content)[:200]})
+    return _json.dumps({
+        "message": message,
+        "ledger": {
+            "area": ledger.get("area"), "mood": ledger.get("mood"),
+            "dietary": ledger.get("dietary"), "budget": ledger.get("budget"),
+            "rail": rail, "rejected": ledger.get("rejected") or [],
+        },
+        "history": hist,
+    }, default=str)
+
+
+def _v3_validate(out, ledger: dict):
+    """Strict act validation; anti-hallucination: answer slugs must come from
+    the rail. Returns the dict or None."""
+    if not isinstance(out, dict) or out.get("act") not in _V3_ACTS:
+        return None
+    act = out["act"]
+    if act == "answer_about_place":
+        slugs = {e.get("slug") for e in (ledger.get("rail") or []) if isinstance(e, dict)}
+        if out.get("slug") not in slugs or not (out.get("text") or "").strip():
+            return None
+    elif act in ("search", "refine"):
+        if not (out.get("query") or "").strip():
+            return None
+    elif act == "chat":
+        if not (out.get("text") or "").strip():
+            return None
+    return out
+
+
+def _v3_rules_fallback(message: str, ledger: dict):
+    """LLM down/invalid → a deterministic act so the turn is never dead.
+    Positional/pick questions answer about the place (text=None → the caller
+    grounds via _pick_qa_answer); anything else routes to search/clarify via
+    the v2 machinery (no sentinel → run_concierge falls through)."""
+    from src.services.finder.concierge_planner import is_pick_question
+    from src.services.finder.session import resolve_position
+    slug = resolve_position(ledger, message)
+    if slug:
+        return {"act": "answer_about_place", "slug": slug, "text": None}
+    if (ledger.get("rail") and is_pick_question(message)):
+        first = (ledger["rail"][0] or {}).get("slug") if ledger.get("rail") else None
+        if first:
+            return {"act": "answer_about_place", "slug": first, "text": None}
+    return {"act": "search", "query": message}
+
+
+async def route_turn_v3(message: str, session_id: str | None = None,
+                        ledger: dict | None = None, *, call_llm=None):
+    """One turn → a validated act dict. LLM-first; rules fallback; never raises."""
+    led = ledger or {}
+    register = detect_register(message)
+
+    async def _default_llm(prompt_user: str):
+        from src.services.finder.llm_client import complete
+        import os as __os
+        model = __os.environ.get("CONCIERGE_V3_MODEL") or None
+        sys_prompt = _SYS_V3.replace("{register}", register)
+
+        def _call():
+            return complete(sys_prompt, prompt_user, max_tokens=400, model=model)
+        text = await asyncio.to_thread(_call)
+        from src.services.finder.judge_llm import _parse_verdict as _parse_json
+        return _parse_json(text)
+
+    llm = call_llm or _default_llm
+    try:
+        out = await llm(_v3_user_payload(message, led, None))
+    except Exception:
+        out = None
+    valid = _v3_validate(out, led)
+    if valid:
+        valid["register"] = register
+        return valid
+    fb = _v3_rules_fallback(message, led)
+    fb["register"] = register
+    return fb
+
+
+async def _run_concierge_v3(message, history, context, device_id, session_id):
+    """v3 turn runner: emits SSE + the `__v3_done__` sentinel when it fully
+    owns the turn (answer/chat). search/refine acts merge axes into the ledger
+    and FALL THROUGH (no sentinel) so the v2/v1 machinery runs the search with
+    its full transparency + card pipeline."""
+    from src.services.finder.session import get_ledger, update_ledger
+
+    ctx = context or {}
+    ledger = await get_ledger(session_id)
+    # The PWA's shownPicks is the authoritative latest rail — adopt it.
+    shown = ctx.get("shownPicks") or []
+    if shown:
+        ledger = await update_ledger(
+            session_id,
+            rail=[{"slug": p.get("slug"), "name": p.get("name")} for p in shown],
+        )
+    register = detect_register(message)
+    out = await route_turn_v3(message, session_id, ledger)
+
+    if out["act"] == "answer_about_place":
+        text = (out.get("text") or "").strip()
+        if not text:
+            # rules-fallback grounding: answer from the place's own enrichment
+            try:
+                from src.services.finder.locations import _db as _ldb
+                raw = await _ldb().finderrestaurants.find_one({"finderSlug": out["slug"]})
+                name = next((e.get("name") for e in (ledger.get("rail") or [])
+                             if isinstance(e, dict) and e.get("slug") == out["slug"]), None)
+                text = _pick_qa_answer(raw, name, message)
+            except Exception as _e:
+                log.warning("v3 pick grounding failed: %s", _e)
+                text = "Tap the card for its menu and details."
+        yield sse_event("token", {"text": text})
+        yield sse_event("done", {})
+        yield {"event": "__v3_done__"}
+        return
+
+    if out["act"] == "chat":
+        yield sse_event("token", {"text": out["text"]})
+        yield sse_event("done", {})
+        yield {"event": "__v3_done__"}
+        return
+
+    # search / refine — persist any axes the LLM extracted, then fall through
+    # (no sentinel): the deterministic pipeline owns the actual ranking.
+    try:
+        await update_ledger(session_id, area=out.get("area"), mood=out.get("mood"),
+                            register=register)
+    except Exception:
+        pass
+    return

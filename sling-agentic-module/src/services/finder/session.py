@@ -396,3 +396,79 @@ async def append_to_session(
     except Exception:
         # Session persistence is a nice-to-have, never block on failure
         pass
+
+
+# ── Conversation ledger (spec §6.2) ───────────────────────────────────────────
+# One per-session state object the LLM-first concierge reads+writes every turn:
+# area/coords/dietary/mood/budget/register + the shown rail as a NUMBERED list
+# with slugs + rejected slugs. Pure merge/resolve cores (unit-testable, no DB)
+# with thin async Mongo wrappers on the session doc's `ledger` key.
+
+_LEDGER_AXES = ("area", "coords", "dietary", "mood", "budget", "register", "hero")
+
+# Ordinal references — English + Hinglish — to a numbered rail position.
+_ORDINALS: list[tuple[re.Pattern, int]] = [
+    (re.compile(r"\b(1st|first|pehl[ae]|number\s*1|#1)\b", re.I), 0),
+    (re.compile(r"\b(2nd|second|doosr[ae]|dusr[ae]|number\s*2|#2)\b", re.I), 1),
+    (re.compile(r"\b(3rd|third|teesr[ae]|tisr[ae]|number\s*3|#3)\b", re.I), 2),
+    (re.compile(r"\b(4th|fourth|chauth[ae]|number\s*4|#4)\b", re.I), 3),
+    (re.compile(r"\b(5th|fifth|paanchv[ae]|number\s*5|#5)\b", re.I), 4),
+]
+
+
+def merge_ledger(prev: dict | None, **fields) -> dict:
+    """Pure ledger merge: None/empty never erases a set axis; `rail` replaces;
+    `rejected` appends-dedup. Returns a NEW dict."""
+    led = dict(prev or {})
+    for k, v in fields.items():
+        if k == "rail":
+            if v is not None:
+                led["rail"] = list(v)
+        elif k == "rejected":
+            if v:
+                seen = list(led.get("rejected") or [])
+                for s in v:
+                    if s and s not in seen:
+                        seen.append(s)
+                led["rejected"] = seen
+        elif v is not None and v != "" and v != []:
+            led[k] = v
+    return led
+
+
+def resolve_position(ledger: dict | None, text: str) -> str | None:
+    """'what's best in the 1st spot' / '2nd wala kaisa hai' / 'woh pehla one'
+    -> the slug at that position in the ledger's numbered rail; None when no
+    rail or no ordinal reference."""
+    rail = (ledger or {}).get("rail") or []
+    if not rail or not text:
+        return None
+    for pat, idx in _ORDINALS:
+        if pat.search(text):
+            if idx < len(rail):
+                entry = rail[idx]
+                return entry.get("slug") if isinstance(entry, dict) else entry
+            return None
+    return None
+
+
+async def get_ledger(session_id: str | None) -> dict:
+    doc = await get_session(session_id)
+    return (doc or {}).get("ledger") or {}
+
+
+async def update_ledger(session_id: str | None, **fields) -> dict:
+    """Merge fields into the session ledger (best-effort persistence; the
+    merged dict is returned either way so the turn can proceed)."""
+    led = merge_ledger(await get_ledger(session_id), **fields)
+    if session_id:
+        try:
+            await _db().finder_sessions.update_one(
+                {"sessionId": session_id},
+                {"$set": {"ledger": led, "updatedAt": datetime.utcnow()}},
+                upsert=True,
+            )
+        except Exception as e:
+            import logging
+            logging.getLogger("finder.session").warning("update_ledger failed: %s", e)
+    return led

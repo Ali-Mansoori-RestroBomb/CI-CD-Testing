@@ -13,10 +13,10 @@ export function timeAwareGreeting(hour = new Date().getHours()) {
 
 // A short, opinionated set of openers. Tapping one starts the conversation.
 export const STARTER_PROMPTS = [
-  'romantic dinner in bandra',
-  'cheap eats near me',
-  'best biryani',
-  'rooftop drinks',
+  'sasta pizza aas-paas 🍕',
+  'date night in bandra under ₹1500',
+  'best biryani near me',
+  'group ke saath decide karna hai?',
 ]
 
 export function StarterPrompts({ onPick, disabled = false }) {

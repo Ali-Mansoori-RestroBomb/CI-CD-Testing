@@ -346,11 +346,12 @@ describe('ConciergeRoute — rich empty-state (time-aware greeting + starters)',
     getMock.mockResolvedValue({ results: [] })
     renderRoute(['/chat'])
 
-    // The four opinionated starters render as tappable chips.
-    expect(await screen.findByText('romantic dinner in bandra')).toBeInTheDocument()
-    expect(screen.getByText('cheap eats near me')).toBeInTheDocument()
-    expect(screen.getByText('best biryani')).toBeInTheDocument()
-    expect(screen.getByText('rooftop drinks')).toBeInTheDocument()
+    // The four opinionated starters render as tappable chips (Hinglish+English,
+    // spec §6.5 guideway).
+    expect(await screen.findByText('sasta pizza aas-paas 🍕')).toBeInTheDocument()
+    expect(screen.getByText('date night in bandra under ₹1500')).toBeInTheDocument()
+    expect(screen.getByText('best biryani near me')).toBeInTheDocument()
+    expect(screen.getByText('group ke saath decide karna hai?')).toBeInTheDocument()
   })
 
   it('tapping a starter sends it to the concierge and hides the starters', async () => {
@@ -358,11 +359,11 @@ describe('ConciergeRoute — rich empty-state (time-aware greeting + starters)',
     sendMock.mockResolvedValue(undefined)
     renderRoute(['/chat'])
 
-    const starter = await screen.findByText('best biryani')
+    const starter = await screen.findByText('best biryani near me')
     fireEvent.click(starter)
 
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
-    expect(sendMock.mock.calls[0][0]).toMatchObject({ message: 'best biryani' })
+    expect(sendMock.mock.calls[0][0]).toMatchObject({ message: 'best biryani near me' })
     // Conversation started → starters gone.
     await waitFor(() => expect(screen.queryByText('rooftop drinks')).not.toBeInTheDocument())
   })

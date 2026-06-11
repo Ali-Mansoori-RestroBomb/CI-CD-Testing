@@ -20,6 +20,7 @@ import { isVoiceSupported, startDictation } from '../lib/voice'
 import { loadConversation, saveConversation, clearConversation } from '../lib/conciergeStorage'
 import { fallbackChips, isClarifyingQuestion } from '../lib/chatChips'
 import { finderStorage } from '../storage/finderStorage'
+import { nextTip } from '../lib/guideway'
 
 // Friendly, rotating "thinking" cues shown on the placeholder bubble while a
 // turn is in-flight but no tokens have arrived yet — anything but a bare "…".
@@ -426,9 +427,12 @@ function ConciergeChat() {
             ...((rec.backups || []).filter(b => b?.slug).map(b => ({ slug: b.slug, name: b.name }))),
           ]
         }
+        // First-rail guideway tip (spec §6.5) — fires exactly once ever.
+        const railTip = rec?.pick ? nextTip('first_rail') : null
         setMsgs(m => {
           const c = [...m]
           c.splice(Math.max(0, c.length - 1), 0, { role: 'assistant', card: rec })
+          if (railTip) c.splice(c.length - 1, 0, { role: 'assistant', content: railTip })
           return c
         })
       },
@@ -506,6 +510,19 @@ function ConciergeChat() {
   const lastTurnHasCard = !streaming && msgs.length >= 2 && Boolean(msgs[msgs.length - 2]?.card)
   // Precedence: the LLM's own chips → (no-match recovery chips | fallback) unless
   // the last turn already delivered a card (RefineDeck covers that affordance).
+  // 'kaise use karein?' (spec §6.5): the guideway's recall affordance — taps
+  // append the example asks locally, no LLM round-trip. Detected here, before
+  // the chip text would otherwise be sent as a turn.
+  const HELP_CHIP = 'kaise use karein? 💡'
+  function handleChipTap(text) {
+    if (text === HELP_CHIP) {
+      setMsgs(m => [...m, { role: 'assistant', content:
+        "easy — bas type karo jaise: 'sasta pizza aas-paas', 'date night in Bandra under ₹1500', 'group ke saath decide karna hai'. Cards aane ke baad swipe karo, ya poochho 'why this?' / '2nd wala kaisa hai?' 👌" }])
+      return
+    }
+    sendMessage(text)
+  }
+
   const shownChips = chips.length
     ? chips
     : lastTurnHasCard
@@ -650,7 +667,9 @@ function ConciergeChat() {
         })()}
         onEdit={(axis) => setInput(axis === 'area' ? 'change area to ' : `change ${axis} to `)}
       />
-      <ChipRow chips={shownChips} onTap={sendMessage} disabled={streaming} />
+      {/* help recall only on idle non-card turns — after a card the
+          RefineDeck is the single affordance (chip discipline, ff47abc9) */}
+      <ChipRow chips={shownChips.length ? shownChips : (!lastTurnHasCard && msgs.length > 1 ? [HELP_CHIP] : [])} onTap={handleChipTap} disabled={streaming} />
       {suggestions.length > 0 && input.trim() && !streaming && (
         <SearchSuggestions suggestions={suggestions} onPick={pickSuggestion} />
       )}
