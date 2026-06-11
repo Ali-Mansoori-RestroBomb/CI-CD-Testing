@@ -304,11 +304,13 @@ function ConciergeChat() {
       if (data?.pick) {
         setMsgs(m => [...m, { role: 'assistant', card: data },
                       { role: 'assistant', content: 'further out, but worth it 👇' }])
-      } else {
-        setMsgs(m => [...m, { role: 'assistant', content: "couldn't find anything further out that's genuinely worth the trip." }])
+        // the new rail lands below the fold — take the diner to it
+        requestAnimationFrame(() => scrollToBottom?.())
+        return 1 + (data.backups?.length || 0)
       }
-    } catch {
-      setMsgs(m => [...m, { role: 'assistant', content: "couldn't widen right now — give it another tap." }])
+      return 0                       // the CTA card shows the empty state
+    } catch (e) {
+      throw e                        // the CTA card shows tap-to-retry
     }
   }
 

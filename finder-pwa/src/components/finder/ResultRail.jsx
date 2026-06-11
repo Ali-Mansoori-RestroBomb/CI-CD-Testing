@@ -30,6 +30,19 @@ export function ResultRail({ picks = [], tierLabel, widenAvailable, onWiden, onM
   const railRef = useRef(null)
   // 'idle' | 'loading' | 'done' (no more results) | 'error'
   const [moreState, setMoreState] = useState('idle')
+  // widen CTA: same protocol — onWiden returns the appended count
+  const [widenState, setWidenState] = useState('idle')
+
+  async function handleWidenTap() {
+    if (widenState === 'loading' || widenState === 'done') return
+    setWidenState('loading')
+    try {
+      const appended = await onWiden()
+      setWidenState(appended > 0 ? 'done' : 'empty')
+    } catch {
+      setWidenState('error')
+    }
+  }
 
   async function handleMoreTap() {
     if (moreState === 'loading' || moreState === 'done') return
@@ -143,16 +156,27 @@ export function ResultRail({ picks = [], tierLabel, widenAvailable, onWiden, onM
         {/* Widen CTA card — same snap dimensions, dimmer treatment */}
         {widenAvailable && (
           <button
-            onClick={onWiden}
-            className="w-[72vw] max-w-[300px] h-[480px] shrink-0 snap-center rounded-2xl bg-canvas-700/50 overflow-hidden flex flex-col items-center justify-center gap-3 px-6 text-center"
+            onClick={handleWidenTap}
+            disabled={widenState === 'loading' || widenState === 'done'}
+            className="w-[72vw] max-w-[300px] h-[480px] shrink-0 snap-center rounded-2xl bg-canvas-700/50 overflow-hidden flex flex-col items-center justify-center gap-3 px-6 text-center disabled:opacity-70"
             style={{ border: '1px solid rgba(124,255,178,0.15)' }}
           >
-            <span className="text-3xl">🌍</span>
+            <span className="text-3xl" aria-hidden>
+              {widenState === 'loading' ? '⏳' : widenState === 'done' ? '👇' : '🌍'}
+            </span>
             <p className="font-mono text-micro uppercase tracking-[0.14em] text-cream-dim leading-relaxed">
-              that's everything genuinely here
+              {widenState === 'loading' ? 'checking further out…'
+                : widenState === 'done' ? 'found some — they\u2019re right below'
+                : widenState === 'empty' ? 'nothing further out is genuinely worth it'
+                : widenState === 'error' ? 'that didn\u2019t go through'
+                : "that's everything genuinely here"}
             </p>
             <p className="font-mono text-micro uppercase tracking-[0.14em] text-acid">
-              see places worth a trip?
+              {widenState === 'loading' ? '…'
+                : widenState === 'done' ? 'scroll down ↓'
+                : widenState === 'error' ? 'tap to retry'
+                : widenState === 'empty' ? 'tweak the ask instead?'
+                : 'see places worth a trip?'}
             </p>
           </button>
         )}

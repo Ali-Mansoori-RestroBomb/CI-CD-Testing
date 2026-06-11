@@ -268,6 +268,15 @@ async def run_concierge(message, history, context, device_id, session_id):
                 if isinstance(ev, dict) and ev.get("event") == "__v3_done__":
                     _v3_emitted_done = True
                     continue
+                if isinstance(ev, dict) and ev.get("event") == "__v3_search__":
+                    # The router composed a self-contained search from the
+                    # conversation (consent turns: "yes please" -> the offered
+                    # ask). The downstream parser must see THAT, not the raw
+                    # consent words.
+                    _q, _a = ev.get("query") or "", ev.get("area") or ""
+                    if _q:
+                        message = f"{_q} in {_a}" if (_a and _a.lower() not in _q.lower()) else _q
+                    continue
                 yield ev
         except Exception as e:
             log.warning("concierge_v3 failed, falling through: %s", e)
@@ -820,8 +829,14 @@ _SYS_V3 = (
     '  {"act":"chat","text":"<short friendly reply>"}\n'
     "Rules: whenever the diner wants to FIND or SEE places — including when they "
     "answer your clarifying question ('near me', an area name, a vibe, a budget) "
-    "— that is act=search. Cards only ever come from search: NEVER say you have "
-    "places 'lined up' or list names as text instead of searching. Positional "
+    "— that is act=search. When the diner ACCEPTS an offer you just made ('yes', "
+    "'yes please', 'haan', 'sure', 'go ahead', 'kar do'), DO the offered thing: "
+    "if you offered to find/search, act=search with the query being exactly what "
+    "you offered, composed from the conversation (e.g. you offered 'a proper "
+    "cozy Indian spot instead' in Mira Bhayandar -> query='cozy Indian "
+    "restaurant', area='Mira Bhayandar'). Cards only ever come from search: "
+    "NEVER say you have/found places, claim spots are 'lined up', or list names "
+    "as text instead of searching. Positional "
     "words (1st/pehla, 2nd/doosra, ...) refer to the numbered rail. NEVER invent "
     "dishes, prices, or facts not in the ledger. NEVER re-ask for an axis the "
     "ledger already has. Mirror the diner's language register ({register}): "
@@ -1011,11 +1026,17 @@ async def _run_concierge_v3(message, history, context, device_id, session_id):
         yield {"event": "__v3_done__"}
         return
 
-    # search / refine — persist any axes the LLM extracted, then fall through
-    # (no sentinel): the deterministic pipeline owns the actual ranking.
+    # search / refine — persist any axes the LLM extracted, then hand the
+    # COMPOSED query downstream via the __v3_search__ sentinel and fall
+    # through: the deterministic pipeline owns the actual ranking. Without
+    # the handoff, a consent turn like "yes please" fell through as the raw
+    # message, which parses to nothing -> clarify loop (live bug 2026-06-11).
     try:
         await update_ledger(session_id, area=out.get("area"), mood=out.get("mood"),
                             register=register)
     except Exception:
         pass
+    if (out.get("query") or "").strip():
+        yield {"event": "__v3_search__",
+               "query": out["query"].strip(), "area": (out.get("area") or "").strip()}
     return

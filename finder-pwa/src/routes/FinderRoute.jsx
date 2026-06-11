@@ -190,15 +190,14 @@ export default function FinderRoute() {
                 widenAvailable={!!rec.widenAvailable && !tripRec}
                 onWiden={async () => {
                   track('refine_used', { kind: 'widen', area })
-                  try {
-                    const data = await api.post('/recommend', {
-                      rawQuery: state.draft.rawQuery,
-                      context: { area: state.draft.area || undefined },
-                      sessionId: finderStorage.getSessionId(),
-                      widen: 1,
-                    })
-                    setTripRec(data?.pick ? data : { empty: true })
-                  } catch { setTripRec({ empty: true }) }
+                  const data = await api.post('/recommend', {
+                    rawQuery: state.draft.rawQuery,
+                    context: { area: state.draft.area || undefined },
+                    sessionId: finderStorage.getSessionId(),
+                    widen: 1,
+                  })
+                  setTripRec(data?.pick ? data : { empty: true })
+                  return data?.pick ? 1 + (data.backups?.length || 0) : 0
                 }}
                 onReject={(p) => {
                   track('refine_used', { kind: 'not_this', area })
