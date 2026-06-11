@@ -193,6 +193,9 @@ class RecommendRequest(BaseModel):
     # a rotation seed so re-asking the same intent shuffles the hero.
     resultBand: int = 0
     rotateSeed: int = 0
+    # v3 — "show more" pagination: slugs already on the diner's rail; the
+    # filter excludes them so the next page is genuinely new places.
+    excludeSlugs: list[str] = Field(default_factory=list, max_length=30)
     # v3 — widen=1: caller requests trip-tier results (beyond nearby_km).
     # Only honoured when FINDER_RANKING_V3=1; ignored otherwise.
     widen: int = Field(

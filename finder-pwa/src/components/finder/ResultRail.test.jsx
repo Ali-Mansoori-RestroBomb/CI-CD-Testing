@@ -289,3 +289,22 @@ describe('ResultRail — seen-based impressions (IntersectionObserver)', () => {
     expect(impressionCalls).toHaveLength(0)
   })
 })
+
+describe('ResultRail — show more', () => {
+  const picks = [
+    { slug: 'a', name: 'Mandala Pot', area: 'Bhayandar West', rating: 4.4, reviews: 66 },
+  ]
+
+  it('renders the trailing show-more card only when onMore is provided, and taps call it', () => {
+    const onMore = vi.fn()
+    render(<MemoryRouter><ResultRail picks={picks} onMore={onMore} /></MemoryRouter>)
+    const btn = screen.getByRole('button', { name: /show more/i })
+    fireEvent.click(btn)
+    expect(onMore).toHaveBeenCalledTimes(1)
+  })
+
+  it('no onMore -> no show-more card', () => {
+    render(<MemoryRouter><ResultRail picks={picks} /></MemoryRouter>)
+    expect(screen.queryByText(/show more/i)).not.toBeInTheDocument()
+  })
+})

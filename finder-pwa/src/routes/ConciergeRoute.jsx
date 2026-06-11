@@ -307,6 +307,34 @@ function ConciergeChat() {
     }
   }
 
+  // Show-more (live-test ask 2026-06-11): fetch the next page for the SAME ask
+  // (excludeSlugs = what's already on the rail) and extend that message's rail
+  // in place. No new bubble — the rail just gets longer.
+  async function handleMore(msgIndex, card) {
+    track('refine_used', { kind: 'show_more', area: card?.tierInfo?.area })
+    const onRail = [card.pick, ...(card.backups || [])].filter(Boolean).map(p => p.slug)
+    try {
+      const data = await post('/recommend', {
+        rawQuery: lastUserTextRef.current || 'more options',
+        context: { area: card?.tierInfo?.area || undefined },
+        sessionId: finderStorage.getSessionId(),
+        excludeSlugs: onRail.slice(0, 30),
+      })
+      const fresh = [data?.pick, ...(data?.backups || [])]
+        .filter(Boolean)
+        .filter(p => p.slug && !onRail.includes(p.slug))
+      if (fresh.length) {
+        setMsgs(m => m.map((msg, i) => i === msgIndex
+          ? { ...msg, card: { ...msg.card, backups: [...(msg.card.backups || []), ...fresh] } }
+          : msg))
+      } else {
+        setMsgs(m => [...m, { role: 'assistant', content: 'bas — that was everything good for this ask. Tweak it ya naya search? 👇' }])
+      }
+    } catch {
+      setMsgs(m => [...m, { role: 'assistant', content: "couldn't load more right now — try again." }])
+    }
+  }
+
   function handleReject(pick) {
     if (!pick) return
     track('concierge_reject', { slug: pick.slug })
@@ -585,6 +613,7 @@ function ConciergeChat() {
                   tierLabel={tierHeading(m.card)}
                   widenAvailable={!!m.card.widenAvailable}
                   onWiden={() => handleWiden(m.card)}
+                  onMore={() => handleMore(i, m.card)}
                   onReject={handleReject}
                   source="concierge"
                 />

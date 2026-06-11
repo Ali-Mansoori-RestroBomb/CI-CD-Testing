@@ -5,6 +5,7 @@
 //   tierLabel      optional header string (e.g. "the real sushi options in Mira Road")
 //   widenAvailable show a trailing "see places worth a trip?" CTA card
 //   onWiden        called when the widen CTA is tapped
+//   onMore         when provided, a trailing 'show more' card extends this rail
 //   source         tracking source tag (default 'rail')
 //
 // Hero is just the first card; the second card peeks right to afford swiping.
@@ -18,7 +19,7 @@ import { useRef, useEffect } from 'react'
 import { PlaceCard } from './PlaceCard'
 import { track } from '../../lib/track'
 
-export function ResultRail({ picks = [], tierLabel, widenAvailable, onWiden, onReject, source = 'rail' }) {
+export function ResultRail({ picks = [], tierLabel, widenAvailable, onWiden, onMore, onReject, source = 'rail' }) {
   // Refs for the card wrapper divs — populated by the ref-callback below.
   const cardRefs = useRef([])
   // Set of slugs already fired — prevents double-counting on re-intersect.
@@ -87,11 +88,30 @@ export function ResultRail({ picks = [], tierLabel, widenAvailable, onWiden, onR
           </div>
         ))}
 
+        {/* Show-more CTA card — extends THIS rail with the next page of
+            genuinely new places (excludeSlugs pagination). Last card after
+            the picks, per live-test ask 2026-06-11. */}
+        {onMore && (
+          <button
+            onClick={onMore}
+            className="w-[72vw] max-w-[300px] shrink-0 snap-center rounded-2xl bg-canvas-700/50 overflow-hidden flex flex-col items-center justify-center gap-3 px-6 py-10 text-center"
+            style={{ border: '1px solid rgba(124,255,178,0.15)' }}
+          >
+            <span className="text-3xl">➕</span>
+            <p className="font-mono text-micro uppercase tracking-[0.14em] text-acid">
+              show more
+            </p>
+            <p className="font-mono text-micro uppercase tracking-[0.14em] text-cream-dim leading-relaxed">
+              next picks for the same ask
+            </p>
+          </button>
+        )}
+
         {/* Widen CTA card — same snap dimensions, dimmer treatment */}
         {widenAvailable && (
           <button
             onClick={onWiden}
-            className="w-[85vw] max-w-sm shrink-0 snap-center rounded-2xl bg-canvas-700/50 overflow-hidden flex flex-col items-center justify-center gap-3 px-6 py-10 text-center"
+            className="w-[72vw] max-w-[300px] shrink-0 snap-center rounded-2xl bg-canvas-700/50 overflow-hidden flex flex-col items-center justify-center gap-3 px-6 py-10 text-center"
             style={{ border: '1px solid rgba(124,255,178,0.15)' }}
           >
             <span className="text-3xl">🌍</span>

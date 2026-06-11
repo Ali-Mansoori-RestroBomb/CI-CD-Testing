@@ -1388,6 +1388,11 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
 
     # Phase A — hard filter pass. Pass user lat/lng so area-less queries hard-cut at 8km.
     base_filter = build_base_filter(q, user_lat=req.context.lat, user_lng=req.context.lng)
+    # "Show more" pagination: drop the slugs already on the diner's rail so the
+    # next page is genuinely new places (same intent, same filters).
+    if getattr(req, "excludeSlugs", None):
+        base_filter = _exclude_seen(base_filter, [s for s in req.excludeSlugs
+                                                  if isinstance(s, str)][:30])
     if followup_radius_km is not None:
         base_filter = relax_distance(base_filter, req.context.lat, req.context.lng, followup_radius_km)
         relaxed_steps.append(f"search widened to {int(followup_radius_km)}km")

@@ -29,6 +29,8 @@ export default function FinderRoute() {
   const api = useFinderAPI()
   // Trip-tier rail fetched on the widen tap; cleared when a new search lands.
   const [tripRec, setTripRec] = useState(null)
+  // Extra picks appended by the show-more card; cleared with each new search.
+  const [morePicks, setMorePicks] = useState([])
   const nav = useNavigate()
   const [params] = useSearchParams()
   const directQuery = params.get('q')
@@ -67,6 +69,7 @@ export default function FinderRoute() {
   // Refine-deck or shuffle: rerun with an appended modifier
   async function refine(newQuery) {
     setTripRec(null)   // a new search invalidates the previous trip rail
+    setMorePicks([])
     setStep('loading')
     const data = await recommend(newQuery)
     setStep(data ? 'result' : 'error')
@@ -159,7 +162,24 @@ export default function FinderRoute() {
               {/* v3 rail (spec §5.1): ALL results as full cards, hero first.
                   Honest tier heading; widen CTA fetches the trip tier on tap. */}
               <ResultRail
-                picks={[rec.pick, ...(rec.backups || [])].filter(Boolean)}
+                picks={[rec.pick, ...(rec.backups || []), ...morePicks].filter(Boolean)}
+                onMore={async () => {
+                  track('refine_used', { kind: 'show_more', area })
+                  const onRail = [rec.pick, ...(rec.backups || []), ...morePicks]
+                    .filter(Boolean).map((p) => p.slug)
+                  try {
+                    const data = await api.post('/recommend', {
+                      rawQuery: state.draft.rawQuery,
+                      context: { area: state.draft.area || undefined },
+                      sessionId: finderStorage.getSessionId(),
+                      excludeSlugs: onRail.slice(0, 30),
+                    })
+                    const fresh = [data?.pick, ...(data?.backups || [])]
+                      .filter(Boolean)
+                      .filter((p) => p.slug && !onRail.includes(p.slug))
+                    setMorePicks((mp) => [...mp, ...fresh])
+                  } catch { /* rail stays as-is */ }
+                }}
                 tierLabel={(() => {
                   const t = rec.tierInfo?.tier
                   const a = rec.tierInfo?.area

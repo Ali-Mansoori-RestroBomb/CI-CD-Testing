@@ -15,7 +15,8 @@
 //
 // Action row reuses buildCardActions + markGoing / notify from ConciergeCard.
 // distanceKm renders ALWAYS when present (under 1 km → meters, ≥ 1 km → "x.x km").
-// Size: w-[85vw] max-w-sm shrink-0 snap-center — tuned for swipe rails.
+// Size: w-[72vw] max-w-[300px] — narrow enough that the NEXT card visibly
+// peeks (~25vw) so the rail reads as scrollable (live-test ask 2026-06-11).
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { track } from '../../lib/track'
@@ -74,7 +75,7 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
   return (
     <>
       <div
-        className="w-[85vw] max-w-sm shrink-0 snap-center rounded-2xl bg-canvas-700 overflow-hidden"
+        className="w-[72vw] max-w-[300px] shrink-0 snap-center rounded-2xl bg-canvas-700 overflow-hidden"
         style={{ border: '1px solid rgba(124,255,178,0.3)' }}
       >
         <button onClick={openDetail} className="text-left w-full">
