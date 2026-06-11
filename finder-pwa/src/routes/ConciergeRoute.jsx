@@ -5,13 +5,15 @@ import { useConciergeStream } from '../hooks/useConciergeStream'
 import { useStickToBottom } from '../hooks/useStickToBottom'
 import { useViewportKeyboard } from '../hooks/useViewportKeyboard'
 import { ConciergeCard } from '../components/finder/ConciergeCard'
+import { ResultRail } from '../components/finder/ResultRail'
 import { SearchSuggestions } from '../components/finder/SearchSuggestions'
 import { ChipRow } from '../components/finder/ChipRow'
+import { ContextBar } from '../components/finder/ContextBar'
 import { RefineDeck } from '../components/finder/RefineDeck'
 import { StarterPrompts } from '../components/finder/StarterPrompts'
 import { useGeoCity } from '../hooks/useGeoCity'
 import { useFinderAPI } from '../hooks/useFinderAPI'
-import { track, trackImpressions } from '../lib/track'
+import { track } from '../lib/track'
 import { aiConsentGranted, getConsent, setConsent, hasConsent } from '../lib/consent'
 import { isNearMeIntent, requestLocation, locationPermissionGranted, queryLocationPermissionState } from '../lib/geolocate'
 import { isVoiceSupported, startDictation } from '../lib/voice'
@@ -38,6 +40,16 @@ const RECOVERY_CHIPS = [
   { label: '💸 forget the budget', value: 'forget the budget, show me good options' },
   { label: '📍 try nearby areas', value: 'try nearby areas too' },
 ]
+
+// Human heading for a card's rail (spec §5.2 — honest tier framing).
+function tierHeading(card) {
+  const t = card?.tierInfo?.tier
+  const area = card?.tierInfo?.area
+  if (!t) return undefined
+  if (t === 'trip') return 'worth the trip'
+  if (t === 'nearby') return area ? `near ${area}` : 'nearby'
+  return area ? `right here in ${area}` : 'right here'
+}
 
 // Map a raw error message from the stream hook to friendly, specific copy.
 // Network/fetch failures ("Failed to fetch", "NetworkError", "Load failed") get
@@ -90,7 +102,7 @@ function ConciergeChat() {
   const navigate = useNavigate()
   const location = useLocation()
   const [searchParams] = useSearchParams()
-  const { get } = useFinderAPI()
+  const { get, post } = useFinderAPI()
   const [input, setInput] = useState('')
   const [suggestions, setSuggestions] = useState([])
   const [chips, setChips] = useState([])
@@ -272,6 +284,28 @@ function ConciergeChat() {
 
   // "👎 not this" on a pick card — fire a negative signal + a refinement turn
   // so the concierge re-picks something else. Anonymous-safe (no login).
+  // Widen tap (spec §5.2): fetch the trip tier for the same ask and append it
+  // as its own honestly-labeled rail. Far places never render without this tap.
+  async function handleWiden(card) {
+    track('refine_used', { kind: 'widen', area: card?.tierInfo?.area })
+    try {
+      const data = await post('/recommend', {
+        rawQuery: lastUserTextRef.current || 'more options',
+        context: { area: card?.tierInfo?.area || undefined },
+        sessionId: finderStorage.getSessionId(),
+        widen: 1,
+      })
+      if (data?.pick) {
+        setMsgs(m => [...m, { role: 'assistant', card: data },
+                      { role: 'assistant', content: 'further out, but worth it 👇' }])
+      } else {
+        setMsgs(m => [...m, { role: 'assistant', content: "couldn't find anything further out that's genuinely worth the trip." }])
+      }
+    } catch {
+      setMsgs(m => [...m, { role: 'assistant', content: "couldn't widen right now — give it another tap." }])
+    }
+  }
+
   function handleReject(pick) {
     if (!pick) return
     track('concierge_reject', { slug: pick.slug })
@@ -392,7 +426,6 @@ function ConciergeChat() {
             ...((rec.backups || []).filter(b => b?.slug).map(b => ({ slug: b.slug, name: b.name }))),
           ]
         }
-        trackImpressions(rec, 'concierge')
         setMsgs(m => {
           const c = [...m]
           c.splice(Math.max(0, c.length - 1), 0, { role: 'assistant', card: rec })
@@ -523,7 +556,22 @@ function ConciergeChat() {
           // time-aware greeting, so suppress the static seed greeting bubble
           // (avoids two stacked greetings before the conversation starts).
           if (showStarters && i === 0 && m.role === 'assistant') return null
-          if (m.card) return <div key={i} className="msg-in shrink-0"><ConciergeCard rec={m.card} onReject={handleReject} /></div>
+          if (m.card) return (
+            <div key={i} className="msg-in shrink-0">
+              {m.card.pick ? (
+                <ResultRail
+                  picks={[m.card.pick, ...(m.card.backups || [])].filter(Boolean)}
+                  tierLabel={tierHeading(m.card)}
+                  widenAvailable={!!m.card.widenAvailable}
+                  onWiden={() => handleWiden(m.card)}
+                  onReject={handleReject}
+                  source="concierge"
+                />
+              ) : (
+                <ConciergeCard rec={m.card} onReject={handleReject} />
+              )}
+            </div>
+          )
           const isLast = i === msgs.length - 1
           // The streaming bubble is the last assistant turn while a turn is live.
           const isLive = isLast && m.role === 'assistant' && streaming
@@ -589,6 +637,19 @@ function ConciergeChat() {
           ↓ latest
         </button>
       )}
+      {/* Visible session memory (spec §5.4) — what the chat already knows.
+          Tapping a chip prefills a correction instead of re-interrogating. */}
+      <ContextBar
+        axes={(() => {
+          const lastCard = [...msgs].reverse().find((m) => m.card)?.card
+          const plate = finderStorage.getPlate()
+          return {
+            area: lastCard?.tierInfo?.area || lastCard?.pick?.area || null,
+            dietary: plate?.dietary?.length ? plate.dietary.join(' · ') : null,
+          }
+        })()}
+        onEdit={(axis) => setInput(axis === 'area' ? 'change area to ' : `change ${axis} to `)}
+      />
       <ChipRow chips={shownChips} onTap={sendMessage} disabled={streaming} />
       {suggestions.length > 0 && input.trim() && !streaming && (
         <SearchSuggestions suggestions={suggestions} onPick={pickSuggestion} />

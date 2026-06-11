@@ -492,7 +492,8 @@ describe('ConciergeRoute — "not this" card refinement', () => {
 
     // The pick card's "not this" affordance is present; tapping it fires the
     // reject signal + a refinement turn naming the rejected pick.
-    const reject = await screen.findByLabelText('Not this — show other options')
+    // Cards now render in the ResultRail; PlaceCard labels the affordance 'not this'.
+    const reject = (await screen.findAllByLabelText('not this'))[0]
     sendMock.mockResolvedValueOnce(undefined)
     fireEvent.click(reject)
 

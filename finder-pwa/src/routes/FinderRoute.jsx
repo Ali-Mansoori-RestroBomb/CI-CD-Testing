@@ -11,7 +11,9 @@ import { OccasionPicker } from '../components/finder/OccasionPicker'
 import { BudgetSlider } from '../components/finder/BudgetSlider'
 import { AreaInput } from '../components/finder/AreaInput'
 import { RecommendationCard } from '../components/finder/RecommendationCard'
-import { BackupChips } from '../components/finder/BackupChips'
+import { ResultRail } from '../components/finder/ResultRail'
+import { useFinderAPI } from '../hooks/useFinderAPI'
+import { finderStorage } from '../storage/finderStorage'
 import { RefineDeck } from '../components/finder/RefineDeck'
 import { track } from '../lib/track'
 
@@ -24,6 +26,9 @@ const STEPS = [
 export default function FinderRoute() {
   const { state, dispatch } = useFinderSession()
   const { recommend } = useRecommend()
+  const api = useFinderAPI()
+  // Trip-tier rail fetched on the widen tap; cleared when a new search lands.
+  const [tripRec, setTripRec] = useState(null)
   const nav = useNavigate()
   const [params] = useSearchParams()
   const directQuery = params.get('q')
@@ -61,6 +66,7 @@ export default function FinderRoute() {
 
   // Refine-deck or shuffle: rerun with an appended modifier
   async function refine(newQuery) {
+    setTripRec(null)   // a new search invalidates the previous trip rail
     setStep('loading')
     const data = await recommend(newQuery)
     setStep(data ? 'result' : 'error')
@@ -109,6 +115,7 @@ export default function FinderRoute() {
             &ldquo;{echo}&rdquo;
           </p>
 
+          {isNoMatch ? (
           <RecommendationCard
             pick={rec.pick}
             why={rec.why}
@@ -147,6 +154,58 @@ export default function FinderRoute() {
               nav(`/r/${alt.slug}`, { state: { recId: rec.recId } })
             }}
           />
+          ) : (
+            <>
+              {/* v3 rail (spec §5.1): ALL results as full cards, hero first.
+                  Honest tier heading; widen CTA fetches the trip tier on tap. */}
+              <ResultRail
+                picks={[rec.pick, ...(rec.backups || [])].filter(Boolean)}
+                tierLabel={(() => {
+                  const t = rec.tierInfo?.tier
+                  const a = rec.tierInfo?.area
+                  if (!t) return undefined
+                  if (t === 'trip') return 'worth the trip'
+                  if (t === 'nearby') return a ? `near ${a}` : 'nearby'
+                  return a ? `right here in ${a}` : 'right here'
+                })()}
+                widenAvailable={!!rec.widenAvailable && !tripRec}
+                onWiden={async () => {
+                  track('refine_used', { kind: 'widen', area })
+                  try {
+                    const data = await api.post('/recommend', {
+                      rawQuery: state.draft.rawQuery,
+                      context: { area: state.draft.area || undefined },
+                      sessionId: finderStorage.getSessionId(),
+                      widen: 1,
+                    })
+                    setTripRec(data?.pick ? data : { empty: true })
+                  } catch { setTripRec({ empty: true }) }
+                }}
+                onReject={(p) => {
+                  track('refine_used', { kind: 'not_this', area })
+                  refine(`${state.draft.rawQuery} — show me a different option, not ${p.name}`)
+                }}
+                source="find"
+              />
+              {tripRec?.pick && (
+                <div className="mt-6">
+                  <ResultRail
+                    picks={[tripRec.pick, ...(tripRec.backups || [])].filter(Boolean)}
+                    tierLabel="worth the trip"
+                    onReject={(p) => {
+                      track('refine_used', { kind: 'not_this', area })
+                    }}
+                    source="find-widen"
+                  />
+                </div>
+              )}
+              {tripRec?.empty && (
+                <p className="mt-4 font-mono text-micro uppercase tracking-[0.18em] text-cream-dim">
+                  nothing further out is genuinely worth the trip for this.
+                </p>
+              )}
+            </>
+          )}
 
           {/* Relaxation transparency (audit M3): tell the user which
               constraints we loosened to surface this pick. Area is never
@@ -170,13 +229,7 @@ export default function FinderRoute() {
                 onRefine={(q) => { track('refine_used', { kind: 'deck', area }); refine(q) }}
               />
 
-              <BackupChips
-                backups={rec.backups}
-                onPick={(b) => {
-                  track('backup_clicked', { restaurantId: b.slug, area })
-                  nav(`/r/${b.slug}`, { state: { recId: rec.recId } })
-                }}
-              />
+{/* backups now ride in the ResultRail above (spec §5.1) */}
 
               {/* Honourable mentions (audit M3): close near-misses + why they
                   didn't win, each tappable through to the detail page. */}
