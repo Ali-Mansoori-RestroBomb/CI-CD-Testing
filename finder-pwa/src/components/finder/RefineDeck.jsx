@@ -1,7 +1,7 @@
 // RefineDeck — the shuffle/refine micro-control under a result. A slim row of
 // four minimalist glass chips (real line icon + short label) that re-run
 // /recommend with appended modifier phrases.
-import { Shuffle, PiggyBank, Sofa, Flame } from 'lucide-react'
+import { Shuffle, PiggyBank, Sofa, Flame, Plus } from 'lucide-react'
 
 const NUDGES = [
   // suffixes kept SHORT (≤4 words) so the engine reads them as refinements
@@ -10,6 +10,8 @@ const NUDGES = [
   { key: 'cheaper',  Icon: PiggyBank, label: 'cheaper',       short: 'cheaper',   suffix: 'something cheaper, under 500' },
   { key: 'cozier',   Icon: Sofa,      label: 'cozier',        short: 'cozier',    suffix: 'something cozier, quieter' },
   { key: 'livelier', Icon: Flame,     label: 'livelier',      short: 'livelier',  suffix: 'somewhere more lively' },
+  // live-test ask 2026-06-11: a load-more affordance after the rail
+  { key: 'more',     Icon: Plus,      label: 'more options',  short: 'more',      suffix: 'show me more options' },
 ]
 
 export function RefineDeck({ baseQuery, onRefine }) {

@@ -531,7 +531,13 @@ _NON_FOOD_CATEGORY_RE = re.compile(_NON_FOOD_CATEGORY_REGEX, re.IGNORECASE)
 # tiffin services". Dropped only when EVERY cuisine is one of these (so a real
 # "Gujarati restaurant" that ALSO lists "Tiffin center" still stays).
 _NON_RESTAURANT_SERVICE_RE = re.compile(
-    r"tiffin|dabba|\bcater(?:er|ing)", re.IGNORECASE
+    # tiffin/dabba/caterer + event venues: a banquet hall / party lawn sells
+    # food but you can't walk in for dinner (live bug 2026-06-11: "Shree Balaji
+    # Banquet", cuisines=['Banquet hall'], served as a cozy-solo-dinner pick).
+    # Python-backstop ONLY — combos like "Fun Dining & Banquets" keep their
+    # real eatery cuisine and survive.
+    r"tiffin|dabba|\bcater(?:er|ing)|banquet|party (?:service|hall|lawn)|"
+    r"wedding|event venue|marriage", re.IGNORECASE
 )
 
 

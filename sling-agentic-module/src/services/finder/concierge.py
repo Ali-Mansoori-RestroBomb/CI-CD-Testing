@@ -806,19 +806,27 @@ _SYS_V3 = (
     "You are RestroFinder's concierge — a warm, sharp friend who knows Mumbai's "
     "food scene. You receive the diner's message plus a session LEDGER: known "
     "axes (area, mood, dietary, budget), a NUMBERED rail of places already shown "
-    "(1..N with evidence), and rejected slugs.\n"
+    "(1..N with evidence: area, cuisines, rating, must_try, dishes, price), and "
+    "rejected slugs.\n"
     "Decide what this turn IS and reply ONLY with JSON, one of:\n"
-    '  {"act":"answer_about_place","slug":"<slug from the rail>","text":"<2-3 warm '
-    "sentences answering the diner's question about that place, grounded ONLY in "
-    'the rail data provided — if the data does not say, admit it and point at the card>"}\n'
+    '  {"act":"answer_about_place","slug":"<slug from the rail>","text":"<1-3 warm '
+    "sentences answering DIRECTLY from the rail evidence (must_try/dishes/rating/"
+    "area/price). If a positional word or the conversation already identifies the "
+    "place, answer it — do NOT ask which one. Never claim you lack data when "
+    "evidence fields are present; if one field is missing, share what IS there "
+    'and point at the card for the rest>"}\n'
     '  {"act":"search","query":"<the food/place ask, self-contained>","area":"<area or null>",'
     '"mood":"<mood or null>"}\n'
     '  {"act":"chat","text":"<short friendly reply>"}\n'
-    "Rules: positional words (1st/pehla, 2nd/doosra, ...) refer to the numbered "
-    "rail. NEVER invent dishes, prices, or facts not in the ledger. NEVER re-ask "
-    "for an axis the ledger already has. Mirror the diner's language register "
-    "({register}): Hinglish in -> Hinglish out (Latin script, natural mix), "
-    "English in -> English out. No markdown, no prose outside the JSON."
+    "Rules: whenever the diner wants to FIND or SEE places — including when they "
+    "answer your clarifying question ('near me', an area name, a vibe, a budget) "
+    "— that is act=search. Cards only ever come from search: NEVER say you have "
+    "places 'lined up' or list names as text instead of searching. Positional "
+    "words (1st/pehla, 2nd/doosra, ...) refer to the numbered rail. NEVER invent "
+    "dishes, prices, or facts not in the ledger. NEVER re-ask for an axis the "
+    "ledger already has. Mirror the diner's language register ({register}): "
+    "Hinglish in -> Hinglish out (Latin script, natural mix), English in -> "
+    "English out. No markdown, no prose outside the JSON."
 )
 
 _V3_ACTS = {"answer_about_place", "search", "refine", "chat"}
@@ -828,7 +836,10 @@ def _v3_user_payload(message: str, ledger: dict, history) -> str:
     import json as _json
     rail = [
         {"n": i + 1, "slug": e.get("slug"), "name": e.get("name"),
-         "tags": e.get("tags"), "rating": e.get("rating"),
+         "area": e.get("area"), "cuisines": e.get("cuisines"),
+         "rating": e.get("rating"), "reviews": e.get("reviews"),
+         "must_try": e.get("must_try"), "dishes": e.get("dishes"),
+         "price_per_head": e.get("price_per_head"),
          "distance_km": e.get("distance_km")}
         for i, e in enumerate((ledger.get("rail") or [])[:5])
         if isinstance(e, dict)
@@ -927,13 +938,52 @@ async def _run_concierge_v3(message, history, context, device_id, session_id):
 
     ctx = context or {}
     ledger = await get_ledger(session_id)
-    # The PWA's shownPicks is the authoritative latest rail — adopt it.
-    shown = ctx.get("shownPicks") or []
-    if shown:
+    # The PWA's shownPicks is the AUTHORITATIVE current rail — INCLUDING when
+    # it's empty (fresh chat). A stale ledger rail from a previous conversation
+    # made the model claim "I've got 5 spots lined up" with no cards on screen
+    # (live bug 2026-06-11).
+    shown = ctx.get("shownPicks")
+    if shown is not None:
         ledger = await update_ledger(
             session_id,
-            rail=[{"slug": p.get("slug"), "name": p.get("name")} for p in shown],
+            rail=[{"slug": p.get("slug"), "name": p.get("name")} for p in (shown or [])],
         )
+    # Ground the rail in catalog evidence BEFORE the LLM sees it — shownPicks
+    # carries only {slug, name}; without dishes/rating/area the model
+    # truthfully-but-uselessly answers "no data" and counter-questions
+    # (live bug 2026-06-11; the deep-dive page had the data all along).
+    _rail = ledger.get("rail") or []
+    if _rail:
+        try:
+            from src.services.finder.locations import _db as _ldb
+            from src.ingest.derive_tags import enriched_or_derived
+            _slugs = [e.get("slug") for e in _rail if isinstance(e, dict) and e.get("slug")]
+            _docs = await _ldb().finderrestaurants.find(
+                {"finderSlug": {"$in": _slugs}},
+                {"finderSlug": 1, "name": 1, "area": 1, "cuisines": 1,
+                 "sources.google.rating": 1, "sources.google.reviewCount": 1,
+                 "attributes.derived": 1, "attributes.signature_dishes": 1,
+                 "attributes.must_try_dish": 1, "attributes.serves_as": 1,
+                 "attributes.price_per_head_inr": 1},
+            ).to_list(length=10)
+            _by_slug = {d["finderSlug"]: d for d in _docs}
+            for e in _rail:
+                d = _by_slug.get(e.get("slug")) if isinstance(e, dict) else None
+                if not d:
+                    continue
+                g = (d.get("sources") or {}).get("google") or {}
+                _dishes = enriched_or_derived(d, "signature_dishes") or []
+                e.update({
+                    "area": d.get("area"),
+                    "cuisines": (d.get("cuisines") or [])[:3],
+                    "rating": g.get("rating"),
+                    "reviews": g.get("reviewCount"),
+                    "must_try": enriched_or_derived(d, "must_try_dish"),
+                    "dishes": [str(x) for x in _dishes][:4],
+                    "price_per_head": (d.get("attributes") or {}).get("price_per_head_inr"),
+                })
+        except Exception as _e:
+            log.warning("v3 rail grounding failed: %s", _e)
     register = detect_register(message)
     out = await route_turn_v3(message, session_id, ledger)
 
