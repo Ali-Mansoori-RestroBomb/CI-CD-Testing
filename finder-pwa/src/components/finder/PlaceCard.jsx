@@ -75,10 +75,10 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
   return (
     <>
       <div
-        className="w-[72vw] max-w-[300px] shrink-0 snap-center rounded-2xl bg-canvas-700 overflow-hidden"
+        className="w-[72vw] max-w-[300px] h-[440px] shrink-0 snap-center rounded-2xl bg-canvas-700 overflow-hidden flex flex-col"
         style={{ border: '1px solid rgba(124,255,178,0.3)' }}
       >
-        <button onClick={openDetail} className="text-left w-full">
+        <button onClick={openDetail} className="text-left w-full flex-1 min-h-0 overflow-hidden">
           {showPhoto ? (
             <img
               src={pick.photoUrl}
@@ -99,7 +99,7 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
             </div>
           )}
           <div className="px-4 pt-3">
-            <p className="text-cream font-medium leading-tight">{pick.name}</p>
+            <p className="text-cream font-medium leading-tight line-clamp-2">{pick.name}</p>
             {meta && <p className="font-mono text-micro text-cream-dim mt-0.5">{meta}</p>}
             {/* Distance — ALWAYS shown when present */}
             {distLabel && (
@@ -131,11 +131,11 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
             )}
             {/* Signature dishes (API shape) */}
             {pick.signatureDishes?.length > 0 && (
-              <p className="text-caption text-cream mt-1">🍽 {pick.signatureDishes.join(' · ')}</p>
+              <p className="text-caption text-cream mt-1 line-clamp-1">🍽 {pick.signatureDishes.join(' · ')}</p>
             )}
             {/* Why line (API shape) */}
             {pick.whyLine && (
-              <p className="text-caption text-cream-dim mt-1 italic">"{pick.whyLine}"</p>
+              <p className="text-caption text-cream-dim mt-1 italic line-clamp-2">"{pick.whyLine}"</p>
             )}
             {/* Provenance stamps (API shape) */}
             {pick.stamps?.length > 0 && (
@@ -161,8 +161,8 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
           </div>
         </button>
 
-        {/* Action row — same pattern as ConciergeCard */}
-        <div className="flex gap-1.5 px-4 py-3 flex-wrap">
+        {/* Action row — pinned to the card bottom (uniform height cards) */}
+        <div className="flex gap-1.5 px-4 py-3 flex-wrap mt-auto shrink-0">
           <button
             onClick={() => {
               if (going) return

@@ -924,3 +924,38 @@ describe('ConciergeRoute — single chip source: card + RefineDeck suppresses fa
     expect(screen.getByText('📍 near me')).toBeInTheDocument()
   })
 })
+
+describe('ConciergeRoute — show more extends the rail in place', () => {
+  it('tapping show more appends the next page of cards to the SAME rail', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockImplementationOnce(async (_payload, handlers) => {
+      handlers.card?.({
+        recId: 1,
+        pick: { slug: 'a', name: 'Mandala Pot', area: 'Bhayandar West', bookingUrls: {} },
+        backups: [{ slug: 'b', name: 'Bang Tan Shefs', area: 'Mira Road', bookingUrls: {} }],
+        tierInfo: { tier: 'here', area: 'mira road' },
+      })
+      handlers.token?.({ text: 'here you go' })
+    })
+    postMock.mockResolvedValueOnce({
+      pick: { slug: 'c', name: 'Oeshi Bistro', area: 'Mira Bhayandar', bookingUrls: {} },
+      backups: [{ slug: 'd', name: 'Sigdi', area: 'Mira Bhayandar', bookingUrls: {} }],
+    })
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/chat', state: { initialQuery: 'sushi mira road' } }]}>
+        <ConciergeRoute />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    await screen.findByText('Mandala Pot')
+
+    fireEvent.click(screen.getByRole('button', { name: /show more/i }))
+    await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1))
+    expect(postMock.mock.calls[0][0]).toBe('/recommend')
+    expect(postMock.mock.calls[0][1]).toMatchObject({ excludeSlugs: ['a', 'b'] })
+
+    // the SAME rail now contains the new cards
+    expect(await screen.findByText('Oeshi Bistro')).toBeInTheDocument()
+    expect(screen.getByText('Sigdi')).toBeInTheDocument()
+  })
+})

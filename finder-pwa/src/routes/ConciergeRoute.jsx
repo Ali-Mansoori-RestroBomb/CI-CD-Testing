@@ -327,11 +327,10 @@ function ConciergeChat() {
         setMsgs(m => m.map((msg, i) => i === msgIndex
           ? { ...msg, card: { ...msg.card, backups: [...(msg.card.backups || []), ...fresh] } }
           : msg))
-      } else {
-        setMsgs(m => [...m, { role: 'assistant', content: 'bas — that was everything good for this ask. Tweak it ya naya search? 👇' }])
       }
-    } catch {
-      setMsgs(m => [...m, { role: 'assistant', content: "couldn't load more right now — try again." }])
+      return fresh.length          // the CTA card renders loading/empty/error itself
+    } finally {
+      // no chat bubbles for empty/error — the CTA card owns that feedback
     }
   }
 

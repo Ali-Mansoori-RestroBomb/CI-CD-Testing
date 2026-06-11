@@ -5,7 +5,9 @@
 //   tierLabel      optional header string (e.g. "the real sushi options in Mira Road")
 //   widenAvailable show a trailing "see places worth a trip?" CTA card
 //   onWiden        called when the widen CTA is tapped
-//   onMore         when provided, a trailing 'show more' card extends this rail
+//   onMore         async () => number-of-appended-cards; the trailing card owns
+//                  its own loading/empty/error feedback and auto-scrolls to the
+//                  new cards on success (live-test: a silent tap read as dead)
 //   source         tracking source tag (default 'rail')
 //
 // Hero is just the first card; the second card peeks right to afford swiping.
@@ -15,7 +17,7 @@
 //   - If IntersectionObserver is available: fire track('search_impression', …)
 //     only when a card scrolls ≥50% into the viewport. seen: true.
 //   - Fallback (old browsers): fire all impressions on mount. seen: false.
-import { useRef, useEffect } from 'react'
+import { useRef, useEffect, useState } from 'react'
 import { PlaceCard } from './PlaceCard'
 import { track } from '../../lib/track'
 
@@ -24,6 +26,29 @@ export function ResultRail({ picks = [], tierLabel, widenAvailable, onWiden, onM
   const cardRefs = useRef([])
   // Set of slugs already fired — prevents double-counting on re-intersect.
   const firedSet = useRef(new Set())
+  // The scroll container — show-more scrolls it to reveal appended cards.
+  const railRef = useRef(null)
+  // 'idle' | 'loading' | 'done' (no more results) | 'error'
+  const [moreState, setMoreState] = useState('idle')
+
+  async function handleMoreTap() {
+    if (moreState === 'loading' || moreState === 'done') return
+    setMoreState('loading')
+    try {
+      const appended = await onMore()
+      if (appended > 0) {
+        setMoreState('idle')
+        // reveal the first new card (they render where the CTA was)
+        requestAnimationFrame(() => {
+          railRef.current?.scrollBy?.({ left: 280, behavior: 'smooth' })
+        })
+      } else {
+        setMoreState('done')
+      }
+    } catch {
+      setMoreState('error')
+    }
+  }
 
   useEffect(() => {
     if (!picks || picks.length === 0) return
@@ -72,7 +97,7 @@ export function ResultRail({ picks = [], tierLabel, widenAvailable, onWiden, onM
       )}
 
       {/* Horizontal snap rail */}
-      <div className="overflow-x-auto snap-x snap-mandatory flex gap-3 px-5 pb-3">
+      <div ref={railRef} className="overflow-x-auto snap-x snap-mandatory flex gap-3 px-5 pb-3">
         {picks.map((pick, i) => (
           // Wrapper div holds the data-rail-index attribute read by the observer callback.
           <div
@@ -93,17 +118,25 @@ export function ResultRail({ picks = [], tierLabel, widenAvailable, onWiden, onM
             the picks, per live-test ask 2026-06-11. */}
         {onMore && (
           <button
-            onClick={onMore}
-            className="w-[72vw] max-w-[300px] shrink-0 snap-center rounded-2xl bg-canvas-700/50 overflow-hidden flex flex-col items-center justify-center gap-3 px-6 py-10 text-center"
+            onClick={handleMoreTap}
+            disabled={moreState === 'loading' || moreState === 'done'}
+            className="w-[72vw] max-w-[300px] h-[440px] shrink-0 snap-center rounded-2xl bg-canvas-700/50 overflow-hidden flex flex-col items-center justify-center gap-3 px-6 text-center disabled:opacity-70"
             style={{ border: '1px solid rgba(124,255,178,0.15)' }}
           >
-            <span className="text-3xl">➕</span>
+            <span className="text-3xl" aria-hidden>
+              {moreState === 'loading' ? '⏳' : moreState === 'done' ? '✨' : moreState === 'error' ? '↻' : '➕'}
+            </span>
             <p className="font-mono text-micro uppercase tracking-[0.14em] text-acid">
-              show more
+              {moreState === 'loading' ? 'finding more…'
+                : moreState === 'done' ? "that's everything"
+                : moreState === 'error' ? 'try again'
+                : 'show more'}
             </p>
-            <p className="font-mono text-micro uppercase tracking-[0.14em] text-cream-dim leading-relaxed">
-              next picks for the same ask
-            </p>
+            {moreState === 'idle' && (
+              <p className="font-mono text-micro uppercase tracking-[0.14em] text-cream-dim leading-relaxed">
+                next picks for the same ask
+              </p>
+            )}
           </button>
         )}
 
@@ -111,7 +144,7 @@ export function ResultRail({ picks = [], tierLabel, widenAvailable, onWiden, onM
         {widenAvailable && (
           <button
             onClick={onWiden}
-            className="w-[72vw] max-w-[300px] shrink-0 snap-center rounded-2xl bg-canvas-700/50 overflow-hidden flex flex-col items-center justify-center gap-3 px-6 py-10 text-center"
+            className="w-[72vw] max-w-[300px] h-[440px] shrink-0 snap-center rounded-2xl bg-canvas-700/50 overflow-hidden flex flex-col items-center justify-center gap-3 px-6 text-center"
             style={{ border: '1px solid rgba(124,255,178,0.15)' }}
           >
             <span className="text-3xl">🌍</span>

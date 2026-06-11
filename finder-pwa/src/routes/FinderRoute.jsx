@@ -167,18 +167,17 @@ export default function FinderRoute() {
                   track('refine_used', { kind: 'show_more', area })
                   const onRail = [rec.pick, ...(rec.backups || []), ...morePicks]
                     .filter(Boolean).map((p) => p.slug)
-                  try {
-                    const data = await api.post('/recommend', {
-                      rawQuery: state.draft.rawQuery,
-                      context: { area: state.draft.area || undefined },
-                      sessionId: finderStorage.getSessionId(),
-                      excludeSlugs: onRail.slice(0, 30),
-                    })
-                    const fresh = [data?.pick, ...(data?.backups || [])]
-                      .filter(Boolean)
-                      .filter((p) => p.slug && !onRail.includes(p.slug))
-                    setMorePicks((mp) => [...mp, ...fresh])
-                  } catch { /* rail stays as-is */ }
+                  const data = await api.post('/recommend', {
+                    rawQuery: state.draft.rawQuery,
+                    context: { area: state.draft.area || undefined },
+                    sessionId: finderStorage.getSessionId(),
+                    excludeSlugs: onRail.slice(0, 30),
+                  })
+                  const fresh = [data?.pick, ...(data?.backups || [])]
+                    .filter(Boolean)
+                    .filter((p) => p.slug && !onRail.includes(p.slug))
+                  setMorePicks((mp) => [...mp, ...fresh])
+                  return fresh.length   // CTA card owns loading/empty/error UI
                 }}
                 tierLabel={(() => {
                   const t = rec.tierInfo?.tier
