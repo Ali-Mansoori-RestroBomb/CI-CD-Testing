@@ -1,0 +1,415 @@
+"""One table: category intent -> $or retrieval clause over ALL evidence fields
+(cuisines regex / serves_as / derived.categories / name keywords). Generalizes
+the UK14 sweet-filter fix (1411bfe9) to every intent (spec §3.2). Values are
+drawn from the REAL enrichment vocabularies — do not invent tags.
+
+Closed vocabularies:
+  attributes.serves_as:  from enrich_vibe._SERVES_AS_VOCAB
+    dessert, ice_cream, savory_snack, street_food, full_meal, cafe,
+    drinks_bar, bakery_sweet, bakery_savory, fine_dining, date_night,
+    special_occasion
+
+  attributes.derived.categories: from derive_tags._IDENTITY_CATEGORY_SIGNALS
+    and _SERVES_CATEGORY_SIGNALS:
+    ice cream, pizza, biryani, juice, home food, bakery, cafe,
+    chaat, street_food, seafood, dessert, bbq
+
+These are the ONLY values used in the table — verified against the real
+vocab lists below.
+"""
+from __future__ import annotations
+
+# ── Canonical vocabulary cross-checks (used by vocab-honesty test) ────────────
+
+# Every serves_as value in the table must appear here.
+SERVES_AS_VOCAB = {
+    "dessert", "ice_cream", "savory_snack", "street_food", "full_meal",
+    "cafe", "drinks_bar", "bakery_sweet", "bakery_savory",
+    "fine_dining", "date_night", "special_occasion",
+}
+
+# Every derived.categories value in the table must appear here.
+DERIVED_CATEGORIES_VOCAB = {
+    "ice cream", "pizza", "biryani", "juice", "home food", "bakery",
+    "cafe", "chaat", "street_food", "seafood", "dessert", "bbq",
+}
+
+
+# ── The table ─────────────────────────────────────────────────────────────────
+# Each entry maps a category intent string (as emitted by the query parser via
+# _DESCRIPTOR_EXPANSION keys) to a Mongo $or clause that covers all four evidence
+# fields:
+#   1. cuisines (always present, Google-sourced)
+#   2. attributes.serves_as (LLM enrichment intent tag)
+#   3. attributes.derived.categories (rules-derived category)
+#   4. name (keyword regex, conservative)
+#
+# An intent absent from this table → enrichment_or_clause() returns None →
+# orchestrator falls back to today's existing behavior.
+
+_TABLE: dict[str, dict] = {
+
+    # ── Dessert / ice-cream ──────────────────────────────────────────────
+    # UK14-class fix (commit 1411bfe9) generalized via the table.
+    "ice cream": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"ice[\s-]?cream|gelato|kulfi|falooda|frozen|sundae|creamery",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["ice_cream", "dessert", "bakery_sweet"]}},
+            {"attributes.derived.categories": {"$in": ["ice cream", "dessert"]}},
+            {"name": {"$regex": r"ice\s*cream|gelato|kulfi|falooda", "$options": "i"}},
+        ]
+    },
+    "gelato": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"gelato|ice[\s-]?cream|dessert",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["ice_cream", "dessert", "bakery_sweet"]}},
+            {"attributes.derived.categories": {"$in": ["ice cream", "dessert"]}},
+            {"name": {"$regex": r"gelato|ice\s*cream", "$options": "i"}},
+        ]
+    },
+    "dessert": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": (
+                    r"dessert|ice[\s-]?cream|gelato|kulfi|falooda|mithai|sweet|"
+                    r"bakery|cake|pastry|patisserie|waffle|creamery"
+                ),
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["dessert", "ice_cream", "bakery_sweet"]}},
+            {"attributes.derived.categories": {"$in": ["dessert", "ice cream", "bakery"]}},
+            {"name": {"$regex": r"dessert|mithai|sweet|kulfi|falooda|cake", "$options": "i"}},
+        ]
+    },
+
+    # ── Bakery / patisserie ──────────────────────────────────────────────
+    "bakery": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"bakery|patisserie|cake|confection|bakers",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["bakery_sweet", "bakery_savory"]}},
+            {"attributes.derived.categories": {"$in": ["bakery"]}},
+            {"name": {"$regex": r"bakery|bakers|patisserie|confect", "$options": "i"}},
+        ]
+    },
+    "patisserie": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"patisserie|bakery|french",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["bakery_sweet"]}},
+            {"attributes.derived.categories": {"$in": ["bakery"]}},
+            {"name": {"$regex": r"patisserie|bakery", "$options": "i"}},
+        ]
+    },
+
+    # ── Cafe / coffee ────────────────────────────────────────────────────
+    "cafe": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"\bcafe\b|café|coffee|roaster|bistro",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["cafe"]}},
+            {"attributes.derived.categories": {"$in": ["cafe"]}},
+            {"name": {"$regex": r"\bcafe\b|café|coffee\s*(house|shop|roast)", "$options": "i"}},
+        ]
+    },
+    "coffee": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"coffee|café|\bcafe\b|roaster",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["cafe"]}},
+            {"attributes.derived.categories": {"$in": ["cafe"]}},
+            {"name": {"$regex": r"coffee|café|\bcafe\b", "$options": "i"}},
+        ]
+    },
+
+    # ── Seafood ──────────────────────────────────────────────────────────
+    "seafood": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": (
+                    r"seafood|coastal|malvani|mangalorean|goan|fish|"
+                    r"koliwada|prawn|crab|lobster"
+                ),
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["full_meal", "street_food"]}},
+            {"attributes.derived.categories": {"$in": ["seafood"]}},
+            {"name": {"$regex": r"seafood|fish|prawn|koliwada|malvani|coastal", "$options": "i"}},
+        ]
+    },
+    "fish": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"seafood|fish|coastal|malvani|mangalorean|koliwada",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["full_meal"]}},
+            {"attributes.derived.categories": {"$in": ["seafood"]}},
+            {"name": {"$regex": r"fish|seafood|koliwada", "$options": "i"}},
+        ]
+    },
+
+    # ── BBQ / grill ──────────────────────────────────────────────────────
+    "bbq": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"barbecue|\bbbq\b|grill|sigri|mangal",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["full_meal"]}},
+            {"attributes.derived.categories": {"$in": ["bbq"]}},
+            {"name": {"$regex": r"\bbbq\b|barbecue|grill", "$options": "i"}},
+        ]
+    },
+    "barbecue": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"barbecue|\bbbq\b|grill|sigri",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["full_meal"]}},
+            {"attributes.derived.categories": {"$in": ["bbq"]}},
+            {"name": {"$regex": r"barbecue|\bbbq\b|grill", "$options": "i"}},
+        ]
+    },
+    "grilled": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"grill|\bbbq\b|barbecue",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["full_meal"]}},
+            {"attributes.derived.categories": {"$in": ["bbq"]}},
+            {"name": {"$regex": r"grill|\bbbq\b|barbecue", "$options": "i"}},
+        ]
+    },
+
+    # ── Healthy ──────────────────────────────────────────────────────────
+    "healthy": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"health\s*food|salad|healthy",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["cafe", "full_meal"]}},
+            {"attributes.derived.categories": {"$in": ["cafe"]}},
+            {"name": {"$regex": r"health|salad|superfood|green|bowl", "$options": "i"}},
+        ]
+    },
+    "protein": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"health\s*food|salad|healthy",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["cafe", "full_meal"]}},
+            {"attributes.derived.categories": {"$in": ["cafe"]}},
+            {"name": {"$regex": r"protein|fit|health|bowl|gym", "$options": "i"}},
+        ]
+    },
+    "high protein": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"health\s*food|salad|healthy",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["cafe", "full_meal"]}},
+            {"attributes.derived.categories": {"$in": ["cafe"]}},
+            {"name": {"$regex": r"protein|fit|health|bowl", "$options": "i"}},
+        ]
+    },
+    "salad": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"salad|health\s*food|healthy",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["cafe", "full_meal"]}},
+            {"attributes.derived.categories": {"$in": ["cafe"]}},
+            {"name": {"$regex": r"salad|bowl|green|fresh", "$options": "i"}},
+        ]
+    },
+
+    # ── Street food / chaat ──────────────────────────────────────────────
+    "street food": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"street\s*food|chaat|fast\s*food",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["street_food", "savory_snack"]}},
+            {"attributes.derived.categories": {"$in": ["street_food", "chaat"]}},
+            {"name": {"$regex": r"chaat|pani\s*puri|bhel|vada\s*pav|street", "$options": "i"}},
+        ]
+    },
+    "chaat": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"chaat|street\s*food",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["street_food", "savory_snack"]}},
+            {"attributes.derived.categories": {"$in": ["chaat", "street_food"]}},
+            {"name": {"$regex": r"chaat|pani\s*puri|bhel|sev\s*puri", "$options": "i"}},
+        ]
+    },
+
+    # ── Fast food / burger ───────────────────────────────────────────────
+    "fast food": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"fast\s*food|burger|sandwich",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["street_food", "savory_snack"]}},
+            {"attributes.derived.categories": {"$in": ["street_food"]}},
+            {"name": {"$regex": r"burger|sandwich|wrap|roll|quick", "$options": "i"}},
+        ]
+    },
+    "burger": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"burger|fast\s*food|american",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["street_food", "savory_snack", "full_meal"]}},
+            {"attributes.derived.categories": {"$in": ["street_food"]}},
+            {"name": {"$regex": r"burger|bun\s*meal", "$options": "i"}},
+        ]
+    },
+
+    # ── Pizza ────────────────────────────────────────────────────────────
+    "pizza": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"pizza|pizzeria|italian",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["full_meal"]}},
+            {"attributes.derived.categories": {"$in": ["pizza"]}},
+            {"name": {"$regex": r"pizza|pizz[ao]|ristorante", "$options": "i"}},
+        ]
+    },
+
+    # ── Biryani ──────────────────────────────────────────────────────────
+    "biryani": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"biryani|biriyani|mughlai|hyderabadi",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["full_meal"]}},
+            {"attributes.derived.categories": {"$in": ["biryani"]}},
+            {"name": {"$regex": r"biryani|biriyani|dum\s*rice", "$options": "i"}},
+        ]
+    },
+
+    # ── Buffet ───────────────────────────────────────────────────────────
+    "buffet": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"buffet|unlimited|all[\s-]?you[\s-]?can",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["full_meal"]}},
+            {"attributes.derived.categories": {"$in": []}},
+            {"name": {"$regex": r"buffet|unlimited|all\s*you\s*can", "$options": "i"}},
+        ]
+    },
+
+    # ── Juice / smoothie ─────────────────────────────────────────────────
+    "juice": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"juice|smoothie|cold\s*press|health\s*food",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["cafe", "street_food"]}},
+            {"attributes.derived.categories": {"$in": ["juice"]}},
+            {"name": {"$regex": r"juice|smoothie|frui?ts?|fresh", "$options": "i"}},
+        ]
+    },
+}
+
+# Aliases: when the descriptor expansion emits these tokens, route to the
+# same table entry as the canonical key.
+_ALIASES: dict[str, str] = {
+    "calories":    "healthy",
+    "macros":      "protein",
+    "clean eating":"healthy",
+    "low carb":    "healthy",
+    "diet":        "healthy",
+    "vegan":       "healthy",
+    "doughnuts":   "dessert",
+    "donut":       "dessert",
+    "donuts":      "dessert",
+    "doughnut":    "dessert",
+    "cupcake":     "bakery",
+    "cupcakes":    "bakery",
+    "macaron":     "patisserie",
+    "macarons":    "patisserie",
+    "cake":        "bakery",
+    "cakes":       "bakery",
+    "pastry":      "patisserie",
+    "pastries":    "patisserie",
+    "tiramisu":    "dessert",
+    "cheesecake":  "dessert",
+    "brownie":     "bakery",
+    "brownies":    "bakery",
+    "chocolate":   "dessert",
+    "kulfi":       "ice cream",
+    "falooda":     "ice cream",
+    "waffle":      "dessert",
+    "waffles":     "dessert",
+    "sushi":       None,   # handled by cuisine_tokens → no filter injection
+    "ramen":       None,
+    "dim sum":     None,
+    "momos":       None,
+}
+
+
+def enrichment_or_clause(intent: str) -> dict | None:
+    """Return a Mongo $or clause that covers all four evidence fields for a
+    given category intent string, or None when no entry exists.
+
+    The clause can be used directly in build_base_filter's $and list. It
+    covers:
+      1. cuisines (always present, Google-sourced)
+      2. attributes.serves_as (LLM enrichment intent tag)
+      3. attributes.derived.categories (rules-derived)
+      4. name (keyword regex, conservative)
+
+    This generalizes the UK14-class fix (1411bfe9) to every category intent
+    in the query-understanding parser.
+    """
+    if not intent:
+        return None
+    intent_lower = intent.lower().strip()
+
+    # Direct table lookup
+    if intent_lower in _TABLE:
+        return _TABLE[intent_lower]
+
+    # Alias resolution
+    canonical = _ALIASES.get(intent_lower)
+    if canonical is None and intent_lower in _ALIASES:
+        # Explicit None alias → caller still gets None (no filter injection)
+        return None
+    if canonical and canonical in _TABLE:
+        return _TABLE[canonical]
+
+    return None

@@ -239,11 +239,56 @@ GEM_ROTATE_N = 4  # vague-query gem rotation pool size
 # Whole-city "areas" that should defer to the diner's precise coords when present.
 _BROAD_CITY_AREAS = {"mumbai", "bombay", "navi mumbai", "mumbai mumbai", "mmr"}
 
+# v3 — specificity-aware rotation band (spec Task 7).
+# DIVERSITY_BAND_FRAC (0.62) is the base (specificity=0.0 ≡ vibe-only query).
+# At full specificity (named dish/cuisine, 1.0) the band tightens to 0.9,
+# meaning rotation is restricted to candidates within 10% of the top score.
+_ROTATION_BAND_MAX = 0.90   # band fraction at specificity=1.0
+
+
+def rotation_band(specificity: float) -> float:
+    """Return the near-equal band fraction for the given query specificity.
+
+    Specificity interpretation (derived from parsed query fields, NOT a new
+    parse axis — see _query_specificity() below):
+      0.0 = vague (vibe-only, no food token)
+      0.6 = category intent (cuisine_tokens but no named dish)
+      1.0 = named dish / specialty cuisine
+
+    Interpolates linearly from DIVERSITY_BAND_FRAC (at 0.0) to
+    _ROTATION_BAND_MAX (at 1.0).
+
+    When FINDER_RANKING_V3=0 the caller falls back to the existing
+    constant DIVERSITY_BAND_FRAC — this function is not called at all.
+    """
+    s = max(0.0, min(1.0, specificity))
+    return DIVERSITY_BAND_FRAC + s * (_ROTATION_BAND_MAX - DIVERSITY_BAND_FRAC)
+
+
+def _query_specificity(q) -> float:
+    """Derive specificity from existing parsed-query fields.
+
+    No new parse logic added — we read what the parser already produces:
+      - Named dish / specialty cuisine token  → 1.0  (hard specific ask)
+      - Broad cuisine_tokens only             → 0.6  (category intent)
+      - Vibe-only (none of the above)         → 0.0  (generic query)
+    """
+    if (getattr(q, "signature_dish_tokens", None)
+            or getattr(q, "specialty_cuisine_token", None)):
+        return 1.0
+    if getattr(q, "cuisine_tokens", None):
+        return 0.6
+    return 0.0
+
 
 def _diversity_band(ranked: list, floor_strict: bool, q=None) -> list:
     """The top near-equal, floor-passing matches the hero may rotate among.
     Vague queries (no primary axis) widen the band under FINDER_RANKING_V2 so a
-    broad ask shows real variety instead of always the single top place."""
+    broad ask shows real variety instead of always the single top place.
+
+    v3 (FINDER_RANKING_V3=1): band fraction narrows with query specificity via
+    rotation_band(specificity) — a dish-specific ask keeps rotation tight so a
+    genuinely-best match isn't swapped out for a weaker one."""
     top_score = ranked[0]["_score"]["score"]
     if top_score <= 0:
         return [ranked[0]]
@@ -252,6 +297,10 @@ def _diversity_band(ranked: list, floor_strict: bool, q=None) -> list:
         from src.services.finder.ranking.assemble import is_vague
         if is_vague(q):
             band_max, band_frac = DIVERSITY_BAND_MAX_VAGUE, DIVERSITY_BAND_FRAC_VAGUE
+    # v3 — tighten the rotation band based on query specificity.
+    if q is not None and _os.environ.get("FINDER_RANKING_V3") == "1":
+        spec = _query_specificity(q)
+        band_frac = rotation_band(spec)
     band: list = []
     for r in ranked[:band_max]:
         s = r["_score"]["score"]
@@ -748,7 +797,10 @@ def build_base_filter(
     # or ice-cream venue were excluded before scoring. Extend with an $or so any of
     # the three signals (cuisines regex, serves_as, derived.categories, or name
     # keyword) qualifies a place as a dessert candidate.
-    if q.raw and _SWEET_INTENT_RE.search(q.raw):
+    #
+    # v3 (FINDER_RANKING_V3=1): the sweet intent is handled by the table below
+    # so this block runs only in v2 mode (or when v3 flag is off).
+    if q.raw and _SWEET_INTENT_RE.search(q.raw) and _os.environ.get("FINDER_RANKING_V3") != "1":
         f["$and"] = f.get("$and", []) + [{
             "$or": [
                 {"cuisines": {"$elemMatch": {"$regex": _SWEET_CUISINE_REGEX, "$options": "i"}}},
@@ -757,6 +809,43 @@ def build_base_filter(
                 {"name": {"$regex": r"ice\s*cream|gelato|kulfi|falooda", "$options": "i"}},
             ]
         }]
+
+    # v3 — Enrichment-aware retrieval for ALL category intents (spec §3.2).
+    # Generalizes the UK14-class fix to every category intent in the query parser.
+    # Each intent maps to a $or over 4 evidence fields (cuisines regex / serves_as /
+    # derived.categories / name). This ensures places with a generic Google cuisine
+    # ['Restaurant'] but correct enrichment tags are not silently excluded.
+    # Behind FINDER_RANKING_V3=1 only; otherwise the existing v2 behavior is unchanged.
+    if _os.environ.get("FINDER_RANKING_V3") == "1" and q.cuisine_tokens:
+        from src.services.finder.retrieval_map import enrichment_or_clause
+        for token in q.cuisine_tokens:
+            clause = enrichment_or_clause(token)
+            if clause is not None:
+                # Apply the first matching token only — avoid intersecting multiple
+                # category filters (e.g. "healthy cafe" would need OR, not AND).
+                # The scoring layer handles multi-token relevance.
+                f["$and"] = f.get("$and", []) + [clause]
+                break
+        else:
+            # No table entry found — check if this is a sweet intent and apply it.
+            if q.raw and _SWEET_INTENT_RE.search(q.raw):
+                f["$and"] = f.get("$and", []) + [{
+                    "$or": [
+                        {"cuisines": {"$elemMatch": {"$regex": _SWEET_CUISINE_REGEX, "$options": "i"}}},
+                        {"attributes.serves_as": {"$in": ["ice_cream", "dessert", "bakery_sweet"]}},
+                        {"attributes.derived.categories": {"$in": ["ice cream", "dessert", "kulfi", "gelato", "falooda"]}},
+                        {"name": {"$regex": r"ice\s*cream|gelato|kulfi|falooda", "$options": "i"}},
+                    ]
+                }]
+    elif _os.environ.get("FINDER_RANKING_V3") == "1" and q.raw and _SWEET_INTENT_RE.search(q.raw):
+        # v3 + sweet intent but no cuisine_tokens matched: fall through to table via raw query
+        from src.services.finder.retrieval_map import enrichment_or_clause
+        sweet_tokens = ["ice cream", "dessert", "gelato"]
+        for tok in sweet_tokens:
+            clause = enrichment_or_clause(tok)
+            if clause is not None:
+                f["$and"] = f.get("$and", []) + [clause]
+                break
 
     # v3.2 — When query is area-less but has specific dish/activity/specialty
     # tokens, narrow the candidate pool at Mongo level. Otherwise the limit=100
@@ -894,6 +983,57 @@ def relax_distance(
                 "$gte": user_lat - lat_delta, "$lte": user_lat + lat_delta,
             }
     return new_f
+
+
+def _strip_area_clause(filt: dict[str, Any]) -> dict[str, Any]:
+    """Remove the named-area $or clause (legs only area/subArea) from a COPY of
+    the filter — the widen=1 trip-tier re-query needs the geo constraint gone.
+    Other $or clauses (the enrichment retrieval table's, dietary gates) have
+    different leg keys and are untouched."""
+    new_f = _deepcopy_filter(filt)
+    kept: list = []
+    for clause in new_f.get("$and", []):
+        legs = clause.get("$or") if isinstance(clause, dict) else None
+        if (isinstance(legs, list) and legs
+                and all(isinstance(l, dict) and set(l.keys()) <= {"area", "subArea"}
+                        for l in legs)):
+            continue
+        kept.append(clause)
+    if kept:
+        new_f["$and"] = kept
+    else:
+        new_f.pop("$and", None)
+    return new_f
+
+
+async def _fetch_trip_tier(db, q, base_filter: dict[str, Any], req, local_slugs: set):
+    """widen=1 (spec §5.2): the local pool is geo-capped at RETRIEVAL (named-area
+    clause, or the 8km near-me bbox), so a real 'worth the trip' rail must
+    re-query with the geo constraint relaxed. Returns scored, relevance-gated
+    far candidates (best first, capped), excluding the local pool; [] if none."""
+    TRIP_RADIUS_KM = 25.0
+    TRIP_CAP = 8
+    if q.area:
+        widened = _strip_area_clause(base_filter)
+    elif req.context.lat is not None and req.context.lng is not None:
+        widened = relax_distance(base_filter, req.context.lat, req.context.lng, TRIP_RADIUS_KM)
+    else:
+        return []
+    docs = await _find_with_filter(db, widened, limit=100,
+                                   prioritize_clause=_prioritize_clause(q))
+    docs = [d for d in docs
+            if _is_food_doc(d) and d.get("finderSlug") not in local_slugs]
+    if not docs:
+        return []
+    await asyncio.to_thread(prefetch_first_party, [d.get("finderSlug") for d in docs])
+    ranked_far = _pick_scorer()(docs, q,
+                                user_lat=req.context.lat, user_lng=req.context.lng)
+    # Same relevance gate as the main path — only places that genuinely match
+    # the asked food are worth a trip; fame alone doesn't qualify.
+    if q.signature_dish_tokens or q.cuisine_tokens or q.specialty_cuisine_token:
+        ranked_far = [d for d in ranked_far
+                      if d["_score"].get("match_strength", 0.0) >= 0.30]
+    return ranked_far[:TRIP_CAP]
 
 
 def _exclude_seen(f: dict, slugs: list[str]) -> dict:
@@ -1349,6 +1489,54 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
             )
             return _no_match_response(q, rec_id, alternatives=[], relaxed=relaxed_steps + ["open_now"])
 
+    # v3 — Geo tiers: split the scored pool into here / nearby / trip before
+    # hero selection. The served list comes from the highest non-empty tier;
+    # trip fills only if local pool is thin AND caller requested widen=1.
+    # When v3 is off these variables stay None so the response fields are absent.
+    _tier_info: dict | None = None
+    _thin: bool | None = None
+    _widen_available: bool | None = None
+    if _os.environ.get("FINDER_RANKING_V3") == "1":
+        from src.services.finder.tiers import (
+            build_tiers, serve_from_tiers, fill_distances_from_centroid,
+        )
+        # Area-named queries carry no GPS distance; derive per-doc distance
+        # from the (area-filtered) pool's own centroid so here/nearby/trip
+        # stay meaningful instead of everything landing in "trip". Docs that
+        # still have no coords are IN the named area (the filter guarantees
+        # it) — they go to "nearby", never to "trip".
+        _area_pool = req.context.lat is None and bool(q.area)
+        if _area_pool:
+            fill_distances_from_centroid(ranked)
+        _tiers = build_tiers(ranked, unknown_to="nearby" if _area_pool else "trip")
+        _thin = _tiers["thin"]
+        _local_slugs = {d.get("finderSlug") for d in _tiers["here"] + _tiers["nearby"]}
+        # A widen tap is honest whenever the local pool is thin AND far
+        # candidates can exist: already in the pool (trip bucket) or reachable
+        # by the widen=1 re-query (a named area to strip, or coords to un-cap —
+        # the local pool is geo-capped at RETRIEVAL, so trip is usually empty
+        # until that re-query runs).
+        _widen_available = _tiers["thin"] and (
+            bool(_tiers["trip"]) or bool(q.area)
+            or (req.context.lat is not None and req.context.lng is not None)
+        )
+        if getattr(req, "widen", 0) == 1:
+            trip_ranked = _tiers["trip"] or await _fetch_trip_tier(
+                db, q, base_filter, req, _local_slugs,
+            )
+            if trip_ranked:
+                ranked = trip_ranked
+                _hero_tier_name = "trip"
+            else:
+                served_ranked, _hero_tier_name = serve_from_tiers(_tiers, min_hero_size=5)
+                if served_ranked:
+                    ranked = served_ranked
+        else:
+            served_ranked, _hero_tier_name = serve_from_tiers(_tiers, min_hero_size=5)
+            if served_ranked:
+                ranked = served_ranked
+        _tier_info = {"tier": _hero_tier_name, "area": q.area}
+
     top = ranked[0]
     top_score_val = top["_score"]["score"]
 
@@ -1481,4 +1669,7 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
         near_miss=near_miss,
         relaxed=relaxed_steps,
         tierLabel=_tier_label,
+        tierInfo=_tier_info,
+        thin=_thin,
+        widenAvailable=_widen_available,
     )

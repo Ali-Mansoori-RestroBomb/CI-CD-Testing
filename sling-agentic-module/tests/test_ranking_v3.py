@@ -636,3 +636,135 @@ def test_v3_quality_term_uses_cohort(monkeypatch):
     # Thin-evidence 5.0★ / 2 reviews → shrunk closer to cohort
     shrunk = shrunk_rating(5.0, 2, cohort=cohort)
     assert cohort < shrunk < 4.5  # pulled toward cohort, not at headline
+
+
+# ── Task 5 — FINDER_RANKING_V3 enrichment-aware retrieval in build_base_filter ──
+
+
+def test_v3_category_intent_injected_from_table(monkeypatch):
+    """v3 flag ON: a cuisine_token that maps to the retrieval table must inject
+    a 4-leg $or clause into $and (covering cuisines / serves_as / derived.categories / name)."""
+    monkeypatch.setenv("FINDER_RANKING_V3", "1")
+    # "cafe" is a category intent in the retrieval table
+    q = StructuredQuery(raw="cafe in bandra", area="Bandra", cuisine_tokens=["cafe"])
+    f = build_base_filter(q)
+    # Find the injected clause — a $or with 4 legs where first is cuisines $elemMatch
+    category_or = None
+    for clause in f.get("$and", []):
+        if isinstance(clause, dict) and "$or" in clause:
+            ors = clause["$or"]
+            if ors and isinstance(ors[0].get("cuisines"), dict) and "$elemMatch" in ors[0]["cuisines"]:
+                category_or = ors
+                break
+    assert category_or is not None, "v3 should inject a table $or clause for 'cafe' intent"
+    assert len(category_or) >= 4, f"Expected ≥4 $or legs; got {len(category_or)}"
+    # Confirm all 4 evidence fields are covered
+    has_cuisines = any("cuisines" in c and "$elemMatch" in c["cuisines"] for c in category_or)
+    has_serves_as = any("attributes.serves_as" in c for c in category_or)
+    has_derived = any("attributes.derived.categories" in c for c in category_or)
+    has_name = any("name" in c for c in category_or)
+    assert has_cuisines, "Missing cuisines $elemMatch leg"
+    assert has_serves_as, "Missing attributes.serves_as leg"
+    assert has_derived, "Missing attributes.derived.categories leg"
+    assert has_name, "Missing name regex leg"
+
+
+def test_v3_unknown_cuisine_token_no_clause_injected(monkeypatch):
+    """v3 flag ON: a cuisine_token with no table entry must NOT inject any clause."""
+    monkeypatch.setenv("FINDER_RANKING_V3", "1")
+    # "continental" maps to None in the table (no direct entry, not an alias)
+    q = StructuredQuery(raw="continental in andheri", area="Andheri", cuisine_tokens=["continental"])
+    f = build_base_filter(q)
+    # No extra cuisines-$elemMatch $or should appear in $and beyond the non-food guard
+    extra_ors = [
+        c for c in f.get("$and", [])
+        if isinstance(c, dict) and "$or" in c
+        and c["$or"] and isinstance(c["$or"][0].get("cuisines"), dict)
+        and "$elemMatch" in c["$or"][0]["cuisines"]
+    ]
+    assert len(extra_ors) == 0, (
+        f"Unknown cuisine token should not inject a clause; found {extra_ors}"
+    )
+
+
+def test_v3_sweet_intent_uses_table_not_old_code(monkeypatch):
+    """v3 flag ON: sweet intent (ice cream) routes through the table, NOT the old
+    hard-coded block. The shape should be the same $or structure the table produces."""
+    monkeypatch.setenv("FINDER_RANKING_V3", "1")
+    q = StructuredQuery(raw="ice cream in mahavir nagar", area="Mahavir Nagar",
+                        cuisine_tokens=["ice cream"])
+    f = build_base_filter(q)
+    # Must have the table's 4-leg $or clause
+    sweet_or = None
+    for clause in f.get("$and", []):
+        if isinstance(clause, dict) and "$or" in clause:
+            ors = clause["$or"]
+            if ors and isinstance(ors[0].get("cuisines"), dict):
+                sweet_or = ors
+                break
+    assert sweet_or is not None, "v3 must inject a sweet-intent clause via the table"
+    serves_as_leg = next((c for c in sweet_or if "attributes.serves_as" in c), None)
+    assert serves_as_leg is not None, "serves_as leg must be present"
+    in_vals = serves_as_leg["attributes.serves_as"].get("$in", [])
+    assert "ice_cream" in in_vals or "dessert" in in_vals
+
+
+def test_v3_flag_off_sweet_uses_old_code(monkeypatch):
+    """v3 flag OFF: sweet intent falls through to the old hard-coded block
+    (not the table). The existing relax_sweet test still applies."""
+    monkeypatch.delenv("FINDER_RANKING_V3", raising=False)
+    q = StructuredQuery(raw="ice cream near me")
+    f = build_base_filter(q)
+    # Sweet clause must still be present (old code path)
+    sweet_or = None
+    for clause in f.get("$and", []):
+        if isinstance(clause, dict) and "$or" in clause:
+            ors = clause["$or"]
+            if ors and isinstance(ors[0].get("cuisines"), dict):
+                sweet_or = ors
+                break
+    assert sweet_or is not None, "v2 sweet clause must still fire when v3 flag is off"
+
+
+# ── Task 6 — RecommendResponse v3 tier fields ────────────────────────────────
+
+
+def test_response_model_accepts_tier_fields():
+    """RecommendResponse must accept tierInfo, thin, widenAvailable fields."""
+    from src.models.finder import RecommendResponse, StructuredQuery as SQ, RestaurantOut
+    out = RestaurantOut(slug="s", name="n", area="a", cuisines=[], priceBand="mid")
+    resp = RecommendResponse(
+        pick=out,
+        backups=[],
+        confidence="verified",
+        query_struct=SQ(raw="x"),
+        recId=1,
+        tierInfo={"tier": "here", "area": "Bandra"},
+        thin=False,
+        widenAvailable=False,
+    )
+    assert resp.tierInfo == {"tier": "here", "area": "Bandra"}
+    assert resp.thin is False
+    assert resp.widenAvailable is False
+
+
+def test_response_model_tier_fields_default_none():
+    """tierInfo, thin, widenAvailable must default to None (v3 off ⇒ absent)."""
+    from src.models.finder import RecommendResponse, StructuredQuery as SQ
+    resp = RecommendResponse(
+        confidence="verified",
+        query_struct=SQ(raw="x"),
+        recId=1,
+    )
+    assert resp.tierInfo is None
+    assert resp.thin is None
+    assert resp.widenAvailable is None
+
+
+def test_request_model_accepts_widen():
+    """RecommendRequest must accept widen=1 and default to 0."""
+    from src.models.finder import RecommendRequest
+    r0 = RecommendRequest(rawQuery="x")
+    assert r0.widen == 0
+    r1 = RecommendRequest(rawQuery="x", widen=1)
+    assert r1.widen == 1

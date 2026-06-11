@@ -193,6 +193,15 @@ class RecommendRequest(BaseModel):
     # a rotation seed so re-asking the same intent shuffles the hero.
     resultBand: int = 0
     rotateSeed: int = 0
+    # v3 — widen=1: caller requests trip-tier results (beyond nearby_km).
+    # Only honoured when FINDER_RANKING_V3=1; ignored otherwise.
+    widen: int = Field(
+        default=0,
+        description=(
+            "Set to 1 to return trip-tier results (beyond 8 km) when the local "
+            "pool is thin. Requires FINDER_RANKING_V3=1; ignored otherwise."
+        ),
+    )
 
 class BookingUrls(BaseModel):
     """All action-sheet URLs the PWA needs to render Call/Book/Directions/
@@ -285,6 +294,31 @@ class RecommendResponse(BaseModel):
             "What constraints had to be relaxed to find candidates. "
             "Examples: 'budget +50%', 'seating += mixed', 'group ±2', "
             "'specialty broadened'. Area is NEVER relaxed."
+        ),
+    )
+    # v3 — geo-tier metadata. Set only when FINDER_RANKING_V3=1.
+    # tierInfo: {"tier": "here"|"nearby"|"trip", "area": str | None}
+    tierInfo: Optional[dict] = Field(
+        default=None,
+        description=(
+            "Geo tier of the served results when FINDER_RANKING_V3=1. "
+            'Shape: {"tier": "here"|"nearby"|"trip", "area": str | None}. '
+            "None when v3 is off."
+        ),
+    )
+    thin: Optional[bool] = Field(
+        default=None,
+        description=(
+            "True when the local pool (here + nearby) has fewer than 3 "
+            "candidates. Signals that the PWA may offer a 'widen search' chip. "
+            "None when FINDER_RANKING_V3=0."
+        ),
+    )
+    widenAvailable: Optional[bool] = Field(
+        default=None,
+        description=(
+            "True when thin=True AND trip-tier results exist. "
+            "None when FINDER_RANKING_V3=0."
         ),
     )
 
