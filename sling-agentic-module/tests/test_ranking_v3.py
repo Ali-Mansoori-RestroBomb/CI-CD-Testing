@@ -768,3 +768,12 @@ def test_request_model_accepts_widen():
     assert r0.widen == 0
     r1 = RecommendRequest(rawQuery="x", widen=1)
     assert r1.widen == 1
+
+
+def test_junk_area_tokens_never_survive():
+    # live bug 2026-06-11: "near me" parsed area='near' -> regex-matched docs
+    # with scraped area "near Oriental College" 15km away. The guard list must
+    # cover the near-me fragments (English + Hinglish).
+    from src.services.finder.orchestrator import _JUNK_AREAS
+    for junk in ("near", "near me", "nearby", "aas-paas", "yahan", "here"):
+        assert junk in _JUNK_AREAS

@@ -239,6 +239,12 @@ GEM_ROTATE_N = 4  # vague-query gem rotation pool size
 # Whole-city "areas" that should defer to the diner's precise coords when present.
 _BROAD_CITY_AREAS = {"mumbai", "bombay", "navi mumbai", "mumbai mumbai", "mmr"}
 
+# Tokens the parser can mistake for an area but which are NEVER one — "near me"
+# fragments and their Hinglish equivalents. A junk area is catastrophic: its
+# regex matches scraped area strings like "near Oriental College".
+_JUNK_AREAS = {"near", "near me", "nearby", "me", "aas-paas", "aas paas", "paas",
+               "yahan", "yaha", "idhar", "here"}
+
 # v3 — specificity-aware rotation band (spec Task 7).
 # DIVERSITY_BAND_FRAC (0.62) is the base (specificity=0.0 ≡ vibe-only query).
 # At full specificity (named dish/cuisine, 1.0) the band tightens to 0.9,
@@ -1360,6 +1366,13 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
             except Exception:
                 pass
 
+    # Junk-area guard (live bug 2026-06-11): "best sushi near me" parsed
+    # area="near", whose regex then matched any catalog doc with "near" in its
+    # scraped area string ("near Oriental College", 15km away) — the diner got
+    # a random far place labeled as local. These tokens are NEVER an area.
+    if (q.area or "").strip().lower() in _JUNK_AREAS:
+        q.area = None
+
     # Location-first: if the diner shared precise coords and the only "area" is the
     # whole city (e.g. "in mumbai" / "surprise me in mumbai"), drop it so the search
     # uses their location (8km proximity) instead of a city-wide pick 40km away.
@@ -1498,17 +1511,22 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
     _widen_available: bool | None = None
     if _os.environ.get("FINDER_RANKING_V3") == "1":
         from src.services.finder.tiers import (
-            build_tiers, serve_from_tiers, fill_distances_from_centroid,
+            build_tiers, serve_from_tiers, fill_tier_distances,
         )
-        # Area-named queries carry no GPS distance; derive per-doc distance
-        # from the (area-filtered) pool's own centroid so here/nearby/trip
-        # stay meaningful instead of everything landing in "trip". Docs that
-        # still have no coords are IN the named area (the filter guarantees
-        # it) — they go to "nearby", never to "trip".
-        _area_pool = req.context.lat is None and bool(q.area)
+        # Reference frame: when the diner NAMES an area, tiers are relative to
+        # THAT area (their chosen frame) — even when GPS coords exist. A
+        # 'sushi in Bhayandar West' asked from across town must label the
+        # honest locals "here in Bhayandar West", not "worth the trip"; the
+        # card still shows the GPS distance (_score.distance_km untouched).
+        # Docs with no coords in an area pool are IN the named area (the
+        # filter guarantees it) -> "nearby", never "trip". GPS-relative
+        # tiering applies only to area-less near-me queries.
+        _area_pool = bool(q.area)
         if _area_pool:
-            fill_distances_from_centroid(ranked)
-        _tiers = build_tiers(ranked, unknown_to="nearby" if _area_pool else "trip")
+            fill_tier_distances(ranked)
+            _tiers = build_tiers(ranked, unknown_to="nearby", key="tier_distance_km")
+        else:
+            _tiers = build_tiers(ranked)
         _thin = _tiers["thin"]
         _local_slugs = {d.get("finderSlug") for d in _tiers["here"] + _tiers["nearby"]}
         # A widen tap is honest whenever the local pool is thin AND far

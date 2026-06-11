@@ -889,7 +889,9 @@ describe('ConciergeRoute — single chip source: card + RefineDeck suppresses fa
     expect(screen.getByText('💸 forget the budget')).toBeInTheDocument()
   })
 
-  it('LLM chips after a card turn always win (never suppressed)', async () => {
+  it('after a card turn the bottom chip row is empty — even LLM chips (RefineDeck owns it)', async () => {
+    // Live-test 2026-06-11: RefineDeck + ContextBar + LLM chips stacked three
+    // rows of taps. After a card, the RefineDeck is the single action surface.
     getMock.mockResolvedValue({ results: [] })
     sendMock.mockImplementationOnce(async (_payload, handlers) => {
       handlers.card?.({ recId: 1, pick: { slug: 'rasile', name: 'Rasile', area: 'Mira Road', bookingUrls: {} } })
@@ -901,8 +903,9 @@ describe('ConciergeRoute — single chip source: card + RefineDeck suppresses fa
       </MemoryRouter>,
     )
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
-    expect(await screen.findByText('try Bandra instead')).toBeInTheDocument()
-    expect(screen.getByText('try Andheri instead')).toBeInTheDocument()
+    await screen.findByText('Rasile')
+    expect(screen.queryByText('try Bandra instead')).not.toBeInTheDocument()
+    expect(screen.queryByText('try Andheri instead')).not.toBeInTheDocument()
   })
 
   it('no-card turn with a clarifying question still shows fallback chips', async () => {

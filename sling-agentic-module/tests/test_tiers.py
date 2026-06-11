@@ -242,3 +242,20 @@ def test_unknown_to_nearby_for_area_pools():
     # default stays trip (GPS pools)
     t2 = build_tiers(cands)
     assert len(t2["trip"]) == 1
+
+
+def test_named_area_tier_frame_ignores_gps_distance():
+    # GPS says everything is 38km away (diner across town), but the query NAMED
+    # the area: tiering must use the area-centroid frame (tier_distance_km).
+    from src.services.finder.tiers import fill_tier_distances, build_tiers
+    cands = [
+        {"geo": {"coordinates": [72.850, 19.280]},
+         "_score": {"distance_km": 38.2, "score": 1.0}},
+        {"geo": {"coordinates": [72.856, 19.284]},
+         "_score": {"distance_km": 38.9, "score": 0.9}},
+    ]
+    fill_tier_distances(cands)
+    t = build_tiers(cands, unknown_to="nearby", key="tier_distance_km")
+    assert t["hero_tier"] == "here"            # local to the NAMED area
+    # card-facing GPS distance untouched
+    assert cands[0]["_score"]["distance_km"] == 38.2

@@ -523,10 +523,14 @@ function ConciergeChat() {
     sendMessage(text)
   }
 
-  const shownChips = chips.length
-    ? chips
-    : lastTurnHasCard
-      ? []
+  // Single action surface (live-test feedback 2026-06-11): after a card turn
+  // the bottom chip row is EMPTY — even LLM-proposed chips — because the
+  // RefineDeck under the rail already owns "tweak it" (three stacked chip rows
+  // confused real users). Chat chips exist only on non-card turns.
+  const shownChips = lastTurnHasCard
+    ? []
+    : chips.length
+      ? chips
       : (recoveryChips.length
           ? recoveryChips
           : (lastAssistantIsQuestion ? fallbackChips(lastAssistantText) : []))
@@ -660,8 +664,11 @@ function ConciergeChat() {
         axes={(() => {
           const lastCard = [...msgs].reverse().find((m) => m.card)?.card
           const plate = finderStorage.getPlate()
+          const rawArea = lastCard?.tierInfo?.area || lastCard?.pick?.area || null
+          // junk guard: near-me parses can leave 'near'/'near me' as the area
+          const area = rawArea && !/^(near( me)?|me|nearby)$/i.test(rawArea.trim()) ? rawArea : null
           return {
-            area: lastCard?.tierInfo?.area || lastCard?.pick?.area || null,
+            area,
             dietary: plate?.dietary?.length ? plate.dietary.join(' · ') : null,
           }
         })()}

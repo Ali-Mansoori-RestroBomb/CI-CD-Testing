@@ -81,10 +81,13 @@ DIFFERENT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 AREA_OVERRIDE_PATTERN = re.compile(
-    # "in X instead", "but in X", "in X area", "switch to X", "make it X"
+    # "in X instead", "but in X", "switch to X", "change (the) area to X"
+    # (the last one is what the ContextBar's tap-to-edit prefills — it must
+    # ride the follow-up path so the food intent carries over).
     r"\b(?:in\s+([a-z][a-z\s]{2,25}?)\s+instead\b|"
     r"but\s+in\s+([a-z][a-z\s]{2,25}?)\b|"
-    r"switch\s+to\s+([a-z][a-z\s]{2,25}?)\b)",
+    r"switch\s+to\s+([a-z][a-z\s]{2,25}?)\b|"
+    r"change\s+(?:the\s+)?area\s+to\s+([a-z][a-z\s]{2,25}?)$)",
     re.IGNORECASE,
 )
 EXCLUDE_PATTERN = re.compile(
@@ -159,6 +162,14 @@ def is_followup(raw: str, signals: dict | None = None) -> bool:
     # NOT inherit the previous turn's area. Cap at 4 words (was ≤8, which wrongly
     # treated whole vibe-tile queries as refinements and stuck them to the prior
     # search's neighbourhood).
+    #
+    # EXCEPTION: an explicit area override ("change area to mira road", "in
+    # lower parel instead") is a follow-up at ANY length — it names ONLY a
+    # place, so the previous turn's food intent MUST carry over (the ContextBar
+    # tap-to-edit sends exactly this phrasing; without the carry-over a 'sushi'
+    # session degraded to a trust-ranked banquet hall).
+    if signals["override_area"]:
+        return True
     return len(raw.split()) <= 4
 
 

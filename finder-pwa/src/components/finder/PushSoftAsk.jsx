@@ -45,7 +45,13 @@ export function PushSoftAsk({ lift = false, onShownChange }) {
 
   async function enable() {
     setBusy(true); setMsg('')
-    const r = await enablePush()
+    // enablePush can hang forever after the OS grant (e.g. push service /
+    // VAPID config unreachable) — live-tested. Cap it so the card never
+    // wedges on the spinner.
+    const r = await Promise.race([
+      enablePush(),
+      new Promise((res) => setTimeout(() => res({ ok: false, reason: 'timeout' }), 12000)),
+    ])
     track('push_softask_enable', { ok: r.ok, reason: r.reason })
     if (r.ok) {
       recordPushAskResolved()
@@ -57,6 +63,7 @@ export function PushSoftAsk({ lift = false, onShownChange }) {
     recordPushAskSnoozed()
     setMsg(
       r.reason === 'denied' ? 'no worries — you can turn it on later in settings.'
+      : r.reason === 'timeout' ? 'taking too long — we’ll try again another time.'
       : r.reason === 'not-configured' ? 'not available right now.'
       : 'couldn’t enable — try again later.',
     )

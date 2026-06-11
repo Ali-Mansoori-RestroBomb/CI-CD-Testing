@@ -21,6 +21,7 @@ def build_tiers(
     here_km: float = HERE_KM,
     nearby_km: float = NEARBY_KM,
     unknown_to: str = "trip",
+    key: str = "distance_km",
 ) -> dict:
     """Split scored candidates into geo tiers.
 
@@ -54,7 +55,7 @@ def build_tiers(
     trip: list[dict] = []
 
     for c in candidates:
-        d = (c.get("_score") or {}).get("distance_km")
+        d = (c.get("_score") or {}).get(key)
         if d is not None and d <= here_km:
             here.append(c)
         elif d is not None and d <= nearby_km:
@@ -156,3 +157,26 @@ def fill_distances_from_centroid(candidates: list[dict]) -> None:
         if not xy or len(xy) != 2 or not xy[0] or not xy[1]:
             continue
         sc["distance_km"] = _haversine_km(cen[0], cen[1], xy[1], xy[0])
+
+
+def fill_tier_distances(candidates: list[dict], key: str = "tier_distance_km") -> None:
+    """Tier-frame distances for NAMED-AREA queries: when the diner names an
+    area, tiers must be relative to THAT area (their chosen reference), not
+    their GPS — otherwise 'sushi in Bhayandar West' asked from across town
+    labels every honest local result 'worth the trip'. Computed from the
+    area-filtered pool's own centroid into a SEPARATE key so the card-facing
+    GPS distance (_score.distance_km) is untouched."""
+    cen = pool_centroid(candidates)
+    if not cen:
+        return
+    from src.services.finder.scoring import _haversine_km
+    for c in candidates:
+        sc = c.get("_score")
+        if sc is None:
+            continue
+        geo = c.get("geo") or {}
+        xy = geo.get("coordinates") if isinstance(geo, dict) else None
+        if not xy or len(xy) != 2 or not xy[0] or not xy[1]:
+            sc.setdefault(key, None)
+            continue
+        sc[key] = _haversine_km(cen[0], cen[1], xy[1], xy[0])
