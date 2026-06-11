@@ -17,6 +17,7 @@ import ClaimRoute from './routes/ClaimRoute.jsx'
 import { BottomNav, NAV_PATHS } from './components/finder/BottomNav.jsx'
 import { InstallPrompt } from './components/finder/InstallPrompt.jsx'
 import { PushSoftAsk } from './components/finder/PushSoftAsk.jsx'
+import { LocationSoftAsk } from './components/finder/LocationSoftAsk.jsx'
 import { Toaster } from './components/finder/Toaster.jsx'
 import { notify } from './lib/notifications'
 import { getPendingCheckins } from './lib/intent'
@@ -38,6 +39,8 @@ export default function App() {
   // True while the push soft-ask card is on screen — used to suppress the install
   // banner so two bottom cards never stack.
   const [pushAskShown, setPushAskShown] = useState(false)
+  // Same for the location soft-ask — only one soft-ask card at a time.
+  const [locAskShown, setLocAskShown] = useState(false)
 
   useEffect(() => {
     // track() is already gated by E2 — no-op when analytics consent is absent.
@@ -133,14 +136,20 @@ export default function App() {
           app loads and re-asks ~daily until enabled or opted out. Fires the OS
           prompt only on the Enable tap. Skipped on routes that own a bottom CTA
           (chat composer, restaurant sticky CTA). */}
-      {consented && !isClaimPath && location.pathname !== '/chat' && !location.pathname.startsWith('/r/') && (
+      {consented && !isClaimPath && !locAskShown && location.pathname !== '/chat' && !location.pathname.startsWith('/r/') && (
         <PushSoftAsk lift={showNav} onShownChange={setPushAskShown} />
+      )}
+      {/* Location soft-ask (spec §7) — the push pattern applied to geolocation:
+          double opt-in on the Find tab; unlock steps when hard-denied. Never
+          stacks with the push ask. */}
+      {consented && location.pathname === '/find' && !pushAskShown && (
+        <LocationSoftAsk lift={showNav} onShownChange={setLocAskShown} />
       )}
       {/* Install-to-home-screen banner — only after consent, and not on routes
           that own a bottom CTA (chat composer, restaurant sticky CTA). Hidden
           while the push soft-ask is up so the two never stack. Lifts above the
           bottom nav when it's showing. Also suppressed on owner claim flow. */}
-      {consented && !isClaimPath && !pushAskShown && location.pathname !== '/chat' && !location.pathname.startsWith('/r/') && (
+      {consented && !isClaimPath && !pushAskShown && !locAskShown && location.pathname !== '/chat' && !location.pathname.startsWith('/r/') && (
         <InstallPrompt lift={showNav} />
       )}
     </div>
