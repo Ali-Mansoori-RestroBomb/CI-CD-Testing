@@ -290,9 +290,14 @@ function ConciergeChat() {
   async function handleWiden(card) {
     track('refine_used', { kind: 'widen', area: card?.tierInfo?.area })
     try {
+      const wcoords = sessionGeoRef.current
+        || (geo.lat && geo.lng ? { lat: geo.lat, lng: geo.lng } : null)
       const data = await post('/recommend', {
         rawQuery: lastUserTextRef.current || 'more options',
-        context: { area: card?.tierInfo?.area || undefined },
+        context: {
+          area: card?.tierInfo?.area || undefined,
+          ...(!card?.tierInfo?.area && wcoords ? { lat: wcoords.lat, lng: wcoords.lng } : {}),
+        },
         sessionId: finderStorage.getSessionId(),
         widen: 1,
       })
@@ -313,10 +318,18 @@ function ConciergeChat() {
   async function handleMore(msgIndex, card) {
     track('refine_used', { kind: 'show_more', area: card?.tierInfo?.area })
     const onRail = [card.pick, ...(card.backups || [])].filter(Boolean).map(p => p.slug)
+    // Same geo frame as the original search: named area when the rail is
+    // area-framed, the session coords when it was a near-me ask. Page N of a
+    // Mira Road rail must stay in Mira Road until the pool is dry.
+    const coords = sessionGeoRef.current
+      || (geo.lat && geo.lng ? { lat: geo.lat, lng: geo.lng } : null)
     try {
       const data = await post('/recommend', {
         rawQuery: lastUserTextRef.current || 'more options',
-        context: { area: card?.tierInfo?.area || undefined },
+        context: {
+          area: card?.tierInfo?.area || undefined,
+          ...(!card?.tierInfo?.area && coords ? { lat: coords.lat, lng: coords.lng } : {}),
+        },
         sessionId: finderStorage.getSessionId(),
         excludeSlugs: onRail.slice(0, 30),
       })

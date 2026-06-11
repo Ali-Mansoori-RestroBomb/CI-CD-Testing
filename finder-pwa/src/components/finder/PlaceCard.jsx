@@ -75,7 +75,7 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
   return (
     <>
       <div
-        className="w-[72vw] max-w-[300px] h-[440px] shrink-0 snap-center rounded-2xl bg-canvas-700 overflow-hidden flex flex-col"
+        className="w-[72vw] max-w-[300px] h-[460px] shrink-0 snap-center rounded-2xl bg-canvas-700 overflow-hidden flex flex-col"
         style={{ border: '1px solid rgba(124,255,178,0.3)' }}
       >
         <button onClick={openDetail} className="text-left w-full flex-1 min-h-0 overflow-hidden">
@@ -100,7 +100,7 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
           )}
           <div className="px-4 pt-3">
             <p className="text-cream font-medium leading-tight line-clamp-2">{pick.name}</p>
-            {meta && <p className="font-mono text-micro text-cream-dim mt-0.5">{meta}</p>}
+            {meta && <p className="font-mono text-micro text-cream-dim mt-0.5 line-clamp-2">{meta}</p>}
             {/* Distance — ALWAYS shown when present */}
             {distLabel && (
               <p className="font-mono text-micro text-acid mt-0.5">📍 {distLabel}</p>
@@ -161,8 +161,10 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
           </div>
         </button>
 
-        {/* Action row — pinned to the card bottom (uniform height cards) */}
-        <div className="flex gap-1.5 px-4 py-3 flex-wrap mt-auto shrink-0">
+        {/* Action row — ONE swipeable line, pinned to the card bottom. A
+            fixed-height action area is what keeps every card the same size
+            without clipping content (wrap mode stacked up to 4 rows). */}
+        <div className="flex gap-1.5 px-4 py-3 mt-auto shrink-0 overflow-x-auto whitespace-nowrap [scrollbar-width:none]">
           <button
             onClick={() => {
               if (going) return
@@ -177,7 +179,7 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
               })
             }}
             disabled={going}
-            className="chip chip-action chip--accent chip--acid"
+            className="chip chip-action chip--accent chip--acid shrink-0"
           >
             {going
               ? <Check size={15} strokeWidth={2.4} aria-hidden />
@@ -195,7 +197,7 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
                   href={a.href}
                   onClick={() => onAction(a)}
                   {...(a.ext ? { target: '_blank', rel: 'noreferrer' } : {})}
-                  className={`chip chip-action${a.key === 'call' ? ' chip--cyan chip--accent' : ''}`}
+                  className={`chip chip-action shrink-0${a.key === 'call' ? ' chip--cyan chip--accent' : ''}`}
                 >
                   {Icon && <Icon size={15} strokeWidth={2} aria-hidden />}
                   {a.label}
@@ -208,7 +210,7 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
               href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${pick.name} ${pick.area || ''}`)}`}
               target="_blank"
               rel="noreferrer"
-              className="chip chip-action"
+              className="chip chip-action shrink-0"
             >
               {DirectionsIcon && <DirectionsIcon size={15} strokeWidth={2} aria-hidden />}
               Directions
@@ -220,7 +222,7 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
               track('story_share_open', { slug: pick.slug, source })
               setShareOpen(true)
             }}
-            className="chip chip-action chip--flame chip--accent"
+            className="chip chip-action chip--flame chip--accent shrink-0"
           >
             <Sparkles size={15} strokeWidth={2} aria-hidden />
             share to story
@@ -230,7 +232,7 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
               track('group_start', { source: `${source}_card`, slug: pick.slug })
               nav('/group/new', { state: { area: pick.area } })
             }}
-            className="chip chip-action chip--magenta chip--accent"
+            className="chip chip-action chip--magenta chip--accent shrink-0"
           >
             <Users size={15} strokeWidth={2} aria-hidden />
             ask the group
