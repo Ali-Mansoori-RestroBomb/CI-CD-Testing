@@ -1537,6 +1537,40 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
                 ranked = served_ranked
         _tier_info = {"tier": _hero_tier_name, "area": q.area}
 
+    # v3 — LLM judge (spec §3.6): may only REORDER the served tier's top-10 and
+    # pick the hero; raced with a hard 600ms deadline; late/invalid/down -> the
+    # deterministic order ships untouched. Skipped under no_llm (golden harness
+    # stays free + deterministic). Gated on FINDER_JUDGE=1 on top of v3.
+    _judge_reasons: dict | None = None
+    if (_os.environ.get("FINDER_RANKING_V3") == "1"
+            and _os.environ.get("FINDER_JUDGE") == "1"
+            and not no_llm and ranked):
+        from src.services.finder.judge import judge_rerank
+        _digest_cands = [{
+            "slug": r.get("finderSlug"),
+            "score": round((r.get("_score") or {}).get("score") or 0.0, 3),
+            "distance_km": (r.get("_score") or {}).get("distance_km"),
+            "tags": (((r.get("attributes") or {}).get("derived") or {}).get("categories")
+                     or (r.get("attributes") or {}).get("serves_as") or []),
+            "rating": ((r.get("sources") or {}).get("google") or {}).get("rating"),
+            "reviews": ((r.get("sources") or {}).get("google") or {}).get("reviewCount"),
+            "price_tier": (r.get("attributes") or {}).get("price_tier"),
+        } for r in ranked[:10]]
+        _verdict = await judge_rerank(
+            {"raw": q.raw, "area": q.area,
+             "cuisines": q.cuisine_tokens or [],
+             "dishes": q.signature_dish_tokens or []},
+            _digest_cands,
+        )
+        if _verdict:
+            _by_slug = {r.get("finderSlug"): r for r in ranked[:10]}
+            _judged = [_by_slug[s] for s in _verdict["order"] if s in _by_slug]
+            _hero_doc = _by_slug.get(_verdict["hero"])
+            if _hero_doc is not None:
+                _judged = [_hero_doc] + [d for d in _judged if d is not _hero_doc]
+            ranked = _judged + ranked[10:]
+            _judge_reasons = _verdict.get("reasons") or None
+
     top = ranked[0]
     top_score_val = top["_score"]["score"]
 
@@ -1672,4 +1706,5 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
         tierInfo=_tier_info,
         thin=_thin,
         widenAvailable=_widen_available,
+        judgeReasons=_judge_reasons,
     )

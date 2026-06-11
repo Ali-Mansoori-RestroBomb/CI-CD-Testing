@@ -321,6 +321,14 @@ class RecommendResponse(BaseModel):
             "None when FINDER_RANKING_V3=0."
         ),
     )
+    judgeReasons: Optional[dict] = Field(
+        default=None,
+        description=(
+            "LLM-judge one-line reasons keyed by finderSlug (top-3 only). "
+            "Set only when FINDER_RANKING_V3=1, FINDER_JUDGE=1 and the judge "
+            "verdict landed within its deadline; None otherwise."
+        ),
+    )
 
 class FeedbackRequest(BaseModel):
     recId: Optional[int] = None
