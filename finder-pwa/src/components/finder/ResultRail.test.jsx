@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, act } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 // Mock useNavigate so navigation is assertable
@@ -14,7 +14,50 @@ vi.mock('./ShareStorySheet', () => ({
   default: (props) => props.open ? <div data-testid="share-sheet">share-sheet open</div> : null,
 }))
 
+// Mock track so we can assert impression events without hitting the real endpoint.
+vi.mock('../../lib/track', () => ({
+  track: vi.fn(),
+  trackImpressions: vi.fn(),
+}))
+
 import { ResultRail } from './ResultRail'
+import { track } from '../../lib/track'
+
+// ── IntersectionObserver test harness ─────────────────────────────────────────
+// jsdom does not implement IntersectionObserver; we install a minimal stub that
+// exposes a helper to manually fire intersection entries so tests can assert
+// impression behaviour without needing a real scroll environment.
+
+let ioCallback = null   // the callback passed to new IntersectionObserver(...)
+let ioObserved = []     // elements observed via observer.observe()
+
+function setupIOmock() {
+  ioCallback = null
+  ioObserved = []
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(cb) { ioCallback = cb }
+    observe(el) { ioObserved.push(el) }
+    unobserve() {}
+    disconnect() {}
+  })
+}
+
+function teardownIOmock() {
+  vi.unstubAllGlobals()
+  ioCallback = null
+  ioObserved = []
+}
+
+// Fire intersection for observed element at index `idx` with isIntersecting=true.
+function fireIntersection(idx) {
+  const el = ioObserved[idx]
+  if (!el || !ioCallback) throw new Error(`No observed element at index ${idx}`)
+  act(() => {
+    ioCallback([{ isIntersecting: true, target: el }])
+  })
+}
+
+// ── Spec-provided tests ───────────────────────────────────────────────────────
 
 const picks = [
   {
@@ -166,5 +209,83 @@ describe('ResultRail — distance formatting', () => {
     const noDistPick = [{ slug: 'd', name: 'Far Place', area: 'Dadar' }]
     render(<MemoryRouter><ResultRail picks={noDistPick} /></MemoryRouter>)
     expect(screen.queryByText(/km|m away/)).toBeNull()
+  })
+})
+
+// ── Impression tracking (§5.1 v2 seen-based semantics) ───────────────────────
+
+describe('ResultRail — seen-based impressions (IntersectionObserver)', () => {
+  beforeEach(() => {
+    vi.mocked(track).mockClear()
+    setupIOmock()
+  })
+  afterEach(() => {
+    teardownIOmock()
+  })
+
+  it('fires NO search_impression on render before any intersection', () => {
+    render(<MemoryRouter><ResultRail picks={picks} source="rail" /></MemoryRouter>)
+    expect(vi.mocked(track)).not.toHaveBeenCalled()
+  })
+
+  it('fires exactly one impression for card 0 when it intersects, with seen:true', () => {
+    render(<MemoryRouter><ResultRail picks={picks} source="rail" /></MemoryRouter>)
+    fireIntersection(0)
+    const calls = vi.mocked(track).mock.calls.filter(([t]) => t === 'search_impression')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toEqual([
+      'search_impression',
+      { restaurantId: 'a', resultPosition: 0, seen: true, source: 'rail' },
+    ])
+  })
+
+  it('does NOT fire a second impression when the same card intersects again', () => {
+    render(<MemoryRouter><ResultRail picks={picks} source="rail" /></MemoryRouter>)
+    fireIntersection(0)
+    fireIntersection(0)
+    const calls = vi.mocked(track).mock.calls.filter(([t]) => t === 'search_impression')
+    expect(calls).toHaveLength(1)
+  })
+
+  it('fires resultPosition:1 when card 1 intersects', () => {
+    render(<MemoryRouter><ResultRail picks={picks} source="rail" /></MemoryRouter>)
+    fireIntersection(1)
+    const calls = vi.mocked(track).mock.calls.filter(([t]) => t === 'search_impression')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toEqual([
+      'search_impression',
+      { restaurantId: 'b', resultPosition: 1, seen: true, source: 'rail' },
+    ])
+  })
+
+  it('calls disconnect() exactly once when the component unmounts', () => {
+    // Use a stub class with a spy so we can assert cleanup runs correctly.
+    const disconnectSpy = vi.fn()
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(cb) { ioCallback = cb }
+      observe(el) { ioObserved.push(el) }
+      unobserve() {}
+      disconnect() { disconnectSpy() }
+    })
+    const { unmount } = render(
+      <MemoryRouter><ResultRail picks={picks} source="rail" /></MemoryRouter>
+    )
+    expect(disconnectSpy).not.toHaveBeenCalled()
+    unmount()
+    expect(disconnectSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('clicking the widen CTA does NOT fire any search_impression', () => {
+    const onWiden = vi.fn()
+    render(
+      <MemoryRouter>
+        <ResultRail picks={picks} widenAvailable onWiden={onWiden} source="rail" />
+      </MemoryRouter>
+    )
+    fireEvent.click(screen.getByText(/worth a trip/i))
+    const impressionCalls = vi.mocked(track).mock.calls.filter(
+      ([t]) => t === 'search_impression'
+    )
+    expect(impressionCalls).toHaveLength(0)
   })
 })

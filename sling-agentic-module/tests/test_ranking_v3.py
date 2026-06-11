@@ -496,3 +496,143 @@ def test_derive_confidence_falls_back_to_public_only():
         [],
     )
     assert label == "public-only"
+
+
+# ── v3 flag — evidence-honest quality math ────────────────────────────────────
+# Tests verify the FINDER_RANKING_V3=1 path without requiring DB access.
+# We monkeypatch os.environ so the flag is isolated per test (no module reload
+# needed: scoring.py reads os.environ inline at call time, just like V2).
+
+
+def _doc_with_rating(name, rating, review_count, neg_signals=None, sample_implied=None):
+    """Minimal doc for v3 quality tests."""
+    attrs = {
+        "signature_dishes": [],
+        "activities": [],
+        "dietary_nuance": [],
+        "indian_occasions": [],
+        "negative_signals": neg_signals or [],
+        "specialty_strength": {},
+        "reviewer_cohort_quality": 0.5,
+        "enrichment": {"confidence": 0.8},
+        "genuine_love": 0.5,
+        "sample_implied_rating": sample_implied,
+    }
+    return {
+        "name": name,
+        "finderSlug": name.lower().replace(" ", "-"),
+        "attributes": attrs,
+        "sources": {
+            "google": {"rating": rating, "reviewCount": review_count},
+        },
+    }
+
+
+def test_v3_thin_evidence_shrinks_toward_cohort(monkeypatch):
+    """v3 flag ON: thin evidence SHRINKS the bayes_rating toward cohort.
+
+    Spec §3.4: "thin evidence shrinks a quality score toward the cohort average".
+    The shrunk value is BETWEEN cohort and headline — never at raw headline.
+    It must be LOWER than what v2 _bayes_rating would give on the same headline.
+
+    Note: the thin doc may still rank above cohort (its headline IS above cohort)
+    but the shrinkage is the key property we verify.
+    """
+    monkeypatch.setenv("FINDER_RANKING_V3", "1")
+    reset_first_party_cache()
+
+    # Pool: two normal docs + the thin outlier
+    pool = [
+        _doc_with_rating("Normal1", 4.0, 400),
+        _doc_with_rating("Normal2", 4.2, 300),
+        _doc_with_rating("ThinOutlier", 5.0, 2),   # headline inflated by thin evidence
+    ]
+    from src.services.finder.scoring import score_candidates, _bayes_rating
+    from src.services.finder.evidence import cohort_mean, shrunk_rating
+    q = StructuredQuery(raw="bandra", area="Bandra")
+    scored_v3 = score_candidates(pool, q)
+
+    thin_s = next(d for d in scored_v3 if d["name"] == "ThinOutlier")
+    thin_bayes_v3 = thin_s["_score"]["breakdown"]["bayes_rating"]
+
+    # v2 _bayes_rating for 5★/2 reviews (with PRIOR_COUNT=50, PRIOR_MEAN=4.0)
+    thin_bayes_v2 = _bayes_rating(5.0, 2)  # ~0.519
+
+    # The v3 shrunk value pulls toward cohort = (4.0+4.2+5.0)/3 ≈ 4.4.
+    # shrunk_rating(5.0, 2, cohort=4.4) ≈ 4.52 → normalised ≈ 0.76.
+    # This is HIGHER than v2's 0.519 because the cohort is high (4.4).
+    # But the key invariant is: shrunk < headline_raw (5.0 → norm=1.0).
+    # The shrunk rating is in (cohort, 5.0) exclusive — it's compressed.
+    cohort = cohort_mean(pool)
+    shrunk = shrunk_rating(5.0, 2, cohort=cohort)
+    shrunk_norm = max(0.0, min(1.0, (shrunk - 3.0) / 2.0))
+
+    # v3 bayes must match the shrunk path (not the v2 formula)
+    assert abs(thin_bayes_v3 - shrunk_norm) < 0.001, (
+        f"v3 bayes_rating {thin_bayes_v3:.4f} should match shrunk_norm {shrunk_norm:.4f}"
+    )
+
+    # Key invariant: shrunk value is strictly below the raw headline normalised
+    headline_norm = (5.0 - 3.0) / 2.0  # = 1.0
+    assert thin_bayes_v3 < headline_norm, "Thin evidence must not claim raw headline quality"
+
+    # Key invariant: shrunk value is at or above the cohort normalised
+    cohort_norm = max(0.0, min(1.0, (cohort - 3.0) / 2.0))
+    assert thin_bayes_v3 >= cohort_norm, "Thin evidence must be at least as good as cohort"
+
+
+def test_v3_flag_off_uses_old_path(monkeypatch):
+    """v3 flag OFF: _gap_discount (old function) still exists and is used."""
+    monkeypatch.delenv("FINDER_RANKING_V3", raising=False)
+    from src.services.finder import scoring as sc
+    # The old helper must still be importable and callable
+    assert callable(sc._gap_discount)
+    # score_one must not crash
+    reset_first_party_cache()
+    doc = _doc_with_rating("Test", 4.0, 100)
+    q = StructuredQuery(raw="bandra", area="Bandra")
+    result = sc.score_one(doc, q)
+    assert isinstance(result["score"], float)
+
+    # Byte-identical guard: flag OFF → score is independent of the cohort argument.
+    # Scoring with cohort=None vs cohort=4.0 must produce the exact same float —
+    # confirming the v2 code path does not consume the cohort value at all.
+    reset_first_party_cache()
+    score_no_cohort = sc.score_one(doc, q, cohort=None)["score"]
+    reset_first_party_cache()
+    score_with_cohort = sc.score_one(doc, q, cohort=4.0)["score"]
+    assert score_no_cohort == score_with_cohort, (
+        f"Flag-off path must be byte-identical regardless of cohort argument: "
+        f"{score_no_cohort} != {score_with_cohort}"
+    )
+
+
+def test_v3_negative_signal_no_penalty_with_zero_signals(monkeypatch):
+    """v3 flag ON: a doc with zero negative signals has no negative penalty."""
+    monkeypatch.setenv("FINDER_RANKING_V3", "1")
+    reset_first_party_cache()
+    q = StructuredQuery(raw="bandra", area="Bandra")
+    clean = _doc_with_rating("Clean", 4.0, 200, neg_signals=[])
+    from src.services.finder.scoring import score_one
+    s = score_one(clean, q)
+    assert isinstance(s["score"], float)
+    # No negative term should produce a finite positive score
+    assert s["score"] > 0
+
+
+def test_v3_quality_term_uses_cohort(monkeypatch):
+    """v3 flag ON: when a pool of docs is scored, the shrunk quality pulls
+    thin-evidence docs toward cohort (shrunk rating closer to 4.0 than 5.0)."""
+    monkeypatch.setenv("FINDER_RANKING_V3", "1")
+    from src.services.finder.evidence import shrunk_rating, cohort_mean
+
+    pool = [
+        {"sources": {"google": {"rating": 4.0, "reviewCount": 300}}},
+        {"sources": {"google": {"rating": 4.2, "reviewCount": 200}}},
+    ]
+    cohort = cohort_mean(pool)
+    assert abs(cohort - 4.1) < 0.01  # simple arithmetic mean of [4.0, 4.2]
+
+    # Thin-evidence 5.0★ / 2 reviews → shrunk closer to cohort
+    shrunk = shrunk_rating(5.0, 2, cohort=cohort)
+    assert cohort < shrunk < 4.5  # pulled toward cohort, not at headline

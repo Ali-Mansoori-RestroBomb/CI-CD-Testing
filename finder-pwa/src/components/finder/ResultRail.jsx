@@ -9,9 +9,56 @@
 //
 // Hero is just the first card; the second card peeks right to afford swiping.
 // ConciergeCard.jsx is intentionally untouched (Task 11 handles the swap-in).
+//
+// Impression tracking (§5.1 v2 semantics):
+//   - If IntersectionObserver is available: fire track('search_impression', …)
+//     only when a card scrolls ≥50% into the viewport. seen: true.
+//   - Fallback (old browsers): fire all impressions on mount. seen: false.
+import { useRef, useEffect } from 'react'
 import { PlaceCard } from './PlaceCard'
+import { track } from '../../lib/track'
 
 export function ResultRail({ picks = [], tierLabel, widenAvailable, onWiden, onReject, source = 'rail' }) {
+  // Refs for the card wrapper divs — populated by the ref-callback below.
+  const cardRefs = useRef([])
+  // Set of slugs already fired — prevents double-counting on re-intersect.
+  const firedSet = useRef(new Set())
+
+  useEffect(() => {
+    if (!picks || picks.length === 0) return
+
+    // ── Fallback: old browsers that lack IntersectionObserver ────────────────
+    if (typeof IntersectionObserver === 'undefined') {
+      picks.forEach((pick, i) => {
+        if (pick.slug && !firedSet.current.has(pick.slug)) {
+          firedSet.current.add(pick.slug)
+          track('search_impression', { restaurantId: pick.slug, resultPosition: i, seen: false, source })
+        }
+      })
+      return
+    }
+
+    // ── Primary path: IntersectionObserver at 50% threshold ─────────────────
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return
+          const idx = Number(entry.target.dataset.railIndex)
+          const pick = picks[idx]
+          if (!pick || !pick.slug) return
+          if (firedSet.current.has(pick.slug)) return
+          firedSet.current.add(pick.slug)
+          track('search_impression', { restaurantId: pick.slug, resultPosition: idx, seen: true, source })
+        })
+      },
+      { threshold: 0.5 }
+    )
+
+    cardRefs.current.forEach((el) => { if (el) observer.observe(el) })
+
+    return () => { observer.disconnect() }
+  }, [picks, source]) // eslint-disable-line react-hooks/exhaustive-deps
+
   if (!picks || picks.length === 0) return null
 
   return (
@@ -26,12 +73,18 @@ export function ResultRail({ picks = [], tierLabel, widenAvailable, onWiden, onR
       {/* Horizontal snap rail */}
       <div className="overflow-x-auto snap-x snap-mandatory flex gap-3 px-5 pb-3">
         {picks.map((pick, i) => (
-          <PlaceCard
+          // Wrapper div holds the data-rail-index attribute read by the observer callback.
+          <div
             key={pick.slug || i}
-            pick={pick}
-            onReject={onReject}
-            source={source}
-          />
+            data-rail-index={i}
+            ref={(el) => { cardRefs.current[i] = el }}
+          >
+            <PlaceCard
+              pick={pick}
+              onReject={onReject}
+              source={source}
+            />
+          </div>
         ))}
 
         {/* Widen CTA card — same snap dimensions, dimmer treatment */}

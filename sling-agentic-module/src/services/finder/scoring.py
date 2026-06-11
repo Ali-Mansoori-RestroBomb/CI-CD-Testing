@@ -21,6 +21,21 @@ import time
 from src.models.finder import StructuredQuery
 from src.services.finder.recency import recent_review_ratio
 
+# ── v3 evidence-honest quality math ───────────────────────────────────────────
+# Imported lazily inside the v3 branch (flag check at call time, same pattern
+# as FINDER_RANKING_V2). The import is module-level for clarity but the branch
+# only executes when FINDER_RANKING_V3=1 so there is zero cost for the v2 path.
+try:
+    from src.services.finder.evidence import (
+        cohort_mean as _cohort_mean,
+        shrunk_rating as _shrunk_rating,
+        earned_gap_discount_from_summary as _earned_gap_discount_from_summary,
+        negative_signal_factor_from_doc as _neg_signal_factor_from_doc,
+    )
+    _EVIDENCE_AVAILABLE = True
+except ImportError:  # pragma: no cover — guard during partial installs
+    _EVIDENCE_AVAILABLE = False
+
 
 # "rooftop" isn't a structured enrichment attribute, but ~66 Mumbai docs carry
 # it in the name/description. Match against that text so rooftop queries return
@@ -733,8 +748,27 @@ def _relevance_factor(doc: dict, q: StructuredQuery) -> float:
     return REL_GATE_FLOOR  # food intent present, doc misses → demoted to floor
 
 
-def _score_components(attrs: dict, sources: dict, q: StructuredQuery, slug: str, doc: dict) -> dict[str, float]:
-    """Compute the raw component dict for one doc."""
+def _score_components(
+    attrs: dict,
+    sources: dict,
+    q: StructuredQuery,
+    slug: str,
+    doc: dict,
+    cohort: float | None = None,
+) -> dict[str, float]:
+    """Compute the raw component dict for one doc.
+
+    cohort: when not None AND FINDER_RANKING_V3=1 is active, the pool's cohort
+    mean rating (computed once in score_candidates) is used for the three
+    evidence-honest overrides:
+      (a) negative_signal_count → replaced by negative_signal_factor_from_doc
+          (gated: each signal in the list is already earned; factor applied in
+          the indian_context sum in score_one)
+      (b) gap_discount → earned_gap_discount_from_summary (requires ≥25 reviews)
+      (c) bayes_rating → shrunk_rating(headline, reviews, cohort) mapped to
+          the same 0..1 normalised scale as the v2 _bayes_rating
+    v2 paths are UNCHANGED when cohort is None (flag off or missing).
+    """
     comps: dict[str, float] = {}
 
     # Layer 2 — Trust ─────────────────────────────────────────────────
@@ -823,9 +857,18 @@ def _score_components(attrs: dict, sources: dict, q: StructuredQuery, slug: str,
     else:
         comps["specialty_strength"] = 0.0
 
-    # negative_signal_count — cap at 3 so one disastrous place doesn't dominate
+    # negative_signal_count — cap at 3 so one disastrous place doesn't dominate.
+    # v3 override: negative_signal_factor_from_doc (gated ≥3-mentions already
+    # applied by the LLM; each listed signal = fired). Stored as a RAW COUNT here
+    # so the v2 NEGATIVE_SIGNAL_PENALTY weight applies in score_one.  The v3
+    # multiplicative factor is applied separately in score_one.
     neg = attrs.get("negative_signals") or []
     comps["negative_signal_count"] = float(min(len(neg), 3))
+    # v3 extra: store the multiplicative factor so score_one can use it.
+    _v3_on = os.environ.get("FINDER_RANKING_V3") == "1" and _EVIDENCE_AVAILABLE
+    comps["neg_signal_factor_v3"] = (
+        _neg_signal_factor_from_doc(doc) if _v3_on else 1.0
+    )
 
     # ── Stage C — Review-Intelligence terms ───────────────────────────
     count = (sources.get("google") or {}).get("reviewCount") or 0
@@ -836,11 +879,53 @@ def _score_components(attrs: dict, sources: dict, q: StructuredQuery, slug: str,
     comps["genuine_love"] = float(attrs.get("genuine_love") or 0.0) * vol_conf
     gem = float(attrs.get("gem_signal") or 0.0) * vol_conf
     comps["gem_bonus"] = gem if (GEM_BAND_MIN <= int(count or 0) <= GEM_BAND_MAX) else 0.0
-    comps["bayes_rating"] = _bayes_rating(
-        (sources.get("google") or {}).get("rating"), count
-    )
+
+    # (c) bayes_rating: v3 uses shrunk_rating toward cohort (thin evidence shrinks
+    # to cohort; never punishes missing data). v2 uses the existing _bayes_rating.
+    g_rating = (sources.get("google") or {}).get("rating")
+    if _v3_on and cohort is not None:
+        # shrunk_rating returns a value in [cohort, 5.0] (or exactly cohort for
+        # missing data). Normalise to [0,1] over the 3.0–5.0 meaningful band,
+        # matching the v2 scale so weights are unchanged.
+        shrunk = _shrunk_rating(g_rating, count, cohort=cohort)
+        comps["bayes_rating"] = max(0.0, min(1.0, (shrunk - 3.0) / 2.0))
+    else:
+        comps["bayes_rating"] = _bayes_rating(g_rating, count)
+
     comps["footfall"] = _footfall_lift(sources)
-    comps["gap_discount"] = _gap_discount(attrs, sources)
+
+    # (b) gap_discount: v3 uses earned_gap_discount_from_summary (requires ≥25
+    # reviews ACTUALLY SAMPLED before firing; avoids the UK14 false accusation
+    # (7-review sample reading 2.1, headline 4.5/801).
+    # v2 uses the existing _gap_discount (fires on any gap, no sample-size guard).
+    #
+    # sample_n selection (most honest approach):
+    #   1. attrs.review_synthesis.based_on_review_count — the LLM reported exactly
+    #      how many reviews it actually read. BEST signal; 7 for UK14 → no fire.
+    #   2. ASSUMED_SAMPLE_N (12) — conservative fallback when not stored.
+    #   We do NOT use the Google reviewCount (headline review total) as sample_n:
+    #   that is the full corpus, not the sample fed to the LLM.
+    if _v3_on:
+        sample_implied = attrs.get("sample_implied_rating")
+        if sample_implied is not None and g_rating:
+            rs = attrs.get("review_synthesis") or {}
+            brc = rs.get("based_on_review_count") if isinstance(rs, dict) else None
+            from src.services.finder.evidence import ASSUMED_SAMPLE_N
+            sample_n = int(brc) if (brc and int(brc) > 0) else ASSUMED_SAMPLE_N
+            raw_discount = _earned_gap_discount_from_summary(
+                headline_rating=g_rating,
+                sample_implied_mean=float(sample_implied),
+                sample_n=sample_n,
+            )
+            # Convert multiplier → v2 magnitude convention.
+            # raw_discount ∈ [0.6, 1.0] → gap_discount = (1.0 - raw_discount) / 0.4
+            # → 0.0 when raw=1.0 (no penalty), 1.0 when raw=0.6 (full earned).
+            comps["gap_discount"] = (1.0 - raw_discount) / 0.4
+        else:
+            comps["gap_discount"] = 0.0
+    else:
+        comps["gap_discount"] = _gap_discount(attrs, sources)
+
     comps["distribution_penalty"] = _distribution_penalty(doc)
 
     # P4 — dual-axis ranking: raw (pre-weight) values stored in breakdown
@@ -907,6 +992,7 @@ def score_one(
     q: StructuredQuery,
     user_lat: float | None = None,
     user_lng: float | None = None,
+    cohort: float | None = None,
 ) -> dict:
     """v3 trust + Indian context scorer (v3.2 adds distance factor).
 
@@ -918,12 +1004,15 @@ def score_one(
     named an area ("biryani in andheri"), they've already accepted the
     distance — penalising it would create no_match for legitimate
     cross-area queries. Boost still applies (within 1km is always a win).
+
+    cohort: pool mean rating, computed once in score_candidates when
+    FINDER_RANKING_V3=1. None (default) → v2 path unchanged.
     """
     attrs = doc.get("attributes") or {}
     sources = doc.get("sources") or {}
     slug = doc.get("finderSlug") or ""
 
-    comps = _score_components(attrs, sources, q, slug, doc)
+    comps = _score_components(attrs, sources, q, slug, doc, cohort=cohort)
 
     # v3.2 distance factor:
     # - If user named an area → only the +1km boost applies (no penalty)
@@ -959,12 +1048,16 @@ def score_one(
         + SINGLE_SOURCE_PENALTY * comps["single_source_only"]
     )
 
+    # v3 path: NEGATIVE_SIGNAL_PENALTY additive term is replaced by a
+    # multiplicative factor on raw_score (applied below). Keep it out of the
+    # indian_context sum when v3 is on so we don't double-penalise.
+    _v3_on_score = os.environ.get("FINDER_RANKING_V3") == "1" and _EVIDENCE_AVAILABLE
     indian_context = (
         OCCASION_FIT_WEIGHT * comps["occasion_fit"]
         + DIETARY_FIT_WEIGHT * comps["dietary_fit"]
         + COHORT_QUALITY_WEIGHT * comps["cohort_quality"]
         + SPECIALTY_STRENGTH_WEIGHT * comps["specialty_strength"]
-        + NEGATIVE_SIGNAL_PENALTY * comps["negative_signal_count"]
+        + (0.0 if _v3_on_score else NEGATIVE_SIGNAL_PENALTY * comps["negative_signal_count"])
         # v3.1 — heavy bonus for activity match. Same weight as dish match
         # because "cricket screening" is as specific an ask as "dal makhani".
         + 3.0 * comps["activity_match"]
@@ -973,6 +1066,13 @@ def score_one(
     )
 
     raw_score = trust + indian_context
+
+    # v3 — (a) negative signals: multiplicative factor in [0.75, 1.0]. Applied
+    # BEFORE the enrichment confidence multiplier so noisy enrichments don't
+    # amplify the penalty. The factor is 1.0 when there are no signals (never
+    # punishes). Floor 0.75 so even the most flagged place isn't zeroed out.
+    if _v3_on_score:
+        raw_score *= comps["neg_signal_factor_v3"]
 
     # Apply enrichment confidence multiplier — noisy enrichments dampen.
     enrich_conf = (attrs.get("enrichment") or {}).get("confidence", 0.5)
@@ -1090,10 +1190,19 @@ def score_candidates(
 
     user_lat/user_lng come from the RecommendRequest.context — when present,
     proximity boosts apply.
+
+    When FINDER_RANKING_V3=1, computes the pool cohort mean ONCE here and
+    threads it into score_one so thin-evidence shrinkage has a stable anchor.
+    Flag off → cohort=None → score_one is byte-identical to v2.
     """
+    # v3: compute cohort mean ONCE per request before the scoring loop.
+    cohort: float | None = None
+    if os.environ.get("FINDER_RANKING_V3") == "1" and _EVIDENCE_AVAILABLE:
+        cohort = _cohort_mean(docs)
+
     enriched = []
     for d in docs:
-        s = score_one(d, q, user_lat=user_lat, user_lng=user_lng)
+        s = score_one(d, q, user_lat=user_lat, user_lng=user_lng, cohort=cohort)
         enriched.append({**d, "_score": s})
     enriched.sort(key=lambda d: d["_score"]["score"], reverse=True)
     return enriched
