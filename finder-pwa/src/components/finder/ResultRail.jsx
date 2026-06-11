@@ -120,7 +120,7 @@ export function ResultRail({ picks = [], tierLabel, widenAvailable, onWiden, onM
           <button
             onClick={handleMoreTap}
             disabled={moreState === 'loading' || moreState === 'done'}
-            className="w-[72vw] max-w-[300px] h-[460px] shrink-0 snap-center rounded-2xl bg-canvas-700/50 overflow-hidden flex flex-col items-center justify-center gap-3 px-6 text-center disabled:opacity-70"
+            className="w-[72vw] max-w-[300px] h-[480px] shrink-0 snap-center rounded-2xl bg-canvas-700/50 overflow-hidden flex flex-col items-center justify-center gap-3 px-6 text-center disabled:opacity-70"
             style={{ border: '1px solid rgba(124,255,178,0.15)' }}
           >
             <span className="text-3xl" aria-hidden>
@@ -144,7 +144,7 @@ export function ResultRail({ picks = [], tierLabel, widenAvailable, onWiden, onM
         {widenAvailable && (
           <button
             onClick={onWiden}
-            className="w-[72vw] max-w-[300px] h-[460px] shrink-0 snap-center rounded-2xl bg-canvas-700/50 overflow-hidden flex flex-col items-center justify-center gap-3 px-6 text-center"
+            className="w-[72vw] max-w-[300px] h-[480px] shrink-0 snap-center rounded-2xl bg-canvas-700/50 overflow-hidden flex flex-col items-center justify-center gap-3 px-6 text-center"
             style={{ border: '1px solid rgba(124,255,178,0.15)' }}
           >
             <span className="text-3xl">🌍</span>

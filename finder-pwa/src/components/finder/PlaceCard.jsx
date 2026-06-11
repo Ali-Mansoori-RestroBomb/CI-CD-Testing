@@ -75,7 +75,7 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
   return (
     <>
       <div
-        className="w-[72vw] max-w-[300px] h-[460px] shrink-0 snap-center rounded-2xl bg-canvas-700 overflow-hidden flex flex-col"
+        className="w-[72vw] max-w-[300px] h-[480px] shrink-0 snap-center rounded-2xl bg-canvas-700 overflow-hidden flex flex-col"
         style={{ border: '1px solid rgba(124,255,178,0.3)' }}
       >
         <button onClick={openDetail} className="text-left w-full flex-1 min-h-0 overflow-hidden">
@@ -98,52 +98,54 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
               </span>
             </div>
           )}
+          {/* ── Deterministic content skeleton ──────────────────────────────
+              Uniform-height cards must truncate at the CONTENT level (line
+              clamps, item caps, ellipsis) — never at the pixel level. Every
+              slot has a bounded worst case; the stack sums under the card
+              height by construction, so nothing can ever be sliced mid-
+              element (the bug this replaces: a stamps row cut in half). */}
           <div className="px-4 pt-3">
+            {/* name — up to 2 lines */}
             <p className="text-cream font-medium leading-tight line-clamp-2">{pick.name}</p>
-            {meta && <p className="font-mono text-micro text-cream-dim mt-0.5 line-clamp-2">{meta}</p>}
-            {/* Distance — ALWAYS shown when present */}
-            {distLabel && (
-              <p className="font-mono text-micro text-acid mt-0.5">📍 {distLabel}</p>
-            )}
-            {/* Rating + review count */}
-            {pick.rating != null && (
-              <p className="font-mono text-micro text-cream-dim mt-0.5">
-                ⭐ {pick.rating}{reviewCount ? ` (${reviewCount})` : ''}
+            {/* area · cuisines · price-per-head — 1 line */}
+            {meta && <p className="font-mono text-micro text-cream-dim mt-0.5 truncate">{meta}</p>}
+            {/* THE fact line: distance · rating · price band — 1 line, one register */}
+            {(distLabel || pick.rating != null || priceLabel) && (
+              <p className="font-mono text-micro mt-1 truncate">
+                {distLabel && <span className="text-acid">📍 {distLabel}</span>}
+                {distLabel && (pick.rating != null || priceLabel) && <span className="text-cream-dim"> · </span>}
+                {pick.rating != null && (
+                  <span className="text-cream-dim">⭐ {pick.rating}{reviewCount ? ` (${reviewCount})` : ''}</span>
+                )}
+                {pick.rating != null && priceLabel && <span className="text-cream-dim"> · </span>}
+                {priceLabel && <span className="text-cream-dim">{priceLabel}</span>}
               </p>
             )}
-            {/* Price tier */}
-            {priceLabel && (
-              <p className="font-mono text-micro text-cream-dim mt-0.5">{priceLabel}</p>
+            {/* signature dishes — 1 line */}
+            {pick.signatureDishes?.length > 0 && (
+              <p className="text-caption text-cream mt-1.5 line-clamp-1">🍽 {pick.signatureDishes.join(' · ')}</p>
             )}
-            {/* Evidence chips — small horizontal pills (rail shape) */}
-            {pick.evidenceChips?.length > 0 && (
-              <div className="flex flex-wrap gap-1 mt-2">
-                {pick.evidenceChips.map((chip, i) => (
+            {/* why line — up to 2 lines */}
+            {pick.whyLine && (
+              <p className="text-caption text-cream-dim mt-1 italic line-clamp-2">"{pick.whyLine}"</p>
+            )}
+            {/* badges — ONE no-wrap row (stamps + evidence chips merged),
+                swipeable sideways; pills never wrap or slice */}
+            {(pick.evidenceChips?.length > 0 || pick.stamps?.length > 0) && (
+              <div className="flex gap-1.5 mt-2 overflow-x-auto whitespace-nowrap [scrollbar-width:none]">
+                {(pick.evidenceChips || []).map((chip, i) => (
                   <span
-                    key={i}
-                    className="inline-block rounded-pill bg-canvas text-acid text-micro font-mono uppercase tracking-[0.10em] px-2 py-0.5"
+                    key={`e${i}`}
+                    className="shrink-0 rounded-pill bg-canvas text-acid text-micro font-mono uppercase tracking-[0.10em] px-2 py-0.5"
                     style={{ border: '1px solid rgba(124,255,178,0.4)' }}
                   >
                     {chip}
                   </span>
                 ))}
-              </div>
-            )}
-            {/* Signature dishes (API shape) */}
-            {pick.signatureDishes?.length > 0 && (
-              <p className="text-caption text-cream mt-1 line-clamp-1">🍽 {pick.signatureDishes.join(' · ')}</p>
-            )}
-            {/* Why line (API shape) */}
-            {pick.whyLine && (
-              <p className="text-caption text-cream-dim mt-1 italic line-clamp-2">"{pick.whyLine}"</p>
-            )}
-            {/* Provenance stamps (API shape) */}
-            {pick.stamps?.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 mt-2">
-                {pick.stamps.map((s, i) => {
-                  const { Icon, text } = stampParts(s)
+                {(pick.stamps || []).map((st, i) => {
+                  const { Icon, text } = stampParts(st)
                   return (
-                    <span key={i} className="stamp">
+                    <span key={`s${i}`} className="stamp shrink-0">
                       {Icon && <Icon size={12} strokeWidth={2} aria-hidden />}
                       {text}
                     </span>
@@ -151,12 +153,12 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
                 })}
               </div>
             )}
-            {/* Dietary / allergen warnings */}
+            {/* dietary/allergen — safety nudges, 1 line each */}
             {pick.confirmDietary && (
-              <p className="text-micro text-flame mt-1 leading-snug">⚠ {pick.confirmDietary}</p>
+              <p className="text-micro text-flame mt-1 leading-snug line-clamp-1">⚠ {pick.confirmDietary}</p>
             )}
             {pick.allergenConfirm && (
-              <p className="text-micro text-flame mt-1 leading-snug">⚠ {pick.allergenConfirm}</p>
+              <p className="text-micro text-flame mt-1 leading-snug line-clamp-1">⚠ {pick.allergenConfirm}</p>
             )}
           </div>
         </button>
