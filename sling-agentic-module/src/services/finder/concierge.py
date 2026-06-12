@@ -939,6 +939,13 @@ async def route_turn_v3(message: str, session_id: str | None = None,
     if valid:
         valid["register"] = register
         return valid
+    # The conversation LLM degraded (down/invalid/hallucinated slug) — log the
+    # miss so the flywheel can turn it into an eval case.
+    from src.services.finder.events import emit_miss
+    emit_miss("parse_fallback", query=message,
+              props={"reason": "concierge_v3_fallback",
+                     "had_rail": bool(led.get("rail"))},
+              session_id=session_id)
     fb = _v3_rules_fallback(message, led)
     fb["register"] = register
     return fb

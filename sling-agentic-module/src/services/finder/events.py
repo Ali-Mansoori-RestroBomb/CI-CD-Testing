@@ -33,3 +33,25 @@ def record_events_sync(rows: list[dict]) -> int:
         return len(rows)
     except Exception:
         return 0
+
+
+def emit_miss(event_type: str, query: str | None = None, props: dict | None = None,
+              session_id: str | None = None) -> None:
+    """Fire-and-forget miss signal (parse_fallback etc.) from SYNC code paths —
+    a daemon thread so the hot path never waits on Supabase. The miss-mining
+    flywheel (tools/mine_misses.py) turns these into eval cases, not regexes."""
+    import threading
+    from datetime import datetime, timezone
+
+    row = {
+        "device_id": None, "session_id": session_id, "viewer_id": None,
+        "event_type": event_type, "restaurant_id": None, "poll_id": None,
+        "area": None, "cuisines": None,
+        "query": (query or "")[:200] or None,
+        "result_position": None, "props": props or {}, "source": "server",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        threading.Thread(target=record_events_sync, args=([row],), daemon=True).start()
+    except Exception:
+        pass

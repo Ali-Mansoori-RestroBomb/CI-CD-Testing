@@ -1240,6 +1240,8 @@ def _understand_impl(raw: str) -> StructuredQuery:
     # Over budget → degrade to rules, never hard-down.
     if not _cost_guard.allow():
         log.info("cost_guard: daily token budget exhausted — rules-only fallback")
+        from src.services.finder.events import emit_miss
+        emit_miss("parse_fallback", query=raw, props={"reason": "cost_guard"})
         return _rules_only()
 
     try:
@@ -1332,6 +1334,8 @@ def _understand_impl(raw: str) -> StructuredQuery:
         )
     except Exception as e:
         log.warning("claude failed (%s) — falling back to rules", e)
+        from src.services.finder.events import emit_miss
+        emit_miss("parse_fallback", query=raw, props={"reason": "llm_error"})
         return _rules_only()
 
 

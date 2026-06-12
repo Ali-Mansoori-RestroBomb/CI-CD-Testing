@@ -412,6 +412,18 @@ EventType = Literal[
     "detail_view", "share_card_generated", "deck_opened", "deck_swipe",
     "redemption_screen_shown", "claim_link_clicked",
     "profile_claim_started", "profile_claim_completed",
+    # Rail interactions (v3 card rail) — rail_reject is a core miss signal.
+    "rail_pick_tap", "rail_reject",
+    # Check-in loop + "more like this" feedback.
+    "checkin_yes", "checkin_skip", "tag_more_like_this",
+    # Soft-ask + install funnels (were fired by the PWA but dropped here).
+    "loc_softask_shown", "loc_softask_allow", "loc_softask_snooze", "loc_softask_never",
+    "push_softask_shown", "push_softask_enable", "push_softask_snooze", "push_softask_never",
+    "push_enable_attempt", "push_disabled",
+    "pwa_install_prompt_shown", "pwa_install_choice", "pwa_install_dismissed", "pwa_installed",
+    # Server-emitted: the LLM understanding layer degraded to rules — the raw
+    # material of the miss-mining flywheel (each one is a candidate eval case).
+    "parse_fallback",
 ]
 
 # Canonical known-event set, derived from EventType. EventIn.type is a plain
