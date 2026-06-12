@@ -80,6 +80,24 @@ def _key(digest: dict) -> tuple:
     return (h, date.today().isoformat())
 
 
+def cached_verdict(intent: dict, candidates: list[dict]):
+    """Cache-only lookup — no LLM call, ~0ms. The background mode's read path."""
+    if not candidates:
+        return None
+    return _CACHE.get(_key(build_digest(intent, candidates)))
+
+
+async def warm_judge(intent: dict, candidates: list[dict]) -> None:
+    """Background cache-warmer (JUDGE_MODE=background): run the full judge with
+    a generous deadline OFF the request path and store the verdict so the NEXT
+    identical ask (day cache; query traffic is Zipfian) gets the judged order
+    instantly. Nobody ever waits on the model. Never raises."""
+    try:
+        await judge_rerank(intent, candidates, deadline_s=8.0)
+    except Exception:
+        pass
+
+
 async def judge_rerank(intent: dict, candidates: list[dict], *, call_llm=None,
                        deadline_s: float = DEADLINE_S):
     """Return a validated verdict dict or None (deterministic order stands).

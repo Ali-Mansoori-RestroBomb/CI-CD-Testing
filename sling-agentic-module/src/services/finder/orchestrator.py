@@ -1584,12 +1584,22 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
             "reviews": ((r.get("sources") or {}).get("google") or {}).get("reviewCount"),
             "price_tier": (r.get("attributes") or {}).get("price_tier"),
         } for r in ranked[:10]]
-        _verdict = await judge_rerank(
-            {"raw": q.raw, "area": q.area,
-             "cuisines": q.cuisine_tokens or [],
-             "dishes": q.signature_dish_tokens or []},
-            _digest_cands,
-        )
+        _intent_summary = {"raw": q.raw, "area": q.area,
+                           "cuisines": q.cuisine_tokens or [],
+                           "dishes": q.signature_dish_tokens or []}
+        # JUDGE_MODE (default "background"): serve the deterministic order NOW
+        # and warm the day-cache off the request path — the next identical ask
+        # gets the judged order instantly; nobody waits on the model. "race"
+        # restores the old await-with-deadline behaviour (JUDGE_DEADLINE_S).
+        if _os.environ.get("JUDGE_MODE", "background") == "race":
+            _verdict = await judge_rerank(_intent_summary, _digest_cands)
+        else:
+            from src.services.finder.judge import cached_verdict, warm_judge
+            _verdict = cached_verdict(_intent_summary, _digest_cands)
+            if _verdict is None:
+                asyncio.create_task(warm_judge(_intent_summary, _digest_cands))
+        log.info("judge mode=%s landed=%s",
+                 _os.environ.get("JUDGE_MODE", "background"), bool(_verdict))
         if _verdict:
             # Verdict uses 1-based candidate ids (token-lean contract) — map
             # back to the docs, hero first; reasons re-keyed by slug for the

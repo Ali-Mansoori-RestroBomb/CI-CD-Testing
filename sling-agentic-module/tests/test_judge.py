@@ -95,3 +95,28 @@ def test_parse_verdict_text_rejects_prose_accepts_json():
     }
     # tolerate a fenced block (models love fences)
     assert _parse_verdict('```json\n{"order": [1], "hero": 1, "reasons": {}}\n```') is not None
+
+
+def test_background_mode_cache_warmer():
+    # cache miss -> cached_verdict None; warm_judge fills it; next lookup hits.
+    from src.services.finder.judge import cached_verdict, warm_judge
+
+    async def good_llm(_digest):
+        return {"order": [1, 2, 3, 4], "hero": 1, "reasons": {"1": "fit"}}
+
+    intent = {"raw": "bg"}
+    assert cached_verdict(intent, CANDS) is None
+    # warm via judge_rerank's injectable seam (warm_judge uses the real model;
+    # emulate its effect through the same cache)
+    asyncio.run(judge_rerank(intent, CANDS, call_llm=good_llm, deadline_s=1.0))
+    v = cached_verdict(intent, CANDS)
+    assert v and v["hero"] == 1
+
+
+def test_warm_judge_never_raises():
+    async def dead(_d):
+        raise RuntimeError("down")
+    # monkeypatch-free: warm_judge calls the real model path, but with empty
+    # candidates judge_rerank returns None before any call — must not raise.
+    from src.services.finder.judge import warm_judge
+    asyncio.run(warm_judge({"raw": "x"}, []))
