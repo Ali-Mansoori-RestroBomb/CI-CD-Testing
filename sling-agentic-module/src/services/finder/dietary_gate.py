@@ -48,6 +48,16 @@ def _one_tag_or(tag: str) -> dict:
     if tag == "jain_available":
         ors.append({"attributes.dietary_nuance": "pure_veg"})
         ors.append({"attributes.derived.dietary_nuance": "pure_veg"})
+    # Lenient: 'halal_certified' is almost never tagged in the catalog, so a
+    # strict gate no_matches EVERY "halal X" query (huge in Mumbai). Admit the
+    # de-facto-halal universe — mughlai / muslim-area non-veg / middle-eastern —
+    # and flag 'confirm halal' at response time. NOT in _VEG_FAMILY, so no veg
+    # exclusion is applied (a halal ask wants meat).
+    if tag == "halal_certified":
+        ors.append({"cuisines": {"$elemMatch": {"$regex":
+            r"mughlai|muslim|kebab|biryani|tandoor|middle\s*eastern|arab|afghan|persian|bohri", "$options": "i"}}})
+        ors.append({"name": {"$regex":
+            r"halal|zaika|sultan|noor|shalimar|jaffer|paradise|kebab|biryani|barbecue|seekh|tandoor", "$options": "i"}})
     clause: dict = {"$or": ors}
     if tag in _VEG_FAMILY:
         clause = {"$and": [clause, {"$nor": [
@@ -105,4 +115,6 @@ def dietary_confirm(doc: dict, q: StructuredQuery) -> str | None:
     tag). None when the match is explicit or no strict diet was asked."""
     if "jain_available" in (q.dietary_strict or []) and not _has_explicit(doc, "jain_available"):
         return "Pure-veg here — confirm Jain (no onion/garlic) with staff."
+    if "halal_certified" in (q.dietary_strict or []) and not _has_explicit(doc, "halal_certified"):
+        return "Popular for non-veg here — confirm halal with the restaurant."
     return None

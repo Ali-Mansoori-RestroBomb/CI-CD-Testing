@@ -844,7 +844,10 @@ _VAGUE_CRAVINGS: dict[str, tuple[str, str, list[str]]] = {
 _GENERIC_VAGUE_RE = __import__("re").compile(
     r"\b(something (nice|good|tasty|yummy|nice to eat)|good food|kuch acha|kuch achha|"
     r"anything (good|nice|tasty)|surprise me|whatever|you (decide|choose)|"
-    r"jo bhi acha|kuch (mast|badhiya|accha)|recommend something|suggest something)\b",
+    r"jo bhi acha|kuch (mast|badhiya|accha)|recommend something|suggest something|"
+    # Mumbai generic-hunger seeks with NO dish — "mereko bhookh lagi hai bata kuch"
+    r"bhookh lag|bhook lag|\bbhukha\b|\bbhukkad\b|bata( de| do)? kuch|kuch bata|"
+    r"khila do|khilao|kuch khane ka mann)\b",
     __import__("re").IGNORECASE,
 )
 _GENERIC_VAGUE_Q_EN = "Sure — what are you in the mood for?"
