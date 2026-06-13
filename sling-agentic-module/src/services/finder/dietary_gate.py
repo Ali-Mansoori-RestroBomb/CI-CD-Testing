@@ -58,6 +58,13 @@ def _one_tag_or(tag: str) -> dict:
             r"mughlai|muslim|kebab|biryani|tandoor|middle\s*eastern|arab|afghan|persian|bohri", "$options": "i"}}})
         ors.append({"name": {"$regex":
             r"halal|zaika|sultan|noor|shalimar|jaffer|paradise|kebab|biryani|barbecue|seekh|tandoor", "$options": "i"}})
+    # Lenient: 'eggless_desserts' is almost never tagged → "eggless cake"
+    # no_matches. Admit bakery/dessert/cake places (most Indian bakeries do
+    # eggless on request) + name signals, and flag confirm at response time.
+    if tag == "eggless_desserts":
+        ors.append({"cuisines": {"$elemMatch": {"$regex":
+            r"bakery|cake|dessert|patisserie|sweet|confection", "$options": "i"}}})
+        ors.append({"name": {"$regex": r"egg\s*less|bakery|cake|patisserie|sweets", "$options": "i"}})
     clause: dict = {"$or": ors}
     if tag in _VEG_FAMILY:
         clause = {"$and": [clause, {"$nor": [
@@ -100,24 +107,34 @@ def _dietary_clause(q: StructuredQuery) -> dict | None:
     if veg_tags and nonveg:
         return None
 
+    clauses: list[dict] = []
     if veg_tags:
-        return {"$and": [_one_tag_or(t) for t in veg_tags]}
-
-    # Non-veg ONLY: don't build a sparse 'has_meat_options' strict gate — it
-    # empties in veg-heavy areas and relaxes back to a VEG place ("non veg" ->
-    # "Suvedyam Veg Kitchen"). Respect the asymmetry: no positive tag required,
-    # just EXCLUDE pure-veg places so a meat ask never lands on a veg spot. The
-    # `nonveg` retrieval bias (retrieval_map) supplies the positive pull.
-    if nonveg:
-        return {"$nor": [
+        clauses.extend(_one_tag_or(t) for t in veg_tags)
+    elif nonveg:
+        # Non-veg ONLY: don't build a sparse 'has_meat_options' strict gate — it
+        # empties in veg-heavy areas and relaxes back to a VEG place ("non veg"
+        # -> "Suvedyam Veg Kitchen"). Just EXCLUDE pure-veg + not-a-meal places
+        # so a meat ask never lands on a veg/dessert spot; the `nonveg`
+        # retrieval bias supplies the positive pull.
+        clauses.append({"$nor": [
             {"cuisines": {"$elemMatch": {"$regex": r"pure\s*veg|(?<!non[\s-])vegetarian", "$options": "i"}}},
             {"name": {"$regex": r"pure\s*veg|veg kitchen|shudh|sattvic|udupi", "$options": "i"}},
             {"attributes.dietary_nuance": "pure_veg"},
-            # also exclude not-a-meal places — a non-veg ask is for food, not a
-            # donut/ice-cream/juice spot ("non veg" → "Dazed Donuts").
             {"cuisines": {"$elemMatch": {"$regex": r"dessert|donut|doughnut|ice\s*cream|bakery|cake|sweet|juice|patisserie", "$options": "i"}}},
-        ]}
-    return None
+        ]})
+
+    # Other strict tags (halal_certified, eggless_desserts, sattvic,
+    # lacto_vegetarian, brahmin_style) still go through _one_tag_or — each
+    # carries its own lenient arm. (Regression guard: the veg/nonveg refactor
+    # must NOT drop these.)
+    for t in tags:
+        if t in _VEG_FAMILY or t == "has_meat_options":
+            continue
+        clauses.append(_one_tag_or(t))
+
+    if not clauses:
+        return None
+    return {"$and": clauses}
 
 
 import re

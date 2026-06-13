@@ -587,6 +587,18 @@ _NON_RESTAURANT_SERVICE_RE = re.compile(
 )
 
 
+# Inherently pure-veg community cuisines/dishes — a query naming one (with no
+# non-veg word) should never surface a meat/seafood place.
+_VEG_IMPLIED_RE = re.compile(
+    r"\b(gujarati|gujju|kathiyawadi|kathiawadi|marwari|rajasthani|udupi|udipi|"
+    r"swaminarayan|sattvic|satvik|jain|brahmin|undhiyu|dhokla|fafda|khaman|"
+    r"thepla|farsan|khichu|sev\s*usal|handvo)\b", re.IGNORECASE)
+_NONVEG_WORD_RE = re.compile(
+    r"\b(non[\s-]?veg|chicken|mutton|kebab|kabab|seafood|fish|prawn|crab|meat|"
+    r"egg|beef|pork|tandoori chicken|butter chicken|biryani|keema|kheema|"
+    r"nihari|haleem|seekh)\b", re.IGNORECASE)
+
+
 def _is_food_doc(doc: dict) -> bool:
     """Backstop guard: return False ONLY when a doc's cuisines are ALL non-eatery
     — every populated cuisine is either a clearly non-food category (real estate,
@@ -838,6 +850,16 @@ def build_base_filter(
     # restaurant' parses to dietary=['veg'] with empty dietary_strict and was
     # leaking non-veg places. _dietary_clause maps the soft signal onto the
     # strict gate; apply whenever either is present.
+    # Veg-implication: some community cuisines/dishes are inherently pure-veg
+    # (Gujarati/Marwari/Rajasthani/Udupi/Swaminarayan/Jain farsan). Without this,
+    # "marwari thali" / "udupi" leaked a SEAFOOD or non-veg place (a dietary
+    # error + a community-keyword miss). If the ask names one AND carries no
+    # non-veg word, apply the pure-veg gate. v3-gated.
+    if (_os.environ.get("FINDER_RANKING_V3") == "1" and q.raw
+            and _VEG_IMPLIED_RE.search(q.raw) and not _NONVEG_WORD_RE.search(q.raw)
+            and "veg" not in {d.lower() for d in (q.dietary or [])}):
+        q.dietary = list(q.dietary or []) + ["veg"]
+
     _soft_veg = bool({"veg", "vegan", "jain"} & {d.lower() for d in (q.dietary or [])})
     if q.dietary_strict or _soft_veg:
         if _os.environ.get("FINDER_RANKING_V2") == "1":

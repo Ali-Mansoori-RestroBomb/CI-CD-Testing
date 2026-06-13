@@ -442,6 +442,24 @@ _TABLE: dict[str, dict] = {
         ]
     },
 
+    # ── South Indian (udupi / regional: mangalorean, chettinad, andhra...) ─
+    # No entry existed → "udupi"/"mangalorean"/"chettinad" had no cuisine token,
+    # fell to generic and surfaced a non-veg restobar for the veg "udupi".
+    "south_indian": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"south\s*indian|udupi|udipi|dosa|idli|kerala|malabar|chettinad|andhra|mangalorean|tamil|saravana",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["full_meal"]}},
+            {"attributes.signature_dishes": {"$elemMatch": {
+                "$regex": r"dosa|idli|uttapam|vada|filter\s*coffee|appam|sambar|rasam",
+                "$options": "i",
+            }}},
+            {"name": {"$regex": r"udupi|udipi|south indian|dosa|idli|sagar|saravana|woodlands|cafe madras|rama nayak", "$options": "i"}},
+        ]
+    },
+
     # ── Non-veg (bare "non-veg dinner" with no cuisine) ──────────────────
     # Without this, "non-veg dinner" has no positive filter (the dietary
     # asymmetry) and returns area-best — a dessert cafe in a veg-heavy area
@@ -579,6 +597,10 @@ _RAW_KEYWORD_INTENTS: list[tuple[str, str]] = [
     # Bare "non-veg" with no cuisine → bias to places that serve meat (else a
     # veg-heavy area returns a dessert cafe for "non-veg dinner").
     (r"\bnon[\s-]?veg\b|\bnonveg\b", "nonveg"),
+    # Community / regional cuisines the parser tags as a specialty (no cuisine
+    # token) — pin retrieval so they don't relax to a wrong cuisine.
+    (r"\budupi\b|\budipi\b|\bmangalorean\b|\bchettinad\b|\bandhra\b|\bkerala\b|\bmalabar\b|\bsouth\s*indian\b", "south_indian"),
+    (r"\bgujju\b|\bgujarati\b|\bundhiyu\b|\bdhokla\b|\bfafda\b|\bkhaman\b|\bthepla\b|\bfarsan\b|\bkathiyawadi\b|\brajasthani\b|\bmarwari\b|\bswaminarayan\b", "gujarati"),
 ]
 import re as _re_rk
 _RAW_KEYWORD_COMPILED = [(_re_rk.compile(p, _re_rk.I), k) for p, k in _RAW_KEYWORD_INTENTS]

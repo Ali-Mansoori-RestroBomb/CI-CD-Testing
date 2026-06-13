@@ -247,6 +247,32 @@ def _coerce_occasion(v):
     return _OCCASION_ALIASES.get(v)
 
 
+# Valid soft Dietary enum (mirror of models.finder.Dietary). The LLM sometimes
+# returns richer values ('halal', 'eggless', 'sattvic') that belong on
+# dietary_strict (the rules parser already sets those) and would throw a
+# validation error on the soft field — coerce to the enum, dropping the rest.
+_DIETARY_SOFT = {"veg", "non-veg", "jain", "vegan"}
+_DIETARY_ALIASES = {
+    "vegetarian": "veg", "pure veg": "veg", "pure_veg": "veg",
+    "non vegetarian": "non-veg", "nonveg": "non-veg", "non_veg": "non-veg",
+    "non-vegetarian": "non-veg", "veganism": "vegan",
+}
+
+
+def _coerce_dietary(vals):
+    """Keep only valid soft Dietary values (map common synonyms); drop the rest
+    (halal/eggless/sattvic live on dietary_strict via the rules parser)."""
+    out = []
+    for v in (vals or []):
+        if not isinstance(v, str):
+            continue
+        v = v.strip().lower()
+        m = v if v in _DIETARY_SOFT else _DIETARY_ALIASES.get(v)
+        if m and m not in out:
+            out.append(m)
+    return out
+
+
 # Audience hints → closed vocab tag
 AUDIENCE_RULES = [
     (r"\bnetworking\b", "networking_crowd"),
@@ -1337,7 +1363,7 @@ def _understand_impl(raw: str) -> StructuredQuery:
             # area is the most important field and cheap models drop it on
             # Hinglish ("borivali mein...", "dadar mein...").
             area=_clean_area(data.get("area")) or _rules_area(raw),
-            dietary=data.get("dietary") or [],
+            dietary=_coerce_dietary(data.get("dietary")),
             signature_dish_tokens=dishes,
             activity_tokens=activities,
             audience_tokens=audience,
