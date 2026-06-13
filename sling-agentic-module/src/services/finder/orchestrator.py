@@ -1715,9 +1715,24 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
 
     # Hero diversity — rotate the hero among the top near-equal matches (seeded
     # by device + day) so a broad query doesn't show the same place to everyone.
+    # BUT a SPECIFIC dish/cuisine ask ('biryani in andheri', 'shawarma') wants
+    # the BEST match deterministically — rotation was demoting the retrieved
+    # specialist (Biryani By Kilo) out of #1 in favour of a near-equal
+    # generalist, the exact 'right answer sitting in backup' launch bug
+    # (2026-06-13). For high-specificity v3 queries on the first band, the hero
+    # is ranked[0] (the identity-specialist the scorer already lifted).
+    _deterministic_hero = (
+        _os.environ.get("FINDER_RANKING_V3") == "1"
+        and req.resultBand == 0
+        and _query_specificity(q) >= 0.85
+    )
     if _os.environ.get("FINDER_RANKING_V2") == "1":
         from src.services.finder.ranking.assemble import tier_label
-        pick, _shown5 = _hero_for_band(ranked, req.resultBand, device_id, _today_ist(), req.rotateSeed)
+        if _deterministic_hero:
+            pick = ranked[0]
+            _shown5 = ranked[:5]
+        else:
+            pick, _shown5 = _hero_for_band(ranked, req.resultBand, device_id, _today_ist(), req.rotateSeed)
         _tier_label = tier_label(req.resultBand)
     else:
         band = _diversity_band(ranked, floor_strict, q=q)
