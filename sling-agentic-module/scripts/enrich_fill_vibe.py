@@ -28,15 +28,26 @@ async def run(args):
     db = _db()
     await db.command("ping")
 
+    # Target: docs missing ambience that have NOT yet been attempted by the
+    # current high-quality provider (gpt-4o-mini). Querying on ambience alone
+    # loops forever — ~60% of enriched docs legitimately have no ambience
+    # (food-only reviews), so they'd re-match endlessly. Gating on
+    # "source != gpt-4o-mini" means each doc is attempted by gpt at most ONCE;
+    # the attach bumps source to gpt-4o-mini-v1 so it drains and never re-charges.
     query: dict = {
         "status": "active",
         "city": "mumbai",
-        # the genuine gap: ambience missing or empty
-        "$or": [
-            {"attributes.ambience": {"$exists": False}},
-            {"attributes.ambience": []},
-        ],
         "sources.google.reviewCount": {"$gte": args.min_reviews},
+        "$and": [
+            {"$or": [
+                {"attributes.ambience": {"$exists": False}},
+                {"attributes.ambience": []},
+            ]},
+            {"$or": [
+                {"attributes.enrichment.source": {"$exists": False}},
+                {"attributes.enrichment.source": {"$not": {"$regex": "gpt-4o-mini", "$options": "i"}}},
+            ]},
+        ],
     }
     if args.area_regex:
         query["area"] = {"$regex": args.area_regex, "$options": "i"}
