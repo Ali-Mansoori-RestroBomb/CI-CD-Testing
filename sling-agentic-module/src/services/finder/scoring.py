@@ -161,8 +161,12 @@ def _sweet_boost(doc: dict, q: StructuredQuery) -> float:
 # real bar win for "drink beer near beach". Cuisine-tag based so it needs no
 # enrichment; enrichment serves_as="drinks_bar" is a softer fallback.
 BAR_CUISINE_RE = re.compile(
-    r"\b(?:bar|pub|brewery|brew\s*pub|micro\s*brewery|gastro\s*pub|tap\s*room|"
-    r"tavern|lounge|cocktail|speak\s*easy|sports\s*bar|wine\s*bar|beer\s*bar)\b",
+    # a DRINKS bar — the bare 'bar' alt excludes food-bars (snack/juice/milk/
+    # salad/hookah/tea/sandwich bar) via fixed-width negative lookbehinds, so
+    # 'Shree Swami Samarth Snack bar' no longer satisfies a 'rooftop bar' ask.
+    r"\b(?:pub|brewery|brew\s*pub|micro\s*brewery|gastro\s*pub|tap\s*room|"
+    r"tavern|lounge|cocktail|speak\s*easy|sports\s*bar|wine\s*bar|beer\s*bar|"
+    r"(?<!snack )(?<!juice )(?<!milk )(?<!salad )(?<!hookah )(?<!sandwich )(?<!tea )bar)\b",
     re.IGNORECASE,
 )
 BAR_FIT_WEIGHT = 3.0
