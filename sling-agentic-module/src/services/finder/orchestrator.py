@@ -407,6 +407,10 @@ _SUBLOCALITY_PARENT: dict[str, str] = {
     "khar danda": "khar west", "khar": "khar west",
     "lower parel": "lower parel", "kamala mills": "lower parel",
     "thane west": "thane", "hiranandani estate": "thane",
+    # Famous food streets the catalog tags under a parent area.
+    "mohammed ali road": "bhendi bazaar", "mohammad ali road": "bhendi bazaar",
+    "mohd ali road": "bhendi bazaar", "minara masjid": "bhendi bazaar",
+    "khau galli": "vile parle", "carter rd": "bandra west",
 }
 
 
@@ -541,7 +545,8 @@ _NON_FOOD_CATEGORY_REGEX = (
     r"pharmac|chemist|bank|atm|school|college|hostel|pg |society|tower|apartment|"
     r"residency|hardware|electronic|mobile|garment|boutique|jewell|optic|store$|"
     r"supermarket|grocery|petrol|automobile|car repair|service center|temple|"
-    r"church|mosque|park\b|stadium|office|coworking|company$"
+    r"church|mosque|park\b|stadium|office|coworking|company$|"
+    r"pilates|yoga|fitness|wedding venue|meeting planning|conference"
 )
 _NON_FOOD_CATEGORY_RE = re.compile(_NON_FOOD_CATEGORY_REGEX, re.IGNORECASE)
 
@@ -572,6 +577,12 @@ def _is_food_doc(doc: dict) -> bool:
         store" / "Gujarati restaurant, Tiffin" stays; the real food tag wins).
     Only a doc whose EVERY cuisine is non-food / non-restaurant is dropped.
     """
+    # Name-level guard: tiffin/dabba/pilates/etc. in the NAME (not just cuisines)
+    # — 'Swad Gharcha Tifins' / 'Ruchi's Pilates' have a generic 'Restaurant'
+    # cuisine but are not dine-in eateries (live bug 2026-06-13).
+    name = (doc.get("name") or "")
+    if re.search(r"\btiffin|\bdabba|pilates|yoga studio|fitness", name, re.I):
+        return False
     cuisines = doc.get("cuisines") or []
     cuisines = [c for c in cuisines if isinstance(c, str) and c.strip()]
     if not cuisines:
@@ -792,12 +803,17 @@ def build_base_filter(
     # Dietary strict. v2: asymmetric union gate (LLM + derived + cuisine + name)
     # so sparse diets (jain 2%) don't no_match everywhere and a non-veg place is
     # never matched as veg. v1: the original hard dietary_nuance $all (unchanged).
-    if q.dietary_strict:
+    # SAFETY (2026-06-13): fire on the SOFT dietary signal too — 'veg
+    # restaurant' parses to dietary=['veg'] with empty dietary_strict and was
+    # leaking non-veg places. _dietary_clause maps the soft signal onto the
+    # strict gate; apply whenever either is present.
+    _soft_veg = bool({"veg", "vegan", "jain"} & {d.lower() for d in (q.dietary or [])})
+    if q.dietary_strict or _soft_veg:
         if _os.environ.get("FINDER_RANKING_V2") == "1":
             _clause = _dietary_clause(q)
             if _clause:
                 f["$and"] = f.get("$and", []) + [_clause]
-        else:
+        elif q.dietary_strict:
             f["attributes.dietary_nuance"] = {"$all": q.dietary_strict}
 
     # Allergen avoid (medical, v2 only). Exclude places that COMMONLY USE an

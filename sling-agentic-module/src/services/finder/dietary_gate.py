@@ -26,8 +26,12 @@ _NAME_RX = {
 # veg/jain/vegan gate, regardless of a stray mis-tagged pure_veg signal on its
 # dietary_nuance. Defence-in-depth on top of the per-arm guards + the derive_tags
 # non-veg refusal (a review saying 'pure veg options' once mis-tagged a kebab place).
-_NON_VEG_PATTERN = r"\b(chicken|mutton|kebab|kabab|seafood|prawns?|crab|fish|meat|non[\s-]*veg)\b"
-_VEG_FAMILY = {"pure_veg", "jain_available", "vegan_options"}
+_NON_VEG_PATTERN = (r"\b(chicken|mutton|kebab|kabab|seafood|prawns?|crab|fish|meat|"
+                    r"non[\s-]*veg|butter chicken|korean|bbq|barbecue)\b")
+# Diets that must NEVER admit a meat place. no_onion_garlic is satvik/Jain in
+# the Indian context → veg-only (a non-veg 'no onion garlic' place was leaking
+# butter chicken for that query, 2026-06-13).
+_VEG_FAMILY = {"pure_veg", "jain_available", "vegan_options", "no_onion_garlic"}
 
 
 def _one_tag_or(tag: str) -> dict:
@@ -59,8 +63,22 @@ def _one_tag_or(tag: str) -> dict:
 
 def _dietary_clause(q: StructuredQuery) -> dict | None:
     """Mongo $and of per-tag $or clauses (doc must satisfy every requested diet).
-    None when the query names no strict diet (non-veg → no filter, the asymmetry)."""
-    tags = [t for t in (q.dietary_strict or []) if t]
+    None when the query names no diet (non-veg → no filter, the asymmetry).
+
+    SAFETY (2026-06-13): also fire on the SOFT `dietary` signal — 'veg
+    restaurant' parses to dietary=['veg'] with empty dietary_strict, and was
+    leaking non-veg places (a Korean restaurant #1 for 'veg restaurant'). A
+    veg/jain/vegan ask must NEVER surface a meat place, so map the soft signal
+    onto the strict gate tags (each carries the non-veg exclusion)."""
+    tags = list(q.dietary_strict or [])
+    soft = {d.lower() for d in (q.dietary or [])}
+    if "veg" in soft and "pure_veg" not in tags:
+        tags.append("pure_veg")
+    if "vegan" in soft and "vegan_options" not in tags:
+        tags.append("vegan_options")
+    if "jain" in soft and "jain_available" not in tags:
+        tags.append("jain_available")
+    tags = [t for t in tags if t]
     if not tags:
         return None
     return {"$and": [_one_tag_or(t) for t in tags]}

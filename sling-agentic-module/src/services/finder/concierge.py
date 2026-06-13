@@ -805,6 +805,17 @@ def _lc_propose(message: str, chips: list[str]) -> str:
 # deterministic pipeline — the LLM talks, the pipeline ranks.
 
 
+# Generic food-SEEKING signal (English + Hinglish) — wants to be fed places,
+# even without a specific dish. Used (with a known area) to force a search
+# instead of the LLM re-asking the area.
+_FOOD_SEEK_RE = __import__("re").compile(
+    r"\b(khana|khaana|khila|food|eat|eating|hungry|bhukh|bhook|dikha|dikhao|"
+    r"chahiye|chaiye|options?|recommend|suggest|good place|best place|kuch\s+acha|"
+    r"kahan\s+jau|where\s+to\s+eat|order|restaurant|spot)\b",
+    __import__("re").IGNORECASE,
+)
+
+
 def detect_register(text: str) -> str:
     """'hinglish' | 'english' — reuses the proven lexicon heuristic."""
     from src.services.finder.concierge_llm import _looks_hinglish
@@ -1009,22 +1020,46 @@ async def _run_concierge_v3(message, history, context, device_id, session_id):
     register = detect_register(message)
     out = await route_turn_v3(message, session_id, ledger)
 
-    # Deterministic search-intent override (live bug 2026-06-13): the LLM kept
-    # CHATTING about the on-screen place for messages that clearly want NEW food
-    # ("I want something cheesy", "suggest cheesy pasta", "pasta chahiye bhai").
-    # If the message names a real dish/cuisine AND isn't a question about a shown
-    # place, it's a search — no matter what the model classified it as.
+    # Deterministic search-intent override (live bugs 2026-06-13): the LLM kept
+    # CHATTING / re-asking the AREA instead of searching for messages that
+    # clearly want results, and refinements ("a different one", "more options",
+    # "cheaper") DROPPED the prior cuisine + area (biryani -> Mediterranean in
+    # BKC). Rules win here: if the diner wants results and isn't asking ABOUT a
+    # shown place, SEARCH — carrying the area and the prior food intent.
     try:
-        from src.services.finder.concierge_planner import is_pick_question
-        from src.services.finder.session import resolve_position
+        from src.services.finder.concierge_planner import (
+            is_pick_question, is_more, is_different,
+        )
+        from src.services.finder.session import (
+            resolve_position, detect_followup_signals, get_last_query,
+        )
         from src.services.finder.query_understanding import understand as _u
         _parsed = _u(message, no_llm=True)
         _has_food = bool(_parsed.cuisine_tokens or _parsed.signature_dish_tokens
                          or _parsed.specialty_cuisine_token)
+        _sig = detect_followup_signals(message)
+        _is_refine = (is_more(message) or is_different(message)
+                      or _sig.get("cheaper") or _sig.get("fancier")
+                      or _sig.get("cozier") or _sig.get("livelier"))
+        # Generic food-seeking with NO specific dish ("sasta khana dikha",
+        # "kuch acha khila do", "hungry, options?") — a known area means we must
+        # search, never re-ask the area.
+        _seek = bool(_FOOD_SEEK_RE.search(message or ""))
+        _area_known = bool(ledger.get("area") or (ctx.get("area")))
         _is_pick_q = bool(is_pick_question(message) or resolve_position(ledger, message))
-        if _has_food and not _is_pick_q and out["act"] in ("answer_about_place", "chat"):
-            out = {"act": "search", "query": message,
-                   "area": ledger.get("area"), "register": register}
+        _wants = _has_food or _is_refine or (_seek and _area_known)
+        if _wants and not _is_pick_q and out["act"] in ("answer_about_place", "chat"):
+            # Carry the prior search's food intent so a bare refinement keeps the
+            # cuisine ('biryani' + 'a different one' -> still biryani).
+            _q = message
+            if (_is_refine or not _has_food):
+                prev = await get_last_query(session_id)
+                carry = " ".join((prev.signature_dish_tokens or [])[:1]
+                                 or (prev.cuisine_tokens or [])[:1]) if prev else ""
+                if carry and carry.lower() not in message.lower():
+                    _q = f"{carry} {message}"
+            out = {"act": "search", "query": _q,
+                   "area": ledger.get("area") or ctx.get("area"), "register": register}
     except Exception as _e:
         log.warning("v3 search-intent override failed: %s", _e)
 

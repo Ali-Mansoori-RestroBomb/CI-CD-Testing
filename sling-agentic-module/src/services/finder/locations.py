@@ -42,6 +42,17 @@ def _resolved(area: str, matched: str) -> dict:
     return {"status": "resolved", "area": area, "matched": matched}
 
 
+# Junk catalog 'areas' that are really just generic suffix words — never a
+# standalone area. (A real area always has a distinguishing token: 'andheri
+# west' resolves via 'andheri', not 'west'.)
+_GENERIC_AREA_FRAGMENTS = {
+    "road", "west", "east", "north", "south", "nagar", "marg", "mumbai",
+    "navi mumbai", "station", "bazaar", "market", "chowk", "gali", "cross",
+    "lane", "colony", "sector", "phase", "wadi", "road no", "highway",
+    "circle", "junction", "naka", "chowpaty",
+}
+
+
 def resolve_location(text: str, known_areas: list[str], *, fuzzy_cutoff: float = 0.82) -> dict:
     """Resolve a typed location against the catalog's known area/subArea strings.
     Returns {status: resolved, area} | {status: ambiguous, options} |
@@ -58,8 +69,14 @@ def resolve_location(text: str, known_areas: list[str], *, fuzzy_cutoff: float =
     # in norm, e.g. 'bandra' in 'bandra west') → use the most specific such match.
     # Word-boundary (NOT bare substring) so a junk short catalog area like 'ra'
     # can't match inside 'bandra' and drag the search to Vasai-Vi-RA / Mi-RA.
+    # GENERIC FRAGMENTS are junk catalog 'areas' (a bare 'Road'/'West'/'Nagar')
+    # that must NEVER be a standalone resolved area — otherwise 'Mohammed Ali
+    # Road' word-matches the catalog area 'road' and the search silently leaks
+    # to Mira Road / MG Road 25km away (live bug 2026-06-13).
     contained = sorted(
-        [a for a in known_l if a and re.search(rf"\b{re.escape(a)}\b", norm)],
+        [a for a in known_l
+         if a and a not in _GENERIC_AREA_FRAGMENTS
+         and re.search(rf"\b{re.escape(a)}\b", norm)],
         key=len, reverse=True,
     )
     if contained:
