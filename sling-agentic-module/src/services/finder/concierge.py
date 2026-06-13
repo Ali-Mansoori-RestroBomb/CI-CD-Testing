@@ -828,24 +828,27 @@ def detect_register(text: str) -> str:
 # V1 asked ONE narrowing question with tappable dish chips; v3 dropped it. These
 # fire DETERMINISTICALLY (no LLM noise) so the narrow always happens. The moment
 # a concrete dish word is present ("cheesy pasta"), it is NOT vague → search.
-_VAGUE_CRAVINGS: dict[str, tuple[str, list[str]]] = {
-    "cheesy":   ("Cheesy how — what are you picturing?", ["Pizza", "Pasta", "Grilled cheese", "Garlic bread"]),
-    "creamy":   ("Creamy — which way?", ["Pasta", "Dal makhani", "Korma", "Thick shake"]),
-    "spicy":    ("Spicy how — what hits the spot?", ["Chaat", "Schezwan", "Kolhapuri", "Andhra"]),
-    "chatpata": ("Chatpata — kya mann hai?", ["Chaat", "Pani puri", "Schezwan", "Frankie"]),
-    "tangy":    ("Tangy — what are you after?", ["Chaat", "Tikka", "Lemon rice", "Kebab"]),
-    "crispy":   ("Crispy — what are you craving?", ["Fried chicken", "Pakora", "Spring rolls", "Fries"]),
-    "comfort":  ("Comfort food — what kind?", ["Dal chawal", "Pasta", "Khichdi", "Maggi"]),
-    "saucy":    ("Saucy — which direction?", ["Pasta", "Schezwan", "Gravy curry", "Wings"]),
+# (english_question, hinglish_question, chips) — the register decides which
+# question shows, so a Hinglish diner gets a Hinglish reply (Bambaiya feel).
+_VAGUE_CRAVINGS: dict[str, tuple[str, str, list[str]]] = {
+    "cheesy":   ("Cheesy how — what are you picturing?", "Cheesy kaisa — kya scene hai?", ["Pizza", "Pasta", "Grilled cheese", "Garlic bread"]),
+    "creamy":   ("Creamy — which way?", "Creamy kaisa chahiye?", ["Pasta", "Dal makhani", "Korma", "Thick shake"]),
+    "spicy":    ("Spicy how — what hits the spot?", "Teekha kaisa — kya mann hai?", ["Chaat", "Schezwan", "Kolhapuri", "Andhra"]),
+    "chatpata": ("Chatpata — what are you after?", "Chatpata — kya mann hai?", ["Chaat", "Pani puri", "Schezwan", "Frankie"]),
+    "tangy":    ("Tangy — what are you after?", "Tangy kaisa chahiye?", ["Chaat", "Tikka", "Lemon rice", "Kebab"]),
+    "crispy":   ("Crispy — what are you craving?", "Crispy kya khaane ka mann hai?", ["Fried chicken", "Pakora", "Spring rolls", "Fries"]),
+    "comfort":  ("Comfort food — what kind?", "Comfort food — kaunsa wala?", ["Dal chawal", "Pasta", "Khichdi", "Maggi"]),
+    "saucy":    ("Saucy — which direction?", "Saucy kaisa — kya soch rahe ho?", ["Pasta", "Schezwan", "Gravy curry", "Wings"]),
 }
 # A bare "something nice / good food / anything tasty" with no cuisine in sight.
 _GENERIC_VAGUE_RE = __import__("re").compile(
     r"\b(something (nice|good|tasty|yummy|nice to eat)|good food|kuch acha|kuch achha|"
     r"anything (good|nice|tasty)|surprise me|whatever|you (decide|choose)|"
-    r"jo bhi acha|recommend something|suggest something)\b",
+    r"jo bhi acha|kuch (mast|badhiya|accha)|recommend something|suggest something)\b",
     __import__("re").IGNORECASE,
 )
-_GENERIC_VAGUE_Q = "Sure — what are you in the mood for?"
+_GENERIC_VAGUE_Q_EN = "Sure — what are you in the mood for?"
+_GENERIC_VAGUE_Q_HI = "Bata bhai — kya khaane ka mann hai?"
 _GENERIC_VAGUE_CHIPS = ["North Indian", "Chinese", "South Indian", "Biryani", "Cafe"]
 # Concrete dish/cuisine nouns — if ANY is present, the craving is searchable, not
 # vague (so "cheesy pasta" searches pasta; only "something cheesy" narrows).
@@ -859,18 +862,20 @@ _CONCRETE_DISH_RE = __import__("re").compile(
 )
 
 
-def vague_clarify(message: str) -> tuple[str, list[str]] | None:
+def vague_clarify(message: str, register: str = "english") -> tuple[str, list[str]] | None:
     """If the message is a genuinely ambiguous craving (a flavor adjective or a
     bare 'something nice' with NO concrete dish), return (question, chips) for a
-    single narrowing turn. Else None (→ search/answer as usual)."""
+    single narrowing turn. The question mirrors the diner's register (Hinglish
+    in → Hinglish out). Else None (→ search/answer as usual)."""
     m = (message or "").lower()
     if _CONCRETE_DISH_RE.search(m):
         return None
-    for adj, (q, chips) in _VAGUE_CRAVINGS.items():
+    _hi = register == "hinglish"
+    for adj, (q_en, q_hi, chips) in _VAGUE_CRAVINGS.items():
         if __import__("re").search(rf"\b{adj}\b", m):
-            return q, list(chips)
+            return (q_hi if _hi else q_en), list(chips)
     if _GENERIC_VAGUE_RE.search(m):
-        return _GENERIC_VAGUE_Q, list(_GENERIC_VAGUE_CHIPS)
+        return (_GENERIC_VAGUE_Q_HI if _hi else _GENERIC_VAGUE_Q_EN), list(_GENERIC_VAGUE_CHIPS)
     return None
 
 
@@ -1133,7 +1138,7 @@ async def _run_concierge_v3(message, history, context, device_id, session_id):
         # answer split by rules so it's predictable:
         from src.services.finder.concierge_planner import CLARIFY_CAP
         _cc = _as_int(ledger.get("clarify_count")) or 0
-        _vague = vague_clarify(message)
+        _vague = vague_clarify(message, register)
         if _is_pick_q:
             # A question about the on-screen place — answer it, never clarify.
             if out["act"] != "answer_about_place":
@@ -1142,6 +1147,18 @@ async def _run_concierge_v3(message, history, context, device_id, session_id):
             # Genuinely ambiguous craving → ONE narrowing question (V1 behavior).
             out = {"act": "clarify", "question": _vague[0],
                    "chips": _vague[1], "register": register}
+        elif _cc > 0:
+            # We JUST asked a clarify and the diner replied ("non-veg chalega",
+            # "chinese") — that reply is the answer, so SEARCH it (carrying the
+            # prior craving). Never bounce to another English re-ask.
+            _q = message
+            prev = await get_last_query(session_id)
+            carry = " ".join((prev.signature_dish_tokens or [])[:1]
+                             or (prev.cuisine_tokens or [])[:1]) if prev else ""
+            if carry and carry.lower() not in message.lower():
+                _q = f"{carry} {message}"
+            out = {"act": "search", "query": _q,
+                   "area": ledger.get("area") or ctx.get("area"), "register": register}
         elif out["act"] == "clarify":
             # LLM tried to clarify a non-vague / capped / refine ask → just search.
             out = {"act": "search", "query": message,

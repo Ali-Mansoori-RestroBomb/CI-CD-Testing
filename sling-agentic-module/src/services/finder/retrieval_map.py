@@ -556,6 +556,8 @@ _RAW_KEYWORD_INTENTS: list[tuple[str, str]] = [
     (r"\bsushi\b|\bramen\b", "japanese"),
     (r"\bbiryani\b|\bbiriyani\b", "biryani"),
     (r"\bpasta\b|\blasagn", "italian"),
+    # Mumbai: a chai tapri / "kuch chai-snacks" is a cafe, not a full restaurant.
+    (r"\btapri\b|\bchai\b|\bcutting\b|\bchai[\s-]?snacks?\b", "cafe"),
 ]
 import re as _re_rk
 _RAW_KEYWORD_COMPILED = [(_re_rk.compile(p, _re_rk.I), k) for p, k in _RAW_KEYWORD_INTENTS]
