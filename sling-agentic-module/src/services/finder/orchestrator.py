@@ -615,7 +615,11 @@ def _is_food_doc(doc: dict) -> bool:
     # cuisine but are not dine-in eateries (live bug 2026-06-13).
     name = (doc.get("name") or "")
     if re.search(r"\btif+ins?\b|\bdabba|pilates|yoga studio|fitness|physiotherap|"
-                 r"\bclinic\b|dental|diagnostic|pathology|\bhospital\b", name, re.I):
+                 r"\bclinic\b|dental|diagnostic|pathology|\bhospital\b|"
+                 # 'X & Banquet Hall' / 'Y Party Plot' — a venue you book, even
+                 # when its only cuisine tag is a generic 'Family restaurant'.
+                 r"banquet|party (?:hall|plot|lawn)|marriage hall|wedding lawn",
+                 name, re.I):
         return False
     cuisines = doc.get("cuisines") or []
     cuisines = [c for c in cuisines if isinstance(c, str) and c.strip()]
