@@ -390,6 +390,26 @@ def _to_out(doc: dict) -> RestaurantOut:
 # inconsistently (Bhayander vs Bhayandar, Bandstand vs Band Stand). When a
 # user types one variant, the regex below matches either form by inserting
 # alternation at the ambiguous character class.
+# Mumbai sub-localities that the catalog tags under a PARENT area. Searching the
+# sub-locality by name otherwise returns a near-empty pool. Keys lowercased.
+_SUBLOCALITY_PARENT: dict[str, str] = {
+    "versova": "andheri west", "lokhandwala": "andheri west",
+    "four bungalows": "andheri west", "seven bungalows": "andheri west",
+    "yari road": "andheri west", "jp road": "andheri west",
+    "marol": "andheri east", "chakala": "andheri east", "midc": "andheri east",
+    "carter road": "bandra west", "bandstand": "bandra west",
+    "pali hill": "bandra west", "pali naka": "bandra west",
+    "linking road": "bandra west", "hill road": "bandra west",
+    "hiranandani": "powai", "chandivali": "powai",
+    "juhu tara": "juhu", "gulmohar": "juhu",
+    "carmichael road": "tardeo", "nepean sea road": "malabar hill",
+    "shivaji park": "dadar west", "matunga east": "matunga",
+    "khar danda": "khar west", "khar": "khar west",
+    "lower parel": "lower parel", "kamala mills": "lower parel",
+    "thane west": "thane", "hiranandani estate": "thane",
+}
+
+
 def _area_spelling_pattern(area: str) -> str:
     """Return a regex that matches common Indian-area spelling variants.
 
@@ -706,12 +726,20 @@ def build_base_filter(
         # second top-level $or added later (e.g. the area-less attr narrowing)
         # can never silently clobber the area constraint (audit M13). Area is
         # NEVER relaxed.
-        f["$and"] = f.get("$and", []) + [{
-            "$or": [
-                {"area": {"$regex": area_pattern, "$options": "i"}},
-                {"subArea": {"$regex": area_pattern, "$options": "i"}},
-            ]
-        }]
+        _area_or = [
+            {"area": {"$regex": area_pattern, "$options": "i"}},
+            {"subArea": {"$regex": area_pattern, "$options": "i"}},
+        ]
+        # Sub-locality → parent: many Mumbai sub-localities (Versova, Carter
+        # Road, Lokhandwala…) are tagged in the catalog under their PARENT area
+        # (Versova places -> 'Andheri West'). A bare-name search for the
+        # sub-locality otherwise returns a near-empty pool (10 Versova docs, 0
+        # seafood) while the parent has 954. Also match the parent so the famous
+        # spots surface; distance/ranking keep it locally sensible.
+        _parent = _SUBLOCALITY_PARENT.get(q.area.strip().lower())
+        if _parent:
+            _area_or.append({"area": {"$regex": _parent, "$options": "i"}})
+        f["$and"] = f.get("$and", []) + [{"$or": _area_or}]
 
     # Budget — perHeadInr ≤ budget × 1.2 tolerance. Allow docs with no perHeadInr
     # through (data-coverage gap shouldn't drop everything).
