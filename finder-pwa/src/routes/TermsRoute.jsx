@@ -36,7 +36,7 @@ export default function TermsRoute() {
           className="sticker bg-flame text-canvas inline-flex mb-5"
           style={{ '--sticker-tilt': '1.5deg' }}
         >
-          ✦ terms of use
+          terms of use
         </span>
 
         <h1 className="display text-h1 tight text-cream mb-2 leading-tight">

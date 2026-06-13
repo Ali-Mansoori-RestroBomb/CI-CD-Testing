@@ -1,13 +1,24 @@
-// OccasionPicker — step 3. Six emoji+label chips in a flowing wrap.
+// OccasionPicker — step 3. Six icon+label chips in a flowing wrap.
 // Selected chip lifts off the surface with a flame-tinted glow.
+import { Heart, Wine, Users, Soup, Martini, PartyPopper, Check } from 'lucide-react'
+
+// Map each occasion key to a lucide icon.
+const OCCASION_ICONS = {
+  date:        Heart,
+  friends:     Wine,
+  family:      Users,
+  solo:        Soup,
+  drinks:      Wine,
+  celebration: PartyPopper,
+}
 
 const OCCASIONS = [
-  { key: 'date',        emoji: '💛', label: 'date',          tilt: -2 },
-  { key: 'friends',     emoji: '🥂', label: 'with friends',  tilt:  2 },
-  { key: 'family',      emoji: '👨‍👩‍👧', label: 'family',        tilt: -1 },
-  { key: 'solo',        emoji: '🍜', label: 'solo',          tilt:  3 },
-  { key: 'drinks',      emoji: '🍸', label: 'just drinks',   tilt: -3 },
-  { key: 'celebration', emoji: '🎉', label: 'celebration',   tilt:  1 },
+  { key: 'date',        label: 'date',          tilt: -2 },
+  { key: 'friends',     label: 'with friends',  tilt:  2 },
+  { key: 'family',      label: 'family',        tilt: -1 },
+  { key: 'solo',        label: 'solo',          tilt:  3 },
+  { key: 'drinks',      label: 'just drinks',   tilt: -3 },
+  { key: 'celebration', label: 'celebration',   tilt:  1 },
 ]
 
 export function OccasionPicker({ value, onChange }) {
@@ -34,14 +45,14 @@ export function OccasionPicker({ value, onChange }) {
                 : undefined,
             }}
           >
-            <span className="text-3xl leading-none">{o.emoji}</span>
+            {(() => { const Icon = OCCASION_ICONS[o.key]; return Icon ? <Icon size={28} strokeWidth={1.5} aria-hidden /> : null })()}
             <span className="display text-h3 lowercase tight">{o.label}</span>
             {on && (
               <span
-                className="absolute -top-2 -right-2 sticker bg-flame text-canvas"
+                className="absolute -top-2 -right-2 sticker bg-flame text-canvas inline-flex items-center"
                 style={{ '--sticker-tilt': '8deg' }}
               >
-                ✓
+                <Check size={13} aria-hidden />
               </span>
             )}
           </button>

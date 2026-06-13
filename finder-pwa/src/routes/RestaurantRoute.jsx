@@ -19,7 +19,7 @@ import { PhotoGallery } from '../components/finder/PhotoGallery'
 import { LoginPrompt, isDismissed } from '../components/finder/LoginPrompt'
 import ShareStorySheet from '../components/finder/ShareStorySheet'
 import { ACTION_ICONS } from '../components/finder/actionIcons'
-import { Sparkles } from 'lucide-react'
+import { Sparkles, Star, Martini, Music, Leaf, Volume2, Users, Check } from 'lucide-react'
 import { notify } from '../lib/notifications'
 import { confirmVisit } from '../lib/intent'
 import { track } from '../lib/track'
@@ -229,7 +229,7 @@ export default function RestaurantRoute() {
             className="sticker bg-acid text-canvas inline-flex mb-3"
             style={{ '--sticker-tilt': '-3deg' }}
           >
-            ★ {google.rating?.toFixed(1) || '—'} ({(google.reviewCount || 0).toLocaleString('en-IN')})
+            <Star size={10} fill="currentColor" aria-hidden /> {google.rating?.toFixed(1) || '—'} ({(google.reviewCount || 0).toLocaleString('en-IN')})
           </span>
           <h1 className="display text-h1 sm:text-mega tight text-cream leading-[0.95] max-w-xl"
               style={{ textShadow: '0 2px 18px rgba(0,0,0,0.92), 0 1px 4px rgba(0,0,0,0.95)' }}>
@@ -304,11 +304,11 @@ export default function RestaurantRoute() {
                   {v}
                 </span>
               ))}
-              {enriched.bar && <Pill>🍸 bar</Pill>}
-              {enriched.live_music && <Pill>🎵 live music</Pill>}
-              {enriched.outdoor && <Pill>🌿 outdoor</Pill>}
-              {enriched.noise_level && <Pill>🔊 {enriched.noise_level}</Pill>}
-              {enriched.group_friendly && <Pill>👥 group-friendly</Pill>}
+              {enriched.bar && <Pill><Martini size={12} aria-hidden /> bar</Pill>}
+              {enriched.live_music && <Pill><Music size={12} aria-hidden /> live music</Pill>}
+              {enriched.outdoor && <Pill><Leaf size={12} aria-hidden /> outdoor</Pill>}
+              {enriched.noise_level && <Pill><Volume2 size={12} aria-hidden /> {enriched.noise_level}</Pill>}
+              {enriched.group_friendly && <Pill><Users size={12} aria-hidden /> group-friendly</Pill>}
             </div>
             {enriched.enrichment?.confidence != null && (
               <p className="mt-3 font-mono text-micro uppercase tracking-[0.18em] text-cream-dim">
@@ -460,7 +460,7 @@ export default function RestaurantRoute() {
                   className="sticker bg-acid text-canvas mb-3 inline-flex"
                   style={{ '--sticker-tilt': '-3deg' }}
                 >
-                  ✓ tagged · +1 to score
+                  <Check size={11} aria-hidden /> tagged · +1 to score
                 </span>
                 <p className="display text-h2 tight">noted.</p>
                 <p className="mt-2 text-cream-muted text-caption">

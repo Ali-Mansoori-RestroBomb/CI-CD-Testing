@@ -5,7 +5,7 @@
 // consent, so the caller persists location consent and then calls this to fire
 // the browser permission prompt on demand (not just on mount).
 
-// near-me intent: typed text OR a tapped "📍 near me" chip should trigger a GPS
+// near-me intent: typed text OR a tapped "near me" chip should trigger a GPS
 // capture before the message is sent to the concierge.
 export const NEAR_ME_RE = /\b(near\s?me|nearby|near\s?by|around me|close by|closest|near here)\b/i
 

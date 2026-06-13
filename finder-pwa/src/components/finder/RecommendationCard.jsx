@@ -11,6 +11,8 @@
 // existing e2e selector still finds the card.
 
 import { useState } from 'react'
+import { IndianRupee, AlertTriangle, Star } from 'lucide-react'
+
 import { ConfidenceBadge } from './ConfidenceBadge'
 
 const PRICE_MARK = { value: '₹', mid: '₹₹', premium: '₹₹₹' }
@@ -99,7 +101,7 @@ export function RecommendationCard({
                   >
                     <span className="text-cream">{alt.name}</span>
                     {alt.rating != null && (
-                      <span className="opacity-60">· ★ {alt.rating.toFixed(1)}</span>
+                      <span className="opacity-60 flex items-center gap-0.5">· <Star size={10} fill="currentColor" aria-hidden /> {alt.rating.toFixed(1)}</span>
                     )}
                   </button>
                 ))}
@@ -219,10 +221,10 @@ export function RecommendationCard({
         <div className="mt-4 flex flex-wrap items-center gap-2">
           {pick.rating != null && (
             <span
-              className="sticker bg-canvas-600 text-cream"
+              className="sticker bg-canvas-600 text-cream inline-flex items-center gap-1"
               style={{ '--sticker-tilt': '-2deg' }}
             >
-              ★ {pick.rating?.toFixed(1)}{' '}
+              <Star size={12} fill="currentColor" aria-hidden /> {pick.rating?.toFixed(1)}{' '}
               <span className="opacity-60">
                 ({pick.reviewCount?.toLocaleString('en-IN') || 0})
               </span>
@@ -241,7 +243,7 @@ export function RecommendationCard({
               className="sticker bg-canvas text-acid border border-acid/60"
               style={{ '--sticker-tilt': '-3deg' }}
             >
-              🪙 paisa vasool
+              <IndianRupee size={11} aria-hidden /> paisa vasool
             </span>
           )}
         </div>
@@ -261,13 +263,13 @@ export function RecommendationCard({
 
         {/* Dietary / allergen safety captions — only rendered when present */}
         {pick.confirmDietary && (
-          <p className="mt-4 text-micro text-flame leading-snug">
-            ⚠ {pick.confirmDietary}
+          <p className="mt-4 text-micro text-flame leading-snug flex items-center gap-1">
+            <AlertTriangle size={11} aria-hidden /> {pick.confirmDietary}
           </p>
         )}
         {pick.allergenConfirm && (
-          <p className="mt-2 text-micro text-flame leading-snug">
-            ⚠ {pick.allergenConfirm}
+          <p className="mt-2 text-micro text-flame leading-snug flex items-center gap-1">
+            <AlertTriangle size={11} aria-hidden /> {pick.allergenConfirm}
           </p>
         )}
 

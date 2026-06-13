@@ -2,6 +2,7 @@
 // Cyan accent. Chips below scroll horizontally.
 
 import { useState } from 'react'
+import { MapPin } from 'lucide-react'
 
 const POPULAR = [
   'Bandra West', 'Lower Parel', 'Andheri West', 'Powai',
@@ -30,7 +31,7 @@ export function AreaInput({ value, onChange, onUseLocation }) {
           ].join(' ')}
         />
         <span className="absolute right-5 top-1/2 -translate-y-1/2 text-cyan text-2xl pointer-events-none">
-          📍
+          <MapPin size={18} aria-hidden />
         </span>
       </div>
 

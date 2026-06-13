@@ -68,7 +68,7 @@ export default function MeRoute() {
               className="sticker bg-canvas-600 text-cream inline-flex mb-4"
               style={{ '--sticker-tilt': '-4deg' }}
             >
-              ✦ getting started
+              getting started
             </span>
             <p className="display text-h2 tight">
               tag your <br />
@@ -94,7 +94,7 @@ export default function MeRoute() {
                 className="sticker bg-cyan text-canvas inline-flex mb-3"
                 style={{ '--sticker-tilt': '-2deg' }}
               >
-                ✦ food personality
+                food personality
               </span>
               <p className="display text-h2 tight">
                 {derivePersonality(s)}

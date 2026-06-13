@@ -21,7 +21,7 @@ export default function GroupNewRoute() {
   const nav = useNavigate()
   const location = useLocation()
 
-  // Pre-fill the area when arriving from a pick card ("👥 ask the group" passes
+  // Pre-fill the area when arriving from a pick card (""ask the group"" passes
   // the pick's area in router state) so the form opens ready to share.
   const [area, setArea] = useState(() =>
     typeof location.state?.area === 'string' ? location.state.area : '')

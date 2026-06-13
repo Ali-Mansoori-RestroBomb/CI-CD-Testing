@@ -36,7 +36,7 @@ describe('ConciergeCard', () => {
     expect(screen.getByText('Rasile Amritsari Bite')).toBeInTheDocument()
     expect(screen.getByText(/Dal Makhani · Kulcha/)).toBeInTheDocument()
     expect(screen.getByText(/known for Dal Makhani/)).toBeInTheDocument()
-    expect(screen.getByText(/⭐ 4.3 \(210\)/)).toBeInTheDocument()
+    expect(screen.getByText(/4\.3 \(210\)/)).toBeInTheDocument()
     expect(screen.getByText('Call').closest('a')).toHaveAttribute('href', 'tel:0123')
     expect(screen.getByText('Zomato').closest('a')).toHaveAttribute('href', 'https://zomato')
   })
@@ -104,7 +104,7 @@ describe('ConciergeCard photo fallback', () => {
 describe('ConciergeCard paisa-vasool badge', () => {
   const valuePick = { ...rec.pick, priceBand: 'value' }
 
-  it('renders the 🪙 paisa vasool badge when valueIntent is true and the pick is value-tier', () => {
+  it('renders the paisa vasool badge when valueIntent is true and the pick is value-tier', () => {
     render(
       <MemoryRouter>
         <ConciergeCard rec={{ ...rec, valueIntent: true, pick: valuePick }} />
@@ -167,7 +167,7 @@ describe('ConciergeCard — ask the group', () => {
 describe('ConciergeCard distance', () => {
   it('renders the distance line when distanceKm is present (near-me search)', () => {
     render(<MemoryRouter><ConciergeCard rec={{ ...rec, pick: { ...rec.pick, distanceKm: 1.2 } }} /></MemoryRouter>)
-    expect(screen.getByText('📍 1.2 km away · ~14 min walk')).toBeInTheDocument()
+    expect(screen.getByText('1.2 km away · ~14 min walk')).toBeInTheDocument()
   })
 
   it('omits the distance line when distanceKm is absent (area-only search)', () => {

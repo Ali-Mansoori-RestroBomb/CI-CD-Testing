@@ -20,26 +20,28 @@ import { isVoiceSupported, startDictation } from '../lib/voice'
 import { loadConversation, saveConversation, clearConversation } from '../lib/conciergeStorage'
 import { fallbackChips, isClarifyingQuestion } from '../lib/chatChips'
 import { finderStorage } from '../storage/finderStorage'
+import { Search, Eye, Utensils, Trash2, IndianRupee, MapPin, ThumbsDown, ArrowDown, Sparkles, Mic, Lightbulb, Flame, Dices } from 'lucide-react'
 import { nextTip } from '../lib/guideway'
+import { unlockSteps } from '../lib/locationAsk'
 
 // Friendly, rotating "thinking" cues shown on the placeholder bubble while a
 // turn is in-flight but no tokens have arrived yet — anything but a bare "…".
 const STATUS_CUES = [
-  '🔍 finding the perfect spot…',
-  '👀 tasting the options…',
-  '🍽 scanning the area…',
+  'finding the perfect spot…',
+  'tasting the options…',
+  'scanning the area…',
 ]
 
-// The seed greeting — a fresh chat (and "🗑 new chat") starts here.
+// The seed greeting — a fresh chat (and new chat) starts here.
 const GREETING = { role: 'assistant', content: "Hey — what are you in the mood for? I'll find you a spot." }
 
 // Recovery chips shown when a search comes back empty (no_match SSE) so the
-// diner is never stranded on a dead-end apology. {label, value}: the emoji
+// diner is never stranded on a dead-end apology. {label, value}: the
 // LABEL shows, the clean VALUE is sent as the next turn (loosen one constraint).
 const RECOVERY_CHIPS = [
-  { label: '🍽 anything good here', value: 'just show me the best place here, any cuisine' },
-  { label: '💸 forget the budget', value: 'forget the budget, show me good options' },
-  { label: '📍 try nearby areas', value: 'try nearby areas too' },
+  { label: 'anything good here', value: 'just show me the best place here, any cuisine' },
+  { label: 'forget the budget', value: 'forget the budget, show me good options' },
+  { label: 'try nearby areas', value: 'try nearby areas too' },
 ]
 
 // Human heading for a card's rail (spec §5.2 — honest tier framing).
@@ -79,7 +81,7 @@ export function AiConsentRequired() {
     // overflow under the app header and push content below the fold.
     <section className="stage flex flex-col h-full min-h-0" style={{ minHeight: 0 }}>
       <header className="px-5 pt-4 pb-2">
-        <span className="sticker bg-acid text-canvas" style={{ '--sticker-tilt': '-2deg' }}>✨ concierge</span>
+        <span className="sticker bg-acid text-canvas" style={{ '--sticker-tilt': '-2deg' }}><Sparkles size={11} aria-hidden className="inline" /> concierge</span>
       </header>
       <div className="flex-1 flex flex-col items-center justify-center gap-4 px-8 text-center">
         <p className="text-cream text-base leading-snug">
@@ -198,7 +200,7 @@ function ConciergeChat() {
     return () => clearTimeout(t)
   }, [msgs])
 
-  // "🗑 new chat" — forget the persisted conversation and reset to the seed
+  // "new chat" — forget the persisted conversation and reset to the seed
   // greeting, clearing any in-progress input / chips / suggestions.
   function newChat() {
     if (streaming) stop()
@@ -283,7 +285,7 @@ function ConciergeChat() {
     navigate('/r/' + s.slug)
   }
 
-  // "👎 not this" on a pick card — fire a negative signal + a refinement turn
+  // "not this" on a pick card — fire a negative signal + a refinement turn
   // so the concierge re-picks something else. Anonymous-safe (no login).
   // Widen tap (spec §5.2): fetch the trip tier for the same ask and append it
   // as its own honestly-labeled rail. Far places never render without this tap.
@@ -303,7 +305,7 @@ function ConciergeChat() {
       })
       if (data?.pick) {
         setMsgs(m => [...m, { role: 'assistant', card: data },
-                      { role: 'assistant', content: 'further out, but worth it 👇' }])
+                      { role: 'assistant', content: 'further out, but worth it — scroll down' }])
         // the new rail lands below the fold — take the diner to it
         requestAnimationFrame(() => scrollToBottom?.())
         return 1 + (data.backups?.length || 0)
@@ -402,7 +404,7 @@ function ConciergeChat() {
           ...m,
           {
             role: 'assistant',
-            content: '📍 Location is blocked for this site — to use near me, allow location for restrofinder.com in your browser settings (iPhone: Settings → Safari → Location). I\'ll search without it for now.',
+            content: 'Location is blocked for this site — ' + unlockSteps() + ' (I\'ll search without it for now.)',
           },
         ])
       } else {
@@ -538,7 +540,7 @@ function ConciergeChat() {
   // last assistant turn is a question, fill in sensible defaults keyed off what
   // the question is asking (area / kind-of-food / generic). Chips are
   // {label, value}; tapping sends the clean `value` (emoji stripped) via the
-  // same sendMessage path, so "📍 near me" sends "near me" → geolocation capture.
+  // same sendMessage path, so "near me" chip sends "near me" → geolocation capture.
   const lastMsg = msgs[msgs.length - 1]
   const lastAssistantText = (lastMsg && lastMsg.role === 'assistant' && !lastMsg.card) ? (lastMsg.content || '') : ''
   const lastAssistantIsQuestion = isClarifyingQuestion(lastAssistantText, { streaming })
@@ -555,11 +557,11 @@ function ConciergeChat() {
   // 'kaise use karein?' (spec §6.5): the guideway's recall affordance — taps
   // append the example asks locally, no LLM round-trip. Detected here, before
   // the chip text would otherwise be sent as a turn.
-  const HELP_CHIP = 'kaise use karein? 💡'
+  const HELP_CHIP = 'kaise use karein?'
   function handleChipTap(text) {
     if (text === HELP_CHIP) {
       setMsgs(m => [...m, { role: 'assistant', content:
-        "easy — bas type karo jaise: 'sasta pizza aas-paas', 'date night in Bandra under ₹1500', 'group ke saath decide karna hai'. Cards aane ke baad swipe karo, ya poochho 'why this?' / '2nd wala kaisa hai?' 👌" }])
+        "easy — bas type karo jaise: 'sasta pizza aas-paas', 'date night in Bandra under ₹1500', 'group ke saath decide karna hai'. Cards aane ke baad swipe karo, ya poochho \'why this?\' / \'2nd wala kaisa hai?\'." }])
       return
     }
     sendMessage(text)
@@ -577,7 +579,7 @@ function ConciergeChat() {
           ? recoveryChips
           : (lastAssistantIsQuestion ? fallbackChips(lastAssistantText) : []))
 
-  // RefineDeck (🎲 different · 💸 cheaper · 🕯 cozier · 🔥 livelier) sits under the
+  // RefineDeck (different · cheaper · cozier · livelier) sits under the
   // latest result once a pick has been shown and the turn is idle. baseQuery is
   // the diner's most recent typed ask, which the deck appends a modifier to.
   const hasPick = msgs.some((m) => m.card)
@@ -602,11 +604,11 @@ function ConciergeChat() {
           className="btn-pill bg-canvas-700 text-cream hover:bg-canvas-600 px-3 py-1.5 text-base leading-none">
           ←
         </Link>
-        <span className="sticker bg-acid text-canvas" style={{ '--sticker-tilt': '-2deg' }}>✨ concierge</span>
-        {/* 🗑 new chat — clears the persisted conversation + resets to greeting */}
+        <span className="sticker bg-acid text-canvas" style={{ '--sticker-tilt': '-2deg' }}><Sparkles size={11} aria-hidden className="inline" /> concierge</span>
+        {/* new chat — clears the persisted conversation + resets to greeting */}
         <button type="button" onClick={newChat} aria-label="New chat"
-          className="btn-pill bg-canvas-700 text-cream hover:bg-canvas-600 px-3 py-1.5 text-base leading-none">
-          🗑
+          className="btn-pill bg-canvas-700 text-cream hover:bg-canvas-600 px-3 py-1.5 text-base leading-none flex items-center justify-center">
+          <Trash2 size={15} aria-hidden />
         </button>
       </header>
       <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto [overflow-anchor:auto] px-5 py-3 flex flex-col max-w-xl mx-auto w-full">
@@ -738,7 +740,7 @@ function ConciergeChat() {
           placeholder={listening ? 'listening…' : 'cozy date night in bandra…'} aria-label="Message the concierge"
           className="flex-1 rounded-full bg-canvas-700 text-cream px-4 py-3 outline-none placeholder:text-cream-dim" />
         {/* Voice dictation mic — mirrors the home SearchBar (cyan glow + pulse
-            while listening, 🎤/◉ glyphs). Hidden entirely when unsupported. */}
+            while listening, Mic/◉ glyphs). Hidden entirely when unsupported. */}
         {voiceSupported && (
           <button type="button" onClick={toggleVoice}
             aria-label={listening ? 'Stop listening' : 'Voice input'}
@@ -748,7 +750,7 @@ function ConciergeChat() {
                 ? 'bg-cyan text-canvas shadow-glow-cyan animate-pulse'
                 : 'bg-canvas-700 text-cream hover:bg-canvas-600',
             ].join(' ')}>
-            {listening ? '◉' : '🎤'}
+            {listening ? '◉' : <Mic size={16} aria-hidden />}
           </button>
         )}
         {streaming

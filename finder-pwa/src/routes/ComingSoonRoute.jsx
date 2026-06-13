@@ -72,7 +72,7 @@ export default function ComingSoonRoute() {
               className="sticker bg-acid text-canvas mb-4 inline-flex"
               style={{ '--sticker-tilt': '-4deg' }}
             >
-              ✓ on the list
+              on the list
             </span>
             <p className="mt-3 display text-h2 tight">
               see you in {cityCap}.

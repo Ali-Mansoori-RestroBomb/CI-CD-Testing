@@ -8,17 +8,29 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { track } from '../../lib/track'
+import { Heart, Wine, Soup, Leaf, Flower2, Utensils, Gem, ThumbsDown, X } from 'lucide-react'
 
 // Reused vibe vocab — same 8 tags as VibeTagPrompt (the canonical unit).
+const TAG_ICONS = {
+  date_night_win:       Heart,
+  group_chaos_approved: Wine,
+  solo_sad_noodles:     Soup,
+  chill_safe_bet:       Leaf,
+  romantic_top_tier:    Flower2,
+  brunch_goals:         Utensils,
+  hidden_gem:           Gem,
+  overrated_skip:       ThumbsDown,
+}
+
 const TAGS = [
-  { key: 'date_night_win',       emoji: '💛', label: 'date night win' },
-  { key: 'group_chaos_approved', emoji: '🥂', label: 'group chaos approved' },
-  { key: 'solo_sad_noodles',     emoji: '🍜', label: 'solo sad noodles' },
-  { key: 'chill_safe_bet',       emoji: '🌿', label: 'chill safe bet' },
-  { key: 'romantic_top_tier',    emoji: '🌹', label: 'romantic top tier' },
-  { key: 'brunch_goals',         emoji: '🥞', label: 'brunch goals' },
-  { key: 'hidden_gem',           emoji: '💎', label: 'hidden gem' },
-  { key: 'overrated_skip',       emoji: '😬', label: 'overrated, skip' },
+  { key: 'date_night_win',       label: 'date night win' },
+  { key: 'group_chaos_approved', label: 'group chaos approved' },
+  { key: 'solo_sad_noodles',     label: 'solo sad noodles' },
+  { key: 'chill_safe_bet',       label: 'chill safe bet' },
+  { key: 'romantic_top_tier',    label: 'romantic top tier' },
+  { key: 'brunch_goals',         label: 'brunch goals' },
+  { key: 'hidden_gem',           label: 'hidden gem' },
+  { key: 'overrated_skip',       label: 'overrated, skip' },
 ]
 
 // deriveDefault — pick a sensible starting tag from the place's ambience/vibe,
@@ -182,7 +194,7 @@ export function ShareStorySheet({ open, onClose, doc, defaultTag }) {
           aria-label="Close"
           className="absolute top-4 right-4 w-9 h-9 flex items-center justify-center rounded-full bg-canvas-700 text-cream-muted hover:text-cream hover:bg-canvas-600 transition-colors"
         >
-          ✕
+          <X size={18} aria-hidden />
         </button>
 
         <span
@@ -230,7 +242,7 @@ export function ShareStorySheet({ open, onClose, doc, defaultTag }) {
                   on ? 'bg-cream text-canvas scale-[1.03]' : 'bg-canvas-700 text-cream hover:bg-canvas-600',
                 ].join(' ')}
               >
-                <span className="text-base leading-none">{t.emoji}</span>
+                {(() => { const Icon = TAG_ICONS[t.key]; return Icon ? <Icon size={14} strokeWidth={1.8} aria-hidden /> : null })()}
                 {t.label}
               </button>
             )

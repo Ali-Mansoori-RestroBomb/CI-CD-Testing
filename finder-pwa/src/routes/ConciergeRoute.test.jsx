@@ -348,7 +348,7 @@ describe('ConciergeRoute — rich empty-state (time-aware greeting + starters)',
 
     // The four opinionated starters render as tappable chips (Hinglish+English,
     // spec §6.5 guideway).
-    expect(await screen.findByText('sasta pizza aas-paas 🍕')).toBeInTheDocument()
+    expect(await screen.findByText('sasta pizza aas-paas')).toBeInTheDocument()
     expect(screen.getByText('date night in bandra under ₹1500')).toBeInTheDocument()
     expect(screen.getByText('best biryani near me')).toBeInTheDocument()
     expect(screen.getByText('group ke saath decide karna hai?')).toBeInTheDocument()
@@ -520,16 +520,16 @@ describe('ConciergeRoute — guaranteed fallback chips (never stuck)', () => {
     // Area chips render even though the backend emitted no chips.
     const bandra = await screen.findByText('Bandra')
     expect(screen.getByText('Andheri')).toBeInTheDocument()
-    expect(screen.getByText('📍 near me')).toBeInTheDocument()
+    expect(screen.getByText('near me')).toBeInTheDocument()
 
-    // Tapping a real area sends the clean value; "📍 near me" sends "near me".
+    // Tapping a real area sends the clean value; "near me" sends "near me".
     sendMock.mockResolvedValueOnce(undefined)
     fireEvent.click(bandra)
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2))
     expect(sendMock.mock.calls[1][0]).toMatchObject({ message: 'Bandra' })
   })
 
-  it('strips the emoji from "📍 near me" and sends the clean intent', async () => {
+  it('strips the emoji label from "near me" chip and sends the clean intent', async () => {
     getMock.mockResolvedValue({ results: [] })
     requestLocationMock.mockResolvedValue({ lat: 19.07, lng: 72.87 })
     sendMock.mockImplementationOnce(async (_payload, handlers) => {
@@ -541,7 +541,7 @@ describe('ConciergeRoute — guaranteed fallback chips (never stuck)', () => {
       </MemoryRouter>,
     )
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
-    const nearMe = await screen.findByText('📍 near me')
+    const nearMe = await screen.findByText('near me')
     sendMock.mockResolvedValueOnce(undefined)
     fireEvent.click(nearMe)
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2))
@@ -561,8 +561,8 @@ describe('ConciergeRoute — guaranteed fallback chips (never stuck)', () => {
       </MemoryRouter>,
     )
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
-    expect(await screen.findByText('🍕 pizza')).toBeInTheDocument()
-    expect(screen.getByText('🍰 dessert')).toBeInTheDocument()
+    expect(await screen.findByText('pizza')).toBeInTheDocument()
+    expect(screen.getByText('dessert')).toBeInTheDocument()
   })
 
   it('prefers the LLM chips when they ARE emitted (no fallback)', async () => {
@@ -581,7 +581,7 @@ describe('ConciergeRoute — guaranteed fallback chips (never stuck)', () => {
     expect(await screen.findByText('Colaba')).toBeInTheDocument()
     expect(screen.getByText('Worli')).toBeInTheDocument()
     expect(screen.queryByText('Bandra')).not.toBeInTheDocument()
-    expect(screen.queryByText('📍 near me')).not.toBeInTheDocument()
+    expect(screen.queryByText('near me')).not.toBeInTheDocument()
   })
 
   it('does NOT show fallback chips when the last assistant turn is a statement', async () => {
@@ -616,13 +616,13 @@ describe('ConciergeRoute — no-match recovery chips', () => {
     )
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
 
-    expect(await screen.findByText('🍽 anything good here')).toBeInTheDocument()
-    expect(screen.getByText('💸 forget the budget')).toBeInTheDocument()
-    expect(screen.getByText('📍 try nearby areas')).toBeInTheDocument()
+    expect(await screen.findByText('anything good here')).toBeInTheDocument()
+    expect(screen.getByText('forget the budget')).toBeInTheDocument()
+    expect(screen.getByText('try nearby areas')).toBeInTheDocument()
 
     // Tapping sends the clean value as the next turn.
     sendMock.mockResolvedValueOnce(undefined)
-    fireEvent.click(screen.getByText('🍽 anything good here'))
+    fireEvent.click(screen.getByText('anything good here'))
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2))
     expect(sendMock.mock.calls[1][0]).toMatchObject({ message: 'just show me the best place here, any cuisine' })
   })
@@ -640,7 +640,7 @@ describe('ConciergeRoute — no-match recovery chips', () => {
     )
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
     expect(await screen.findByText('Bandra instead')).toBeInTheDocument()
-    expect(screen.queryByText('🍽 anything good here')).toBeNull()
+    expect(screen.queryByText('anything good here')).toBeNull()
   })
 })
 
@@ -857,7 +857,7 @@ describe('ConciergeRoute — single chip source: card + RefineDeck suppresses fa
     expect(await screen.findByLabelText('cheaper')).toBeInTheDocument()
     // No fallback chips because a card turn is the last turn and the turn is idle.
     expect(screen.queryByText('Bandra')).not.toBeInTheDocument()
-    expect(screen.queryByText('📍 near me')).not.toBeInTheDocument()
+    expect(screen.queryByText('near me')).not.toBeInTheDocument()
   })
 
   it('no_match turn after an old card: recovery chips still show (card from previous turn does not suppress)', async () => {
@@ -885,8 +885,8 @@ describe('ConciergeRoute — single chip source: card + RefineDeck suppresses fa
 
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2))
     // Recovery chips render — this turn had no card, so suppression must not trigger.
-    expect(await screen.findByText('🍽 anything good here')).toBeInTheDocument()
-    expect(screen.getByText('💸 forget the budget')).toBeInTheDocument()
+    expect(await screen.findByText('anything good here')).toBeInTheDocument()
+    expect(screen.getByText('forget the budget')).toBeInTheDocument()
   })
 
   it('after a card turn the bottom chip row is empty — even LLM chips (RefineDeck owns it)', async () => {
@@ -921,7 +921,7 @@ describe('ConciergeRoute — single chip source: card + RefineDeck suppresses fa
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
     // No card → fallback chips must still appear.
     expect(await screen.findByText('Bandra')).toBeInTheDocument()
-    expect(screen.getByText('📍 near me')).toBeInTheDocument()
+    expect(screen.getByText('near me')).toBeInTheDocument()
   })
 })
 

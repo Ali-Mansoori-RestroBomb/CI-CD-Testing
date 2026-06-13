@@ -111,7 +111,7 @@ export default function ClaimRoute() {
         {phase === 'loading' && (
           <div className="flex flex-col items-center gap-4 py-8">
             <span className="sticker bg-magenta text-cream inline-flex" style={{ '--sticker-tilt': '-1deg' }}>
-              ✦ loading
+              loading
             </span>
             <p className="text-cream-muted text-center">setting things up…</p>
           </div>
@@ -124,7 +124,7 @@ export default function ClaimRoute() {
                 className="sticker bg-acid text-ink inline-flex mb-4"
                 style={{ '--sticker-tilt': '-1.5deg' }}
               >
-                ✦ claim your profile
+                claim your profile
               </span>
               <h1 className="display text-h1 tight text-cream leading-tight">
                 {displayName}
@@ -173,7 +173,7 @@ export default function ClaimRoute() {
               className="sticker bg-acid text-ink inline-flex"
               style={{ '--sticker-tilt': '1deg' }}
             >
-              ✅ you&apos;re on the list
+              you&apos;re on the list
             </span>
             <h2 className="display text-h1 tight text-cream leading-tight">
               We&apos;ll be in touch.
@@ -189,7 +189,7 @@ export default function ClaimRoute() {
         {phase === 'error' && (
           <div className="flex flex-col items-center gap-4 py-8 text-center">
             <span className="sticker bg-flame text-cream inline-flex" style={{ '--sticker-tilt': '-1deg' }}>
-              ✦ oops
+              oops
             </span>
             <p className="text-cream-muted">
               Something went wrong. Please tap the link in your WhatsApp message again.

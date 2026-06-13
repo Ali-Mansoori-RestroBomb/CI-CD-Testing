@@ -53,7 +53,7 @@ export default function ConsentRoute({ onDone }) {
             className="sticker bg-magenta text-cream inline-flex mb-4"
             style={{ '--sticker-tilt': '1.5deg' }}
           >
-            ✦ one sec
+            one sec
           </span>
           <h1 className="display text-h1 tight text-cream leading-tight">
             before we<br />
@@ -67,7 +67,7 @@ export default function ConsentRoute({ onDone }) {
         {/* Disclosure list (read-only, always visible) */}
         <ul className="flex flex-col gap-3 mb-6" aria-label="data use summary">
           <DisclosureItem
-            icon="✦"
+            icon=""
             accentClass="text-acid"
             label={<><strong className="text-cream">Your search text</strong> → sent to trusted third-party AI providers to understand it.</>}
             detail="They do not train on your data (Anthropic, OpenAI data-processing agreements)."

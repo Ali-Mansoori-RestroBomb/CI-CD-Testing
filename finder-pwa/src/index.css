@@ -15,6 +15,13 @@
     min-height: 100dvh;
   }
 
+  /* Fix #2: iOS WebKit auto-zoom prevention. Any input/textarea < 16px font-size
+     triggers a zoom on focus on iOS. This global rule ensures no input ever
+     falls below the threshold. Individual components should use text-base (16px). */
+  input, textarea, select {
+    font-size: 16px;
+  }
+
   body {
     background-color: #0a0a0a;
     color: #fef4e8;
@@ -318,10 +325,13 @@
 
   /* "↓ latest" pill — floats above the composer when the user has scrolled up.
      Sits clear of the chips/composer + the iOS home indicator (safe-area), and
-     rises with the keyboard (--kb-inset) so it never hides behind the composer. */
+     rises with the keyboard (--kb-inset) so it never hides behind the composer.
+     Raised higher (11rem baseline) so it never overlaps the chip row or result
+     rail. Reduced padding + smaller font so it reads as a hint, not a slab. */
   .concierge-jump {
-    bottom: calc(7.5rem + env(safe-area-inset-bottom, 0px) + var(--kb-inset, 0px));
+    bottom: calc(11rem + env(safe-area-inset-bottom, 0px) + var(--kb-inset, 0px));
     animation: jumpIn 0.18s ease-out both;
+    opacity: 0.85;
   }
 
   /* Shimmer/pulse on the "thinking" placeholder bubble before any token arrives. */

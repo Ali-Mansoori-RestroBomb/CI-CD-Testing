@@ -1,3 +1,4 @@
+import { Mic } from 'lucide-react'
 // SearchBar — the front-door free-form input.
 // • Cycling placeholder (typewriter-ish) when not focused/typed
 // • Voice mic via Web Speech API (en-IN), pulses cyan while listening
@@ -131,7 +132,7 @@ export function SearchBar({ value, onChange, onSubmit, autoFocus = false }) {
                 : 'bg-canvas-600 text-cream hover:bg-canvas-500',
             ].join(' ')}
           >
-            <span className="text-lg">{listening ? '◉' : '🎤'}</span>
+            {listening ? <span className="text-lg">◉</span> : <Mic size={16} aria-hidden />}
           </button>
         )}
 

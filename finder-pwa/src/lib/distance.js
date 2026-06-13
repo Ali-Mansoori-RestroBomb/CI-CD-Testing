@@ -7,7 +7,7 @@
 //   > 1.5 km         → "2.4 km away"   (walking no longer the obvious mode)
 //
 // Walk estimate ≈ 12 min/km (5 km/h, the usual city-walk pace). Returns one
-// display string so the card just renders `📍 {formatDistance(km)}`.
+// display string so the card just renders `{formatDistance(km)}`.
 export function formatDistance(km) {
   if (km == null || typeof km !== 'number' || !isFinite(km) || km < 0) return null
   const meters = Math.round(km * 1000)

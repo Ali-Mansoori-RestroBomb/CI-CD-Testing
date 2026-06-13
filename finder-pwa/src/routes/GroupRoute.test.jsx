@@ -92,9 +92,9 @@ describe('GroupRoute', () => {
         : Promise.resolve(decided),
     )
     renderAt()
-    await waitFor(() => expect(screen.getByText("📸 share where we're going")).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText("share where we're going")).toBeInTheDocument())
     expect(screen.queryByTestId('share-sheet')).toBeNull()
-    fireEvent.click(screen.getByText("📸 share where we're going"))
+    fireEvent.click(screen.getByText("share where we're going"))
     await waitFor(() => expect(screen.getByTestId('share-sheet')).toBeInTheDocument())
     expect(shareProps.current.open).toBe(true)
     expect(shareProps.current.doc.slug).toBe('bastian-bandra')

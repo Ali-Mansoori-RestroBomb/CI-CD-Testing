@@ -7,7 +7,7 @@ import { useNavigate } from 'react-router-dom'
 import { track } from '../../lib/track'
 import { buildCardActions } from './cardActions'
 import { ACTION_ICONS, stampParts } from './actionIcons'
-import { Sparkles, Users, CalendarCheck, Check } from 'lucide-react'
+import { Sparkles, Users, CalendarCheck, Check, MapPin, IndianRupee, Star, Utensils, AlertTriangle, ThumbsDown } from 'lucide-react'
 import { formatDistance } from '../../lib/distance'
 import { ConciergeAlternates } from './ConciergeAlternates'
 import ShareStorySheet from './ShareStorySheet'
@@ -81,7 +81,7 @@ export function ConciergeCard({ rec, onReject }) {
             <p className="text-cream font-medium leading-tight">{p.name}</p>
             <p className="font-mono text-micro text-cream-dim mt-0.5">{meta}</p>
             {distLabel && (
-              <p className="font-mono text-micro text-acid mt-0.5">📍 {distLabel}</p>
+              <p className="font-mono text-micro text-acid mt-0.5 flex items-center gap-1"><MapPin size={11} aria-hidden /> {distLabel}</p>
             )}
             {showValueBadge && (
               <span
@@ -89,16 +89,16 @@ export function ConciergeCard({ rec, onReject }) {
                 className="inline-block mt-1.5 rounded-pill bg-canvas text-acid text-micro font-mono uppercase tracking-[0.12em] px-2 py-0.5"
                 style={{ border: '1px solid rgba(124,255,178,0.6)' }}
               >
-                🪙 paisa vasool
+                <IndianRupee size={11} aria-hidden /> paisa vasool
               </span>
             )}
             {(p.rating != null) && (
               <p className="font-mono text-micro text-cream-dim mt-0.5">
-                ⭐ {p.rating}{p.reviewCount ? ` (${p.reviewCount})` : ''}
+                <Star size={11} fill="currentColor" aria-hidden /> {p.rating}{p.reviewCount ? ` (${p.reviewCount})` : ''}
               </p>
             )}
             {p.signatureDishes?.length > 0 && (
-              <p className="text-caption text-cream mt-1">🍽 {p.signatureDishes.join(' · ')}</p>
+              <p className="text-caption text-cream mt-1 flex items-center gap-1"><Utensils size={11} aria-hidden /> {p.signatureDishes.join(' · ')}</p>
             )}
             {p.whyLine && <p className="text-caption text-cream-dim mt-1 italic">"{p.whyLine}"</p>}
             {/* Provenance stamps (💎 hidden gem / 🔥 famous for / ❤️ crowd favorite)
@@ -117,14 +117,10 @@ export function ConciergeCard({ rec, onReject }) {
               </div>
             )}
             {p.confirmDietary && (
-              <p className="text-micro text-flame mt-1 leading-snug">
-                ⚠ {p.confirmDietary}
-              </p>
+              <p className="text-micro text-flame mt-1 leading-snug flex items-center gap-1"><AlertTriangle size={11} aria-hidden /> {p.confirmDietary}</p>
             )}
             {p.allergenConfirm && (
-              <p className="text-micro text-flame mt-1 leading-snug">
-                ⚠ {p.allergenConfirm}
-              </p>
+              <p className="text-micro text-flame mt-1 leading-snug flex items-center gap-1"><AlertTriangle size={11} aria-hidden /> {p.allergenConfirm}</p>
             )}
           </div>
         </button>
@@ -192,7 +188,7 @@ export function ConciergeCard({ rec, onReject }) {
               aria-label="Not this — show other options"
               onClick={() => onReject(p)}
               className="text-micro font-mono uppercase tracking-[0.12em] text-cream-dim hover:text-cream transition-colors">
-              👎 not this · show others
+              <ThumbsDown size={12} aria-hidden /> not this · show others
             </button>
           </div>
         )}

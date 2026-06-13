@@ -1,3 +1,4 @@
+import { Star } from 'lucide-react'
 // Deep-Dive P2 — as-you-type name matches under the concierge input. A small,
 // subordinate dropdown panel (NOT a separate search bar): the concierge stays
 // the hero input; this is its fast lane. Tap a row → deep-dive page.
@@ -24,7 +25,7 @@ export function SearchSuggestions({ suggestions, onPick }) {
               )}
             </span>
             {s.rating != null && (
-              <span className="font-mono text-micro text-cream-dim shrink-0">★ {s.rating}</span>
+              <span className="font-mono text-micro text-cream-dim shrink-0 inline-flex items-center gap-0.5"><Star size={10} fill="currentColor" aria-hidden /> {s.rating}</span>
             )}
           </button>
         </li>

@@ -5,6 +5,7 @@
 //
 // Message shape: { deviceId, username, text, ts? }.
 import { useEffect, useRef, useState } from 'react'
+import { Hand } from 'lucide-react'
 
 const MAX_LEN = 500
 
@@ -36,8 +37,8 @@ export function ChatPanel({ messages = [], myDeviceId, onSend }) {
 
       <div className="surface px-4 py-3 max-h-64 overflow-y-auto flex flex-col gap-2.5">
         {messages.length === 0 ? (
-          <p className="text-caption text-cream-dim italic py-4 text-center">
-            say hi — break the ice 👋
+          <p className="text-caption text-cream-dim italic py-4 text-center flex items-center justify-center gap-1.5">
+            <Hand size={14} aria-hidden /> say hi — break the ice
           </p>
         ) : (
           messages.map((m, i) => {

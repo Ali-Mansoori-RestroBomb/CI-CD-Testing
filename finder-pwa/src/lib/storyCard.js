@@ -218,12 +218,12 @@ async function drawCard(canvas, opts, { withPhoto }) {
     ny += nameSize * 1.02
   }
 
-  // ---- Area + ★ rating (Geist / mono) ----
+  // ---- Area + rating (Geist / mono) ----
   ctx.fillStyle = 'rgba(254,244,232,0.78)'
   ctx.font = '500 40px "Geist", system-ui, sans-serif'
   const metaParts = []
   if (opts.area) metaParts.push(opts.area)
-  if (opts.rating != null && opts.rating !== '') metaParts.push(`★ ${opts.rating}`)
+  if (opts.rating != null && opts.rating !== '') metaParts.push(`${opts.rating} stars`)
   if (metaParts.length) {
     ctx.fillText(metaParts.join('  ·  '), pad, ny + 18)
   }

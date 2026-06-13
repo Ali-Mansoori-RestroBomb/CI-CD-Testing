@@ -22,7 +22,7 @@ import { useNavigate } from 'react-router-dom'
 import { track } from '../../lib/track'
 import { buildCardActions } from './cardActions'
 import { ACTION_ICONS, stampParts } from './actionIcons'
-import { Sparkles, Users, CalendarCheck, Check } from 'lucide-react'
+import { Sparkles, Users, CalendarCheck, Check, MapPin, Star, Utensils, ThumbsDown, AlertTriangle } from 'lucide-react'
 import { formatDistance } from '../../lib/distance'
 import ShareStorySheet from './ShareStorySheet'
 import { markGoing } from '../../lib/intent'
@@ -111,11 +111,11 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
             {meta && <p className="font-mono text-micro text-cream-dim mt-0.5 truncate">{meta}</p>}
             {/* THE fact line: distance · rating · price band — 1 line, one register */}
             {(distLabel || pick.rating != null || priceLabel) && (
-              <p className="font-mono text-micro mt-1 truncate">
-                {distLabel && <span className="text-acid">📍 {distLabel}</span>}
+              <p className="font-mono text-micro mt-1 truncate flex items-center gap-1 flex-wrap">
+                {distLabel && <span className="text-acid flex items-center gap-0.5"><MapPin size={11} aria-hidden /> {distLabel}</span>}
                 {distLabel && (pick.rating != null || priceLabel) && <span className="text-cream-dim"> · </span>}
                 {pick.rating != null && (
-                  <span className="text-cream-dim">⭐ {pick.rating}{reviewCount ? ` (${reviewCount})` : ''}</span>
+                  <span className="text-cream-dim flex items-center gap-0.5"><Star size={11} fill="currentColor" aria-hidden /> {pick.rating}{reviewCount ? ` (${reviewCount})` : ''}</span>
                 )}
                 {pick.rating != null && priceLabel && <span className="text-cream-dim"> · </span>}
                 {priceLabel && <span className="text-cream-dim">{priceLabel}</span>}
@@ -123,7 +123,7 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
             )}
             {/* signature dishes — 1 line */}
             {pick.signatureDishes?.length > 0 && (
-              <p className="text-caption text-cream mt-1.5 line-clamp-1">🍽 {pick.signatureDishes.join(' · ')}</p>
+              <p className="text-caption text-cream mt-1.5 line-clamp-1 flex items-center gap-1"><Utensils size={11} aria-hidden />{pick.signatureDishes.join(' · ')}</p>
             )}
             {/* why line — up to 2 lines */}
             {pick.whyLine && (
@@ -155,10 +155,10 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
             )}
             {/* dietary/allergen — safety nudges, 1 line each */}
             {pick.confirmDietary && (
-              <p className="text-micro text-flame mt-1 leading-snug line-clamp-1">⚠ {pick.confirmDietary}</p>
+              <p className="text-micro text-flame mt-1 leading-snug line-clamp-1 flex items-center gap-1"><AlertTriangle size={11} aria-hidden />{pick.confirmDietary}</p>
             )}
             {pick.allergenConfirm && (
-              <p className="text-micro text-flame mt-1 leading-snug line-clamp-1">⚠ {pick.allergenConfirm}</p>
+              <p className="text-micro text-flame mt-1 leading-snug line-clamp-1 flex items-center gap-1"><AlertTriangle size={11} aria-hidden /> {pick.allergenConfirm}</p>
             )}
           </div>
         </button>
@@ -250,9 +250,9 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
               track('rail_reject', { restaurantId: pick.slug, source })
               onReject?.(pick)
             }}
-            className="text-micro font-mono uppercase tracking-[0.12em] text-cream-dim hover:text-cream transition-colors"
+            className="text-micro font-mono uppercase tracking-[0.12em] text-cream-dim hover:text-cream transition-colors flex items-center gap-1"
           >
-            👎 not this
+            <ThumbsDown size={12} aria-hidden /> not this
           </button>
         </div>
       </div>

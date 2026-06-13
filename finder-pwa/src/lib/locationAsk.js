@@ -41,11 +41,26 @@ export function shouldShowLocAsk(permState, now = Date.now(), rec = readLocAsk()
 
 // Platform-specific unlock steps for the hard-denied state. We cannot open the
 // browser's permission window programmatically — we point at it precisely.
+// Detect the specific browser on iOS because Settings paths differ per app.
 export function unlockSteps(ua = navigator.userAgent) {
   if (/iphone|ipad|ipod/i.test(ua)) {
-    return 'Safari mein: aA menu → Website Settings → Location → Allow. (Ya Settings → Safari → Location.)'
+    if (/CriOS/i.test(ua)) {
+      // Chrome on iOS
+      return 'iPhone par: Settings → Chrome → Location → While Using. Phir page reload karo.'
+    }
+    if (/FxiOS/i.test(ua)) {
+      // Firefox on iOS
+      return 'iPhone par: Settings → Firefox → Location → While Using. Phir page reload karo.'
+    }
+    if (/EdgiOS/i.test(ua)) {
+      // Edge on iOS
+      return 'iPhone par: Settings → Edge → Location → While Using. Phir page reload karo.'
+    }
+    // Default: Safari on iOS
+    return 'iPhone par: Settings → Safari → Location → Allow. Ya Safari mein aA menu → Website Settings → Location.'
   }
-  return 'address bar ke controls icon (⚙) pe tap karo → Permissions → Location → Allow.'
+  // Android / desktop Chrome
+  return 'address bar ke lock icon ya controls icon pe tap karo → Site Settings → Location → Allow.'
 }
 
 export const __test = { KEY, COOLDOWN_MS }

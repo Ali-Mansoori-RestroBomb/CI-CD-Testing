@@ -7,6 +7,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { VoteBar } from './VoteBar'
+import { AlertTriangle, Star } from 'lucide-react'
 
 const PRICE_MARK = { value: '₹', mid: '₹₹', premium: '₹₹₹' }
 const PLACEHOLDER = 'linear-gradient(135deg, #ff007a 0%, #ea580c 60%, #c4ff00 120%)'
@@ -74,8 +75,8 @@ function GroupPickCard({ card, hasAllergens, votes, myDeviceId, onVote }) {
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             {card.rating != null && (
-              <span className="sticker bg-canvas-600 text-cream !py-1 !px-2" style={{ '--sticker-tilt': '-2deg' }}>
-                ★ {card.rating.toFixed(1)}{' '}
+              <span className="sticker bg-canvas-600 text-cream !py-1 !px-2 flex items-center gap-1" style={{ '--sticker-tilt': '-2deg' }}>
+                <Star size={10} fill="currentColor" aria-hidden /> {card.rating.toFixed(1)}{' '}
                 <span className="opacity-60">({(card.reviewCount || 0).toLocaleString('en-IN')})</span>
               </span>
             )}
@@ -94,8 +95,8 @@ function GroupPickCard({ card, hasAllergens, votes, myDeviceId, onVote }) {
       </div>
 
       {hasAllergens && (
-        <p className="px-4 pb-3 text-micro text-flame leading-snug">
-          ⚠ confirm allergens with the staff — we can&apos;t guarantee the kitchen.
+        <p className="px-4 pb-3 text-micro text-flame leading-snug flex items-center gap-1">
+          <AlertTriangle size={11} aria-hidden /> confirm allergens with the staff — we can&apos;t guarantee the kitchen.
         </p>
       )}
     </article>

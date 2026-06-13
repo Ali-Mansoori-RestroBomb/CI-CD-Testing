@@ -3,16 +3,28 @@
 // Slides in below the restaurant card; on submit fires POST /finder/feedback.
 
 import { useState } from 'react'
+import { Heart, Wine, Soup, Leaf, Flower2, Utensils, Gem, ThumbsDown, Check } from 'lucide-react'
+
+const TAG_ICONS = {
+  date_night_win:       Heart,
+  group_chaos_approved: Wine,
+  solo_sad_noodles:     Soup,
+  chill_safe_bet:       Leaf,
+  romantic_top_tier:    Flower2,
+  brunch_goals:         Utensils,
+  hidden_gem:           Gem,
+  overrated_skip:       ThumbsDown,
+}
 
 const TAGS = [
-  { key: 'date_night_win',       emoji: '💛', label: 'date night win',     accent: 'magenta', tilt: -2 },
-  { key: 'group_chaos_approved', emoji: '🥂', label: 'group chaos approved', accent: 'flame',   tilt:  3 },
-  { key: 'solo_sad_noodles',     emoji: '🍜', label: 'solo sad noodles',   accent: 'cyan',    tilt: -1 },
-  { key: 'chill_safe_bet',       emoji: '🌿', label: 'chill safe bet',     accent: 'acid',    tilt:  2 },
-  { key: 'romantic_top_tier',    emoji: '🌹', label: 'romantic top tier',  accent: 'magenta', tilt: -3 },
-  { key: 'brunch_goals',         emoji: '🥞', label: 'brunch goals',       accent: 'flame',   tilt:  1 },
-  { key: 'hidden_gem',           emoji: '💎', label: 'hidden gem',         accent: 'acid',    tilt: -2 },
-  { key: 'overrated_skip',       emoji: '😬', label: 'overrated, skip',    accent: 'canvas',  tilt:  3 },
+  { key: 'date_night_win',       label: 'date night win',     accent: 'magenta', tilt: -2 },
+  { key: 'group_chaos_approved', label: 'group chaos approved', accent: 'flame',   tilt:  3 },
+  { key: 'solo_sad_noodles',     label: 'solo sad noodles',   accent: 'cyan',    tilt: -1 },
+  { key: 'chill_safe_bet',       label: 'chill safe bet',     accent: 'acid',    tilt:  2 },
+  { key: 'romantic_top_tier',    label: 'romantic top tier',  accent: 'magenta', tilt: -3 },
+  { key: 'brunch_goals',         label: 'brunch goals',       accent: 'flame',   tilt:  1 },
+  { key: 'hidden_gem',           label: 'hidden gem',         accent: 'acid',    tilt: -2 },
+  { key: 'overrated_skip',       label: 'overrated, skip',    accent: 'canvas',  tilt:  3 },
 ]
 
 const ACCENT_STYLES = {
@@ -35,7 +47,7 @@ export function VibeTagPrompt({ onSubmit, onSkip, submitting = false }) {
         className="sticker bg-cream text-canvas inline-flex mb-3"
         style={{ '--sticker-tilt': '-3deg' }}
       >
-        ✦ post-visit
+        post-visit
       </span>
       <h3 className="display text-h1 tight">how was it?</h3>
       <p className="mt-2 text-lead text-cream-muted">
@@ -65,7 +77,7 @@ export function VibeTagPrompt({ onSubmit, onSkip, submitting = false }) {
                 boxShadow: on ? a.shadow : undefined,
               }}
             >
-              <span className="text-2xl leading-none shrink-0">{t.emoji}</span>
+              {(() => { const Icon = TAG_ICONS[t.key]; return Icon ? <Icon size={20} strokeWidth={1.8} aria-hidden className="shrink-0" /> : null })()}
               <span className="text-caption sm:text-body font-medium leading-tight lowercase tight">
                 {t.label}
               </span>
@@ -74,7 +86,7 @@ export function VibeTagPrompt({ onSubmit, onSkip, submitting = false }) {
                   className="absolute -top-2 -right-2 sticker bg-canvas text-cream !px-2 !py-1"
                   style={{ '--sticker-tilt': '8deg' }}
                 >
-                  ✓
+                  <Check size={12} aria-hidden />
                 </span>
               )}
             </button>

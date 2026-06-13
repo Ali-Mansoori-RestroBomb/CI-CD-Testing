@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { getConsent, setConsent, clearConsent } from '../../lib/consent'
 import { useFinderAPI } from '../../hooks/useFinderAPI'
+import { AlertTriangle, X , Check } from 'lucide-react'
 
 export function SettingsPanel() {
   const api   = useFinderAPI()
@@ -72,7 +73,7 @@ export function SettingsPanel() {
     return (
       <div className="surface px-5 py-7 text-center">
         <span className="sticker bg-acid text-canvas inline-flex mb-4" style={{ '--sticker-tilt': '-2deg' }}>
-          ✦ done
+          done
         </span>
         <p className="display text-h2 tight text-cream">your data was deleted.</p>
         <p className="mt-3 text-lead text-cream-muted">
@@ -161,7 +162,7 @@ export function SettingsPanel() {
               <span className="text-micro font-mono uppercase tracking-[0.15em] text-acid/80 mt-0.5 block">
                 {exportState === 'idle'    && 'json export of your device data'}
                 {exportState === 'loading' && 'preparing…'}
-                {exportState === 'done'    && 'downloaded ✓'}
+                {exportState === 'done'    && <><Check size={13} aria-hidden /> downloaded</>}
                 {exportState === 'error'   && 'try again — server error'}
               </span>
             </span>
@@ -189,8 +190,8 @@ export function SettingsPanel() {
                 {deleteState === 'error'   && 'try again — server error'}
               </span>
             </span>
-            <span className="text-magenta text-xl shrink-0">
-              {deleteState === 'confirm' ? '⚠' : '✕'}
+            <span className="text-magenta text-xl shrink-0 flex items-center">
+              {deleteState === 'confirm' ? <AlertTriangle size={18} aria-hidden /> : <X size={18} aria-hidden />}
             </span>
           </button>
 

@@ -61,7 +61,7 @@ export function saveConversation(msgs) {
   }
 }
 
-// Forget the saved conversation (the "🗑 new chat" control).
+// Forget the saved conversation (the "new chat" control).
 export function clearConversation() {
   try { localStorage.removeItem(KEY) } catch { /* unavailable — nothing to clear */ }
 }

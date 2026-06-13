@@ -20,7 +20,7 @@ const baseProps = {
 }
 
 describe('RecommendationCard paisa-vasool badge', () => {
-  it('renders the 🪙 paisa vasool badge when valueIntent is true and the pick is value-tier', () => {
+  it('renders the paisa vasool badge when valueIntent is true and the pick is value-tier', () => {
     render(<RecommendationCard {...baseProps} pick={basePick} valueIntent />)
     expect(screen.getByTestId('paisa-vasool-badge')).toBeInTheDocument()
   })

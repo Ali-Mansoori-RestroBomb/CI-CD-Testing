@@ -12,8 +12,10 @@ export function timeAwareGreeting(hour = new Date().getHours()) {
 }
 
 // A short, opinionated set of openers. Tapping one starts the conversation.
+// These strings are also SENT as chat messages — keep them emoji-free so the
+// message text stays clean. Icons are rendered beside the chip in the UI.
 export const STARTER_PROMPTS = [
-  'sasta pizza aas-paas 🍕',
+  'sasta pizza aas-paas',
   'date night in bandra under ₹1500',
   'best biryani near me',
   'group ke saath decide karna hai?',

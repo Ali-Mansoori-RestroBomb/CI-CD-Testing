@@ -3,6 +3,7 @@
 // device's choice, and calls onVote(slug) on tap.
 //
 // Rendered inside each GroupPickCard so the tally sits right on the card.
+import { Check } from 'lucide-react'
 
 export function VoteBar({ slug, votes = {}, myDeviceId, onVote }) {
   const tally = Object.values(votes).filter((s) => s === slug).length
@@ -20,7 +21,7 @@ export function VoteBar({ slug, votes = {}, myDeviceId, onVote }) {
           : 'bg-canvas-700 text-cream border-acid/40 hover:bg-canvas-600',
       ].join(' ')}
     >
-      <span>{mine ? '✓ my vote' : 'vote'}</span>
+      <span className="flex items-center gap-1">{mine ? <><Check size={13} aria-hidden /> my vote</> : 'vote'}</span>
       {tally > 0 && (
         <span className={mine ? 'text-canvas/80' : 'text-cream-dim'}>
           · {tally}

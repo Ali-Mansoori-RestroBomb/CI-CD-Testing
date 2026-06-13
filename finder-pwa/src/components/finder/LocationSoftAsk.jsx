@@ -106,7 +106,7 @@ export function LocationSoftAsk({ lift = false, onShownChange }) {
               </>
             ) : (
               <>
-                <p className="text-cream font-medium">📍 location is blocked for this site</p>
+                <p className="text-cream font-medium flex items-center gap-1.5"><MapPin size={14} aria-hidden /> location is blocked for this site</p>
                 <p className="text-cream-muted text-caption mt-1 leading-snug" data-testid="unlock-steps">
                   {unlockSteps()}
                 </p>

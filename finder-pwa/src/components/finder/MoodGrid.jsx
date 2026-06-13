@@ -1,14 +1,25 @@
 // MoodGrid — step 2. Six oversized sticker-tiles with per-mood color tints.
 // Each unselected tile is a dark surface with a subtle radial of its accent.
 // Selected tile flips to cream-on-canvas, tilts -2deg, sprouts a checkmark sticker.
+import { Flame, Sparkles, Leaf, Heart, Wine, Zap } from 'lucide-react'
+
+// Map each mood to a lucide icon component (no emoji).
+const MOOD_ICONS = {
+  cozy:      Flame,
+  lively:    Zap,
+  aesthetic: Sparkles,
+  chill:     Leaf,
+  romantic:  Heart,
+  classy:    Wine,
+}
 
 const MOODS = [
-  { key: 'cozy',      emoji: '🕯️', label: 'cozy',      accent: '#ff007a', tilt: -2 },
-  { key: 'lively',    emoji: '🔥', label: 'lively',    accent: '#ea580c', tilt:  3 },
-  { key: 'aesthetic', emoji: '🌸', label: 'aesthetic', accent: '#ff007a', tilt: -1 },
-  { key: 'chill',     emoji: '🌿', label: 'chill',     accent: '#c4ff00', tilt:  2 },
-  { key: 'romantic',  emoji: '🌹', label: 'romantic',  accent: '#ff007a', tilt: -3 },
-  { key: 'classy',    emoji: '🥂', label: 'classy',    accent: '#00d9ff', tilt:  1 },
+  { key: 'cozy',      label: 'cozy',      accent: '#ff007a', tilt: -2 },
+  { key: 'lively',    label: 'lively',    accent: '#ea580c', tilt:  3 },
+  { key: 'aesthetic', label: 'aesthetic', accent: '#ff007a', tilt: -1 },
+  { key: 'chill',     label: 'chill',     accent: '#c4ff00', tilt:  2 },
+  { key: 'romantic',  label: 'romantic',  accent: '#ff007a', tilt: -3 },
+  { key: 'classy',    label: 'classy',    accent: '#00d9ff', tilt:  1 },
 ]
 
 export function MoodGrid({ selected, onChange }) {
@@ -59,12 +70,12 @@ export function MoodGrid({ selected, onChange }) {
                 className="absolute top-3 right-3 sticker bg-canvas text-cream"
                 style={{ '--sticker-tilt': '6deg' }}
               >
-                ✓ picked
+                picked
               </span>
             )}
 
-            <span className="text-6xl sm:text-7xl relative z-10 transition-transform group-active:scale-90">
-              {m.emoji}
+            <span className="relative z-10 transition-transform group-active:scale-90">
+              {(() => { const Icon = MOOD_ICONS[m.key]; return Icon ? <Icon size={56} strokeWidth={1.5} aria-hidden /> : null })()}
             </span>
             <span className="display text-h3 lowercase tight relative z-10">
               {m.label}

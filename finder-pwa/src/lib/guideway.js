@@ -6,7 +6,7 @@ const PREFIX = 'rf_tip_'
 
 export const TIPS = {
   first_rail:
-    'swipe karke baaki options dekho — ya mujhse kuch bhi poochho in places ke baare mein 👇',
+    'swipe karke baaki options dekho — ya mujhse kuch bhi poochho in places ke baare mein',
   first_widen:
     "tap 'worth a trip' when nearby is thin — I'll only show far places that genuinely deserve the ride.",
 }

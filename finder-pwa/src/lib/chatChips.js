@@ -5,9 +5,9 @@
 // assistant turn is a question AND no chips were emitted, the route shows these
 // defaults instead, keyed off what the question is asking for.
 //
-// Chips carry an optional emoji LABEL but send a CLEAN value (e.g. label
-// "🍕 pizza" sends "pizza", "📍 near me" sends "near me") so the backend intent
-// parser isn't confused by the emoji. The shape is { label, value }.
+// Chips carry a LABEL and send a CLEAN value (e.g. label
+// "near me" sends "near me") so the backend intent
+// parser isn't confused by any symbols. The shape is { label, value }.
 
 // Area / location clarifiers — a handful of common Mumbai areas + an explicit
 // "near me" that the route's existing geolocation capture handles.
@@ -17,17 +17,17 @@ const AREA_CHIPS = [
   { label: 'Lower Parel', value: 'Lower Parel' },
   { label: 'Powai', value: 'Powai' },
   { label: 'Juhu', value: 'Juhu' },
-  { label: '📍 near me', value: 'near me' },
+  { label: 'near me', value: 'near me' },
 ]
 
 // Kind-of-food clarifiers — when the question is narrowing a craving
 // (savory/sweet, "what kind", a specific dish family).
 const FOOD_CHIPS = [
-  { label: '🍕 pizza', value: 'pizza' },
-  { label: '🍝 pasta', value: 'pasta' },
-  { label: '🧀 cheesy bites', value: 'cheesy bites' },
-  { label: '🍰 dessert', value: 'dessert' },
-  { label: '✨ surprise me', value: 'surprise me' },
+  { label: 'pizza', value: 'pizza' },
+  { label: 'pasta', value: 'pasta' },
+  { label: 'cheesy bites', value: 'cheesy bites' },
+  { label: 'dessert', value: 'dessert' },
+  { label: 'surprise me', value: 'surprise me' },
 ]
 
 // Generic last-resort clarifiers — any other question with no chips.

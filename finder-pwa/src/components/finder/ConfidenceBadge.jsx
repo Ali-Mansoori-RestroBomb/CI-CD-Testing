@@ -1,5 +1,6 @@
 // ConfidenceBadge — sticker that telegraphs how trustworthy the recommendation is.
 // Acid green = verified by diners. Magenta-ish = public-only (you can be first).
+import { Star } from 'lucide-react'
 
 const LABELS = {
   verified: {
@@ -35,7 +36,7 @@ export function ConfidenceBadge({ level = 'public-only' }) {
       className={`sticker ${cfg.bg} ${cfg.fg} animate-sticker-in`}
       style={{ '--sticker-tilt': cfg.tilt }}
     >
-      ★ {cfg.text}
+      <Star size={10} fill="currentColor" aria-hidden /> {cfg.text}
     </span>
   )
 }

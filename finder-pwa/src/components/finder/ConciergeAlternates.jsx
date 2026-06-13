@@ -2,6 +2,7 @@
 // its detail page; the backend already tagged a one-word `reason`.
 import { Link } from 'react-router-dom'
 import { track } from '../../lib/track'
+import { Star } from 'lucide-react'
 
 export function ConciergeAlternates({ alternates, recId }) {
   const items = (alternates || []).slice(0, 3)
@@ -16,7 +17,7 @@ export function ConciergeAlternates({ alternates, recId }) {
             className="flex items-center justify-between rounded-xl bg-canvas-700 px-3 py-2 hover:bg-canvas-600 transition">
             <span className="text-caption text-cream">{a.name}</span>
             <span className="font-mono text-micro text-cream-dim">
-              {a.rating != null ? `⭐${a.rating}` : ''}{a.reason ? ` · ${a.reason}` : ''}
+              {a.rating != null ? <span className="inline-flex items-center gap-0.5"><Star size={10} fill="currentColor" aria-hidden />{a.rating}</span> : ''}{a.reason ? ` · ${a.reason}` : ''}
             </span>
           </Link>
         ))}

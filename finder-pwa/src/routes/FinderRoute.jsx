@@ -5,6 +5,7 @@
 
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import { AlertTriangle, Check } from 'lucide-react'
 import { useFinderSession } from '../context/FinderSessionContext'
 import { useRecommend } from '../hooks/useRecommend'
 import { OccasionPicker } from '../components/finder/OccasionPicker'
@@ -97,14 +98,14 @@ export default function FinderRoute() {
               className="sticker bg-magenta text-canvas"
               style={{ '--sticker-tilt': '-4deg' }}
             >
-              ⚠ honest result
+              <AlertTriangle size={10} aria-hidden /> honest result
             </span>
           ) : (
             <span
               className="sticker bg-acid text-canvas"
               style={{ '--sticker-tilt': '4deg' }}
             >
-              ✓ found one
+              <Check size={10} aria-hidden /> found one
             </span>
           )}
         </header>

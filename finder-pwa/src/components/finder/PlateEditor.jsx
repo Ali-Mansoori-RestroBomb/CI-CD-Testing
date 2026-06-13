@@ -7,6 +7,7 @@
 // acid border, cream-on-cream selected state) so it looks native in /me.
 
 import { useState } from 'react'
+import { AlertTriangle, Check } from 'lucide-react'
 import { finderStorage } from '../../storage/finderStorage'
 
 // Exact brain tokens — do NOT change these values without updating the backend
@@ -108,8 +109,8 @@ export function PlateEditor() {
             </Chip>
           ))}
         </div>
-        <p className="mt-2 text-micro font-mono text-cream-dim leading-snug">
-          ⚠ allergens are best-effort — always confirm with staff before ordering.
+        <p className="mt-2 text-micro font-mono text-cream-dim leading-snug flex items-center gap-1">
+          <AlertTriangle size={11} aria-hidden className="inline mr-1" /> allergens are best-effort — always confirm with staff before ordering.
         </p>
       </div>
 
@@ -119,7 +120,7 @@ export function PlateEditor() {
         onClick={handleSave}
         className="btn-pill bg-acid text-canvas text-caption px-4 py-2 self-start transition"
       >
-        {savedOk ? '✓ saved' : 'save plate'}
+        {savedOk ? <><Check size={13} aria-hidden /> saved</> : 'save plate'}
       </button>
     </div>
   )

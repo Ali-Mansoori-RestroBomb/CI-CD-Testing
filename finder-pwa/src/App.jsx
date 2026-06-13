@@ -61,7 +61,7 @@ export default function App() {
     } catch { return }
     notify({
       type: 'reengage',
-      title: 'welcome to Restrobomb 🍽',
+      title: 'welcome to Restrobomb',
       body: 'find where to eat in Mumbai — your group decisions and updates land in the bell.',
       link: '/find',
     })

@@ -21,6 +21,7 @@ import { MemberList } from '../components/group/MemberList'
 import { ChatPanel } from '../components/group/ChatPanel'
 import { PickList } from '../components/group/PickList'
 import ShareStorySheet from '../components/finder/ShareStorySheet'
+import { Bell, Hand, Lock, Check, Camera } from 'lucide-react'
 
 const POLL_MS = 10000
 
@@ -104,7 +105,7 @@ export default function GroupRoute() {
     if (prev && prev !== 'decided' && status === 'decided' && group?.finalPick && phase === 'room') {
       notify({
         type: 'group',
-        title: 'your group decided! 🎉',
+        title: 'your group decided!',
         body: 'the group landed on a place — tap to see the pick.',
         link: `/group/${code}`,
         dedupeKey: `group_decided_${code}`,
@@ -270,7 +271,7 @@ export default function GroupRoute() {
   // WhatsApp / Web Share for the final pick.
   async function shareFinal(slug) {
     const url = `${window.location.origin}/r/${slug}`
-    const text = `we picked it — let's go 🎉`
+    const text = `we picked it — let's go!`
     if (navigator.share) {
       try { await navigator.share({ title: 'Restrobomb group', text, url }); return } catch { return }
     }
@@ -385,7 +386,7 @@ export default function GroupRoute() {
                 </button>
                 {(group?.pendingRequests?.resolve?.length > 0) && (
                   <p className="mt-3 font-mono text-micro uppercase tracking-[0.16em] text-acid">
-                    🔔 {group.pendingRequests.resolve.length} friend{group.pendingRequests.resolve.length > 1 ? 's' : ''} want to re-find
+                    {/* bell */}<Bell size={13} aria-hidden /> {group.pendingRequests.resolve.length} friend{group.pendingRequests.resolve.length > 1 ? 's' : ''} want to re-find
                   </p>
                 )}
               </>
@@ -399,7 +400,7 @@ export default function GroupRoute() {
                   disabled={busy === 'nudge'}
                   className="mt-4 btn-pill bg-canvas-700 text-cream hover:bg-canvas-600 disabled:text-cream-dim"
                 >
-                  {busy === 'nudge' ? 'nudging…' : '👋 nudge the host'}
+                  {busy === 'nudge' ? 'nudging…' : <><Hand size={14} aria-hidden /> nudge the host</>}
                 </button>
               </>
             )}
@@ -451,7 +452,7 @@ export default function GroupRoute() {
                     disabled={busy === 'decide'}
                     className="btn-pill w-full bg-flame text-canvas hover:bg-flame-500 shadow-glow-flame disabled:bg-canvas-600 disabled:text-cream-dim"
                   >
-                    {busy === 'decide' ? 'locking…' : '🔒 lock it in →'}
+                    {busy === 'decide' ? 'locking…' : <><Lock size={14} aria-hidden /> lock it in →</>}
                   </button>
                 )}
               </>
@@ -486,7 +487,7 @@ export default function GroupRoute() {
           <div className="flex flex-col gap-5">
             <div className="surface px-5 py-6 text-center">
               <span className="sticker bg-acid text-canvas inline-flex mb-3" style={{ '--sticker-tilt': '-3deg' }}>
-                ✓ decided
+                <Check size={11} aria-hidden /> decided
               </span>
               <p className="display text-h2 tight">it&apos;s settled.</p>
             </div>
@@ -504,14 +505,14 @@ export default function GroupRoute() {
               onClick={() => shareFinal(group.finalPick)}
               className="btn-pill w-full bg-flame text-canvas hover:bg-flame-500 shadow-glow-flame"
             >
-              ↗ let&apos;s go 🎉 · share
+              ↗ let's go · share
             </button>
 
             <button
               onClick={() => openStoryShare(group.finalPick)}
               className="btn-pill w-full bg-canvas-700 text-cream hover:bg-canvas-600"
             >
-              📸 share where we&apos;re going
+              <Camera size={14} aria-hidden /> share where we're going
             </button>
 
             {isCreator ? (
@@ -525,7 +526,7 @@ export default function GroupRoute() {
                 </button>
                 {group?.pendingRequests?.reopen?.length > 0 && (
                   <p className="font-mono text-micro uppercase tracking-[0.16em] text-acid text-center">
-                    🔔 {group.pendingRequests.reopen.length} friend{group.pendingRequests.reopen.length > 1 ? 's' : ''} want to reopen
+                    {/* bell */}<Bell size={13} aria-hidden /> {group.pendingRequests.reopen.length} friend{group.pendingRequests.reopen.length > 1 ? 's' : ''} want to reopen
                   </p>
                 )}
               </>

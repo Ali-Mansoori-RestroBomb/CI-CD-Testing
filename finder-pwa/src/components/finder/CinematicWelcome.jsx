@@ -87,7 +87,7 @@ export function CinematicWelcome({ onSubmitQuery, city = 'mumbai', initialQuery 
 
       <footer className="relative z-10 px-5 pb-5 pt-4 flex items-center justify-between text-micro font-mono uppercase tracking-[0.2em] text-cream-dim">
         <span>v0 · earn not buy</span>
-        <span>🇮🇳 made for india</span>
+        <span>made for india</span>
       </footer>
 
       <style>{`

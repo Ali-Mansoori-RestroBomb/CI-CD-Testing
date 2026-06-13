@@ -4,26 +4,39 @@
 // Layout: square-ish, photo backdrop with neon overlay, restaurant name in
 // display face, the picked tag pinned as a sticker, "via Restrobomb" footer.
 // Web Share API on mobile, clipboard fallback elsewhere.
+import { Heart, Wine, Soup, Leaf, Flower2, Utensils, Gem, ThumbsDown } from 'lucide-react'
+
+const TAG_ICONS = {
+  date_night_win:       Heart,
+  group_chaos_approved: Wine,
+  solo_sad_noodles:     Soup,
+  chill_safe_bet:       Leaf,
+  romantic_top_tier:    Flower2,
+  brunch_goals:         Utensils,
+  hidden_gem:           Gem,
+  overrated_skip:       ThumbsDown,
+}
 
 const TAG_LABELS = {
-  date_night_win:       { label: 'date night win',     emoji: '💛' },
-  group_chaos_approved: { label: 'group chaos approved', emoji: '🥂' },
-  solo_sad_noodles:     { label: 'solo sad noodles',   emoji: '🍜' },
-  chill_safe_bet:       { label: 'chill safe bet',     emoji: '🌿' },
-  romantic_top_tier:    { label: 'romantic top tier',  emoji: '🌹' },
-  brunch_goals:         { label: 'brunch goals',       emoji: '🥞' },
-  hidden_gem:           { label: 'hidden gem',         emoji: '💎' },
-  overrated_skip:       { label: 'overrated, skip',    emoji: '😬' },
+  date_night_win:       { label: 'date night win' },
+  group_chaos_approved: { label: 'group chaos approved' },
+  solo_sad_noodles:     { label: 'solo sad noodles' },
+  chill_safe_bet:       { label: 'chill safe bet' },
+  romantic_top_tier:    { label: 'romantic top tier' },
+  brunch_goals:         { label: 'brunch goals' },
+  hidden_gem:           { label: 'hidden gem' },
+  overrated_skip:       { label: 'overrated, skip' },
 }
 
 export function VibeCard({ restaurant, vibeTag, onShareSuccess }) {
-  const tagMeta = TAG_LABELS[vibeTag] || { label: vibeTag || 'worth going', emoji: '✦' }
+  const tagMeta = TAG_LABELS[vibeTag] || { label: vibeTag || 'worth going' }
+  const TagIcon = TAG_ICONS[vibeTag] || null
   const url = typeof window !== 'undefined'
     ? `${window.location.origin}/r/${restaurant.slug || restaurant.finderSlug}`
     : ''
 
   async function share() {
-    const text = `${restaurant.name} — ${tagMeta.label} ${tagMeta.emoji} (via Restrobomb)`
+    const text = `${restaurant.name} — ${tagMeta.label} (via Restrobomb)`
     if (navigator.share) {
       try {
         await navigator.share({ title: restaurant.name, text, url })
@@ -77,7 +90,7 @@ export function VibeCard({ restaurant, vibeTag, onShareSuccess }) {
               className="sticker bg-acid text-canvas mb-4 inline-flex animate-sticker-in"
               style={{ '--sticker-tilt': '-4deg' }}
             >
-              {tagMeta.emoji} {tagMeta.label}
+              {TagIcon && <TagIcon size={11} aria-hidden />} {tagMeta.label}
             </span>
             <h3 className="display text-h1 tight leading-[0.92] text-cream">
               {restaurant.name}

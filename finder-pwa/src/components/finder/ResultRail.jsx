@@ -20,6 +20,7 @@
 import { useRef, useEffect, useState } from 'react'
 import { PlaceCard } from './PlaceCard'
 import { track } from '../../lib/track'
+import { Loader2, Sparkles, RotateCw, Plus, Globe, ArrowDown } from 'lucide-react'
 
 export function ResultRail({ picks = [], tierLabel, widenAvailable, onWiden, onMore, onReject, source = 'rail' }) {
   // Refs for the card wrapper divs — populated by the ref-callback below.
@@ -137,7 +138,7 @@ export function ResultRail({ picks = [], tierLabel, widenAvailable, onWiden, onM
             style={{ border: '1px solid rgba(124,255,178,0.15)' }}
           >
             <span className="text-3xl" aria-hidden>
-              {moreState === 'loading' ? '⏳' : moreState === 'done' ? '✨' : moreState === 'error' ? '↻' : '➕'}
+              {moreState === 'loading' ? <Loader2 size={32} className="animate-spin" /> : moreState === 'done' ? <Sparkles size={32} /> : moreState === 'error' ? <RotateCw size={32} /> : <Plus size={32} />}
             </span>
             <p className="font-mono text-micro uppercase tracking-[0.14em] text-acid">
               {moreState === 'loading' ? 'finding more…'
@@ -162,7 +163,7 @@ export function ResultRail({ picks = [], tierLabel, widenAvailable, onWiden, onM
             style={{ border: '1px solid rgba(124,255,178,0.15)' }}
           >
             <span className="text-3xl" aria-hidden>
-              {widenState === 'loading' ? '⏳' : widenState === 'done' ? '👇' : '🌍'}
+              {widenState === 'loading' ? <Loader2 size={32} className="animate-spin" /> : widenState === 'done' ? <ArrowDown size={32} /> : <Globe size={32} />}
             </span>
             <p className="font-mono text-micro uppercase tracking-[0.14em] text-cream-dim leading-relaxed">
               {widenState === 'loading' ? 'checking further out…'

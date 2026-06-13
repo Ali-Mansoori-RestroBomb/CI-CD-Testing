@@ -36,7 +36,7 @@ export default function PrivacyRoute() {
           className="sticker bg-magenta text-cream inline-flex mb-5"
           style={{ '--sticker-tilt': '-1deg' }}
         >
-          ✦ privacy policy
+          privacy policy
         </span>
 
         <h1 className="display text-h1 tight text-cream mb-2 leading-tight">

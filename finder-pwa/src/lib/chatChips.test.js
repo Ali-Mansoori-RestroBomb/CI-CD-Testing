@@ -5,10 +5,10 @@ describe('fallbackChips', () => {
   it('returns area chips for an area/location question', () => {
     const c = fallbackChips('Which area are you in?')
     expect(c.map((x) => x.value)).toContain('Bandra')
-    // "near me" sends the clean value even though the label has an emoji.
+    // "near me" sends the clean value; label is also clean (no emoji).
     const nearMe = c.find((x) => x.value === 'near me')
     expect(nearMe).toBeTruthy()
-    expect(nearMe.label).toContain('📍')
+    expect(nearMe.label).toContain('near me')
   })
 
   it('returns area chips for "where" / neighbourhood phrasings', () => {
@@ -21,8 +21,8 @@ describe('fallbackChips', () => {
     const vals = c.map((x) => x.value)
     expect(vals).toContain('pizza')
     expect(vals).toContain('dessert')
-    // Labels keep the emoji; values are clean.
-    expect(c.find((x) => x.value === 'pizza').label).toContain('🍕')
+    // Labels are clean strings; values are the same.
+    expect(c.find((x) => x.value === 'pizza').label).toContain('pizza')
   })
 
   it('returns food chips for "what kind" questions', () => {
@@ -57,7 +57,7 @@ describe('isClarifyingQuestion', () => {
 
 describe('normalizeChip', () => {
   it('passes through a {label,value} object', () => {
-    expect(normalizeChip({ label: '🍕 pizza', value: 'pizza' })).toEqual({ label: '🍕 pizza', value: 'pizza' })
+    expect(normalizeChip({ label: 'pizza', value: 'pizza' })).toEqual({ label: 'pizza', value: 'pizza' })
   })
   it('wraps a plain string into label=value', () => {
     expect(normalizeChip('cheaper')).toEqual({ label: 'cheaper', value: 'cheaper' })

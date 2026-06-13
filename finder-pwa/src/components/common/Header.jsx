@@ -4,6 +4,7 @@
 import { Link, useLocation } from 'react-router-dom'
 import { useScore } from '../../hooks/useScore'
 import { NotificationBell } from '../finder/NotificationBell'
+import { Star } from 'lucide-react'
 
 export function Header({ className = '' }) {
   const loc = useLocation()
@@ -27,7 +28,7 @@ export function Header({ className = '' }) {
           className="flex items-center gap-2 px-3 py-1.5 rounded-chip bg-canvas-700 hover:bg-canvas-600 transition"
           aria-label={`your score: ${score.score} points`}
         >
-          <span className="text-acid text-base">★</span>
+          <Star size={14} className="text-acid" fill="currentColor" aria-hidden />
           <span className="font-mono text-caption font-bold text-cream tabular-nums">
             {score.score}
           </span>

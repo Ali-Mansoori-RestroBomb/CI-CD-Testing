@@ -1,3 +1,4 @@
+import { Star } from 'lucide-react'
 // BackupChips — two backup picks below the main RecommendationCard.
 // Vertical stack of taller cards so cuisine + area + rating fit cleanly
 // at 390px without truncation ellipsis.
@@ -49,7 +50,7 @@ export function BackupChips({ backups, onPick }) {
               </p>
               <p className="mt-1 text-caption font-mono text-cream-muted leading-snug">
                 {b.area}
-                {b.rating != null && <> · ★ {b.rating.toFixed(1)}</>}
+                {b.rating != null && <> · <Star size={10} fill="currentColor" aria-hidden /> {b.rating.toFixed(1)}</>}
               </p>
               {b.cuisines?.length > 0 && (
                 <p className="mt-0.5 text-caption text-cream-dim leading-snug">
