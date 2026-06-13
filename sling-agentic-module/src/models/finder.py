@@ -174,7 +174,7 @@ class Context(BaseModel):
     avoidAllergens: list[str] = Field(default_factory=list)
 
 class RecommendRequest(BaseModel):
-    rawQuery: str = Field(..., min_length=1, max_length=200)
+    rawQuery: str = Field(..., min_length=1, max_length=300)
     context: Context = Field(default_factory=Context)
     sessionId: Optional[str] = Field(
         default=None,
