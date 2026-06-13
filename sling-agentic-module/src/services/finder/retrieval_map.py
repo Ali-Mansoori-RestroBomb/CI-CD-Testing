@@ -386,6 +386,22 @@ _TABLE: dict[str, dict] = {
         ]
     },
 
+    # ── Rolls / frankie / kathi / wraps ──────────────────────────────────
+    "rolls": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"frankie|kathi|roll|wrap|fast\s*food",
+                "$options": "i",
+            }}},
+            {"attributes.derived.categories": {"$in": ["street_food"]}},
+            {"attributes.signature_dishes": {"$elemMatch": {
+                "$regex": r"\broll|frankie|frank, |kathi|wrap|shawarma|roomali",
+                "$options": "i",
+            }}},
+            {"name": {"$regex": r"\broll|frankie|kathi|wrap|frank\b", "$options": "i"}},
+        ]
+    },
+
     # ── Juice / smoothie ─────────────────────────────────────────────────
     "juice": {
         "$or": [
@@ -403,6 +419,13 @@ _TABLE: dict[str, dict] = {
 # Aliases: when the descriptor expansion emits these tokens, route to the
 # same table entry as the canonical key.
 _ALIASES: dict[str, str] = {
+    "roll":        "rolls",
+    "frankie":     "rolls",
+    "frankies":    "rolls",
+    "kathi roll":  "rolls",
+    "kathi":       "rolls",
+    "wrap":        "rolls",
+    "wraps":       "rolls",
     "pasta":       "italian",
     "continental": "italian",
     "lasagna":     "italian",

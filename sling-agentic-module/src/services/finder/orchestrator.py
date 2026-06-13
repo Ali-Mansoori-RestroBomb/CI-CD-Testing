@@ -283,7 +283,10 @@ def _query_specificity(q) -> float:
             or getattr(q, "specialty_cuisine_token", None)):
         return 1.0
     if getattr(q, "cuisine_tokens", None):
-        return 0.6
+        # A named cuisine ('seafood', 'chinese') is a specific ask — keep the
+        # rotation band tight so the hero doesn't flicker among loosely-related
+        # places (a sushi buffet creeping into a 'seafood' rotation).
+        return 0.85
     return 0.0
 
 
