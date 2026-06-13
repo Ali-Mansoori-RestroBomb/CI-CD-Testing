@@ -486,8 +486,17 @@ def _area_spelling_pattern(area: str) -> str:
     ]
     # If input has a known ambiguous variant, return the alt pattern. Otherwise,
     # escape literally so unrelated regex chars don't blow up.
+    # DIRECTION GUARD: a substitution like 'borivali' drops the 'west' the diner
+    # typed, so 'Borivali West' would also match 'Borivali East' (live bug
+    # 2026-06-13). Re-append an explicit direction the replacement lost — but NOT
+    # for cluster/landmark replacements (a '|'-alternation that maps to several
+    # suburbs, e.g. mohammed ali -> kalbadevi|mandvi|...).
+    _dir = _re.search(r"\b(west|east|north|south)\b", s)
     for trigger, replacement in SUBSTITUTIONS:
         if _re.search(trigger, s):
+            if (_dir and _dir.group(1) not in replacement
+                    and "|" not in replacement):
+                return rf"{replacement}[\s\-]*{_dir.group(1)}"
             return replacement
     return _re.escape(area)
 
@@ -582,7 +591,8 @@ def _is_food_doc(doc: dict) -> bool:
     # — 'Swad Gharcha Tifins' / 'Ruchi's Pilates' have a generic 'Restaurant'
     # cuisine but are not dine-in eateries (live bug 2026-06-13).
     name = (doc.get("name") or "")
-    if re.search(r"\btiffin|\bdabba|pilates|yoga studio|fitness", name, re.I):
+    if re.search(r"\btiffin|\bdabba|pilates|yoga studio|fitness|physiotherap|"
+                 r"\bclinic\b|dental|diagnostic|pathology|\bhospital\b", name, re.I):
         return False
     cuisines = doc.get("cuisines") or []
     cuisines = [c for c in cuisines if isinstance(c, str) and c.strip()]
@@ -836,6 +846,16 @@ def build_base_filter(
     # a bar/pub/brewery/lounge/... (so a real bar that isn't enriched still
     # qualifies). NEVER relaxed — pub queries must return pub-type venues. The
     # bar_fit SCORING term then ranks the dedicated bars first within this pool.
+    # Explicit CHEAP intent ('cheap eats', 'sasta khana') — drop the explicitly
+    # premium/luxury places so a 5.0 sushi spot can't be a 'cheap eats' pick
+    # (live bug 2026-06-13). Un-priced docs (most) pass; only the clearly
+    # expensive are excluded. v3-gated.
+    if (_os.environ.get("FINDER_RANKING_V3") == "1"
+            and getattr(q, "price_intent", None) == "cheap"):
+        f.setdefault("$and", []).append(
+            {"attributes.price_tier": {"$nin": ["premium", "luxury"]}}
+        )
+
     if q.bar_required:
         from src.services.finder.scoring import BAR_CUISINE_RE
         f.setdefault("$and", []).append({"$or": [
