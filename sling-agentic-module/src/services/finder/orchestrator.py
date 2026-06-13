@@ -415,6 +415,12 @@ _SUBLOCALITY_PARENT: dict[str, str] = {
     "mohammed ali road": "bhendi bazaar", "mohammad ali road": "bhendi bazaar",
     "mohd ali road": "bhendi bazaar", "minara masjid": "bhendi bazaar",
     "khau galli": "vile parle", "carter rd": "bandra west",
+    # Kandivali sub-localities (the catalog tags them under 'Kandivali West/East'
+    # — 'Mahavir Nagar' alone has 2 docs vs Kandivali's 1100+). Mahavir Nagar is
+    # our launch street, so this matters.
+    "mahavir nagar": "kandivali west", "charkop": "kandivali west",
+    "poisar": "kandivali west", "thakur village": "kandivali east",
+    "thakur complex": "kandivali east", "lokhandwala kandivali": "kandivali east",
 }
 
 
@@ -575,8 +581,9 @@ _NON_RESTAURANT_SERVICE_RE = re.compile(
     # Python-backstop ONLY — combos like "Fun Dining & Banquets" keep their
     # real eatery cuisine and survive.
     r"tif+ins?|dabba|\bcater(?:er|ing)|banquet|party (?:service|hall|lawn)|"
-    r"wedding|event venue|marriage|meal delivery|home delivery|food producer|"
-    r"food manufactur|cloud kitchen|tiffin service", re.IGNORECASE
+    r"wedding|event venue|event planner|event management|event organi|marriage|"
+    r"meal delivery|home delivery|food producer|food manufactur|cloud kitchen|"
+    r"tiffin service", re.IGNORECASE
 )
 
 
@@ -602,6 +609,15 @@ def _is_food_doc(doc: dict) -> bool:
     cuisines = [c for c in cuisines if isinstance(c, str) and c.strip()]
     if not cuisines:
         return True  # unknown → don't over-exclude
+    # Events-venue guard: a place tagging 2+ DISTINCT event/banquet/party types
+    # ('Banquet hall, Event planner, Event venue, Party planner, Family
+    # restaurant') is a venue you book, not a walk-in eatery — even though the
+    # lone 'Family restaurant' tag would otherwise keep it (mutton curry @
+    # Mahavir Nagar surfaced 'Flags Restaurant & Banquets').
+    _VENUE_RE = re.compile(r"banquet|event venue|event planner|event management|"
+                           r"party (planner|hall)|marriage|wedding|\blawn\b", re.I)
+    if sum(1 for c in cuisines if _VENUE_RE.search(c)) >= 2:
+        return False
     for c in cuisines:
         if not (_NON_FOOD_CATEGORY_RE.search(c) or _NON_RESTAURANT_SERVICE_RE.search(c)):
             return True  # a genuine eatery cuisine → keep
@@ -1555,11 +1571,28 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
             if _relevant:
                 ranked = _relevant
             else:
-                rec_id = await _log_recommendation(
-                    device_id, q, ranked, None, [], {}, "no_match", no_match=True,
-                    session_id=req.sessionId,
-                )
-                return _no_match_response(q, rec_id, alternatives=[], relaxed=relaxed_steps)
+                # HARDENING (rare-dish no_match → relax). A specific dish/cuisine
+                # with zero in-area matches — a rare dish the catalog doesn't tag
+                # ("kande pohe", "haleem") or a cuisine absent here — must NOT
+                # dead-end with a blank no_match. Degrade gracefully:
+                #   1. a lower relevance floor (catch weak/related matches), then
+                #   2. the AREA's best places (flagged dish_unavailable), so the
+                #      diner on the street always gets a usable nearby answer.
+                _weak = [d for d in ranked if d["_score"].get("match_strength", 0.0) >= 0.12]
+                _has_locale = bool(getattr(q, "area", None) or req.context.lat)
+                if _weak:
+                    relaxed_steps = relaxed_steps + ["low_relevance"]
+                    ranked = _weak
+                elif ranked and _has_locale:
+                    # the dish isn't in this area's catalog → show its best spots
+                    relaxed_steps = relaxed_steps + ["dish_unavailable"]
+                    ranked = ranked[:20]
+                else:
+                    rec_id = await _log_recommendation(
+                        device_id, q, ranked, None, [], {}, "no_match", no_match=True,
+                        session_id=req.sessionId,
+                    )
+                    return _no_match_response(q, rec_id, alternatives=[], relaxed=relaxed_steps)
 
     # Stage C — serves_as intent gate. Refines the pool to places reviewers say
     # are actually for this intent (kills the savory-bakery-for-dessert class).

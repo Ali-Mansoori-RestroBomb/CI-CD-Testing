@@ -442,6 +442,24 @@ _TABLE: dict[str, dict] = {
         ]
     },
 
+    # ── Non-veg (bare "non-veg dinner" with no cuisine) ──────────────────
+    # Without this, "non-veg dinner" has no positive filter (the dietary
+    # asymmetry) and returns area-best — a dessert cafe in a veg-heavy area
+    # (Kandivali). Bias toward places that actually serve meat.
+    "nonveg": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"mughlai|kebab|biryani|tandoor|bbq|barbecue|non[\s-]*veg|seafood|grill|arab|middle\s*eastern|kolhapuri|malvani|chicken|mutton|chinese",
+                "$options": "i",
+            }}},
+            # a real meat signal — NOT serves_as:full_meal (that admits veg places
+            # too and defeats the bias; "non-veg dinner" returned a veg cafe).
+            {"attributes.dietary_nuance": {"$in": ["has_meat_options"]}},
+            {"attributes.derived.categories": {"$in": ["bbq", "seafood", "biryani"]}},
+            {"name": {"$regex": r"kebab|biryani|tandoor|grill|chicken|mutton|bbq|barbecue|non[\s-]*veg|mughlai", "$options": "i"}},
+        ]
+    },
+
     # ── Juice / smoothie ─────────────────────────────────────────────────
     "juice": {
         "$or": [
@@ -558,6 +576,9 @@ _RAW_KEYWORD_INTENTS: list[tuple[str, str]] = [
     (r"\bpasta\b|\blasagn", "italian"),
     # Mumbai: a chai tapri / "kuch chai-snacks" is a cafe, not a full restaurant.
     (r"\btapri\b|\bchai\b|\bcutting\b|\bchai[\s-]?snacks?\b", "cafe"),
+    # Bare "non-veg" with no cuisine → bias to places that serve meat (else a
+    # veg-heavy area returns a dessert cafe for "non-veg dinner").
+    (r"\bnon[\s-]?veg\b|\bnonveg\b", "nonveg"),
 ]
 import re as _re_rk
 _RAW_KEYWORD_COMPILED = [(_re_rk.compile(p, _re_rk.I), k) for p, k in _RAW_KEYWORD_INTENTS]

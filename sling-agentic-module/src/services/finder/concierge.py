@@ -847,7 +847,11 @@ _GENERIC_VAGUE_RE = __import__("re").compile(
     r"jo bhi acha|kuch (mast|badhiya|accha)|recommend something|suggest something|"
     # Mumbai generic-hunger seeks with NO dish — "mereko bhookh lagi hai bata kuch"
     r"bhookh lag|bhook lag|\bbhukha\b|\bbhukkad\b|bata( de| do)? kuch|kuch bata|"
-    r"khila do|khilao|kuch khane ka mann)\b",
+    r"khila do|khilao|kuch khane ka mann|"
+    # The indecisive friend (our banner): "mujhe kuch bhi chalega". Bare
+    # "kuch bhi" / "kuchh bhi" is enough — the concrete-dish guard above already
+    # excludes "kuch bhi pizza"-style asks.
+    r"kuch+ bhi|kuchh bhi|anything (works|is fine|will do)|jo bhi chal)\b",
     __import__("re").IGNORECASE,
 )
 _GENERIC_VAGUE_Q_EN = "Sure — what are you in the mood for?"
