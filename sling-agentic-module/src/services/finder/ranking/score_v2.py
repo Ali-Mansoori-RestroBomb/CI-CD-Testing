@@ -2,11 +2,29 @@
     score = match_strength × quality_modifier + situational
 Returns the same doc dict augmented with `_score` (compat with the v1 consumer
 in orchestrator: it reads d["_score"]["score"] and d["_score"]["breakdown"])."""
+import os as _os
+
 from src.models.finder import StructuredQuery
-from src.services.finder.ranking.match import match_strength
+from src.services.finder.ranking.match import match_strength, dish_centrality
 from src.services.finder.ranking.quality import quality_modifier
 from src.services.finder.ranking.situational import situational
 from src.services.finder.scoring import _distance_factor
+
+# v3 dish-specialist bonus: when the asked dish is a place's MUST-TRY (its
+# signature — dish_centrality == 1.0), it is THE place known for that dish. Add
+# a flat bonus so a true specialist (Rehmania's seekh kebab) edges out a generic
+# high-trust place that merely lists the dish (a veg sweets shop with one paneer
+# kebab) — relevance must win over review-count for a named dish.
+_SPECIALIST_BONUS = 0.20
+
+
+def _specialist_bonus(doc: dict, q: StructuredQuery) -> float:
+    if not q.signature_dish_tokens:
+        return 0.0
+    if _os.environ.get("FINDER_RANKING_V3") != "1":
+        return 0.0
+    dish_terms = {t.lower() for t in q.signature_dish_tokens if t}
+    return _SPECIALIST_BONUS if dish_centrality(doc, dish_terms) >= 1.0 else 0.0
 
 
 def score_one_v2(doc: dict, q: StructuredQuery,
@@ -14,7 +32,7 @@ def score_one_v2(doc: dict, q: StructuredQuery,
     ms = match_strength(doc, q)
     qm = quality_modifier(doc)
     sit = situational(doc, q, user_lat, user_lng)
-    score = ms * qm + sit
+    score = ms * qm + sit + _specialist_bonus(doc, q)
     # Surface the raw km too (situational discards it): the card shows it
     # ("1.6 km") and the v3 tier layer reads it for GPS-relative tiering —
     # without it every near-me result tier-bucketed as unknown/'trip'.

@@ -146,9 +146,24 @@ def match_strength(doc: dict, q: StructuredQuery) -> float:
     from src.services.finder.ranking.vibe import is_experiential
     has_vibe = is_experiential(q)
 
-    if has_food:
-        # full-token cuisine match beats the fragment-mined dish_centrality, so
-        # 'south indian' lands the South-Indian place, not a North-Indian one.
+    has_dish = bool(q.signature_dish_tokens)
+    if has_dish:
+        # A NAMED DISH must actually be SERVED to score high. Sharing only the
+        # broad cuisine (kebab asked → a generic 'north indian' veg sweets shop;
+        # burger asked → a bhel-puri 'fast food' stall) is a WEAK match, not a
+        # full one — otherwise match_strength saturates at 1.0 for everyone and
+        # review-count surfaces generic high-trust places over the specialists
+        # (Noor Mohammadi for kebab, a real burger joint for burger). dish_terms
+        # is the STRUCTURED dish tokens ONLY (not cuisine words), so 'north
+        # indian' in a doc's cuisine can't masquerade as serving 'kebab'.
+        dish_terms = {t.lower() for t in (q.signature_dish_tokens or []) if t}
+        dish_match = dish_centrality(doc, dish_terms)       # does it serve the dish?
+        cuis = cuisine_fit(doc, q)                           # broad cuisine only
+        primary = max(dish_match, 0.55 * cuis)
+    elif has_food:
+        # cuisine/specialty asked (no specific dish): full-token cuisine match
+        # beats fragment-mined dish_centrality, so 'south indian' lands the
+        # South-Indian place, not a North-Indian one.
         primary = max(dish_centrality(doc, food_terms), cuisine_fit(doc, q))
     elif has_vibe:
         primary = vibe
