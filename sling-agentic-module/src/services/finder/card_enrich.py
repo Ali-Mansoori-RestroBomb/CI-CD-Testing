@@ -41,13 +41,13 @@ def why_line(doc: dict) -> str:
     cuisine = _clean_cuisine(doc.get("cuisines") or [])
     dishes = [d for d in (attrs.get("signature_dishes") or []) if isinstance(d, str) and d.strip()]
     ambience = [a for a in (attrs.get("ambience") or []) if isinstance(a, str) and a.strip()]
-    rating_bit = f", {rating}★" if rating else ""
+    rating_bit = f", {rating}" if rating else ""
     if dishes:
         base = f"known for {dishes[0]}{rating_bit} in {area}"
     elif ambience:
         base = f"{ambience[0]} {cuisine} in {area}{rating_bit}"
     elif rating:
-        base = f"{cuisine} in {area}, {rating}★"
+        base = f"{cuisine} in {area}, {rating}"
     else:
         base = f"{cuisine} in {area}, {price}-priced"
     if float(attrs.get("gem_signal") or 0.0) >= _GEM_WHY_THRESHOLD:

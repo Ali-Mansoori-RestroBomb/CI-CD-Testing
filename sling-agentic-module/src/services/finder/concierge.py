@@ -97,8 +97,8 @@ _SYS = (
     "cheesecake; 'creamy' could be Dal Makhani, pasta, or a thick shake; also "
     "'something good', 'spicy', 'something light', 'fancy'), ask ONE narrowing "
     "question via propose_replies with concrete dish/type chips instead of guessing "
-    "(e.g. for 'cheesy' use chips ['🍕 pizza','🍝 pasta','🧀 mac & cheese',"
-    "'🍰 cheesecake']). Then proceed to search with their pick. "
+    "(e.g. for 'cheesy' offer plain-text chips ['pizza','pasta','mac & cheese',"
+    "'cheesecake'] with NO emoji). Then proceed to search with their pick. "
     "BALANCE — DON'T INTERROGATE: ask AT MOST 1-2 chip-questions to reach a "
     "searchable state (a craving/dish/cuisine PLUS an area or user location), THEN "
     "call find_restaurants and show a pick. If the diner's ask is ALREADY specific "
@@ -742,8 +742,8 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     if not full.get("pick"):
         yield sse_event("token", {"text": "Hmm, nothing nailed that — want me to widen the search?"})
         yield sse_event("chips", {"chips": [
-            {"label": "🔁 widen it", "value": "show me more options"},
-            {"label": "📍 near me", "value": "near me"}]})
+            {"label": "widen it", "value": "show me more options"},
+            {"label": "near me", "value": "near me"}]})
         if session_id:
             await _sess.update_session_state(session_id, clarifyCount=0, lastAskedAxis=None)
         yield sse_event("done", {})
@@ -754,8 +754,8 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     tl = full.get("tierLabel") or "our top picks"
     yield sse_event("token", {"text": f"{pick_name} — {tl}. Tap for details, or tweak it:"})
     yield sse_event("chips", {"chips": [
-        {"label": "🔁 more", "value": "show me more options"},
-        {"label": "🎲 different", "value": "a different one"},
+        {"label": "more", "value": "show me more options"},
+        {"label": "different", "value": "a different one"},
         *BUDGET_CHIPS[:1]]})
     if session_id:
         await _sess.update_session_state(session_id, clarifyCount=0, resultBand=band, rotateSeed=seed, lastAskedAxis=None)
@@ -1009,6 +1009,25 @@ async def _run_concierge_v3(message, history, context, device_id, session_id):
     register = detect_register(message)
     out = await route_turn_v3(message, session_id, ledger)
 
+    # Deterministic search-intent override (live bug 2026-06-13): the LLM kept
+    # CHATTING about the on-screen place for messages that clearly want NEW food
+    # ("I want something cheesy", "suggest cheesy pasta", "pasta chahiye bhai").
+    # If the message names a real dish/cuisine AND isn't a question about a shown
+    # place, it's a search — no matter what the model classified it as.
+    try:
+        from src.services.finder.concierge_planner import is_pick_question
+        from src.services.finder.session import resolve_position
+        from src.services.finder.query_understanding import understand as _u
+        _parsed = _u(message, no_llm=True)
+        _has_food = bool(_parsed.cuisine_tokens or _parsed.signature_dish_tokens
+                         or _parsed.specialty_cuisine_token)
+        _is_pick_q = bool(is_pick_question(message) or resolve_position(ledger, message))
+        if _has_food and not _is_pick_q and out["act"] in ("answer_about_place", "chat"):
+            out = {"act": "search", "query": message,
+                   "area": ledger.get("area"), "register": register}
+    except Exception as _e:
+        log.warning("v3 search-intent override failed: %s", _e)
+
     if out["act"] == "answer_about_place":
         text = (out.get("text") or "").strip()
         if not text:
@@ -1038,12 +1057,17 @@ async def _run_concierge_v3(message, history, context, device_id, session_id):
     # through: the deterministic pipeline owns the actual ranking. Without
     # the handoff, a consent turn like "yes please" fell through as the raw
     # message, which parses to nothing -> clarify loop (live bug 2026-06-11).
+    # Area carry-over: the diner's area is sticky for the whole session. Use the
+    # LLM's area if it named one, else the ledger area, else the request context
+    # — so a refinement like "pasta chahiye bhai" never re-asks "which part of
+    # town?" when the area is already known (live bug 2026-06-13).
+    _area = (out.get("area") or "").strip() or (ledger.get("area") or "") or (ctx.get("area") or "")
     try:
-        await update_ledger(session_id, area=out.get("area"), mood=out.get("mood"),
+        await update_ledger(session_id, area=_area or None, mood=out.get("mood"),
                             register=register)
     except Exception:
         pass
     if (out.get("query") or "").strip():
         yield {"event": "__v3_search__",
-               "query": out["query"].strip(), "area": (out.get("area") or "").strip()}
+               "query": out["query"].strip(), "area": _area}
     return

@@ -305,6 +305,29 @@ _TABLE: dict[str, dict] = {
         ]
     },
 
+    # ── Italian / pasta / continental ────────────────────────────────────
+    # Live bug 2026-06-13: 'cheesy pasta' (cuisine_tokens=['italian',
+    # 'continental']) had NO table entry → skipped retrieval narrowing → the
+    # 100-doc generic Mira Road fetch buried the real pasta places (#365
+    # Bistro, The Cheese Story, Rolls On Coals) under a banquet hall + Korean.
+    # Narrow to places that GENUINELY do italian/pasta (dish-level or true
+    # italian cuisine) — bare 'continental' is deliberately NOT in the cuisine
+    # regex (too broad; it pulls every multi-cuisine place back in).
+    "italian": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"italian|pizzeria|pizza|pasta",
+                "$options": "i",
+            }}},
+            {"attributes.derived.categories": {"$in": ["pizza"]}},
+            {"attributes.signature_dishes": {"$elemMatch": {
+                "$regex": r"pasta|pizza|lasagn|risotto|alfredo|penne|ravioli|gnocchi",
+                "$options": "i",
+            }}},
+            {"name": {"$regex": r"pasta|pizza|italian|pizzeria|bistro|ristorante", "$options": "i"}},
+        ]
+    },
+
     # ── Biryani ──────────────────────────────────────────────────────────
     "biryani": {
         "$or": [
@@ -348,6 +371,11 @@ _TABLE: dict[str, dict] = {
 # Aliases: when the descriptor expansion emits these tokens, route to the
 # same table entry as the canonical key.
 _ALIASES: dict[str, str] = {
+    "pasta":       "italian",
+    "continental": "italian",
+    "lasagna":     "italian",
+    "lasagne":     "italian",
+    "risotto":     "italian",
     "calories":    "healthy",
     "macros":      "protein",
     "clean eating":"healthy",

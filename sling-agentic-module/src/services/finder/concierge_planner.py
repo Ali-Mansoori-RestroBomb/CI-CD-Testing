@@ -40,28 +40,28 @@ def is_pick_question(message: str) -> bool:
     return bool(_PICK_Q_RE.search(message or ""))
 
 AREA_CHIPS = [
-    {"label": "📍 near me", "value": "near me"},
+    {"label": "near me", "value": "near me"},
     {"label": "Bandra", "value": "Bandra"},
     {"label": "Andheri", "value": "Andheri"},
     {"label": "Lower Parel", "value": "Lower Parel"},
     {"label": "Colaba", "value": "Colaba"},
 ]
 VIBE_CHIPS = [
-    {"label": "💞 date night", "value": "date night"},
-    {"label": "👯 with friends", "value": "with friends"},
-    {"label": "👨‍👩‍👧 family", "value": "family dinner"},
-    {"label": "⚡ quick bite", "value": "quick bite"},
-    {"label": "🍸 drinks", "value": "drinks"},
+    {"label": "date night", "value": "date night"},
+    {"label": "with friends", "value": "with friends"},
+    {"label": "family", "value": "family dinner"},
+    {"label": "quick bite", "value": "quick bite"},
+    {"label": "drinks", "value": "drinks"},
 ]
 BUDGET_CHIPS = [
     {"label": "₹ under 500", "value": "under 500"},
     {"label": "₹₹ 500–1500", "value": "around 1000"},
-    {"label": "✨ fine dining", "value": "fine dining"},
+    {"label": "fine dining", "value": "fine dining"},
 ]
 STARTER_CHIPS = [
-    {"label": "🍽️ what's good near me", "value": "good food near me"},
-    {"label": "💞 date night", "value": "date night"},
-    {"label": "🎲 surprise me", "value": "surprise me"},
+    {"label": "what's good near me", "value": "good food near me"},
+    {"label": "date night", "value": "date night"},
+    {"label": "surprise me", "value": "surprise me"},
 ]
 
 

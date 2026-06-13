@@ -672,8 +672,9 @@ def test_v3_category_intent_injected_from_table(monkeypatch):
 def test_v3_unknown_cuisine_token_no_clause_injected(monkeypatch):
     """v3 flag ON: a cuisine_token with no table entry must NOT inject any clause."""
     monkeypatch.setenv("FINDER_RANKING_V3", "1")
-    # "continental" maps to None in the table (no direct entry, not an alias)
-    q = StructuredQuery(raw="continental in andheri", area="Andheri", cuisine_tokens=["continental"])
+    # a token with no table entry and no alias (continental now -> italian, so
+    # use a genuinely unknown cuisine to assert the no-clause behaviour)
+    q = StructuredQuery(raw="ethiopian in andheri", area="Andheri", cuisine_tokens=["ethiopian"])
     f = build_base_filter(q)
     # No extra cuisines-$elemMatch $or should appear in $and beyond the non-food guard
     extra_ors = [
