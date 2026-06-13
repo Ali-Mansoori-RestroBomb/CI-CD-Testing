@@ -30,9 +30,63 @@ def _clean_cuisine(cuisines: list[str]) -> str:
     return "spot"
 
 
-def why_line(doc: dict) -> str:
+# Occasion tag → the phrase the card should lead with for a vibe ask.
+_OCCASION_PHRASE = {
+    "anniversary_couple": "great for a date",
+    "first_date": "great for a first date",
+    "family_with_elders": "good for a family meal",
+    "sunday_brunch_family": "good for a family brunch",
+    "casual_friends_catchup": "good for a hangout with friends",
+    "kids_birthday": "good for a kids' celebration",
+    "office_lunch": "handy for a work lunch",
+    "pre_wedding_family_meet": "good for a family get-together",
+}
+_SERVES_PHRASE = {
+    "date_night": "great for a date night",
+    "fine_dining": "a proper fine-dining spot",
+}
+
+
+def _vibe_reason(doc: dict, q) -> str | None:
+    """For an experiential (vibe/occasion) ask, a reason that leads with the
+    AMBIENCE/OCCASION the diner wanted — not the signature dish. Returns None
+    when the ask isn't experiential or the doc has no vibe evidence (so the
+    normal dish/rating reason is used)."""
+    try:
+        from src.services.finder.ranking.vibe import is_experiential
+    except Exception:
+        return None
+    if q is None or not is_experiential(q):
+        return None
+    attrs = doc.get("attributes") or {}
+    g = (doc.get("sources") or {}).get("google") or {}
+    area = doc.get("area") or "Mumbai"
+    rating = g.get("rating")
+    rating_bit = f", {rating}" if rating else ""
+    amb = [a for a in (attrs.get("ambience") or []) if isinstance(a, str) and a.strip()]
+    serves = [str(s).lower() for s in (attrs.get("serves_as") or [])]
+    occ = [str(o).lower() for o in (attrs.get("indian_occasions") or [])]
+    # Prefer an explicit serves_as date/fine-dining phrase, then an occasion,
+    # then the ambience adjectives.
+    for s in serves:
+        if s in _SERVES_PHRASE:
+            amb_bit = f" — {', '.join(amb[:2])}" if amb else ""
+            return f"{_SERVES_PHRASE[s]}{amb_bit} in {area}{rating_bit}"
+    for o in occ:
+        if o in _OCCASION_PHRASE:
+            amb_bit = f"{amb[0]}, " if amb else ""
+            return f"{amb_bit}{_OCCASION_PHRASE[o]} in {area}{rating_bit}"
+    if amb:
+        return f"{', '.join(amb[:2])} vibe in {area}{rating_bit}"
+    return None
+
+
+def why_line(doc: dict, q=None) -> str:
     """One-line 'why', composed only from fields the doc actually has. A
-    high-gem pick is prefixed 'a local gem — ' so our judgement is transparent."""
+    high-gem pick is prefixed 'a local gem — ' so our judgement is transparent.
+    When `q` is an experiential (vibe/occasion) ask, lead with the vibe reason
+    instead of the signature dish (a 'romantic date' ask shouldn't read
+    'known for butter chicken')."""
     g = (doc.get("sources") or {}).get("google") or {}
     attrs = doc.get("attributes") or {}
     area = doc.get("area") or "Mumbai"
@@ -42,7 +96,10 @@ def why_line(doc: dict) -> str:
     dishes = [d for d in (attrs.get("signature_dishes") or []) if isinstance(d, str) and d.strip()]
     ambience = [a for a in (attrs.get("ambience") or []) if isinstance(a, str) and a.strip()]
     rating_bit = f", {rating}" if rating else ""
-    if dishes:
+    _vibe = _vibe_reason(doc, q)
+    if _vibe:
+        base = _vibe
+    elif dishes:
         base = f"known for {dishes[0]}{rating_bit} in {area}"
     elif ambience:
         base = f"{ambience[0]} {cuisine} in {area}{rating_bit}"

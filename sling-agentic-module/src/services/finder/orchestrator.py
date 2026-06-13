@@ -352,7 +352,7 @@ def _hero_for_band(ranked: list, band_index: int, device_id, day: str, seed: int
     return band[0], band
 
 
-def _to_out(doc: dict) -> RestaurantOut:
+def _to_out(doc: dict, q=None) -> RestaurantOut:
     g = (doc.get("sources") or {}).get("google") or {}
     photo_urls = hosted_or_raw_photos(g)
     attrs = doc.get("attributes") or {}
@@ -380,7 +380,7 @@ def _to_out(doc: dict) -> RestaurantOut:
         photoUrl=photo_urls[0] if photo_urls else None,
         bookingUrls=_booking_urls(doc),
         signatureDishes=dishes,
-        whyLine=why_line(doc),
+        whyLine=why_line(doc, q),
         reason=doc.get("_alt_reason"),
         distanceKm=round(dkm, 1) if isinstance(dkm, (int, float)) else None,
         stamps=card_stamps(doc),
@@ -574,8 +574,9 @@ _NON_RESTAURANT_SERVICE_RE = re.compile(
     # Banquet", cuisines=['Banquet hall'], served as a cozy-solo-dinner pick).
     # Python-backstop ONLY — combos like "Fun Dining & Banquets" keep their
     # real eatery cuisine and survive.
-    r"tiffin|dabba|\bcater(?:er|ing)|banquet|party (?:service|hall|lawn)|"
-    r"wedding|event venue|marriage|meal delivery|home delivery", re.IGNORECASE
+    r"tif+ins?|dabba|\bcater(?:er|ing)|banquet|party (?:service|hall|lawn)|"
+    r"wedding|event venue|marriage|meal delivery|home delivery|food producer|"
+    r"food manufactur|cloud kitchen|tiffin service", re.IGNORECASE
 )
 
 
@@ -594,7 +595,7 @@ def _is_food_doc(doc: dict) -> bool:
     # — 'Swad Gharcha Tifins' / 'Ruchi's Pilates' have a generic 'Restaurant'
     # cuisine but are not dine-in eateries (live bug 2026-06-13).
     name = (doc.get("name") or "")
-    if re.search(r"\btiffin|\bdabba|pilates|yoga studio|fitness|physiotherap|"
+    if re.search(r"\btif+ins?\b|\bdabba|pilates|yoga studio|fitness|physiotherap|"
                  r"\bclinic\b|dental|diagnostic|pathology|\bhospital\b", name, re.I):
         return False
     cuisines = doc.get("cuisines") or []
@@ -897,7 +898,7 @@ def build_base_filter(
     # ['Restaurant'] but correct enrichment tags are not silently excluded.
     # Behind FINDER_RANKING_V3=1 only; otherwise the existing v2 behavior is unchanged.
     if _os.environ.get("FINDER_RANKING_V3") == "1" and q.cuisine_tokens:
-        from src.services.finder.retrieval_map import enrichment_or_clause
+        from src.services.finder.retrieval_map import enrichment_or_clause, clause_from_raw
         for token in q.cuisine_tokens:
             clause = enrichment_or_clause(token)
             if clause is not None:
@@ -907,8 +908,14 @@ def build_base_filter(
                 f["$and"] = f.get("$and", []) + [clause]
                 break
         else:
+            # No cuisine-token clause matched — try a strong raw-query keyword
+            # (seafood/gujarati/thali/biryani) so a dropped token doesn't let
+            # off-cuisine high-rated places flood the pool (parse-variance fix).
+            _raw_clause = clause_from_raw(q.raw)
+            if _raw_clause is not None:
+                f["$and"] = f.get("$and", []) + [_raw_clause]
             # No table entry found — check if this is a sweet intent and apply it.
-            if q.raw and _SWEET_INTENT_RE.search(q.raw):
+            elif q.raw and _SWEET_INTENT_RE.search(q.raw):
                 f["$and"] = f.get("$and", []) + [{
                     "$or": [
                         {"cuisines": {"$elemMatch": {"$regex": _SWEET_CUISINE_REGEX, "$options": "i"}}},
@@ -917,15 +924,21 @@ def build_base_filter(
                         {"name": {"$regex": r"ice\s*cream|gelato|kulfi|falooda", "$options": "i"}},
                     ]
                 }]
-    elif _os.environ.get("FINDER_RANKING_V3") == "1" and q.raw and _SWEET_INTENT_RE.search(q.raw):
-        # v3 + sweet intent but no cuisine_tokens matched: fall through to table via raw query
-        from src.services.finder.retrieval_map import enrichment_or_clause
-        sweet_tokens = ["ice cream", "dessert", "gelato"]
-        for tok in sweet_tokens:
-            clause = enrichment_or_clause(tok)
-            if clause is not None:
-                f["$and"] = f.get("$and", []) + [clause]
-                break
+    elif _os.environ.get("FINDER_RANKING_V3") == "1" and q.raw:
+        # No cuisine_tokens at all (LLM parse dropped them) — still pin a strong
+        # raw-query keyword clause (seafood/gujarati/thali/...) so e.g. "seafood"
+        # @ Versova never floods the pool with Pan-Asian. Sweet intent second.
+        from src.services.finder.retrieval_map import enrichment_or_clause, clause_from_raw
+        _raw_clause = clause_from_raw(q.raw)
+        if _raw_clause is not None:
+            f["$and"] = f.get("$and", []) + [_raw_clause]
+        elif _SWEET_INTENT_RE.search(q.raw):
+            sweet_tokens = ["ice cream", "dessert", "gelato"]
+            for tok in sweet_tokens:
+                clause = enrichment_or_clause(tok)
+                if clause is not None:
+                    f["$and"] = f.get("$and", []) + [clause]
+                    break
 
     # v3.2 — When query is area-less but has specific dish/activity/specialty
     # tokens, narrow the candidate pool at Mongo level. Otherwise the limit=100
@@ -1351,7 +1364,7 @@ def _no_match_response(
         query_struct=q,
         recId=rec_id,
         no_match=NoMatchPayload(**nm),
-        alternatives=[_to_out(a) for a in alts],
+        alternatives=[_to_out(a, q) for a in alts],
         near_miss=[],
         relaxed=relaxed or [],
     )
@@ -1811,13 +1824,13 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
 
     _allergen_msg = allergen_confirm(q)
     _rank_of = {d["finderSlug"]: i + 1 for i, d in enumerate(ranked)}
-    pick_out = _to_out(pick)
+    pick_out = _to_out(pick, q)
     pick_out.rank = _rank_of.get(pick.get("finderSlug"))
     pick_out.confirmDietary = dietary_confirm(pick, q)
     pick_out.allergenConfirm = _allergen_msg
     backups_out = []
     for b in backups:
-        bo = _to_out(b)
+        bo = _to_out(b, q)
         bo.rank = _rank_of.get(b.get("finderSlug"))
         bo.confirmDietary = dietary_confirm(b, q)
         bo.allergenConfirm = _allergen_msg

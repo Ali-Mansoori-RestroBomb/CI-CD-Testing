@@ -402,6 +402,46 @@ _TABLE: dict[str, dict] = {
         ]
     },
 
+    # ── Gujarati / Kathiyawadi / Surti ───────────────────────────────────
+    # Live bug 2026-06-13: "gujarati thali" @ Ghatkopar returned Malvani
+    # (higher-rated, wrong cuisine) because there was NO gujarati entry — the
+    # parser emitted the token, the table missed it, retrieval fell back to
+    # generic high-rated docs. Gate to genuinely Gujarati/thali places.
+    # Gate HARD to genuine Gujarati signals — a broad "thali" match pulls in
+    # higher-rated Malvani/family thali places that then outrank the real
+    # Gujarati spot (Khandani Rajdhani). Cuisine tag / Gujarati-specific dishes /
+    # Gujarati name keywords only.
+    "gujarati": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"gujarati|kathiyawadi|kathiawadi|surti",
+                "$options": "i",
+            }}},
+            {"attributes.signature_dishes": {"$elemMatch": {
+                "$regex": r"undhiyu|dhokla|thepla|fafda|khaman|handvo|gujarati\s*thali|kathiyawadi",
+                "$options": "i",
+            }}},
+            {"attributes.derived.categories": {"$in": []}},  # no gujarati derived-cat in vocab
+            {"name": {"$regex": r"gujarati|kathiyawadi|kathiawadi|surti|rajdhani|thaker|undhiyu|farsan", "$options": "i"}},
+        ]
+    },
+
+    # ── Thali (regional unlimited / sit-down meal) ───────────────────────
+    "thali": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"thali|gujarati|rajasthani|maharashtrian|north\s*indian|south\s*indian",
+                "$options": "i",
+            }}},
+            {"attributes.serves_as": {"$in": ["full_meal"]}},
+            {"attributes.signature_dishes": {"$elemMatch": {
+                "$regex": r"thali|unlimited|bhojan|sapad|meals|undhiyu",
+                "$options": "i",
+            }}},
+            {"name": {"$regex": r"thali|bhojanalay|bhojnalay|dining\s*hall|rasoi|meals|bhavan", "$options": "i"}},
+        ]
+    },
+
     # ── Juice / smoothie ─────────────────────────────────────────────────
     "juice": {
         "$or": [
@@ -500,4 +540,36 @@ def enrichment_or_clause(intent: str) -> dict | None:
     if canonical and canonical in _TABLE:
         return _TABLE[canonical]
 
+    return None
+
+
+# Strong category keywords that, when present in the RAW query, should pin the
+# retrieval clause even if the LLM parse missed the cuisine token. Fixes the
+# parse-variance bug where "seafood" @ Versova sometimes returned Pan-Asian
+# (the seafood token wasn't extracted → no clause → generic high-rated pool).
+# Ordered: first match wins (longer/more-specific keywords first).
+_RAW_KEYWORD_INTENTS: list[tuple[str, str]] = [
+    (r"\bgujarati\b", "gujarati"),
+    (r"\bkathiyawadi\b|\bkathiawadi\b", "gujarati"),
+    (r"\bthali\b", "thali"),
+    (r"\bseafood\b|\bsea\s*food\b|\bfish\s*thali\b|\bkoliwada\b|\bmalvani\b|\bmangalorean\b", "seafood"),
+    (r"\bsushi\b|\bramen\b", "japanese"),
+    (r"\bbiryani\b|\bbiriyani\b", "biryani"),
+    (r"\bpasta\b|\blasagn", "italian"),
+]
+import re as _re_rk
+_RAW_KEYWORD_COMPILED = [(_re_rk.compile(p, _re_rk.I), k) for p, k in _RAW_KEYWORD_INTENTS]
+
+
+def clause_from_raw(raw: str | None) -> dict | None:
+    """Deterministic retrieval clause from strong keywords in the raw query —
+    a safety net for when the LLM parse drops the cuisine token. Returns the
+    same $or clause shape as enrichment_or_clause, or None."""
+    if not raw:
+        return None
+    for rx, key in _RAW_KEYWORD_COMPILED:
+        if rx.search(raw):
+            clause = _TABLE.get(key)
+            if clause is not None:
+                return clause
     return None

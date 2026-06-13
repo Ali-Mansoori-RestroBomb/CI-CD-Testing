@@ -822,6 +822,58 @@ def detect_register(text: str) -> str:
     return "hinglish" if _looks_hinglish(text or "") else "english"
 
 
+# ── V1-style ask-narrow for genuinely vague cravings ─────────────────────────
+# A flavor adjective ("cheesy", "creamy", "spicy") with NO concrete dish noun is
+# ambiguous — "cheesy" could be pizza, pasta, a grilled sandwich, or mac & cheese.
+# V1 asked ONE narrowing question with tappable dish chips; v3 dropped it. These
+# fire DETERMINISTICALLY (no LLM noise) so the narrow always happens. The moment
+# a concrete dish word is present ("cheesy pasta"), it is NOT vague → search.
+_VAGUE_CRAVINGS: dict[str, tuple[str, list[str]]] = {
+    "cheesy":   ("Cheesy how — what are you picturing?", ["Pizza", "Pasta", "Grilled cheese", "Garlic bread"]),
+    "creamy":   ("Creamy — which way?", ["Pasta", "Dal makhani", "Korma", "Thick shake"]),
+    "spicy":    ("Spicy how — what hits the spot?", ["Chaat", "Schezwan", "Kolhapuri", "Andhra"]),
+    "chatpata": ("Chatpata — kya mann hai?", ["Chaat", "Pani puri", "Schezwan", "Frankie"]),
+    "tangy":    ("Tangy — what are you after?", ["Chaat", "Tikka", "Lemon rice", "Kebab"]),
+    "crispy":   ("Crispy — what are you craving?", ["Fried chicken", "Pakora", "Spring rolls", "Fries"]),
+    "comfort":  ("Comfort food — what kind?", ["Dal chawal", "Pasta", "Khichdi", "Maggi"]),
+    "saucy":    ("Saucy — which direction?", ["Pasta", "Schezwan", "Gravy curry", "Wings"]),
+}
+# A bare "something nice / good food / anything tasty" with no cuisine in sight.
+_GENERIC_VAGUE_RE = __import__("re").compile(
+    r"\b(something (nice|good|tasty|yummy|nice to eat)|good food|kuch acha|kuch achha|"
+    r"anything (good|nice|tasty)|surprise me|whatever|you (decide|choose)|"
+    r"jo bhi acha|recommend something|suggest something)\b",
+    __import__("re").IGNORECASE,
+)
+_GENERIC_VAGUE_Q = "Sure — what are you in the mood for?"
+_GENERIC_VAGUE_CHIPS = ["North Indian", "Chinese", "South Indian", "Biryani", "Cafe"]
+# Concrete dish/cuisine nouns — if ANY is present, the craving is searchable, not
+# vague (so "cheesy pasta" searches pasta; only "something cheesy" narrows).
+_CONCRETE_DISH_RE = __import__("re").compile(
+    r"\b(pizza|pasta|biryani|burger|sandwich|dosa|idli|thali|sushi|ramen|momos?|"
+    r"noodles?|roll|frankie|kebab|tikka|tandoori|shawarma|paratha|thali|chaat|"
+    r"pav\s*bhaji|vada\s*pav|maggi|khichdi|dal|paneer|chicken|mutton|fish|prawn|"
+    r"steak|wings|fries|cake|waffle|pancake|coffee|chai|wrap|bowl|curry|thai|"
+    r"chinese|italian|mughlai|south indian|north indian|continental|mexican)\b",
+    __import__("re").IGNORECASE,
+)
+
+
+def vague_clarify(message: str) -> tuple[str, list[str]] | None:
+    """If the message is a genuinely ambiguous craving (a flavor adjective or a
+    bare 'something nice' with NO concrete dish), return (question, chips) for a
+    single narrowing turn. Else None (→ search/answer as usual)."""
+    m = (message or "").lower()
+    if _CONCRETE_DISH_RE.search(m):
+        return None
+    for adj, (q, chips) in _VAGUE_CRAVINGS.items():
+        if __import__("re").search(rf"\b{adj}\b", m):
+            return q, list(chips)
+    if _GENERIC_VAGUE_RE.search(m):
+        return _GENERIC_VAGUE_Q, list(_GENERIC_VAGUE_CHIPS)
+    return None
+
+
 _SYS_V3 = (
     "You are RestroFinder's concierge — a warm, sharp friend who knows Mumbai's "
     "food scene. You receive the diner's message plus a session LEDGER: known "
@@ -837,7 +889,23 @@ _SYS_V3 = (
     'and point at the card for the rest>"}\n'
     '  {"act":"search","query":"<the food/place ask, self-contained>","area":"<area or null>",'
     '"mood":"<mood or null>"}\n'
+    '  {"act":"clarify","question":"<ONE short warm narrowing question>",'
+    '"chips":["<2-4 short tappable options>"]}\n'
     '  {"act":"chat","text":"<short friendly reply>"}\n'
+    "WHEN TO CLARIFY vs SEARCH — this matters. A vague CRAVING that could mean "
+    "many different dishes — 'something cheesy' (pizza? pasta? grilled "
+    "sandwich?), 'something nice', 'comfort food', 'chatpata', 'light bite', "
+    "'I'm hungry' with no cuisine — should be ONE clarify question with 2-4 "
+    "concrete tappable chips (the actual dish/cuisine options that fit the "
+    "craving, e.g. for 'cheesy' -> ['Pizza','Pasta','Grilled cheese','Mac & "
+    "cheese']). Ask the narrowing question like a friend would, then let their "
+    "tap drive the search. But DO NOT clarify when the ask is already searchable: "
+    "a named dish/cuisine ('biryani','sushi','pasta','south indian'), a clear "
+    "vibe/occasion ('romantic date spot','rooftop bar','quiet cafe to work', "
+    "'family dinner') — those have enough to SEARCH; search immediately, never "
+    "ask. Clarify AT MOST once per craving; if the diner already answered a "
+    "clarify or the ledger has the axis, SEARCH. Never clarify the AREA if the "
+    "ledger already has one. "
     "Rules: whenever the diner wants to FIND or SEE places — including when they "
     "answer your clarifying question ('near me', an area name, a vibe, a budget) "
     "— that is act=search. When the diner ACCEPTS an offer you just made ('yes', "
@@ -855,7 +923,7 @@ _SYS_V3 = (
     "English out. No markdown, no prose outside the JSON."
 )
 
-_V3_ACTS = {"answer_about_place", "search", "refine", "chat"}
+_V3_ACTS = {"answer_about_place", "search", "refine", "chat", "clarify"}
 
 
 def _v3_user_payload(message: str, ledger: dict, history) -> str:
@@ -899,6 +967,18 @@ def _v3_validate(out, ledger: dict):
             return None
     elif act in ("search", "refine"):
         if not (out.get("query") or "").strip():
+            return None
+    elif act == "clarify":
+        chips = out.get("chips")
+        if not (out.get("question") or "").strip() or not isinstance(chips, list) or not chips:
+            return None
+        # Normalize chips to short strings (the LLM occasionally returns dicts).
+        out["chips"] = [
+            (c.get("label") or c.get("value") or "") if isinstance(c, dict) else str(c)
+            for c in chips
+        ][:4]
+        out["chips"] = [c for c in out["chips"] if c.strip()]
+        if not out["chips"]:
             return None
     elif act == "chat":
         if not (out.get("text") or "").strip():
@@ -1048,6 +1128,24 @@ async def _run_concierge_v3(message, history, context, device_id, session_id):
         _area_known = bool(ledger.get("area") or (ctx.get("area")))
         _is_pick_q = bool(is_pick_question(message) or resolve_position(ledger, message))
         _wants = _has_food or _is_refine or (_seek and _area_known)
+        # Clarify is now DETERMINISTIC, not LLM-driven (the LLM clarified
+        # specific asks and pick-questions — noisy). Decide the clarify/search/
+        # answer split by rules so it's predictable:
+        from src.services.finder.concierge_planner import CLARIFY_CAP
+        _cc = _as_int(ledger.get("clarify_count")) or 0
+        _vague = vague_clarify(message)
+        if _is_pick_q:
+            # A question about the on-screen place — answer it, never clarify.
+            if out["act"] != "answer_about_place":
+                out = _v3_rules_fallback(message, ledger)
+        elif _vague and not _is_refine and _cc < CLARIFY_CAP:
+            # Genuinely ambiguous craving → ONE narrowing question (V1 behavior).
+            out = {"act": "clarify", "question": _vague[0],
+                   "chips": _vague[1], "register": register}
+        elif out["act"] == "clarify":
+            # LLM tried to clarify a non-vague / capped / refine ask → just search.
+            out = {"act": "search", "query": message,
+                   "area": ledger.get("area") or ctx.get("area"), "register": register}
         if _wants and not _is_pick_q and out["act"] in ("answer_about_place", "chat"):
             # Carry the prior search's food intent so a bare refinement keeps the
             # cuisine ('biryani' + 'a different one' -> still biryani).
@@ -1062,6 +1160,29 @@ async def _run_concierge_v3(message, history, context, device_id, session_id):
                    "area": ledger.get("area") or ctx.get("area"), "register": register}
     except Exception as _e:
         log.warning("v3 search-intent override failed: %s", _e)
+
+    if out["act"] == "clarify":
+        # Recover V1's ask-narrow flow: a vague craving gets ONE narrowing
+        # question + tappable chips. Capped so it never loops — past the cap we
+        # stop asking and search with what we have (the diner's words drive it).
+        from src.services.finder.concierge_planner import CLARIFY_CAP
+        _cc = _as_int(ledger.get("clarify_count")) or 0
+        if _cc < CLARIFY_CAP:
+            yield sse_event("token", {"text": (out.get("question") or "").strip()})
+            yield sse_event("chips", {"chips": [
+                {"label": c, "value": c} for c in (out.get("chips") or [])]})
+            try:
+                await update_ledger(session_id, area=(ledger.get("area")
+                                    or ctx.get("area") or None),
+                                    clarify_count=_cc + 1)
+            except Exception:
+                pass
+            yield sse_event("done", {})
+            yield {"event": "__v3_done__"}
+            return
+        # cap hit → fall through to a search using the raw craving
+        out = {"act": "search", "query": message,
+               "area": ledger.get("area") or ctx.get("area"), "register": register}
 
     if out["act"] == "answer_about_place":
         text = (out.get("text") or "").strip()
@@ -1098,8 +1219,10 @@ async def _run_concierge_v3(message, history, context, device_id, session_id):
     # town?" when the area is already known (live bug 2026-06-13).
     _area = (out.get("area") or "").strip() or (ledger.get("area") or "") or (ctx.get("area") or "")
     try:
+        # A search resolves the craving → reset the clarify counter so a later
+        # fresh vague craving in the same session can narrow again.
         await update_ledger(session_id, area=_area or None, mood=out.get("mood"),
-                            register=register)
+                            register=register, clarify_count=0)
     except Exception:
         pass
     if (out.get("query") or "").strip():
