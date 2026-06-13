@@ -364,9 +364,10 @@ def _to_out(doc: dict) -> RestaurantOut:
     # band is 3-tier); falls back to the Google price_band when un-enriched.
     _tier = attrs.get("price_tier")
     _per = attrs.get("price_per_head_inr")
+    from src.services.finder.name_clean import clean_display_name
     return RestaurantOut(
         slug=doc["finderSlug"],
-        name=doc["name"],
+        name=clean_display_name(doc["name"]),
         area=doc.get("area", ""),
         cuisines=doc.get("cuisines", []),
         priceBand=_TIER_TO_BAND.get(_tier) or doc["priceBand"],
