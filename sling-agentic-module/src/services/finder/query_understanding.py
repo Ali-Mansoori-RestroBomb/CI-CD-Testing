@@ -225,6 +225,28 @@ ACTIVITY_RULES = [
     (r"\btheme(d)?\s+night\b|\bcostume\s+night\b", "themed_night"),
 ]
 
+# Valid Occasion enum (mirror of models.finder.Occasion) + tolerant coercion.
+_OCCASIONS = {"date", "friends", "family", "solo", "drinks", "celebration"}
+_OCCASION_ALIASES = {
+    "networking_crowd": "friends", "after_office_crowd": "friends",
+    "business": "friends", "work": "friends", "office": "friends",
+    "couples": "date", "romantic": "date", "anniversary": "date",
+    "large_groups": "friends", "gang": "friends", "party": "celebration",
+    "birthday": "celebration", "kids": "family", "families": "family",
+}
+
+
+def _coerce_occasion(v):
+    """Map an LLM occasion value onto the valid enum (or None). Prevents an
+    out-of-vocab value from throwing a StructuredQuery validation error."""
+    if not v or not isinstance(v, str):
+        return None
+    v = v.strip().lower()
+    if v in _OCCASIONS:
+        return v
+    return _OCCASION_ALIASES.get(v)
+
+
 # Audience hints → closed vocab tag
 AUDIENCE_RULES = [
     (r"\bnetworking\b", "networking_crowd"),
@@ -1305,7 +1327,12 @@ def _understand_impl(raw: str) -> StructuredQuery:
             mood=merged_mood,
             cuisine=data.get("cuisine") or [],
             budget_band=data.get("budget_band") or "mid",
-            occasion=data.get("occasion"),
+            # Coerce to the valid Occasion enum — cheap models sometimes return
+            # an out-of-vocab value (e.g. 'networking_crowd', a business-dinner
+            # 'networking') which would throw a validation error and dump the
+            # whole parse to rules. Map the common business/work ones to
+            # 'friends', else drop to None.
+            occasion=_coerce_occasion(data.get("occasion")),
             # Fall back to deterministic rules area when the model omits it —
             # area is the most important field and cheap models drop it on
             # Hinglish ("borivali mein...", "dadar mein...").

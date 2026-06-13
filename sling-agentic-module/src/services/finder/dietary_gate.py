@@ -89,9 +89,35 @@ def _dietary_clause(q: StructuredQuery) -> dict | None:
     if "jain" in soft and "jain_available" not in tags:
         tags.append("jain_available")
     tags = [t for t in tags if t]
-    if not tags:
+
+    # Non-veg intent (parser emits 'has_meat_options' / soft 'non-veg').
+    veg_tags = [t for t in tags if t in _VEG_FAMILY]
+    nonveg = ("non-veg" in soft) or ("has_meat_options" in tags)
+
+    # CONFLICT: the diner wants BOTH veg and non-veg (a mixed group, "dono",
+    # "veg aur non-veg dono") → an impossible 'pure-veg AND meat' gate that
+    # no_matches. They want everything → drop the dietary filter entirely.
+    if veg_tags and nonveg:
         return None
-    return {"$and": [_one_tag_or(t) for t in tags]}
+
+    if veg_tags:
+        return {"$and": [_one_tag_or(t) for t in veg_tags]}
+
+    # Non-veg ONLY: don't build a sparse 'has_meat_options' strict gate — it
+    # empties in veg-heavy areas and relaxes back to a VEG place ("non veg" ->
+    # "Suvedyam Veg Kitchen"). Respect the asymmetry: no positive tag required,
+    # just EXCLUDE pure-veg places so a meat ask never lands on a veg spot. The
+    # `nonveg` retrieval bias (retrieval_map) supplies the positive pull.
+    if nonveg:
+        return {"$nor": [
+            {"cuisines": {"$elemMatch": {"$regex": r"pure\s*veg|(?<!non[\s-])vegetarian", "$options": "i"}}},
+            {"name": {"$regex": r"pure\s*veg|veg kitchen|shudh|sattvic|udupi", "$options": "i"}},
+            {"attributes.dietary_nuance": "pure_veg"},
+            # also exclude not-a-meal places — a non-veg ask is for food, not a
+            # donut/ice-cream/juice spot ("non veg" → "Dazed Donuts").
+            {"cuisines": {"$elemMatch": {"$regex": r"dessert|donut|doughnut|ice\s*cream|bakery|cake|sweet|juice|patisserie", "$options": "i"}}},
+        ]}
+    return None
 
 
 import re
