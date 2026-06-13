@@ -69,8 +69,10 @@ def test_empty_string_returns_none():
 
 
 def test_none_like_intent_returns_none():
-    # Explicit alias sentinel (sushi → None) should also return None
-    assert enrichment_or_clause("sushi") is None
+    # An intent with no table entry and no alias returns None (sushi/ramen now
+    # map to 'japanese' — use genuinely unmapped cuisines).
+    assert enrichment_or_clause("fondue") is None
+    assert enrichment_or_clause("ethiopian") is None
 
 
 # ── Spec test 3 — vocabulary-honesty: every serves_as / derived value ─────────

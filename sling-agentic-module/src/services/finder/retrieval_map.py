@@ -354,6 +354,38 @@ _TABLE: dict[str, dict] = {
         ]
     },
 
+    # ── Japanese / sushi / ramen ─────────────────────────────────────────
+    "japanese": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"japanese|sushi|ramen|izakaya|asian",
+                "$options": "i",
+            }}},
+            {"attributes.derived.categories": {"$in": []}},  # no japanese derived-cat in vocab
+            {"attributes.signature_dishes": {"$elemMatch": {
+                "$regex": r"sushi|ramen|sashimi|maki|tempura|gyoza|donburi",
+                "$options": "i",
+            }}},
+            {"name": {"$regex": r"sushi|ramen|izakaya|japan|wasabi|teppan|nori", "$options": "i"}},
+        ]
+    },
+
+    # ── Pan-Asian / Chinese / Thai / Korean / momos ──────────────────────
+    "asian": {
+        "$or": [
+            {"cuisines": {"$elemMatch": {
+                "$regex": r"asian|chinese|thai|korean|vietnamese|oriental|pan[\s-]?asian|tibetan|momo",
+                "$options": "i",
+            }}},
+            {"attributes.derived.categories": {"$in": ["street_food"]}},
+            {"attributes.signature_dishes": {"$elemMatch": {
+                "$regex": r"momos|dim\s*sum|dumpling|noodle|ramen|pad\s*thai|kimchi|bao",
+                "$options": "i",
+            }}},
+            {"name": {"$regex": r"asian|chinese|thai|korean|wok|momo|dragon|panda|bistro", "$options": "i"}},
+        ]
+    },
+
     # ── Juice / smoothie ─────────────────────────────────────────────────
     "juice": {
         "$or": [
@@ -403,10 +435,15 @@ _ALIASES: dict[str, str] = {
     "falooda":     "ice cream",
     "waffle":      "dessert",
     "waffles":     "dessert",
-    "sushi":       None,   # handled by cuisine_tokens → no filter injection
-    "ramen":       None,
-    "dim sum":     None,
-    "momos":       None,
+    "sushi":       "japanese",
+    "ramen":       "japanese",
+    "izakaya":     "japanese",
+    "dim sum":     "asian",
+    "momos":       "asian",
+    "dumplings":   "asian",
+    "thai":        "asian",
+    "korean":      "asian",
+    "pan asian":   "asian",
 }
 
 

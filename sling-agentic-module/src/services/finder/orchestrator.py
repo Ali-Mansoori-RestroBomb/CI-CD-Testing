@@ -557,7 +557,7 @@ _NON_RESTAURANT_SERVICE_RE = re.compile(
     # Python-backstop ONLY — combos like "Fun Dining & Banquets" keep their
     # real eatery cuisine and survive.
     r"tiffin|dabba|\bcater(?:er|ing)|banquet|party (?:service|hall|lawn)|"
-    r"wedding|event venue|marriage", re.IGNORECASE
+    r"wedding|event venue|marriage|meal delivery|home delivery", re.IGNORECASE
 )
 
 
