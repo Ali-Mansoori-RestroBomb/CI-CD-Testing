@@ -1757,6 +1757,20 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
             }
             _judge_reasons = _reasons_by_slug or None
 
+    # Near-me proximity ordering (hotfix 2026-06-14): for an AREA-LESS query with
+    # coords, the diner asked for what's NEAREST — order the served list by
+    # proximity BAND first (5m → 30m → 70m → 100m → 150m → 200m → onwards) with
+    # quality breaking ties WITHIN a band. Runs AFTER the judge so proximity is
+    # authoritative for near-me; named-area queries are untouched (they rank by
+    # quality/relevance within the chosen area). Stable on score as tiebreak.
+    if (_os.environ.get("FINDER_RANKING_V3") == "1" and not q.area
+            and req.context.lat is not None and req.context.lng is not None and ranked):
+        from src.services.finder.scoring import proximity_band_index
+        ranked.sort(key=lambda d: (
+            proximity_band_index((d.get("_score") or {}).get("distance_km")),
+            -((d.get("_score") or {}).get("score") or 0.0),
+        ))
+
     top = ranked[0]
     top_score_val = top["_score"]["score"]
 
@@ -1798,9 +1812,19 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
         and req.resultBand == 0
         and _query_specificity(q) >= 0.85
     )
+    # Near-me (area-less + coords): the served list is already proximity-sorted
+    # (nearest-band first). Take it AS-IS — hero = nearest, backups = next
+    # nearest — no rotation/diversity, which would scramble the proximity order
+    # the diner explicitly asked for (hotfix 2026-06-14).
+    _nearme_order = (
+        _os.environ.get("FINDER_RANKING_V3") == "1"
+        and req.resultBand == 0
+        and not q.area
+        and req.context.lat is not None and req.context.lng is not None
+    )
     if _os.environ.get("FINDER_RANKING_V2") == "1":
         from src.services.finder.ranking.assemble import tier_label
-        if _deterministic_hero:
+        if _deterministic_hero or _nearme_order:
             pick = ranked[0]
             _shown5 = ranked[:5]
         else:

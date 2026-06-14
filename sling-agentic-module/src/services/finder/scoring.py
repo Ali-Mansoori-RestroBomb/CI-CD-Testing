@@ -361,11 +361,49 @@ NEGATIVE_SIGNAL_PENALTY = -1.5
 # high-trust far places (Thane biryani) beat close mediocre places when
 # user was at Borivali. Steepened to -1.0/km AND added hard radius cutoff
 # in orchestrator.build_base_filter for area-less queries.
-DISTANCE_NEAR_BOOST = 1.0       # within 1km
+DISTANCE_NEAR_BOOST = 1.0       # within 1km (legacy; superseded by _PROXIMITY_BANDS)
 DISTANCE_NEUTRAL_KM = 3.0       # tolerance — no penalty under this
 DISTANCE_FAR_PENALTY_PER_KM = -1.0
 DISTANCE_MAX_PENALTY = -6.0     # cap so distance can't dominate quality
 DISTANCE_HARD_RADIUS_KM = 8.0   # area-less queries hard-exclude beyond this
+
+# Graduated near-me proximity preference (hotfix 2026-06-14). For area-LESS
+# "near me" queries the old code gave a FLAT +1.0 to everything within 1km, so
+# a place 5 m away and one 900 m away scored identically — quality alone broke
+# the tie and the truly-nearest spot rarely won. Now the closest band scores
+# highest and quality only breaks ties WITHIN a band. Bands in km, descending:
+# 5 m → 30 m → 70 m → 100 m → 150 m → 200 m → (taper to 1 km). The boost ladder
+# is wide enough to dominate the typical quality spread among nearby places, so
+# proximity leads for near-me. Only applies when the diner shared coords AND did
+# not name an area (situational.py zeros it for named-area queries).
+_PROXIMITY_BANDS = (
+    (0.005, 3.0),   # ≤ 5 m   — you're at the door
+    (0.030, 2.5),   # ≤ 30 m
+    (0.070, 2.0),   # ≤ 70 m
+    (0.100, 1.6),   # ≤ 100 m
+    (0.150, 1.3),   # ≤ 150 m
+    (0.200, 1.0),   # ≤ 200 m
+    (1.000, 0.5),   # ≤ 1 km  — taper for "still nearby"
+)
+
+
+# Fine close-range bands (the diner's spec) + coarse ~200m buckets onwards, so
+# near-me stays nearest-first across the WHOLE range (never a 2.8km pick above a
+# 1.1km one) while quality only breaks ties WITHIN a band.
+_SORT_FINE_BANDS_KM = (0.005, 0.030, 0.070, 0.100, 0.150, 0.200)
+_SORT_COARSE_BUCKET_KM = 0.200  # ~200m buckets beyond the fine range
+
+
+def proximity_band_index(distance_km: float | None) -> int:
+    """Lower = closer. ≤5m=0, ≤30m=1, ≤70m=2, ≤100m=3, ≤150m=4, ≤200m=5, then
+    ~200m buckets onwards (continuous nearest-first); unknown distance sorts
+    last. Used to sort area-less 'near me' results nearest-band-first."""
+    if distance_km is None:
+        return 10_000
+    for i, radius_km in enumerate(_SORT_FINE_BANDS_KM):
+        if distance_km < radius_km:
+            return i
+    return len(_SORT_FINE_BANDS_KM) + int(distance_km / _SORT_COARSE_BUCKET_KM)
 
 # ── P0.2 (2026-06-01) — Occasion vibe fit weight ──────────────────────────────
 # Additive post-confidence term keyed on q.occasion (the "date"/"celebration"/
@@ -959,9 +997,9 @@ def _distance_factor(doc: dict, user_lat: float | None, user_lng: float | None) 
     score component (positive = boost, negative = penalty) and distance_km
     is the haversine distance (or None when unknown).
 
-    Formula (v3.2b calibration — see the DISTANCE_* constants above; this
-    intentionally diverges from the original v0 spec which used -0.5/km):
-      0 <= d < 1km    → +1.0   (DISTANCE_NEAR_BOOST)
+    Formula (2026-06-14 graduated near-me — see _PROXIMITY_BANDS above):
+      d < 5m/30m/70m/100m/150m/200m → +3.0/2.5/2.0/1.6/1.3/1.0 (closest wins)
+      200m <= d < 1km → +0.5   (still nearby, tapered)
       1 <= d < 3km    → 0       (within DISTANCE_NEUTRAL_KM)
       3 <= d         → -1.0 × (d - 3), capped at -6.0  (DISTANCE_MAX_PENALTY)
     Area-less queries also hard-exclude beyond 8km at the Mongo-filter level.
@@ -983,8 +1021,9 @@ def _distance_factor(doc: dict, user_lat: float | None, user_lng: float | None) 
 
     d_km = _haversine_km(user_lat, user_lng, lat, lng)
 
-    if d_km < 1.0:
-        return DISTANCE_NEAR_BOOST, d_km
+    for radius_km, boost in _PROXIMITY_BANDS:
+        if d_km < radius_km:
+            return boost, d_km
     if d_km < DISTANCE_NEUTRAL_KM:
         return 0.0, d_km
     raw_penalty = DISTANCE_FAR_PENALTY_PER_KM * (d_km - DISTANCE_NEUTRAL_KM)

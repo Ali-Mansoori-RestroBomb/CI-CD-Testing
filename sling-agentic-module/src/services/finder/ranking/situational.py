@@ -5,8 +5,10 @@ from src.models.finder import StructuredQuery
 from src.services.finder.scoring import _distance_factor, _first_party_lift
 from src.services.finder.calendar import current_festival, festival_boost_for_doc
 
-SITUATIONAL_CAP = 2.0  # keep situational a nudge, never a dominator (conservative
-#                        pre-shadow default; re-tune against real traffic)
+SITUATIONAL_CAP = 3.0  # raised 2.0->3.0 (2026-06-14) so the graduated near-me
+#                        proximity ladder (_PROXIMITY_BANDS, up to +3.0 at ≤5 m)
+#                        isn't clipped — for "near me" we WANT the nearest spot
+#                        to lead. festival/first-party stay small nudges.
 
 
 def situational(doc: dict, q: StructuredQuery, lat: float | None, lng: float | None) -> float:
