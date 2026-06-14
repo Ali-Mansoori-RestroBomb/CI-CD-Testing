@@ -1520,8 +1520,20 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
         base_filter = relax_distance(base_filter, req.context.lat, req.context.lng, followup_radius_km)
         relaxed_steps.append(f"search widened to {int(followup_radius_km)}km")
     search_filter = _exclude_seen(base_filter, followup_seen)
+    _prio = _prioritize_clause(q)
+    # Vague near-me ("good food near me" — no cuisine/dish, so no prioritize
+    # clause): the 100-doc natural-order fetch over the 8km box (~6k docs in
+    # dense Kandivali) missed the actually-nearest places, so the proximity sort
+    # had nothing close to order (hotfix 2026-06-14). Tighten the box to 2.5km
+    # and fetch the FULL nearby pool so the truly-closest spot can lead. Cuisine
+    # near-me is unaffected (its prioritize clause already pulls matches in).
+    _fetch_limit = 100
+    if (_prio is None and not q.area
+            and req.context.lat is not None and req.context.lng is not None):
+        search_filter = relax_distance(search_filter, req.context.lat, req.context.lng, 2.5)
+        _fetch_limit = 2000
     docs = await _find_with_filter(
-        db, search_filter, limit=100, prioritize_clause=_prioritize_clause(q),
+        db, search_filter, limit=_fetch_limit, prioritize_clause=_prio,
     )
     docs = [d for d in docs if _is_food_doc(d)]
     # If excluding everything we've shown empties the pool, allow repeats rather
