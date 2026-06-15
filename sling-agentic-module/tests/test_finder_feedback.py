@@ -51,6 +51,7 @@ def test_feedback_tag_increments_score(mock_sb):
 
 
 @patch("src.services.finder.feedback._sb")
+@patch.dict("os.environ", {"FINDER_ANALYTICS_STORE": "supabase"})
 def test_score_endpoint_returns_counts(mock_sb):
     fake = MagicMock()
     fake.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [{"id": "u-1", "score": 12}]

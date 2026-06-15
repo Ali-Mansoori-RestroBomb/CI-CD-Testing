@@ -125,6 +125,10 @@ async def feedback(
 async def score(x_finder_device_id: str | None = Header(default=None)):
     if not x_finder_device_id:
         raise HTTPException(status_code=400, detail="X-Finder-Device-Id required")
+    from src.services.finder import analytics_store
+    if analytics_store.store_backend() == "mongo":
+        from src.services.finder.feedback import get_score_async
+        return await get_score_async(x_finder_device_id)
     return score_svc(x_finder_device_id)
 
 
@@ -513,11 +517,9 @@ async def claim_link_click(
     # Fire-and-forget: record the click event (best-effort, never blocks redirect)
     async def _record_click():
         try:
-            from src.services.finder.events import record_events_sync
+            from src.services.finder import analytics_store
             now = datetime.now(timezone.utc).isoformat()
-            await asyncio.to_thread(
-                record_events_sync,
-                [{
+            await analytics_store.record_events([{
                     "device_id":       None,
                     "session_id":      None,
                     "viewer_id":       None,
@@ -531,8 +533,7 @@ async def claim_link_click(
                     "props":           {"receipt_id": receipt_id},
                     "source":          "claim",
                     "created_at":      now,
-                }],
-            )
+                }])
         except Exception:
             pass  # analytics must never break the redirect
 
@@ -606,11 +607,9 @@ async def claim_start(receipt_id: str):
     # Emit event fire-and-forget
     async def _emit():
         try:
-            from src.services.finder.events import record_events_sync
+            from src.services.finder import analytics_store
             now = datetime.now(timezone.utc).isoformat()
-            await asyncio.to_thread(
-                record_events_sync,
-                [{
+            await analytics_store.record_events([{
                     "device_id":       None,
                     "session_id":      None,
                     "viewer_id":       None,
@@ -624,8 +623,7 @@ async def claim_start(receipt_id: str):
                     "props":           {"receipt_id": receipt_id},
                     "source":          "claim",
                     "created_at":      now,
-                }],
-            )
+                }])
         except Exception:
             pass
 
@@ -688,11 +686,9 @@ async def claim_complete(receipt_id: str, body: _ClaimCompleteBody):
     # Emit event fire-and-forget (no PII in props — DPDP)
     async def _emit():
         try:
-            from src.services.finder.events import record_events_sync
+            from src.services.finder import analytics_store
             now = datetime.now(timezone.utc).isoformat()
-            await asyncio.to_thread(
-                record_events_sync,
-                [{
+            await analytics_store.record_events([{
                     "device_id":       None,
                     "session_id":      None,
                     "viewer_id":       None,
@@ -709,8 +705,7 @@ async def claim_complete(receipt_id: str, body: _ClaimCompleteBody):
                     },
                     "source":          "claim",
                     "created_at":      datetime.now(timezone.utc).isoformat(),
-                }],
-            )
+                }])
         except Exception:
             pass
 

@@ -41,6 +41,24 @@ async def test_overview_shape(fakedb):
 
 
 @pytest.mark.asyncio
+async def test_overview_parses_real_facet_shape(fakedb):
+    # The real Mongo $facet output nests each metric as a LIST (e.g. dau=[{"n":5}]).
+    # overview_agg must PARSE this, not pass it through (the stub-passthrough guard
+    # must only fire for the flat int-shaped test fixture).
+    fakedb[A.EVENTS]._agg_result = [{
+        "dau": [{"n": 5}], "wau": [{"n": 12}], "mau": [{"n": 30}],
+        "total_users": [{"n": 30}], "returning": [{"n": 4}],
+        "sessions": [{"sessions": 18, "avgLen": 90.0, "avgSearch": 3.2}],
+        "funnel": [{"search": 40, "viewed": 25, "im_going": 3, "went": 1}],
+    }]
+    out = await insights.overview(30)
+    assert out["dau"] == 5 and out["mau"] == 30 and out["returning_users"] == 4
+    assert out["sessions"] == 18 and out["avg_searches_per_session"] == 3.2
+    assert out["funnel"] == {"search": 40, "viewed": 25, "im_going": 3, "went": 1}
+    assert "n" not in str(out["dau"])     # parsed to int, not raw [{"n":5}]
+
+
+@pytest.mark.asyncio
 async def test_view_count(fakedb):
     fakedb[A.EVENTS]._count = 17
     assert await insights.view_count(7) == 17

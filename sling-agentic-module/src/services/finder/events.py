@@ -51,7 +51,15 @@ def emit_miss(event_type: str, query: str | None = None, props: dict | None = No
         "result_position": None, "props": props or {}, "source": "server",
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
+    # Route to whichever backend the flag selects. Both writers are sync (this
+    # runs on a daemon thread off the hot path), so we can't await motor here —
+    # the mongo path uses analytics_store's pymongo singleton.
+    from src.services.finder import analytics_store
+    if analytics_store.store_backend() == "mongo":
+        target = analytics_store.record_events_mongo_sync
+    else:
+        target = record_events_sync
     try:
-        threading.Thread(target=record_events_sync, args=([row],), daemon=True).start()
+        threading.Thread(target=target, args=([row],), daemon=True).start()
     except Exception:
         pass

@@ -35,9 +35,11 @@ def build_poll_option_impression_rows(*, code, slugs):
 async def emit_poll_events(rows):
     if not rows:
         return
-    import asyncio
-    from src.services.finder.events import record_events_sync
+    # Route through analytics_store so these land in whichever backend the flag
+    # selects (Mongo by default). record_events() normalizes the snake_case rows
+    # above to camelCase and, under supabase, falls back to record_events_sync.
+    from src.services.finder import analytics_store
     try:
-        await asyncio.to_thread(record_events_sync, rows)
+        await analytics_store.record_events(rows)
     except Exception:
         pass

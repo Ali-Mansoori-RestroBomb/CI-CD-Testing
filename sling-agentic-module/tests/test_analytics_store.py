@@ -124,6 +124,21 @@ async def test_tag_counts_30d(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_device_score_summary(monkeypatch):
+    db = FakeDB()
+    db._c[A.FEEDBACK] = AggColl([{"_id": "tag", "n": 3}, {"_id": "share", "n": 2}])
+    monkeypatch.setattr(A, "_db", lambda: db)
+    out = await A.device_score_summary("d1")
+    assert out["tag"] == 3 and out["share"] == 2 and out["return"] == 0
+    assert out["score"] == 5            # running score = total feedback rows
+
+
+@pytest.mark.asyncio
+async def test_device_score_summary_empty_device():
+    assert (await A.device_score_summary(""))["score"] == 0
+
+
+@pytest.mark.asyncio
 async def test_prefetch_first_party_mongo_populates_cache(monkeypatch):
     from src.services.finder import scoring
     db = FakeDB()

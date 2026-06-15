@@ -113,18 +113,52 @@ async def record_events(rows: list[dict]) -> int:
         import asyncio
         return await asyncio.to_thread(record_events_sync, rows)
     db = _db()
+    docs = _prepare_event_docs(rows)
+    try:
+        res = await db[EVENTS].insert_many(docs, ordered=False)
+        return len(res.inserted_ids)
+    except Exception as e:
+        log.warning("record_events failed: %s", e)
+        return 0
+
+
+def _prepare_event_docs(rows: list[dict]) -> list[dict]:
+    """Normalize snake_case→camelCase, stamp createdAt, tag unknown types.
+    Shared by the async writer and the sync (daemon-thread) writer."""
     now = _now()
-    rows = [_normalize_event(r) for r in rows]
-    for r in rows:
+    out = [_normalize_event(r) for r in rows]
+    for r in out:
         r.setdefault("createdAt", now)
         r.setdefault("props", {})
         if r.get("eventType") not in KNOWN_EVENT_TYPES:
             r["props"] = {**(r.get("props") or {}), "unknown_type": True}
+    return out
+
+
+_mongo_sync_client = None
+
+
+def record_events_mongo_sync(rows: list[dict]) -> int:
+    """Sync Mongo insert for fire-and-forget miss signals emitted from daemon
+    threads (the only paths that can't await motor). Uses a pymongo singleton.
+    Returns count written, 0 on any failure (analytics must never raise)."""
+    global _mongo_sync_client
+    if not rows:
+        return 0
     try:
-        res = await db[EVENTS].insert_many(rows, ordered=False)
-        return len(res.inserted_ids)
+        docs = _prepare_event_docs(rows)
+        if _mongo_sync_client is None:
+            from pymongo import MongoClient
+            from src.config.settings import settings
+            kwargs = {"serverSelectionTimeoutMS": 5000}
+            if getattr(settings, "mongodb_tls_skip_verify", False):
+                kwargs["tlsAllowInvalidCertificates"] = True
+            _mongo_sync_client = MongoClient(settings.mongodb_uri, **kwargs)
+        db = _mongo_sync_client.get_default_database()
+        db[EVENTS].insert_many(docs, ordered=False)
+        return len(docs)
     except Exception as e:
-        log.warning("record_events failed: %s", e)
+        log.warning("record_events_mongo_sync failed: %s", e)
         return 0
 
 
@@ -169,8 +203,11 @@ async def overview_agg(days: int) -> dict:
     ]
     rows = await db[EVENTS].aggregate(pipeline).to_list(1)
     f = rows[0] if rows else {}
-    # pre-shaped test stub passthrough (unit tests inject the final facet dict)
-    if rows and isinstance(rows[0], dict) and "dau" in rows[0]:
+    # pre-shaped test stub passthrough (unit tests inject the final flat dict,
+    # where dau is an int). The real $facet output has dau as a LIST
+    # ([{"n": 5}] or []), so guard on the value type — NOT key presence, which
+    # is always true for the facet doc and would skip parsing in production.
+    if rows and isinstance(rows[0], dict) and isinstance(rows[0].get("dau"), int):
         return {**rows[0], "days": days}
     def _n(key):
         v = f.get(key) or []
@@ -315,6 +352,29 @@ async def submit_feedback(device_id, restaurant_id, occasion, type_, *,
     except Exception as e:
         log.warning("submit_feedback failed: %s", e)
         return False
+
+
+async def device_score_summary(device_id: str) -> dict:
+    """Running score + per-type counts for a device's own feedback rows.
+    The running score is the device's distinct feedback-row count — same
+    monotonic convention submit_feedback_async returns as newScore (we don't
+    keep a precomputed users.score column in Mongo). {0,...} on failure."""
+    out = {"score": 0, "tag": 0, "share": 0, "return": 0}
+    if not device_id:
+        return out
+    db = _db()
+    try:
+        rows = await db[FEEDBACK].aggregate([
+            {"$match": {"deviceId": device_id}},
+            {"$group": {"_id": "$type", "n": {"$sum": 1}}},
+        ]).to_list(20)
+        for r in rows:
+            out[r["_id"]] = r["n"]
+        out["score"] = sum(r["n"] for r in rows)
+        return out
+    except Exception as e:
+        log.warning("device_score_summary failed: %s", e)
+        return out
 
 
 async def feedback_count_for_restaurant(restaurant_id: str, type_: str | None = None) -> int:

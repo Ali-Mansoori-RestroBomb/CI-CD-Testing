@@ -126,6 +126,20 @@ async def submit_feedback_async(req: FeedbackRequest, device_id: str, user_id: s
     return FeedbackResponse(ok=True, newScore=count)
 
 
+async def get_score_async(device_id: str) -> ScoreResponse:
+    """Mongo-backed score read (flag-gated; store_backend()=='mongo').
+    Mirrors get_score's shape from the device's own feedback rows — avoids the
+    empty Supabase finder_users table (and orphaned _ensure_user inserts)."""
+    from src.services.finder import analytics_store
+    s = await analytics_store.device_score_summary(device_id)
+    return ScoreResponse(
+        score=s["score"],
+        tagCount=s["tag"],
+        shareCount=s["share"],
+        returnCount=s["return"],
+    )
+
+
 def get_score(device_id: str) -> ScoreResponse:
     sb = _sb()
     user_id, score = _ensure_user(device_id)
