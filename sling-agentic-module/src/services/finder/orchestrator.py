@@ -1369,6 +1369,17 @@ def _build_reclog_payload(device_id, session_id, q, candidates, pick_slug,
     return payload
 
 
+def _reclog_to_mongo(p: dict) -> dict:
+    return {
+        "deviceId": p.get("device_id"), "sessionId": p.get("session_id"),
+        "queryStruct": p.get("query_struct"), "language": p.get("language"),
+        "rawQuery": p.get("raw_query"), "candidateIds": p.get("candidate_ids"),
+        "chosenId": p.get("chosen_id"), "backupIds": p.get("backup_ids"),
+        "scores": p.get("scores"), "confidence": p.get("confidence"),
+        "noMatch": bool(p.get("no_match")),
+    }
+
+
 async def _log_recommendation(
     device_id: str,
     q: StructuredQuery,
@@ -1385,6 +1396,9 @@ async def _log_recommendation(
         device_id, session_id, q, candidates, pick_slug,
         backup_slugs, scores, confidence, no_match,
     )
+    from src.services.finder import analytics_store
+    if analytics_store.store_backend() == "mongo":
+        return await analytics_store.log_recommendation(_reclog_to_mongo(payload))
     return await asyncio.to_thread(_log_recommendation_sync, device_id, payload)
 
 

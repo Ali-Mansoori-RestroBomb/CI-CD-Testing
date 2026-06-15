@@ -61,3 +61,16 @@ async def test_record_events_inserts_with_createdat(fakedb):
 @pytest.mark.asyncio
 async def test_record_events_empty_is_noop(fakedb):
     assert await A.record_events([]) == 0
+
+
+@pytest.mark.asyncio
+async def test_log_recommendation_inserts(fakedb):
+    rid = await A.log_recommendation({
+        "deviceId": "d1", "sessionId": "s1", "rawQuery": "biryani",
+        "queryStruct": {"area": "Bandra", "cuisine_tokens": ["biryani"]},
+        "confidence": "public-only", "noMatch": False,
+        "candidateIds": ["r1", "r2"], "chosenId": "r1", "backupIds": ["r2"], "scores": {},
+    })
+    assert rid is not None
+    doc = fakedb[A.RECLOG].docs[0]
+    assert doc["rawQuery"] == "biryani" and "createdAt" in doc

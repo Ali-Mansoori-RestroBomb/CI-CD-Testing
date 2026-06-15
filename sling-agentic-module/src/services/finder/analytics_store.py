@@ -73,3 +73,19 @@ async def record_events(rows: list[dict]) -> int:
     except Exception as e:
         log.warning("record_events failed: %s", e)
         return 0
+
+
+async def log_recommendation(payload: dict):
+    """Insert one finder_recommendation_log row. Returns the doc's id (or None)."""
+    if store_backend() == "supabase":
+        return 0  # legacy Supabase path handled by the old orchestrator code
+    db = _db()
+    payload = dict(payload)
+    payload.setdefault("createdAt", _now())
+    payload.setdefault("noMatch", bool(payload.get("noMatch")))
+    try:
+        res = await db[RECLOG].insert_one(payload)
+        return res.inserted_id
+    except Exception as e:
+        log.warning("log_recommendation failed: %s", e)
+        return None
