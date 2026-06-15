@@ -25,7 +25,12 @@ def view_count(days: int = 30) -> int:
         return 0
 
 
-def overview(days: int = 30):          return _rpc("finder_fn_overview", days)
+async def overview(days: int = 30):
+    from src.services.finder import analytics_store
+    if analytics_store.store_backend() == "supabase":
+        return _rpc("finder_fn_overview", days)   # legacy path behind the flag
+    return await analytics_store.overview_agg(days)
+
 def demand_gap(days: int = 30):        return _rpc("finder_fn_demand_gap", days)
 def restaurant_demand(days: int = 30): return _rpc("finder_fn_restaurant_demand", days)
 def search_intel(days: int = 30):      return _rpc("finder_fn_search_intel", days)

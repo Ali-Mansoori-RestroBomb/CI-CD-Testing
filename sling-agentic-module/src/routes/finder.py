@@ -227,7 +227,7 @@ def _days(days: int) -> int:
 
 @router.get("/admin/overview", dependencies=[Depends(_require_admin)])
 async def admin_overview(days: int = 30):
-    return _insights.overview(_days(days))
+    return await _insights.overview(_days(days))
 
 @router.get("/admin/demand-gap", dependencies=[Depends(_require_admin)])
 async def admin_demand_gap(days: int = 30):
