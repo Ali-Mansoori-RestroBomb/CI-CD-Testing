@@ -38,3 +38,19 @@ async def test_overview_shape(fakedb):
     }]
     out = await insights.overview(30)
     assert out["dau"] == 5 and out["funnel"]["viewed"] == 25 and out["days"] == 30
+
+
+@pytest.mark.asyncio
+async def test_view_count(fakedb):
+    fakedb[A.EVENTS]._count = 17
+    assert await insights.view_count(7) == 17
+
+
+@pytest.mark.asyncio
+async def test_restaurant_demand(fakedb):
+    fakedb[A.EVENTS]._agg_result = [
+        {"_id": "r1", "viewed": 10, "im_going": 2, "went": 1},
+        {"_id": "r2", "viewed": 4, "im_going": 0, "went": 0},
+    ]
+    rows = await insights.restaurant_demand(30)
+    assert rows[0]["restaurant_id"] == "r1" and rows[0]["viewed"] == 10

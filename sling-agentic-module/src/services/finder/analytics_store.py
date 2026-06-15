@@ -190,6 +190,46 @@ async def overview_agg(days: int) -> dict:
     }
 
 
+async def view_count_agg(days: int) -> int:
+    db = _db()
+    return await db[EVENTS].count_documents(
+        {"eventType": "restaurant_viewed", "createdAt": {"$gte": _since(days)}})
+
+
+async def restaurant_demand_agg(days: int) -> list[dict]:
+    db = _db()
+    pipeline = [
+        {"$match": {"createdAt": {"$gte": _since(days)}, "restaurantId": {"$ne": None}}},
+        {"$group": {"_id": "$restaurantId",
+                    "viewed": {"$sum": {"$cond": [{"$eq": ["$eventType", "restaurant_viewed"]}, 1, 0]}},
+                    "im_going": {"$sum": {"$cond": [{"$eq": ["$eventType", "im_going"]}, 1, 0]}},
+                    "went": {"$sum": {"$cond": [{"$eq": ["$eventType", "i_went_here"]}, 1, 0]}}}},
+        {"$sort": {"went": -1, "im_going": -1, "viewed": -1}}, {"$limit": 500},
+    ]
+    rows = await db[EVENTS].aggregate(pipeline).to_list(500)
+    return [{"restaurant_id": r["_id"], "viewed": r["viewed"],
+             "im_going": r["im_going"], "went": r["went"]} for r in rows]
+
+
+async def concierge_group_agg(days: int) -> dict:
+    db = _db()
+    types = ["concierge_opened", "concierge_message", "concierge_pick", "concierge_reject",
+             "group_start", "group_created", "group_joined", "group_voted", "group_decided", "group_solved"]
+    pipeline = [
+        {"$match": {"createdAt": {"$gte": _since(days)}, "eventType": {"$in": types}}},
+        {"$group": {"_id": "$eventType", "n": {"$sum": 1}}},
+    ]
+    rows = await db[EVENTS].aggregate(pipeline).to_list(50)
+    c = {r["_id"]: r["n"] for r in rows}
+    return {
+        "concierge": {"opened": c.get("concierge_opened", 0), "message": c.get("concierge_message", 0),
+                      "pick": c.get("concierge_pick", 0), "reject": c.get("concierge_reject", 0)},
+        "group": {"start": c.get("group_start", 0), "created": c.get("group_created", 0),
+                  "joined": c.get("group_joined", 0), "voted": c.get("group_voted", 0),
+                  "decided": c.get("group_decided", 0), "solved": c.get("group_solved", 0)},
+    }
+
+
 async def log_recommendation(payload: dict):
     """Insert one finder_recommendation_log row. Returns the doc's id (or None)."""
     if store_backend() == "supabase":

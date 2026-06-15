@@ -235,7 +235,7 @@ async def admin_demand_gap(days: int = 30):
 
 @router.get("/admin/restaurant-demand", dependencies=[Depends(_require_admin)])
 async def admin_restaurant_demand(days: int = 30):
-    return {"rows": _insights.restaurant_demand(_days(days))}
+    return {"rows": await _insights.restaurant_demand(_days(days))}
 
 @router.get("/admin/search-intel", dependencies=[Depends(_require_admin)])
 async def admin_search_intel(days: int = 30):
@@ -243,7 +243,7 @@ async def admin_search_intel(days: int = 30):
 
 @router.get("/admin/concierge-group", dependencies=[Depends(_require_admin)])
 async def admin_concierge_group(days: int = 30):
-    return _insights.concierge_group(_days(days))
+    return await _insights.concierge_group(_days(days))
 
 
 @router.get("/admin/funnel", dependencies=[Depends(_require_admin)])
@@ -253,7 +253,7 @@ async def admin_funnel(days: int = 30):
     from src.services.finder import intents
     d = _days(days)
     counts = await intents.funnel_totals(d)
-    counts["viewed"] = await asyncio.to_thread(_insights.view_count, d)
+    counts["viewed"] = await _insights.view_count(d)
     v, g, w, t = counts["viewed"], counts["going"], counts["went"], counts["tagged"]
     counts["rates"] = {
         "view_to_going": round(g / v, 4) if v else 0.0,

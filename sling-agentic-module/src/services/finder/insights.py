@@ -13,16 +13,18 @@ def _rpc(fn: str, days: int):
         return {"error": str(e)}
 
 
-def view_count(days: int = 30) -> int:
+async def view_count(days: int = 30) -> int:
     """restaurant_viewed events over the window — top of the visit funnel."""
-    from datetime import datetime, timezone, timedelta
-    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-    try:
-        res = (_sb().table("finder_events").select("id", count="exact")
-               .eq("event_type", "restaurant_viewed").gte("created_at", since).execute())
-        return res.count or 0
-    except Exception:
-        return 0
+    from src.services.finder import analytics_store
+    if analytics_store.store_backend() == "supabase":
+        from datetime import datetime, timezone, timedelta
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        try:
+            return (_sb().table("finder_events").select("id", count="exact")
+                    .eq("event_type", "restaurant_viewed").gte("created_at", since).execute()).count or 0
+        except Exception:
+            return 0
+    return await analytics_store.view_count_agg(days)
 
 
 async def overview(days: int = 30):
@@ -32,6 +34,18 @@ async def overview(days: int = 30):
     return await analytics_store.overview_agg(days)
 
 def demand_gap(days: int = 30):        return _rpc("finder_fn_demand_gap", days)
-def restaurant_demand(days: int = 30): return _rpc("finder_fn_restaurant_demand", days)
 def search_intel(days: int = 30):      return _rpc("finder_fn_search_intel", days)
-def concierge_group(days: int = 30):   return _rpc("finder_fn_concierge_group", days)
+
+
+async def restaurant_demand(days: int = 30):
+    from src.services.finder import analytics_store
+    if analytics_store.store_backend() == "supabase":
+        return _rpc("finder_fn_restaurant_demand", days)
+    return await analytics_store.restaurant_demand_agg(days)
+
+
+async def concierge_group(days: int = 30):
+    from src.services.finder import analytics_store
+    if analytics_store.store_backend() == "supabase":
+        return _rpc("finder_fn_concierge_group", days)
+    return await analytics_store.concierge_group_agg(days)
