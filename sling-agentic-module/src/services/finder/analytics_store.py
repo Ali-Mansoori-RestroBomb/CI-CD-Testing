@@ -84,6 +84,25 @@ async def ensure_indexes() -> None:
         log.warning("analytics ensure_indexes failed: %s", e)
 
 
+# The /events route + legacy callers build rows in snake_case (the old Supabase
+# schema). The Mongo collection + all dashboards use camelCase, so normalize on
+# the way in — a snake_case doc would otherwise be invisible to every dashboard.
+_EVENT_KEY_MAP = {
+    "event_type": "eventType", "device_id": "deviceId", "session_id": "sessionId",
+    "restaurant_id": "restaurantId", "created_at": "createdAt",
+    "viewer_id": "viewerId", "poll_id": "pollId", "result_position": "resultPosition",
+}
+
+
+def _normalize_event(r: dict) -> dict:
+    """Map snake_case event keys to the canonical camelCase Mongo shape; pass
+    already-camelCase keys through. None values are kept (analytics filter on them)."""
+    out = {}
+    for k, v in r.items():
+        out[_EVENT_KEY_MAP.get(k, k)] = v
+    return out
+
+
 async def record_events(rows: list[dict]) -> int:
     """Bulk-insert event rows into finder_events. Stamps createdAt if absent.
     Fire-and-forget semantics — returns count written, 0 on any failure."""
@@ -95,6 +114,7 @@ async def record_events(rows: list[dict]) -> int:
         return await asyncio.to_thread(record_events_sync, rows)
     db = _db()
     now = _now()
+    rows = [_normalize_event(r) for r in rows]
     for r in rows:
         r.setdefault("createdAt", now)
         r.setdefault("props", {})

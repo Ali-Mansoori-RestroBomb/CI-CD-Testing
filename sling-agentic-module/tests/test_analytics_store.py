@@ -82,3 +82,18 @@ async def test_unknown_event_type_accepted_and_tagged(fakedb):
     doc = fakedb[A.EVENTS].docs[0]
     assert doc["eventType"] == "brand_new_event_xyz"
     assert doc["props"].get("unknown_type") is True
+
+
+@pytest.mark.asyncio
+async def test_record_events_normalizes_snake_case(fakedb):
+    # the /events route builds snake_case rows (old Supabase schema); they MUST
+    # be stored camelCase or every dashboard (which reads camelCase) misses them.
+    await A.record_events([{
+        "event_type": "restaurant_viewed", "device_id": "d1", "session_id": "s1",
+        "restaurant_id": "r1", "result_position": 2, "props": {},
+    }])
+    doc = fakedb[A.EVENTS].docs[0]
+    assert doc["eventType"] == "restaurant_viewed" and doc["deviceId"] == "d1"
+    assert doc["sessionId"] == "s1" and doc["restaurantId"] == "r1"
+    assert doc["resultPosition"] == 2
+    assert "event_type" not in doc and "device_id" not in doc

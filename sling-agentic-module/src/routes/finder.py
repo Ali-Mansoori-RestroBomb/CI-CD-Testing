@@ -14,7 +14,7 @@ from src.models.finder import (
     WaitlistRequest, WaitlistResponse,
     RecommendRequest, RecommendResponse,
     FeedbackRequest, FeedbackResponse, ScoreResponse,
-    EventBatch, EventAck, KNOWN_EVENT_TYPES,
+    EventBatch, EventAck,
     ConciergeRequest,
 )
 from src.services.finder.concierge import run_concierge
@@ -134,8 +134,8 @@ async def events(batch: EventBatch, x_finder_device_id: str | None = Header(defa
     device_id = x_finder_device_id or batch.deviceId
     rows = []
     for e in batch.events:
-        if e.type not in KNOWN_EVENT_TYPES:
-            continue
+        # Open registry: unknown types are accepted + tagged by analytics_store
+        # (never dropped) so new events don't need a code change to start flowing.
         rows.append({
             "device_id": device_id,
             "session_id": e.sessionId,
