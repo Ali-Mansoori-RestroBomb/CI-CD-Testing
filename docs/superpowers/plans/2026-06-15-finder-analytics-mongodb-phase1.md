@@ -1104,3 +1104,14 @@ git commit -m "test(finder): flag-rollback + full analytics regression"
 - Deploy with `FINDER_ANALYTICS_STORE=mongo` (default). Run `tools/check_events_logging_mongo.py` on the box → expect ✅.
 - Leave the Supabase analytics tables in place ~2 weeks as a rollback net (flip the flag to `supabase` to revert instantly), then a follow-up removes them.
 - **Next plans:** (a) wire the new P0 events in the PWA (`finder-pwa/src` `track()` call sites); (b) Phase 2 — demand receipts on Mongo (weekly rollup + claim funnel + admin receipt analytics), which now reads `finder_events` from Mongo.
+
+### ⚠️ Cutover dependency for Phase 2 (do not skip)
+
+Two Supabase **SQL** paths still read the Postgres `finder_events` table, which Phase 1 stops feeding (events now go to Mongo). They are NOT yet flag-gated because they're Postgres functions, not Python:
+
+- `finder_fn_weekly_rollup` (called by `weekly_rollup.run_weekly_rollup`, the **live** Monday 06:00 IST cron) → fills `restaurant_weekly_stats` → drives **demand receipts**.
+- `finder_fn_area_weekly_trend` (called by `GET /finder/admin/area-trend`, superadmin-only) → raw directional event counts.
+
+Net effect of Phase 1 on these: **no regression** — event logging to Supabase was already broken (the `sb_publishable_` service-key bug this migration fixes), so the rollup was already starved. But they will stay near-zero until Phase 2 re-points them at Mongo `finder_events`. Phase 2 must re-implement `finder_fn_weekly_rollup` + `finder_fn_area_weekly_trend` as Mongo aggregations (and flag-gate `area-trend`). `receipt-funnel` and the receipts list read `finder_receipts.status` (still Supabase, bumped directly by the claim route) and are correct as-is.
+
+The claim funnel **events** (`claim_link_clicked` / `profile_claim_started` / `profile_claim_completed`) now write to Mongo (flag-aware) — but receipt-funnel counts `finder_receipts.status`, not these events, so that dashboard is unaffected.
