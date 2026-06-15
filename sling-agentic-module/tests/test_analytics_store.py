@@ -16,3 +16,48 @@ def test_collection_names():
     assert A.RECLOG == "finder_recommendation_log"
     assert A.FEEDBACK == "finder_feedback_events"
     assert A.USERS == "finder_users"
+
+
+class FakeColl:
+    """Minimal async Mongo collection for unit tests."""
+    def __init__(self):
+        self.docs = []
+    async def insert_many(self, rows, **k):
+        self.docs.extend(rows)
+        return type("R", (), {"inserted_ids": list(range(len(rows)))})()
+    async def insert_one(self, row, **k):
+        self.docs.append(row)
+        return type("R", (), {"inserted_id": len(self.docs)})()
+    async def create_index(self, *a, **k):
+        return None
+
+
+class FakeDB:
+    def __init__(self):
+        self._c = {}
+    def __getitem__(self, name):
+        return self._c.setdefault(name, FakeColl())
+
+
+@pytest.fixture
+def fakedb(monkeypatch):
+    db = FakeDB()
+    monkeypatch.setattr(A, "_db", lambda: db)
+    return db
+
+
+@pytest.mark.asyncio
+async def test_record_events_inserts_with_createdat(fakedb):
+    n = await A.record_events([
+        {"eventType": "search_submitted", "deviceId": "d1", "props": {}},
+        {"eventType": "restaurant_viewed", "deviceId": "d1", "restaurantId": "r1"},
+    ])
+    assert n == 2
+    docs = fakedb[A.EVENTS].docs
+    assert docs[0]["eventType"] == "search_submitted"
+    assert "createdAt" in docs[0]            # stamped automatically
+
+
+@pytest.mark.asyncio
+async def test_record_events_empty_is_noop(fakedb):
+    assert await A.record_events([]) == 0

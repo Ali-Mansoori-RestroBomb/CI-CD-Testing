@@ -51,3 +51,25 @@ async def ensure_indexes() -> None:
         await db[USERS].create_index([("deviceId", 1)], unique=True)
     except Exception as e:  # never let index setup break startup
         log.warning("analytics ensure_indexes failed: %s", e)
+
+
+async def record_events(rows: list[dict]) -> int:
+    """Bulk-insert event rows into finder_events. Stamps createdAt if absent.
+    Fire-and-forget semantics — returns count written, 0 on any failure."""
+    if not rows:
+        return 0
+    if store_backend() == "supabase":
+        from src.services.finder.events import record_events_sync
+        import asyncio
+        return await asyncio.to_thread(record_events_sync, rows)
+    db = _db()
+    now = _now()
+    for r in rows:
+        r.setdefault("createdAt", now)
+        r.setdefault("props", {})
+    try:
+        res = await db[EVENTS].insert_many(rows, ordered=False)
+        return len(res.inserted_ids)
+    except Exception as e:
+        log.warning("record_events failed: %s", e)
+        return 0
