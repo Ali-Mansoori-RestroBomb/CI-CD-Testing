@@ -136,6 +136,20 @@ async def test_prefetch_first_party_mongo_populates_cache(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_record_events_supabase_path(monkeypatch):
+    monkeypatch.setenv("FINDER_ANALYTICS_STORE", "supabase")
+    called = {}
+
+    def fake_sync(rows):
+        called["rows"] = rows
+        return len(rows)
+
+    monkeypatch.setattr("src.services.finder.events.record_events_sync", fake_sync)
+    n = await A.record_events([{"eventType": "x", "deviceId": "d"}])
+    assert n == 1 and called["rows"]    # routed to the legacy Supabase writer
+
+
+@pytest.mark.asyncio
 async def test_record_events_normalizes_snake_case(fakedb):
     # the /events route builds snake_case rows (old Supabase schema); they MUST
     # be stored camelCase or every dashboard (which reads camelCase) misses them.
