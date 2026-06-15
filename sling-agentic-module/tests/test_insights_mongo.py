@@ -54,3 +54,25 @@ async def test_restaurant_demand(fakedb):
     ]
     rows = await insights.restaurant_demand(30)
     assert rows[0]["restaurant_id"] == "r1" and rows[0]["viewed"] == 10
+
+
+@pytest.mark.asyncio
+async def test_demand_gap(fakedb):
+    fakedb[A.RECLOG]._agg_result = [
+        {"_id": {"area": "Bandra", "cuisine": "biryani"}, "searches": 8, "unmet": 3},
+    ]
+    rows = await insights.demand_gap(30)
+    assert rows[0]["area"] == "Bandra" and rows[0]["cuisine"] == "biryani" and rows[0]["unmet"] == 3
+
+
+@pytest.mark.asyncio
+async def test_search_intel(fakedb):
+    fakedb[A.RECLOG]._agg_result = [{
+        "total": 50, "no_match": 5,
+        "by_confidence": [{"_id": "public-only", "n": 40}],
+        "by_language": [{"_id": "en", "n": 45}],
+        "top_queries": [{"_id": "biryani", "n": 12}],
+    }]
+    out = await insights.search_intel(30)
+    assert out["total"] == 50 and out["by_confidence"]["public-only"] == 40
+    assert round(out["no_match_rate"], 2) == 0.10

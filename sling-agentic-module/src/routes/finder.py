@@ -231,7 +231,7 @@ async def admin_overview(days: int = 30):
 
 @router.get("/admin/demand-gap", dependencies=[Depends(_require_admin)])
 async def admin_demand_gap(days: int = 30):
-    return {"rows": _insights.demand_gap(_days(days))}
+    return {"rows": await _insights.demand_gap(_days(days))}
 
 @router.get("/admin/restaurant-demand", dependencies=[Depends(_require_admin)])
 async def admin_restaurant_demand(days: int = 30):
@@ -239,7 +239,7 @@ async def admin_restaurant_demand(days: int = 30):
 
 @router.get("/admin/search-intel", dependencies=[Depends(_require_admin)])
 async def admin_search_intel(days: int = 30):
-    return _insights.search_intel(_days(days))
+    return await _insights.search_intel(_days(days))
 
 @router.get("/admin/concierge-group", dependencies=[Depends(_require_admin)])
 async def admin_concierge_group(days: int = 30):

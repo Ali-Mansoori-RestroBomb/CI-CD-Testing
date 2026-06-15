@@ -33,8 +33,18 @@ async def overview(days: int = 30):
         return _rpc("finder_fn_overview", days)   # legacy path behind the flag
     return await analytics_store.overview_agg(days)
 
-def demand_gap(days: int = 30):        return _rpc("finder_fn_demand_gap", days)
-def search_intel(days: int = 30):      return _rpc("finder_fn_search_intel", days)
+async def demand_gap(days: int = 30):
+    from src.services.finder import analytics_store
+    if analytics_store.store_backend() == "supabase":
+        return _rpc("finder_fn_demand_gap", days)
+    return await analytics_store.demand_gap_agg(days)
+
+
+async def search_intel(days: int = 30):
+    from src.services.finder import analytics_store
+    if analytics_store.store_backend() == "supabase":
+        return _rpc("finder_fn_search_intel", days)
+    return await analytics_store.search_intel_agg(days)
 
 
 async def restaurant_demand(days: int = 30):
