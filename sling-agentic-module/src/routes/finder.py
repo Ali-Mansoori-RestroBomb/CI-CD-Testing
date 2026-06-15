@@ -129,7 +129,6 @@ async def events(batch: EventBatch, x_finder_device_id: str | None = Header(defa
     """Phase D1 — batched behavioural events from the PWA (fire-and-forget).
     Validated against the closed EventType vocab; written to finder_events.
     Device id is anonymous; rate-limited at the Node proxy."""
-    from src.services.finder.events import record_events_sync
     from src.services.finder.event_area import strip_coords, coarse_area, area_for_restaurant
     now = datetime.now(timezone.utc).isoformat()
     device_id = x_finder_device_id or batch.deviceId
@@ -152,8 +151,9 @@ async def events(batch: EventBatch, x_finder_device_id: str | None = Header(defa
             "poll_id": e.pollId,
             "result_position": e.resultPosition,
         })
-    n = await asyncio.to_thread(record_events_sync, rows)
-    return EventAck(ok=True, accepted=n)
+    from src.services.finder import analytics_store
+    accepted = await analytics_store.record_events(rows)
+    return {"ok": True, "accepted": accepted}
 
 
 @router.post("/concierge")
