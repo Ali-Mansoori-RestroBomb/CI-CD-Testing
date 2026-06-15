@@ -18,7 +18,8 @@ def _make_token(sub: str = "test-user-1") -> str:
 
 
 @patch("src.services.finder.feedback._sb")
-@patch.dict("os.environ", {"SUPABASE_JWT_SECRET": _TEST_JWT_SECRET})
+@patch.dict("os.environ", {"SUPABASE_JWT_SECRET": _TEST_JWT_SECRET,
+                           "FINDER_ANALYTICS_STORE": "supabase"})
 def test_feedback_tag_increments_score(mock_sb):
     fake = MagicMock()
     # _ensure_user(): look up by device_id → finds existing user with score 4

@@ -281,6 +281,89 @@ async def search_intel_agg(days: int) -> dict:
     }
 
 
+async def ensure_user(device_id: str, **fields) -> None:
+    if not device_id:
+        return
+    db = _db()
+    try:
+        await db[USERS].update_one(
+            {"deviceId": device_id},
+            {"$setOnInsert": {"deviceId": device_id, "createdAt": _now()},
+             "$set": {"updatedAt": _now(), **{k: v for k, v in fields.items() if v is not None}}},
+            upsert=True)
+    except Exception as e:
+        log.warning("ensure_user failed: %s", e)
+
+
+async def submit_feedback(device_id, restaurant_id, occasion, type_, *,
+                          vibe_tag=None, was_recommended=False, source_rec_id=None,
+                          auth_user_id=None) -> bool:
+    """Upsert one feedback row, deduped on (deviceId,restaurantId,occasion,type).
+    weight=1.0 when from a recommended pick else 0.1."""
+    db = _db()
+    await ensure_user(device_id)
+    weight = 1.0 if was_recommended else 0.1
+    try:
+        await db[FEEDBACK].update_one(
+            {"deviceId": device_id, "restaurantId": restaurant_id,
+             "occasion": occasion, "type": type_},
+            {"$setOnInsert": {"createdAt": _now()},
+             "$set": {"vibeTag": vibe_tag, "wasRecommended": was_recommended,
+                      "sourceRecId": source_rec_id, "weight": weight, "authUserId": auth_user_id}},
+            upsert=True)
+        return True
+    except Exception as e:
+        log.warning("submit_feedback failed: %s", e)
+        return False
+
+
+async def feedback_count_for_restaurant(restaurant_id: str, type_: str | None = None) -> int:
+    db = _db()
+    q = {"restaurantId": restaurant_id}
+    if type_:
+        q["type"] = type_
+    return await db[FEEDBACK].count_documents(q)
+
+
+async def was_recommended_mongo(rec_id, restaurant_id: str) -> bool:
+    """Best-effort: did `restaurant_id` (a finderSlug) appear as the chosen or a
+    backup pick in the reclog row `rec_id`? Returns False on any miss/error."""
+    if not rec_id:
+        return False
+    db = _db()
+    try:
+        from bson import ObjectId
+        try:
+            oid = ObjectId(rec_id)
+        except Exception:
+            oid = rec_id
+        row = await db[RECLOG].find_one({"_id": oid})
+        if not row:
+            return False
+        return restaurant_id == row.get("chosenId") or restaurant_id in (row.get("backupIds") or [])
+    except Exception as e:
+        log.warning("was_recommended_mongo failed: %s", e)
+        return False
+
+
+async def kpi_summary_agg() -> dict:
+    """4 KPIs over a 90-day window (feedback + reclog)."""
+    db = _db()
+    since = _since(90)
+    rec = await db[RECLOG].count_documents({"createdAt": {"$gte": since}})
+    tags = await db[FEEDBACK].count_documents({"type": "tag", "wasRecommended": True, "createdAt": {"$gte": since}})
+    shares = await db[FEEDBACK].count_documents({"type": "share", "createdAt": {"$gte": since}})
+    returns = await db[FEEDBACK].count_documents({"type": "return", "createdAt": {"$gte": since}})
+    neg = await db[FEEDBACK].count_documents({"type": "tag", "vibeTag": "overrated_skip", "createdAt": {"$gte": since}})
+    tot_tags = await db[FEEDBACK].count_documents({"type": "tag", "createdAt": {"$gte": since}})
+    return {
+        "feedback_rate_90d": (tags / rec) if rec else 0.0, "tagged_visits": tags, "recommended_visits": rec,
+        "share_rate_90d": (shares / rec) if rec else 0.0, "shared_picks": shares,
+        "tag_polarity": {"negative": neg, "positive_or_neutral": tot_tags - neg, "total": tot_tags},
+        "confirmed_returns_90d": returns,
+    }
+
+
 async def log_recommendation(payload: dict):
     """Insert one finder_recommendation_log row. Returns the doc's id (or None)."""
     if store_backend() == "supabase":

@@ -42,6 +42,7 @@ def test_feedback_requires_auth(monkeypatch):
 
 def test_feedback_accepts_valid_token(monkeypatch):
     monkeypatch.setenv("SUPABASE_JWT_SECRET", SECRET)
+    monkeypatch.setenv("FINDER_ANALYTICS_STORE", "supabase")
     # patch the feedback service so we don't hit Supabase; assert it's called with the user_id
     called = {}
 

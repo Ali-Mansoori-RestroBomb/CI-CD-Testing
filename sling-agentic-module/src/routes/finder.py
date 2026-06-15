@@ -114,6 +114,10 @@ async def feedback(
     user_id = verify_supabase_jwt(bearer_from_header(authorization))
     if not user_id:
         raise HTTPException(status_code=401, detail="login required to rate a place")
+    from src.services.finder import analytics_store
+    if analytics_store.store_backend() == "mongo":
+        from src.services.finder.feedback import submit_feedback_async
+        return await submit_feedback_async(req, x_finder_device_id, user_id=user_id)
     return feedback_svc(req, x_finder_device_id, user_id=user_id)
 
 
@@ -219,7 +223,7 @@ async def search(q: str = "", limit: int = 8):
 
 @router.get("/admin/kpi", dependencies=[Depends(_require_admin)])
 async def admin_kpi():
-    return kpi_summary()
+    return await kpi_summary()
 
 
 def _days(days: int) -> int:

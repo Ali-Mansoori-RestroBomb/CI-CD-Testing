@@ -19,13 +19,18 @@ def _sb():
     return _sb_client
 
 
-def kpi_summary() -> dict:
+async def kpi_summary() -> dict:
     """Return the 5 PRD §14 KPI metrics in one object.
 
-    Reads from finder_kpi_* SQL views in Supabase. Cheap to call; views are
-    just SELECT aggregates. Wrap in try/except so a missing view doesn't
-    take down the admin dashboard.
+    When the analytics backend is Mongo, computes the KPIs from the Mongo
+    feedback/reclog collections. Otherwise reads from finder_kpi_* SQL views
+    in Supabase. Cheap to call; views are just SELECT aggregates. Wrap in
+    try/except so a missing view doesn't take down the admin dashboard.
     """
+    from src.services.finder import analytics_store
+    if analytics_store.store_backend() == "mongo":
+        return await analytics_store.kpi_summary_agg()
+
     sb = _sb()
 
     def _safe(view_name, default):

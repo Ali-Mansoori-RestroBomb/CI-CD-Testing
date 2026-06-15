@@ -105,6 +105,27 @@ def submit_feedback(req: FeedbackRequest, device_id: str, user_id: str | None = 
     return FeedbackResponse(ok=True, newScore=new_score)
 
 
+async def submit_feedback_async(req: FeedbackRequest, device_id: str, user_id: str | None = None) -> FeedbackResponse:
+    """Mongo-backed feedback write (flag-gated; see store_backend()=='mongo').
+
+    Persists via analytics_store.submit_feedback, deduped on
+    (deviceId, restaurantId, occasion, type). Returns the running score as the
+    count of this device's distinct feedback rows × the per-type weight, so the
+    client still gets a monotonic newScore without the Supabase users table.
+    """
+    from src.services.finder import analytics_store
+    was_rec = await analytics_store.was_recommended_mongo(req.recId, req.restaurantId)
+    await analytics_store.submit_feedback(
+        device_id, req.restaurantId, req.occasion, req.type,
+        vibe_tag=req.vibeTag, was_recommended=was_rec,
+        source_rec_id=req.recId, auth_user_id=user_id,
+    )
+    # Cheap derived score: total feedback rows for this restaurant isn't the
+    # user's score; we approximate the user's score by their own row count.
+    count = await analytics_store._db()[analytics_store.FEEDBACK].count_documents({"deviceId": device_id})
+    return FeedbackResponse(ok=True, newScore=count)
+
+
 def get_score(device_id: str) -> ScoreResponse:
     sb = _sb()
     user_id, score = _ensure_user(device_id)
