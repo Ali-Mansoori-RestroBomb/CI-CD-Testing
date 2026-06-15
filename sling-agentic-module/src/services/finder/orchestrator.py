@@ -33,6 +33,7 @@ from src.services.finder.explainer import explain
 from src.services.finder.query_understanding import understand
 from src.services.finder.scoring import (
     reset_first_party_cache, score_candidates, prefetch_first_party,
+    prefetch_first_party_mongo,
 )
 from src.services.finder.dietary_gate import _dietary_clause, dietary_confirm
 from src.services.finder.allergen_gate import _allergen_clause, allergen_confirm
@@ -1160,7 +1161,11 @@ async def _fetch_trip_tier(db, q, base_filter: dict[str, Any], req, local_slugs:
             if _is_food_doc(d) and d.get("finderSlug") not in local_slugs]
     if not docs:
         return []
-    await asyncio.to_thread(prefetch_first_party, [d.get("finderSlug") for d in docs])
+    _fp_slugs = [d.get("finderSlug") for d in docs]
+    if _os.environ.get("FINDER_ANALYTICS_STORE", "mongo").strip().lower() == "mongo":
+        await prefetch_first_party_mongo(_fp_slugs)
+    else:
+        await asyncio.to_thread(prefetch_first_party, _fp_slugs)
     ranked_far = _pick_scorer()(docs, q,
                                 user_lat=req.context.lat, user_lng=req.context.lng)
     # Same relevance gate as the main path — only places that genuinely match
@@ -1598,7 +1603,11 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
     # Batch-prefetch first-party signal for ALL candidates in ONE Supabase
     # query, off the event loop, before scoring (was up to 100 blocking
     # per-doc round-trips on the loop — the real latency/throughput killer).
-    await asyncio.to_thread(prefetch_first_party, [d.get("finderSlug") for d in docs])
+    _fp_slugs = [d.get("finderSlug") for d in docs]
+    if _os.environ.get("FINDER_ANALYTICS_STORE", "mongo").strip().lower() == "mongo":
+        await prefetch_first_party_mongo(_fp_slugs)
+    else:
+        await asyncio.to_thread(prefetch_first_party, _fp_slugs)
 
     # Phase B — trust + Indian context scoring among survivors.
     # v3.2: pass user lat/lng so near-me boost / distance penalty kick in

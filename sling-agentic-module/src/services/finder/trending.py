@@ -52,10 +52,13 @@ def _db():
 
 
 async def _first_party_tag_counts(slugs: list[str]) -> dict[str, int]:
-    """Look up Supabase finder_feedback_events 'tag' count in last 30 days
-    per slug. Returns {} on any failure — first-party data is bonus signal."""
+    """Look up the finder_feedback_events 'tag' count in last 30 days per slug.
+    Returns {} on any failure — first-party data is bonus signal."""
     if not slugs:
         return {}
+    if os.environ.get("FINDER_ANALYTICS_STORE", "mongo").strip().lower() == "mongo":
+        from src.services.finder import analytics_store
+        return await analytics_store.tag_counts_30d(slugs)
     try:
         sb_url = os.environ.get("SUPABASE_URL")
         sb_key = os.environ.get("SUPABASE_SERVICE_KEY")

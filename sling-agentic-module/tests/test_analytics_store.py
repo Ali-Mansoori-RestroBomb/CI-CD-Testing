@@ -84,6 +84,57 @@ async def test_unknown_event_type_accepted_and_tagged(fakedb):
     assert doc["props"].get("unknown_type") is True
 
 
+class _AggCursor:
+    def __init__(self, rows):
+        self._rows = rows
+    async def to_list(self, n):
+        return self._rows[:n]
+
+
+class AggColl(FakeColl):
+    """FakeColl that answers aggregate() from a canned per-pipeline result."""
+    def __init__(self, agg_rows=None):
+        super().__init__()
+        self._agg_rows = agg_rows or []
+    def aggregate(self, pipeline):
+        return _AggCursor(self._agg_rows)
+
+
+@pytest.mark.asyncio
+async def test_first_party_distinct_users(monkeypatch):
+    db = FakeDB()
+    db._c[A.FEEDBACK] = AggColl([{"_id": "slug-a", "n": 3}, {"_id": "slug-b", "n": 1}])
+    monkeypatch.setattr(A, "_db", lambda: db)
+    out = await A.first_party_distinct_users(["slug-a", "slug-b", "slug-c"])
+    assert out == {"slug-a": 3, "slug-b": 1}
+
+
+@pytest.mark.asyncio
+async def test_first_party_distinct_users_empty():
+    assert await A.first_party_distinct_users([]) == {}
+
+
+@pytest.mark.asyncio
+async def test_tag_counts_30d(monkeypatch):
+    db = FakeDB()
+    db._c[A.FEEDBACK] = AggColl([{"_id": "slug-a", "n": 7}])
+    monkeypatch.setattr(A, "_db", lambda: db)
+    out = await A.tag_counts_30d(["slug-a", "slug-b"])
+    assert out == {"slug-a": 7}
+
+
+@pytest.mark.asyncio
+async def test_prefetch_first_party_mongo_populates_cache(monkeypatch):
+    from src.services.finder import scoring
+    db = FakeDB()
+    db._c[A.FEEDBACK] = AggColl([{"_id": "slug-a", "n": 30}])
+    monkeypatch.setattr(A, "_db", lambda: db)
+    scoring._fp_cache.clear()
+    await scoring.prefetch_first_party_mongo(["slug-a"])
+    # value formula min(3.0, distinct/10): 30 distinct → capped at 3.0
+    assert scoring._fp_cache["slug-a"][0] == 3.0
+
+
 @pytest.mark.asyncio
 async def test_record_events_normalizes_snake_case(fakedb):
     # the /events route builds snake_case rows (old Supabase schema); they MUST

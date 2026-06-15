@@ -11,6 +11,13 @@ import pytest
 import src.services.finder.data_rights as dr
 
 
+@pytest.fixture(autouse=True)
+def _pin_supabase_backend(monkeypatch):
+    """These tests exercise the Supabase path; pin the store so the default
+    (mongo) doesn't route delete/export to the Mongo branch."""
+    monkeypatch.setenv("FINDER_ANALYTICS_STORE", "supabase")
+
+
 # ── Fake Supabase infrastructure ──────────────────────────────────────────────
 
 
@@ -127,77 +134,85 @@ def _make_sb_with_user(device_id: str = "d1") -> FakeSB:
 # ── export tests ──────────────────────────────────────────────────────────────
 
 
-def test_export_contains_device_id(monkeypatch):
+@pytest.mark.asyncio
+async def test_export_contains_device_id(monkeypatch):
     sb = _make_sb_with_user()
     monkeypatch.setattr(dr, "_sb", lambda: sb)
-    out = dr.export_device_data("d1")
+    out = await dr.export_device_data("d1")
     assert out["device_id"] == "d1"
 
 
-def test_export_finder_users_direct_device_id(monkeypatch):
+@pytest.mark.asyncio
+async def test_export_finder_users_direct_device_id(monkeypatch):
     """finder_users is queried by device_id directly."""
     sb = _make_sb_with_user()
     monkeypatch.setattr(dr, "_sb", lambda: sb)
-    out = dr.export_device_data("d1")
+    out = await dr.export_device_data("d1")
     assert len(out["finder_users"]) == 1
     assert out["finder_users"][0]["device_id"] == "d1"
 
 
-def test_export_finder_events_direct_device_id(monkeypatch):
+@pytest.mark.asyncio
+async def test_export_finder_events_direct_device_id(monkeypatch):
     """finder_events is queried by device_id directly."""
     sb = _make_sb_with_user()
     monkeypatch.setattr(dr, "_sb", lambda: sb)
-    out = dr.export_device_data("d1")
+    out = await dr.export_device_data("d1")
     assert len(out["finder_events"]) == 1
     assert out["finder_events"][0]["device_id"] == "d1"
 
 
-def test_export_feedback_resolved_via_user_id(monkeypatch):
+@pytest.mark.asyncio
+async def test_export_feedback_resolved_via_user_id(monkeypatch):
     """finder_feedback_events is queried via resolved user_id (FK)."""
     sb = _make_sb_with_user()
     monkeypatch.setattr(dr, "_sb", lambda: sb)
-    out = dr.export_device_data("d1")
+    out = await dr.export_device_data("d1")
     assert len(out["finder_feedback_events"]) == 1
     assert out["finder_feedback_events"][0]["user_id"] == "uuid-d1"
 
 
-def test_export_reclog_resolved_via_user_id(monkeypatch):
+@pytest.mark.asyncio
+async def test_export_reclog_resolved_via_user_id(monkeypatch):
     """finder_recommendation_log is queried via resolved user_id (FK)."""
     sb = _make_sb_with_user()
     monkeypatch.setattr(dr, "_sb", lambda: sb)
-    out = dr.export_device_data("d1")
+    out = await dr.export_device_data("d1")
     assert len(out["finder_recommendation_log"]) == 1
     assert out["finder_recommendation_log"][0]["user_id"] == "uuid-d1"
 
 
-def test_export_no_cross_contamination(monkeypatch):
+@pytest.mark.asyncio
+async def test_export_no_cross_contamination(monkeypatch):
     """d2's rows must not appear in d1's export."""
     sb = _make_sb_with_user()
     monkeypatch.setattr(dr, "_sb", lambda: sb)
-    out = dr.export_device_data("d1")
+    out = await dr.export_device_data("d1")
     for tbl in ("finder_users", "finder_events", "finder_feedback_events", "finder_recommendation_log"):
         for row in out[tbl]:
             assert "d2" not in str(row), f"d2 data leaked into {tbl}"
 
 
-def test_export_unknown_device_returns_empty_tables(monkeypatch):
+@pytest.mark.asyncio
+async def test_export_unknown_device_returns_empty_tables(monkeypatch):
     """A device_id with no rows gets empty lists, not errors."""
     sb = _make_sb_with_user()
     monkeypatch.setattr(dr, "_sb", lambda: sb)
-    out = dr.export_device_data("does-not-exist")
+    out = await dr.export_device_data("does-not-exist")
     assert out["device_id"] == "does-not-exist"
     for tbl in ("finder_users", "finder_events", "finder_feedback_events", "finder_recommendation_log"):
         assert out[tbl] == [], f"{tbl} should be empty for unknown device"
 
 
-def test_export_partial_on_supabase_error(monkeypatch):
+@pytest.mark.asyncio
+async def test_export_partial_on_supabase_error(monkeypatch):
     """If Supabase is unavailable, export returns empty tables instead of 500."""
 
     def broken_sb():
         raise RuntimeError("supabase down")
 
     monkeypatch.setattr(dr, "_sb", broken_sb)
-    out = dr.export_device_data("d1")
+    out = await dr.export_device_data("d1")
     assert out["device_id"] == "d1"
     for tbl in ("finder_users", "finder_events", "finder_feedback_events", "finder_recommendation_log"):
         assert out[tbl] == []
@@ -312,3 +327,91 @@ async def test_delete_result_structure(monkeypatch):
     assert "deleted" in result
     for tbl in ("finder_users", "finder_feedback_events", "finder_recommendation_log", "finder_events"):
         assert tbl in result["deleted"], f"'{tbl}' missing from result['deleted']"
+
+
+# ── Mongo backend path (FINDER_ANALYTICS_STORE=mongo) ────────────────────────
+
+
+class _MongoCursor:
+    def __init__(self, docs):
+        self._docs = docs
+
+    def __aiter__(self):
+        async def gen():
+            for d in self._docs:
+                yield d
+        return gen()
+
+
+class _MongoColl:
+    def __init__(self, docs=None):
+        self.docs = list(docs or [])
+        self.deleted_filters = []
+
+    def find(self, filt):
+        return _MongoCursor([dict(d) for d in self.docs if all(d.get(k) == v for k, v in filt.items())])
+
+    async def delete_many(self, filt):
+        self.deleted_filters.append(filt)
+        self.docs = [d for d in self.docs if not all(d.get(k) == v for k, v in filt.items())]
+
+        class R:
+            deleted_count = 0
+        return R()
+
+
+class _MongoDB:
+    """Item-access DB (db[coll]) matching analytics_store._db()."""
+    def __init__(self, cols=None):
+        self._cols = cols or {}
+
+    def __getitem__(self, name):
+        return self._cols.setdefault(name, _MongoColl())
+
+
+@pytest.fixture
+def _mongo_db(monkeypatch):
+    from src.services.finder import analytics_store
+    db = _MongoDB({
+        analytics_store.USERS: _MongoColl([
+            {"deviceId": "d1", "_id": "x1"}, {"deviceId": "d2", "_id": "x2"},
+        ]),
+        analytics_store.FEEDBACK: _MongoColl([
+            {"deviceId": "d1", "type": "tag", "_id": "f1"},
+            {"deviceId": "d2", "type": "share", "_id": "f2"},
+        ]),
+        analytics_store.RECLOG: _MongoColl([{"deviceId": "d1", "rawQuery": "biryani", "_id": "r1"}]),
+        analytics_store.EVENTS: _MongoColl([
+            {"deviceId": "d1", "eventType": "search_submitted", "_id": "e1"},
+            {"deviceId": "d2", "eventType": "restaurant_viewed", "_id": "e2"},
+        ]),
+    })
+    monkeypatch.setenv("FINDER_ANALYTICS_STORE", "mongo")
+    monkeypatch.setattr(analytics_store, "_db", lambda: db)
+    return db
+
+
+@pytest.mark.asyncio
+async def test_export_mongo_reads_by_device_id(_mongo_db):
+    out = await dr.export_device_data("d1")
+    assert out["device_id"] == "d1"
+    assert len(out["finder_users"]) == 1
+    assert len(out["finder_events"]) == 1
+    assert out["finder_events"][0]["eventType"] == "search_submitted"
+    assert "_id" not in out["finder_events"][0]          # mongo _id stripped
+    # no cross-contamination from d2
+    for tbl in ("finder_users", "finder_events", "finder_feedback_events", "finder_recommendation_log"):
+        for row in out[tbl]:
+            assert "d2" not in str(row)
+
+
+@pytest.mark.asyncio
+async def test_delete_mongo_purges_all_four_collections(_mongo_db):
+    from src.services.finder import analytics_store as A
+    result = await dr.delete_device_data("d1")
+    assert result["ok"] is True
+    for coll in (A.USERS, A.FEEDBACK, A.RECLOG, A.EVENTS):
+        assert {"deviceId": "d1"} in _mongo_db[coll].deleted_filters
+    # d1 gone, d2 untouched
+    assert all(d["deviceId"] != "d1" for d in _mongo_db[A.EVENTS].docs)
+    assert any(d["deviceId"] == "d2" for d in _mongo_db[A.EVENTS].docs)

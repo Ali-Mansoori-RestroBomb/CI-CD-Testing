@@ -110,10 +110,71 @@ def _delete_rows(table: str, col: str, val: str) -> str:
         return "error"
 
 
+# ── Mongo path (FINDER_ANALYTICS_STORE=mongo) ────────────────────────────────
+# When analytics live in Mongo, all four analytics collections are keyed by
+# deviceId (camelCase) — there is no user_id UUID FK; deviceId is the universal
+# join key (see the analytics-mongodb design spec).
+
+
+def _mongo_store() -> bool:
+    from src.services.finder import analytics_store
+    return analytics_store.store_backend() == "mongo"
+
+
+async def _mongo_find(coll: str, device_id: str) -> list[dict]:
+    """Find all docs in a Mongo analytics collection for this deviceId."""
+    try:
+        from src.services.finder import analytics_store
+        db = analytics_store._db()
+        out: list[dict] = []
+        async for doc in db[coll].find({"deviceId": device_id}):
+            doc.pop("_id", None)
+            out.append(doc)
+        return out
+    except Exception as exc:
+        logger.warning("data_rights: mongo find from %s failed: %s", coll, exc)
+        return []
+
+
+async def _mongo_delete(coll: str, device_id: str) -> str:
+    """Delete all docs in a Mongo analytics collection for this deviceId."""
+    try:
+        from src.services.finder import analytics_store
+        db = analytics_store._db()
+        await db[coll].delete_many({"deviceId": device_id})
+        return "ok"
+    except Exception as exc:
+        logger.warning("data_rights: mongo delete from %s failed: %s", coll, exc)
+        return "error"
+
+
+async def _export_device_data_mongo(device_id: str) -> dict:
+    """Collect all Mongo analytics docs for this device (keys mirror the
+    Supabase shape so the PWA export view is store-agnostic)."""
+    from src.services.finder import analytics_store as A
+    return {
+        "device_id": device_id,
+        "finder_users": await _mongo_find(A.USERS, device_id),
+        "finder_feedback_events": await _mongo_find(A.FEEDBACK, device_id),
+        "finder_recommendation_log": await _mongo_find(A.RECLOG, device_id),
+        "finder_events": await _mongo_find(A.EVENTS, device_id),
+    }
+
+
 # ── Public API ────────────────────────────────────────────────────────────────
 
 
-def export_device_data(device_id: str) -> dict:
+async def export_device_data(device_id: str) -> dict:
+    """Collect all analytics rows for this device and return them.
+
+    Routes to Mongo (deviceId-keyed) or Supabase by FINDER_ANALYTICS_STORE.
+    """
+    if _mongo_store():
+        return await _export_device_data_mongo(device_id)
+    return _export_device_data_supabase(device_id)
+
+
+def _export_device_data_supabase(device_id: str) -> dict:
     """Collect all Supabase rows for this device and return them.
 
     Returns:
@@ -166,27 +227,35 @@ async def delete_device_data(device_id: str) -> dict:
     """
     deleted: dict[str, str] = {}
 
-    # Resolve UUID before we delete finder_users (cascade would drop it)
-    user_id = _resolve_user_id(device_id)
-
-    # 1. FK-keyed tables — only attempt if we have a user_id
-    if user_id:
-        deleted["finder_feedback_events"] = _delete_rows(
-            "finder_feedback_events", "user_id", user_id
-        )
-        deleted["finder_recommendation_log"] = _delete_rows(
-            "finder_recommendation_log", "user_id", user_id
-        )
+    if _mongo_store():
+        # Analytics live in Mongo, all keyed by deviceId (no UUID FK).
+        from src.services.finder import analytics_store as A
+        deleted["finder_feedback_events"] = await _mongo_delete(A.FEEDBACK, device_id)
+        deleted["finder_recommendation_log"] = await _mongo_delete(A.RECLOG, device_id)
+        deleted["finder_users"] = await _mongo_delete(A.USERS, device_id)
+        deleted["finder_events"] = await _mongo_delete(A.EVENTS, device_id)
     else:
-        # No user row — nothing to cascade; mark as ok (idempotent)
-        deleted["finder_feedback_events"] = "ok"
-        deleted["finder_recommendation_log"] = "ok"
+        # Resolve UUID before we delete finder_users (cascade would drop it)
+        user_id = _resolve_user_id(device_id)
 
-    # 2. finder_users by device_id
-    deleted["finder_users"] = _delete_rows("finder_users", "device_id", device_id)
+        # 1. FK-keyed tables — only attempt if we have a user_id
+        if user_id:
+            deleted["finder_feedback_events"] = _delete_rows(
+                "finder_feedback_events", "user_id", user_id
+            )
+            deleted["finder_recommendation_log"] = _delete_rows(
+                "finder_recommendation_log", "user_id", user_id
+            )
+        else:
+            # No user row — nothing to cascade; mark as ok (idempotent)
+            deleted["finder_feedback_events"] = "ok"
+            deleted["finder_recommendation_log"] = "ok"
 
-    # 3. finder_events by device_id
-    deleted["finder_events"] = _delete_rows("finder_events", "device_id", device_id)
+        # 2. finder_users by device_id
+        deleted["finder_users"] = _delete_rows("finder_users", "device_id", device_id)
+
+        # 3. finder_events by device_id
+        deleted["finder_events"] = _delete_rows("finder_events", "device_id", device_id)
 
     # 4. MongoDB finder_sessions by deviceId
     try:

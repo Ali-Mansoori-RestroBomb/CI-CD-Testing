@@ -771,7 +771,7 @@ async def me_export(x_finder_device_id: str | None = Header(default=None)):
     if not x_finder_device_id:
         raise HTTPException(status_code=400, detail="X-Finder-Device-Id required")
     from src.services.finder import data_rights as dr
-    return dr.export_device_data(x_finder_device_id)
+    return await dr.export_device_data(x_finder_device_id)
 
 
 @router.post("/me/delete")

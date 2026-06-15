@@ -515,6 +515,24 @@ def prefetch_first_party(slugs: list[str]) -> None:
             _fp_cache[s] = (0.0, now + 30.0)
 
 
+async def prefetch_first_party_mongo(slugs: list[str]) -> None:
+    """Mongo-backed first-party prefetch (analytics-store-on-Mongo path). Same
+    cache + same value formula (min(3.0, distinct_users/10)) as the Supabase
+    prefetch, so ranking is identical given the same data. Best-effort."""
+    now = time.time()
+    want = [s for s in set(slugs) if s and _fp_cache.get(s, (0.0, 0.0))[1] <= now]
+    if not want:
+        return
+    try:
+        from src.services.finder import analytics_store
+        counts = await analytics_store.first_party_distinct_users(want)
+        for s in want:
+            _fp_cache[s] = (min(3.0, counts.get(s, 0) / 10.0), now + _FP_TTL_SECONDS)
+    except Exception:
+        for s in want:
+            _fp_cache[s] = (0.0, now + 30.0)
+
+
 def _first_party_lift(slug: str) -> float:
     """Pure cache read in the scoring hot loop (no network). Returns the
     prefetched distinct-tagger lift, or 0.0 if not prefetched/expired."""

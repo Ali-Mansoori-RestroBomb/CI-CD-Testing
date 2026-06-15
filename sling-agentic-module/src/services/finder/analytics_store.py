@@ -378,3 +378,40 @@ async def log_recommendation(payload: dict):
     except Exception as e:
         log.warning("log_recommendation failed: %s", e)
         return None
+
+
+async def first_party_distinct_users(slugs: list[str]) -> dict[str, int]:
+    """DISTINCT authUserId per restaurant (anti-spoof: a client-controlled
+    deviceId could rotate to inflate raw counts, so we count distinct logged-in
+    users). Powers the scoring first-party lift. {} on failure."""
+    if not slugs:
+        return {}
+    db = _db()
+    try:
+        rows = await db[FEEDBACK].aggregate([
+            {"$match": {"restaurantId": {"$in": list(slugs)}, "authUserId": {"$ne": None}}},
+            {"$group": {"_id": {"r": "$restaurantId", "u": "$authUserId"}}},
+            {"$group": {"_id": "$_id.r", "n": {"$sum": 1}}},
+        ]).to_list(len(slugs))
+        return {r["_id"]: r["n"] for r in rows}
+    except Exception as e:
+        log.warning("first_party_distinct_users failed: %s", e)
+        return {}
+
+
+async def tag_counts_30d(slugs: list[str]) -> dict[str, int]:
+    """Count of 'tag' feedback rows (auth_user_id present) in the last 30 days
+    per restaurant — the trending community signal. {} on failure."""
+    if not slugs:
+        return {}
+    db = _db()
+    try:
+        rows = await db[FEEDBACK].aggregate([
+            {"$match": {"restaurantId": {"$in": list(slugs)}, "type": "tag",
+                        "authUserId": {"$ne": None}, "createdAt": {"$gte": _since(30)}}},
+            {"$group": {"_id": "$restaurantId", "n": {"$sum": 1}}},
+        ]).to_list(len(slugs))
+        return {r["_id"]: r["n"] for r in rows}
+    except Exception as e:
+        log.warning("tag_counts_30d failed: %s", e)
+        return {}
