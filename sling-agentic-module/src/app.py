@@ -61,6 +61,16 @@ async def lifespan(app: FastAPI):
 
         _mongo_client = await init_mongodb()
         log.info("brain_mongodb_ready")
+
+        # Finder analytics collections (events/reclog/feedback/users) live in
+        # Mongo — ensure their indexes (TTL, deviceId, time) at startup.
+        try:
+            from src.services.finder import analytics_store
+
+            await analytics_store.ensure_indexes()
+            log.info("finder_analytics_indexes_ready")
+        except Exception as e:
+            log.warning("finder_analytics_indexes_failed", error=str(e))
     except Exception as e:
         log.warning("brain_mongodb_init_failed", error=str(e), note="MongoDB optional for health")
 
