@@ -74,3 +74,11 @@ async def test_log_recommendation_inserts(fakedb):
     assert rid is not None
     doc = fakedb[A.RECLOG].docs[0]
     assert doc["rawQuery"] == "biryani" and "createdAt" in doc
+
+
+@pytest.mark.asyncio
+async def test_unknown_event_type_accepted_and_tagged(fakedb):
+    await A.record_events([{"eventType": "brand_new_event_xyz", "deviceId": "d1"}])
+    doc = fakedb[A.EVENTS].docs[0]
+    assert doc["eventType"] == "brand_new_event_xyz"
+    assert doc["props"].get("unknown_type") is True

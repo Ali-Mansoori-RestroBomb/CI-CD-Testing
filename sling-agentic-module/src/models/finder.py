@@ -387,7 +387,9 @@ class AuthLinkResponse(BaseModel):
 
 
 # ── Phase D1 — event stream ────────────────────────────────────────────
-# Closed taxonomy. The PWA may only emit these; the backend drops unknowns.
+# Advisory/documentation only — NOT enforced at the API boundary. The event-type
+# registry is open: known types validate cleanly, unknown types are accepted
+# (never dropped) and tagged props.unknown_type=True by analytics_store.
 EventType = Literal[
     "app_open", "session_start",
     "search_submitted", "quick_prompt_tapped", "voice_used", "structured_step",

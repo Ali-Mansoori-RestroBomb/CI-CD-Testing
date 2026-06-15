@@ -12,6 +12,37 @@ RECLOG = "finder_recommendation_log"
 FEEDBACK = "finder_feedback_events"
 USERS = "finder_users"
 
+# Open registry of event types. Known types validate cleanly; unknown types are
+# accepted (never dropped) and tagged props.unknown_type=True so we can spot
+# un-registered events without a migration to add them.
+KNOWN_EVENT_TYPES = frozenset({
+    "app_open", "session_start", "search_submitted", "quick_prompt_tapped",
+    "voice_used", "structured_step", "search_known_item", "search_suggestion_tap",
+    "recommend_shown", "no_match", "refine_used", "show_another", "backup_clicked",
+    "alternative_clicked", "near_miss_clicked", "restaurant_viewed", "action_call",
+    "action_directions", "action_zomato", "action_eazydiner", "action_whatsapp_share",
+    "action_website", "action_google_reviews", "im_going", "i_went_here",
+    "vibe_card_shared", "score_viewed", "story_share", "story_share_open",
+    "trending_viewed", "trending_clicked", "coverage_miss", "waitlist_joined",
+    "login_prompt_shown", "login_prompt_shown_gate", "login_completed",
+    "concierge_opened", "concierge_message", "concierge_pick", "concierge_error",
+    "concierge_retry", "concierge_reject", "concierge_new_chat", "concierge_voice_used",
+    "concierge_near_me_located", "concierge_near_me_denied",
+    "group_start", "group_created", "group_joined", "group_voted", "group_solved",
+    "group_decided", "claim_link_clicked", "profile_claim_started",
+    "profile_claim_completed", "redemption_screen_shown", "search_impression",
+    "detail_view", "poll_option_impression", "poll_vote", "poll_won",
+    "card_impression", "card_opened", "result_rail_swiped", "detail_dwell",
+    "back_to_search", "location_prompt_shown", "location_granted", "location_denied",
+    "location_blocked", "geo_city_resolved", "qr_scanned", "deeplink_opened",
+    "share_link_opened", "push_received", "push_opened", "push_dismissed",
+    "return_visit", "pwa_installed", "group_invite_shared", "group_link_opened",
+    "group_abandoned", "action_menu_viewed", "action_photos_viewed", "action_instagram",
+    "offer_viewed", "offer_claimed", "offer_redeemed", "action_reserve",
+    "reservation_requested", "reservation_confirmed", "action_order_online",
+    "order_started", "order_placed",
+})
+
 EVENTS_TTL_DAYS = 90
 RECLOG_TTL_DAYS = 90
 
@@ -67,6 +98,8 @@ async def record_events(rows: list[dict]) -> int:
     for r in rows:
         r.setdefault("createdAt", now)
         r.setdefault("props", {})
+        if r.get("eventType") not in KNOWN_EVENT_TYPES:
+            r["props"] = {**(r.get("props") or {}), "unknown_type": True}
     try:
         res = await db[EVENTS].insert_many(rows, ordered=False)
         return len(res.inserted_ids)
