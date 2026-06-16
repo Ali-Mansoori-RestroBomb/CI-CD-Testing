@@ -275,6 +275,26 @@ def next_band_seed(
     return prev_band, prev_seed
 
 
+async def record_shown_slugs(session_id: str | None, slugs: list[str], keep: int = 24) -> None:
+    """Accumulate the slugs shown to this session (capped at `keep`) so the next
+    search can exclude them — stops the same few popular places repeating across
+    different queries in one browsing session. Best-effort."""
+    if not session_id:
+        return
+    clean = [s for s in (slugs or []) if s][:keep]
+    if not clean:
+        return
+    try:
+        await _db().finder_sessions.update_one(
+            {"sessionId": session_id},
+            {"$push": {"shownSlugs": {"$each": clean, "$slice": -keep}}},
+            upsert=True,
+        )
+    except Exception as e:
+        import logging
+        logging.getLogger("finder.session").warning("record_shown_slugs failed: %s", e)
+
+
 async def update_session_state(session_id: str | None, **fields) -> None:
     """$set top-level state keys (clarifyCount/resultBand/rotateSeed) on the
     session doc. Best-effort — session state is a nice-to-have, never blocks."""

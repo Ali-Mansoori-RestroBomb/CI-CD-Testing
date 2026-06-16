@@ -830,11 +830,15 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
         prev_band, prev_seed,
         is_more=is_more(message), is_different=is_different(message),
         intent_changed=intent_changed)
+    # Anti-repetition: exclude places already shown earlier in THIS session so
+    # trying a few combinations doesn't keep surfacing the same popular spots.
+    _excl = list(dict.fromkeys((sdoc or {}).get("shownSlugs") or []))[-30:]
     summary, full = await _find(
         intent.raw or message, device_id=device_id, sessionId=session_id,
         area=getattr(intent, "area", None), lat=ctx.get("lat"), lng=ctx.get("lng"),
         result_band=band, rotate_seed=seed,
         dietary=intent.dietary_strict, avoid_allergens=getattr(intent, "avoid_allergens", None),
+        exclude_slugs=_excl,
     )
     if not full.get("pick"):
         yield sse_event("token", {"text": "Hmm, nothing nailed that — want me to widen the search?"})
@@ -856,6 +860,11 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
         *BUDGET_CHIPS[:1]]})
     if session_id:
         await _sess.update_session_state(session_id, clarifyCount=0, resultBand=band, rotateSeed=seed, lastAskedAxis=None)
+        # Remember what we just showed so the next query surfaces fresh places.
+        await _sess.record_shown_slugs(session_id, [
+            (full.get("pick") or {}).get("slug"),
+            *[(b or {}).get("slug") for b in (full.get("backups") or [])],
+        ])
     yield sse_event("done", {})
     yield {"event": "__v2_done__"}
     return
