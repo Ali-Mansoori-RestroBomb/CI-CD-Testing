@@ -342,6 +342,17 @@ SINGLE_SOURCE_PENALTY = -0.5
 # untouched), REL_GATE_FLOOR when there IS food intent and the doc misses it.
 REL_GATE_FLOOR = 0.35
 
+# DEDICATED dessert/sweet venues (NOT "cafe"/"coffee" — those serve savoury too).
+# A savoury dish asked at one of these is an incidental match (bakery lists a
+# burger) and gets demoted below dedicated savoury spots.
+_DESSERT_ONLY_RE = re.compile(
+    r"\bbakery\b|cake\s*shop|\bcake\b|patisserie|ice[\s-]*cream|gelato|"
+    r"dessert\s*(?:shop|restaurant|parlou?r)|sweet\s*shop|mithai|confectioner|"
+    r"creamery|frozen\s*yog[hu]rt|froyo|chocolate\s*shop|donut|doughnut",
+    re.IGNORECASE,
+)
+_DESSERT_MISMATCH_FACTOR = 0.18  # below REL_GATE_FLOOR — a savoury ask at a bakery is wrong
+
 # ── Layer 3 — Indian context weights (per spec) ────────────────────────
 OCCASION_FIT_WEIGHT = 1.5
 DIETARY_FIT_WEIGHT = 1.0
@@ -798,6 +809,16 @@ def _relevance_factor(doc: dict, q: StructuredQuery) -> float:
     doc_dishes = {d.lower() for d in (attrs.get("signature_dishes") or []) if d}
     doc_cuis = " ".join(doc.get("cuisines") or []).lower()
     doc_specialty = attrs.get("specialty_cuisine")
+
+    # A SAVOURY food ask at a DESSERT-ONLY venue (bakery/cake/ice-cream — NOT a
+    # cafe, which serves savoury too) is wrong even when it "matches" on volume.
+    # Push it BELOW the miss-floor so a dedicated savoury spot wins — even one
+    # Google tags 'American restaurant'/'Bar & grill' rather than literally
+    # 'burger'. Sweet asks (waffle, cake, ice cream) are untouched — a bakery IS
+    # the right answer there.
+    is_savoury = not (q.raw and _SWEET_QUERY_RE.search(q.raw))
+    if is_savoury and _DESSERT_ONLY_RE.search(doc_cuis):
+        return _DESSERT_MISMATCH_FACTOR
 
     dish_hit = bool(dish_tokens & doc_dishes)
     # substring match — "italian" in "italian restaurant", "pizza" in "pizza restaurant"

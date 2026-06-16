@@ -14,6 +14,12 @@ bypass relevance the way the v1 binary gate did.
 import re
 from src.models.finder import StructuredQuery
 from src.ingest.derive_tags import enriched_or_derived
+from src.services.finder.scoring import _DESSERT_ONLY_RE, _SWEET_QUERY_RE
+
+# A savoury dish at a DEDICATED dessert venue (bakery/cake/ice-cream — a cafe is
+# fine, it serves savoury too) is incidental: the place may list a burger, but it
+# isn't a burger spot. Demote so a dedicated savoury place wins.
+_DESSERT_DEMOTE = 0.3
 
 # words that are never a food/cuisine signal — drop them from raw-term mining
 _STOP = {
@@ -169,6 +175,12 @@ def match_strength(doc: dict, q: StructuredQuery) -> float:
         primary = vibe
     else:
         primary = 1.0  # vague → no gate; quality + diversity decide
+
+    # Savoury ask at a dedicated dessert venue → incidental match, demote it so a
+    # real savoury place wins (a bakery listing 'burger' shouldn't top "burger").
+    if has_food and primary > 0 and not (q.raw and _SWEET_QUERY_RE.search(q.raw)):
+        if _DESSERT_ONLY_RE.search(" ".join(doc.get("cuisines") or []).lower()):
+            primary *= _DESSERT_DEMOTE
 
     secondary = _secondary_match(doc, q)
     return primary * (0.5 + 0.5 * secondary)
