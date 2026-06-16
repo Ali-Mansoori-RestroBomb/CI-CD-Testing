@@ -533,12 +533,12 @@ _PICK_SYS = _VOICE + (
 )
 
 
-def _facts_block(card: dict, message: str) -> str:
+def _facts_block(card: dict, message: str, note: str = "") -> str:
     """The real, grounded facts the voiced answer must stick to."""
     rating = card.get("rating")
     reviews = card.get("reviewCount")
     rating_str = (f"{rating}" + (f" from {reviews} reviews" if reviews else "")) if rating else "—"
-    return (
+    block = (
         f"Diner asked: {message}\n"
         f"Place: {card.get('name') or 'this spot'}\n"
         f"Area: {card.get('area') or '—'}\n"
@@ -547,13 +547,42 @@ def _facts_block(card: dict, message: str) -> str:
         f"Standout dishes: {', '.join(card.get('signatureDishes') or []) or '—'}\n"
         f"Price band: {card.get('priceBand') or '—'}"
     )
+    return block + (f"\n{note}" if note else "")
 
 
-async def _stream_voiced(sys_prompt: str, card: dict, message: str, fallback: str):
+def _weak_match_note(intent, card: dict) -> str:
+    """If the diner named a specific food/cuisine but the pick doesn't actually
+    serve it (no match in name/cuisines/dishes), return a NOTE telling the voice
+    to be honest ('no proper X near you, but…'). Empty when the pick matches or
+    no food was named. This is the 'don't silently show Chinese for waffle' guard."""
+    food = [t.lower() for t in (getattr(intent, "signature_dish_tokens", None) or [])]
+    food += [t.lower() for t in (getattr(intent, "cuisine_tokens", None) or [])]
+    if getattr(intent, "specialty_cuisine_token", None):
+        food.append(intent.specialty_cuisine_token.lower())
+    food = [t for t in food if t]
+    if not food:
+        return ""
+    hay = " ".join([
+        card.get("name") or "",
+        " ".join(card.get("cuisines") or []),
+        " ".join(card.get("signatureDishes") or []),
+    ]).lower()
+    if any(t in hay for t in food):
+        return ""  # the pick genuinely matches the ask
+    asked = food[0]
+    return (
+        f"IMPORTANT: there is no dedicated '{asked}' place near the diner — this is the "
+        f"CLOSEST good option, NOT an '{asked}' specialist. Be upfront and warm about that "
+        f"(e.g. \"couldn't find a proper {asked} spot right by you, but here's the closest "
+        f"good thing\") — never imply it specialises in {asked}."
+    )
+
+
+async def _stream_voiced(sys_prompt: str, card: dict, message: str, fallback: str, note: str = ""):
     """Async-yield sse 'token' events for the voiced answer, STREAMED text-first
     (first words in ~400ms). Emits `fallback` as one token if nothing streamed."""
     from src.services.finder.llm_client import stream_complete
-    facts = _facts_block(card, message)
+    facts = _facts_block(card, message, note)
     got = False
     try:
         async for chunk in stream_complete(sys_prompt, facts, max_tokens=140):
@@ -880,13 +909,19 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
         yield {"event": "__v2_done__"}
         return
     # Answer FIRST (streamed, text-first), THEN the card — like a normal chat.
+    # If the diner named a food/cuisine the pick doesn't actually serve, the
+    # voice is told to be honest ("no proper waffle near you, but…") instead of
+    # silently passing off a wrong-category place.
     _pick = full.get("pick") or {}
+    _note = _weak_match_note(intent, _pick)
     async for _ev in _stream_voiced(
         _PICK_SYS, _pick, message,
-        f"{_pick.get('name') or 'this spot'} — {full.get('tierLabel') or 'a solid pick'}."):
+        f"{_pick.get('name') or 'this spot'} — {full.get('tierLabel') or 'a solid pick'}.",
+        note=_note):
         yield _ev
     yield sse_event("card", full)
     yield sse_event("chips", {"chips": [
+        *([{"label": "widen search", "value": "widen the search"}] if _note else []),
         {"label": "more", "value": "show me more options"},
         {"label": "different", "value": "a different one"},
         *BUDGET_CHIPS[:1]]})
