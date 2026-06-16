@@ -248,6 +248,39 @@ async def run_concierge(message, history, context, device_id, session_id):
         yield sse_event("done", {})
         return
 
+    # ── Named-venue interceptor (deterministic) ───────────────────────────────
+    # "how is Therapy borivali?" / "tell me about Tight House" name a SPECIFIC
+    # place. BEFORE any recommend logic, resolve that name against the catalog
+    # and answer about THAT place — otherwise the concierge silently ran a
+    # generic search and returned random places (live bug, 2026-06-15). Fires
+    # only on a confident catalog match; otherwise falls through untouched.
+    try:
+        from src.services.finder import named_place
+        _cand, _had_lead = named_place.detect_candidate(message)
+        if _cand:
+            from src.services.finder.orchestrator import _db as _odb, _to_out
+            _coll = _odb().finderrestaurants
+            _match = await named_place.resolve_place(_coll, _cand, _had_lead)
+            if _match:
+                _doc = await _coll.find_one({"finderSlug": _match["slug"]})
+                if _doc:
+                    _card = _to_out(_doc).model_dump()
+                    _full = {
+                        "pick": _card, "backups": [], "why": _card.get("whyLine"),
+                        "confidence": "public-only", "tierLabel": "this place",
+                        "no_match": None, "alternatives": [], "near_miss": [],
+                        "relaxed": [], "tierInfo": None,
+                    }
+                    yield sse_event("card", _full)
+                    yield sse_event("token", {"text": _named_place_line(_card)})
+                    yield sse_event("chips", {"chips": [
+                        {"label": "show similar", "value": f"places like {_card.get('name')}"},
+                    ]})
+                    yield sse_event("done", {})
+                    return
+    except Exception as _e:  # noqa: BLE001
+        log.warning("named_place interceptor failed, falling through: %s", _e)
+
     # ── Concierge v2 — deterministic planner turn (Plan 6 L3) ─────────────────
     # Behind FINDER_CONCIERGE_V2=1. The planner decides CHAT / CLARIFY / ANSWER
     # and emits chips + cards directly, no LLM tool loop. CLARIFY/ANSWER fully
@@ -485,6 +518,18 @@ _ACCUMULATE_AXES = (
 # WHERE (area) or persistent constraints (dietary, injected from ctx not the
 # message). Used to detect a bare-area message and to carry a vibe across one.
 _WHAT_AXES = tuple(a for a in _ACCUMULATE_AXES if a not in ("area", "dietary_strict"))
+
+
+def _named_place_line(card: dict) -> str:
+    """Warm one-liner for a directly-named place (approach b: text + card)."""
+    name = card.get("name") or "This place"
+    why = card.get("whyLine")
+    if why:
+        return f"{name} — {why}. Tap the card for details."
+    area = card.get("area")
+    rating = card.get("rating")
+    tail = ", ".join([x for x in [area, (f"{rating}★" if rating else None)] if x])
+    return f"{name}{(' — ' + tail) if tail else ''}. Tap the card for details."
 
 
 def _is_bare_what(q) -> bool:
