@@ -10,6 +10,8 @@ from src.services.finder import named_place as NP
     ("Therapy borivali", "Therapy borivali", False),
     ("how about Tight House", "Tight House", True),
     ("pasta hub mahavir nagar", "pasta hub mahavir nagar", False),
+    ("how chadhas in mira road?", "chadhas in mira road", True),   # bare "how" stripped
+    ("whats tight house like", "tight house like", True),
 ])
 def test_detect_fires_on_named_place(msg, expect_name, expect_lead):
     cand, lead = NP.detect_candidate(msg)
@@ -21,9 +23,10 @@ def test_detect_fires_on_named_place(msg, expect_name, expect_lead):
     "biryani", "cafe", "clubs", "ice cream", "drinks",
     "cozy date night", "something cheaper under 500", "best cafe near me",
     "", "  ", "ok",
+    "how are you", "hey", "hello there", "thanks", "what should i eat",  # greetings/chit-chat
 ])
 def test_detect_skips_category_and_vibe(msg):
-    cand, _ = NP.detect_candidate(msg)
+    cand = NP.detect_candidate(msg)[0]
     assert cand is None
 
 
@@ -47,12 +50,13 @@ class FakeColl:
         return _Cur(out)
 
     def aggregate(self, pipeline):
-        # crude $search autocomplete: case-insensitive substring on name,
+        # crude $search autocomplete: apostrophe-insensitive substring on name,
         # google-sourced only (mirrors name_search._build_pipeline filter)
-        q = pipeline[0]["$search"]["autocomplete"]["query"].lower()
+        def _n(s): return (s or "").lower().replace("'", "").replace("’", "")
+        q = _n(pipeline[0]["$search"]["autocomplete"]["query"])
         out = []
         for d in self.docs:
-            if q in (d["name"] or "").lower() and (d.get("sources") or {}).get("google"):
+            if q in _n(d["name"]) and (d.get("sources") or {}).get("google"):
                 g = (d.get("sources") or {}).get("google") or {}
                 out.append({"finderSlug": d["finderSlug"], "name": d["name"],
                             "area": d.get("area"), "priceBand": d.get("priceBand"),
@@ -69,7 +73,30 @@ CATALOG = [
      "sources": {"google": {"rating": 4.5, "userRatingsTotal": 1200}}},
     {"finderSlug": "cafe-panvel", "name": "Cafe", "area": "Panvel",
      "sources": {"google": {"rating": 3.9, "userRatingsTotal": 50}}},
+    {"finderSlug": "chadhas-mb", "name": "Chadha's The North Indian Food Corner",
+     "area": "Mira Bhayandar", "sources": {"google": {"rating": 4.1, "userRatingsTotal": 300}}},
+    {"finderSlug": "waffle-you", "name": "Waffle & You", "area": "Andheri",
+     "sources": {"google": {"rating": 4.3, "userRatingsTotal": 600}}},
 ]
+
+
+@pytest.mark.asyncio
+async def test_resolve_connector_split_and_apostrophe():
+    # "how chadhas in mira road?" → strip "how" → "chadhas in mira road"
+    # → split on " in " → name "chadhas" → apostrophe-insensitive match.
+    col = FakeColl(CATALOG)
+    cand, lead = NP.detect_candidate("how chadhas in mira road?")
+    r = await NP.resolve_place(col, cand, lead)
+    assert r and r["slug"] == "chadhas-mb"
+
+
+@pytest.mark.asyncio
+async def test_resolve_greeting_does_not_hijack():
+    # "how are you" → strip "how are" → "you" → must NOT match "Waffle & You"
+    col = FakeColl(CATALOG)
+    cand, lead = NP.detect_candidate("how are you")
+    r = await NP.resolve_place(col, cand, lead) if cand else None
+    assert r is None
 
 
 @pytest.mark.asyncio

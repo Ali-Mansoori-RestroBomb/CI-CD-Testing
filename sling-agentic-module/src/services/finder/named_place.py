@@ -46,16 +46,20 @@ luxe rooftop terrace quiet calm lively fun vibe vibes healthy hangout chill
 classy upscale
 near nearby around me here good best better famous top great nice amazing
 something anything everything open now today tonight
+you u your there hi hii hello helo hey heyy yo sup wassup hola namaste thanks
+thank ok okay yes yep no nope haan nahi bro bhai yaar boss please pls help
+i im me gimme want wanna feel feeling craving crave mood hungry should find get
+show suggest suggestion recommend recommendation looking go going eat eating
 """.split())
 
 # Lead phrases that introduce a named place: "how is X", "tell me about X".
 # Their presence is a STRONG signal — it lowers the match bar in resolve_place.
 _LEAD_RX = re.compile(
     r"^\s*(?:"
-    r"how(?:'?s|s| is| are| about)|what(?:'?s|s| about)|whats|"
+    r"how(?:'?s| is| are| about)?|hows|what(?:'?s| about)?|whats|"  # bare 'how'/'what' too
     r"tell me about|tell me|do you know|have you (?:heard|been to)|heard of|"
     r"is|are|was|review[s]? of|rating[s]? of|ratings? for|about|"
-    r"kaisa hai|kaisi hai|kaisa h|kaisi h|kaise hai|kaisa hai\??"
+    r"kaisa hai|kaisi hai|kaisa h|kaisi h|kaise hai|kaisa|kaisi"
     r")\s+",
     re.I,
 )
@@ -118,7 +122,23 @@ def detect_candidate(message: str) -> tuple[str | None, bool]:
 
 
 def _norm(s: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
+    # Drop apostrophes WITHOUT a space so "chadha's"→"chadhas", "mcdonald's"→
+    # "mcdonalds" (else they'd never prefix-match a user's "chadhas"/"mcdonalds").
+    s = (s or "").lower().replace("'", "").replace("’", "")
+    return re.sub(r"[^a-z0-9]+", " ", s).strip()
+
+
+_CONN_SPLIT_RX = re.compile(r"\s+(?:in|at|near|nearby|around|by)\s+", re.I)
+
+
+def _trim_connectors(name_part: str) -> str:
+    """Strip leading/trailing connector tokens ('chadhas in' → 'chadhas')."""
+    toks = name_part.split()
+    while toks and toks[0].lower() in _CONNECTORS:
+        toks.pop(0)
+    while toks and toks[-1].lower() in _CONNECTORS:
+        toks.pop()
+    return " ".join(toks)
 
 
 def _strong_match(candidate: str, name: str) -> bool:
@@ -131,8 +151,10 @@ def _strong_match(candidate: str, name: str) -> bool:
     if c == n or n.startswith(c) or c.startswith(n):
         return True
     ct, nt = set(c.split()), set(n.split())
-    # all candidate tokens present in the name, and they cover most of the name
-    return ct and ct.issubset(nt) and len(ct) >= max(1, len(nt) - 2)
+    # Token-subset match needs ≥2 candidate tokens — a SINGLE common word
+    # ("you" in "Waffle & You") must only match via the prefix branch above,
+    # never by mere containment.
+    return len(ct) >= 2 and ct.issubset(nt) and len(ct) >= len(nt) - 2
 
 
 async def _exact_name(coll, name_part: str, limit: int = 10) -> list[dict[str, Any]]:
@@ -162,49 +184,64 @@ def _pick_best(matches: list[dict], area_hint: str) -> dict | None:
     return sorted(matches, key=_reviews, reverse=True)[0]
 
 
+async def _match_one(coll, name_part: str, area_part: str, had_lead: bool) -> dict | None:
+    """Try to resolve ONE (name, area) split — exact match then fuzzy."""
+    if len(name_part) < _MIN_NAME_CHARS or _all_filler(name_part):
+        return None
+    # 1) exact name match — strongest signal
+    best = _pick_best(await _exact_name(coll, name_part), area_part)
+    if best:
+        return {"slug": best["finderSlug"], "name": best["name"], "area": best.get("area")}
+    # 2) fuzzy name_search — only accept a STRONG match
+    try:
+        fuzzy = await name_search.search_restaurants(coll, name_part, 8)
+    except Exception:
+        fuzzy = []
+    strong = [r for r in fuzzy if _strong_match(name_part, r.get("name") or "")]
+    # Without a lead phrase, a bare query is ambiguous — require an exact-ish
+    # (prefix) hit, not just a token-subset, to avoid hijacking a recommend.
+    if not had_lead:
+        strong = [r for r in strong
+                  if _norm(r["name"]).startswith(_norm(name_part))
+                  or _norm(name_part).startswith(_norm(r["name"]))]
+    best = _pick_best([{**r, "finderSlug": r["slug"]} for r in strong], area_part)
+    if best:
+        return {"slug": best.get("slug") or best.get("finderSlug"),
+                "name": best["name"], "area": best.get("area")}
+    return None
+
+
 async def resolve_place(coll, candidate: str, had_lead: bool = False) -> dict | None:
     """Resolve a candidate venue name to a catalog doc (or None).
 
-    Tries progressively shorter name parts (the trailing token is usually an
-    area — "therapy borivali" → name "therapy", area "borivali"), exact-name
-    first then fuzzy name_search. Returns {slug, name, area} on a confident
-    match, else None.
+    Builds (name, area) splits two ways and tries each — exact-name first then
+    fuzzy name_search:
+      • explicit connector: "chadhas in mira road" → ("chadhas", "mira road")
+      • progressive trailing strip: "therapy borivali" → ("therapy", "borivali")
+    Returns {slug, name, area} on a confident match, else None.
     """
     cand = (candidate or "").strip()
     if len(cand) < _MIN_NAME_CHARS:
         return None
     tokens = cand.split()
-    # name part = full, then drop the last 1–2 tokens (likely the area)
+    attempts: list[tuple[str, str]] = []
+    # (1) explicit "<name> in/at/near <area>" split
+    parts = _CONN_SPLIT_RX.split(cand, maxsplit=1)
+    if len(parts) == 2:
+        attempts.append((parts[0].strip(), parts[1].strip()))
+    # (2) progressive trailing strip (handles "<name> <area>" with no connector)
     for cut in range(0, min(3, len(tokens))):
-        name_part = " ".join(tokens[: len(tokens) - cut]).strip()
-        area_part = " ".join(tokens[len(tokens) - cut:]).strip()
-        if len(name_part) < _MIN_NAME_CHARS:
-            break
-        # A name-part that's purely category/connector words ('cafe', 'cafe in')
-        # must never match a literal place named "Cafe" — skip it.
-        if _all_filler(name_part):
+        attempts.append((" ".join(tokens[: len(tokens) - cut]).strip(),
+                         " ".join(tokens[len(tokens) - cut:]).strip()))
+
+    seen: set[tuple[str, str]] = set()
+    for name_part, area_part in attempts:
+        name_part = _trim_connectors(name_part)
+        key = (name_part.lower(), area_part.lower())
+        if not name_part or key in seen:
             continue
-
-        # 1) exact name match — strongest signal
-        exact = await _exact_name(coll, name_part)
-        best = _pick_best(exact, area_part)
-        if best:
-            return {"slug": best["finderSlug"], "name": best["name"], "area": best.get("area")}
-
-        # 2) fuzzy name_search — only accept a STRONG match
-        try:
-            fuzzy = await name_search.search_restaurants(coll, name_part, 8)
-        except Exception:
-            fuzzy = []
-        strong = [r for r in fuzzy if _strong_match(name_part, r.get("name") or "")]
-        # Without a lead phrase, a bare query is ambiguous — require an
-        # exact-ish (prefix) hit, not just a token-subset, to avoid hijacking.
-        if not had_lead:
-            strong = [r for r in strong
-                      if _norm(r["name"]).startswith(_norm(name_part))
-                      or _norm(name_part).startswith(_norm(r["name"]))]
-        best = _pick_best([{**r, "finderSlug": r["slug"]} for r in strong], area_part)
-        if best:
-            return {"slug": best.get("slug") or best.get("finderSlug"),
-                    "name": best["name"], "area": best.get("area")}
+        seen.add(key)
+        match = await _match_one(coll, name_part, area_part, had_lead)
+        if match:
+            return match
     return None
