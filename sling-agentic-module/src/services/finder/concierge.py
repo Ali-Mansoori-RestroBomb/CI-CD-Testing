@@ -572,9 +572,11 @@ def _weak_match_note(intent, card: dict) -> str:
     asked = food[0]
     return (
         f"IMPORTANT: there is no dedicated '{asked}' place near the diner — this is the "
-        f"CLOSEST good option, NOT an '{asked}' specialist. Be upfront and warm about that "
+        f"CLOSEST good option, NOT an '{asked}' specialist. Be upfront and warm about it "
         f"(e.g. \"couldn't find a proper {asked} spot right by you, but here's the closest "
-        f"good thing\") — never imply it specialises in {asked}."
+        f"good thing\"), then ASK what they'd like to do — go with this nearby pick, have "
+        f"you look a bit further out, or try something else. End on that question. Never "
+        f"imply it specialises in {asked}."
     )
 
 
