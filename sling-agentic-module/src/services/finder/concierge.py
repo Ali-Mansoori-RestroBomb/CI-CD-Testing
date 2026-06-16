@@ -488,15 +488,54 @@ _WHAT_AXES = tuple(a for a in _ACCUMULATE_AXES if a not in ("area", "dietary_str
 
 
 def _named_place_line(card: dict) -> str:
-    """Warm one-liner for a directly-named place (approach b: text + card)."""
+    """Deterministic fallback one-liner if the LLM answer call fails."""
     name = card.get("name") or "This place"
     why = card.get("whyLine")
     if why:
-        return f"{name} — {why}. Tap the card for details."
+        return f"{name} — {why}."
     area = card.get("area")
     rating = card.get("rating")
     tail = ", ".join([x for x in [area, (f"{rating}★" if rating else None)] if x])
-    return f"{name}{(' — ' + tail) if tail else ''}. Tap the card for details."
+    return f"{name}{(' — ' + tail) if tail else ''}."
+
+
+_NAMED_PLACE_SYS = (
+    "You are RestroFinder's Mumbai food concierge — a warm, sharp friend who "
+    "knows the city's restaurants. The diner asked about ONE specific place. "
+    "Write a natural, well-written reply of 1-2 sentences about it, using ONLY "
+    "the facts provided — weave in the standout dish(es), the rating, the area, "
+    "and the kind of place it is. Sound human and conversational, like a friend "
+    "who's been there — NOT like a database row. Rules: never invent a dish, "
+    "rating, or detail not in the facts; no markdown or asterisks; don't say "
+    "'tap the card' or 'check it out'; no emoji spam (one tasteful emoji max, "
+    "optional). Mirror the diner's language (English/Hindi/Hinglish)."
+)
+
+
+def _named_place_answer(card: dict, message: str) -> str:
+    """LLM-written answer about a directly-named place, grounded in real facts.
+    Falls back to the deterministic line on any failure."""
+    try:
+        from src.services.finder.llm_client import complete
+        name = card.get("name") or "this place"
+        dishes = ", ".join(card.get("signatureDishes") or []) or "—"
+        cuisines = ", ".join(card.get("cuisines") or []) or "—"
+        rating = card.get("rating")
+        reviews = card.get("reviewCount")
+        rating_str = (f"{rating}" + (f" from {reviews} reviews" if reviews else "")) if rating else "no rating yet"
+        facts = (
+            f"Diner asked: {message}\n"
+            f"Place: {name}\n"
+            f"Area: {card.get('area') or '—'}\n"
+            f"Rating: {rating_str}\n"
+            f"Cuisines: {cuisines}\n"
+            f"Known/standout dishes: {dishes}\n"
+            f"Price band: {card.get('priceBand') or '—'}"
+        )
+        out = complete(_NAMED_PLACE_SYS, facts, max_tokens=140).strip()
+        return out or _named_place_line(card)
+    except Exception:
+        return _named_place_line(card)
 
 
 def _is_bare_what(q) -> bool:
@@ -666,13 +705,16 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
                 _doc = await _coll.find_one({"finderSlug": _m["slug"]})
                 if _doc:
                     _card = _to_out(_doc).model_dump()
+                    # Answer FIRST (a real, well-written line grounded in the
+                    # place's facts), THEN the card — like a normal chat.
+                    _ans = await asyncio.to_thread(_named_place_answer, _card, message)
+                    yield sse_event("token", {"text": _ans})
                     yield sse_event("card", {
                         "pick": _card, "backups": [], "why": _card.get("whyLine"),
                         "confidence": "public-only", "tierLabel": "this place",
                         "no_match": None, "alternatives": [], "near_miss": [],
                         "relaxed": [], "tierInfo": None,
                     })
-                    yield sse_event("token", {"text": _named_place_line(_card)})
                     yield sse_event("chips", {"chips": [
                         {"label": "show similar", "value": f"places like {_card.get('name')}"},
                     ]})
