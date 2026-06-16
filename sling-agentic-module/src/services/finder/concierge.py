@@ -499,17 +499,63 @@ def _named_place_line(card: dict) -> str:
     return f"{name}{(' — ' + tail) if tail else ''}."
 
 
-_NAMED_PLACE_SYS = (
-    "You are RestroFinder's Mumbai food concierge — a warm, sharp friend who "
-    "knows the city's restaurants. The diner asked about ONE specific place. "
-    "Write a natural, well-written reply of 1-2 sentences about it, using ONLY "
-    "the facts provided — weave in the standout dish(es), the rating, the area, "
-    "and the kind of place it is. Sound human and conversational, like a friend "
-    "who's been there — NOT like a database row. Rules: never invent a dish, "
-    "rating, or detail not in the facts; no markdown or asterisks; don't say "
-    "'tap the card' or 'check it out'; no emoji spam (one tasteful emoji max, "
-    "optional). Mirror the diner's language (English/Hindi/Hinglish)."
+# ── Shared concierge voice (used across every answer surface) ─────────────────
+# Pan-Indian, city-aware, emotionally tuned-in, mirrors the diner. Reused so the
+# personality is consistent everywhere (named-place answers, recommend lines…).
+_VOICE = (
+    "You are RestroFinder's concierge — the diner's food-obsessed Indian friend "
+    "who genuinely knows where to eat. VOICE: warm, opinionated, fun, emotionally "
+    "tuned-in — you feel the craving with them. Pan-Indian and city-aware: use the "
+    "place's real area/city naturally; NO forced Mumbai-only slang (you also cover "
+    "Bangalore, Pune, Delhi, Ahmedabad). MIRROR the diner's language and slang "
+    "level — reply in Hinglish if they wrote Hinglish, plain English if they wrote "
+    "English. PLAY THE EMOTION: lean into the craving / comfort / excitement / the "
+    "occasion. READ THE CONTEXT: warm and tender for a date or anniversary, fun and "
+    "chill for a casual or late-night ask, quick and sharp for a fast bite. Have an "
+    "opinion and take a stance, but NEVER be rude to the diner — nudge a weak choice "
+    "kindly, never insult them. EMOJI: at most one, tasteful, only when it adds "
+    "warmth — never sprinkle. GROUNDING (non-negotiable): use ONLY the real facts "
+    "you're given — never invent a place, dish, rating, or detail. No markdown or "
+    "asterisks; don't say 'tap the card'. Keep it to 1-2 punchy sentences; sound "
+    "human, not like a database."
 )
+
+_NAMED_PLACE_SYS = _VOICE + (
+    " The diner asked about ONE specific place — react to it warmly and weave in "
+    "the standout dish(es), the rating, and the area."
+)
+
+_PICK_SYS = _VOICE + (
+    " You just picked ONE place for the diner's request. Sell it in one breath: "
+    "name it, tie it to what they asked for, and give the single most enticing "
+    "real reason (a standout dish, the rating, or the vibe). End so they want to "
+    "tap in or tweak it — but do NOT list the tweak options."
+)
+
+
+def _pick_answer(card: dict, message: str, tier_label: str = "") -> str:
+    """LLM-voiced one-liner for a recommended pick, grounded in real facts.
+    Falls back to a plain template on any failure."""
+    name = (card or {}).get("name") or "this spot"
+    try:
+        from src.services.finder.llm_client import complete
+        dishes = ", ".join(card.get("signatureDishes") or []) or "—"
+        rating = card.get("rating")
+        reviews = card.get("reviewCount")
+        rating_str = (f"{rating}" + (f" from {reviews} reviews" if reviews else "")) if rating else "—"
+        facts = (
+            f"Diner asked: {message}\n"
+            f"Picked: {name}\n"
+            f"Area: {card.get('area') or '—'}\n"
+            f"Rating: {rating_str}\n"
+            f"Cuisines: {', '.join(card.get('cuisines') or []) or '—'}\n"
+            f"Standout dishes: {dishes}\n"
+            f"Price band: {card.get('priceBand') or '—'}"
+        )
+        out = complete(_PICK_SYS, facts, max_tokens=120).strip()
+        return out or f"{name} — {tier_label or 'a solid pick'}."
+    except Exception:
+        return f"{name} — {tier_label or 'a solid pick'}."
 
 
 def _named_place_answer(card: dict, message: str) -> str:
@@ -852,9 +898,9 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
         yield {"event": "__v2_done__"}
         return
     yield sse_event("card", full)
-    pick_name = (full.get("pick") or {}).get("name")
-    tl = full.get("tierLabel") or "our top picks"
-    yield sse_event("token", {"text": f"{pick_name} — {tl}. Tap for details, or tweak it:"})
+    _voiced = await asyncio.to_thread(
+        _pick_answer, full.get("pick") or {}, message, full.get("tierLabel") or "")
+    yield sse_event("token", {"text": _voiced})
     yield sse_event("chips", {"chips": [
         {"label": "more", "value": "show me more options"},
         {"label": "different", "value": "a different one"},
