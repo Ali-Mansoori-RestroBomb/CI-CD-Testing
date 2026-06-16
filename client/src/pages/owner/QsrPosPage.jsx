@@ -595,13 +595,6 @@ export default function QsrPosPage() {
               <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
                 <h3 className="mb-4 text-lg font-semibold">{variantModal.name}</h3>
                 <div className="space-y-2">
-                  <button
-                    onClick={() => { addToCart(variantModal); setVariantModal(null); }}
-                    className="w-full rounded-lg border px-4 py-2 text-left text-sm hover:bg-gray-50"
-                  >
-                    <span className="font-medium">Regular</span>
-                    <span className="float-right font-bold">₹{variantModal.price}</span>
-                  </button>
                   {variantModal.priceVariants?.map((v) => (
                     <button
                       key={v.key}
