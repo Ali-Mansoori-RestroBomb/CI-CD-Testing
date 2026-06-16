@@ -66,6 +66,42 @@ def _openai():
     return _openai_client
 
 
+_async_anthropic_client = None
+
+
+def _async_anthropic():
+    global _async_anthropic_client
+    if _async_anthropic_client is None:
+        import anthropic
+        from src.config.settings import settings
+        key = settings.anthropic_api_key or os.environ.get("ANTHROPIC_API_KEY", "")
+        _async_anthropic_client = anthropic.AsyncAnthropic(
+            api_key=key or "placeholder", timeout=_TIMEOUT, max_retries=_MAX_RETRIES,
+        )
+    return _async_anthropic_client
+
+
+async def stream_complete(system: str, user: str, max_tokens: int, model: str | None = None):
+    """Async-yield text chunks AS THEY GENERATE (first token ~400ms vs ~1-2s for
+    the full line) — lets the concierge stream the answer text-first without the
+    diner waiting. Anthropic streams natively; other providers yield once."""
+    mdl = model or DEFAULT_MODEL
+    if PROVIDER == "anthropic":
+        async with _async_anthropic().messages.stream(
+            model=mdl, max_tokens=max_tokens, system=system,
+            messages=[{"role": "user", "content": user}],
+        ) as stream:
+            async for chunk in stream.text_stream:
+                if chunk:
+                    yield chunk
+        return
+    # OpenAI-compat / local: no async stream wired — yield the full text once.
+    import asyncio
+    text = await asyncio.to_thread(complete, system, user, max_tokens, model)
+    if text:
+        yield text
+
+
 def complete(system: str, user: str, max_tokens: int, model: str | None = None) -> str:
     """Return the model's text output. Raises on provider error (callers catch
     and fall back to rules). `model` overrides the env default."""

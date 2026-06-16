@@ -533,55 +533,37 @@ _PICK_SYS = _VOICE + (
 )
 
 
-def _pick_answer(card: dict, message: str, tier_label: str = "") -> str:
-    """LLM-voiced one-liner for a recommended pick, grounded in real facts.
-    Falls back to a plain template on any failure."""
-    name = (card or {}).get("name") or "this spot"
-    try:
-        from src.services.finder.llm_client import complete
-        dishes = ", ".join(card.get("signatureDishes") or []) or "—"
-        rating = card.get("rating")
-        reviews = card.get("reviewCount")
-        rating_str = (f"{rating}" + (f" from {reviews} reviews" if reviews else "")) if rating else "—"
-        facts = (
-            f"Diner asked: {message}\n"
-            f"Picked: {name}\n"
-            f"Area: {card.get('area') or '—'}\n"
-            f"Rating: {rating_str}\n"
-            f"Cuisines: {', '.join(card.get('cuisines') or []) or '—'}\n"
-            f"Standout dishes: {dishes}\n"
-            f"Price band: {card.get('priceBand') or '—'}"
-        )
-        out = complete(_PICK_SYS, facts, max_tokens=120).strip()
-        return out or f"{name} — {tier_label or 'a solid pick'}."
-    except Exception:
-        return f"{name} — {tier_label or 'a solid pick'}."
+def _facts_block(card: dict, message: str) -> str:
+    """The real, grounded facts the voiced answer must stick to."""
+    rating = card.get("rating")
+    reviews = card.get("reviewCount")
+    rating_str = (f"{rating}" + (f" from {reviews} reviews" if reviews else "")) if rating else "—"
+    return (
+        f"Diner asked: {message}\n"
+        f"Place: {card.get('name') or 'this spot'}\n"
+        f"Area: {card.get('area') or '—'}\n"
+        f"Rating: {rating_str}\n"
+        f"Cuisines: {', '.join(card.get('cuisines') or []) or '—'}\n"
+        f"Standout dishes: {', '.join(card.get('signatureDishes') or []) or '—'}\n"
+        f"Price band: {card.get('priceBand') or '—'}"
+    )
 
 
-def _named_place_answer(card: dict, message: str) -> str:
-    """LLM-written answer about a directly-named place, grounded in real facts.
-    Falls back to the deterministic line on any failure."""
+async def _stream_voiced(sys_prompt: str, card: dict, message: str, fallback: str):
+    """Async-yield sse 'token' events for the voiced answer, STREAMED text-first
+    (first words in ~400ms). Emits `fallback` as one token if nothing streamed."""
+    from src.services.finder.llm_client import stream_complete
+    facts = _facts_block(card, message)
+    got = False
     try:
-        from src.services.finder.llm_client import complete
-        name = card.get("name") or "this place"
-        dishes = ", ".join(card.get("signatureDishes") or []) or "—"
-        cuisines = ", ".join(card.get("cuisines") or []) or "—"
-        rating = card.get("rating")
-        reviews = card.get("reviewCount")
-        rating_str = (f"{rating}" + (f" from {reviews} reviews" if reviews else "")) if rating else "no rating yet"
-        facts = (
-            f"Diner asked: {message}\n"
-            f"Place: {name}\n"
-            f"Area: {card.get('area') or '—'}\n"
-            f"Rating: {rating_str}\n"
-            f"Cuisines: {cuisines}\n"
-            f"Known/standout dishes: {dishes}\n"
-            f"Price band: {card.get('priceBand') or '—'}"
-        )
-        out = complete(_NAMED_PLACE_SYS, facts, max_tokens=140).strip()
-        return out or _named_place_line(card)
-    except Exception:
-        return _named_place_line(card)
+        async for chunk in stream_complete(sys_prompt, facts, max_tokens=140):
+            if chunk:
+                got = True
+                yield sse_event("token", {"text": chunk})
+    except Exception as e:  # noqa: BLE001
+        log.warning("voiced stream failed: %s", e)
+    if not got and fallback:
+        yield sse_event("token", {"text": fallback})
 
 
 def _is_bare_what(q) -> bool:
@@ -751,10 +733,10 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
                 _doc = await _coll.find_one({"finderSlug": _m["slug"]})
                 if _doc:
                     _card = _to_out(_doc).model_dump()
-                    # Answer FIRST (a real, well-written line grounded in the
-                    # place's facts), THEN the card — like a normal chat.
-                    _ans = await asyncio.to_thread(_named_place_answer, _card, message)
-                    yield sse_event("token", {"text": _ans})
+                    # Answer FIRST (streamed, text-first), THEN the card.
+                    async for _ev in _stream_voiced(
+                        _NAMED_PLACE_SYS, _card, message, _named_place_line(_card)):
+                        yield _ev
                     yield sse_event("card", {
                         "pick": _card, "backups": [], "why": _card.get("whyLine"),
                         "confidence": "public-only", "tierLabel": "this place",
@@ -897,10 +879,13 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
         yield sse_event("done", {})
         yield {"event": "__v2_done__"}
         return
+    # Answer FIRST (streamed, text-first), THEN the card — like a normal chat.
+    _pick = full.get("pick") or {}
+    async for _ev in _stream_voiced(
+        _PICK_SYS, _pick, message,
+        f"{_pick.get('name') or 'this spot'} — {full.get('tierLabel') or 'a solid pick'}."):
+        yield _ev
     yield sse_event("card", full)
-    _voiced = await asyncio.to_thread(
-        _pick_answer, full.get("pick") or {}, message, full.get("tierLabel") or "")
-    yield sse_event("token", {"text": _voiced})
     yield sse_event("chips", {"chips": [
         {"label": "more", "value": "show me more options"},
         {"label": "different", "value": "a different one"},
