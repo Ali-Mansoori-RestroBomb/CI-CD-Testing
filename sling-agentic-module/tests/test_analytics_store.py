@@ -164,6 +164,38 @@ async def test_record_events_supabase_path(monkeypatch):
     assert n == 1 and called["rows"]    # routed to the legacy Supabase writer
 
 
+def test_coerce_dt_parses_strings_and_keeps_datetimes():
+    import datetime as dt
+    assert isinstance(A._coerce_dt("2026-06-15T08:14:11.391585+00:00"), dt.datetime)
+    assert isinstance(A._coerce_dt("2026-06-15T08:14:11Z"), dt.datetime)   # Z suffix
+    assert isinstance(A._coerce_dt(None), dt.datetime)                     # missing → now
+    assert isinstance(A._coerce_dt("not-a-date"), dt.datetime)            # garbage → now
+    d = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
+    assert A._coerce_dt(d) is d                                            # datetime passes through
+
+
+@pytest.mark.asyncio
+async def test_record_events_coerces_string_createdat(fakedb):
+    # the /events route sends created_at as an ISO STRING; stored as a string it
+    # would be invisible to every date-windowed dashboard + the TTL index.
+    import datetime as dt
+    await A.record_events([{
+        "event_type": "search_submitted", "device_id": "d1",
+        "created_at": "2026-06-15T08:14:11.391585+00:00",
+    }])
+    doc = fakedb[A.EVENTS].docs[0]
+    assert isinstance(doc["createdAt"], dt.datetime)
+    assert doc["createdAt"].year == 2026 and doc["createdAt"].month == 6
+
+
+@pytest.mark.asyncio
+async def test_log_recommendation_coerces_string_createdat(fakedb):
+    import datetime as dt
+    await A.log_recommendation({"deviceId": "d1", "rawQuery": "biryani",
+                                "createdAt": "2026-06-15T08:14:11+00:00"})
+    assert isinstance(fakedb[A.RECLOG].docs[0]["createdAt"], dt.datetime)
+
+
 @pytest.mark.asyncio
 async def test_record_events_normalizes_snake_case(fakedb):
     # the /events route builds snake_case rows (old Supabase schema); they MUST

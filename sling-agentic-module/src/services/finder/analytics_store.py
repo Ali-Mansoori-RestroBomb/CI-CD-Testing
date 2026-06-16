@@ -135,13 +135,31 @@ async def record_events(rows: list[dict]) -> int:
         return 0
 
 
+def _coerce_dt(v):
+    """Return a real datetime for a createdAt value.
+
+    The /events route (and poll/claim emitters) build `created_at` as an ISO
+    STRING. Stored as-is, a string breaks EVERY time-window aggregation and the
+    TTL index — in Mongo's BSON type order strings sort below Dates, so a
+    `createdAt >= <datetime>` match never hits a string. Parse ISO strings to a
+    real (tz-aware) datetime; fall back to now() on absence/parse failure.
+    """
+    if isinstance(v, datetime):
+        return v
+    if isinstance(v, str) and v.strip():
+        try:
+            return datetime.fromisoformat(v.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return _now()
+    return _now()
+
+
 def _prepare_event_docs(rows: list[dict]) -> list[dict]:
     """Normalize snake_case→camelCase, stamp createdAt, tag unknown types.
     Shared by the async writer and the sync (daemon-thread) writer."""
-    now = _now()
     out = [_normalize_event(r) for r in rows]
     for r in out:
-        r.setdefault("createdAt", now)
+        r["createdAt"] = _coerce_dt(r.get("createdAt"))
         r.setdefault("props", {})
         if r.get("eventType") not in KNOWN_EVENT_TYPES:
             r["props"] = {**(r.get("props") or {}), "unknown_type": True}
@@ -443,7 +461,7 @@ async def log_recommendation(payload: dict):
         return 0  # legacy Supabase path handled by the old orchestrator code
     db = _db()
     payload = dict(payload)
-    payload.setdefault("createdAt", _now())
+    payload["createdAt"] = _coerce_dt(payload.get("createdAt"))
     payload.setdefault("noMatch", bool(payload.get("noMatch")))
     try:
         res = await db[RECLOG].insert_one(payload)
