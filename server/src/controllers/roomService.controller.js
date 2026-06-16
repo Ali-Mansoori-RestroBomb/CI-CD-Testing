@@ -58,6 +58,10 @@ export async function createRoom(req, res, next) {
     }
     const restaurantWithSlug = await getRestaurantWithSlug(restaurantId, 'slug');
     const cap = capacity != null ? Math.max(1, Math.min(99, Number(capacity) || 4)) : 4;
+    // qrToken at insert time — inserting a null qrToken trips the global non-sparse
+    // unique index when two table/room creates overlap (E11000 dup { qrToken: null }).
+    const token = generateTableToken();
+    const qrUrl = getQrUrlForToken(restaurantId, token, restaurantWithSlug?.slug);
     const table = await Table.create({
       restaurantId,
       tableNumber: Number(tableNumber),
@@ -65,12 +69,9 @@ export async function createRoom(req, res, next) {
       capacity: cap,
       tableType: 'room',
       floorOrWing: floorOrWing ? String(floorOrWing).trim().slice(0, 100) : undefined,
+      qrToken: token,
+      qrUrl,
     });
-    const token = generateTableToken();
-    const qrUrl = getQrUrlForToken(restaurantId, token, restaurantWithSlug?.slug);
-    table.qrToken = token;
-    table.qrUrl = qrUrl;
-    await table.save();
     res.status(201).json(table);
   } catch (err) {
     next(err);

@@ -245,18 +245,20 @@ export async function create(req, res, next) {
       return res.status(409).json({ error: 'Table number already exists' });
     }
     const cap = capacity != null ? Math.max(1, Math.min(99, Number(capacity) || 4)) : undefined;
+    // Set the unique qrToken at insert time. Inserting with a null qrToken and
+    // setting it on a follow-up save() trips the global (non-sparse) unique index on
+    // qrToken whenever two table-creates overlap platform-wide → E11000 dup { qrToken: null }.
+    const token = generateTableToken();
+    const qrUrl = getQrUrlForToken(restaurantId, token, restaurant?.slug);
     const table = await Table.create({
       restaurantId,
       tableNumber: Number(tableNumber),
       label: label || undefined,
       isAc: isAc === true,
+      qrToken: token,
+      qrUrl,
       ...(cap !== undefined && { capacity: cap }),
     });
-    const token = generateTableToken();
-    const qrUrl = getQrUrlForToken(restaurantId, token, restaurant?.slug);
-    table.qrToken = token;
-    table.qrUrl = qrUrl;
-    await table.save();
     res.status(201).json(table);
   } catch (err) {
     next(err);
@@ -329,18 +331,18 @@ export async function bulkCreate(req, res, next) {
       const exists = await Table.findOne({ restaurantId, tableNumber });
       if (exists) continue;
       const cap = itemCapacity != null ? Math.max(1, Math.min(99, Number(itemCapacity) || 4)) : 4;
+      // qrToken at insert time — see create() above (avoids the null-qrToken unique collision).
+      const token = generateTableToken();
+      const qrUrl = getQrUrlForToken(restaurantId, token, slug);
       const table = await Table.create({
         restaurantId,
         tableNumber,
         label: label || undefined,
         isAc: isAc === true,
         capacity: cap,
+        qrToken: token,
+        qrUrl,
       });
-      const token = generateTableToken();
-      const qrUrl = getQrUrlForToken(restaurantId, token, slug);
-      table.qrToken = token;
-      table.qrUrl = qrUrl;
-      await table.save();
       created.push(table);
     }
     res.status(201).json(created);
@@ -430,18 +432,18 @@ export async function importTableCsv(req, res, next) {
     for (const { tableNumber, label, isAc, capacity } of items) {
       const exists = await Table.findOne({ restaurantId, tableNumber });
       if (exists) continue;
+      // qrToken at insert time — see create() above (avoids the null-qrToken unique collision).
+      const token = generateTableToken();
+      const qrUrl = getQrUrlForToken(restaurantId, token, slug);
       const table = await Table.create({
         restaurantId,
         tableNumber,
         label,
         isAc,
         capacity,
+        qrToken: token,
+        qrUrl,
       });
-      const token = generateTableToken();
-      const qrUrl = getQrUrlForToken(restaurantId, token, slug);
-      table.qrToken = token;
-      table.qrUrl = qrUrl;
-      await table.save();
       created += 1;
     }
     res.json({ created, errors: errors.length ? errors : undefined });
