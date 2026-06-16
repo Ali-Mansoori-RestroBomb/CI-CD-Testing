@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     # Set to true on macOS if SSL cert verification fails for Atlas
     mongodb_tls_skip_verify: bool = False
 
+    # Finder analytics backend: "mongo" (default) | "supabase" (rollback).
+    # MUST be read via settings, not os.environ — the brain has no load_dotenv
+    # and no EnvironmentFile, so an env-only/.env value never reaches os.environ.
+    finder_analytics_store: str = "mongo"
+
     # Redis (optional; Node.js uses for cache, brain can use for rate limits)
     redis_url: str = "redis://localhost:6379"
 

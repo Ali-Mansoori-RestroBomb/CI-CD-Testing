@@ -48,8 +48,21 @@ RECLOG_TTL_DAYS = 90
 
 
 def store_backend() -> str:
-    """'mongo' (default) | 'supabase' — single-flag rollback."""
-    return os.environ.get("FINDER_ANALYTICS_STORE", "mongo").strip().lower()
+    """'mongo' (default) | 'supabase' — single-flag rollback.
+
+    Reads os.environ FIRST (systemd Environment= override), then the pydantic
+    settings object (which loads .env). The brain has no load_dotenv/
+    EnvironmentFile, so a value placed only in .env reaches `settings`, NOT
+    os.environ — reading both makes the flag controllable from either place.
+    """
+    val = os.environ.get("FINDER_ANALYTICS_STORE")
+    if not val:
+        try:
+            from src.config.settings import settings
+            val = getattr(settings, "finder_analytics_store", None)
+        except Exception:
+            val = None
+    return (val or "mongo").strip().lower()
 
 
 def _now() -> datetime:
