@@ -234,6 +234,15 @@ def merge_with_previous(
             merged.budget_max_per_head_inr = 2500
         merged.budget_band = "premium"
 
+    # cozier / livelier — steer the VIBE. Setting mood does two jobs: the search
+    # actually gets cozier/livelier, AND the intent becomes "known" (mood counts
+    # via is_experiential) so the turn ANSWERS instead of re-asking the vibe.
+    # Mutually exclusive (the diner is picking a direction); use valid mood vocab.
+    if signals.get("cozier"):
+        merged.mood = ["cozy", "quiet", "chill"]
+    elif signals.get("livelier"):
+        merged.mood = ["lively", "fun"]
+
     if signals.get("override_area"):
         merged.area = signals["override_area"].title()
 

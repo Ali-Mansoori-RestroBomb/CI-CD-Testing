@@ -801,7 +801,8 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
         last_asked = None  # a fresh intent resets the clarify memory
 
     plan = decide_turn(intent, message=message, has_coords=has_coords,
-                       clarify_count=clarify_count, last_asked=last_asked)
+                       clarify_count=clarify_count, last_asked=last_asked,
+                       is_refine=_continued)
 
     if plan["mode"] == "CHAT":
         # No sentinel, no `done` → run_concierge falls through to the LLM loop

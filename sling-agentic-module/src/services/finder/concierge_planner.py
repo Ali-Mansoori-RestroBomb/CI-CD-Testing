@@ -91,7 +91,8 @@ def _has_intent(q: StructuredQuery) -> bool:
 
 
 def decide_turn(intent: StructuredQuery, *, message: str, has_coords: bool,
-                clarify_count: int, last_asked: str | None = None) -> dict:
+                clarify_count: int, last_asked: str | None = None,
+                is_refine: bool = False) -> dict:
     """Return the turn plan: {mode, ask?, question?, chips}. Pure.
 
     `last_asked` = the axis we asked on the PREVIOUS turn. We NEVER re-ask the
@@ -110,7 +111,11 @@ def decide_turn(intent: StructuredQuery, *, message: str, has_coords: bool,
         return {"mode": "CLARIFY", "ask": "area",
                 "question": "Sure — which part of town are you thinking?",
                 "chips": list(AREA_CHIPS)}
-    if loc and not intent_known and not capped and last_asked != "vibe":
+    # A refinement of an existing search ("cheaper", "cozier", "more") always
+    # has a prior result + a direction — never bounce the diner back to "what's
+    # the vibe?". Only the AREA clarify (above) can still fire (we truly can't
+    # search without a location).
+    if loc and not intent_known and not capped and last_asked != "vibe" and not is_refine:
         return {"mode": "CLARIFY", "ask": "vibe",
                 "question": "Nice. What's the vibe — or what are you craving?",
                 "chips": list(VIBE_CHIPS)}
