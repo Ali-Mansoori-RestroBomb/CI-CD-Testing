@@ -14,11 +14,23 @@ resolve_place(coll, name, area_hint="") -> {slug, name, area} | None
 from __future__ import annotations
 
 import re
+from difflib import SequenceMatcher
 from typing import Any
 
 from src.services.finder import name_search
 
 _MIN_NAME_CHARS = 3
+_FUZZY_RATIO = 0.82   # typo tolerance: "chadhass"≈"chadhas", "therpy"≈"therapy"
+
+# Defense-in-depth: the LLM is the real category filter (it nulls
+# cuisines/dishes/vibes), but if it ever slips and hands us a bare category word
+# we must not resolve it to a place literally named "Food"/"Pizza"/"Cafe".
+_NEVER_A_NAME = frozenset("""
+food foods pizza cafe coffee bar club pub lounge restaurant hotel dhaba drinks
+biryani dessert desserts chinese italian thali dosa momos snacks lunch dinner
+breakfast brunch cuisine place places spot spots the you me it here there this
+that some any good best nice cool ok thanks
+""".split())
 
 
 def _norm(s: str) -> str:
@@ -30,15 +42,23 @@ def _norm(s: str) -> str:
 
 def _strong_match(candidate: str, name: str) -> bool:
     """True when `candidate` is a confident match for catalog `name` — exact, a
-    prefix, or a ≥2-token subset (handles 'pasta hub' → 'Pasta Hub - Mumbai').
-    A single common word must only match via prefix, never mere containment."""
+    prefix, a ≥2-token subset ('pasta hub' → 'Pasta Hub - Mumbai'), OR a typo
+    within ~1-2 edits of the name's leading tokens ('chadhass' → "Chadha's…",
+    'therpy' → 'THERAPY…'). Atlas already did fuzzy retrieval; this just confirms
+    the top hit is genuinely the typed name, not a loose neighbour."""
     c, n = _norm(candidate), _norm(name)
     if not c or not n:
         return False
     if c == n or n.startswith(c) or c.startswith(n):
         return True
-    ct, nt = set(c.split()), set(n.split())
-    return len(ct) >= 2 and ct.issubset(nt) and len(ct) >= len(nt) - 2
+    ct, nt = c.split(), n.split()
+    cts, nts = set(ct), set(nt)
+    if len(cts) >= 2 and cts.issubset(nts) and len(cts) >= len(nts) - 2:
+        return True
+    # fuzzy: compare against the name's leading tokens (same token count) so a
+    # typo'd "chadhass" still matches "chadha's the north indian food corner".
+    head = " ".join(nt[: max(1, len(ct))])
+    return len(c) >= 4 and SequenceMatcher(None, c, head).ratio() >= _FUZZY_RATIO
 
 
 async def _exact_name(coll, name_part: str, limit: int = 10) -> list[dict[str, Any]]:
@@ -76,7 +96,7 @@ async def resolve_place(coll, name: str, area_hint: str = "") -> dict | None:
     token-subset) so a not-in-catalog name returns None rather than a wrong place.
     """
     name = (name or "").strip()
-    if len(name) < _MIN_NAME_CHARS:
+    if len(name) < _MIN_NAME_CHARS or _norm(name) in _NEVER_A_NAME:
         return None
 
     # 1) exact name match — strongest signal

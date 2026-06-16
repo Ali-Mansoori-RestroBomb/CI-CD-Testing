@@ -98,3 +98,28 @@ async def test_resolve_unknown_name_returns_none():
 @pytest.mark.asyncio
 async def test_resolve_too_short_returns_none():
     assert await NP.resolve_place(FakeColl(CATALOG), "x") is None
+
+
+def test_strong_match_typo_tolerance():
+    # Atlas already returns the right doc for a typo; _strong_match must accept it.
+    assert NP._strong_match("chadhass", "Chadha's The North Indian Food Corner")
+    assert NP._strong_match("monoply", "Monopoly Restaurant And Juice House")
+    assert NP._strong_match("therpy", "THERAPY Borivali")
+    assert NP._strong_match("tight hous", "Tight House")
+    # but a genuinely different name must NOT fuzzy-match
+    assert not NP._strong_match("chadhass", "Chacha's Cafe")
+    assert not NP._strong_match("pizza", "Paradise Biryani")
+
+
+@pytest.mark.asyncio
+async def test_resolve_rejects_bare_category_word():
+    # defense-in-depth: even if the LLM slips and hands us "food"/"pizza", we
+    # must not resolve to a place literally named that.
+    cat = CATALOG + [
+        {"finderSlug": "food-x", "name": "Food", "area": "X",
+         "sources": {"google": {"rating": 4.0, "userRatingsTotal": 10}}},
+        {"finderSlug": "pizza-x", "name": "Pizza", "area": "Y",
+         "sources": {"google": {"rating": 4.0, "userRatingsTotal": 10}}},
+    ]
+    assert await NP.resolve_place(FakeColl(cat), "food") is None
+    assert await NP.resolve_place(FakeColl(cat), "pizza", "bandra") is None
