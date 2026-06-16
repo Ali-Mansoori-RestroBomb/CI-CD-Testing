@@ -73,6 +73,7 @@ Return STRICT JSON only, this exact shape:
   "budget_band": "value" | "mid" | "premium",
   "occasion": "date" | "friends" | "family" | "solo" | "drinks" | "celebration" | null,
   "area": "string area name or null",
+  "named_place": "string or null",
   "dietary": ["veg" | "non-veg" | "jain" | "vegan"],
   "language": "en" | "hi" | "hi-en",
   "signature_dish_tokens": ["dal makhani", "sooya chaap", ...],
@@ -85,6 +86,7 @@ Heuristics:
 - "under 500" / "cheap" => value; "under 1500" / "decent" => mid; "fine dine" / "premium" => premium.
 - Default budget_band = "mid" if unspecified.
 - Hinglish "khaana" or "dosto ke saath" => language "hi-en".
+- named_place: the diner is referencing ONE specific restaurant/venue BY NAME — anywhere in the message, any phrasing: "how is Therapy borivali", "what to order at chadhas", "tell me about Tight House", "is that pasta hub place good", "chadhas?". Put ONLY the venue name here (e.g. "Therapy", "chadhas", "Tight House", "pasta hub") — NOT the area, NOT a question word. Null when the diner names a cuisine/dish/vibe/area instead of a specific place (e.g. "biryani", "cafe in borivali", "cozy date night" → null). Do NOT invent a name the diner didn't write.
 - signature_dish_tokens: extract concrete dish names ONLY when the user explicitly mentions one (e.g. "best dal makhani", "biryani spots", "sooya chaap"). Lowercase. Empty if no dish is named.
 - activity_tokens: use the closed vocabulary above. "karaoke" -> "karaoke_night". "live music" / "band" -> "live_music". "sports" / "match" / "ipl" / "screening" -> "sports_screening". "quiz" -> "quiz_night". "open mic" -> "open_mic". "comedy" / "stand up" -> "comedy_night". "dj" / "night club" / "clubbing" -> "dj_night". "ladies night" -> "ladies_night". Empty list if none mentioned. DO NOT INVENT.
 - audience_tokens: closed vocab. "networking" -> "networking_crowd". "after office" / "after work" -> "after_office_crowd". "family" / "with kids" / "with parents" -> "families". "students" / "college" -> "students". "couple" / "date" -> "couples". "expat" / "international" -> "expats". "group of N" / "bachelor party" / "gang" -> "large_groups". DO NOT INVENT.
@@ -1363,6 +1365,8 @@ def _understand_impl(raw: str) -> StructuredQuery:
             # area is the most important field and cheap models drop it on
             # Hinglish ("borivali mein...", "dadar mein...").
             area=_clean_area(data.get("area")) or _rules_area(raw),
+            named_place=(str(data.get("named_place")).strip() or None)
+                        if data.get("named_place") else None,
             dietary=_coerce_dietary(data.get("dietary")),
             signature_dish_tokens=dishes,
             activity_tokens=activities,

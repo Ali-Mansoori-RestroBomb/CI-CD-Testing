@@ -248,39 +248,6 @@ async def run_concierge(message, history, context, device_id, session_id):
         yield sse_event("done", {})
         return
 
-    # ── Named-venue interceptor (deterministic) ───────────────────────────────
-    # "how is Therapy borivali?" / "tell me about Tight House" name a SPECIFIC
-    # place. BEFORE any recommend logic, resolve that name against the catalog
-    # and answer about THAT place — otherwise the concierge silently ran a
-    # generic search and returned random places (live bug, 2026-06-15). Fires
-    # only on a confident catalog match; otherwise falls through untouched.
-    try:
-        from src.services.finder import named_place
-        _cand, _had_lead = named_place.detect_candidate(message)
-        if _cand:
-            from src.services.finder.orchestrator import _db as _odb, _to_out
-            _coll = _odb().finderrestaurants
-            _match = await named_place.resolve_place(_coll, _cand, _had_lead)
-            if _match:
-                _doc = await _coll.find_one({"finderSlug": _match["slug"]})
-                if _doc:
-                    _card = _to_out(_doc).model_dump()
-                    _full = {
-                        "pick": _card, "backups": [], "why": _card.get("whyLine"),
-                        "confidence": "public-only", "tierLabel": "this place",
-                        "no_match": None, "alternatives": [], "near_miss": [],
-                        "relaxed": [], "tierInfo": None,
-                    }
-                    yield sse_event("card", _full)
-                    yield sse_event("token", {"text": _named_place_line(_card)})
-                    yield sse_event("chips", {"chips": [
-                        {"label": "show similar", "value": f"places like {_card.get('name')}"},
-                    ]})
-                    yield sse_event("done", {})
-                    return
-    except Exception as _e:  # noqa: BLE001
-        log.warning("named_place interceptor failed, falling through: %s", _e)
-
     # ── Concierge v2 — deterministic planner turn (Plan 6 L3) ─────────────────
     # Behind FINDER_CONCIERGE_V2=1. The planner decides CHAT / CLARIFY / ANSWER
     # and emits chips + cards directly, no LLM tool loop. CLARIFY/ANSWER fully
@@ -683,6 +650,49 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
 
     # understand() is sync + can touch the LLM — keep the event loop free.
     fresh = await asyncio.to_thread(understand, message, False)
+
+    # ── Named-venue answer (LLM extracts the name → catalog resolves it) ───────
+    # The diner referenced ONE specific place by name (any phrasing) — the parser
+    # put it in fresh.named_place. Resolve it against the catalog and answer about
+    # THAT place instead of running a generic recommend. Hallucination-safe: an
+    # unknown name resolves to None → we say so rather than dump random results.
+    if getattr(fresh, "named_place", None):
+        try:
+            from src.services.finder import named_place as _np
+            from src.services.finder.orchestrator import _db as _odb, _to_out
+            _coll = _odb().finderrestaurants
+            _m = await _np.resolve_place(_coll, fresh.named_place, getattr(fresh, "area", "") or "")
+            if _m:
+                _doc = await _coll.find_one({"finderSlug": _m["slug"]})
+                if _doc:
+                    _card = _to_out(_doc).model_dump()
+                    yield sse_event("card", {
+                        "pick": _card, "backups": [], "why": _card.get("whyLine"),
+                        "confidence": "public-only", "tierLabel": "this place",
+                        "no_match": None, "alternatives": [], "near_miss": [],
+                        "relaxed": [], "tierInfo": None,
+                    })
+                    yield sse_event("token", {"text": _named_place_line(_card)})
+                    yield sse_event("chips", {"chips": [
+                        {"label": "show similar", "value": f"places like {_card.get('name')}"},
+                    ]})
+                    yield sse_event("done", {})
+                    yield {"event": "__v2_done__"}
+                    return
+            else:
+                yield sse_event("token", {"text": (
+                    f"Hmm, I couldn't find \"{fresh.named_place}\" in my list yet. "
+                    "Want me to suggest similar spots nearby?")})
+                yield sse_event("chips", {"chips": [
+                    {"label": "yes, similar", "value": f"places like {fresh.named_place}"},
+                    {"label": "something else", "value": "something else"},
+                ]})
+                yield sse_event("done", {})
+                yield {"event": "__v2_done__"}
+                return
+        except Exception as _e:  # noqa: BLE001
+            log.warning("named_place v2 lookup failed, continuing: %s", _e)
+
     prev = await _sess.get_last_query(session_id) if session_id else None
     signals = _sess.detect_followup_signals(message)
     sdoc = await _sess.get_session(session_id) if session_id else None

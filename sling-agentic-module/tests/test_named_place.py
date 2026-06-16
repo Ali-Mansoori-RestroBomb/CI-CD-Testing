@@ -2,35 +2,8 @@ import pytest
 from src.services.finder import named_place as NP
 
 
-# ── detect_candidate (pure) ──────────────────────────────────────────────────
-
-@pytest.mark.parametrize("msg,expect_name,expect_lead", [
-    ("how is Therapy borivali?", "Therapy borivali", True),
-    ("tell me about Tight House", "Tight House", True),
-    ("Therapy borivali", "Therapy borivali", False),
-    ("how about Tight House", "Tight House", True),
-    ("pasta hub mahavir nagar", "pasta hub mahavir nagar", False),
-    ("how chadhas in mira road?", "chadhas in mira road", True),   # bare "how" stripped
-    ("whats tight house like", "tight house like", True),
-])
-def test_detect_fires_on_named_place(msg, expect_name, expect_lead):
-    cand, lead = NP.detect_candidate(msg)
-    assert cand == expect_name
-    assert lead is expect_lead
-
-
-@pytest.mark.parametrize("msg", [
-    "biryani", "cafe", "clubs", "ice cream", "drinks",
-    "cozy date night", "something cheaper under 500", "best cafe near me",
-    "", "  ", "ok",
-    "how are you", "hey", "hello there", "thanks", "what should i eat",  # greetings/chit-chat
-])
-def test_detect_skips_category_and_vibe(msg):
-    cand = NP.detect_candidate(msg)[0]
-    assert cand is None
-
-
 # ── resolve_place (fake catalog) ─────────────────────────────────────────────
+# The LLM extracts the clean venue name; this module only RESOLVES it.
 
 class _Cur:
     def __init__(self, docs): self._d = docs
@@ -75,55 +48,53 @@ CATALOG = [
      "sources": {"google": {"rating": 3.9, "userRatingsTotal": 50}}},
     {"finderSlug": "chadhas-mb", "name": "Chadha's The North Indian Food Corner",
      "area": "Mira Bhayandar", "sources": {"google": {"rating": 4.1, "userRatingsTotal": 300}}},
+    {"finderSlug": "pasta-hub", "name": "Pasta Hub - Mumbai", "area": "Kandivali West",
+     "sources": {"google": {"rating": 4.8, "userRatingsTotal": 400}}},
     {"finderSlug": "waffle-you", "name": "Waffle & You", "area": "Andheri",
      "sources": {"google": {"rating": 4.3, "userRatingsTotal": 600}}},
 ]
 
 
 @pytest.mark.asyncio
-async def test_resolve_connector_split_and_apostrophe():
-    # "how chadhas in mira road?" → strip "how" → "chadhas in mira road"
-    # → split on " in " → name "chadhas" → apostrophe-insensitive match.
-    col = FakeColl(CATALOG)
-    cand, lead = NP.detect_candidate("how chadhas in mira road?")
-    r = await NP.resolve_place(col, cand, lead)
-    assert r and r["slug"] == "chadhas-mb"
-
-
-@pytest.mark.asyncio
-async def test_resolve_greeting_does_not_hijack():
-    # "how are you" → strip "how are" → "you" → must NOT match "Waffle & You"
-    col = FakeColl(CATALOG)
-    cand, lead = NP.detect_candidate("how are you")
-    r = await NP.resolve_place(col, cand, lead) if cand else None
-    assert r is None
-
-
-@pytest.mark.asyncio
 async def test_resolve_exact_name():
-    col = FakeColl(CATALOG)
-    r = await NP.resolve_place(col, "Tight House", had_lead=True)
+    r = await NP.resolve_place(FakeColl(CATALOG), "Tight House")
     assert r and r["slug"] == "tight-house-bw"
 
 
 @pytest.mark.asyncio
 async def test_resolve_prefers_area_hint():
-    # "Therapy borivali" must pick the Borivali one, not Dessert Therapy (Juhu)
-    col = FakeColl(CATALOG)
-    r = await NP.resolve_place(col, "Therapy borivali", had_lead=False)
+    # "Therapy" + area "borivali" → Borivali one, not Dessert Therapy (Juhu)
+    r = await NP.resolve_place(FakeColl(CATALOG), "Therapy", "borivali")
     assert r and r["slug"] == "therapy-bw"
 
 
 @pytest.mark.asyncio
-async def test_resolve_skips_category_word():
-    # "cafe in borivali" must NOT match the literal place named "Cafe"
-    col = FakeColl(CATALOG)
-    r = await NP.resolve_place(col, "cafe in borivali", had_lead=False)
+async def test_resolve_apostrophe_insensitive():
+    # user types "chadhas" → matches "Chadha's The North Indian Food Corner"
+    r = await NP.resolve_place(FakeColl(CATALOG), "chadhas", "mira road")
+    assert r and r["slug"] == "chadhas-mb"
+
+
+@pytest.mark.asyncio
+async def test_resolve_prefix_match():
+    # "pasta hub" → "Pasta Hub - Mumbai"
+    r = await NP.resolve_place(FakeColl(CATALOG), "pasta hub")
+    assert r and r["slug"] == "pasta-hub"
+
+
+@pytest.mark.asyncio
+async def test_resolve_single_common_word_does_not_hijack():
+    # a stray "you" must NOT match "Waffle & You" (single word → prefix only)
+    r = await NP.resolve_place(FakeColl(CATALOG), "you")
     assert r is None
 
 
 @pytest.mark.asyncio
-async def test_resolve_no_match_returns_none():
-    col = FakeColl(CATALOG)
-    r = await NP.resolve_place(col, "nonexistent place xyz", had_lead=True)
+async def test_resolve_unknown_name_returns_none():
+    r = await NP.resolve_place(FakeColl(CATALOG), "nonexistent place xyz")
     assert r is None
+
+
+@pytest.mark.asyncio
+async def test_resolve_too_short_returns_none():
+    assert await NP.resolve_place(FakeColl(CATALOG), "x") is None

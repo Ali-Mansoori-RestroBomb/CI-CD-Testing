@@ -15,6 +15,10 @@ class StructuredQuery(BaseModel):
     budget_band: PriceBand = "mid"
     occasion: Optional[Occasion] = None
     area: Optional[str] = None
+    # A specific restaurant the diner referenced BY NAME (any phrasing) — drives
+    # the named-venue lookup (resolve against the catalog, answer about THAT
+    # place). Null for cuisines/dishes/vibes/areas. The LLM parser fills it.
+    named_place: Optional[str] = None
     radius_km: float = 3.0
     group_size: Optional[int] = None
     dietary: list[Dietary] = Field(default_factory=list)
