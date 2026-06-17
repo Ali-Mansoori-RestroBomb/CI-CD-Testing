@@ -1469,6 +1469,21 @@ def _merge_taste(q: StructuredQuery, nudge) -> StructuredQuery:
     return q.model_copy(update=updates) if updates else q
 
 
+async def _apply_taste(q: StructuredQuery, device_id: str) -> StructuredQuery:
+    """Capture this turn + apply the soft nudge. Flag-gated, best-effort —
+    returns q unchanged when disabled or on any error."""
+    from src.services.finder import taste
+    if not taste.taste_enabled():
+        return q
+    try:
+        await taste.observe(device_id, q)
+        nudge = taste.derive_nudge(await taste.load(device_id))
+        return _merge_taste(q, nudge)
+    except Exception as e:  # noqa: BLE001 — memory is never load-bearing
+        log.warning("taste apply failed (ignored): %s", e)
+        return q
+
+
 async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False) -> RecommendResponse:
     # New request → clear the in-process first_party_lift cache
     reset_first_party_cache()
@@ -1479,6 +1494,7 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
     # consent), force the rules-only parse path regardless of FINDER_LLM_PARSE.
     q = await asyncio.to_thread(understand, req.rawQuery, no_llm)
     _merge_plate(q, req)
+    q = await _apply_taste(q, device_id)
 
     # A2.3 — city-wide search (audit finding H3). "best biryani in Mumbai"
     # parses "mumbai" AS the area, producing an unmatchable area:regex("mumbai")

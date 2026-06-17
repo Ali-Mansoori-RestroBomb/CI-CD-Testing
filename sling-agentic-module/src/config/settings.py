@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     # and no EnvironmentFile, so an env-only/.env value never reaches os.environ.
     finder_analytics_store: str = "mongo"
 
+    # Finder taste memory: capture per-device taste profile + apply soft nudges.
+    # Off by default — set FINDER_TASTE_MEMORY=true to enable.
+    finder_taste_memory: bool = False
+
     # Redis (optional; Node.js uses for cache, brain can use for rate limits)
     redis_url: str = "redis://localhost:6379"
 
