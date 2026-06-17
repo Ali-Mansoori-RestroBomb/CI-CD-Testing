@@ -533,7 +533,7 @@ _PICK_SYS = _VOICE + (
 )
 
 
-def _facts_block(card: dict, message: str, note: str = "") -> str:
+def _facts_block(card: dict, message: str, note: str = "", taste_hint: str = "") -> str:
     """The real, grounded facts the voiced answer must stick to."""
     rating = card.get("rating")
     reviews = card.get("reviewCount")
@@ -547,6 +547,8 @@ def _facts_block(card: dict, message: str, note: str = "") -> str:
         f"Standout dishes: {', '.join(card.get('signatureDishes') or []) or '—'}\n"
         f"Price band: {card.get('priceBand') or '—'}"
     )
+    if taste_hint:
+        block += f"\nYour usual taste (reference naturally only if it fits): {taste_hint}"
     return block + (f"\n{note}" if note else "")
 
 
@@ -580,11 +582,12 @@ def _weak_match_note(intent, card: dict) -> str:
     )
 
 
-async def _stream_voiced(sys_prompt: str, card: dict, message: str, fallback: str, note: str = ""):
+async def _stream_voiced(sys_prompt: str, card: dict, message: str, fallback: str,
+                         note: str = "", taste_hint: str = ""):
     """Async-yield sse 'token' events for the voiced answer, STREAMED text-first
     (first words in ~400ms). Emits `fallback` as one token if nothing streamed."""
     from src.services.finder.llm_client import stream_complete
-    facts = _facts_block(card, message, note)
+    facts = _facts_block(card, message, note, taste_hint)
     got = False
     try:
         async for chunk in stream_complete(sys_prompt, facts, max_tokens=140):
@@ -595,6 +598,15 @@ async def _stream_voiced(sys_prompt: str, card: dict, message: str, fallback: st
         log.warning("voiced stream failed: %s", e)
     if not got and fallback:
         yield sse_event("token", {"text": fallback})
+
+
+def _recognition_line(profile) -> str:
+    """A short 'I remember you' opener — only when we genuinely know the diner.
+    Empty for new/thin devices (gated by is_known)."""
+    from src.services.finder.taste import is_known, taste_hint as _hint
+    if not is_known(profile):
+        return ""
+    return f"(returning diner — {_hint(profile)})"
 
 
 def _is_bare_what(q) -> bool:
@@ -749,6 +761,18 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     # understand() is sync + can touch the LLM — keep the event loop free.
     fresh = await asyncio.to_thread(understand, message, False)
 
+    # taste memory — capture this turn + load the voice hint (best-effort)
+    _taste_hint = ""
+    _profile = None
+    try:
+        from src.services.finder import taste as _taste
+        if _taste.taste_enabled():
+            await _taste.observe(device_id, fresh)
+            _profile = await _taste.load(device_id)
+            _taste_hint = _taste.taste_hint(_profile)
+    except Exception as _e:  # noqa: BLE001
+        log.warning("concierge taste load failed (ignored): %s", _e)
+
     # ── Named-venue answer (LLM extracts the name → catalog resolves it) ───────
     # The diner referenced ONE specific place by name (any phrasing) — the parser
     # put it in fresh.named_place. Resolve it against the catalog and answer about
@@ -766,7 +790,8 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
                     _card = _to_out(_doc).model_dump()
                     # Answer FIRST (streamed, text-first), THEN the card.
                     async for _ev in _stream_voiced(
-                        _NAMED_PLACE_SYS, _card, message, _named_place_line(_card)):
+                        _NAMED_PLACE_SYS, _card, message, _named_place_line(_card),
+                        taste_hint=_taste_hint):
                         yield _ev
                     yield sse_event("card", {
                         "pick": _card, "backups": [], "why": _card.get("whyLine"),
@@ -916,10 +941,13 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     # silently passing off a wrong-category place.
     _pick = full.get("pick") or {}
     _note = _weak_match_note(intent, _pick)
+    _rec = _recognition_line(_profile) if not history else ""
+    if _rec:
+        yield sse_event("token", {"text": _rec + " "})
     async for _ev in _stream_voiced(
         _PICK_SYS, _pick, message,
         f"{_pick.get('name') or 'this spot'} — {full.get('tierLabel') or 'a solid pick'}.",
-        note=_note):
+        note=_note, taste_hint=_taste_hint):
         yield _ev
     yield sse_event("card", full)
     yield sse_event("chips", {"chips": [
