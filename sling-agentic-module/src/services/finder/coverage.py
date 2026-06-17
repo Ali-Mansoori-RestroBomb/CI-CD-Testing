@@ -49,27 +49,37 @@ def _db():
     return _client_singleton.get_default_database()
 
 
-async def _insert_waitlist(payload: dict) -> int:
-    db = _db()
-    await db.finderwaitlists.insert_one({**payload, "createdAt": datetime.utcnow()})
-    count = await db.finderwaitlists.count_documents({"city": payload["city"]})
-    return count
-
-
 async def add_to_waitlist(
-    city: str,
+    city: str | None,
     device_id: str,
     phone: str | None,
     email: str | None,
     source_query: str | None,
+    lat: float | None = None,
+    lng: float | None = None,
 ) -> int:
-    return await _insert_waitlist({
-        "city": city.lower(),
-        "deviceId": device_id,
-        "phone": encrypt_pii(phone),
-        "email": encrypt_pii(email),
-        # sourceQuery left plaintext deliberately: it's intent text (lower
-        # sensitivity), not directly identifying. deviceId is stored so a DPDP
-        # erasure request can target this doc.
-        "sourceQuery": source_query,
-    })
+    """Upsert ONE waitlist row per device — a re-submit UPDATES the same row
+    rather than inserting a duplicate (killed the '961…' x4 spam). Phone/email
+    are validated upstream (WaitlistRequest) and encrypted at rest here.
+    sourceQuery stays plaintext (intent text, lower sensitivity); deviceId is
+    stored so a DPDP erasure can target this doc."""
+    db = _db()
+    now = datetime.utcnow()
+    await db.finderwaitlists.update_one(
+        {"deviceId": device_id},
+        {
+            "$set": {
+                "city": ((city or "").lower() or None),
+                "phone": encrypt_pii(phone),
+                "email": encrypt_pii(email),
+                "sourceQuery": source_query,
+                "lat": lat,
+                "lng": lng,
+                "updatedAt": now,
+            },
+            "$setOnInsert": {"deviceId": device_id, "createdAt": now},
+        },
+        upsert=True,
+    )
+    # cosmetic position — total distinct signups (one row per device now).
+    return await db.finderwaitlists.count_documents({})

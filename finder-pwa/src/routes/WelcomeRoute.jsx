@@ -21,7 +21,7 @@ export default function WelcomeRoute() {
   useEffect(() => {
     if (geo.state === 'ready' && !geo.isLive) {
       track('coverage_miss', { area: geo.city })
-      nav('/coming-soon', { state: { city: geo.city, message: geo.message } })
+      nav('/coming-soon', { state: { city: geo.city, message: geo.message, lat: geo.lat, lng: geo.lng } })
     }
   }, [geo, nav])
 

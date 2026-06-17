@@ -78,6 +78,8 @@ async def waitlist(
         phone=req.phone,
         email=req.email,
         source_query=req.sourceQuery,
+        lat=req.lat,
+        lng=req.lng,
     )
     return WaitlistResponse(ok=True, position=pos)
 

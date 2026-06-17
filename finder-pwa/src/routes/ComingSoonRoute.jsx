@@ -6,24 +6,49 @@ import { useLocation, Link } from 'react-router-dom'
 import { useFinderAPI } from '../hooks/useFinderAPI'
 import { track } from '../lib/track'
 
+// Mirror the server's Indian-mobile rule so junk never even leaves the device.
+function normalizePhone(raw) {
+  let d = (raw || '').replace(/\D/g, '')
+  if (d.length === 12 && d.startsWith('91')) d = d.slice(2)
+  else if (d.length === 11 && d.startsWith('0')) d = d.slice(1)
+  return d
+}
+const isValidPhone = (raw) => /^[6-9]\d{9}$/.test(normalizePhone(raw))
+
 export default function ComingSoonRoute() {
   const { state } = useLocation()
   const api = useFinderAPI()
   const [phone, setPhone] = useState('')
   const [submitted, setSubmitted] = useState(false)
   const [error, setError] = useState('')
-  const city = state?.city || 'your city'
-  const cityCap = city.charAt(0).toUpperCase() + city.slice(1)
+  const [busy, setBusy] = useState(false)
+  const detectedCity = state?.city || null
+  const lat = state?.lat ?? null
+  const lng = state?.lng ?? null
+  const cityCap = detectedCity
+    ? detectedCity.charAt(0).toUpperCase() + detectedCity.slice(1)
+    : 'your city'
+
+  const valid = isValidPhone(phone)
 
   async function submit(e) {
     e.preventDefault()
     setError('')
+    if (!valid) {
+      setError('Enter a valid 10-digit Indian mobile number')
+      return
+    }
+    setBusy(true)
     try {
-      await api.post('/waitlist', { city, phone })
-      track('waitlist_joined', { area: city })
+      // send the location (city + coords) so the list is segmentable even when
+      // the city couldn't be named.
+      await api.post('/waitlist', { city: detectedCity, phone: normalizePhone(phone), lat, lng })
+      track('waitlist_joined', { area: detectedCity || 'unknown' })
       setSubmitted(true)
     } catch (err) {
-      setError(err.message)
+      setError(err?.message || 'Something went wrong — please try again')
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -52,7 +77,7 @@ export default function ComingSoonRoute() {
         <h1 className="text-hero tight">
           we&apos;re not in
           <br />
-          <span className="text-cyan">{city.toLowerCase()}</span>
+          <span className="text-cyan">{(detectedCity || 'your city').toLowerCase()}</span>
           <span className="text-magenta">.</span>
           <br />
           <span className="text-cream-muted text-mega">yet.</span>
@@ -91,17 +116,21 @@ export default function ComingSoonRoute() {
           <form onSubmit={submit} className="mt-8 flex flex-col gap-3">
             <input
               type="tel"
+              inputMode="numeric"
+              autoComplete="tel"
               required
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
+              maxLength={14}
+              onChange={(e) => setPhone(e.target.value.replace(/[^\d+\s]/g, ''))}
               placeholder="+91 9XXXXXXXXX"
               className="bg-canvas-700 text-cream rounded-card px-5 py-5 display text-h2 placeholder:text-cream-dim outline-none focus:shadow-[0_0_0_2px_#00d9ff]"
             />
             <button
               type="submit"
-              className="btn-pill bg-cyan text-canvas hover:bg-cyan-glow shadow-glow-cyan"
+              disabled={!valid || busy}
+              className="btn-pill bg-cyan text-canvas hover:bg-cyan-glow shadow-glow-cyan disabled:opacity-40 disabled:cursor-not-allowed"
             >
-              notify me when live →
+              {busy ? 'adding you…' : 'notify me when live →'}
             </button>
             {error && (
               <p className="text-magenta font-mono text-caption">{error}</p>

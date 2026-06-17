@@ -1,6 +1,7 @@
 """Pydantic models for Finder query, recommendation, feedback payloads."""
 from typing import Optional, Literal, get_args
-from pydantic import BaseModel, Field, model_validator
+import re as _re
+from pydantic import BaseModel, Field, model_validator, field_validator
 
 Occasion = Literal["date", "friends", "family", "solo", "drinks", "celebration"]
 PriceBand = Literal["value", "mid", "premium"]
@@ -371,10 +372,56 @@ class CoverageCheckResponse(BaseModel):
     message: str
 
 class WaitlistRequest(BaseModel):
-    city: str
-    phone: Optional[str] = None
+    # phone is REQUIRED + validated — the entire point is a reachable number.
+    # Junk ('+', '.', '0', '123') is rejected at the API, not just the form.
+    phone: str
+    city: Optional[str] = None
     email: Optional[str] = None
-    sourceQuery: Optional[str] = None
+    sourceQuery: Optional[str] = Field(default=None, max_length=300)
+    # location of the (out-of-area) user — so the list is segmentable by where
+    # they actually are, even when reverse-geocoding couldn't name the city.
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+
+    @field_validator("phone")
+    @classmethod
+    def _valid_indian_mobile(cls, v: str) -> str:
+        digits = _re.sub(r"\D", "", v or "")
+        if len(digits) == 12 and digits.startswith("91"):
+            digits = digits[2:]
+        elif len(digits) == 11 and digits.startswith("0"):
+            digits = digits[1:]
+        if not _re.fullmatch(r"[6-9]\d{9}", digits):
+            raise ValueError("Enter a valid 10-digit Indian mobile number")
+        return digits
+
+    @field_validator("email")
+    @classmethod
+    def _valid_email(cls, v):
+        v = (v or "").strip()
+        if not v:
+            return None
+        if not _re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", v) or len(v) > 254:
+            raise ValueError("Enter a valid email")
+        return v.lower()
+
+    @field_validator("city")
+    @classmethod
+    def _clean_city(cls, v):
+        v = (v or "").strip()
+        # drop placeholder/garbage cities; treat as 'no city' (location still
+        # captured via lat/lng below).
+        if len(v) < 2 or v.lower() in {"unknown", "your city", "undefined", "null", "none"}:
+            return None
+        return v[:60]
+
+    @model_validator(mode="after")
+    def _need_a_location(self):
+        # must know WHERE they are — a real city OR coordinates. Otherwise the
+        # signup is useless for "we launched in your city" outreach.
+        if not self.city and (self.lat is None or self.lng is None):
+            raise ValueError("Location required — share your city or location")
+        return self
 
 class WaitlistResponse(BaseModel):
     ok: bool = True
