@@ -113,3 +113,61 @@ async def load(device_id: str) -> TasteProfile | None:
     except Exception as e:  # noqa: BLE001
         log.warning("taste.load failed (ignored): %s", e)
         return None
+
+
+# ── derivation (pure; safe on None) ──────────────────────────────────────────
+_CUISINE_FLOOR = 2   # need ≥2 sightings before a cuisine counts as a preference
+_BUDGET_FLOOR = 2
+_KNOWN_MIN_TURNS = 3
+
+
+@dataclass
+class Nudge:
+    prefer_cuisines: list[str] = field(default_factory=list)  # best-first, ≤2
+    budget_lean: str | None = None
+    # NOTE: deliberately no area/location field — live GPS owns location.
+
+
+def _top_over(counter: dict, floor: int, n: int) -> list[str]:
+    items = [(k, v) for k, v in (counter or {}).items() if v >= floor]
+    items.sort(key=lambda kv: kv[1], reverse=True)
+    return [k for k, _ in items[:n]]
+
+
+def derive_nudge(profile: TasteProfile | None) -> Nudge:
+    if profile is None:
+        return Nudge()
+    cuisines = _top_over(profile.cuisines, _CUISINE_FLOOR, 2)
+    budget = None
+    if profile.budget_lean:
+        k, v = max(profile.budget_lean.items(), key=lambda kv: kv[1])
+        if v >= _BUDGET_FLOOR:
+            budget = k
+    return Nudge(prefer_cuisines=cuisines, budget_lean=budget)
+
+
+def taste_hint(profile: TasteProfile | None) -> str:
+    """Compact human string for the voice. '' when too thin to be worth saying."""
+    if profile is None or profile.turn_count < _KNOWN_MIN_TURNS:
+        return ""
+    parts: list[str] = []
+    if profile.dietary:
+        parts.append(" & ".join(profile.dietary))
+    n = derive_nudge(profile)
+    if n.prefer_cuisines:
+        parts.append("likes " + " / ".join(n.prefer_cuisines))
+    if n.budget_lean:
+        parts.append({"value": "wallet-friendly", "mid": "mid-range",
+                      "premium": "premium"}[n.budget_lean])
+    if profile.areas:
+        top_area = max(profile.areas.items(), key=lambda kv: kv[1])[0]
+        parts.append(f"mostly {top_area}")
+    return " · ".join(parts)
+
+
+def is_known(profile: TasteProfile | None) -> bool:
+    """Gate the recognition beat: enough turns AND a real signal to reference."""
+    if profile is None or profile.turn_count < _KNOWN_MIN_TURNS:
+        return False
+    n = derive_nudge(profile)
+    return bool(n.prefer_cuisines or n.budget_lean or profile.dietary)
