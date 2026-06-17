@@ -45,6 +45,7 @@ better every visit — and is built to carry an optional, post-value, honest
 |---|---|---|
 | Capture style | **Implicit** (learn from usage); explicit Plate stays for dietary | The magic is it learns without being told; forms add friction. |
 | Personalization strength | **Soft nudge — tiebreaker only, vague queries only** | Helps when undecided, vanishes when specific. No filter bubble, never fights an explicit query. |
+| Location vs. memory | **Ranking location is ALWAYS live GPS; remembered area is voice-only** | Where you physically are now beats where you usually go. Memory must never move you geographically. |
 | Storage | **Mongo `findertaste`, one upsert doc per `deviceId`** | Server-side so it persists + can drive ranking and voice; mirrors `finderwaitlists` / session collections. |
 | Number capture | **Post-value, skippable**, framed honestly | Value first, then the ask — never a gate. |
 | Phone verification | **Verify-by-WhatsApp-send** (no OTP in v1) | Lowest friction; the verify *is* the first re-engagement. OTP later only if abused. |
@@ -96,8 +97,11 @@ The whole memory layer. No HTTP, no LLM. Pure read/write + derivation over the
 - `async load(device_id) -> TasteProfile | None`
   One `find_one`. Returns a small typed view (dataclass/pydantic) or `None`.
 - `derive_nudge(profile) -> Nudge`
-  Collapse counters into `prefer_cuisines` (top 1–2 over a floor), `prefer_areas`
-  (top 1), `budget_lean` (argmax over a floor). Empty when nothing dominates.
+  Collapse counters into `prefer_cuisines` (top 1–2 over a floor) and
+  `budget_lean` (argmax over a floor). Empty when nothing dominates.
+  **Area is deliberately NOT part of the ranking nudge** — live GPS owns
+  location (see "Location vs. memory" below). Remembered areas feed only
+  `taste_hint`.
 - `taste_hint(profile) -> str`
   Compact human string for the voice, e.g. `"veg · usually ~₹600 · mostly
   Mahavir Nagar"`. `""` when too thin to be worth saying.
@@ -110,15 +114,17 @@ The whole memory layer. No HTTP, no LLM. Pure read/write + derivation over the
 ### Unit 2 — ranking soft-nudge (`_merge_taste` + `score_v2` tiebreak)
 
 - `orchestrator._merge_taste(q, nudge)` — mirrors `_merge_plate`. Sets
-  `q.prefer_cuisines`, `q.prefer_areas`, `q.budget_lean` **only when the query is
-  vague** — i.e. the parse carried no explicit cuisine, dish, or area. If the
-  user was specific, the nudge sits out entirely.
+  `q.prefer_cuisines` and `q.budget_lean` **only when the query is vague** — i.e.
+  the parse carried no cuisine, dish, or descriptor signal (e.g. "I'm hungry",
+  "suggest something"). A query that names or implies a cuisine ("something
+  cheesy" → italian/pizza) is **not** vague, so the nudge sits out. **Area is
+  never set here** — location comes from live GPS only.
 - `ranking/score_v2.py` — when `prefer_*` are present, add a **final tiebreaker**
   among candidates whose primary match strength is within a small epsilon of each
   other: a tiny additive term (capped, e.g. ≤ 0.04) for matching a preferred
-  cuisine/area, and a nudge toward the preferred budget band. It can only
-  re-order near-equals; it can never promote an irrelevant result or override the
-  relevance gate.
+  **cuisine**, and a nudge toward the preferred **budget** band. It can only
+  re-order near-equals; it can never promote an irrelevant result, override the
+  relevance gate, or change the geographic set (distance/area stay GPS-driven).
 
 These are additive `StructuredQuery` fields defaulting empty/None — no behavior
 change when absent (so the v1/v2 paths and `no_llm` mode are unaffected).
@@ -144,6 +150,25 @@ change when absent (so the v1/v2 paths and `no_llm` mode are unaffected).
 - `concierge._run_concierge_v2` — observe + load + hint as above.
 - Feedback route(s) that record 👍 / share / "i went" / "not this" → call
   `record_feedback`. (Wire at the existing feedback entry point; map signals.)
+
+## Location vs. memory
+
+Location is the one dimension memory must **not** touch in ranking. The user's
+**live GPS** (`req.context.area` + lat/lng distance penalty, already wired in
+`recommend`) is always a better answer for "where should I eat *now*" than where
+they historically ate. If someone usually eats around Mahavir Nagar but is
+standing in Bandra today, the right results are Bandra's — a remembered-area
+nudge would actively fight that.
+
+Therefore:
+
+- **Ranking** uses live GPS only. `_merge_taste` never sets an area/region, and
+  `score_v2`'s taste tiebreaker only touches cuisine + budget. The geographic
+  candidate set and distance ordering are untouched by memory.
+- **Voice** may *mention* a remembered area as recognition ("you usually eat
+  around Mahavir Nagar") — descriptive, never a filter.
+- A vague query with no GPS falls back to today's behavior (city-wide / context
+  area); memory still doesn't inject a location.
 
 ## Data flow
 
@@ -193,7 +218,10 @@ feedback (👍 / share / "i went" / "not this")
 - `record_feedback` moves a slug between loved/rejected, respects the cap.
 - `derive_nudge` empty on thin data; picks the dominant cuisine/area/budget over
   the floor.
-- `_merge_taste` **stays out on explicit queries**, applies on vague ones.
+- `_merge_taste` **stays out on cuisine/dish/descriptor queries** (incl.
+  "something cheesy"), applies only on truly vague ones ("I'm hungry").
+- `_merge_taste` **never sets an area**; ranking geography matches GPS-only
+  behavior with and without a profile present (location regression guard).
 - `score_v2` tiebreak only re-orders near-equals; never promotes a
   relevance-gated-out candidate (regression guard).
 - `is_known` gating: `turnCount < 3` or empty nudge → no recognition beat.
