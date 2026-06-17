@@ -157,11 +157,13 @@ def taste_hint(profile: TasteProfile | None) -> str:
     if n.prefer_cuisines:
         parts.append("likes " + " / ".join(n.prefer_cuisines))
     if n.budget_lean:
-        parts.append({"value": "wallet-friendly", "mid": "mid-range",
-                      "premium": "premium"}[n.budget_lean])
+        budget_label = {"value": "wallet-friendly", "mid": "mid-range",
+                        "premium": "premium"}.get(n.budget_lean, n.budget_lean)
+        parts.append(budget_label)
     if profile.areas:
-        top_area = max(profile.areas.items(), key=lambda kv: kv[1])[0]
-        parts.append(f"mostly {top_area}")
+        top_area, top_count = max(profile.areas.items(), key=lambda kv: kv[1])
+        if top_count >= _CUISINE_FLOOR:
+            parts.append(f"mostly {top_area}")
     return " · ".join(parts)
 
 

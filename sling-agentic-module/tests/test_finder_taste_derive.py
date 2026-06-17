@@ -45,3 +45,24 @@ def test_is_known_requires_turns_and_signal():
     assert is_known(_profile(turn_count=2, cuisines={"bbq": 3})) is False  # too few turns
     assert is_known(_profile(turn_count=9, cuisines={"bbq": 1})) is False  # no dominant signal
     assert is_known(None) is False
+
+
+def test_taste_hint_budget_keyerror_fallback():
+    """taste_hint must not raise on unknown budget_lean key; must return a string."""
+    p = _profile(budget_lean={"weird_tier": 5})
+    h = taste_hint(p)
+    assert isinstance(h, str)  # never raises, returns a string
+    assert "weird_tier" in h  # falls back to the raw key
+
+
+def test_taste_hint_area_sighting_floor():
+    """area 'mostly' only appears when top area has >= 2 sightings (same floor as cuisine)."""
+    # top area has 1 sighting — should NOT show "mostly"
+    p1 = _profile(areas={"borivali": 1})
+    h1 = taste_hint(p1)
+    assert "mostly" not in h1
+
+    # top area has 2 sightings — SHOULD show "mostly"
+    p2 = _profile(areas={"borivali": 2})
+    h2 = taste_hint(p2)
+    assert "mostly borivali" in h2
