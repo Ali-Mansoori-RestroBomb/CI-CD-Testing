@@ -64,6 +64,15 @@ class StructuredQuery(BaseModel):
             "matcher must score those fields or refuse to return."
         ),
     )
+    # ── taste memory (soft nudge; set only on vague queries) ──────────────
+    prefer_cuisines: list[str] = Field(
+        default_factory=list,
+        description="Remembered cuisine lean — ranking tiebreaker on vague queries only.",
+    )
+    budget_lean: Optional[PriceBand] = Field(
+        default=None,
+        description="Remembered budget lean — ranking tiebreaker on vague queries only.",
+    )
     # ── v3 additions (2026-05-28) — Layer 1 hard constraints + Indian context ──
     # See docs/finder/v0-ranking-spec.md.
     budget_max_per_head_inr: Optional[int] = Field(

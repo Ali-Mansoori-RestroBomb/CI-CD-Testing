@@ -1443,6 +1443,32 @@ def _merge_plate(q: StructuredQuery, req: RecommendRequest) -> None:
         q.avoid_allergens = list(dict.fromkeys([*q.avoid_allergens, *req.avoidAllergens]))
 
 
+def _is_vague(q: StructuredQuery) -> bool:
+    """A query is vague when it names no cuisine, dish, or specialty — e.g.
+    'i'm hungry', 'suggest something'. 'something cheesy' is NOT vague (it
+    carries cuisine_tokens). Area/location is handled separately by GPS and is
+    irrelevant to vagueness here."""
+    return not (
+        (getattr(q, "cuisine_tokens", None) or [])
+        or (getattr(q, "cuisine", None) or [])
+        or (getattr(q, "signature_dish_tokens", None) or [])
+        or getattr(q, "specialty_cuisine_token", None)
+    )
+
+
+def _merge_taste(q: StructuredQuery, nudge) -> StructuredQuery:
+    """Set prefer_cuisines/budget_lean ONLY on vague queries. Never sets area —
+    live GPS owns location."""
+    if nudge is None or not _is_vague(q):
+        return q
+    updates = {}
+    if getattr(nudge, "prefer_cuisines", None):
+        updates["prefer_cuisines"] = list(nudge.prefer_cuisines)
+    if getattr(nudge, "budget_lean", None):
+        updates["budget_lean"] = nudge.budget_lean
+    return q.model_copy(update=updates) if updates else q
+
+
 async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False) -> RecommendResponse:
     # New request → clear the in-process first_party_lift cache
     reset_first_party_cache()
