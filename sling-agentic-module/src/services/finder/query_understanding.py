@@ -883,7 +883,7 @@ _DESCRIPTOR_EXPANSION: dict[str, dict] = {
     "street food":  {"dishes": [], "cuisines": ["street food", "chaat"]},
     "chaat":        {"dishes": [], "cuisines": ["chaat", "street food"]},
     "fast food":    {"dishes": [], "cuisines": ["fast food"]},
-    "burger":       {"dishes": [], "cuisines": ["burger", "fast food"]},
+    "burger":       {"dishes": [], "cuisines": ["burger", "fast food", "american", "grill", "diner"]},
     "buffet":       {"dishes": [], "cuisines": ["buffet"]},
     "cafe":         {"dishes": [], "cuisines": ["cafe", "coffee"]},
     "coffee":       {"dishes": [], "cuisines": ["cafe", "coffee"]},
