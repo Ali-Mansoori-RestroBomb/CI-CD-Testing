@@ -1,0 +1,64 @@
+# sling-agentic-module/tests/test_finder_taste.py
+import asyncio
+import pytest
+from src.services.finder import taste
+from src.models.finder import StructuredQuery
+
+
+class FakeColl:
+    def __init__(self):
+        self.doc = None
+    async def update_one(self, flt, update, upsert=False):
+        if self.doc is None:
+            self.doc = {"deviceId": flt["deviceId"]}
+            self.doc.update(update.get("$setOnInsert", {}))
+        for k, v in update.get("$set", {}).items():
+            self.doc[k] = v
+        for k, v in update.get("$inc", {}).items():
+            if "." in k:                          # nest dotted keys like real Mongo
+                parent, child = k.split(".", 1)
+                self.doc.setdefault(parent, {})
+                self.doc[parent][child] = self.doc[parent].get(child, 0) + v
+            else:
+                self.doc[k] = self.doc.get(k, 0) + v
+    async def find_one(self, flt):
+        return self.doc
+
+
+class FakeDB:
+    def __init__(self):
+        self.findertaste = FakeColl()
+
+
+def _patch(monkeypatch):
+    db = FakeDB()
+    monkeypatch.setattr(taste, "_db", lambda: db)
+    return db
+
+
+def test_observe_accumulates_then_loads(monkeypatch):
+    _patch(monkeypatch)
+    q = StructuredQuery(raw="bbq in bandra", cuisine_tokens=["bbq"],
+                        area="Bandra West", budget_band="value")
+    asyncio.run(taste.observe("dev-1", q))
+    asyncio.run(taste.observe("dev-1", q))
+    prof = asyncio.run(taste.load("dev-1"))
+    assert prof is not None
+    assert prof.cuisines.get("bbq") == 2
+    assert prof.areas.get("bandra west") == 2
+    assert prof.budget_lean.get("value") == 2
+    assert prof.turn_count == 2
+
+
+def test_observe_never_raises_on_bad_db(monkeypatch):
+    class Boom:
+        def __getattr__(self, _):
+            raise RuntimeError("mongo down")
+    monkeypatch.setattr(taste, "_db", lambda: Boom())
+    # must swallow and return None — memory is never load-bearing
+    asyncio.run(taste.observe("dev-1", StructuredQuery(raw="x")))
+
+
+def test_load_missing_device_returns_none(monkeypatch):
+    _patch(monkeypatch)
+    assert asyncio.run(taste.load("nobody")) is None
