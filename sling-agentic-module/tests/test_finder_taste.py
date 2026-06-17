@@ -45,7 +45,7 @@ def _patch(monkeypatch):
 def test_observe_accumulates_then_loads(monkeypatch):
     _patch(monkeypatch)
     q = StructuredQuery(raw="bbq in bandra", cuisine_tokens=["bbq"],
-                        area="Bandra West", budget_band="value")
+                        area="Bandra West", price_intent="cheap")
     asyncio.run(taste.observe("dev-1", q))
     asyncio.run(taste.observe("dev-1", q))
     prof = asyncio.run(taste.load("dev-1"))
@@ -54,6 +54,16 @@ def test_observe_accumulates_then_loads(monkeypatch):
     assert prof.areas.get("bandra west") == 2
     assert prof.budget_lean.get("value") == 2
     assert prof.turn_count == 2
+
+
+def test_observe_no_budget_lean_when_price_unstated(monkeypatch):
+    """A query with no price_intent and no budget_max records no budget lean."""
+    _patch(monkeypatch)
+    q = StructuredQuery(raw="i'm hungry")
+    asyncio.run(taste.observe("dev-unstated", q))
+    prof = asyncio.run(taste.load("dev-unstated"))
+    assert prof.budget_lean.get("mid") is None
+    assert prof.budget_lean == {}
 
 
 def test_observe_never_raises_on_bad_db(monkeypatch):

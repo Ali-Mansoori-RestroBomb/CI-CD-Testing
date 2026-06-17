@@ -52,8 +52,18 @@ class TasteProfile:
 
 
 def _budget_bucket(q: StructuredQuery) -> str | None:
-    b = getattr(q, "budget_band", None)
-    return b if b in ("value", "mid", "premium") else None
+    """Record a budget LEAN only when the diner EXPLICITLY signalled price.
+    budget_band defaults to 'mid' and is always set by the parser, so it is NOT
+    an expressed preference — using it would pin every device to 'mid'. price_intent
+    and an explicit per-head cap are the real signals; unstated price → no lean."""
+    pi = getattr(q, "price_intent", None)
+    if pi == "cheap":
+        return "value"
+    if pi == "premium":
+        return "premium"
+    if getattr(q, "budget_max_per_head_inr", None):
+        return "value"
+    return None
 
 
 async def observe(device_id: str, intent: StructuredQuery) -> None:
@@ -184,6 +194,7 @@ async def record_feedback(device_id: str, slug: str, signal: str) -> None:
     capped at _LOVED_CAP), pull from the opposite. Best-effort — never raises."""
     if not device_id or not slug or signal not in ("loved", "rejected"):
         return
+    # "rejected" has no Phase-1 caller; feedback route only sends positive types (tag/share/return → "loved"); reserved for future negative signal.
     target, opposite = ("loved", "rejected") if signal == "loved" else ("rejected", "loved")
     try:
         now = datetime.utcnow()
