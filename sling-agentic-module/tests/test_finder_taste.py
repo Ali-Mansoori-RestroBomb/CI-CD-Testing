@@ -62,3 +62,28 @@ def test_observe_never_raises_on_bad_db(monkeypatch):
 def test_load_missing_device_returns_none(monkeypatch):
     _patch(monkeypatch)
     assert asyncio.run(taste.load("nobody")) is None
+
+
+def test_load_never_raises_on_bad_db(monkeypatch):
+    """load() must swallow exceptions during construction, not just find_one."""
+    class Boom:
+        def __getattr__(self, _):
+            raise RuntimeError("mongo down")
+    monkeypatch.setattr(taste, "_db", lambda: Boom())
+    # must swallow and return None — memory is never load-bearing
+    result = asyncio.run(taste.load("dev"))
+    assert result is None
+
+
+def test_load_never_raises_on_malformed_doc(monkeypatch):
+    """load() must swallow exceptions during TasteProfile construction."""
+    db = FakeDB()
+    # Store a doc with cuisines as a non-dict (malformed)
+    db.findertaste.doc = {
+        "deviceId": "dev",
+        "cuisines": 123,  # Not a dict — _trim will raise TypeError
+    }
+    monkeypatch.setattr(taste, "_db", lambda: db)
+    # must swallow and return None — memory is never load-bearing
+    result = asyncio.run(taste.load("dev"))
+    assert result is None

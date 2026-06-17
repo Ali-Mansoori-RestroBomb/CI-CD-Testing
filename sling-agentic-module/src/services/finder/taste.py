@@ -98,18 +98,18 @@ async def load(device_id: str) -> TasteProfile | None:
         return None
     try:
         doc = await _db().findertaste.find_one({"deviceId": device_id})
+        if not doc:
+            return None
+        return TasteProfile(
+            device_id=device_id,
+            dietary=list(doc.get("dietary") or []),
+            cuisines=_trim(doc.get("cuisines") or {}, _CUISINE_CAP),
+            areas=_trim(doc.get("areas") or {}, _AREA_CAP),
+            budget_lean=doc.get("budgetLean") or {},
+            loved=list(doc.get("loved") or []),
+            rejected=list(doc.get("rejected") or []),
+            turn_count=int(doc.get("turnCount") or 0),
+        )
     except Exception as e:  # noqa: BLE001
         log.warning("taste.load failed (ignored): %s", e)
         return None
-    if not doc:
-        return None
-    return TasteProfile(
-        device_id=device_id,
-        dietary=list(doc.get("dietary") or []),
-        cuisines=_trim(doc.get("cuisines") or {}, _CUISINE_CAP),
-        areas=_trim(doc.get("areas") or {}, _AREA_CAP),
-        budget_lean=doc.get("budgetLean") or {},
-        loved=list(doc.get("loved") or []),
-        rejected=list(doc.get("rejected") or []),
-        turn_count=int(doc.get("turnCount") or 0),
-    )
