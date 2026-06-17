@@ -119,8 +119,17 @@ async def feedback(
     from src.services.finder import analytics_store
     if analytics_store.store_backend() == "mongo":
         from src.services.finder.feedback import submit_feedback_async
-        return await submit_feedback_async(req, x_finder_device_id, user_id=user_id)
-    return feedback_svc(req, x_finder_device_id, user_id=user_id)
+        resp = await submit_feedback_async(req, x_finder_device_id, user_id=user_id)
+    else:
+        resp = feedback_svc(req, x_finder_device_id, user_id=user_id)
+    # taste memory — every feedback type (tag/share/return) is a POSITIVE signal → loved.
+    try:
+        from src.services.finder import taste as _taste
+        if _taste.taste_enabled():
+            await _taste.record_feedback(x_finder_device_id, req.restaurantId, "loved")
+    except Exception:  # noqa: BLE001 — never block feedback on memory
+        pass
+    return resp
 
 
 @router.get("/score", response_model=ScoreResponse)

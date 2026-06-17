@@ -21,6 +21,12 @@ class FakeColl:
                 self.doc[parent][child] = self.doc[parent].get(child, 0) + v
             else:
                 self.doc[k] = self.doc.get(k, 0) + v
+        for k, v in update.get("$pull", {}).items():
+            self.doc[k] = [x for x in self.doc.get(k, []) if x != v]
+        for k, spec in update.get("$push", {}).items():
+            cur = [spec["$each"][0]] + self.doc.get(k, [])   # prepend (most-recent-first)
+            slc = spec.get("$slice")
+            self.doc[k] = cur[:slc] if isinstance(slc, int) and slc >= 0 else cur
     async def find_one(self, flt):
         return self.doc
 
@@ -87,3 +93,18 @@ def test_load_never_raises_on_malformed_doc(monkeypatch):
     # must swallow and return None — memory is never load-bearing
     result = asyncio.run(taste.load("dev"))
     assert result is None
+
+
+def test_record_feedback_moves_slug_between_lists(monkeypatch):
+    db = _patch(monkeypatch)
+    asyncio.run(taste.record_feedback("dev-2", "the-table", "loved"))
+    prof = asyncio.run(taste.load("dev-2"))
+    assert "the-table" in prof.loved
+    asyncio.run(taste.record_feedback("dev-2", "the-table", "rejected"))
+    prof = asyncio.run(taste.load("dev-2"))
+    assert "the-table" in prof.rejected and "the-table" not in prof.loved
+
+
+def test_record_feedback_bad_signal_noop(monkeypatch):
+    _patch(monkeypatch)
+    asyncio.run(taste.record_feedback("dev-2", "x", "bogus"))  # must not raise

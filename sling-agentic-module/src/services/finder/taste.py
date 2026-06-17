@@ -173,3 +173,27 @@ def is_known(profile: TasteProfile | None) -> bool:
         return False
     n = derive_nudge(profile)
     return bool(n.prefer_cuisines or n.budget_lean or profile.dietary)
+
+
+# ── explicit feedback signals ─────────────────────────────────────────────────
+_LOVED_CAP = 24
+
+
+async def record_feedback(device_id: str, slug: str, signal: str) -> None:
+    """signal ∈ {loved, rejected}. Push slug onto that list (most-recent-first,
+    capped at _LOVED_CAP), pull from the opposite. Best-effort — never raises."""
+    if not device_id or not slug or signal not in ("loved", "rejected"):
+        return
+    target, opposite = ("loved", "rejected") if signal == "loved" else ("rejected", "loved")
+    try:
+        now = datetime.utcnow()
+        await _db().findertaste.update_one(
+            {"deviceId": device_id},
+            {"$pull": {opposite: slug},
+             "$push": {target: {"$each": [slug], "$position": 0, "$slice": _LOVED_CAP}},
+             "$set": {"lastSeen": now},
+             "$setOnInsert": {"deviceId": device_id, "firstSeen": now}},
+            upsert=True,
+        )
+    except Exception as e:  # noqa: BLE001
+        log.warning("taste.record_feedback failed (ignored): %s", e)
