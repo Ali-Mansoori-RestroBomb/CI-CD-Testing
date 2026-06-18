@@ -13,6 +13,7 @@ export function computeBill({
   gstRatePercent = 0,
   manualDiscount = null,
   offerDiscounts = [],
+  charges = [],
 } = {}) {
   let subtotal = 0;
   let taxableSubtotal = 0;
@@ -39,16 +40,24 @@ export function computeBill({
     }
   }
 
-  const taxableAmount = Math.max(0, round2(afterOffers - manualDiscountAmount));
+  const chargesTotal = round2(
+    charges.reduce((sum, c) => sum + Number(c.amount || 0), 0)
+  );
+
+  const taxableAmount = Math.max(0, round2(afterOffers - manualDiscountAmount)) + chargesTotal;
   const gstAmount = round2((taxableAmount * Number(gstRatePercent)) / 100);
-  const grandTotal = round2(taxableAmount + gstAmount);
+  const exactGrand = taxableAmount + gstAmount;
+  const grandTotal = Math.round(exactGrand);
+  const roundOff = round2(grandTotal - exactGrand);
 
   return {
     subtotal,
     offerDiscountAmount,
     manualDiscountAmount,
+    chargesTotal,
     taxableAmount,
     gstAmount,
+    roundOff,
     grandTotal,
   };
 }
