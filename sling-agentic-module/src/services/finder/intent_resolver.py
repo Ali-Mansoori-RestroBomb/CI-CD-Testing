@@ -5,6 +5,7 @@ falls back to rules on any failure (returns None).
 """
 import json
 import logging
+import re
 
 from src.services.finder.query_understanding import _SYS  # reuse the existing schema spec
 
@@ -42,12 +43,11 @@ def _llm_json(system: str, user: str) -> str:
 
 def _extract_json(text: str) -> dict | None:
     text = (text or "").strip()
-    if text.startswith("```"):
-        text = text.split("```")[1]
-        if text.lstrip().lower().startswith("json"):
-            text = text.lstrip()[4:]
+    # strip an optional ```lang ... ``` fence, any language tag length
+    text = re.sub(r"^```[a-zA-Z]*\n?", "", text)
+    text = re.sub(r"\n?```$", "", text).strip()
     try:
-        data = json.loads(text.strip())
+        data = json.loads(text)
     except Exception:  # noqa: BLE001
         return None
     return data if isinstance(data, dict) else None

@@ -31,3 +31,30 @@ def test_resolve_intent_none_on_llm_error(monkeypatch):
 def test_resolve_intent_none_on_non_dict(monkeypatch):
     monkeypatch.setattr(intent_resolver, "_llm_json", lambda s, u: '["a","b"]')
     assert intent_resolver.resolve_intent("x", []) is None
+
+
+def test_resolve_intent_strips_bare_fence(monkeypatch):
+    # Bare fence with no language tag
+    monkeypatch.setattr(intent_resolver, "_llm_json",
+                        lambda s, u: '```\n{"cuisine": ["cafe"]}\n```')
+    out = intent_resolver.resolve_intent("a chill cafe", [])
+    assert out == {"cuisine": ["cafe"]}
+
+
+def test_resolve_intent_strips_uppercase_language_tag(monkeypatch):
+    # Uppercase language tag
+    monkeypatch.setattr(intent_resolver, "_llm_json",
+                        lambda s, u: '```JSON\n{"cuisine": ["bbq"]}\n```')
+    out = intent_resolver.resolve_intent("bbq place", [])
+    assert out is not None
+    assert "bbq" in out.get("cuisine", [])
+
+
+def test_resolve_intent_strips_python_language_tag(monkeypatch):
+    # Non-json language tag like 'python' — existing code breaks because
+    # it only recognizes 'json' and blindly does [4:] stripping
+    monkeypatch.setattr(intent_resolver, "_llm_json",
+                        lambda s, u: '```python\n{"cuisine": ["seafood"]}\n```')
+    out = intent_resolver.resolve_intent("seafood", [])
+    assert out is not None
+    assert "seafood" in out.get("cuisine", [])
