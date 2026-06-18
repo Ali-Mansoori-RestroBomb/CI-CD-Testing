@@ -27,8 +27,9 @@ def _hard_filter(intent) -> dict:
     if intent.budget_max_inr:
         ands.append({"$or": [{"perHeadInr": {"$lte": int(intent.budget_max_inr * 1.2)}},
                              {"perHeadInr": None}]})
-    if intent.open_now or intent.open_after:
-        ands.append({"$or": [{"google.openNow": True}, {"openNow": True}]})  # best-effort open signal
+    # NOTE: open_now/open_after are intentionally NOT filtered — the catalog has no
+    # openNow/openHours data (0/33k docs), so filtering would exclude everything.
+    # Treat "open now" as pure-discovery (show nearest); we can't verify live hours.
     if ands:
         f["$and"] = ands
     return f
