@@ -115,6 +115,7 @@ export async function register(req, res, next) {
         passwordHash,
       },
       segment: segmentVal,
+      flags: (segmentVal === 'cafe' || segmentVal === 'qsr') ? { spotMapOrdering: true } : {},
       plan,
       onboarding: {
         phase: 'menu',

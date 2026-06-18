@@ -477,6 +477,7 @@ export async function createRestaurant(req, res, next) {
       gstin: gstin != null ? String(gstin).slice(0, 20) : undefined,
       legalName: legalName != null ? String(legalName).slice(0, 200) : undefined,
       segment,
+      flags: (segment === 'cafe' || segment === 'qsr') ? { spotMapOrdering: true } : {},
       plan,
     });
 

@@ -358,6 +358,7 @@ const RestaurantSchema = new Schema(
     flags: {
       unifiedInventory: { type: Boolean, default: false },
       unifiedInventoryPage: { type: Boolean, default: false },
+      spotMapOrdering: { type: Boolean, default: false },
     },
     connect: {
       enabled: { type: Boolean, default: false },
