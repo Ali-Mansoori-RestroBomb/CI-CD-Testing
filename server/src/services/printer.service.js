@@ -213,6 +213,13 @@ export function buildEscPosSessionInvoice({
     );
   }
 
+  const layout = restaurant?.settings?.billLayout || {};
+  if (billSummary && layout.showCharges !== false && Array.isArray(billSummary.charges)) {
+    for (const ch of billSummary.charges) {
+      parts.push(bufLine(`${ch.name}: ${sym}${Number(ch.amount).toFixed(2)}`));
+    }
+  }
+
   parts.push(
     bufLine(`Taxable: ${sym}${Number(gstBreakdown?.taxableValue ?? subtotalShown).toFixed(2)}`)
   );
@@ -227,6 +234,10 @@ export function buildEscPosSessionInvoice({
         `SGST @ ${(gstBreakdown.sgstPercent ?? 0).toFixed(1)}%: ${sym}${(gstBreakdown.sgstAmount ?? 0).toFixed(2)}`
       )
     );
+  }
+
+  if (layout.showRoundOff !== false && billSummary?.roundOff) {
+    parts.push(bufLine(`Round off: ${sym}${Number(billSummary.roundOff).toFixed(2)}`));
   }
 
   const grandTotal = gstBreakdown?.grandTotal ?? 0;
