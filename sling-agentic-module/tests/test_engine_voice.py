@@ -8,7 +8,13 @@ PICK = {"name":"Heena's","area":"Mira Road","cuisines":["Health food restaurant"
 def test_facts_are_grounded_no_invention():
     f = _facts(RankResult(pick=PICK), Intent(categories=["health food"]), "veg · Mahavir Nagar")
     assert "Heena's" in f and "Mira Road" in f and "1.3" in f
-    assert "veg · Mahavir Nagar" in f      # memory hint passed for natural reference
+    # explicit ask (a cuisine) -> the diner's general taste is NOT injected (no bleed)
+    assert "Mahavir Nagar" not in f
+
+def test_taste_referenced_only_for_pure_discovery():
+    # no explicit intent -> taste hint is available for a natural nudge
+    f = _facts(RankResult(pick=PICK), Intent(), "veg · Mahavir Nagar")
+    assert "Mahavir Nagar" in f
 
 def test_facts_include_language_directive():
     f = _facts(RankResult(pick=PICK), Intent(categories=["health food"]), "", language="hi-en")
