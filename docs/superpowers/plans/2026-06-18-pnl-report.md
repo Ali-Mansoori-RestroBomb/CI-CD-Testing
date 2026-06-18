@@ -19,6 +19,7 @@
 - **Gating:** `requireOwnerOrAccountant` + `requireActivePlan` + `requirePlanFeature('pnl')` on all P&L routes. Owner + accountant only. Growth+ tier. Spec §6.
 - **`pnlGroup` enum:** `cogs | labour | operating | excluded` (categories); `cogs | labour | operating | other` (adjustments). `excluded` never counts toward the statement. Spec §4.
 - **Money math:** guard divide-by-zero in all ratios (netSales === 0 → ratio `null`). Spec §8.
+- **Local DB test runs:** `mongodb-memory-server` cannot exec its downloaded binary in this environment. Prefix every server DB-test command with `MONGOMS_SYSTEM_BINARY=/opt/homebrew/bin/mongod` (a running system mongod) — e.g. `MONGOMS_SYSTEM_BINARY=/opt/homebrew/bin/mongod node --test --test-timeout=60000 src/services/pnl.service.test.js`.
 
 ---
 
