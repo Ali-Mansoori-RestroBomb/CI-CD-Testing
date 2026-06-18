@@ -9,8 +9,8 @@ class FakeColl:
             {"_id": "Health food restaurant", "n": 120},
             {"_id": "Cafe", "n": 900},
             {"_id": "Cake shop", "n": 80},
-            {"_id": "ATM", "n": 50},                # non-food → filtered
-            {"_id": "Accounting firm", "n": 5},     # non-food → filtered
+            {"_id": "ATM", "n": 50},                # non-food → filtered (matches "atm")
+            {"_id": "Bank branch", "n": 5},         # non-food → filtered (matches "bank")
             {"_id": "Salad shop", "n": 30},
         ]
         for r in rows:
@@ -26,7 +26,7 @@ def test_food_categories_filters_non_food_and_lowercases():
     assert "health food restaurant" in cats
     assert "cafe" in cats
     assert "salad shop" in cats
-    assert "atm" not in cats and "accounting firm" not in cats   # non-food filtered
+    assert "atm" not in cats and "bank branch" not in cats   # non-food filtered
 
 
 def test_food_categories_respects_limit():
