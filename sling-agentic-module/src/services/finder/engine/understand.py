@@ -5,7 +5,6 @@ from src.services.finder.engine.types import TurnUnderstanding, Intent, Location
 log = logging.getLogger(__name__)
 _MODEL = "gpt-4o-mini"
 _TURN_TYPES = {"new_search", "refine", "more", "widen", "place_question", "chit_chat"}
-_LIST_FIELDS = ("categories", "mood", "ambience", "dietary")
 
 
 def _sys(grounding: list) -> str:

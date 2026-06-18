@@ -39,3 +39,9 @@ def test_llm_failure_falls_back_to_rules(monkeypatch):
     monkeypatch.setattr(U, "_llm_json", boom)
     t = U.understand_turn("cozy date", {}, True, "", [])
     assert t.turn_type in ("new_search", "chit_chat") and isinstance(t.intent.mood, list)
+
+
+def test_invalid_turn_type_coerced_to_new_search(monkeypatch):
+    _stub(monkeypatch, {"turn_type": "garbage_value", "intent": {}, "location": {"mode": "here"}})
+    t = U.understand_turn("whatever", {}, True, "", [])
+    assert t.turn_type == "new_search"
