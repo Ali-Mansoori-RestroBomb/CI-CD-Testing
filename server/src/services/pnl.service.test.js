@@ -4,6 +4,49 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
+describe('pnl.service — computePnlCosts', () => {
+  let mongoServer, Expense, ExpenseCategory, PnlAdjustment, computePnlCosts;
+  before(async () => {
+    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongoServer.getUri());
+    Expense = (await import('../models/Expense.js')).default;
+    ExpenseCategory = (await import('../models/ExpenseCategory.js')).default;
+    PnlAdjustment = (await import('../models/PnlAdjustment.js')).default;
+    ({ computePnlCosts } = await import('./pnl.service.js'));
+  });
+  after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
+  beforeEach(async () => { await Promise.all([Expense.deleteMany({}), ExpenseCategory.deleteMany({}), PnlAdjustment.deleteMany({})]); });
+
+  test('groups expenses by pnlGroup and folds adjustments', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const cat = await ExpenseCategory.create({ restaurantId: rid, name: 'Raw Material / Purchase', kind: 'expense', pnlGroup: 'cogs' });
+    const labourCat = await ExpenseCategory.create({ restaurantId: rid, name: 'Salary / Wages', kind: 'expense', pnlGroup: 'labour' });
+    const start = new Date('2026-04-01T00:00:00Z'); const end = new Date('2026-05-01T00:00:00Z');
+    const base = { restaurantId: rid, type: 'expense', paymentMode: 'cash', occurredAt: new Date('2026-04-10T08:00:00Z'), approval: { status: 'approved' }, voided: { isVoided: false } };
+    await Expense.create({ ...base, amount: 1000, category: cat._id });
+    await Expense.create({ ...base, amount: 500, category: labourCat._id });
+    await PnlAdjustment.create({ restaurantId: rid, occurredAt: new Date('2026-04-15T08:00:00Z'), label: 'Depreciation', amount: 200, pnlGroup: 'operating' });
+    const r = await computePnlCosts(rid, start, end);
+    assert.equal(r.cogs, 1000);
+    assert.equal(r.labour, 500);
+    assert.equal(r.operating, 200);
+  });
+
+  test('ignores voided, pending, and excluded-group expenses', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const cogsCat = await ExpenseCategory.create({ restaurantId: rid, name: 'Raw Material / Purchase', kind: 'expense', pnlGroup: 'cogs' });
+    const exclCat = await ExpenseCategory.create({ restaurantId: rid, name: 'Bank Deposit', kind: 'withdrawal', pnlGroup: 'excluded' });
+    const start = new Date('2026-04-01T00:00:00Z'); const end = new Date('2026-05-01T00:00:00Z');
+    const when = new Date('2026-04-10T08:00:00Z');
+    await Expense.create({ restaurantId: rid, type: 'expense', paymentMode: 'cash', amount: 100, category: cogsCat._id, occurredAt: when, approval: { status: 'approved' }, voided: { isVoided: true } });
+    await Expense.create({ restaurantId: rid, type: 'expense', paymentMode: 'cash', amount: 100, category: cogsCat._id, occurredAt: when, approval: { status: 'pending' }, voided: { isVoided: false } });
+    await Expense.create({ restaurantId: rid, type: 'withdrawal', paymentMode: 'cash', amount: 9999, category: exclCat._id, occurredAt: when, approval: { status: 'approved' }, voided: { isVoided: false } });
+    const r = await computePnlCosts(rid, start, end);
+    assert.equal(r.cogs, 0);
+    assert.equal(r.operating, 0);
+  });
+});
+
 describe('pnl.service — computePnlRevenue', () => {
   let mongoServer, Order, Restaurant, TableSession, computePnlRevenue;
   before(async () => {

@@ -3,6 +3,8 @@ import mongoose from 'mongoose';
 import Order from '../models/Order.js';
 import TableSession from '../models/TableSession.js';
 import { computeSessionBill } from './sessionBill.service.js';
+import Expense from '../models/Expense.js';
+import PnlAdjustment from '../models/PnlAdjustment.js';
 
 function isAggregatorOrder(o) {
   return o.source === 'swiggy' || o.source === 'zomato' || o.externalVendor === 'swiggy' || o.externalVendor === 'zomato';
@@ -47,4 +49,33 @@ export async function computePnlRevenue(restaurantId, start, end, tz, gstRate) {
 
   const netSales = byChannel.dine_in + byChannel.counter + byChannel.delivery + byChannel.aggregator;
   return { netSales, byChannel };
+}
+
+export async function computePnlCosts(restaurantId, start, end) {
+  const rid = new mongoose.Types.ObjectId(String(restaurantId));
+  // Expenses grouped by their category's pnlGroup.
+  const expenseRows = await Expense.aggregate([
+    { $match: { restaurantId: rid, 'voided.isVoided': { $ne: true }, 'approval.status': 'approved', occurredAt: { $gte: start, $lt: end } } },
+    { $lookup: { from: 'expensecategories', localField: 'category', foreignField: '_id', as: 'c' } },
+    { $addFields: { pnlGroup: { $ifNull: [{ $arrayElemAt: ['$c.pnlGroup', 0] }, 'operating'] } } },
+    { $group: { _id: '$pnlGroup', total: { $sum: '$amount' } } },
+  ]);
+  const adjRows = await PnlAdjustment.aggregate([
+    { $match: { restaurantId: rid, occurredAt: { $gte: start, $lt: end } } },
+    { $group: { _id: '$pnlGroup', total: { $sum: '$amount' } } },
+  ]);
+
+  const totals = { cogs: 0, labour: 0, operating: 0 };
+  for (const row of expenseRows) {
+    if (row._id === 'cogs') totals.cogs += row.total;
+    else if (row._id === 'labour') totals.labour += row.total;
+    else if (row._id === 'operating') totals.operating += row.total;
+    // 'excluded' is dropped on purpose.
+  }
+  for (const row of adjRows) {
+    if (row._id === 'cogs') totals.cogs += row.total;
+    else if (row._id === 'labour') totals.labour += row.total;
+    else totals.operating += row.total; // 'operating' and 'other' both land here
+  }
+  return totals;
 }
