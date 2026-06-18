@@ -61,13 +61,57 @@ def chips(result: RankResult, intent: Intent) -> list[dict]:
     return cs
 
 
-async def stream_voice(result: RankResult, intent: Intent, language: str, memory_hint: str):
+def _place_facts(doc: dict, sub_question: str | None, language: str = "en") -> str:
+    """Grounded answer block for a named-place question — uses signature dishes, the
+    specialty, Google reviews ('what people say') and negative_signals ('heads-up')."""
+    attrs = doc.get("attributes") or {}
+    g = (doc.get("sources") or {}).get("google") or {}
+    dishes = doc.get("signatureDishes") or attrs.get("signature_dishes") or []
+    negs = [str(n).replace("_", " ") for n in (attrs.get("negative_signals") or [])]
+    rating = (g.get("rating") or doc.get("rating"))
+    reviews = g.get("reviews") or []
+    snippets = []
+    for r in reviews[:5]:
+        t = " ".join(str(r.get("text") or "").split())
+        if t:
+            snippets.append(f"({r.get('rating', '?')}★) {t[:180]}")
+    lines = [
+        f"Place: {doc.get('name')} ({doc.get('area') or '—'})",
+        f"Cuisines: {', '.join(doc.get('cuisines') or []) or '—'}",
+        f"Rating: {rating or '—'} from {g.get('reviewCount') or '?'} Google reviews",
+        f"Signature dishes / what to order: {', '.join(dishes) or 'not listed'}",
+        f"Specialty: {attrs.get('specialty_cuisine') or '—'}",
+        f"Heads-up (issues reviewers raised): {', '.join(negs) or 'none noted'}",
+        "Reviewer snippets (synthesize honestly — never quote blindly, never invent):",
+    ] + ["  - " + s for s in snippets]
+    sq = (sub_question or "general").lower()
+    if sq in ("what_to_order", "best_seller"):
+        ask = ("The diner asked WHAT TO ORDER / the bestseller. Lead with the signature "
+               "dishes and what reviewers rave about; if nothing's listed, say so honestly.")
+    elif sq == "reviews":
+        ask = ("The diner asked WHAT PEOPLE SAY. Give an honest read of the reviews — the "
+               "good and the heads-up — and mention the rating.")
+    elif sq == "timings":
+        ask = ("The diner asked about TIMINGS. We don't have reliable live hours — say so "
+               "and suggest calling ahead.")
+    else:
+        ask = ("Give a genuine quick take: what it's known for (dishes), the vibe, and any "
+               "heads-up worth flagging.")
+    return "\n".join(lines) + "\n" + ask + _LANG_LINE.format(lang=language)
+
+
+async def stream_voice(result: RankResult, intent: Intent, language: str, memory_hint: str,
+                       place_query: dict | None = None):
     from src.orchestrator.ask import sse_event           # reuse SSE helper
     from src.services.finder.llm_client import stream_complete
-    facts = _facts(result, intent, memory_hint or "", language or "en")
+    is_place = bool(place_query and result.pick and not result.no_match)
+    if is_place:
+        facts = _place_facts(result.pick, (place_query or {}).get("sub_question"), language or "en")
+    else:
+        facts = _facts(result, intent, memory_hint or "", language or "en")
     got = False
     try:
-        async for tok in stream_complete(_PERSONA, facts, max_tokens=160):
+        async for tok in stream_complete(_PERSONA, facts, max_tokens=240 if is_place else 160):
             if tok:
                 got = True
                 yield sse_event("token", {"text": tok})

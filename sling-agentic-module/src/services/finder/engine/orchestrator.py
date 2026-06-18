@@ -119,7 +119,7 @@ async def run_turn(message, history, ctx, device_id, session_id):
     if turn.turn_type == "place_question" and turn.place_query:
         doc = await resolve_venue(db, turn.place_query.get("name") or "")
         res = RankResult(pick=doc, no_match=(doc is None))
-        async for ev in stream_voice(res, turn.intent, turn.language, hint):
+        async for ev in stream_voice(res, turn.intent, turn.language, hint, place_query=turn.place_query):
             yield ev
         yield sse_event("done", {})
         return
