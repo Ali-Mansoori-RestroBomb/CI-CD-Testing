@@ -144,7 +144,7 @@ export async function patchMe(req, res, next) {
             && ['flat', 'percent'].includes(c.type) && Number.isFinite(Number(c.value)))
           .map((c) => ({
             name: c.name.trim(), type: c.type, value: Number(c.value),
-            autoApplyTo: ['none', 'takeaway', 'delivery', 'all'].includes(c.autoApplyTo) ? c.autoApplyTo : 'none',
+            autoApplyTo: ['none', 'takeaway', 'delivery', 'dine_in', 'all'].includes(c.autoApplyTo) ? c.autoApplyTo : 'none',
             enabled: c.enabled !== false,
           }));
       }

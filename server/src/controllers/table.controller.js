@@ -126,7 +126,7 @@ export async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null,
   if (orderIds?.length) orderFilter._id = { $in: orderIds };
   const orders = await Order.find(orderFilter)
     .sort({ createdAt: 1 })
-    .select('orderNumber items subtotal total createdAt status payment appliedOffer billing')
+    .select('orderNumber items subtotal total createdAt status payment appliedOffer billing charges roundOff')
     .lean();
 
   const restaurant = await Restaurant.findById(restaurantId)
@@ -144,6 +144,9 @@ export async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null,
     offerDiscountTotal: gstBreakdown.offerDiscountTotal,
     manualDiscountAmount: gstBreakdown.manualDiscountAmount,
     replacedOfferApplied: gstBreakdown.replacedOfferApplied,
+    charges: gstBreakdown.charges,
+    chargesTotal: gstBreakdown.chargesTotal,
+    roundOff: gstBreakdown.roundOff,
   };
 
   let invoiceNumber;
@@ -597,7 +600,7 @@ export async function getTableBill(req, res, next) {
       status: { $ne: 'cancelled' },
     })
       .sort({ createdAt: 1 })
-      .select('orderNumber items subtotal total createdAt status appliedOffer _id')
+      .select('orderNumber items subtotal total createdAt status appliedOffer _id charges roundOff')
       .lean();
 
     const subtotalSum = orders.reduce((sum, o) => sum + (o.subtotal ?? 0), 0);

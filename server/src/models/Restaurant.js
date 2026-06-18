@@ -199,7 +199,7 @@ const RestaurantSchema = new Schema(
           name: { type: String, required: true },
           type: { type: String, enum: ['flat', 'percent'], default: 'flat' },
           value: { type: Number, required: true },
-          autoApplyTo: { type: String, enum: ['none', 'takeaway', 'delivery', 'all'], default: 'none' },
+          autoApplyTo: { type: String, enum: ['none', 'takeaway', 'delivery', 'dine_in', 'all'], default: 'none' },
           enabled: { type: Boolean, default: true },
         }],
         default: [],

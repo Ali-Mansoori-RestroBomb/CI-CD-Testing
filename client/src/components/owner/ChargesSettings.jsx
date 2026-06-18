@@ -105,6 +105,7 @@ export default function ChargesSettings({ settings = {}, onSave }) {
                         <option value="none">None</option>
                         <option value="takeaway">Takeaway</option>
                         <option value="delivery">Delivery</option>
+                        <option value="dine_in">Dine-in</option>
                         <option value="all">All</option>
                       </select>
                     </td>

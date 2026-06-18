@@ -139,7 +139,7 @@ export default function ItemGridCart({ restaurantId, menu, favorites, presetChar
                 <button onClick={() => setShowChargePanel(false)} className="text-gray-400 hover:text-gray-600"><XIcon className="w-4 h-4" /></button>
               </div>
               {/* Preset charge buttons */}
-              {presetCharges.filter((p) => p.enabled !== false).map((p, i) => (
+              {presetCharges.filter((p) => p.enabled !== false && (p.autoApplyTo || 'none') === 'none').map((p, i) => (
                 <button
                   key={i}
                   onClick={() => addPresetCharge(p)}
