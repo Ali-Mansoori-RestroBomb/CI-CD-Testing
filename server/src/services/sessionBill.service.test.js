@@ -98,6 +98,31 @@ describe('sessionBill.service', () => {
     );
   });
 
+  it('cancelled order contributes neither items nor offer discount to bill', () => {
+    // Live order: 1 × ₹200 with a ₹30 offer
+    // Cancelled order: 1 × ₹150 with a ₹50 offer — must be fully excluded
+    const session = { manualDiscount: undefined };
+    const orders = [
+      {
+        status: 'received',
+        items: [{ name: 'Live', quantity: 1, price: 200 }],
+        appliedOffer: { discountAmount: 30 },
+      },
+      {
+        status: 'cancelled',
+        items: [{ name: 'Ghost', quantity: 1, price: 150 }],
+        appliedOffer: { discountAmount: 50 },
+      },
+    ];
+    const b = computeSessionBill(session, orders, 0);
+    // rawSubtotal counts ALL orders (legacy ordersRawSubtotal is unrestricted)
+    // but the bill totals must only reflect the live order
+    assert.equal(b.offerDiscountTotal, 30, 'cancelled order offer must not be subtracted');
+    // grandTotal = 200 - 30 = 170 (no GST)
+    assert.equal(b.grandTotal, 170, 'grandTotal must exclude cancelled order items and its offer');
+    assert.equal(b.taxableValue, 170, 'taxableValue must reflect live order only');
+  });
+
   it('computeSessionBill includes order charges + round-off', () => {
     const session = { manualDiscount: undefined };
     const orders = [{ items: [{ quantity: 1, price: 100 }], charges: [{ name: 'Packaging', amount: 10 }] }];

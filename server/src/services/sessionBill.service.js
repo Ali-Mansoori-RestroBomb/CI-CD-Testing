@@ -74,9 +74,11 @@ export function computeSessionBill(session, orders, gstRatePercent) {
   const replaced = session?.manualDiscount?.replacedOffer === true;
 
   // 1. Per-order offer capping + replacedOffer rule — stays here (session-aware).
+  //    Cancelled orders contribute neither items nor offer discounts.
   let offerDiscountTotal = 0;
   if (!replaced) {
     for (const o of orders || []) {
+      if (o?.status === 'cancelled') continue;
       offerDiscountTotal += cappedOfferDiscountForOrder(o);
     }
   }
