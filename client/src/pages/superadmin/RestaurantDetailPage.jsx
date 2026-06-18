@@ -6,6 +6,7 @@ import HealthBadge from '../../components/superadmin/HealthBadge.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import Button from '../../components/ui/Button.jsx';
 import DynoIntegrationPanel from '../../components/superadmin/DynoIntegrationPanel.jsx';
+import FlagsCard from './FlagsCard.jsx';
 
 const TABS = ['Overview', 'Timeline', 'Dashboard', 'Notes'];
 
@@ -36,6 +37,15 @@ function OverviewTab({ detail, onRefetch }) {
   const r = restaurant;
   const plan = r.plan || {};
   const owner = r.owner || {};
+
+  const handleFlagToggle = async (flag, value) => {
+    try {
+      await api.patch(`/superadmin/restaurants/${r._id}`, { flags: { [flag]: value } });
+      onRefetch();
+    } catch (e) {
+      alert(e?.response?.data?.error || 'Failed to update flag');
+    }
+  };
 
   return (
     <div className="grid gap-6 lg:grid-cols-2">
@@ -105,6 +115,7 @@ function OverviewTab({ detail, onRefetch }) {
           </dl>
         </div>
         <DynoIntegrationPanel restaurant={r} onUpdated={onRefetch} />
+        <FlagsCard restaurant={r} onToggle={handleFlagToggle} />
       </div>
     </div>
   );
