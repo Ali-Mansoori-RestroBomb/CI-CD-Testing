@@ -23,8 +23,26 @@ _TIMING_NOTE = ("\nTIMING: the diner asked about what's open now / the hour. We'
                 "so suggest a quick call before heading out, especially late at night.")
 
 
-def _facts(result: RankResult, intent: Intent, memory_hint: str, language: str = "en") -> str:
-    timing = _TIMING_NOTE if (intent.open_now or intent.open_after) else ""
+def _geo_line(p, intent, anchor) -> str:
+    """How to talk about WHERE the place is — honestly relative to the diner."""
+    dist = p.get("distanceKm")
+    if anchor is not None and getattr(anchor, "mode", None) == "there":
+        # diner is planning to TRAVEL to this area — never imply it's near them now
+        area = (anchor.label or p.get("area") or "that area")
+        d = f" (~{dist} km from the diner — they're travelling there)" if dist else ""
+        return (f"Location: this place is IN {area}{d}. The diner is NOT there now — they're "
+                f"PLANNING to go. Frame it as 'in {area}'. NEVER say 'near you', 'right next to "
+                f"you', 'on your doorstep', or 'X-min walk'.")
+    return f"Distance from the diner: {dist if dist is not None else '—'} km (they're nearby)."
+
+
+def _facts(result: RankResult, intent: Intent, memory_hint: str, language: str = "en", anchor=None) -> str:
+    timing = _TIMING_NOTE if (intent.open_now or intent.open_after or intent.plan_day) else ""
+    if intent.plan_day or intent.plan_time:
+        when = " ".join(x for x in [intent.plan_day, intent.plan_time] if x)
+        timing = (f"\nTIMING: the diner is PLANNING for {when} (a future time, not now). Frame "
+                  f"around that ('for {when}…'). We've checked listed hours for then, but say "
+                  f"to call ahead since hours can be stale. Do NOT say 'open right now'.")
     lang = _LANG_LINE.format(lang=language)
     # Taste is a SOFT discovery nudge only — when the diner has an explicit ask
     # (cuisine/occasion/vibe/diet), do NOT mention their general taste (it caused
@@ -34,7 +52,7 @@ def _facts(result: RankResult, intent: Intent, memory_hint: str, language: str =
     taste = "" if explicit else f"\nDiner's usual taste (reference only if it genuinely fits): {memory_hint}"
     if result.no_match:
         asked = (intent.categories or intent.mood or ["that"])[0]
-        base = (f"No genuinely matching '{asked}' place was found near the diner. Be honest "
+        base = (f"No genuinely matching '{asked}' place was found. Be honest "
                 f"and offer to widen the search or try something else.")
         return base + taste + timing + lang
     p = result.pick or {}
@@ -43,7 +61,7 @@ def _facts(result: RankResult, intent: Intent, memory_hint: str, language: str =
         f"Pick: {p.get('name')}\nArea: {p.get('area') or '—'}\n"
         f"Cuisines: {', '.join(p.get('cuisines') or []) or '—'}\n"
         f"Rating: {(p.get('google') or {}).get('rating') or p.get('rating') or '—'}\n"
-        f"Distance: {p.get('distanceKm') or '—'} km\n"
+        f"{_geo_line(p, intent, anchor)}\n"
         f"Signature dishes: {', '.join(dishes) or '—'}"
     )
     return base + taste + timing + lang
@@ -133,7 +151,7 @@ def _explain_facts(doc: dict, intent: Intent, language: str = "en") -> str:
 
 
 async def stream_voice(result: RankResult, intent: Intent, language: str, memory_hint: str,
-                       place_query: dict | None = None, explain: bool = False):
+                       place_query: dict | None = None, explain: bool = False, anchor=None):
     from src.orchestrator.ask import sse_event           # reuse SSE helper
     from src.services.finder.llm_client import stream_complete
     is_place = bool(place_query and result.pick and not result.no_match)
@@ -142,7 +160,7 @@ async def stream_voice(result: RankResult, intent: Intent, language: str, memory
     elif is_place:
         facts = _place_facts(result.pick, (place_query or {}).get("sub_question"), language or "en")
     else:
-        facts = _facts(result, intent, memory_hint or "", language or "en")
+        facts = _facts(result, intent, memory_hint or "", language or "en", anchor=anchor)
     got = False
     try:
         async for tok in stream_complete(_PERSONA, facts, max_tokens=240 if (is_place or explain) else 160):

@@ -57,7 +57,14 @@ def _sys(grounding: list, vibe: dict | None = None) -> str:
         "Prefer clarify ONLY for genuinely vague planning openers; if the diner already named "
         "a cuisine or a clear vibe+place, use new_search instead.\n"
         "- intent: {categories[], mood[], ambience[], occasion, audience[], group_size, "
-        "budget_lean(value|mid|premium), budget_max_inr, dietary[], open_now, open_after}. "
+        "budget_lean(value|mid|premium), budget_max_inr, dietary[], open_now, open_after, "
+        "plan_day, plan_time}. "
+        "TIMING: set open_now=true ONLY when the diner wants somewhere open RIGHT NOW "
+        "('open now', 'anything open', 'hungry now'). When they're PLANNING FOR A FUTURE "
+        "time, leave open_now=false and set plan_day (today|tomorrow|day_after|monday..sunday) "
+        "and/or plan_time ('HH:MM' or lunch|evening|dinner|night|morning) — e.g. 'date night "
+        "tomorrow' -> plan_day='tomorrow', plan_time='evening'; 'lunch on saturday' -> "
+        "plan_day='saturday', plan_time='lunch'. Never set open_now for a future plan.\n"
         "On refine/more/widen, MERGE with the prior intent in the state. dietary ONLY "
         "if explicitly stated (veg/jain/vegan/non-veg/eggless/halal) — NEVER infer it.\n"
         "CRITICAL — `diner_taste` in the input is the diner's GENERAL history: a SOFT "
@@ -133,6 +140,8 @@ def _to_turn(data: dict) -> TurnUnderstanding:
         dietary=_as_list(ti.get("dietary")),
         open_now=bool(ti.get("open_now")),
         open_after=ti.get("open_after"),
+        plan_day=ti.get("plan_day"),
+        plan_time=ti.get("plan_time"),
     )
     loc = data.get("location") or {}
     frame = LocationFrame(

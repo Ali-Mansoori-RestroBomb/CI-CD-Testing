@@ -13,6 +13,8 @@ class Intent:
     dietary: list[str] = field(default_factory=list)
     open_now: bool = False
     open_after: str | None = None
+    plan_day: str | None = None     # today|tomorrow|day_after|monday..sunday — a FUTURE plan
+    plan_time: str | None = None    # 'HH:MM' | lunch|evening|dinner|night|morning
 
 @dataclass
 class LocationFrame:

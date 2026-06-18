@@ -91,6 +91,15 @@ def _intent_from_state(state):
         return Intent()
 
 
+def _haversine_km(lat1, lng1, lat2, lng2) -> float:
+    import math
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = math.radians(lat2 - lat1), math.radians(lng2 - lng1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(min(1.0, math.sqrt(a)))
+
+
 async def _anchor_with_continuity(turn, gps, state):
     """A named place overrides; when the diner mentions NO location (unspecified),
     reuse the prior anchor so the search stays put across refinements ('romantic'
@@ -236,11 +245,20 @@ async def run_turn(message, history, ctx, device_id, session_id):
             result.radius_used = r
             break
 
+    # For a THERE search the ranking distance is from the searched AREA — but the diner
+    # is NOT standing there, so DISPLAY the honest travel distance from their real GPS
+    # (so the card/voice never claim a place across town is 'a 6-min walk away').
+    if anchor.mode == "there" and gps_present and result.pick:
+        for d in [result.pick] + (result.alternatives or []):
+            coords = (d.get("geo") or {}).get("coordinates")
+            if coords and len(coords) == 2:
+                d["distanceKm"] = round(_haversine_km(gps_lat, gps_lng, coords[1], coords[0]), 1)
+
     # Heartbeat before LLM cold start so the client doesn't see a silent gap
     yield sse_event("status", {"state": "generating"})
 
-    # Stream voice tokens / card / chips
-    async for ev in stream_voice(result, turn.intent, turn.language, hint):
+    # Stream voice tokens / card / chips (anchor lets the voice frame 'in <area>' vs 'near you')
+    async for ev in stream_voice(result, turn.intent, turn.language, hint, anchor=anchor):
         yield ev
 
     # Persist state (best-effort — failures are logged in save_state)

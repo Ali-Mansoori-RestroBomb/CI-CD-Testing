@@ -26,7 +26,7 @@ def _stub_all(monkeypatch, turn, anchor, result):
     monkeypatch.setattr(O, "save_state", _save)
     async def _obs(*a, **k): return None
     monkeypatch.setattr(O, "observe_memory", _obs)
-    async def _voice(result, intent, lang, hint):
+    async def _voice(result, intent, lang, hint, **kw):
         yield sse_event("token", {"text": "hi"})
     monkeypatch.setattr(O, "stream_voice", _voice)
     # dynamic area chips read the catalog — stub so the no-GPS test never hits real Mongo

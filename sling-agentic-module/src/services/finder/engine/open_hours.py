@@ -19,6 +19,43 @@ def now_ist() -> datetime:
     return datetime.now(_IST)
 
 
+_PART_OF_DAY = {"morning": 9, "breakfast": 9, "brunch": 11, "noon": 12, "lunch": 13,
+                "afternoon": 15, "evening": 19, "dinner": 20, "night": 21, "late": 23,
+                "late_night": 23, "midnight": 0}
+
+
+def planned_dt(plan_day: str | None, plan_time: str | None, now: datetime | None = None) -> datetime | None:
+    """Resolve a future plan ('tomorrow' + 'evening', 'saturday' + '20:00') to a concrete
+    IST datetime. Returns None when no plan is given."""
+    if not (plan_day or plan_time):
+        return None
+    base = now or now_ist()
+    day = (plan_day or "today").strip().lower()
+    target = base
+    if day == "tomorrow":
+        target = base + timedelta(days=1)
+    elif day in ("day_after", "day after", "dayafter", "day_after_tomorrow"):
+        target = base + timedelta(days=2)
+    elif day in [d.lower() for d in _DAYS]:
+        want = [d.lower() for d in _DAYS].index(day)
+        delta = (want - base.weekday()) % 7
+        target = base + timedelta(days=delta or 7 if day != _DAYS[base.weekday()].lower() else 0)
+    # time of day
+    hour, minute = 20, 0                      # sensible default (dinner) for an unspecified plan time
+    if plan_time:
+        t = plan_time.strip().lower()
+        m = re.match(r"(\d{1,2})[:.]?(\d{2})?\s*(am|pm)?", t)
+        if t in _PART_OF_DAY:
+            hour = _PART_OF_DAY[t]
+        elif m and m.group(1):
+            hour = int(m.group(1)); minute = int(m.group(2) or 0)
+            if m.group(3) == "pm" and hour < 12:
+                hour += 12
+            elif m.group(3) == "am" and hour == 12:
+                hour = 0
+    return target.replace(hour=hour % 24, minute=minute, second=0, microsecond=0)
+
+
 def _norm(s: str) -> str:
     # narrow no-break space + normal spaces away; en/em dashes -> '-'; lowercase
     return (s or "").replace(" ", " ").replace(" ", " ").replace("–", "-").replace("—", "-").strip().lower()

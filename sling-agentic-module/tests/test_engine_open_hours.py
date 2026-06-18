@@ -43,3 +43,15 @@ def test_noon_and_midnight_tokens():
     assert is_open_at(oh, at(0, 23, 59)) is True
     assert is_open_at(oh, at(0, 0, 30)) is False    # 00:30 -> closed (closes at midnight)
     assert is_open_at(oh, at(0, 11)) is False       # before noon
+
+
+def test_planned_dt_future_day_and_time():
+    from src.services.finder.engine.open_hours import planned_dt
+    now = at(4, 2, 38)                                # Friday 02:38 (the late-night scenario)
+    assert planned_dt(None, None, now) is None        # no plan -> None
+    tom = planned_dt("tomorrow", "evening", now)
+    assert tom.weekday() == 5 and tom.hour == 19      # Saturday 19:00 (not 'now')
+    da = planned_dt("day_after", "lunch", now)
+    assert da.weekday() == 6 and da.hour == 13        # Sunday 13:00
+    t8 = planned_dt("tomorrow", "8:30 pm", now)
+    assert t8.hour == 20 and t8.minute == 30
