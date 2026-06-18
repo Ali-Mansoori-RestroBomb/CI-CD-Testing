@@ -58,3 +58,19 @@ def test_resolve_intent_strips_python_language_tag(monkeypatch):
     out = intent_resolver.resolve_intent("seafood", [])
     assert out is not None
     assert "seafood" in out.get("cuisine", [])
+
+
+def test_resolve_intent_coerces_scalar_cuisine_to_list(monkeypatch):
+    # gpt-4o-mini sometimes returns cuisine as a bare string — must become a list
+    monkeypatch.setattr(intent_resolver, "_llm_json",
+                        lambda s, u: '{"cuisine": "healthy food restaurant", "dietary": "veg"}')
+    out = intent_resolver.resolve_intent("salads and bowls", ["health food restaurant"])
+    assert out["cuisine"] == ["healthy food restaurant"]
+    assert out["dietary"] == ["veg"]
+
+
+def test_resolve_intent_leaves_lists_untouched(monkeypatch):
+    monkeypatch.setattr(intent_resolver, "_llm_json",
+                        lambda s, u: '{"cuisine": ["bbq", "american"]}')
+    out = intent_resolver.resolve_intent("bbq", [])
+    assert out["cuisine"] == ["bbq", "american"]

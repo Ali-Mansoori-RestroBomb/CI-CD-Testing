@@ -53,12 +53,35 @@ def _extract_json(text: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+# Fields the parse schema treats as lists. gpt-4o-mini sometimes returns a bare
+# scalar here (e.g. `"cuisine": "healthy food restaurant"`), which the downstream
+# merge — written for the Haiku schema that always emits lists — chokes on. Coerce
+# scalars to single-item lists so the resolver's output shape always matches.
+_LIST_FIELDS = (
+    "cuisine", "signature_dish_tokens", "activity_tokens",
+    "audience_tokens", "mood", "dietary",
+)
+
+
+def _coerce_shape(data: dict) -> dict:
+    for f in _LIST_FIELDS:
+        v = data.get(f)
+        if v is None or isinstance(v, list):
+            continue
+        if isinstance(v, str):
+            data[f] = [v] if v.strip() else []
+        else:
+            data[f] = [v]
+    return data
+
+
 def resolve_intent(raw: str, grounding: list[str]) -> dict | None:
     """Return a parse-JSON dict (same keys as the rules LLM parse) or None on any
     failure. Never raises into the caller."""
     try:
         text = _llm_json(_SYS + _grounding_addendum(grounding), raw)
-        return _extract_json(text)
+        data = _extract_json(text)
+        return _coerce_shape(data) if data is not None else None
     except Exception as e:  # noqa: BLE001 — fall back to rules
         log.warning("resolve_intent failed (falling back to rules): %s", e)
         return None
