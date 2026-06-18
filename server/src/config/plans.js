@@ -55,6 +55,7 @@ const ALL_FALSE = {
   aggregatorSync: false,
   brainExpectedStock: false,
   brainSuggestedPar: false,
+  pnl: false,
 };
 
 export const PLAN_FEATURES = {
@@ -99,6 +100,7 @@ export const PLAN_FEATURES = {
     deadHourOffers: true,
     brainExpectedStock: true,
     brainSuggestedPar: true,
+    pnl: true,
   },
   pro: {
     tableLimit: null,
@@ -134,6 +136,7 @@ export const PLAN_FEATURES = {
     deadHourOffers: true,
     brainExpectedStock: true,
     brainSuggestedPar: true,
+    pnl: true,
   },
   enterprise: {
     tableLimit: null,
@@ -169,6 +172,7 @@ export const PLAN_FEATURES = {
     deadHourOffers: true,
     brainExpectedStock: true,
     brainSuggestedPar: true,
+    pnl: true,
   },
   custom: {
     ...ALL_FALSE,
