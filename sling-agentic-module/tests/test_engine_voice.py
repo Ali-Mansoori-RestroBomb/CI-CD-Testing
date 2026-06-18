@@ -10,6 +10,10 @@ def test_facts_are_grounded_no_invention():
     assert "Heena's" in f and "Mira Road" in f and "1.3" in f
     assert "veg · Mahavir Nagar" in f      # memory hint passed for natural reference
 
+def test_facts_include_language_directive():
+    f = _facts(RankResult(pick=PICK), Intent(categories=["health food"]), "", language="hi-en")
+    assert "hi-en" in f and "Hinglish" in f
+
 def test_chips_after_pick_offer_useful_next_steps():
     cs = [c["value"] for c in chips(RankResult(pick=PICK), Intent())]
     assert "show me more options" in cs and any("cheaper" in c or "500" in c for c in cs)

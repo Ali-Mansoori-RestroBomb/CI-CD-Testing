@@ -12,14 +12,15 @@ _PERSONA = (
 )
 
 
-def _facts(result: RankResult, intent: Intent, memory_hint: str) -> str:
+def _facts(result: RankResult, intent: Intent, memory_hint: str, language: str = "en") -> str:
     if result.no_match:
         asked = (intent.categories or intent.mood or ["that"])[0]
-        return (f"No genuinely matching '{asked}' place was found near the diner. Be honest "
+        base = (f"No genuinely matching '{asked}' place was found near the diner. Be honest "
                 f"and offer to widen the search or try something else. Diner taste: {memory_hint}")
+        return base + f"\nReply in the diner's language (code: {language}; 'hi-en' means Hinglish — mix Hindi+English naturally)."
     p = result.pick or {}
     dishes = p.get("signatureDishes") or (p.get("attributes") or {}).get("signature_dishes") or []
-    return (
+    base = (
         f"Pick: {p.get('name')}\nArea: {p.get('area') or '—'}\n"
         f"Cuisines: {', '.join(p.get('cuisines') or []) or '—'}\n"
         f"Rating: {(p.get('google') or {}).get('rating') or p.get('rating') or '—'}\n"
@@ -27,6 +28,7 @@ def _facts(result: RankResult, intent: Intent, memory_hint: str) -> str:
         f"Signature dishes: {', '.join(dishes) or '—'}\n"
         f"Diner taste (reference naturally only if it fits): {memory_hint}"
     )
+    return base + f"\nReply in the diner's language (code: {language}; 'hi-en' means Hinglish — mix Hindi+English naturally)."
 
 
 def chips(result: RankResult, intent: Intent) -> list[dict]:
@@ -46,7 +48,7 @@ def chips(result: RankResult, intent: Intent) -> list[dict]:
 async def stream_voice(result: RankResult, intent: Intent, language: str, memory_hint: str):
     from src.orchestrator.ask import sse_event           # reuse SSE helper
     from src.services.finder.llm_client import stream_complete
-    facts = _facts(result, intent, memory_hint or "")
+    facts = _facts(result, intent, memory_hint or "", language or "en")
     got = False
     try:
         async for tok in stream_complete(_PERSONA, facts, max_tokens=160):
