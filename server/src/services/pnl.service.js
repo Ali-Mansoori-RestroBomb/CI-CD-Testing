@@ -172,3 +172,64 @@ export async function buildPnlReport(restaurantId, fromYmd, toYmd, { compare = f
   };
   return { current, previous, deltas };
 }
+
+export function renderPnlCsv(report) {
+  const c = report.current;
+  const rows = [
+    ['Line', 'Amount'],
+    ['Net Sales', c.netSales.toFixed(2)],
+    ['  Dine-in', c.revenueByChannel.dine_in.toFixed(2)],
+    ['  Counter', c.revenueByChannel.counter.toFixed(2)],
+    ['  Delivery', c.revenueByChannel.delivery.toFixed(2)],
+    ['  Aggregator', c.revenueByChannel.aggregator.toFixed(2)],
+    ['COGS', c.cogs.toFixed(2)],
+    ['Gross Profit', c.grossProfit.toFixed(2)],
+    ['Labour', c.labour.toFixed(2)],
+    ['Prime Cost', c.primeCost.toFixed(2)],
+    ['Operating Expenses', c.operating.toFixed(2)],
+    ['Net Profit', c.netProfit.toFixed(2)],
+    ['Food Cost %', c.ratios.foodCostPct ?? ''],
+    ['Labour %', c.ratios.labourPct ?? ''],
+    ['Prime Cost %', c.ratios.primeCostPct ?? ''],
+    ['Net Margin %', c.ratios.netPct ?? ''],
+  ];
+  return rows.map((r) => r.join(',')).join('\n');
+}
+
+export async function renderPnlPdf(report) {
+  const PDFDocument = (await import('pdfkit')).default;
+  const c = report.current;
+  const doc = new PDFDocument({ size: 'A4', margin: 40 });
+  const chunks = [];
+  doc.on('data', (ch) => chunks.push(ch));
+  const done = new Promise((resolve) => doc.on('end', () => resolve(Buffer.concat(chunks))));
+
+  doc.fontSize(16).text('Profit & Loss', { align: 'center' });
+  doc.fontSize(10).text(`${report.current.from} to ${report.current.to}`, { align: 'center' });
+  doc.moveDown();
+
+  const line = (label, amount, bold = false) => {
+    doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(11);
+    const y = doc.y;
+    doc.text(label, 40, y);
+    doc.text(`Rs ${Math.round(Number(amount) || 0).toLocaleString('en-IN')}`, 360, y, { align: 'right', width: 160 });
+    doc.moveDown(0.3);
+  };
+  line('Net Sales', c.netSales, true);
+  line('  Dine-in', c.revenueByChannel.dine_in);
+  line('  Counter', c.revenueByChannel.counter);
+  line('  Delivery', c.revenueByChannel.delivery);
+  line('  Aggregator', c.revenueByChannel.aggregator);
+  line('COGS / Food Cost', c.cogs);
+  line('Gross Profit', c.grossProfit, true);
+  line('Labour', c.labour);
+  line('Prime Cost (COGS + Labour)', c.primeCost, true);
+  line('Operating Expenses', c.operating);
+  line('Net Profit / (Loss)', c.netProfit, true);
+  doc.moveDown();
+  doc.fontSize(10).font('Helvetica').text(
+    `Food cost ${c.ratios.foodCostPct ?? '-'}%  |  Labour ${c.ratios.labourPct ?? '-'}%  |  Prime ${c.ratios.primeCostPct ?? '-'}%  |  Gross ${c.ratios.grossPct ?? '-'}%  |  Net ${c.ratios.netPct ?? '-'}%`
+  );
+  doc.end();
+  return done;
+}
