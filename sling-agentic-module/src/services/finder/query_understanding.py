@@ -52,6 +52,30 @@ _LLM_MAX_RETRIES = int(os.environ.get("FINDER_LLM_MAX_RETRIES", "0"))
 # launch and flip it back later via env (no redeploy).
 _LLM_PARSE_MODE = os.environ.get("FINDER_LLM_PARSE", "always").lower()
 
+_grounding: list[str] | None = None
+
+
+def _grounding_cached() -> list[str]:
+    """Build the food-category grounding list once; cache in a module global.
+    Best-effort — returns [] if it can't be built (resolver still works)."""
+    global _grounding
+    if _grounding is None:
+        try:
+            import asyncio
+            from src.services.finder.intent_grounding import food_categories
+            from src.services.finder.coverage import _db
+            # understand() runs inside asyncio.to_thread (no running loop in this
+            # thread), so asyncio.run is safe here.
+            _grounding = asyncio.run(food_categories(_db()))
+        except Exception:  # noqa: BLE001
+            _grounding = []
+    return _grounding
+
+
+def _resolve_intent(raw: str, grounding: list[str]):
+    from src.services.finder.intent_resolver import resolve_intent
+    return resolve_intent(raw, grounding)
+
 
 def _get_client() -> anthropic.Anthropic:
     global _client
@@ -1295,11 +1319,9 @@ def _understand_impl(raw: str) -> StructuredQuery:
         return _rules_only()
 
     try:
-        from src.services.finder.llm_client import complete
-        text = complete(_SYS, raw, max_tokens=600).strip()
-        if text.startswith("```"):
-            text = text.split("```")[1].lstrip("json").strip()
-        data = json.loads(text)
+        data = _resolve_intent(raw, _grounding_cached())
+        if data is None:
+            return _rules_only()          # resolver failed → deterministic fallback
 
         # Record token consumption. complete() returns text only (no usage object),
         # so we use a conservative fixed estimate: ~600 output + ~1000 system/user
@@ -1313,11 +1335,18 @@ def _understand_impl(raw: str) -> StructuredQuery:
         # Relevance Part A — fold descriptor-expansion dishes into the dish set.
         dishes = _merge_lists(dishes, rule_desc_dishes)
         # cuisine_tokens — union of rules cuisines + descriptor cuisines + the
-        # (normalised) LLM `cuisine` output. Survives the merge: set on the final
-        # StructuredQuery below, just like the value_intent fix.
+        # (normalised) LLM `cuisine` output + raw resolver cuisine values.
+        # _normalize_llm_cuisines filters to the 17 broad canonical tags (safe
+        # for raw Haiku output). The resolver is grounding-aware so its `cuisine`
+        # values come from the real catalog; merge them directly (lowercased)
+        # so category names like "health food" pass through unchanged.
         cuisine_tokens = _merge_lists(
             _merge_lists(rule_cuisine_tokens, rule_desc_cuisines),
             _normalize_llm_cuisines(data.get("cuisine")),
+        )
+        cuisine_tokens = _merge_lists(
+            cuisine_tokens,
+            [v.strip().lower() for v in (data.get("cuisine") or []) if isinstance(v, str)],
         )
         activities = _merge_lists(rule_activities, data.get("activity_tokens") or [])
         # v3.2 — fold extended audience tokens into the rules-side

@@ -21,22 +21,24 @@ def test_rule_based_parse_extracts_drinks_occasion():
     assert q.occasion == "drinks"
 
 
-@patch("anthropic.Anthropic")
-def test_understand_uses_claude_then_parses_json(mock_client_cls):
-    mock_msg = MagicMock()
-    mock_msg.content = [
-        MagicMock(text=json.dumps({
-            "mood": ["cozy"],
-            "cuisine": ["Asian"],
-            "budget_band": "mid",
-            "occasion": "date",
-            "area": "Bandra West",
-            "dietary": [],
-            "language": "en",
-        }))
-    ]
-    mock_client_cls.return_value.messages.create.return_value = mock_msg
-    q = understand("cozy asian place for a date in bandra under 1500")
+def test_understand_uses_resolver_then_parses_json(monkeypatch):
+    """understand() routes the LLM parse through _resolve_intent; result is merged."""
+    import src.services.finder.query_understanding as qu_mod
+    qu_mod._understand_cached.cache_clear()
+    monkeypatch.setattr(qu_mod, "_grounding_cached", lambda: [])
+    monkeypatch.setattr(qu_mod, "_resolve_intent", lambda raw, grounding: {
+        "mood": ["cozy"],
+        "cuisine": ["Asian"],
+        "budget_band": "mid",
+        "occasion": "date",
+        "area": "Bandra West",
+        "dietary": [],
+        "language": "en",
+    })
+    try:
+        q = understand("cozy asian place for a date in bandra under 1500 rrtt")
+    finally:
+        qu_mod._understand_cached.cache_clear()
     assert q.occasion == "date"
     assert "cozy" in q.mood
     assert q.area == "Bandra West"
