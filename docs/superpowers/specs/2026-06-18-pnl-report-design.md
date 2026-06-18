@@ -101,17 +101,19 @@ Ratio strip:  Food cost %  ·  Labour %  ·  Prime cost %  ·  Gross %  ·  Net 
 - **Simple view** — default for the **owner**. Big rupee numbers, icons, color, plain language.
 - **Detailed view** — full Petpooja-style statement; toggle is **default-ON for the accountant** role, available to owner via a "Detailed" switch. The choice is remembered per user (localStorage).
 
+> **Icon rule:** all icons are **real vector icons (inline `<svg>`, the client's existing pattern) — never emoji characters.** The icon names below are descriptive, not literal glyphs.
+
 ### 7.2 Simple view (low-literacy default)
 - **Headline, three big tiles, top to bottom:**
-  - 🟢 **Money in** — total sales for the period (one big ₹ number).
-  - 🔴 **Money out** — total of all costs (one big ₹ number).
-  - 🏆 **You kept ₹X** in green if profit, or 🔻 **Short by ₹X** in red if loss — the largest element on screen, with a clear up/down icon. No word "profit/loss" required to understand it.
+  - **Money in** (down-arrow-into-wallet icon, green accent) — total sales for the period (one big ₹ number).
+  - **Money out** (up-arrow-out-of-wallet icon, red accent) — total of all costs (one big ₹ number).
+  - **You kept ₹X** in green if profit, or **Short by ₹X** in red if loss — the largest element on screen, with a clear up/down icon. No word "profit/loss" required to understand it.
 - **Where the money went** — a short list of icon-led rows, each = a P&L group in plain language with its ₹ amount and a proportional colored bar:
-  - 🛒 **Stock / raw material** (COGS)
-  - 🧑‍🍳 **Staff pay** (Labour)
-  - 🏠 **Rent & bills** (Operating — rent/utilities/etc. rolled up)
-  - 📣 **Other costs** (marketing, packaging, delivery commission, repairs, misc, manual adjustments)
-- **Compared to last period:** each tile/row shows a simple ↑ green / ↓ red arrow + "more than last month" / "less than last month" — **no percentages, no math**.
+  - **Stock / raw material** (cart/box icon) — COGS
+  - **Staff pay** (people icon) — Labour
+  - **Rent & bills** (storefront icon) — Operating (rent/utilities/etc. rolled up)
+  - **Other costs** (tag icon) — marketing, packaging, delivery commission, repairs, misc, manual adjustments
+- **Compared to last period:** each tile/row shows a simple up (green) / down (red) **arrow icon** + "more than last month" / "less than last month" — **no percentages, no math**.
 - **No jargon** in this view: no "COGS", "prime cost", "margin", or ratio strip. Tooltips/labels keep the technical term secondary (small, greyed) only where helpful.
 - Tapping any row drills into that group's underlying entries (e.g. the expense lines), reusing existing list components.
 - Numbers are the universal layer; regional-language labels are a noted future polish (§9), not required for MVP.
