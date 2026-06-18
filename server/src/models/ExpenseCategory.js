@@ -2,12 +2,31 @@ import mongoose from 'mongoose';
 
 const { Schema } = mongoose;
 
+export const PNL_GROUP_DEFAULTS = {
+  'Rent': 'operating',
+  'Salary / Wages': 'labour',
+  'Raw Material / Purchase': 'cogs',
+  'Utilities': 'operating',
+  'Delivery Commission': 'operating',
+  'Repairs & Maintenance': 'operating',
+  'Marketing': 'operating',
+  'Packaging': 'operating',
+  'Petty Cash / Miscellaneous': 'operating',
+  'Owner Withdrawal / Drawings': 'excluded',
+  'Bank Deposit': 'excluded',
+};
+
 const ExpenseCategorySchema = new Schema(
   {
     // null restaurantId = global seed shared by all restaurants
     restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', default: null, index: true },
     name: { type: String, required: true, trim: true },
     kind: { type: String, enum: ['expense', 'withdrawal'], required: true },
+    pnlGroup: {
+      type: String,
+      enum: ['cogs', 'labour', 'operating', 'excluded'],
+      default: 'operating',
+    },
     isDefault: { type: Boolean, default: false },
     archived: { type: Boolean, default: false },
   },
@@ -18,17 +37,17 @@ ExpenseCategorySchema.index({ restaurantId: 1, name: 1 }, { unique: true });
 
 // Seeded once as global rows (restaurantId: null, isDefault: true).
 export const DEFAULT_EXPENSE_CATEGORIES = [
-  { name: 'Rent', kind: 'expense' },
-  { name: 'Salary / Wages', kind: 'expense' },
-  { name: 'Raw Material / Purchase', kind: 'expense' },
-  { name: 'Utilities', kind: 'expense' },
-  { name: 'Delivery Commission', kind: 'expense' },
-  { name: 'Repairs & Maintenance', kind: 'expense' },
-  { name: 'Marketing', kind: 'expense' },
-  { name: 'Packaging', kind: 'expense' },
-  { name: 'Petty Cash / Miscellaneous', kind: 'expense' },
-  { name: 'Owner Withdrawal / Drawings', kind: 'withdrawal' },
-  { name: 'Bank Deposit', kind: 'withdrawal' },
+  { name: 'Rent', kind: 'expense', pnlGroup: PNL_GROUP_DEFAULTS['Rent'] },
+  { name: 'Salary / Wages', kind: 'expense', pnlGroup: PNL_GROUP_DEFAULTS['Salary / Wages'] },
+  { name: 'Raw Material / Purchase', kind: 'expense', pnlGroup: PNL_GROUP_DEFAULTS['Raw Material / Purchase'] },
+  { name: 'Utilities', kind: 'expense', pnlGroup: PNL_GROUP_DEFAULTS['Utilities'] },
+  { name: 'Delivery Commission', kind: 'expense', pnlGroup: PNL_GROUP_DEFAULTS['Delivery Commission'] },
+  { name: 'Repairs & Maintenance', kind: 'expense', pnlGroup: PNL_GROUP_DEFAULTS['Repairs & Maintenance'] },
+  { name: 'Marketing', kind: 'expense', pnlGroup: PNL_GROUP_DEFAULTS['Marketing'] },
+  { name: 'Packaging', kind: 'expense', pnlGroup: PNL_GROUP_DEFAULTS['Packaging'] },
+  { name: 'Petty Cash / Miscellaneous', kind: 'expense', pnlGroup: PNL_GROUP_DEFAULTS['Petty Cash / Miscellaneous'] },
+  { name: 'Owner Withdrawal / Drawings', kind: 'withdrawal', pnlGroup: PNL_GROUP_DEFAULTS['Owner Withdrawal / Drawings'] },
+  { name: 'Bank Deposit', kind: 'withdrawal', pnlGroup: PNL_GROUP_DEFAULTS['Bank Deposit'] },
 ];
 
 export default mongoose.model('ExpenseCategory', ExpenseCategorySchema);
