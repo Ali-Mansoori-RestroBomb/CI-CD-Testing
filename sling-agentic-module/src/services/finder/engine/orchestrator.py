@@ -51,17 +51,17 @@ async def save_state(db, sid, dev, **kw) -> None:
     return await _state.save_state(db, sid, dev, **kw)
 
 
-async def observe_memory(dev, intent) -> None:
+async def observe_memory(dev, intent, area_label=None) -> None:
     try:
         from src.services.finder import taste
-        await taste.observe(dev, _intent_as_query(intent))
+        await taste.observe(dev, _intent_as_query(intent, area_label))
     except Exception:
         pass
 
 
-def _intent_as_query(intent):
+def _intent_as_query(intent, area_label=None):
     from src.models.finder import StructuredQuery
-    return StructuredQuery(raw="", cuisine_tokens=list(intent.categories or []))
+    return StructuredQuery(raw="", cuisine_tokens=list(intent.categories or []), area=area_label)
 
 
 # ---------------------------------------------------------------------------
@@ -179,7 +179,7 @@ async def run_turn(message, history, ctx, device_id, session_id):
     )
 
     # Observe taste memory (best-effort)
-    await observe_memory(device_id, turn.intent)
+    await observe_memory(device_id, turn.intent, getattr(anchor, "label", None))
 
     yield sse_event("done", {})
 

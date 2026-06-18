@@ -1,8 +1,6 @@
 """Multi-dimensional relevance gate + deterministic ranking + freshness."""
 from src.services.finder.engine.types import RankResult
 
-_REL_EPS = 0.0
-
 
 def _text(doc) -> str:
     attrs = doc.get("attributes") or {}
@@ -59,12 +57,14 @@ def rank(candidates, intent, shown) -> RankResult:
         return RankResult(no_match=True, reason="no relevant match in range")
     rel.sort(key=lambda c: score_one(c, intent), reverse=True)
     pick = rel[0].doc
+    pick["distanceKm"] = rel[0].distance_km
     # diverse alternatives: prefer different cuisine from the pick
     pick_cuis = set((pick.get("cuisines") or [])[:1])
     alts, seen_cuis = [], set(pick_cuis)
     for c in rel[1:]:
         cu = (c.doc.get("cuisines") or ["?"])[0]
         if cu not in seen_cuis or len(alts) < 4:
+            c.doc["distanceKm"] = c.distance_km
             alts.append(c.doc); seen_cuis.add(cu)
         if len(alts) >= 4:
             break

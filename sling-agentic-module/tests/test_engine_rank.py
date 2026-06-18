@@ -35,3 +35,15 @@ def test_rank_picks_nearest_relevant_and_excludes_shown():
 def test_rank_no_match_when_nothing_relevant():
     r = rank([BAR], Intent(categories=["health food"]), shown=set())
     assert r.no_match is True and r.pick is None
+
+def test_rank_stamps_distance_km_onto_pick_and_alternatives():
+    """distanceKm must be present on the returned pick doc and each alternative doc."""
+    near = _c("Near Place", ["Health food restaurant"], 0.8)
+    far  = _c("Far Place",  ["Health food restaurant"], 3.2)
+    intent = Intent(categories=["health food"])
+    r = rank([far, near], intent, shown=set())
+    assert r.pick is not None
+    assert r.pick["name"] == "Near Place"
+    assert r.pick["distanceKm"] == 0.8
+    assert len(r.alternatives) == 1
+    assert r.alternatives[0]["distanceKm"] == 3.2
