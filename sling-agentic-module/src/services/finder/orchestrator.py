@@ -565,7 +565,7 @@ _NON_FOOD_CATEGORY_REGEX = (
     r"pharmac|chemist|bank|atm|school|college|hostel|pg |society|tower|apartment|"
     r"residency|hardware|electronic|mobile|garment|boutique|jewell|optic|store$|"
     r"supermarket|grocery|petrol|automobile|car repair|service center|temple|"
-    r"church|mosque|park\b|stadium|office|coworking|company$|"
+    r"church|mosque|park\b|stadium|office|coworking|company$|account|"
     r"pilates|yoga|fitness|wedding venue|meeting planning|conference"
 )
 _NON_FOOD_CATEGORY_RE = re.compile(_NON_FOOD_CATEGORY_REGEX, re.IGNORECASE)
