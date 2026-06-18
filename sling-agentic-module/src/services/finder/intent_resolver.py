@@ -13,6 +13,16 @@ log = logging.getLogger(__name__)
 
 _MODEL = "gpt-4o-mini"
 
+# Dietary is a HARD filter (a veg diner must never be shown non-veg), so it must
+# reflect ONLY an explicit ask — never an inference. gpt-4o-mini otherwise infers
+# "veg" from "salad"/"healthy", which wrongly filters out real results.
+_EXTRA_RULES = (
+    "\n\nSet `dietary` ONLY when the diner EXPLICITLY names a diet (vegetarian, "
+    "veg, pure veg, vegan, jain, non-veg, eggless, halal). NEVER infer a diet from "
+    "'healthy', 'salad', 'bowl', 'light', or from any cuisine — if no diet is "
+    "stated, `dietary` must be empty."
+)
+
 
 def _grounding_addendum(grounding: list[str]) -> str:
     if not grounding:
@@ -83,7 +93,7 @@ def resolve_intent(raw: str, grounding: list[str]) -> dict | None:
     """Return a parse-JSON dict (same keys as the rules LLM parse) or None on any
     failure. Never raises into the caller."""
     try:
-        text = _llm_json(_SYS + _grounding_addendum(grounding), raw)
+        text = _llm_json(_SYS + _grounding_addendum(grounding) + _EXTRA_RULES, raw)
         data = _extract_json(text)
         return _coerce_shape(data) if data is not None else None
     except Exception as e:  # noqa: BLE001 — fall back to rules
