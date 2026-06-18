@@ -126,7 +126,7 @@ async def run_turn(message, history, ctx, device_id, session_id):
         yield sse_event("token", {"text": "Which area are you in? Tap one or type it."})
         yield sse_event("chips", {"chips": [
             {"label": a.title(), "value": a}
-            for a in _ask_area_chips(state)
+            for a in await _ask_area_chips(state)
         ]})
         yield sse_event("done", {})
         return
@@ -186,8 +186,33 @@ async def run_turn(message, history, ctx, device_id, session_id):
     yield sse_event("done", {})
 
 
-def _ask_area_chips(state) -> list[str]:
-    """Return up to 6 area suggestions: recent area first, then common Mumbai areas."""
+_top_areas_cache = None
+
+
+async def _top_areas(limit: int = 5) -> list[str]:
+    """The catalog's highest-coverage areas, derived from the data (NOT hardcoded).
+    Cached module-level. Best-effort: [] on failure."""
+    global _top_areas_cache
+    if _top_areas_cache is None:
+        try:
+            from src.services.finder.coverage import _db
+            cur = _db().finderrestaurants.aggregate([
+                # exclude empty / the "Unknown" null-placeholder (data hygiene, not geo hardcoding)
+                {"$match": {"area": {"$type": "string", "$nin": ["", "Unknown"]}}},
+                {"$group": {"_id": "$area", "n": {"$sum": 1}}},
+                {"$sort": {"n": -1}},
+                {"$limit": 12},
+            ])
+            _top_areas_cache = [r["_id"] async for r in cur if r.get("_id")]
+        except Exception:  # noqa: BLE001
+            _top_areas_cache = []
+    return _top_areas_cache[:limit]
+
+
+async def _ask_area_chips(state) -> list[str]:
+    """Up to 6 area suggestions: the diner's recent area first, then the catalog's
+    actual top-coverage areas (data-derived, never a hardcoded city list)."""
     recent = (state.get("anchor") or {}).get("label")
-    base = ["bandra", "andheri", "borivali", "powai", "lower parel"]
-    return ([recent] if recent else []) + [a for a in base if a != recent]
+    base = await _top_areas(5)
+    rl = (recent or "").strip().lower()
+    return ([recent] if recent else []) + [a for a in base if a.strip().lower() != rl]

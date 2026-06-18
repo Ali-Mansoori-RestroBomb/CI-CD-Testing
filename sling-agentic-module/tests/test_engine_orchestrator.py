@@ -28,6 +28,8 @@ def _stub_all(monkeypatch, turn, anchor, result):
     async def _voice(result, intent, lang, hint):
         yield sse_event("token", {"text": "hi"})
     monkeypatch.setattr(O, "stream_voice", _voice)
+    # dynamic area chips read the catalog — stub so the no-GPS test never hits real Mongo
+    monkeypatch.setattr(O, "_top_areas", lambda limit=5: _aw(["bandra", "andheri"]))
 
 def _aw(v):
     async def c(*a, **k): return v

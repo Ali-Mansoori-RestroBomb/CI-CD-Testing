@@ -38,7 +38,10 @@ def chips(result: RankResult, intent: Intent) -> list[dict]:
     cs = [{"label": "more", "value": "show me more options"},
           {"label": "different", "value": "a different one"}]
     if not intent.budget_max_inr:
-        cs.append({"label": "cheaper", "value": "something cheaper, under 500"})
+        # derive the cheaper threshold from the pick's actual price (never a hardcoded number)
+        php = (result.pick or {}).get("perHeadInr")
+        val = f"something cheaper than {int(php)}" if isinstance(php, (int, float)) and php > 0 else "something cheaper"
+        cs.append({"label": "cheaper", "value": val})
     if not intent.open_now:
         cs.append({"label": "open now", "value": "open now"})
     cs.append({"label": "a bit further", "value": "widen the search"})
