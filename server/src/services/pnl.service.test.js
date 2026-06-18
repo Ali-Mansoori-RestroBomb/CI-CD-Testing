@@ -102,6 +102,50 @@ describe('pnl.service — computePnlRevenue', () => {
   });
 });
 
+describe('pnl.service — buildPnlPeriod', () => {
+  let mongoServer, Order, Restaurant, Expense, ExpenseCategory, buildPnlPeriod;
+  before(async () => {
+    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongoServer.getUri());
+    Order = (await import('../models/Order.js')).default;
+    Restaurant = (await import('../models/Restaurant.js')).default;
+    Expense = (await import('../models/Expense.js')).default;
+    ExpenseCategory = (await import('../models/ExpenseCategory.js')).default;
+    await Order.init();
+    try { await Order.collection.dropIndex('restaurantId_1_externalVendor_1_externalOrderId_1'); } catch (_) { /* ok */ }
+    ({ buildPnlPeriod } = await import('./pnl.service.js'));
+  });
+  after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
+  beforeEach(async () => { await Promise.all([Order.deleteMany({}), Restaurant.deleteMany({}), Expense.deleteMany({}), ExpenseCategory.deleteMany({})]); });
+
+  test('computes gross/net profit and ratios', async () => {
+    const r = await Restaurant.create({ name: 'T', owner: { name: 'O', email: `o${Date.now()}@x.com`, phone: '0000000000', passwordHash: 'x' }, settings: { timezone: 'Asia/Kolkata', gstRatePercent: 5 } });
+    const rid = r._id;
+    await Order.create({ restaurantId: rid, orderNumber: 'O1', status: 'served', orderType: 'counter', createdAt: new Date('2026-04-10T08:00:00Z'), items: [{ name: 'X', quantity: 1, price: 1000 }], subtotal: 1000, total: 1050 });
+    const cogsCat = await ExpenseCategory.create({ restaurantId: rid, name: 'Raw Material / Purchase', kind: 'expense', pnlGroup: 'cogs' });
+    const labourCat = await ExpenseCategory.create({ restaurantId: rid, name: 'Salary / Wages', kind: 'expense', pnlGroup: 'labour' });
+    const base = { restaurantId: rid, type: 'expense', paymentMode: 'cash', occurredAt: new Date('2026-04-11T08:00:00Z'), approval: { status: 'approved' }, voided: { isVoided: false } };
+    await Expense.create({ ...base, amount: 300, category: cogsCat._id });
+    await Expense.create({ ...base, amount: 200, category: labourCat._id });
+    const p = await buildPnlPeriod(rid, '2026-04-01', '2026-04-30');
+    assert.equal(Math.round(p.netSales), 1000);
+    assert.equal(Math.round(p.cogs), 300);
+    assert.equal(Math.round(p.grossProfit), 700);
+    assert.equal(Math.round(p.labour), 200);
+    assert.equal(Math.round(p.primeCost), 500);
+    assert.equal(Math.round(p.netProfit), 500);
+    assert.equal(p.ratios.foodCostPct, 30);
+    assert.equal(p.ratios.primeCostPct, 50);
+  });
+
+  test('ratios are null for a zero-sales period', async () => {
+    const r = await Restaurant.create({ name: 'T2', owner: { name: 'O2', email: `o2${Date.now()}@x.com`, phone: '1111111111', passwordHash: 'y' }, settings: { timezone: 'Asia/Kolkata', gstRatePercent: 5 } });
+    const p = await buildPnlPeriod(r._id, '2026-04-01', '2026-04-30');
+    assert.equal(p.netSales, 0);
+    assert.equal(p.ratios.foodCostPct, null);
+  });
+});
+
 describe('pnl.service — computeRecipeCogs', () => {
   let mongoServer, StockLog, Ingredient, computeRecipeCogs;
   before(async () => {

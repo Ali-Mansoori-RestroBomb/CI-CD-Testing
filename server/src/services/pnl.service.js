@@ -7,6 +7,8 @@ import Expense from '../models/Expense.js';
 import PnlAdjustment from '../models/PnlAdjustment.js';
 import StockLog from '../models/StockLog.js';
 import Ingredient from '../models/Ingredient.js';
+import Restaurant from '../models/Restaurant.js';
+import { dateRangeInTZ } from '../utils/dateRange.js';
 
 function isAggregatorOrder(o) {
   return o.source === 'swiggy' || o.source === 'zomato' || o.externalVendor === 'swiggy' || o.externalVendor === 'zomato';
@@ -93,4 +95,51 @@ export async function computeRecipeCogs(restaurantId, start, end) {
   if (!rows.length) return null;
   const theoretical = rows.reduce((sum, r) => sum + Math.abs(r.qty) * (r.costPerUnit || 0), 0);
   return { theoretical };
+}
+
+function pct(numerator, denominator) {
+  if (!denominator) return null;
+  return Math.round((numerator / denominator) * 1000) / 10; // 1 decimal place
+}
+
+export async function buildPnlPeriod(restaurantId, fromYmd, toYmd) {
+  const restaurant = await Restaurant.findById(restaurantId).lean();
+  if (!restaurant) throw new Error('Restaurant not found');
+  const tz = restaurant.settings?.timezone || 'Asia/Kolkata';
+  const gstRate = Number(restaurant.settings?.gstRatePercent) || 0;
+  const { start } = dateRangeInTZ(fromYmd, tz);
+  const { end } = dateRangeInTZ(toYmd, tz);
+
+  const revenue = await computePnlRevenue(restaurantId, start, end, tz, gstRate);
+  const costs = await computePnlCosts(restaurantId, start, end);
+  const recipe = await computeRecipeCogs(restaurantId, start, end);
+
+  const netSales = revenue.netSales;
+  const cogs = costs.cogs;
+  const grossProfit = netSales - cogs;
+  const labour = costs.labour;
+  const primeCost = cogs + labour;
+  const operating = costs.operating;
+  const netProfit = grossProfit - labour - operating;
+
+  return {
+    from: fromYmd,
+    to: toYmd,
+    netSales,
+    revenueByChannel: revenue.byChannel,
+    cogs,
+    grossProfit,
+    labour,
+    primeCost,
+    operating,
+    netProfit,
+    ratios: {
+      foodCostPct: pct(cogs, netSales),
+      labourPct: pct(labour, netSales),
+      primeCostPct: pct(primeCost, netSales),
+      grossPct: pct(grossProfit, netSales),
+      netPct: pct(netProfit, netSales),
+    },
+    recipeCogs: recipe ? { theoretical: recipe.theoretical, variance: recipe.theoretical - cogs } : null,
+  };
 }
