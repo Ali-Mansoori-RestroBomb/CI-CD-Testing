@@ -19,10 +19,13 @@ def _grounding_addendum(grounding: list[str]) -> str:
         return ""
     cats = ", ".join(grounding)
     return (
-        "\n\nWhen the diner implies a kind of food (e.g. 'salads and bowls', "
-        "'something light', 'post-gym food'), set `cuisine` to the matching "
-        "category names. Prefer these real catalog categories when they fit "
-        f"(you MAY also use standard cuisine names not listed): {cats}."
+        "\n\nSet `cuisine` to the food category the diner's message maps to, chosen "
+        "from this catalog list. Pick the MOST SPECIFIC matching category — do NOT "
+        "default to generic 'restaurant' or 'cafe' when a specific food category "
+        "fits. Reason about what the food IS: e.g. salads/bowls/poke/'healthy'/'diet'/"
+        "'post-gym'/'something light' are health food; wings/ribs are bbq; you "
+        "generalise the same way for any phrasing. You MAY also use a standard "
+        f"cuisine name not in the list if nothing fits. Catalog categories: {cats}."
     )
 
 
@@ -36,7 +39,8 @@ def _llm_json(system: str, user: str) -> str:
     key = (getattr(settings, "openai_api_key", None)
            or getattr(settings, "openai_compat_api_key", None)
            or os.environ.get("OPENAI_API_KEY"))
-    llm = ChatOpenAI(model=_MODEL, api_key=key, max_tokens=600, timeout=20, max_retries=1)
+    llm = ChatOpenAI(model=_MODEL, api_key=key, temperature=0,
+                     max_tokens=600, timeout=20, max_retries=1)
     resp = llm.invoke([SystemMessage(content=system), HumanMessage(content=user)])
     return resp.content if isinstance(resp.content, str) else str(resp.content)
 
