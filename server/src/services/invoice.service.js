@@ -161,6 +161,17 @@ export function generateInvoicePdf({
     y += 18;
   }
 
+  // Charges block (billLayout-gated, default on)
+  const layout = restaurant.settings?.billLayout || {};
+  if (billSummary && layout.showCharges !== false && Array.isArray(billSummary.charges) && billSummary.charges.length) {
+    for (const ch of billSummary.charges) {
+      doc.moveDown(0.3); y = doc.y;
+      doc.text(`${ch.name}:`, col3, y);
+      doc.text('₹' + Number(ch.amount).toFixed(2), col4, y);
+    }
+    y = doc.y + 18;
+  }
+
   doc.text('Taxable value:', col3, y);
   doc.text('₹' + Number(gstBreakdown?.taxableValue ?? subtotalShown).toFixed(2), col4, y);
   y += 20;
@@ -178,6 +189,16 @@ export function generateInvoicePdf({
   doc.text('Grand Total:', col3, y);
   doc.text('₹' + grandNum.toFixed(2), col4, y);
   doc.font('Helvetica');
+  y += 18;
+
+  // Round-off line (billLayout-gated, default on)
+  const layoutForRoundOff = restaurant.settings?.billLayout || {};
+  if (billSummary && layoutForRoundOff.showRoundOff !== false && billSummary.roundOff) {
+    doc.text('Round off:', col3, y);
+    doc.text('₹' + Number(billSummary.roundOff).toFixed(2), col4, y);
+    y += 18;
+  }
+
   doc.moveDown(0.5);
   doc.fontSize(9).text(rupeesInWords(grandNum), { align: 'left' });
   doc.moveDown(0.5);
@@ -206,6 +227,13 @@ export function generateInvoicePdf({
     if (paymentInfo.paidAt) {
       doc.text(`Paid at: ${new Date(paymentInfo.paidAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`);
     }
+  }
+
+  // Custom footer (billLayout-gated)
+  const layoutForFooter = restaurant.settings?.billLayout || {};
+  if (layoutForFooter.customFooter && typeof layoutForFooter.customFooter === 'string' && layoutForFooter.customFooter.trim()) {
+    doc.moveDown(0.5);
+    doc.fontSize(9).font('Helvetica').text(layoutForFooter.customFooter.trim(), { align: 'center' });
   }
 
   doc.end();
