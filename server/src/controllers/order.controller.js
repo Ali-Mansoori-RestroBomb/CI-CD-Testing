@@ -828,6 +828,27 @@ export async function createManualOrder(req, res, next) {
 
     const estimatedTime = await calculateETA(restaurantId, prepTimes);
     const manualRail = restaurant?.settings?.kitchen?.railModeEnabled === true;
+
+    // Phase 3: assemble extra charges (auto-applied presets + ad-hoc), compute round-off.
+    const orderTypeForCharge = isCounter ? 'takeaway' : 'dine_in';
+    const presetCharges = (restaurant.settings?.charges || [])
+      .filter((c) => c.enabled !== false && (c.autoApplyTo === 'all' || c.autoApplyTo === orderTypeForCharge))
+      .map((c) => ({
+        name: c.name,
+        amount: c.type === 'percent' ? Math.round(subtotal * (Number(c.value) || 0)) / 100 : (Number(c.value) || 0),
+        source: 'preset',
+      }));
+    const adhocCharges = Array.isArray(req.body?.charges)
+      ? req.body.charges
+          .filter((c) => c && typeof c.name === 'string' && c.name.trim() && Number(c.amount) > 0)
+          .map((c) => ({ name: c.name.trim(), amount: Number(c.amount), source: 'adhoc' }))
+      : [];
+    const orderCharges = [...presetCharges, ...adhocCharges];
+    const chargesTotal = orderCharges.reduce((s, c) => s + c.amount, 0);
+    const exactTotal = subtotal + chargesTotal;
+    const roundedTotal = Math.round(exactTotal);
+    const roundOff = Math.round((roundedTotal - exactTotal) * 100) / 100;
+
     const orderData = {
       restaurantId,
       orderType: isCounter ? 'counter' : 'dine_in',
@@ -841,7 +862,9 @@ export async function createManualOrder(req, res, next) {
       items: orderItems,
       subtotal,
       deliveryCharge: 0,
-      total: subtotal,
+      total: roundedTotal,
+      charges: orderCharges,
+      roundOff,
       status: manualRail ? 'preparing' : 'received',
       preparingAt: manualRail ? new Date() : undefined,
       estimatedTime,
