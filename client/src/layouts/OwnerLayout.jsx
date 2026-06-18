@@ -50,8 +50,8 @@ const NAV_GROUPS = [
     { to: '/analytics', label: 'Analytics', feature: 'analytics', roles: ['owner'] },
     { to: '/menu-doctor', label: 'Menu Doctor', feature: 'menuMatrix', roles: ['owner'] },
     { to: '/inventory', label: 'Inventory', feature: 'inventory', roles: ['owner', 'manager'] },
-    { to: '/reports', label: 'Reports', roles: ['owner', 'manager'] },
-    { to: '/expenses', label: 'Expenses & Withdrawal', roles: ['owner', 'manager', 'cashier'] },
+    { to: '/reports', label: 'Reports', roles: ['owner', 'manager', 'accountant'] },
+    { to: '/expenses', label: 'Expenses & Withdrawal', roles: ['owner', 'manager', 'cashier', 'accountant'] },
     { to: '/payments', label: 'Payments', feature: 'onlinePayments', roles: ['owner', 'manager'] },
   ]},
   { section: 'Team', links: [
@@ -158,6 +158,9 @@ export default function OwnerLayout() {
   }
   if (role === 'cashier' && location.pathname !== '/tables' && location.pathname !== '/table-map' && location.pathname !== '/expenses') {
     return <Navigate to="/tables" replace />;
+  }
+  if (role === 'accountant' && !['/reports', '/reports/pnl', '/reports/gst', '/reports/shifts', '/expenses'].includes(location.pathname)) {
+    return <Navigate to="/reports/pnl" replace />;
   }
 
   const sidebarGroups = buildSidebarGroups(restaurant, role);

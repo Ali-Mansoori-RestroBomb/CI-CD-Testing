@@ -16,6 +16,7 @@ import MenuIntelligencePage from './pages/owner/MenuIntelligencePage.jsx';
 import OwnerLayout from './layouts/OwnerLayout.jsx';
 import ReportsLayout from './layouts/ReportsLayout.jsx';
 import ReportsGstPage from './pages/owner/ReportsGstPage.jsx';
+import ReportsPnlPage from './pages/owner/ReportsPnlPage.jsx';
 import SuperadminLayout from './layouts/SuperadminLayout.jsx';
 import SuperadminDashboard from './pages/superadmin/SuperadminDashboard.jsx';
 import KitchenDisplay from './pages/kitchen/KitchenDisplay.jsx';
@@ -131,6 +132,7 @@ function App() {
           <Route path="reports" element={<ReportsLayout />}>
             <Route index element={<Navigate to="/reports/gst" replace />} />
             <Route path="gst" element={<ReportsGstPage />} />
+            <Route path="pnl" element={<ReportsPnlPage />} />
             <Route path="shifts" element={<ShiftReportsPage />} />
           </Route>
           <Route path="expenses" element={<ExpensesPage />} />
