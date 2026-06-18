@@ -860,9 +860,13 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     from src.services.finder.locations import resolve_location, known_areas
     try:
         _ka = await known_areas()
+        # "near me"/"nearby" etc. are NOT areas — resolving the whole message can
+        # otherwise pick up "near" as a bogus area, which then filters the search
+        # to garbage. Guard the recovery against these junk tokens.
+        _JUNK_AREA = {"near", "near me", "nearby", "me", "around", "around me", "here"}
         if not getattr(intent, "area", None):
             rm = resolve_location(message, _ka)
-            if rm.get("status") == "resolved":
+            if rm.get("status") == "resolved" and rm["area"].strip().lower() not in _JUNK_AREA:
                 intent.area = rm["area"]
         if getattr(intent, "area", None):
             r = resolve_location(intent.area, _ka)
@@ -927,7 +931,11 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     _excl = list(dict.fromkeys((sdoc or {}).get("shownSlugs") or []))[-30:]
     summary, full = await _find(
         intent.raw or message, device_id=device_id, sessionId=session_id,
-        area=getattr(intent, "area", None), lat=ctx.get("lat"), lng=ctx.get("lng"),
+        # "near me" parses to no explicit area; fall back to the diner's GPS area
+        # (like the other concierge paths) so it searches their actual locale
+        # instead of the area-less path. The area pattern is belt-aware.
+        area=getattr(intent, "area", None) or ctx.get("area"),
+        lat=ctx.get("lat"), lng=ctx.get("lng"),
         result_band=band, rotate_seed=seed,
         dietary=intent.dietary_strict, avoid_allergens=getattr(intent, "avoid_allergens", None),
         exclude_slugs=_excl,
