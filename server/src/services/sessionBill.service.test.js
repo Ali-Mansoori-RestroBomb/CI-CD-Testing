@@ -97,4 +97,14 @@ describe('sessionBill.service', () => {
       10
     );
   });
+
+  it('computeSessionBill includes order charges + round-off', () => {
+    const session = { manualDiscount: undefined };
+    const orders = [{ items: [{ quantity: 1, price: 100 }], charges: [{ name: 'Packaging', amount: 10 }] }];
+    const bill = computeSessionBill(session, orders, 5);
+    assert.equal(bill.chargesTotal, 10);
+    assert.deepEqual(bill.charges, [{ name: 'Packaging', amount: 10 }]);
+    assert.equal(bill.grandTotal, 116); // round(110 + 5.5)
+    assert.equal(bill.roundOff, 0.5);
+  });
 });

@@ -106,11 +106,17 @@ export function computeSessionBill(session, orders, gstRatePercent) {
 
   // 3. Delegate subtotal / taxable / grandTotal to the shared primitive.
   //    Build one computeBill item per non-voided order line.
+  //    Also collect charges from every non-cancelled order.
   const items = [];
+  const charges = [];
   for (const o of orders || []) {
+    if (o?.status === 'cancelled') continue;
     for (const it of o?.items || []) {
       if (isItemVoided(it)) continue;
       items.push({ qty: Number(it.quantity) || 0, unitPrice: Number(it.price) || 0 });
+    }
+    for (const c of o?.charges || []) {
+      charges.push({ name: c.name, amount: Number(c.amount) || 0 });
     }
   }
   const bill = computeBill({
@@ -122,6 +128,7 @@ export function computeSessionBill(session, orders, gstRatePercent) {
     offerDiscounts: offerDiscountTotal > 0
       ? [{ name: 'offers', amount: offerDiscountTotal }]
       : [],
+    charges,
   });
 
   const taxableValue = bill.taxableAmount;
@@ -129,6 +136,8 @@ export function computeSessionBill(session, orders, gstRatePercent) {
   // 4. CGST/SGST split using the legacy un-rounded formula. Preserves the
   //    historical invariant cgst + sgst === totalTax exactly, and keeps the
   //    cloud's persisted bill snapshots byte-identical to pre-refactor.
+  //    taxableValue now includes chargesTotal (via bill.taxableAmount).
+  //    grandTotal is the nearest-rupee-rounded value from computeBill.
   const gstRate = gstRatePercent != null ? Number(gstRatePercent) : 0;
   let gstBreakdown;
   if (gstRate > 0 && taxableValue > 0) {
@@ -143,7 +152,7 @@ export function computeSessionBill(session, orders, gstRatePercent) {
       cgstAmount,
       sgstAmount,
       totalTax,
-      grandTotal: taxableValue + totalTax,
+      grandTotal: bill.grandTotal,
     };
   } else {
     gstBreakdown = {
@@ -153,7 +162,7 @@ export function computeSessionBill(session, orders, gstRatePercent) {
       cgstAmount: 0,
       sgstAmount: 0,
       totalTax: 0,
-      grandTotal: taxableValue,
+      grandTotal: bill.grandTotal,
     };
   }
 
@@ -163,6 +172,9 @@ export function computeSessionBill(session, orders, gstRatePercent) {
     subtotalAfterOffers,
     manualDiscountAmount,
     replacedOfferApplied: replaced,
+    charges,
+    chargesTotal: bill.chargesTotal,
+    roundOff: bill.roundOff,
     ...gstBreakdown,
   };
 }
