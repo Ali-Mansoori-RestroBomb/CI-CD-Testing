@@ -88,6 +88,17 @@ const OrderSchema = new Schema(
     items: [OrderItemSchema],
     subtotal: { type: Number },
     deliveryCharge: { type: Number, default: 0 },
+    charges: {
+      type: [{
+        _id: false,
+        name: { type: String, required: true },
+        amount: { type: Number, required: true },
+        source: { type: String, enum: ['preset', 'adhoc'], default: 'adhoc' },
+        chargeId: { type: Schema.Types.ObjectId },
+      }],
+      default: [],
+    },
+    roundOff: { type: Number, default: 0 },
     total: { type: Number },
     status: {
       type: String,
