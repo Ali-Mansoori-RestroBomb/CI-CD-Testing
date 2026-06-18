@@ -1092,6 +1092,21 @@ def relax_specialty(filt: dict[str, Any], q: StructuredQuery) -> dict[str, Any]:
     return new_f
 
 
+def _sort_by_distance(docs: list, lat: float, lng: float) -> list:
+    """Nearest-first by geo.coordinates ([lng,lat]). Docs without coords sink to
+    the end. Pure + total — never raises."""
+    import math
+    def _d(doc):
+        c = (doc.get("geo") or {}).get("coordinates") or [None, None]
+        if c[0] is None or c[1] is None:
+            return float("inf")
+        dlat = math.radians(c[1] - lat); dlon = math.radians(c[0] - lng)
+        h = (math.sin(dlat/2)**2
+             + math.cos(math.radians(lat)) * math.cos(math.radians(c[1])) * math.sin(dlon/2)**2)
+        return 2 * 6371 * math.asin(math.sqrt(h))
+    return sorted(docs, key=_d)
+
+
 def relax_distance(
     filt: dict[str, Any],
     user_lat: float | None,
@@ -1593,9 +1608,14 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
             and req.context.lat is not None and req.context.lng is not None):
         search_filter = relax_distance(search_filter, req.context.lat, req.context.lng, 2.5)
         _fetch_limit = 2000
+    _has_geo = req.context.lat is not None and req.context.lng is not None
+    if _has_geo:
+        _fetch_limit = max(_fetch_limit, 400)     # pull enough that nearby matches survive the cap
     docs = await _find_with_filter(
         db, search_filter, limit=_fetch_limit, prioritize_clause=_prio,
     )
+    if _has_geo:
+        docs = _sort_by_distance(docs, req.context.lat, req.context.lng)
     docs = [d for d in docs if _is_food_doc(d)]
     # If excluding everything we've shown empties the pool, allow repeats rather
     # than a false no_match (small area, all gems already surfaced).
