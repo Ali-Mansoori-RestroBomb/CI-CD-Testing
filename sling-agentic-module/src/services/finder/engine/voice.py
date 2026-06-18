@@ -1,0 +1,64 @@
+"""LLM voice + contextual chips. Grounded, language-mirroring, streamed word-by-word."""
+import logging
+from src.services.finder.engine.types import RankResult, Intent
+
+log = logging.getLogger(__name__)
+
+_PERSONA = (
+    "You are a warm, opinionated Mumbai food-friend — a real two-way conversation, "
+    "not a search box. React, be specific, a little banter is good. Ground EVERY claim "
+    "in the facts given; never invent dishes, ratings, or places. Mirror the diner's "
+    "language (reply in Hinglish if they used Hinglish). 2-4 sentences, then stop."
+)
+
+
+def _facts(result: RankResult, intent: Intent, memory_hint: str) -> str:
+    if result.no_match:
+        asked = (intent.categories or intent.mood or ["that"])[0]
+        return (f"No genuinely matching '{asked}' place was found near the diner. Be honest "
+                f"and offer to widen the search or try something else. Diner taste: {memory_hint}")
+    p = result.pick or {}
+    dishes = p.get("signatureDishes") or (p.get("attributes") or {}).get("signature_dishes") or []
+    return (
+        f"Pick: {p.get('name')}\nArea: {p.get('area') or '—'}\n"
+        f"Cuisines: {', '.join(p.get('cuisines') or []) or '—'}\n"
+        f"Rating: {(p.get('google') or {}).get('rating') or p.get('rating') or '—'}\n"
+        f"Distance: {p.get('distanceKm') or '—'} km\n"
+        f"Signature dishes: {', '.join(dishes) or '—'}\n"
+        f"Diner taste (reference naturally only if it fits): {memory_hint}"
+    )
+
+
+def chips(result: RankResult, intent: Intent) -> list[dict]:
+    if result.no_match:
+        return [{"label": "widen the search", "value": "widen the search"},
+                {"label": "something else", "value": "a different one"}]
+    cs = [{"label": "more", "value": "show me more options"},
+          {"label": "different", "value": "a different one"}]
+    if not intent.budget_max_inr:
+        cs.append({"label": "cheaper", "value": "something cheaper, under 500"})
+    if not intent.open_now:
+        cs.append({"label": "open now", "value": "open now"})
+    cs.append({"label": "a bit further", "value": "widen the search"})
+    return cs
+
+
+async def stream_voice(result: RankResult, intent: Intent, language: str, memory_hint: str):
+    from src.orchestrator.ask import sse_event           # reuse SSE helper
+    from src.services.finder.llm_client import stream_complete
+    facts = _facts(result, intent, memory_hint or "")
+    got = False
+    try:
+        async for tok in stream_complete(_PERSONA, facts, max_tokens=160):
+            if tok:
+                got = True
+                yield sse_event("token", {"text": tok})
+    except Exception as e:  # noqa: BLE001
+        log.warning("voice stream failed: %s", e)
+    if not got:
+        name = (result.pick or {}).get("name") if not result.no_match else None
+        yield sse_event("token", {"text": (f"{name} looks like your spot." if name
+                                            else "Couldn't find a match nearby — want me to widen?")})
+    if not result.no_match and result.pick:
+        yield sse_event("card", {"pick": result.pick, "backups": result.alternatives})
+    yield sse_event("chips", {"chips": chips(result, intent)})

@@ -1,0 +1,19 @@
+# tests/test_engine_voice.py
+from src.services.finder.engine.voice import _facts, chips
+from src.services.finder.engine.types import RankResult, Intent
+
+PICK = {"name":"Heena's","area":"Mira Road","cuisines":["Health food restaurant"],
+        "distanceKm":1.3,"rating":4.5}
+
+def test_facts_are_grounded_no_invention():
+    f = _facts(RankResult(pick=PICK), Intent(categories=["health food"]), "veg · Mahavir Nagar")
+    assert "Heena's" in f and "Mira Road" in f and "1.3" in f
+    assert "veg · Mahavir Nagar" in f      # memory hint passed for natural reference
+
+def test_chips_after_pick_offer_useful_next_steps():
+    cs = [c["value"] for c in chips(RankResult(pick=PICK), Intent())]
+    assert "show me more options" in cs and any("cheaper" in c or "500" in c for c in cs)
+
+def test_chips_on_no_match_offer_widen():
+    cs = [c["value"] for c in chips(RankResult(no_match=True), Intent(categories=["health food"]))]
+    assert "widen the search" in cs
