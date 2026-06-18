@@ -258,25 +258,13 @@ function ConciergeChat() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Deep-Dive P2 — debounced as-you-type name matches under the input. Pure
-  // index lookup (no LLM): type ≥2 chars → /finder/search → suggestions panel.
-  // Stale-response guard: each request captures the query it was fired for and
-  // only commits if that query is still the live input, so out-of-order
-  // responses can never flash an old result set.
+  // As-you-type name suggestions are intentionally disabled: the dropdown competed
+  // with simply typing a place question, and felt intrusive on mobile. The concierge
+  // now answers direct place questions ("how is <place>", "what to order at <place>")
+  // with typo tolerance, so there's no need for a typeahead panel.
   useEffect(() => {
-    const q = input.trim()
-    if (q.length < 2 || streaming) { setSuggestions([]); return }
-    let cancelled = false
-    const t = setTimeout(async () => {
-      try {
-        const res = await get('/search?q=' + encodeURIComponent(q))
-        if (!cancelled) setSuggestions(res?.results || [])
-      } catch {
-        if (!cancelled) setSuggestions([])
-      }
-    }, 180)
-    return () => { cancelled = true; clearTimeout(t) }
-  }, [input, streaming, get])
+    if (suggestions.length) setSuggestions([])
+  }, [input, streaming, suggestions.length])
 
   function pickSuggestion(s) {
     track('search_suggestion_tap', { restaurantId: s.slug })
