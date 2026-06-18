@@ -36,8 +36,11 @@ context turn after turn and understand anything, in **Hinglish or English**.
 
 Every search has a **location frame**:
 - **HERE** — "I'm here, what's nearby" → the user's GPS; starts at ~0m and widens.
-- **THERE** — "I'm planning to go to Bandra / near Juhu beach" → that place's
-  coordinates; search around there.
+- **THERE** — anchored on a **named place**, which is either an **area**
+  ("in Bandra", "Lower Parel") or a **landmark** ("near Juhu beach", "near
+  Infinity Mall", "near Andheri station", "near Gateway") → that place's
+  coordinates; search around there. Covers both "I'm *near* this landmark right
+  now" and "I'm *planning to go* there".
 - **UNSPECIFIED** — just a craving/mood, no place named → defaults to **HERE**.
 
 ## Core principles (non-negotiable)
@@ -106,7 +109,11 @@ taste memory.
     inferred from "healthy"/"salad".
   - On `refine`/`more`/`widen`, intent is the **prior intent merged** with this
     turn's delta (the LLM does the merge, because it sees the whole conversation).
-- `location` — `{ mode: here | there | unspecified, place_name? }`.
+- `location` — `{ mode: here | there | unspecified, place_name?, place_kind? }`
+  where `place_name` is an **area or a landmark** (beach/mall/station/monument)
+  and `place_kind ∈ {area, landmark, landmark_category}`. `landmark_category`
+  ("a beach", "a mall" — no specific one) signals ② to disambiguate via a brain
+  clarify.
 - `place_query` — for `place_question`: `{ name, sub_question }` where
   `sub_question ∈ {what_to_order, reviews, best_seller, timings, general}`.
 - `language` — BCP-ish hint (`en`, `hi-en` Hinglish, …) so ⑤ mirrors it.
@@ -132,14 +139,21 @@ max_radius_km }`.
 
 - **HERE / UNSPECIFIED** → anchor = GPS. `start_radius_km` small (e.g. 1.5),
   `max_radius_km` = belt cap (e.g. 7).
-- **THERE** (`place_name`) → resolve to coordinates:
-  1. a gazetteer of known areas/landmarks (reuse existing `locations` /
-     `landmarks` data) → centroid coords;
+- **THERE** (`place_name` = an **area** *or* a **landmark**) → resolve to
+  coordinates:
+  1. a gazetteer of known **areas + landmarks** (reuse the existing `locations` /
+     `landmarks` data — beaches, malls, stations, monuments, neighbourhoods) →
+     its coords;
   2. fallback: **catalog centroid** — the median `geo.coordinates` of places
      loosely matching the name (data-derived, computed once + cached; no hand
      map). "Planning to go there" allows a wider `max_radius_km`.
-  If the name is genuinely ambiguous, the **brain (①)** asks — not a keyword
-  matcher (turn_type stays a clarify the brain authored).
+  For a landmark anchor, search a **tight** radius around the landmark coords
+  (you want what's *at* the beach/mall, not 7km away). When the user names a bare
+  **category** ("near a beach", "near a mall") rather than a specific one, the
+  **brain (①)** asks *which one* — offering the nearest of that category — instead
+  of a keyword matcher silently guessing. (This is the landmark-awareness that
+  exists today, rebuilt as: brain authors the clarify · ② resolves the chosen
+  landmark to coords.)
 - **No GPS and no place named** → city-wide anchor (Mumbai centroid) with a wide
   radius, or the brain asks for a location.
 
@@ -271,8 +285,10 @@ Streamed text-first (answer begins in ~hundreds of ms) then card then chips.
   ("sasta aas-paas", "kuch chatpata"), follow-ups ("any more places?", "widen",
   "cheaper", "what about Bandra?"), place questions ("what to order at X"); LLM
   failure → rules fallback; output shape coerced.
-- **②** here→GPS; there→coords (gazetteer + centroid fallback); unspecified→here;
-  ambiguous→brain asks.
+- **②** here→GPS; there→coords for an **area** ("Bandra") *and* a **landmark**
+  ("near Juhu beach", "near Andheri station") via gazetteer + centroid fallback;
+  landmark anchor uses a tight radius; bare **category** ("a beach") → brain
+  disambiguates; unspecified→here.
 - **③** nearest-first ordering; progressive radius expands only when relevant set
   is thin; hard constraints applied; **no area filter** ever.
 - **④** relevance gate drops off-category (bar=0 for health); nearest-relevant
