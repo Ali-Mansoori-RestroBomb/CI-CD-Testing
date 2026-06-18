@@ -43,6 +43,23 @@ Every search has a **location frame**:
   now" and "I'm *planning to go* there".
 - **UNSPECIFIED** — just a craving/mood, no place named → defaults to **HERE**.
 
+### Grounded in real usage (611 logged messages)
+
+The design priorities below are not assumptions — they come from production data:
+- **Discovery dominates:** "surprise me with a great spot" is the **#1 query (42×)**,
+  tapped repeatedly → **no-repeat is the most important feature.**
+- **Most queries are vibe/occasion/budget, not cuisine:** "lively for friends under
+  1500" (31×), "cozy romantic date under 1500" (27×), "cheap good food under 500"
+  (23×), "quick bite", "with friends" → relevance is **multi-dimensional**, cuisine
+  often absent.
+- **Location off is the majority:** **54% of near-me attempts are GPS-denied** →
+  "ask which area" is a primary flow; request GPS **just-in-time**, not upfront.
+- **Open-now + budget are common hard filters** ("open after 11pm" 29×, "under X").
+- **Refine/more is heavy:** "show me more" (19×), "something cheaper" (14×), "a
+  different one" (10×) → continuous context is used constantly.
+- **Place-questions are common and misspelled:** chadhas / chadha's / chadhass /
+  chadhaas, Therapy, "frankie in mahavir nagar" → typo-tolerant venue lookup.
+
 ## Core principles (non-negotiable)
 
 1. **Everything is geo.** A search has an **anchor** (coordinates) + a **radius
@@ -60,8 +77,10 @@ Every search has a **location frame**:
 5. **Never vague, never far.** Only genuinely relevant places are shown; when
    nothing relevant is in the belt, the engine says so and offers to widen — it
    never passes off an off-category or far place as the answer.
-6. **Fresh every time.** With a huge catalog, repeated asks surface **new**
-   places; the same popular spots do not dominate.
+6. **Fresh every time — the #1 priority, validated by data.** The single most
+   common query is "surprise me with a great spot" (42×, tapped repeatedly); if it
+   returns the same places it fails the most-used flow. Repeated asks must surface
+   **new** places (exclude-shown); the same popular spots never dominate.
 
 ## Architecture — the pipeline
 
@@ -78,7 +97,11 @@ chat turn  (new message + COMPACT search state + GPS + taste memory)
 ```
 
 `place_question` turns **bypass ②–④**: resolve the named venue and go straight to
-⑤ to answer about it.
+⑤ to answer about it. **Venue resolution must be typo-tolerant** — real data shows
+heavy misspelling of the same place ("chadhas / chadha's / chadhass / chadhaas",
+"what ton order"); use fuzzy name search (Atlas `$search`, apostrophe-insensitive)
+so all variants resolve to one venue. Hallucination-safe: if no confident match,
+say so and offer the closest candidates — never invent a place.
 
 Two LLM calls per turn (① understand, ⑤ voice); everything between is
 deterministic. Model: `gpt-4o-mini` default (escalate to `gpt-4o` only if a real
@@ -131,6 +154,15 @@ hard-fails), logged.
 **What this deletes:** every keyword router. Continuous chat is real because the
 brain sees the whole conversation every turn.
 
+**Robustness on real inputs (from the data).** The brain — not brittle keyword
+code — handles the messy reality: **typos** ("chadhaas", "what ton order"),
+**malformed/partial** turns ("change area to" with the area cut off → ask which
+area, don't break), **area corridors** ("borivali to kandivali", "Borivali to
+Dahisar" → search the span between the two points, not one), bare answers
+("Bandra", "Chinese", "with friends" → interpreted via context as the area /
+cuisine / occasion of the ongoing search), and **out-of-domain / meta** ("which AI
+model are you?", off-topic) → a graceful `chit_chat` reply, never a broken search.
+
 ---
 
 ## Unit ② — Resolve-Location (`engine/location.py`)
@@ -158,11 +190,19 @@ max_radius_km }`.
   of a keyword matcher silently guessing. (This is the landmark-awareness that
   exists today, rebuilt as: brain authors the clarify · ② resolves the chosen
   landmark to coords.)
-- **Location off (no GPS) and no place named** → the engine never guesses a wrong
-  city. The **brain (①) asks** "which area are you in / want to search?" with
-  quick area chips; the user's answer becomes a THERE anchor. A coarse city-wide
-  anchor (Mumbai centroid) is only a last-resort fallback, and the voice labels it
-  honestly as "city-wide", never "near you".
+- **Location off (no GPS) and no place named — a PRIMARY flow, not an edge.** Data:
+  **54% of near-me attempts are GPS-denied** (25 denied vs 21 located). So this
+  path must be smooth: the engine never guesses a wrong city — the **brain (①)
+  asks** "which area are you in?" with **quick area chips** (the diner's recent /
+  popular areas), the answer becomes a THERE anchor, and the area is **remembered
+  for the session** so it isn't asked again. City-wide (Mumbai centroid) is only a
+  last resort, labelled honestly as "city-wide", never "near you".
+- **Just-in-time location permission (UX, drives opt-in).** The PWA must **not**
+  prompt for GPS on first view. It requests permission **only when a near-me query
+  is actually fired** — at the moment of intent, when the value is obvious — which
+  materially increases grant rate. The engine cooperates: a near-me turn with no
+  GPS yet triggers the permission ask; if denied, it falls straight into the
+  "ask which area" flow above (never a dead end).
 
 `mode` and the radii feed ③'s progressive expansion.
 
@@ -171,8 +211,9 @@ max_radius_km }`.
 ## Unit ③ — Retrieve (`engine/retrieve.py`)
 
 Pull candidates **by true distance from the anchor, nearest-first**, applying only
-**hard constraints** — `dietary` (explicit), open-now (if asked), `budget_max_inr`
-(if given). **No area filter.**
+**hard constraints** — `dietary` (explicit), **open-now / open-at-a-time** ("open
+after 11pm" is the 29× common; respect the asked time), and **`budget_max_inr`**
+(budget caps appear in most queries — "under 1500/500"). **No area filter.**
 
 - Uses a MongoDB **2dsphere index** on `geo` with `$geoNear`/`$near` so
   "nearest-first" is native (not a 100-row natural-order fetch). *(Plan: ensure
@@ -194,11 +235,22 @@ Pull candidates **by true distance from the anchor, nearest-first**, applying on
 
 Deterministic. Produces the final slate or an honest no-match.
 
-1. **Relevance GATE.** Each candidate must genuinely match the intent's
-   `categories`/dish — a grounded match against its `cuisines` / signature dishes
-   / name. Non-matches are dropped (a bar scores 0 for "health food"). When the
-   intent is a vague mood with no category, the gate is "is this a real eatery"
-   (everything food passes) and variety/quality drives selection.
+1. **Relevance GATE — multi-dimensional (cuisine is NOT privileged).** Real usage
+   (611 messages) shows **most queries are vibe / occasion / budget, not cuisine**
+   — "lively for friends under 1500" (31×), "cozy romantic date under 1500" (27×),
+   "cheap good food under 500" (23×). So the gate matches whichever dimensions the
+   intent actually carries:
+   - **cuisine/dish** present → grounded match against `cuisines` / dishes / name
+     (bar = 0 for "health food");
+   - **vibe / occasion / ambience** present → match the catalog's `ambience` /
+     `audience` / `indian_occasions` enrichment (a loud sports bar fails "cozy
+     romantic"; a banquet hall fails "solo dinner");
+   - **budget** present → price band / per-head within the asked cap.
+   A candidate must pass the dimensions the user *expressed* — and a query may
+   carry no cuisine at all. **Pure-discovery** ("surprise me" — the #1 query, 42×;
+   "great spot") with no dimension → the gate is "a real, well-loved eatery" and
+   quality + variety + memory drive the pick. Cuisine is just one possible gate,
+   never the default.
 2. **Score the relevant.** `score = proximity + quality + fit`:
    - **proximity** — nearer is better (the dominant term for HERE).
    - **quality** — rating, weighted to favor genuine quality over raw
@@ -317,11 +369,19 @@ conversational, streamed feel is core to "it's a friend I'm talking to".
   (never a silent wrong-city result); city-wide fallback is labelled "city-wide".
 - **③** nearest-first ordering; progressive radius expands only when relevant set
   is thin; hard constraints applied; **no area filter** ever.
-- **④** relevance gate drops off-category (bar=0 for health); nearest-relevant
-  leads; **exclude-shown** walks down the ranked list across asks so results never
-  repeat (the freshness driver); diversity spans a single slate; tie-break is
-  deterministic per-device (no day-seed, no "same place all day"); honest no-match
-  at the cap.
+- **④** **multi-dimensional gate**: cuisine query drops off-category (bar=0 for
+  health); **vibe query** ("cozy romantic") drops a loud sports bar / banquet hall
+  via ambience/occasion match; **budget** cap honoured; **pure-discovery** ("surprise
+  me") passes any well-loved eatery. Nearest-relevant leads; **exclude-shown** walks
+  down the ranked list across asks so results never repeat (the freshness driver);
+  diversity spans a single slate; tie-break deterministic per-device (no day-seed,
+  no "same place all day"); honest no-match at the cap.
+- **Real-usage acceptance** (from logged queries): "surprise me with a great spot"
+  asked **3× in a row → 3 different sets** (no repeats); "cozy romantic date under
+  1500" → cozy/romantic-fitting spots in budget, not a bar; "late night food open
+  after 11pm" → only spots open then; "what to order at chadhass" (typo) → resolves
+  the venue; "change area to" (empty) → asks which area, no crash; near-me with GPS
+  denied → asks for an area, never a wrong-city result.
 - **⑤** grounded answer (no invented facts), mirrors language, chips are
   context-appropriate; place_question answers the sub-question.
 - **End-to-end acceptance** (the bugs that triggered this): "salads and bowls near
