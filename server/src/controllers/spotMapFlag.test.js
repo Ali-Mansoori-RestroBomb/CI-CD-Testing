@@ -20,4 +20,15 @@ describe('spotMapOrdering flag', () => {
     const r = await Restaurant.create({ name: 'Y', owner: { name: 'O', email: 'd@b.c', phone: '2', passwordHash: 'h' }, segment: 'cafe', flags: { spotMapOrdering: true } });
     assert.equal(r.flags.spotMapOrdering, true);
   });
+  test('updateRestaurant persists a whitelisted flag', async () => {
+    const { updateRestaurant } = await import('./superadmin.controller.js');
+    const r = await Restaurant.create({ name: 'Z', owner: { name: 'O', email: 'z@b.c', phone: '9', passwordHash: 'h' }, segment: 'cafe' });
+    let body = null;
+    const req = { params: { id: r._id.toString() }, body: { flags: { spotMapOrdering: true, hackerKey: true } }, user: { role: 'root' } };
+    const res = { status() { return this; }, json(b) { body = b; return this; } };
+    await updateRestaurant(req, res, (e) => { if (e) throw e; });
+    const fresh = await Restaurant.findById(r._id).lean();
+    assert.equal(fresh.flags.spotMapOrdering, true);
+    assert.equal(fresh.flags.hackerKey, undefined); // non-whitelisted dropped
+  });
 });
