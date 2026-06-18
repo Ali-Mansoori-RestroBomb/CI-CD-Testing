@@ -16,6 +16,7 @@ export default function StaffPage() {
   const restaurantId = user?.restaurantId;
   const canAddSupervisor = restaurant && hasPlanFeature(restaurant, 'delivery');
   const canAddCaptain = restaurant && hasPlanFeature(restaurant, 'roomService');
+  const canAddAccountant = restaurant && hasPlanFeature(restaurant, 'pnl');
   const [staff, setStaff] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -48,9 +49,10 @@ export default function StaffPage() {
       { value: 'kitchen', label: 'Kitchen' },
       { value: 'cashier', label: 'Cashier' },
       ...(canAddCaptain ? [{ value: 'captain', label: 'Captain', title: 'Manages room service approval queue' }] : []),
+      ...(canAddAccountant ? [{ value: 'accountant', label: 'Accountant', title: 'Views financial reports (P&L, GST, expenses)' }] : []),
     ];
-    return user?.role === 'owner' ? base : base.filter((o) => o.value !== 'manager');
-  }, [user?.role, canAddSupervisor, canAddCaptain]);
+    return user?.role === 'owner' ? base : base.filter((o) => o.value !== 'manager' && o.value !== 'accountant');
+  }, [user?.role, canAddSupervisor, canAddCaptain, canAddAccountant]);
 
   useEffect(() => {
     if (roleOptions.length && !roleOptions.some((o) => o.value === addRole)) {

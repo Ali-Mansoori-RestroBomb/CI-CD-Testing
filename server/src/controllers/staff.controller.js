@@ -46,6 +46,9 @@ export async function create(req, res, next) {
     if (role === 'manager' && req.user.role !== 'owner') {
       return res.status(403).json({ error: 'Only owner can create a manager' });
     }
+    if (role === 'accountant' && req.user.role !== 'owner') {
+      return res.status(403).json({ error: 'Only owner can create an accountant' });
+    }
     const existing = await Staff.findOne({ restaurantId, email: email.trim().toLowerCase() });
     if (existing) {
       return res.status(409).json({ error: 'Email already used for this restaurant' });

@@ -490,7 +490,7 @@ export function isPlanTemplateAllowedForSegment(templateKey, segment) {
 export function getAllowedStaffRoles(restaurant) {
   const tier = (restaurant?.plan?.tier || 'starter').toLowerCase();
   if (tier === 'starter') return ['kitchen', 'manager', 'cashier'];
-  return ['kitchen', 'manager', 'supervisor', 'cashier', 'captain'];
+  return ['kitchen', 'manager', 'supervisor', 'cashier', 'captain', 'accountant'];
 }
 
 export function getPlanFeatures(restaurant) {
