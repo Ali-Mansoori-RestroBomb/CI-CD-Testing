@@ -2,17 +2,17 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Replace the rules term-parser with a flag-gated LLM intent resolver (gpt-4o-mini, grounded to a data-derived food-category list, cached, falls back to rules) that maps any phrasing to the cuisine category it connects to — feeding the unchanged `cuisine_tokens` → retrieval → ranking → voice pipeline — plus nearest-first near-me retrieval and a never-vague guard.
+**Goal:** Replace the rules term-parser with an LLM intent resolver (gpt-4o-mini, grounded to a data-derived food-category list, cached, falls back to rules) that maps any phrasing to the cuisine category it connects to — feeding the unchanged `cuisine_tokens` → retrieval → ranking → voice pipeline — plus nearest-first near-me retrieval and a never-vague guard. No new flag: the resolver runs wherever the existing `FINDER_LLM_PARSE` is on.
 
-**Architecture:** A new `intent_resolver.py` calls gpt-4o-mini to produce the SAME parse-JSON schema the rules path already merges, so nothing downstream changes. `understand()` branches on `FINDER_SMART_INTENT`: flag on → resolver (fallback to rules on any failure); flag off → today's path verbatim. Two additive, flag-gated guards follow: nearest-first near-me candidate ordering, and a concierge guard that shows a widen-offer (no off-category card) when nothing in the resolved category is nearby.
+**Architecture:** A new `intent_resolver.py` calls gpt-4o-mini to produce the SAME parse-JSON schema the rules path already merges, so nothing downstream changes. The resolver REPLACES the existing LLM parse inside `understand()` — no new flag: it runs whenever the existing `FINDER_LLM_PARSE` is on (default `always`) and auto-falls-back to the rules parser on any failure. Two additive guards ship always-on (safe improvements): nearest-first near-me candidate ordering, and a concierge guard that shows a widen-offer (no off-category card) when the pick doesn't serve the asked category.
 
 **Tech Stack:** Python 3 / FastAPI brain, langchain_openai `ChatOpenAI` (already a dep, used by `concierge_llm.py`), Motor (async MongoDB), pytest.
 
 ## Global Constraints
 
-- **Ship behind `FINDER_SMART_INTENT` (default OFF).** With the flag off, behavior is byte-identical to today. This is the rollback.
+- **No new flag — one consistent behavior everywhere.** The resolver REPLACES the existing LLM parse; it runs whenever `FINDER_LLM_PARSE` is on (default `always`). The existing `FINDER_LLM_PARSE=off` remains the one kill-switch (rules-only). Nearest-first + never-vague ship always-on (safe improvements). No env drift, no "works sometimes."
 - **Same downstream contract.** The resolver returns a dict with the SAME keys the existing LLM parse returns (`cuisine`, `signature_dish_tokens`, `dietary`, `budget_*`, `area`, `occasion`, `activity_tokens`, `audience_tokens`, `specialty_cuisine_token`, `mood`). The existing merge in `_understand_impl` consumes it unchanged.
-- **Always falls back.** Resolver failure (timeout / bad JSON / empty / LLM down) returns `None`; the caller runs the existing rules parse. No new code path is load-bearing.
+- **Always falls back — this is the safety net (stronger than a flag).** Resolver failure (timeout / bad JSON / empty / LLM down) returns `None`; the caller runs the existing rules parse. No new code path is load-bearing; reverting the whole feature is a clean `git revert`.
 - **Results > cost, but cache safely.** Cache the resolver's understanding (deterministic, location-independent) via the existing `_understand_cached` LRU. NEVER cache final ranked results across location/session.
 - **No taxonomy enumeration by us.** Grounding is a data-derived food-category HINT (catalog cuisines minus the non-food filter), not a hand-written phrasing map. The LLM may still output standard cuisine names not in the list.
 - **Don't touch** ranking, quality, diversity, dietary/allergen hard filters, or the voice. Dietary/allergen safety stays deterministic.
@@ -225,7 +225,7 @@ Expected: FAIL with `ModuleNotFoundError` / `AttributeError`.
 # sling-agentic-module/src/services/finder/intent_resolver.py
 """LLM intent resolver — understands ANY phrasing and maps it to the cuisine
 category/intent it connects to, returning the SAME parse-JSON schema the rules
-path merges. Replaces the rules term-parser when FINDER_SMART_INTENT is on;
+path merges. Replaces the rules term-parser as the LLM-parse path;
 falls back to rules on any failure (returns None).
 """
 import json
@@ -310,16 +310,21 @@ git commit -m "feat(finder-intent): gpt-4o-mini resolver returning the parse-JSO
 
 ---
 
-### Task 3: settings flag + integrate the resolver into `understand()` (flag-gated, cached, fallback)
+### Task 3: integrate the resolver into `understand()` (replaces the LLM parse; rules fallback)
 
 **Files:**
-- Modify: `sling-agentic-module/src/config/settings.py` (add `finder_smart_intent`)
 - Modify: `sling-agentic-module/src/services/finder/query_understanding.py` (`_understand_impl`)
 - Test: `sling-agentic-module/tests/test_intent_integration.py`
 
+**No new flag.** The resolver becomes the LLM-parse implementation — it runs in the
+same place the Haiku `complete(_SYS, raw)` call runs today (i.e. whenever
+`FINDER_LLM_PARSE != "off"`). On `None` it falls back to the rules parse. The
+existing `FINDER_LLM_PARSE=off` path (rules-only) is untouched and remains the
+kill-switch.
+
 **Interfaces:**
 - Consumes: `intent_resolver.resolve_intent` (Task 2), `intent_grounding.food_categories` (Task 1).
-- Produces: when `settings.finder_smart_intent` is True, `_understand_impl` sources its parse `data` from the resolver (fallback to rules-only on `None`); when False, behavior is unchanged. Grounding is loaded once and cached in a module global.
+- Produces: `_understand_impl` sources its parse `data` from the resolver (fallback to rules-only on `None`). Grounding is loaded once and cached in a module global. Helpers: `_grounding_cached() -> list[str]`, `_resolve_intent(raw, grounding) -> dict | None`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -328,8 +333,7 @@ git commit -m "feat(finder-intent): gpt-4o-mini resolver returning the parse-JSO
 from src.services.finder import query_understanding as qu
 
 
-def test_flag_on_uses_resolver_cuisine(monkeypatch):
-    monkeypatch.setattr(qu, "_smart_intent_enabled", lambda: True)
+def test_resolver_drives_llm_parse(monkeypatch):
     monkeypatch.setattr(qu, "_grounding_cached", lambda: ["health food restaurant"])
     # resolver maps "salads and bowls" → health food category (rules parser does NOT)
     monkeypatch.setattr(qu, "_resolve_intent",
@@ -338,8 +342,7 @@ def test_flag_on_uses_resolver_cuisine(monkeypatch):
     assert "health food" in q.cuisine_tokens
 
 
-def test_flag_on_resolver_none_falls_back_to_rules(monkeypatch):
-    monkeypatch.setattr(qu, "_smart_intent_enabled", lambda: True)
+def test_resolver_none_falls_back_to_rules(monkeypatch):
     monkeypatch.setattr(qu, "_grounding_cached", lambda: [])
     monkeypatch.setattr(qu, "_resolve_intent", lambda raw, grounding: None)  # LLM failed
     # must not raise; returns a valid rules parse (the descriptor map still maps "healthy")
@@ -347,13 +350,14 @@ def test_flag_on_resolver_none_falls_back_to_rules(monkeypatch):
     assert "health food" in q.cuisine_tokens
 
 
-def test_flag_off_unchanged(monkeypatch):
-    monkeypatch.setattr(qu, "_smart_intent_enabled", lambda: False)
+def test_llm_parse_off_skips_resolver(monkeypatch):
+    # the existing FINDER_LLM_PARSE=off path → rules only; resolver never called
+    monkeypatch.setattr(qu, "_LLM_PARSE_MODE", "off")
     called = {"resolver": False}
     monkeypatch.setattr(qu, "_resolve_intent",
                         lambda raw, grounding: called.__setitem__("resolver", True) or {})
     qu.understand("salads and bowls yyzz", no_llm=False)
-    assert called["resolver"] is False   # resolver never invoked when flag off
+    assert called["resolver"] is False   # resolver not invoked when LLM parse is off
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -363,25 +367,14 @@ Run:
 cd /Users/dashdub/Documents/SaaS/restrobomb-finder-study/sling-agentic-module && \
 PYTHONPATH=. /Users/dashdub/Documents/SaaS/restrobomb.nosync/sling-agentic-module/.venv/bin/python -m pytest tests/test_intent_integration.py -q
 ```
-Expected: FAIL with `AttributeError: module 'query_understanding' has no attribute '_smart_intent_enabled'`.
+Expected: FAIL with `AttributeError: module 'query_understanding' has no attribute '_resolve_intent'`.
 
 - [ ] **Step 3: Write minimal implementation**
-
-In `src/config/settings.py`, add to the `Settings` class (near `finder_taste_memory` / `finder_analytics_store`):
-
-```python
-    finder_smart_intent: bool = False
-```
 
 In `src/services/finder/query_understanding.py`, add module-level helpers near the top (after `_LLM_PARSE_MODE`):
 
 ```python
 _grounding: list[str] | None = None
-
-
-def _smart_intent_enabled() -> bool:
-    from src.config.settings import settings
-    return bool(getattr(settings, "finder_smart_intent", False))
 
 
 def _grounding_cached() -> list[str]:
@@ -413,25 +406,27 @@ Then inside `_understand_impl(raw)`, locate the LLM-parse block (around line 130
         data = json.loads(text)
         _cost_guard.record(1600)
 ```
-Replace the SOURCE of `data` so the resolver is used when the flag is on, keeping the existing merge code below it intact:
+Swap the SOURCE of `data` to the resolver, keeping the existing merge code below it intact:
 
 ```python
-        if _smart_intent_enabled():
-            data = _resolve_intent(raw, _grounding_cached())
-            if data is None:
-                return _rules_only()          # resolver failed → deterministic fallback
-            _cost_guard.record(1600)
-        else:
-            text = complete(_SYS, raw, max_tokens=600).strip()
-            if text.startswith("```"):
-                text = text.split("```")[1].lstrip("json").strip()
-            data = json.loads(text)
-            _cost_guard.record(1600)
+        data = _resolve_intent(raw, _grounding_cached())
+        if data is None:
+            return _rules_only()          # resolver failed → deterministic fallback
+        _cost_guard.record(1600)
 ```
 
-Everything after (`dishes = _merge_lists(...)`, `cuisine_tokens = _merge_lists(...)`, etc.) is unchanged — it consumes `data` identically. The existing `_understand_cached` LRU continues to cache the whole result by `raw`.
+This sits in the SAME spot, still inside the existing `try` and still after the
+`if _LLM_PARSE_MODE == "off": return _rules_only()` short-circuit — so an
+`FINDER_LLM_PARSE=off` config never reaches the resolver. Everything after
+(`dishes = _merge_lists(...)`, `cuisine_tokens = _merge_lists(...)`, etc.) is
+unchanged — it consumes `data` identically. The existing `_understand_cached`
+LRU continues to cache the whole result by `raw`.
 
-> Match the exact surrounding lines in `_understand_impl`; the `try/except` that already wraps the LLM block must continue to wrap this (so a resolver/parse error still falls through to the existing `_rules_only()` except-handler). If the block's `except` already returns `_rules_only()`, you only need to swap the `data` source inside the `try`.
+> Match the exact surrounding lines in `_understand_impl`; the `try/except` that
+> already wraps the LLM block must continue to wrap this (so a stray parse error
+> still falls through to the existing `_rules_only()` except-handler). You are
+> only deleting the `complete()`/`json.loads()` lines and substituting the two
+> resolver lines.
 
 - [ ] **Step 4: Run test to verify it passes**
 
@@ -440,14 +435,14 @@ Run:
 cd /Users/dashdub/Documents/SaaS/restrobomb-finder-study/sling-agentic-module && \
 PYTHONPATH=. /Users/dashdub/Documents/SaaS/restrobomb.nosync/sling-agentic-module/.venv/bin/python -m pytest tests/test_intent_integration.py tests/test_query_understanding.py -q
 ```
-Expected: PASS for the 3 new tests. (`test_query_understanding.py` has 1 pre-existing failure unrelated to this change — confirm the count is unchanged from baseline, not increased.)
+Expected: PASS for the 3 new tests. (`test_query_understanding.py` has pre-existing failures unrelated to this change — confirm the count is unchanged from baseline, not increased.)
 
 - [ ] **Step 5: Commit**
 
 ```bash
 cd /Users/dashdub/Documents/SaaS/restrobomb-finder-study && \
-git add sling-agentic-module/src/config/settings.py sling-agentic-module/src/services/finder/query_understanding.py sling-agentic-module/tests/test_intent_integration.py && \
-git commit -m "feat(finder-intent): wire resolver into understand() (FINDER_SMART_INTENT, off; rules fallback)"
+git add sling-agentic-module/src/services/finder/query_understanding.py sling-agentic-module/tests/test_intent_integration.py && \
+git commit -m "feat(finder-intent): resolver replaces the LLM parse in understand() (rules fallback, no new flag)"
 ```
 
 ---
@@ -459,8 +454,7 @@ git commit -m "feat(finder-intent): wire resolver into understand() (FINDER_SMAR
 - Test: `sling-agentic-module/tests/test_nearme_nearest_first.py`
 
 **Interfaces:**
-- Consumes: `_smart_intent_enabled` semantics via the same flag (read `settings.finder_smart_intent`).
-- Produces: `orchestrator._sort_by_distance(docs, lat, lng) -> list` — returns docs sorted nearest-first by `geo.coordinates`. Used to order the near-me candidate set before the scoring cap so the closest category matches are never dropped.
+- Produces: `orchestrator._sort_by_distance(docs, lat, lng) -> list` — returns docs sorted nearest-first by `geo.coordinates`. Used to order the near-me candidate set before the scoring cap so the closest category matches are never dropped. Always-on for near-me (lat/lng present); no flag.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -520,21 +514,23 @@ def _sort_by_distance(docs: list, lat: float, lng: float) -> list:
     return sorted(docs, key=_d)
 ```
 
-Then, in the near-me candidate fetch (around lines 1584–1598, where `_fetch_limit` and `_find_with_filter` run), when `settings.finder_smart_intent` is on AND the request has lat/lng, sort the fetched candidate docs nearest-first before they go to scoring, and raise the prioritize-clause fetch limit so belt matches aren't dropped:
+Then, in the near-me candidate fetch (around lines 1584–1598, where `_fetch_limit` and `_find_with_filter` run), when the request has lat/lng, sort the fetched candidate docs nearest-first before they go to scoring, and raise the prioritize-clause fetch limit so belt matches aren't dropped:
 
 ```python
-    from src.config.settings import settings as _settings
-    _smart = bool(getattr(_settings, "finder_smart_intent", False))
-    if _smart and req.context.lat is not None and req.context.lng is not None:
+    _has_geo = req.context.lat is not None and req.context.lng is not None
+    if _has_geo:
         _fetch_limit = max(_fetch_limit, 400)     # pull enough that nearby matches survive the cap
     docs = await _find_with_filter(
         db, search_filter, limit=_fetch_limit, prioritize_clause=_prio,
     )
-    if _smart and req.context.lat is not None and req.context.lng is not None:
+    if _has_geo:
         docs = _sort_by_distance(docs, req.context.lat, req.context.lng)
 ```
 
-> Match the EXACT existing fetch lines; only (a) optionally raise `_fetch_limit` and (b) sort `docs` after the fetch, both guarded by the flag + lat/lng. Do not change the filter construction or the `_prio` clause. When the flag is off, this block is untouched.
+> Match the EXACT existing fetch lines; only (a) raise `_fetch_limit` and (b) sort
+> `docs` after the fetch, both guarded by lat/lng presence. Do not change the
+> filter construction or the `_prio` clause. With no lat/lng (e.g. an area-named
+> query, not "near me"), this block is untouched.
 
 - [ ] **Step 4: Run test to verify it passes**
 
@@ -551,7 +547,7 @@ Expected: PASS (2 passed) + import OK.
 ```bash
 cd /Users/dashdub/Documents/SaaS/restrobomb-finder-study && \
 git add sling-agentic-module/src/services/finder/orchestrator.py sling-agentic-module/tests/test_nearme_nearest_first.py && \
-git commit -m "feat(finder-intent): nearest-first near-me candidate ordering (flag-gated)"
+git commit -m "feat(finder-intent): nearest-first near-me candidate ordering (always-on for near-me)"
 ```
 
 ---
@@ -563,8 +559,8 @@ git commit -m "feat(finder-intent): nearest-first near-me candidate ordering (fl
 - Test: `sling-agentic-module/tests/test_never_vague.py`
 
 **Interfaces:**
-- Consumes: `_weak_match_note` (existing), `settings.finder_smart_intent`.
-- Produces: `concierge._is_off_category(intent, pick) -> bool` — True when the pick does not serve the asked category (reuses `_weak_match_note` being non-empty). When the flag is on and the pick is off-category, the ANSWER path emits a widen-offer with NO card.
+- Consumes: `_weak_match_note` (existing).
+- Produces: `concierge._is_off_category(intent, pick) -> bool` — True when the pick does not serve the asked category (reuses `_weak_match_note` being non-empty). When the pick is off-category, the ANSWER path emits a widen-offer with NO card. Always-on; no flag.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -616,11 +612,10 @@ def _is_off_category(intent, pick: dict) -> bool:
     return bool(_weak_match_note(intent, pick or {}))
 ```
 
-Then in `_run_concierge_v2`'s ANSWER path, right after `_pick = full.get("pick") or {}` and `_note = _weak_match_note(intent, _pick)` (around line 943), add a flag-gated early branch that replaces the off-category hero with a widen offer:
+Then in `_run_concierge_v2`'s ANSWER path, right after `_pick = full.get("pick") or {}` and `_note = _weak_match_note(intent, _pick)` (around line 943), add an early branch that replaces the off-category hero with a widen offer:
 
 ```python
-    from src.config.settings import settings as _settings
-    if getattr(_settings, "finder_smart_intent", False) and _is_off_category(intent, _pick):
+    if _is_off_category(intent, _pick):
         _asked = (getattr(intent, "cuisine_tokens", None) or
                   getattr(intent, "signature_dish_tokens", None) or ["that"])[0]
         yield sse_event("token", {"text":
@@ -635,7 +630,11 @@ Then in `_run_concierge_v2`'s ANSWER path, right after `_pick = full.get("pick")
         return
 ```
 
-This sits BEFORE the existing `_stream_voiced(...)` + `yield sse_event("card", full)` block, so when it fires, no off-category card is streamed. When the flag is off, the existing behavior runs unchanged.
+This sits BEFORE the existing `_stream_voiced(...)` + `yield sse_event("card", full)`
+block, so when it fires, no off-category card is streamed. `_is_off_category`
+only returns True when the diner named a specific food/cuisine the pick doesn't
+serve (today that already produces a confusing answer), so always-on is strictly
+an improvement.
 
 > Place the branch after `_note` is computed and before the recognition-beat / `_stream_voiced` call. Confirm `_sess` and `sse_event` are already in scope in this function (they are — used a few lines below).
 
@@ -664,15 +663,15 @@ Expected: the new intent/nearme/never-vague tests pass; the pre-existing ~20 fai
 ```bash
 cd /Users/dashdub/Documents/SaaS/restrobomb-finder-study && \
 git add sling-agentic-module/src/services/finder/concierge.py sling-agentic-module/tests/test_never_vague.py && \
-git commit -m "feat(finder-intent): never-vague guard — widen offer instead of off-category card (flag-gated)"
+git commit -m "feat(finder-intent): never-vague guard — widen offer instead of off-category card"
 ```
 
 ---
 
 ## Deploy notes
 
-- Ship with `FINDER_SMART_INTENT` **off**. Enable in the brain env after a smoke test; the acceptance test is "salads and bowls near me" at Mira Bhayandar → health spots win, no bar/cake.
+- **No new flag.** The resolver is live wherever `FINDER_LLM_PARSE` is on (default `always`) — one consistent behavior across local and prod. Smoke-test locally first; the acceptance test is "salads and bowls near me" at Mira Bhayandar → health spots win, no bar/cake. `FINDER_LLM_PARSE=off` is the kill-switch (rules-only); a full revert is a clean `git revert` of this feature.
 - Requires `OPENAI_API_KEY` (or `openai_api_key` in settings) for the resolver; if absent, the resolver returns `None` and the rules parser runs (degrades, never breaks).
-- Deploy = brain restart. No PWA build (backend-only). No migration, no new collection.
+- Deploy = brain restart. No PWA build (backend-only). No migration, no new collection, no settings change.
 - Cost watch: the resolver rides the existing parse cadence + LRU cache; log resolver calls vs cache hits. Escalate `_MODEL` to `gpt-4o` only if a real query disappoints.
 - Phase 2 (separate spec, queued): embeddings + Atlas Vector Search for restaurant-side semantic matching.

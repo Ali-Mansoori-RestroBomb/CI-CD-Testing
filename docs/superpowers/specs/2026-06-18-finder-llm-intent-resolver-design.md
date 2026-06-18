@@ -52,17 +52,23 @@ results. Keep cost low and **never serve a wrong/stale cached result.**
 
 This is the primary design constraint. Four guarantees, each enforced:
 
-1. **Flag-gated, ships OFF.** One flag `FINDER_SMART_INTENT` gates ALL new
-   behavior. With it off (default), output is byte-identical to today. Instant
-   rollback.
-2. **Same downstream contract.** The resolver writes into the *exact*
+1. **No new flag — one consistent behavior everywhere.** Flag soup that drifts
+   between local and prod is itself a cause of "works sometimes" (we hit it live).
+   So the resolver REPLACES the existing LLM parse — it runs wherever the existing
+   `FINDER_LLM_PARSE` is on (default `always`), and the existing `FINDER_LLM_PARSE=off`
+   stays as the one kill-switch (rules-only). A full revert is a clean `git revert`
+   of this self-contained feature.
+2. **Always falls back — the real safety net (stronger than a flag).** LLM
+   unavailable / slow past budget / invalid output → the resolver returns `None`
+   and the current rules parser runs. Never a hard failure; never worse than today.
+3. **Same downstream contract.** The resolver writes into the *exact*
    `StructuredQuery` fields the rules parser produces today (`cuisine_tokens`,
    `signature_dish_tokens`, etc.). Retrieval, ranking, and the voice never know
    anything changed.
-3. **Always falls back.** LLM unavailable / slow past budget / invalid output →
-   the current rules parser runs. Never a hard failure; never worse than today.
-4. **Additive guards.** Nearest-first near-me and never-vague are layered guards,
-   also under the flag; the working ranking pipeline is untouched.
+4. **Additive, inherently-safe guards.** Nearest-first near-me only re-orders
+   candidates by distance; never-vague only fires when the pick genuinely doesn't
+   serve the asked category (today already a confusing answer). Both ship
+   always-on as strict improvements; the working ranking pipeline is untouched.
 
 ### Non-goals
 
@@ -84,11 +90,14 @@ This is the primary design constraint. Four guarantees, each enforced:
 | Near-me | **Nearest-first by geo, progressive radius from 0 m** | Never miss the closest match; area-string filter excluded belt neighbours. |
 | Never-vague | If resolved category has no nearby match → **widen offer, no off-category card** | Honest; kills cake/bar-for-salad. |
 | Cache | Cache the **understanding** (query+context → intent); **never** cache results across location/session | Big cost cut, zero risk of wrong/stale results. |
-| Rollback | Single flag `FINDER_SMART_INTENT`, default off | Don't disturb prod. |
+| Flags | **No new flag.** Resolver replaces the LLM parse; rides existing `FINDER_LLM_PARSE` | Flag soup that drifts local↔prod causes "works sometimes." Auto-fallback is the safety. |
+| Rollback | `FINDER_LLM_PARSE=off` (rules-only) or `git revert` the feature | Don't disturb prod; no new permanent knob. |
 
 ## Architecture
 
-Three small units behind one flag, plus the cache. Each is independently testable.
+Three small units, plus the cache. Each is independently testable. No new flag —
+the resolver replaces the existing LLM parse; the near-me + never-vague guards
+ship always-on (inherently safe).
 
 ### Unit 1 — `intent_resolver.py` (new): the LLM understanding step
 
@@ -110,12 +119,12 @@ same structured intent the rules parser emits — but reliably, for any phrasing
   - Returns `None` on any failure (timeout past budget, bad JSON, empty) → caller
     falls back to rules.
 
-- **Integration:** in `query_understanding.understand()`, when
-  `FINDER_SMART_INTENT` is on, the LLM step calls `resolve_intent` instead of the
-  current Haiku `complete()` call, and merges its output through the **same**
-  `_merge_lists` / `cuisine_tokens` path already there (line ~1311–1320). When the
-  flag is off, the existing path runs verbatim. The rules parse still runs and
-  still provides the fallback + deterministic floor.
+- **Integration:** in `query_understanding.understand()`, the LLM-parse step
+  calls `resolve_intent` instead of the current Haiku `complete()` call — in the
+  same spot, after the existing `FINDER_LLM_PARSE=off` short-circuit — and merges
+  its output through the **same** `_merge_lists` / `cuisine_tokens` path already
+  there (line ~1311–1320). On `None` it returns the rules parse. No new flag; the
+  existing `FINDER_LLM_PARSE=off` path (rules-only) is untouched.
 
 ### Unit 2 — nearest-first near-me retrieval
 
@@ -161,10 +170,9 @@ retrieval + ranking:
 ```
 "salads and bowls near me"  (+ lat/lng, prior-turn context)
   → understand():
-        FINDER_SMART_INTENT on?
-          ├─ yes → resolve_intent (gpt-4o-mini, grounded, cached)
-          │          └─ None on failure → rules parse (fallback)
-          └─ no  → today's path (rules + Haiku)
+        FINDER_LLM_PARSE off? → rules-only (unchanged kill-switch)
+        else → resolve_intent (gpt-4o-mini, grounded, cached)
+                 └─ None on failure → rules parse (fallback)
         → merge into StructuredQuery.cuisine_tokens (UNCHANGED contract)
   → near-me? retrieve NEAREST-FIRST, progressive radius (Unit 2)
   → existing ranking + dietary/allergen hard filters + relevance gate
@@ -208,15 +216,17 @@ Backend tests run under the brain venv:
 
 ## Rollout
 
-- Ship with `FINDER_SMART_INTENT` **off**. Enable in the brain env after a smoke
-  test on real queries (the Mira Bhayandar salad case is the acceptance test).
-- Deploy = brain restart. No PWA build (backend-only). No migration.
+- **No new flag** — live wherever `FINDER_LLM_PARSE` is on (default). Smoke-test
+  locally first (the Mira Bhayandar salad case is the acceptance test); behavior
+  is identical local↔prod. `FINDER_LLM_PARSE=off` is the kill-switch; a full
+  revert is `git revert`.
+- Deploy = brain restart. No PWA build (backend-only). No migration, no settings change.
 - Cost watch: log resolver calls vs cache hits; confirm spend is dominated by
   cache misses only. Escalate model to `4o` only if a real query disappoints.
 
 ## Phases (one plan, but layered so the core can land first)
 
-1. **Unit 1 (the root fix)** — LLM resolver + grounding + cache + fallback,
-   flag-gated. Alone, this makes the bar lose and health spots win.
+1. **Unit 1 (the root fix)** — LLM resolver + grounding + cache + fallback.
+   Alone, this makes the bar lose and health spots win.
 2. **Unit 2** — nearest-first near-me retrieval.
 3. **Unit 3** — never-vague guard in the concierge.
