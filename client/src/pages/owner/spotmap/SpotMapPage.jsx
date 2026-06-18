@@ -1,6 +1,7 @@
 // client/src/pages/owner/spotmap/SpotMapPage.jsx
 import { useState } from 'react';
 import { useAuthStore } from '../../../store/authStore.js';
+import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { useSpotMapData } from './useSpotMapData.js';
 import SpotGrid from './SpotGrid.jsx';
 import ItemGridCart from './ItemGridCart.jsx';
@@ -10,6 +11,8 @@ import CounterMode from './CounterMode.jsx';
 export default function SpotMapPage() {
   const user = useAuthStore((s) => s.user);
   const restaurantId = user?.restaurantId;
+  const restaurant = useRestaurant();
+  const presetCharges = restaurant?.settings?.charges || [];
   const { tables, menu, favorites, counterOrders, loading, refresh } = useSpotMapData(restaurantId);
   const [mode, setMode] = useState('spot'); // 'spot' | 'counter'
   const [ordering, setOrdering] = useState(null);   // a table object when punching for a spot
@@ -37,7 +40,7 @@ export default function SpotMapPage() {
         ) : ordering ? (
           <div className="h-full bg-white rounded-xl overflow-hidden flex flex-col">
             <div className="flex items-center gap-2 p-2 border-b"><button onClick={() => setOrdering(null)} className="text-sm font-bold text-blue-600">Back to map</button><span className="font-black">Spot {ordering.tableNumber}</span></div>
-            <div className="flex-1 min-h-0"><ItemGridCart restaurantId={restaurantId} menu={menu} favorites={favorites} target={{ tableId: ordering.tableId }} onPunched={afterPunch} /></div>
+            <div className="flex-1 min-h-0"><ItemGridCart restaurantId={restaurantId} menu={menu} favorites={favorites} presetCharges={presetCharges} target={{ tableId: ordering.tableId }} onPunched={afterPunch} /></div>
           </div>
         ) : loading ? (
           <div className="text-sm text-gray-500">Loading</div>

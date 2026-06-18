@@ -5,10 +5,23 @@ import { PlusIcon, MinusIcon, CheckIcon, SearchIcon, StarIcon } from './spotIcon
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
 
-export default function ItemGridCart({ restaurantId, menu, favorites, target, onPunched }) {
+/* Inline SVG — X (close/remove) icon, no emoji */
+function XIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M18 6 6 18M6 6l12 12" />
+    </svg>
+  );
+}
+
+export default function ItemGridCart({ restaurantId, menu, favorites, presetCharges = [], target, onPunched }) {
   const [cat, setCat] = useState('favorites');
   const [q, setQ] = useState('');
   const [cart, setCart] = useState([]); // { menuItemId, name, price, quantity }
+  const [charges, setCharges] = useState([]); // { name, amount }
+  const [showChargePanel, setShowChargePanel] = useState(false);
+  const [adHocName, setAdHocName] = useState('');
+  const [adHocAmount, setAdHocAmount] = useState('');
   const [placing, setPlacing] = useState(false);
 
   const categories = useMemo(() => ['favorites', 'all', ...Array.from(new Set((menu || []).map((m) => m.category).filter(Boolean)))], [menu]);
@@ -26,7 +39,29 @@ export default function ItemGridCart({ restaurantId, menu, favorites, target, on
     return [...c, { menuItemId: m._id, name: m.name, price: m.price, quantity: 1 }];
   });
   const dec = (id) => setCart((c) => c.flatMap((x) => x.menuItemId === id ? (x.quantity > 1 ? [{ ...x, quantity: x.quantity - 1 }] : []) : [x]));
-  const total = cart.reduce((s, c) => s + c.price * c.quantity, 0);
+  const itemsTotal = cart.reduce((s, c) => s + c.price * c.quantity, 0);
+  const chargesTotal = charges.reduce((s, c) => s + (Number(c.amount) || 0), 0);
+  const total = itemsTotal + chargesTotal;
+
+  function addPresetCharge(p) {
+    const amount = p.type === 'percent' ? Math.round(itemsTotal * p.value) / 100 : p.value;
+    setCharges((c) => [...c, { name: p.name, amount }]);
+    setShowChargePanel(false);
+  }
+
+  function addAdHocCharge() {
+    const name = adHocName.trim();
+    const amount = Number(adHocAmount);
+    if (!name || !amount) return;
+    setCharges((c) => [...c, { name, amount }]);
+    setAdHocName('');
+    setAdHocAmount('');
+    setShowChargePanel(false);
+  }
+
+  function removeCharge(idx) {
+    setCharges((c) => c.filter((_, i) => i !== idx));
+  }
 
   async function punch() {
     if (placing || cart.length === 0) return;
@@ -35,8 +70,10 @@ export default function ItemGridCart({ restaurantId, menu, favorites, target, on
       const payload = { items: cart.map((c) => ({ menuItemId: c.menuItemId, quantity: c.quantity, price: c.price })) };
       if (target.tableId) payload.tableId = target.tableId;
       else { payload.orderType = 'counter'; payload.isTakeaway = !!target.isTakeaway; }
+      if (charges.length) payload.charges = charges.map((c) => ({ name: c.name, amount: c.amount }));
       const { data } = await axios.post(`/restaurants/${restaurantId}/orders/manual`, payload);
       setCart([]);
+      setCharges([]);
       onPunched?.(data);
     } catch (e) {
       alert(e?.response?.data?.error || 'Failed to punch order');
@@ -83,7 +120,79 @@ export default function ItemGridCart({ restaurantId, menu, favorites, target, on
             </div>
           ))}
         </div>
-        <div className="border-t-2 border-dashed border-gray-200 pt-2 flex justify-between text-xl font-black"><span>Total</span><span>{rupee(total)}</span></div>
+
+        {/* Add charge button + panel */}
+        <div className="mt-2">
+          {!showChargePanel && (
+            <button
+              onClick={() => setShowChargePanel(true)}
+              className="flex items-center gap-1.5 text-sm font-semibold text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 bg-blue-50 w-full justify-center"
+            >
+              <PlusIcon className="w-3.5 h-3.5" />
+              Add charge
+            </button>
+          )}
+          {showChargePanel && (
+            <div className="border border-gray-200 rounded-xl p-2 bg-gray-50">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-xs font-bold text-gray-600 uppercase tracking-wide">Add charge</span>
+                <button onClick={() => setShowChargePanel(false)} className="text-gray-400 hover:text-gray-600"><XIcon className="w-4 h-4" /></button>
+              </div>
+              {/* Preset charge buttons */}
+              {presetCharges.filter((p) => p.enabled !== false).map((p, i) => (
+                <button
+                  key={i}
+                  onClick={() => addPresetCharge(p)}
+                  className="w-full text-left text-sm px-2 py-1.5 rounded-lg hover:bg-blue-50 flex justify-between items-center mb-1"
+                >
+                  <span className="font-medium">{p.name}</span>
+                  <span className="text-gray-500 text-xs">{p.type === 'percent' ? `${p.value}%` : rupee(p.value)}</span>
+                </button>
+              ))}
+              {/* Ad-hoc charge form */}
+              <div className="flex gap-1.5 mt-1">
+                <input
+                  className="flex-1 border border-gray-200 rounded-lg px-2 py-1 text-sm outline-none"
+                  placeholder="Name"
+                  value={adHocName}
+                  onChange={(e) => setAdHocName(e.target.value)}
+                />
+                <input
+                  className="w-16 border border-gray-200 rounded-lg px-2 py-1 text-sm outline-none"
+                  placeholder="Amt"
+                  type="number"
+                  value={adHocAmount}
+                  onChange={(e) => setAdHocAmount(e.target.value)}
+                />
+                <button
+                  onClick={addAdHocCharge}
+                  className="bg-blue-600 text-white rounded-lg px-2 py-1 text-sm font-bold"
+                >
+                  <PlusIcon className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Added charges list */}
+        {charges.length > 0 && (
+          <div className="mt-2 space-y-1">
+            {charges.map((c, i) => (
+              <div key={i} className="flex items-center justify-between text-sm text-gray-700">
+                <span>{c.name}</span>
+                <div className="flex items-center gap-1">
+                  <span className="font-semibold">{rupee(c.amount)}</span>
+                  <button onClick={() => removeCharge(i)} className="text-gray-400 hover:text-red-500 ml-1">
+                    <XIcon className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="border-t-2 border-dashed border-gray-200 pt-2 flex justify-between text-xl font-black mt-2"><span>Total</span><span>{rupee(total)}</span></div>
         <button onClick={punch} disabled={placing || cart.length === 0} className="mt-2 w-full bg-green-600 disabled:opacity-50 text-white rounded-2xl py-4 text-lg font-black flex items-center justify-center gap-2">
           <CheckIcon className="w-5 h-5" /> {placing ? 'Punching…' : 'PUNCH · KOT prints'}
         </button>
