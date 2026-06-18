@@ -6,7 +6,8 @@ class FakeColl:
     async def create_index(self, keys, **kw):
         self.indexes.append((tuple(keys), kw)); return "ok"
 class FakeDB:
-    finderrestaurants = FakeColl()
+    def __init__(self):
+        self.finderrestaurants = FakeColl()
 
 def test_ensure_geo_index_creates_2dsphere():
     db = FakeDB()
