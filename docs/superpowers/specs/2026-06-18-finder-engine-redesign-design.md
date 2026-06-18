@@ -355,6 +355,16 @@ conversational, streamed feel is core to "it's a friend I'm talking to".
 People want **instant** — not seconds of waiting. This is a hard design constraint,
 not an afterthought.
 
+**Guardrail — speed never compromises results or voice.** Every latency technique
+below is *quality-preserving*. We do **not** skip the relevance gate, shrink the
+ranking, truncate the answer, or drop to a weaker model that hurts quality. The
+relevance gate and full ranking always run (they're already millisecond-level);
+the voice is always fully formed and grounded. If a query genuinely needs a
+stronger model for correct understanding or a better answer, we **escalate to
+`gpt-4o`** — **results and voice win over latency.** Speed comes only from
+*streaming, caching deterministic understanding, parallel prefetch, and the fast
+deterministic middle* — never from doing less.
+
 - **Critical path is short.** Only **one** LLM call (① understand) blocks before
   results; **②③④ are deterministic and run in milliseconds** (geo via an indexed
   `$near`, ranking in-process — no per-candidate LLM, no extra round-trips); ⑤
