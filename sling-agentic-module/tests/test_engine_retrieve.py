@@ -33,3 +33,29 @@ def test_retrieve_returns_candidates_nearest_first():
     assert out[0].distance_km == 0.2
     # the pipeline must use $geoNear with the anchor coords and a maxDistance
     assert any("$geoNear" in stage for stage in db.finderrestaurants.captured)
+
+
+def test_category_clause_pushes_cuisine_into_query():
+    import re
+    from src.services.finder.engine.retrieve import _category_clause
+    from src.services.finder.engine.types import Intent
+    assert _category_clause(Intent()) is None                       # no category -> no clause
+    c = _category_clause(Intent(categories=["health food restaurant", "salad shop"]))
+    assert "cuisines" in c                                          # matches on cuisines
+    rx = c["cuisines"]["$regex"]
+    # the regex must actually match the real catalog cuisine strings (re.escape
+    # backslash-escapes spaces, but the regex still matches a literal space)
+    assert re.search(rx, "Health food restaurant", re.I)
+    assert re.search(rx, "Salad shop", re.I)
+    assert not re.search(rx, "Lounge bar", re.I)                    # not an off-category
+
+def test_retrieve_ands_category_into_geonear_query():
+    import asyncio
+    from src.services.finder.engine.retrieve import retrieve
+    from src.services.finder.engine.types import SearchAnchor, Intent
+    docs = [{"name":"H","geo":{"coordinates":[72.87,19.30]},"_dist_m":300.0}]
+    db = FakeDB(docs)
+    a = SearchAnchor(19.30, 72.87, "here", 1.5, 7.0)
+    asyncio.run(retrieve(db, a, Intent(categories=["health food restaurant"]), 3.0))
+    geonear = [s for s in db.finderrestaurants.captured if "$geoNear" in s][0]["$geoNear"]
+    assert "cuisines" in str(geonear["query"])                      # category pushed into the geo query

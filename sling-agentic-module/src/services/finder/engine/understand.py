@@ -26,8 +26,15 @@ def _sys(grounding: list) -> str:
         "'near me'/no place = here; a named area/landmark = there; 'a beach'/'a mall' = landmark_category.\n"
         "- place_query: {name, sub_question: what_to_order|reviews|best_seller|timings|general} for place_question.\n"
         "- language: 'en' or 'hi-en' (Hinglish).\n"
-        f"For `categories`, prefer these real catalog categories when a cuisine/dish is implied "
-        f"(you may also use a standard name not listed): {cats}.\n"
+        "For `categories`: set them to the MOST SPECIFIC food categories from the "
+        "catalog list below that match what the diner wants, using the EXACT strings "
+        "from that list (verbatim). Reason about what the food IS and map to the "
+        "specific category, NOT a generic 'restaurant'/'cafe': e.g. salads / bowls / "
+        "'healthy' / 'something light' / 'post-gym' -> ['health food restaurant', "
+        "'salad shop']; biryani -> ['indian restaurant']; wings/ribs -> ['barbecue "
+        "restaurant']. Only use a category NOT in the list if truly nothing fits. "
+        "Leave categories empty ONLY for pure-discovery ('surprise me', 'good food').\n"
+        f"Catalog categories (use these exact strings): {cats}.\n"
         "Output ONLY the JSON object."
     )
 

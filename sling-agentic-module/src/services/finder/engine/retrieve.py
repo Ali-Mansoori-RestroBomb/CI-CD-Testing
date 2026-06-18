@@ -1,6 +1,21 @@
-"""Geo nearest-first retrieval from a coordinate anchor. Hard constraints only;
+"""Geo nearest-first retrieval from a coordinate anchor. Hard constraints +
+(when the diner named a cuisine/dish) a category match pushed INTO the geo query,
+so $geoNear returns the nearest MATCHING places — not the nearest of anything,
+which in dense areas excludes a slightly-farther relevant spot before the gate.
 NEVER an area-string filter."""
+import re
 from src.services.finder.engine.types import Candidate
+
+
+def _category_clause(intent) -> dict | None:
+    """When the intent carries cuisine/dish categories (grounded to the catalog's
+    real cuisine strings), match them on `cuisines` so retrieval is category-aware.
+    None for pure-vibe / pure-discovery (the rank gate handles those)."""
+    cats = [c for c in (intent.categories or []) if c]
+    if not cats:
+        return None
+    rx = "|".join(re.escape(c) for c in cats)
+    return {"cuisines": {"$regex": rx, "$options": "i"}}
 
 
 def _hard_filter(intent) -> dict:
@@ -20,13 +35,23 @@ def _hard_filter(intent) -> dict:
 
 
 async def retrieve(db, anchor, intent, radius_km) -> list[Candidate]:
+    query = _hard_filter(intent)
+    cat = _category_clause(intent)
+    if cat:
+        # AND the category match into the geo query so $geoNear returns the nearest
+        # MATCHING places (the dense-area fix — the 200-cap on nearest-anything
+        # otherwise excludes a relevant spot 1-2km out behind 200 closer non-matches).
+        if "$and" in query:
+            query["$and"].append(cat)
+        else:
+            query = {**query, **cat}
     pipeline = [
         {"$geoNear": {
             "near": {"type": "Point", "coordinates": [anchor.lng, anchor.lat]},
             "distanceField": "_dist_m",
             "maxDistance": float(radius_km) * 1000.0,
             "spherical": True,
-            "query": _hard_filter(intent),
+            "query": query,
         }},
         {"$limit": 200},
     ]
