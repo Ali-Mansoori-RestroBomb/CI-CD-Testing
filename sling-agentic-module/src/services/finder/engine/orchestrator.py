@@ -12,6 +12,7 @@ from src.services.finder.engine.voice import stream_voice
 from src.services.finder.engine.place import resolve_venue
 from src.services.finder.engine.types import RankResult
 from src.services.finder.engine import state as _state
+from src.orchestrator.ask import sse_event
 
 log = logging.getLogger(__name__)
 
@@ -19,15 +20,19 @@ log = logging.getLogger(__name__)
 # Module-level indirections — tests monkeypatch these names directly.
 # ---------------------------------------------------------------------------
 
-def _grounding() -> list:
-    """Return food-category grounding list (best-effort; empty on failure)."""
-    import asyncio as _a
-    from src.services.finder.intent_grounding import food_categories
-    from src.services.finder.coverage import _db
-    try:
-        return _a.run(food_categories(_db()))
-    except Exception:
-        return []
+_grounding_cache = None
+
+async def _grounding() -> list:
+    """Return food-category grounding list (best-effort; empty on failure). Module-cached."""
+    global _grounding_cache
+    if _grounding_cache is None:
+        try:
+            from src.services.finder.intent_grounding import food_categories
+            from src.services.finder.coverage import _db
+            _grounding_cache = await food_categories(_db())
+        except Exception:
+            _grounding_cache = []
+    return _grounding_cache
 
 
 async def _load_state(db, sid) -> dict:
@@ -62,22 +67,15 @@ def _intent_as_query(intent):
 # ---------------------------------------------------------------------------
 # Progressive radius expansion multipliers (applied to start_radius_km)
 # ---------------------------------------------------------------------------
-_EXPAND = [1.0, 2.0, 3.5, 1.0]
-
-
-# ---------------------------------------------------------------------------
-# Internal helper — yield plain dicts so callers/tests can do e["event"]
-# ---------------------------------------------------------------------------
-def _ev(event_type: str, data: dict) -> dict:
-    return {"event": event_type, "data": data}
+_EXPAND = [1.0, 2.0, 3.5]
 
 
 # ---------------------------------------------------------------------------
 # Main entrypoint
 # ---------------------------------------------------------------------------
 async def run_turn(message, history, ctx, device_id, session_id):
-    """Async generator of plain-dict SSE events. One concierge turn end-to-end."""
-    yield _ev("status", {"state": "thinking"})
+    """Async generator of ServerSentEvent objects. One concierge turn end-to-end."""
+    yield sse_event("status", {"state": "thinking"})
 
     ctx = ctx or {}
     from src.services.finder.coverage import _db
@@ -94,7 +92,8 @@ async def run_turn(message, history, ctx, device_id, session_id):
     gps = (gps_lat, gps_lng)
     gps_present = gps_lat is not None and gps_lng is not None
 
-    turn = understand_turn(message, state, gps_present, hint, _grounding())
+    grounding = await _grounding()
+    turn = understand_turn(message, state, gps_present, hint, grounding)
 
     # ------------------------------------------------------------------
     # Branch 1: named-place question
@@ -104,7 +103,7 @@ async def run_turn(message, history, ctx, device_id, session_id):
         res = RankResult(pick=doc, no_match=(doc is None))
         async for ev in stream_voice(res, turn.intent, turn.language, hint):
             yield ev
-        yield _ev("done", {})
+        yield sse_event("done", {})
         return
 
     # ------------------------------------------------------------------
@@ -114,7 +113,7 @@ async def run_turn(message, history, ctx, device_id, session_id):
         res = RankResult(no_match=True, reason="chat")
         async for ev in stream_voice(res, turn.intent, turn.language, hint):
             yield ev
-        yield _ev("done", {})
+        yield sse_event("done", {})
         return
 
     # ------------------------------------------------------------------
@@ -124,15 +123,15 @@ async def run_turn(message, history, ctx, device_id, session_id):
 
     if anchor is None:
         # No GPS + no named area — ask the diner
-        yield _ev("token", {"text": "Which area are you in? Tap one or type it."})
-        yield _ev("chips", {"chips": [
+        yield sse_event("token", {"text": "Which area are you in? Tap one or type it."})
+        yield sse_event("chips", {"chips": [
             {"label": a.title(), "value": a}
             for a in _ask_area_chips(state)
         ]})
-        yield _ev("done", {})
+        yield sse_event("done", {})
         return
 
-    yield _ev("status", {"state": "searching"})
+    yield sse_event("status", {"state": "searching"})
 
     shown = set((s or "").lower() for s in (state.get("shown") or []))
 
@@ -152,6 +151,9 @@ async def run_turn(message, history, ctx, device_id, session_id):
         if not result.no_match:
             result.radius_used = r
             break
+
+    # Heartbeat before LLM cold start so the client doesn't see a silent gap
+    yield sse_event("status", {"state": "generating"})
 
     # Stream voice tokens / card / chips
     async for ev in stream_voice(result, turn.intent, turn.language, hint):
@@ -179,7 +181,7 @@ async def run_turn(message, history, ctx, device_id, session_id):
     # Observe taste memory (best-effort)
     await observe_memory(device_id, turn.intent)
 
-    yield _ev("done", {})
+    yield sse_event("done", {})
 
 
 def _ask_area_chips(state) -> list[str]:
