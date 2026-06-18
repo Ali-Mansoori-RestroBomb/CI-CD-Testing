@@ -582,6 +582,13 @@ def _weak_match_note(intent, card: dict) -> str:
     )
 
 
+def _is_off_category(intent, pick: dict) -> bool:
+    """True when the diner asked for a specific food/cuisine and the pick does NOT
+    serve it (the existing weak-match note fires). Empty note → matches (or no food
+    asked) → not off-category."""
+    return bool(_weak_match_note(intent, pick or {}))
+
+
 async def _stream_voiced(sys_prompt: str, card: dict, message: str, fallback: str,
                          note: str = "", taste_hint: str = ""):
     """Async-yield sse 'token' events for the voiced answer, STREAMED text-first
@@ -941,6 +948,19 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     # silently passing off a wrong-category place.
     _pick = full.get("pick") or {}
     _note = _weak_match_note(intent, _pick)
+    if _is_off_category(intent, _pick):
+        _asked = (getattr(intent, "cuisine_tokens", None) or
+                  getattr(intent, "signature_dish_tokens", None) or ["that"])[0]
+        yield sse_event("token", {"text":
+            f"Couldn't find a proper {_asked} spot right by you — want me to widen the search a bit?"})
+        yield sse_event("chips", {"chips": [
+            {"label": "widen the search", "value": "widen the search"},
+            {"label": "something else", "value": "a different one"}]})
+        if session_id:
+            await _sess.update_session_state(session_id, clarifyCount=0, lastAskedAxis=None)
+        yield sse_event("done", {})
+        yield {"event": "__v2_done__"}
+        return
     _rec = _recognition_line(_profile) if not history else ""
     if _rec:
         yield sse_event("token", {"text": _rec + " "})
