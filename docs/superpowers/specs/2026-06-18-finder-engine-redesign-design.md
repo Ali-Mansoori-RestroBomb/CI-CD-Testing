@@ -48,10 +48,12 @@ Every search has a **location frame**:
 The design priorities below are not assumptions — they come from production data:
 - **Discovery dominates:** "surprise me with a great spot" is the **#1 query (42×)**,
   tapped repeatedly → **no-repeat is the most important feature.**
-- **Most queries are vibe/occasion/budget, not cuisine:** "lively for friends under
-  1500" (31×), "cozy romantic date under 1500" (27×), "cheap good food under 500"
-  (23×), "quick bite", "with friends" → relevance is **multi-dimensional**, cuisine
-  often absent.
+- **Many queries are vibe/occasion/budget, not just cuisine:** "lively for friends
+  under 1500" (31×), "cozy romantic date under 1500" (27×), "cheap good food under
+  500" (23×) → relevance is **multi-dimensional**. *(Caveat: 600 chats is a small
+  sample — this means cuisine is not the **only** axis, NOT that cuisine is rare.
+  Cuisine stays a fully first-class, co-equal dimension; we just don't assume every
+  query has one.)*
 - **Location off is the majority:** **54% of near-me attempts are GPS-denied** →
   "ask which area" is a primary flow; request GPS **just-in-time**, not upfront.
 - **Open-now + budget are common hard filters** ("open after 11pm" 29×, "under X").
@@ -246,11 +248,13 @@ Deterministic. Produces the final slate or an honest no-match.
      `audience` / `indian_occasions` enrichment (a loud sports bar fails "cozy
      romantic"; a banquet hall fails "solo dinner");
    - **budget** present → price band / per-head within the asked cap.
-   A candidate must pass the dimensions the user *expressed* — and a query may
-   carry no cuisine at all. **Pure-discovery** ("surprise me" — the #1 query, 42×;
-   "great spot") with no dimension → the gate is "a real, well-loved eatery" and
-   quality + variety + memory drive the pick. Cuisine is just one possible gate,
-   never the default.
+   All dimensions are **co-equal and first-class** — cuisine included. A candidate
+   must pass whichever dimensions the user *expressed*; a query may carry a cuisine,
+   a vibe, both, or neither. Cuisine is fully supported (a "biryani" query gates on
+   biryani exactly as today) — it simply isn't *assumed* on every query.
+   **Pure-discovery** ("surprise me" — the #1 query, 42×; "great spot") with no
+   dimension → the gate is "a real, well-loved eatery" and quality + variety +
+   memory drive the pick.
 2. **Score the relevant.** `score = proximity + quality + fit`:
    - **proximity** — nearer is better (the dominant term for HERE).
    - **quality** — rating, weighted to favor genuine quality over raw
@@ -346,6 +350,33 @@ conversational, streamed feel is core to "it's a friend I'm talking to".
  ③④⑤ → health-food in Bandra, nearest-first
 ```
 
+## Latency & performance (a first-class criteria)
+
+People want **instant** — not seconds of waiting. This is a hard design constraint,
+not an afterthought.
+
+- **Critical path is short.** Only **one** LLM call (① understand) blocks before
+  results; **②③④ are deterministic and run in milliseconds** (geo via an indexed
+  `$near`, ranking in-process — no per-candidate LLM, no extra round-trips); ⑤
+  streams. Total ≈ understand + (ms) + first voice token.
+- **Targets:** a `status` event (thinking/searching) shows **immediately**; the
+  card appears **as soon as ④ is ready** (don't wait for the full voice); answer
+  tokens begin within a few hundred ms of ① returning; a typical full turn lands
+  in **~1–2s** on a good connection.
+- **How we hold it:**
+  - **Fast model** (`gpt-4o-mini`) for ① and ⑤; small `max_tokens` on ①; compact
+    bounded input (the distilled state, not the transcript) keeps ① quick.
+  - **Stream everything** — status, then card, then answer word-by-word.
+  - **Cache the brain's understanding** keyed on `(normalized message + context
+    signature)`. The top queries repeat heavily ("surprise me" 42×), so repeats
+    skip ① entirely → near-instant.
+  - **Parallelize** independent work — prefetch taste memory + session state
+    concurrently with ①; batch any per-result lookups (one query, not N).
+- **Slow-internet UX.** The PWA times the turn; if the stream is slow to start or
+  stalls (no tokens past a threshold), it shows a **toast: "Slow connection —
+  results may be delayed."** The engine emits periodic `status`/heartbeat events so
+  the client can detect a stall. The user never stares at a blank screen.
+
 ## Error handling
 
 - ① LLM failure → minimal rules parse (engine never hard-fails); logged.
@@ -376,6 +407,10 @@ conversational, streamed feel is core to "it's a friend I'm talking to".
   down the ranked list across asks so results never repeat (the freshness driver);
   diversity spans a single slate; tie-break deterministic per-device (no day-seed,
   no "same place all day"); honest no-match at the cap.
+- **Performance**: the deterministic middle (②③④) completes in **milliseconds** on
+  a warm catalog; a repeat of a top query is served from the understanding cache
+  (① skipped); the engine emits `status`/heartbeat events so the client can detect
+  a stall and toast "slow connection".
 - **Real-usage acceptance** (from logged queries): "surprise me with a great spot"
   asked **3× in a row → 3 different sets** (no repeats); "cozy romantic date under
   1500" → cozy/romantic-fitting spots in budget, not a bar; "late night food open
