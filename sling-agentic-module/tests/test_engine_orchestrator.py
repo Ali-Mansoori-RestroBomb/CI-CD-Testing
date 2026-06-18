@@ -1,0 +1,48 @@
+# tests/test_engine_orchestrator.py
+import asyncio
+from src.services.finder.engine import orchestrator as O
+from src.services.finder.engine.types import TurnUnderstanding, Intent, LocationFrame, SearchAnchor, RankResult
+
+def _events(gen):
+    async def run():
+        out = []
+        async for e in gen: out.append(e)
+        return out
+    return asyncio.run(run())
+
+def _stub_all(monkeypatch, turn, anchor, result):
+    monkeypatch.setattr(O, "_grounding", lambda: [])
+    monkeypatch.setattr(O, "_load_state", lambda db, sid: _aw({}))
+    monkeypatch.setattr(O, "_taste_hint", lambda db, dev: _aw(""))
+    monkeypatch.setattr(O, "understand_turn", lambda *a, **k: turn)
+    async def _resolve(frame, gps, **k): return anchor
+    monkeypatch.setattr(O, "resolve_anchor", _resolve)
+    async def _ret(db, a, intent, r): return []
+    monkeypatch.setattr(O, "retrieve", _ret)
+    monkeypatch.setattr(O, "rank", lambda c, i, shown: result)
+    async def _save(*a, **k): return None
+    monkeypatch.setattr(O, "save_state", _save)
+    async def _obs(*a, **k): return None
+    monkeypatch.setattr(O, "observe_memory", _obs)
+    async def _voice(result, intent, lang, hint):
+        yield {"event":"token","data":{"text":"hi"}}
+    monkeypatch.setattr(O, "stream_voice", _voice)
+
+def _aw(v):
+    async def c(*a, **k): return v
+    return c()
+
+def test_search_emits_status_then_voice(monkeypatch):
+    turn = TurnUnderstanding("new_search", Intent(categories=["cafe"]), LocationFrame(mode="here"))
+    anchor = SearchAnchor(19.3, 72.8, "here", 1.5, 7.0)
+    _stub_all(monkeypatch, turn, anchor, RankResult(pick={"name":"X","slug":"x"}))
+    evs = _events(O.run_turn("a cafe near me", [], {"lat":19.3,"lng":72.8}, "dev", "s1"))
+    types = [e["event"] for e in evs]
+    assert types[0] == "status" and "token" in types and types[-1] == "done"
+
+def test_no_gps_asks_for_area(monkeypatch):
+    turn = TurnUnderstanding("new_search", Intent(), LocationFrame(mode="here"))
+    _stub_all(monkeypatch, turn, None, RankResult(no_match=True))   # anchor None -> ask
+    evs = _events(O.run_turn("near me", [], {}, "dev", "s1"))
+    text = " ".join(str(e.get("data")) for e in evs).lower()
+    assert "area" in text and any(e["event"]=="chips" for e in evs)
