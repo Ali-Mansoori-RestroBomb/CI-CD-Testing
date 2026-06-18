@@ -889,6 +889,26 @@ export async function markBillDone(req, res, next) {
     sessionDoc.payment.amount = grandTotal;
     sessionDoc.payment.split = splits;
     sessionDoc.markModified('payment');
+
+    // Phase 2: when spot-map ordering is on, settling auto-serves any still-open items.
+    const rstFlags = await Restaurant.findById(restaurantId).select('flags').lean();
+    if (rstFlags?.flags?.spotMapOrdering) {
+      const liveOrders = await Order.find({
+        restaurantId, tableId: table._id, sessionId: sessionDoc._id,
+        orderType: { $in: SESSION_ORDER_TYPES }, status: { $nin: ['served', 'delivered', 'cancelled'] },
+      });
+      for (const lo of liveOrders) {
+        let changed = false;
+        for (const it of lo.items || []) {
+          if (!it.billAdjustment?.voided && !it.served) { it.served = true; it.servedAt = now; changed = true; }
+        }
+        if (changed) lo.markModified('items');
+        lo.status = 'served';
+        lo.servedAt = lo.servedAt || now;
+        await lo.save();
+      }
+    }
+
     sessionDoc.endedAt = now;
     sessionDoc.closedBy = closedBy;
     await sessionDoc.save();
