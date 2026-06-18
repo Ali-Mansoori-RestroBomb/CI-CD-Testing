@@ -24,10 +24,10 @@ export function useSpotMapData(restaurantId) {
   const refresh = useCallback(() => {
     if (!restaurantId) return;
     Promise.allSettled([
-      axios.get(`/restaurants/${restaurantId}/tables/active-orders`),
+      axios.get(`/restaurants/${restaurantId}/orders/active-by-table`),
       axios.get(`/restaurants/${restaurantId}/menu/items`),
       axios.get(`/restaurants/me/frequent-items`),
-      axios.get(`/restaurants/${restaurantId}/orders`, { params: { status: 'active' } }),
+      axios.get(`/restaurants/${restaurantId}/orders`, { params: { status: 'received,preparing,ready', scope: 'counter' } }),
     ]).then(([t, m, f, o]) => {
       const menuItems = m.status === 'fulfilled' ? (Array.isArray(m.value.data) ? m.value.data : m.value.data.items || []) : [];
       setTables(t.status === 'fulfilled' ? (t.value.data.tables || t.value.data || []) : []);

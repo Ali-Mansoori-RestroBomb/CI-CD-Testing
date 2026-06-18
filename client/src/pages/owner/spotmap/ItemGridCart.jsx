@@ -1,7 +1,7 @@
 // client/src/pages/owner/spotmap/ItemGridCart.jsx
 import { useState, useMemo } from 'react';
 import axios from '../../../api/axiosInstance.js';
-import { PlusIcon, MinusIcon, CheckIcon, SearchIcon } from './spotIcons.jsx';
+import { PlusIcon, MinusIcon, CheckIcon, SearchIcon, StarIcon } from './spotIcons.jsx';
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
 
@@ -53,7 +53,7 @@ export default function ItemGridCart({ restaurantId, menu, favorites, target, on
         <div className="flex gap-2 mb-3 flex-wrap">
           {categories.map((c) => (
             <button key={c} onClick={() => setCat(c)} className={`rounded-full px-3 py-1.5 text-sm font-bold ${cat === c ? 'bg-gray-900 text-white' : 'bg-white border border-gray-200 text-gray-700'}`}>
-              {c === 'favorites' ? '★ Favorites' : c === 'all' ? 'All' : c}
+              {c === 'favorites' ? <span className="flex items-center gap-1"><StarIcon className="w-3.5 h-3.5" /> Favorites</span> : c === 'all' ? 'All' : c}
             </button>
           ))}
         </div>

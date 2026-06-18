@@ -4,7 +4,7 @@
 
 **Goal:** Ship the flag-gated spot-map-first order-taking experience for cafe/QSR — a colour-coded spot map home with a Spot↔Counter toggle, a 2-tap punch (favorites-first item grid + live cart), a running-order view, and counter mode with live tokens — without touching the existing screens.
 
-**Architecture:** A new per-restaurant flag `spotMapOrdering` (superadmin-toggled, default-on for new cafe/qsr) gates a new `SpotMapPage` via a route gate that mirrors `InventoryRouteGate`. The new page reuses existing data endpoints (`/menu/items`, `/tables/active-orders`, `/orders/manual`, `/orders`) and the existing `createOrder`/KOT path — Phase 1 is almost entirely additive frontend plus two small backend edits (the flag + superadmin toggle).
+**Architecture:** A new per-restaurant flag `spotMapOrdering` (superadmin-toggled, default-on for new cafe/qsr) gates a new `SpotMapPage` via a route gate that mirrors `InventoryRouteGate`. The new page reuses existing data endpoints (`/menu/items`, `/orders/active-by-table`, `/orders/manual`, `/orders`) and the existing `createOrder`/KOT path — Phase 1 is almost entirely additive frontend plus two small backend edits (the flag + superadmin toggle).
 
 **Tech Stack:** Node ESM + Express + Mongoose (`node --test`); React + Vite + Tailwind + Zustand; Vitest + Testing Library (node 22 x64).
 
@@ -359,7 +359,7 @@ git commit -m "feat(spotmap): inline-SVG icon set (no emoji)"
 **Interfaces:**
 - Produces:
   - `statusColor(status)` → `{ key, label, dot, border, tint, text }` for `free|received|preparing|ready|pending_bill|takeaway`.
-  - `useSpotMapData(restaurantId)` → `{ tables, menu, favorites, counterOrders, loading, refresh }`. `tables` from `GET /restaurants/:rid/tables/active-orders`; `menu` from `GET /restaurants/:rid/menu/items`; `favorites` from `GET /restaurants/me/frequent-items` (falls back to `menu` when empty); `counterOrders` from `GET /restaurants/:rid/orders?status=active` filtered to `orderType==='counter'` not yet served.
+  - `useSpotMapData(restaurantId)` → `{ tables, menu, favorites, counterOrders, loading, refresh }`. `tables` from `GET /restaurants/:rid/orders/active-by-table`; `menu` from `GET /restaurants/:rid/menu/items`; `favorites` from `GET /restaurants/me/frequent-items` (falls back to `menu` when empty); `counterOrders` from `GET /restaurants/:rid/orders?status=received,preparing,ready&scope=counter` filtered client-side to exclude served/delivered/cancelled.
 
 - [ ] **Step 1: Write the failing test** (pure: `statusColor`)
 
@@ -412,10 +412,10 @@ export function useSpotMapData(restaurantId) {
   const refresh = useCallback(() => {
     if (!restaurantId) return;
     Promise.allSettled([
-      axios.get(`/restaurants/${restaurantId}/tables/active-orders`),
+      axios.get(`/restaurants/${restaurantId}/orders/active-by-table`),
       axios.get(`/restaurants/${restaurantId}/menu/items`),
       axios.get(`/restaurants/me/frequent-items`),
-      axios.get(`/restaurants/${restaurantId}/orders`, { params: { status: 'active' } }),
+      axios.get(`/restaurants/${restaurantId}/orders`, { params: { status: 'received,preparing,ready', scope: 'counter' } }),
     ]).then(([t, m, f, o]) => {
       const menuItems = m.status === 'fulfilled' ? (Array.isArray(m.value.data) ? m.value.data : m.value.data.items || []) : [];
       setTables(t.status === 'fulfilled' ? (t.value.data.tables || t.value.data || []) : []);

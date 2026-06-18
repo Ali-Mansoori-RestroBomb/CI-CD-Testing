@@ -10,3 +10,4 @@ export function ClockIcon(p) { return <Svg {...p}><circle cx="12" cy="12" r="9" 
 export function SearchIcon(p) { return <Svg {...p}><circle cx="11" cy="11" r="7" /><path d="m21 21-4-4" /></Svg>; }
 export function ParkIcon(p) { return <Svg {...p}><rect x="6" y="4" width="4" height="16" /><rect x="14" y="4" width="4" height="16" /></Svg>; }
 export function CashIcon(p) { return <Svg {...p}><rect x="2" y="6" width="20" height="12" rx="2" /><circle cx="12" cy="12" r="2.5" /></Svg>; }
+export function StarIcon(p) { return <Svg {...p}><polygon points="12,2 15.09,8.26 22,9.27 17,14.14 18.18,21.02 12,17.77 5.82,21.02 7,14.14 2,9.27 8.91,8.26" fill="currentColor" stroke="none" /></Svg>; }
