@@ -66,7 +66,7 @@ Every search has a **location frame**:
 ## Architecture — the pipeline
 
 ```
-chat turn  (new message + full history + GPS + taste memory + saved search state)
+chat turn  (new message + COMPACT search state + GPS + taste memory)
   │
   ▼ ① UNDERSTAND-TURN     LLM, context-full  → TurnUnderstanding
   ▼ ② RESOLVE-LOCATION    deterministic      → SearchAnchor (coords + radius)
@@ -94,9 +94,13 @@ One LLM call that owns **understanding + turn-routing + language**. Replaces the
 rules parser, the LLM parser, `decide_turn`, `is_followup`, `is_more`,
 `merge_with_previous`, `plan_landmark_turn`, and the on-message area resolver.
 
-**Input:** full conversation history · new message · saved search state
-(accumulated intent + anchor + shown count) · GPS presence · a compact slice of
-taste memory.
+**Input — compact and bounded, NOT the raw transcript:** the new message · the
+saved **search state** (accumulated intent + anchor + shown-count) · a short gist
+of the last ~2 turns · GPS presence · a compact slice of taste memory. The
+distilled state carries the conversation, so the brain's input stays **roughly
+flat in size no matter how long the chat runs** — tokens don't balloon. (Repeated
+turns are cached.) This is *why* continuous context is cheap: we pass distilled
+state, not history.
 
 **Output (`TurnUnderstanding`, strict JSON):**
 - `turn_type` — `new_search | refine | more | widen | place_question | chit_chat`.
@@ -154,8 +158,11 @@ max_radius_km }`.
   of a keyword matcher silently guessing. (This is the landmark-awareness that
   exists today, rebuilt as: brain authors the clarify · ② resolves the chosen
   landmark to coords.)
-- **No GPS and no place named** → city-wide anchor (Mumbai centroid) with a wide
-  radius, or the brain asks for a location.
+- **Location off (no GPS) and no place named** → the engine never guesses a wrong
+  city. The **brain (①) asks** "which area are you in / want to search?" with
+  quick area chips; the user's answer becomes a THERE anchor. A coarse city-wide
+  anchor (Mumbai centroid) is only a last-resort fallback, and the voice labels it
+  honestly as "city-wide", never "near you".
 
 `mode` and the radii feed ③'s progressive expansion.
 
@@ -170,11 +177,14 @@ Pull candidates **by true distance from the anchor, nearest-first**, applying on
 - Uses a MongoDB **2dsphere index** on `geo` with `$geoNear`/`$near` so
   "nearest-first" is native (not a 100-row natural-order fetch). *(Plan: ensure
   the index exists; it is the one schema/infra change.)*
-- **Progressive radius ("0m → increase the gate"):** start at `start_radius_km`;
-  the orchestrator asks ③ for the nearest candidates within it, ④ gates for
-  relevance; if too few relevant come back, expand the radius (e.g. ×2 steps) and
-  re-pull, up to `max_radius_km`. This is the literal "start at 0m, widen the
-  gate."
+- **Strictly nearest-first, from 0m.** Ordering always begins at the **absolute
+  closest** place (candidate #1 is the nearest, 0m outward) and walks outward —
+  `$near` guarantees this. The "radius" is only *how far we've looked so far*.
+- **Progressive gate ("0m → increase the gate"):** look out to `start_radius_km`;
+  ④ gates for relevance; if too few *relevant* matches are that close, widen the
+  look-distance (×2 steps) and re-pull, up to `max_radius_km`. So the **nearest
+  relevant** place always wins — Heena's at 1.3km leads because nothing health-food
+  is closer, not because of a fixed first window.
 - Returns candidates with their `distance_km`, nearest-first, plus the radius
   actually used.
 
@@ -199,8 +209,11 @@ Deterministic. Produces the final slate or an honest no-match.
      (from saved state, across asks *and* sessions).
    - **Diverse slate** — the returned set spans variety (cuisine / area / price /
      vibe), not five near-identical spots (MMR-style selection).
-   - **Rotate near-equals** — when scores tie within a band, which one leads
-     rotates by `seed(device, day)` so it's never "everyone gets the same hotel."
+   - **Rotate near-equals** — among places within a small band of the top score,
+     *which one leads* is a deterministic pick: `seed = hash(device_id + day) %
+     band_size`. Same device + same day → stable order (no jumping mid-chat);
+     different device or the next day → a different leader. No randomness, fully
+     reproducible — a seeded choice over the near-equal band, not a hardcoded list.
    - Variety only ever reorders **genuinely relevant** places — never off-category.
 4. **Honest edges.** Zero relevant in the current radius → tell ③ to expand. Zero
    relevant at `max_radius_km` → **no-match**: say so, offer to widen beyond the
@@ -216,12 +229,15 @@ Output: `{ pick, alternatives[], radius_used, exhausted: bool }` or
 
 One LLM call rendering the turn.
 
-**Input:** the ranked slate (or no-match) · intent · `language` · taste memory.
+**Input:** the ranked slate (or no-match) · intent · `language` · taste memory ·
+the recent-turns gist (so the reply reacts to what was just said).
 **Output:**
-- **Voiced answer** — persona (warm, opinionated food-friend), **grounded to the
-  real facts** of the pick (name, area, rating, signature dishes, distance),
-  **mirrors the user's language** (Hinglish/English), references memory naturally
-  ("knowing you — usually veg, around Mahavir Nagar") when it lands.
+- **Voiced answer — a two-way friend, not a search box.** Warm, opinionated
+  food-friend who **reacts, asks back, banters, and remembers you** — a real
+  conversation, not answer-and-stop. **Grounded to the real facts** of the pick
+  (name, area, rating, signature dishes, distance), **mirrors the user's
+  language** (Hinglish/English), references memory naturally ("knowing you —
+  usually veg, around Mahavir Nagar") when it lands.
 - **Cards** — pick + alternatives (public shape).
 - **Smart contextual chips** — the easy next taps, chosen for *this* context:
   after a pick → "more like this · cheaper · open now · a bit further · show
@@ -232,7 +248,9 @@ For `place_question`: ⑤ answers the `sub_question` grounded in the resolved
 venue's data (menu/dishes, review themes, best-seller, hours), with chips like
 "directions · call · similar places".
 
-Streamed text-first (answer begins in ~hundreds of ms) then card then chips.
+**Streams word-by-word, fast** — like ChatGPT: tokens print as they generate
+(first words in a few hundred ms), then the card, then the chips. The
+conversational, streamed feel is core to "it's a friend I'm talking to".
 
 ---
 
@@ -252,9 +270,10 @@ Streamed text-first (answer begins in ~hundreds of ms) then card then chips.
 ```
 "salads and bowls near me"  (GPS = Mira Bhayandar, fresh session)
  ① → turn_type=new_search · intent.categories=[health food, salad] · location=here
- ② → anchor = GPS coords · start 1.5km · max 7km
- ③ → nearest food places within 1.5km, hard filters none
- ④ → gate to health-food matches → Heena's (1.3km) leads; bar scores 0 (dropped)
+ ② → anchor = GPS coords · look-out start 1.5km · max 7km
+ ③ → food places nearest-first FROM 0m outward (hard filters: none)
+ ④ → gate to health-food matches → Heena's (1.3km, the nearest match) leads;
+       bar scores 0 (dropped). nothing health-food closer than 1.3km → that wins
  ⑤ → "Heena's Home Cooking, 1.3km — proper protein bowls…" + chips
  state: shown=[heenas,…]
 
@@ -288,7 +307,8 @@ Streamed text-first (answer begins in ~hundreds of ms) then card then chips.
 - **②** here→GPS; there→coords for an **area** ("Bandra") *and* a **landmark**
   ("near Juhu beach", "near Andheri station") via gazetteer + centroid fallback;
   landmark anchor uses a tight radius; bare **category** ("a beach") → brain
-  disambiguates; unspecified→here.
+  disambiguates; unspecified→here; **no GPS + no place → brain asks for an area**
+  (never a silent wrong-city result); city-wide fallback is labelled "city-wide".
 - **③** nearest-first ordering; progressive radius expands only when relevant set
   is thin; hard constraints applied; **no area filter** ever.
 - **④** relevance gate drops off-category (bar=0 for health); nearest-relevant
