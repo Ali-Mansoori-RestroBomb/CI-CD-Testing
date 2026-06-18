@@ -204,16 +204,22 @@ Deterministic. Produces the final slate or an honest no-match.
    - **quality** — rating, weighted to favor genuine quality over raw
      review-*volume* (so gems aren't buried by famous high-traffic spots).
    - **fit** — match to mood / ambience / budget lean / occasion.
-3. **Freshness & variety.**
-   - **Exclude-shown** — drop (or sink) places already surfaced to this device
-     (from saved state, across asks *and* sessions).
-   - **Diverse slate** — the returned set spans variety (cuisine / area / price /
-     vibe), not five near-identical spots (MMR-style selection).
-   - **Rotate near-equals** — among places within a small band of the top score,
-     *which one leads* is a deterministic pick: `seed = hash(device_id + day) %
-     band_size`. Same device + same day → stable order (no jumping mid-chat);
-     different device or the next day → a different leader. No randomness, fully
-     reproducible — a seeded choice over the near-equal band, not a hardcoded list.
+3. **Freshness & variety — by walking the ranked list, never by randomness.**
+   - **Exclude-shown is the engine of variety.** We persist every place surfaced
+     to *this device* (across asks *and* sessions, with a recency window). Every
+     ask **excludes what's already been seen**, so the diner keeps getting the
+     **next-best UNSEEN places in true ranking order**. The more they chat, the
+     further down the ranked catalog they walk — always different, always by
+     ranking. This is the "shuffle as the chat goes": first ask → the genuinely
+     best nearest match; "more"/later asks → keep stepping down the ranked list,
+     never repeating; over days, the growing seen-history keeps surfacing new
+     corners of the huge catalog.
+   - **Diverse slate** — within a *single* answer, the set spans variety (cuisine
+     / area / price / vibe), not five near-identical spots (MMR-style selection).
+   - **No time-based rotation / no lottery.** There is NO day-seed that would fix
+     the same leader all day. The only tie-break is for *exactly-equal* scores: a
+     stable, deterministic per-device order — it merely orders genuine ties and
+     never pins "the same place all day."
    - Variety only ever reorders **genuinely relevant** places — never off-category.
 4. **Honest edges.** Zero relevant in the current radius → tell ③ to expand. Zero
    relevant at `max_radius_km` → **no-match**: say so, offer to widen beyond the
@@ -312,8 +318,10 @@ conversational, streamed feel is core to "it's a friend I'm talking to".
 - **③** nearest-first ordering; progressive radius expands only when relevant set
   is thin; hard constraints applied; **no area filter** ever.
 - **④** relevance gate drops off-category (bar=0 for health); nearest-relevant
-  leads; exclude-shown removes repeats; diversity spans the slate; seeded rotation
-  varies leaders by device/day; honest no-match at the cap.
+  leads; **exclude-shown** walks down the ranked list across asks so results never
+  repeat (the freshness driver); diversity spans a single slate; tie-break is
+  deterministic per-device (no day-seed, no "same place all day"); honest no-match
+  at the cap.
 - **⑤** grounded answer (no invented facts), mirrors language, chips are
   context-appropriate; place_question answers the sub-question.
 - **End-to-end acceptance** (the bugs that triggered this): "salads and bowls near
