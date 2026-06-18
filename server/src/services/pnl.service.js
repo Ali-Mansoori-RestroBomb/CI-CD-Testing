@@ -5,6 +5,8 @@ import TableSession from '../models/TableSession.js';
 import { computeSessionBill } from './sessionBill.service.js';
 import Expense from '../models/Expense.js';
 import PnlAdjustment from '../models/PnlAdjustment.js';
+import StockLog from '../models/StockLog.js';
+import Ingredient from '../models/Ingredient.js';
 
 function isAggregatorOrder(o) {
   return o.source === 'swiggy' || o.source === 'zomato' || o.externalVendor === 'swiggy' || o.externalVendor === 'zomato';
@@ -78,4 +80,17 @@ export async function computePnlCosts(restaurantId, start, end) {
     else totals.operating += row.total; // 'operating' and 'other' both land here
   }
   return totals;
+}
+
+export async function computeRecipeCogs(restaurantId, start, end) {
+  const rid = new mongoose.Types.ObjectId(String(restaurantId));
+  const rows = await StockLog.aggregate([
+    { $match: { restaurantId: rid, type: 'consumption', createdAt: { $gte: start, $lt: end } } },
+    { $group: { _id: '$ingredientId', qty: { $sum: '$quantity' } } },
+    { $lookup: { from: 'ingredients', localField: '_id', foreignField: '_id', as: 'ing' } },
+    { $addFields: { costPerUnit: { $ifNull: [{ $arrayElemAt: ['$ing.costPerUnit', 0] }, 0] } } },
+  ]);
+  if (!rows.length) return null;
+  const theoretical = rows.reduce((sum, r) => sum + Math.abs(r.qty) * (r.costPerUnit || 0), 0);
+  return { theoretical };
 }

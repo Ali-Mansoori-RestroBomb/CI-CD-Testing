@@ -101,3 +101,30 @@ describe('pnl.service — computePnlRevenue', () => {
     assert.equal(r.netSales, 0);
   });
 });
+
+describe('pnl.service — computeRecipeCogs', () => {
+  let mongoServer, StockLog, Ingredient, computeRecipeCogs;
+  before(async () => {
+    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongoServer.getUri());
+    StockLog = (await import('../models/StockLog.js')).default;
+    Ingredient = (await import('../models/Ingredient.js')).default;
+    ({ computeRecipeCogs } = await import('./pnl.service.js'));
+  });
+  after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
+  beforeEach(async () => { await Promise.all([StockLog.deleteMany({}), Ingredient.deleteMany({})]); });
+
+  test('returns null when no consumption logs', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const r = await computeRecipeCogs(rid, new Date('2026-04-01T00:00:00Z'), new Date('2026-05-01T00:00:00Z'));
+    assert.equal(r, null);
+  });
+
+  test('sums consumption qty x ingredient cost', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const ing = await Ingredient.create({ restaurantId: rid, name: 'Flour', unit: 'kg', currentStock: 10, costPerUnit: 40 });
+    await StockLog.create({ restaurantId: rid, ingredientId: ing._id, type: 'consumption', quantity: -2, createdAt: new Date('2026-04-10T08:00:00Z') });
+    const r = await computeRecipeCogs(rid, new Date('2026-04-01T00:00:00Z'), new Date('2026-05-01T00:00:00Z'));
+    assert.equal(r.theoretical, 80);
+  });
+});
