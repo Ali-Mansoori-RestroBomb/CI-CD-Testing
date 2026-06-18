@@ -57,6 +57,8 @@ import ExpensesPage from './pages/owner/expenses/ExpensesPage.jsx';
 import SettingsPage from './pages/owner/SettingsPage.jsx';
 import SwitchGuidePage from './pages/help/SwitchGuidePage.jsx';
 import QsrPosPage from './pages/owner/QsrPosPage.jsx';
+import SpotMapRouteGate from './pages/owner/SpotMapRouteGate.jsx';
+import SpotMapPage from './pages/owner/spotmap/SpotMapPage.jsx';
 import ComboTemplateManager from './pages/owner/ComboTemplateManager.jsx';
 import ConnectConsentPage from './pages/owner/connect/ConnectConsentPage.jsx';
 import ConnectImportPage from './pages/owner/connect/ConnectImportPage.jsx';
@@ -144,7 +146,7 @@ function App() {
           <Route path="kitchen" element={<KitchenDisplay />} />
           <Route path="kitchen/settings" element={<KitchenSettings />} />
           <Route path="captain" element={<CaptainQueue />} />
-          <Route path="qsr-pos" element={<QsrPosPage />} />
+          <Route path="qsr-pos" element={<SpotMapRouteGate legacy={<QsrPosPage />} spotMap={<SpotMapPage />} />} />
           <Route path="combo-templates" element={<ComboTemplateManager />} />
           <Route path="ordering-flow" element={<DecisionTreeBuilder />} />
           <Route path="help/:slug" element={<SwitchGuidePage />} />
