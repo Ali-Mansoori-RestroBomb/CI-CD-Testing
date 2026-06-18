@@ -4,7 +4,8 @@ from src.services.finder.engine.types import TurnUnderstanding, Intent, Location
 
 log = logging.getLogger(__name__)
 _MODEL = "gpt-4o-mini"
-_TURN_TYPES = {"new_search", "refine", "more", "widen", "place_question", "chit_chat"}
+_TURN_TYPES = {"new_search", "refine", "more", "widen", "place_question", "chit_chat",
+               "clarify", "explain"}
 
 
 def _vibe_block(vibe: dict | None) -> str:
@@ -37,14 +38,24 @@ def _sys(grounding: list, vibe: dict | None = None) -> str:
         "conversation state and the new message and output STRICT JSON describing "
         "THIS turn. Understand Hinglish and English natively. Never hardcode; reason.\n"
         "Fields:\n"
-        "- turn_type: one of new_search|refine|more|widen|place_question|chit_chat. "
-        "'new_search' = a FRESH ask, INCLUDING the first message and any time the diner "
-        "names a new craving/mood/budget (this is the DEFAULT); 'more' = show more of the "
-        "same; 'refine' = ONLY when adjusting an EXISTING result already in the state "
-        "(cheaper/cozier/another area) AND the diner is NOT introducing a new craving; "
-        "'widen' = search a wider radius; 'place_question' = asking about ONE specifically "
-        "NAMED venue (a real place name in the message) — NOT for a generic ask; "
-        "'chit_chat' = greeting/meta/off-topic.\n"
+        "- turn_type: one of new_search|refine|more|widen|place_question|chit_chat|clarify|explain. "
+        "'new_search' = a FRESH ask with enough to act on (a craving/cuisine, OR a clear "
+        "vibe+occasion); 'more' = show more of the same; 'refine' = ONLY when adjusting an "
+        "EXISTING result already in the state (cheaper/cozier/another area) AND not a new "
+        "craving; 'widen' = wider radius; 'place_question' = asking about ONE specifically "
+        "NAMED venue; 'chit_chat' = greeting/off-topic. "
+        "'clarify' = the diner opens with a VAGUE PLANNING / HELP request ('help me plan a "
+        "date night', 'suggest something for my anniversary', 'plan an outing with friends') "
+        "but hasn't given enough to recommend WELL — no area beyond GPS, no cuisine, and the "
+        "vibe/budget is unstated. Do NOT dump cards; ask first. "
+        "'explain' = the diner asks WHY the just-shown pick ('why this', 'why that place', "
+        "'why did you pick this', 'kyun ye?') — explain the current pick, do not search.\n"
+        "- clarify: when turn_type=='clarify', set clarify={question, chips}. question = ONE "
+        "warm line asking the 1-2 most useful things (usually area + vibe, or area + budget). "
+        "chips = 3-5 short tappable options the diner is likely to pick (e.g. specific nearby "
+        "areas, 'cozy & intimate', 'rooftop', 'fine dining', 'under 1500', 'veg only'). "
+        "Prefer clarify ONLY for genuinely vague planning openers; if the diner already named "
+        "a cuisine or a clear vibe+place, use new_search instead.\n"
         "- intent: {categories[], mood[], ambience[], occasion, audience[], group_size, "
         "budget_lean(value|mid|premium), budget_max_inr, dietary[], open_now, open_after}. "
         "On refine/more/widen, MERGE with the prior intent in the state. dietary ONLY "
@@ -134,6 +145,7 @@ def _to_turn(data: dict) -> TurnUnderstanding:
         intent=intent,
         location=frame,
         place_query=data.get("place_query"),
+        clarify=data.get("clarify") if isinstance(data.get("clarify"), dict) else None,
         language=data.get("language") or "en",
     )
 

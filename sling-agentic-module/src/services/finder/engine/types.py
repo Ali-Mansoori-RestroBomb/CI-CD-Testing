@@ -22,10 +22,11 @@ class LocationFrame:
 
 @dataclass
 class TurnUnderstanding:
-    turn_type: str                     # new_search|refine|more|widen|place_question|chit_chat
+    turn_type: str                     # new_search|refine|more|widen|place_question|chit_chat|clarify|explain
     intent: Intent
     location: LocationFrame
     place_query: dict | None = None    # {name, sub_question}
+    clarify: dict | None = None        # {question, chips:[...]} when turn_type == clarify
     language: str = "en"
 
 @dataclass

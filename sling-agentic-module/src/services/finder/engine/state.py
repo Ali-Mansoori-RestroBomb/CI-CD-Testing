@@ -20,15 +20,18 @@ async def load_state(db, sid) -> dict:
     if not doc:
         return {}
     return {"intent": doc.get("intent") or {}, "anchor": doc.get("anchor") or {},
-            "shown": list(doc.get("shown") or [])}
+            "shown": list(doc.get("shown") or []), "last_pick": doc.get("last_pick")}
 
 
-async def save_state(db, sid, device, *, intent, anchor, add_shown) -> None:
+async def save_state(db, sid, device, *, intent, anchor, add_shown, last_pick=None) -> None:
     if not sid:
         return
     try:
-        update = {"$set": {"intent": intent, "anchor": anchor, "device": device,
-                           "updatedAt": datetime.utcnow()}}
+        setd = {"intent": intent, "anchor": anchor, "device": device,
+                "updatedAt": datetime.utcnow()}
+        if last_pick:
+            setd["last_pick"] = last_pick           # slug of the pick — used to explain "why this"
+        update = {"$set": setd}
         if add_shown:
             update["$push"] = {"shown": {"$each": list(add_shown), "$slice": -_SHOWN_CAP}}
         await db.finderenginestate.update_one({"sessionId": sid}, update, upsert=True)

@@ -100,18 +100,47 @@ def _place_facts(doc: dict, sub_question: str | None, language: str = "en") -> s
     return "\n".join(lines) + "\n" + ask + _LANG_LINE.format(lang=language)
 
 
+def _explain_facts(doc: dict, intent: Intent, language: str = "en") -> str:
+    """Why THIS pick fits — grounded in the matched vibe tags, dishes, distance, rating."""
+    attrs = doc.get("attributes") or {}
+    g = (doc.get("sources") or {}).get("google") or {}
+    dishes = doc.get("signatureDishes") or attrs.get("signature_dishes") or []
+    asked = []
+    if intent.occasion:
+        asked.append(f"occasion: {intent.occasion}")
+    if intent.ambience or intent.mood:
+        asked.append("vibe: " + ", ".join((intent.ambience or []) + (intent.mood or [])))
+    if intent.categories:
+        asked.append("craving: " + ", ".join(intent.categories))
+    if intent.dietary:
+        asked.append("diet: " + ", ".join(intent.dietary))
+    lines = [
+        f"You picked: {doc.get('name')} ({doc.get('area') or '—'})",
+        f"The diner asked for — {'; '.join(asked) or 'something nearby'}.",
+        f"This place's vibe tags: ambience {attrs.get('ambience') or '—'}, "
+        f"good for {attrs.get('indian_occasions') or '—'}, crowd {attrs.get('audience') or '—'}.",
+        f"Cuisines: {', '.join(doc.get('cuisines') or []) or '—'} | Rating: {g.get('rating') or doc.get('rating') or '—'} | "
+        f"Distance: {doc.get('distanceKm') or '—'} km | Known for: {', '.join(dishes) or 'not listed'}.",
+        "Explain in 2-3 sentences WHY this is a good fit for what they asked — connect the "
+        "place's real tags/dishes to their request. Be honest if the match is partial.",
+    ]
+    return "\n".join(lines) + _LANG_LINE.format(lang=language)
+
+
 async def stream_voice(result: RankResult, intent: Intent, language: str, memory_hint: str,
-                       place_query: dict | None = None):
+                       place_query: dict | None = None, explain: bool = False):
     from src.orchestrator.ask import sse_event           # reuse SSE helper
     from src.services.finder.llm_client import stream_complete
     is_place = bool(place_query and result.pick and not result.no_match)
-    if is_place:
+    if explain and result.pick:
+        facts = _explain_facts(result.pick, intent, language or "en")
+    elif is_place:
         facts = _place_facts(result.pick, (place_query or {}).get("sub_question"), language or "en")
     else:
         facts = _facts(result, intent, memory_hint or "", language or "en")
     got = False
     try:
-        async for tok in stream_complete(_PERSONA, facts, max_tokens=240 if is_place else 160):
+        async for tok in stream_complete(_PERSONA, facts, max_tokens=240 if (is_place or explain) else 160):
             if tok:
                 got = True
                 yield sse_event("token", {"text": tok})

@@ -81,6 +81,16 @@ def _intent_as_query(intent, area_label=None):
     return StructuredQuery(raw="", cuisine_tokens=list(intent.categories or []), area=area_label)
 
 
+def _intent_from_state(state):
+    """Rebuild an Intent from the stored session intent dict (for explaining a pick)."""
+    from src.services.finder.engine.types import Intent
+    si = state.get("intent") or {}
+    try:
+        return Intent(**{k: v for k, v in si.items() if k in Intent.__dataclass_fields__})
+    except Exception:  # noqa: BLE001
+        return Intent()
+
+
 # ---------------------------------------------------------------------------
 # Progressive radius expansion multipliers (applied to start_radius_km)
 # ---------------------------------------------------------------------------
@@ -120,6 +130,41 @@ async def run_turn(message, history, ctx, device_id, session_id):
         doc = await resolve_venue(db, turn.place_query.get("name") or "")
         res = RankResult(pick=doc, no_match=(doc is None))
         async for ev in stream_voice(res, turn.intent, turn.language, hint, place_query=turn.place_query):
+            yield ev
+        yield sse_event("done", {})
+        return
+
+    # ------------------------------------------------------------------
+    # Branch 1b: clarify — vague planning opener, ask & narrow before any card
+    # ------------------------------------------------------------------
+    if turn.turn_type == "clarify" and turn.clarify:
+        q = turn.clarify.get("question") or "Tell me a bit more — which area, and what's the vibe?"
+        chips = [c for c in (turn.clarify.get("chips") or []) if isinstance(c, str)][:5]
+        yield sse_event("token", {"text": q})
+        if chips:
+            yield sse_event("chips", {"chips": [{"label": c, "value": c} for c in chips]})
+        yield sse_event("done", {})
+        return
+
+    # ------------------------------------------------------------------
+    # Branch 1c: explain — "why this?" about the just-shown pick
+    # ------------------------------------------------------------------
+    if turn.turn_type == "explain":
+        slug = state.get("last_pick")
+        doc = None
+        if slug:
+            try:
+                from src.services.finder.restaurant_detail import get_restaurant
+                doc = await get_restaurant(slug)
+            except Exception:  # noqa: BLE001
+                doc = None
+        if doc is None:
+            yield sse_event("token", {"text": "I haven't shown you a spot yet — tell me what you're in the mood for and I'll pick one."})
+            yield sse_event("done", {})
+            return
+        prior = _intent_from_state(state)
+        res = RankResult(pick=doc, no_match=False)
+        async for ev in stream_voice(res, prior, turn.language, hint, explain=True):
             yield ev
         yield sse_event("done", {})
         return
@@ -196,6 +241,7 @@ async def run_turn(message, history, ctx, device_id, session_id):
         intent=turn.intent.__dict__,
         anchor=anchor.__dict__,
         add_shown=add_shown,
+        last_pick=(add_shown[0] if add_shown else None),   # the pick's slug — for "why this"
     )
 
     # Observe taste memory (best-effort)
