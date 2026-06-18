@@ -1,9 +1,10 @@
 """The LLM brain: understand + route + language, in full context. No keyword routers."""
-import json, logging, re
+import json, logging, os, re
 from src.services.finder.engine.types import TurnUnderstanding, Intent, LocationFrame
 
 log = logging.getLogger(__name__)
-_MODEL = "gpt-4o-mini"
+# Understanding model — env-overridable (FINDER_UNDERSTAND_MODEL), defaults to gpt-5-mini.
+_MODEL = os.environ.get("FINDER_UNDERSTAND_MODEL", "gpt-5-mini")
 _TURN_TYPES = {"new_search", "refine", "more", "widen", "place_question", "chit_chat",
                "clarify", "explain"}
 
@@ -44,18 +45,23 @@ def _sys(grounding: list, vibe: dict | None = None) -> str:
         "EXISTING result already in the state (cheaper/cozier/another area) AND not a new "
         "craving; 'widen' = wider radius; 'place_question' = asking about ONE specifically "
         "NAMED venue; 'chit_chat' = greeting/off-topic. "
-        "'clarify' = the diner opens with a VAGUE PLANNING / HELP request ('help me plan a "
-        "date night', 'suggest something for my anniversary', 'plan an outing with friends') "
-        "but hasn't given enough to recommend WELL — no area beyond GPS, no cuisine, and the "
-        "vibe/budget is unstated. Do NOT dump cards; ask first. "
+        "'clarify' = an OCCASION / PLANNING request on its FIRST turn — a date, anniversary, "
+        "office/colleagues outing, family outing, friends' catch-up, celebration, 'help me "
+        "plan…'. Act like a real concierge: even if they named a cuisine or area, ask ONE "
+        "sharp question for the MOST useful missing detail before recommending, so the pick is "
+        "right. Do NOT dump cards on the opening of a plan. "
         "'explain' = the diner asks WHY the just-shown pick ('why this', 'why that place', "
         "'why did you pick this', 'kyun ye?') — explain the current pick, do not search.\n"
-        "- clarify: when turn_type=='clarify', set clarify={question, chips}. question = ONE "
-        "warm line asking the 1-2 most useful things (usually area + vibe, or area + budget). "
-        "chips = 3-5 short tappable options the diner is likely to pick (e.g. specific nearby "
-        "areas, 'cozy & intimate', 'rooftop', 'fine dining', 'under 1500', 'veg only'). "
-        "Prefer clarify ONLY for genuinely vague planning openers; if the diner already named "
-        "a cuisine or a clear vibe+place, use new_search instead.\n"
+        "- clarify: when turn_type=='clarify', set clarify={question, chips}. Tailor the "
+        "question to the OCCASION and to what's MISSING (don't re-ask what they gave): "
+        "DATE/anniversary -> vibe + budget ('cozy & intimate or lively? roughly what budget?'); "
+        "COLLEAGUES/office -> group size + budget + veg-friendly; FAMILY -> kid-friendly + veg "
+        "+ budget; FRIENDS -> lively-vs-chill + budget. chips = 3-5 concrete tappable options "
+        "(e.g. 'cozy & intimate', 'rooftop', 'lively', 'under 1500', 'under 3000', '4-6 people', "
+        "'pure veg'). IMPORTANT: clarify ONLY ONCE — on the opening of the plan. If the prior "
+        "state already carries the occasion/vibe/budget (the diner is ANSWERING your question), "
+        "route to new_search/refine and actually search. A plain craving ('biryani near me') "
+        "is new_search, never clarify.\n"
         "- intent: {categories[], mood[], ambience[], occasion, audience[], group_size, "
         "budget_lean(value|mid|premium), budget_max_inr, dietary[], open_now, open_after, "
         "plan_day, plan_time}. "
@@ -107,14 +113,33 @@ def _user(message: str, state: dict, gps_present: bool, memory_hint: str) -> str
     }, ensure_ascii=False)
 
 
-def _llm_json(system: str, user: str) -> str:
-    import os
+_IS_REASONING = _MODEL.startswith(("gpt-5", "o1", "o3", "o4"))
+# gpt-5 reasoning effort for the per-message understand call — 'minimal' keeps it fast
+# enough for an interactive concierge while retaining gpt-5 understanding quality.
+_REASONING_EFFORT = os.environ.get("FINDER_UNDERSTAND_EFFORT", "minimal")
+
+
+def _make_llm(key):
     from langchain_openai import ChatOpenAI
+    if _IS_REASONING:
+        # reasoning models: no temperature!=1; cap output via max_completion_tokens;
+        # reasoning_effort drives latency.
+        try:
+            return ChatOpenAI(model=_MODEL, api_key=key, timeout=30, max_retries=1,
+                              reasoning_effort=_REASONING_EFFORT, max_completion_tokens=1200)
+        except Exception:  # noqa: BLE001 — older langchain: pass via model_kwargs
+            return ChatOpenAI(model=_MODEL, api_key=key, timeout=30, max_retries=1,
+                              model_kwargs={"reasoning_effort": _REASONING_EFFORT,
+                                            "max_completion_tokens": 1200})
+    return ChatOpenAI(model=_MODEL, api_key=key, temperature=0, max_tokens=600,
+                      timeout=30, max_retries=1)
+
+
+def _llm_json(system: str, user: str) -> str:
     from langchain_core.messages import SystemMessage, HumanMessage
     from src.config.settings import settings
     key = (getattr(settings, "openai_api_key", None) or os.environ.get("OPENAI_API_KEY"))
-    llm = ChatOpenAI(model=_MODEL, api_key=key, temperature=0, max_tokens=500, timeout=20, max_retries=1)
-    r = llm.invoke([SystemMessage(content=system), HumanMessage(content=user)])
+    r = _make_llm(key).invoke([SystemMessage(content=system), HumanMessage(content=user)])
     return r.content if isinstance(r.content, str) else str(r.content)
 
 
