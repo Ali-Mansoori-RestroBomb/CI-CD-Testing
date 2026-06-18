@@ -65,10 +65,21 @@ async def retrieve(db, anchor, intent, radius_km) -> list[Candidate]:
         from src.services.finder.orchestrator import _is_food_doc
     except Exception:  # noqa: BLE001 — never block retrieval on the import
         _is_food_doc = lambda _d: True
+    # Open-now: when the diner asks about timing, drop places KNOWN to be closed
+    # right now (real IST clock) using sources.google.openHours (72% coverage).
+    # Keep known-open AND unknown-hours (28%) — the voice flags the unverifiable ones.
+    open_filter = bool(intent.open_now or intent.open_after)
+    if open_filter:
+        from src.services.finder.engine.open_hours import is_open_at, now_ist
+        when = now_ist()
     out = []
     async for d in db.finderrestaurants.aggregate(pipeline):
         if not _is_food_doc(d) or not _is_eatery(d):
             continue
+        if open_filter:
+            oh = ((d.get("sources") or {}).get("google") or {}).get("openHours") or {}
+            if is_open_at(oh, when) is False:     # known-closed -> drop; None/True kept
+                continue
         out.append(Candidate(doc=d, distance_km=round((d.get("_dist_m") or 0.0) / 1000.0, 3)))
         if len(out) >= 200:
             break

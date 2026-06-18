@@ -14,12 +14,13 @@ _PERSONA = (
 
 _LANG_LINE = ("\nReply in the diner's language (code: {lang}; 'hi-en' means Hinglish "
               "— mix Hindi+English naturally).")
-# We have NO live opening-hours data, so we can never assert open/closed. When the
-# diner is asking about timing, the voice must say so honestly rather than imply it.
-_TIMING_NOTE = ("\nTIMING: the diner is asking about what's open now / the hour. Live "
-                "opening hours are NOT available to us, so do NOT claim the place is "
-                "open or closed. Be upfront: say you can't verify live timings and they "
-                "should call ahead before heading out (especially late at night).")
+# The diner is asking about timing. We DO filter by Google's listed opening hours,
+# so what's shown should be open now — but listed hours can be stale, so the voice
+# should still nudge a quick call (especially late at night).
+_TIMING_NOTE = ("\nTIMING: the diner asked about what's open now / the hour. We've "
+                "already filtered to places whose listed Google hours say they're open "
+                "right now, so mention it looks open — but listed hours can be outdated, "
+                "so suggest a quick call before heading out, especially late at night.")
 
 
 def _facts(result: RankResult, intent: Intent, memory_hint: str, language: str = "en") -> str:
