@@ -146,6 +146,40 @@ describe('pnl.service — buildPnlPeriod', () => {
   });
 });
 
+describe('pnl.service — buildPnlReport compare', () => {
+  let mongoServer, Order, Restaurant, buildPnlReport;
+  before(async () => {
+    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongoServer.getUri());
+    Order = (await import('../models/Order.js')).default;
+    Restaurant = (await import('../models/Restaurant.js')).default;
+    await Order.init();
+    try { await Order.collection.dropIndex('restaurantId_1_externalVendor_1_externalOrderId_1'); } catch (_) { /* ok */ }
+    ({ buildPnlReport } = await import('./pnl.service.js'));
+  });
+  after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
+  beforeEach(async () => { await Promise.all([Order.deleteMany({}), Restaurant.deleteMany({})]); });
+
+  test('previous period is the equal-length window before from', async () => {
+    const r = await Restaurant.create({ name: 'T', owner: { name: 'O', email: `o${Date.now()}@x.com`, phone: '0000000000', passwordHash: 'x' }, settings: { timezone: 'Asia/Kolkata', gstRatePercent: 0 } });
+    const rid = r._id;
+    // current April: 1000 ; previous March: 600
+    await Order.create({ restaurantId: rid, orderNumber: 'A', status: 'served', orderType: 'counter', createdAt: new Date('2026-04-10T08:00:00Z'), items: [{ name: 'X', quantity: 1, price: 1000 }], subtotal: 1000, total: 1000 });
+    await Order.create({ restaurantId: rid, orderNumber: 'B', status: 'served', orderType: 'counter', createdAt: new Date('2026-03-10T08:00:00Z'), items: [{ name: 'X', quantity: 1, price: 600 }], subtotal: 600, total: 600 });
+    const rep = await buildPnlReport(rid, '2026-04-01', '2026-04-30', { compare: true });
+    assert.equal(Math.round(rep.current.netSales), 1000);
+    assert.equal(Math.round(rep.previous.netSales), 600);
+    assert.equal(Math.round(rep.deltas.netSales), 400);
+  });
+
+  test('no compare → previous and deltas are null', async () => {
+    const r = await Restaurant.create({ name: 'T2', owner: { name: 'O2', email: `o2${Date.now()}@x.com`, phone: '1111111111', passwordHash: 'y' }, settings: { timezone: 'Asia/Kolkata', gstRatePercent: 0 } });
+    const rep = await buildPnlReport(r._id, '2026-04-01', '2026-04-30', { compare: false });
+    assert.equal(rep.previous, null);
+    assert.equal(rep.deltas, null);
+  });
+});
+
 describe('pnl.service — computeRecipeCogs', () => {
   let mongoServer, StockLog, Ingredient, computeRecipeCogs;
   before(async () => {

@@ -102,6 +102,12 @@ function pct(numerator, denominator) {
   return Math.round((numerator / denominator) * 1000) / 10; // 1 decimal place
 }
 
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+function ymd(date) {
+  return date.toISOString().slice(0, 10);
+}
+
 export async function buildPnlPeriod(restaurantId, fromYmd, toYmd) {
   const restaurant = await Restaurant.findById(restaurantId).lean();
   if (!restaurant) throw new Error('Restaurant not found');
@@ -142,4 +148,27 @@ export async function buildPnlPeriod(restaurantId, fromYmd, toYmd) {
     },
     recipeCogs: recipe ? { theoretical: recipe.theoretical, variance: recipe.theoretical - cogs } : null,
   };
+}
+
+export async function buildPnlReport(restaurantId, fromYmd, toYmd, { compare = false } = {}) {
+  const current = await buildPnlPeriod(restaurantId, fromYmd, toYmd);
+  if (!compare) return { current, previous: null, deltas: null };
+
+  // Equal-length window ending the day before `from`.
+  const fromMs = Date.parse(`${fromYmd}T00:00:00Z`);
+  const toMs = Date.parse(`${toYmd}T00:00:00Z`);
+  const lenDays = Math.round((toMs - fromMs) / MS_PER_DAY); // inclusive-day span
+  const prevTo = new Date(fromMs - MS_PER_DAY);
+  const prevFrom = new Date(prevTo.getTime() - lenDays * MS_PER_DAY);
+  const previous = await buildPnlPeriod(restaurantId, ymd(prevFrom), ymd(prevTo));
+
+  const deltas = {
+    netSales: current.netSales - previous.netSales,
+    cogs: current.cogs - previous.cogs,
+    grossProfit: current.grossProfit - previous.grossProfit,
+    labour: current.labour - previous.labour,
+    operating: current.operating - previous.operating,
+    netProfit: current.netProfit - previous.netProfit,
+  };
+  return { current, previous, deltas };
 }
