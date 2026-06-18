@@ -12,12 +12,24 @@ _PERSONA = (
 )
 
 
+_LANG_LINE = ("\nReply in the diner's language (code: {lang}; 'hi-en' means Hinglish "
+              "— mix Hindi+English naturally).")
+# We have NO live opening-hours data, so we can never assert open/closed. When the
+# diner is asking about timing, the voice must say so honestly rather than imply it.
+_TIMING_NOTE = ("\nTIMING: the diner is asking about what's open now / the hour. Live "
+                "opening hours are NOT available to us, so do NOT claim the place is "
+                "open or closed. Be upfront: say you can't verify live timings and they "
+                "should call ahead before heading out (especially late at night).")
+
+
 def _facts(result: RankResult, intent: Intent, memory_hint: str, language: str = "en") -> str:
+    timing = _TIMING_NOTE if (intent.open_now or intent.open_after) else ""
+    lang = _LANG_LINE.format(lang=language)
     if result.no_match:
         asked = (intent.categories or intent.mood or ["that"])[0]
         base = (f"No genuinely matching '{asked}' place was found near the diner. Be honest "
                 f"and offer to widen the search or try something else. Diner taste: {memory_hint}")
-        return base + f"\nReply in the diner's language (code: {language}; 'hi-en' means Hinglish — mix Hindi+English naturally)."
+        return base + timing + lang
     p = result.pick or {}
     dishes = p.get("signatureDishes") or (p.get("attributes") or {}).get("signature_dishes") or []
     base = (
@@ -28,7 +40,7 @@ def _facts(result: RankResult, intent: Intent, memory_hint: str, language: str =
         f"Signature dishes: {', '.join(dishes) or '—'}\n"
         f"Diner taste (reference naturally only if it fits): {memory_hint}"
     )
-    return base + f"\nReply in the diner's language (code: {language}; 'hi-en' means Hinglish — mix Hindi+English naturally)."
+    return base + timing + lang
 
 
 def chips(result: RankResult, intent: Intent) -> list[dict]:
@@ -42,8 +54,8 @@ def chips(result: RankResult, intent: Intent) -> list[dict]:
         php = (result.pick or {}).get("perHeadInr")
         val = f"something cheaper than {int(php)}" if isinstance(php, (int, float)) and php > 0 else "something cheaper"
         cs.append({"label": "cheaper", "value": val})
-    if not intent.open_now:
-        cs.append({"label": "open now", "value": "open now"})
+    # NOTE: no "open now" chip — we have no opening-hours data, so it would imply a
+    # filter we can't honor.
     cs.append({"label": "a bit further", "value": "widen the search"})
     return cs
 
