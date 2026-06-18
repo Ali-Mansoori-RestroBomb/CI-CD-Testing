@@ -35,6 +35,9 @@ const OrderItemSchema = new Schema({
   source: { type: String, enum: ['manual', 'upsell', 'checkout_upsell', 'reorder', 'mood', 'waiter'], default: 'manual' },
   /** Cafe KDS: prepared quantity so far (when === quantity, line is done). */
   preparedQty: { type: Number, default: 0 },
+  /** Cafe/QSR per-item serve (handed to customer). Order flips to 'served' when all non-voided items are served. */
+  served: { type: Boolean, default: false },
+  servedAt: { type: Date },
   isCombo: { type: Boolean, default: false },
   comboTemplateId: { type: Schema.Types.ObjectId },
   comboSelections: { type: [ComboSelectionSchema], default: undefined },
