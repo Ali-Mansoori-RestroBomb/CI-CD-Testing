@@ -62,5 +62,24 @@ async def stream_voice(result: RankResult, intent: Intent, language: str, memory
         yield sse_event("token", {"text": (f"{name} looks like your spot." if name
                                             else "Couldn't find a match nearby — want me to widen?")})
     if not result.no_match and result.pick:
-        yield sse_event("card", {"pick": result.pick, "backups": result.alternatives})
+        yield sse_event("card", {"pick": _public_card(result.pick),
+                                 "backups": [_public_card(d) for d in (result.alternatives or [])]})
     yield sse_event("chips", {"chips": chips(result, intent)})
+
+
+def _public_card(doc: dict) -> dict:
+    """Shape a raw Mongo doc into the JSON-safe public card the PWA expects (drops
+    the ObjectId `_id`/`_dist_m`, adds slug/photo/bookingUrls/whyLine/distanceKm).
+    Reuses the canonical `_to_out` shaper; falls back to a minimal safe subset."""
+    try:
+        from src.services.finder.orchestrator import _to_out
+        out = _to_out(doc).model_dump()
+        if doc.get("distanceKm") is not None:
+            out["distanceKm"] = doc["distanceKm"]
+        return out
+    except Exception as e:  # noqa: BLE001
+        log.warning("_public_card shaping failed, minimal fallback: %s", e)
+        keep = ("name", "area", "cuisines", "priceBand", "perHeadInr", "distanceKm")
+        safe = {k: doc.get(k) for k in keep}
+        safe["slug"] = doc.get("finderSlug") or doc.get("slug")
+        return safe
