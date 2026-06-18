@@ -42,12 +42,14 @@ async def resolve_anchor(frame: LocationFrame, gps, *, geocode=None) -> SearchAn
     geocode = geocode or _default_geocode
     glat, glng = gps if gps else (None, None)
 
-    if frame.mode in ("here", "unspecified"):
+    # A named place ALWAYS means "there" — the brain sometimes leaves mode='here' while
+    # still extracting place_name ('cozy spot in bandra'); honour the named place.
+    if frame.mode in ("here", "unspecified") and not frame.place_name:
         if glat is not None and glng is not None:
             return SearchAnchor(glat, glng, "here", HERE_START_KM, HERE_MAX_KM, label="near you")
         return None  # no GPS -> caller asks for an area
 
-    # mode == "there"
+    # there (or here-with-a-named-place)
     if frame.place_name:
         coords = await geocode(frame.place_name)
         if coords:
