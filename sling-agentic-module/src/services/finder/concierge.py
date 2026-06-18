@@ -208,7 +208,10 @@ async def run_concierge(message, history, context, device_id, session_id):
     from src.services.finder.landmarks import (
         plan_landmark_turn, nearest_of_category, CATEGORY_LABEL,
     )
-    _lm = plan_landmark_turn(message, history, _ctx0.get("lat"), _ctx0.get("lng"))
+    # "widen the search" is a control phrase, not a landmark — don't let the
+    # gazetteer falsely match it ("Which beach?"); let it reach the v2 widen path.
+    _lm = None if _is_widen(message) else plan_landmark_turn(
+        message, history, _ctx0.get("lat"), _ctx0.get("lng"))
     if _lm and _lm["type"] == "ask" and _lm["options"]:
         yield sse_event("token", {"text": f"Which {_lm['label']}? Here are the closest to you:"})
         yield sse_event("chips", {"chips": [f"near {n}" for n in _lm["options"]]})
@@ -582,6 +585,15 @@ def _weak_match_note(intent, card: dict) -> str:
     )
 
 
+def _is_widen(message: str) -> bool:
+    """True when the diner tapped/typed a 'widen the search' intent — we then
+    re-run their LAST query with the geo cap relaxed (trip-tier), instead of
+    parsing 'widen the search' as a fresh (vague) query."""
+    m = (message or "").strip().lower()
+    return ("widen" in m) or m in {"look further", "search wider",
+                                    "look a bit further out", "further out"}
+
+
 def _is_off_category(intent, pick: dict) -> bool:
     """True when the diner asked for a specific food/cuisine and the pick does NOT
     serve it (the existing weak-match note fires). Empty note → matches (or no food
@@ -841,9 +853,14 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     # under 1500" that merely contains a mood word ('lively'/'cozy') matching a
     # refine pattern. Gate on length so fresh vibe tiles aren't mistaken for
     # refinements of the previous (different-area) search.
+    # "widen the search" re-runs the LAST query with the geo cap relaxed — NOT a
+    # fresh parse of the words "widen the search" (which would clarify/ask vibe).
+    _do_widen = bool(prev) and _is_widen(message)
     _is_follow = _sess.is_followup(message, signals) and len(message.split()) <= 4
     _continued = bool(prev and (last_asked or _is_follow))
-    if _continued:
+    if _do_widen:
+        intent = prev
+    elif _continued:
         intent = _sess.merge_with_previous(fresh, prev, signals) if _is_follow else _accumulate(prev, fresh)
     else:
         intent = fresh
@@ -858,13 +875,15 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     # → the search then loses the area entirely and returns a wrong-area pick. So
     # when no area was parsed, try the whole message as an area name.
     from src.services.finder.locations import resolve_location, known_areas
+    # Skip area-recovery when widening: the message is "widen the search", not an
+    # area — resolving it would otherwise match a bogus place ("Which beach?").
     try:
         _ka = await known_areas()
         # "near me"/"nearby" etc. are NOT areas — resolving the whole message can
         # otherwise pick up "near" as a bogus area, which then filters the search
         # to garbage. Guard the recovery against these junk tokens.
         _JUNK_AREA = {"near", "near me", "nearby", "me", "around", "around me", "here"}
-        if not getattr(intent, "area", None):
+        if not _do_widen and not getattr(intent, "area", None):
             rm = resolve_location(message, _ka)
             if rm.get("status") == "resolved" and rm["area"].strip().lower() not in _JUNK_AREA:
                 intent.area = rm["area"]
@@ -895,9 +914,11 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     if intent_changed:
         last_asked = None  # a fresh intent resets the clarify memory
 
-    plan = decide_turn(intent, message=message, has_coords=has_coords,
-                       clarify_count=clarify_count, last_asked=last_asked,
-                       is_refine=_continued)
+    # When widening, go straight to ANSWER on the prior intent (skip clarify).
+    plan = {"mode": "ANSWER"} if _do_widen else decide_turn(
+        intent, message=message, has_coords=has_coords,
+        clarify_count=clarify_count, last_asked=last_asked,
+        is_refine=_continued)
 
     if plan["mode"] == "CHAT":
         # No sentinel, no `done` → run_concierge falls through to the LLM loop
@@ -938,14 +959,22 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
         lat=ctx.get("lat"), lng=ctx.get("lng"),
         result_band=band, rotate_seed=seed,
         dietary=intent.dietary_strict, avoid_allergens=getattr(intent, "avoid_allergens", None),
-        exclude_slugs=_excl,
+        exclude_slugs=_excl, widen=_do_widen,
     )
     if not full.get("pick"):
-        yield sse_event("token", {"text": "Hmm, nothing nailed that — want me to widen the search?"})
-        yield sse_event("chips", {"chips": [
-            {"label": "widen it", "value": "show me more options"},
-            {"label": "near me", "value": "near me"}]})
+        if _do_widen:
+            yield sse_event("token", {"text": "Even casting a wider net, nothing nailed that — want to try something else?"})
+            _np_chips = [{"label": "something else", "value": "a different one"}]
+        else:
+            yield sse_event("token", {"text": "Hmm, nothing nailed that — want me to widen the search?"})
+            _np_chips = [{"label": "widen the search", "value": "widen the search"},
+                         {"label": "something else", "value": "a different one"}]
+        yield sse_event("chips", {"chips": _np_chips})
         if session_id:
+            try:
+                await _sess.append_to_session(session_id, device_id, message, intent, None)
+            except Exception:  # noqa: BLE001
+                pass
             await _sess.update_session_state(session_id, clarifyCount=0, lastAskedAxis=None)
         yield sse_event("done", {})
         yield {"event": "__v2_done__"}
@@ -959,12 +988,24 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     if _is_off_category(intent, _pick):
         _asked = (getattr(intent, "cuisine_tokens", None) or
                   getattr(intent, "signature_dish_tokens", None) or ["that"])[0]
-        yield sse_event("token", {"text":
-            f"Couldn't find a proper {_asked} spot right by you — want me to widen the search a bit?"})
-        yield sse_event("chips", {"chips": [
-            {"label": "widen the search", "value": "widen the search"},
-            {"label": "something else", "value": "a different one"}]})
+        if _do_widen:
+            # already cast wide (trip-tier) and still nothing — don't loop the offer
+            yield sse_event("token", {"text":
+                f"Even casting a wider net I couldn't find a proper {_asked} spot — want to try something else?"})
+            _ov_chips = [{"label": "something else", "value": "a different one"}]
+        else:
+            yield sse_event("token", {"text":
+                f"Couldn't find a proper {_asked} spot right by you — want me to widen the search a bit?"})
+            _ov_chips = [{"label": "widen the search", "value": "widen the search"},
+                         {"label": "something else", "value": "a different one"}]
+        yield sse_event("chips", {"chips": _ov_chips})
         if session_id:
+            # SAVE the query so a 'widen the search' tap can re-run THIS intent
+            # (wider). Without this the next turn has no prior query to widen.
+            try:
+                await _sess.append_to_session(session_id, device_id, message, intent, None)
+            except Exception:  # noqa: BLE001
+                pass
             await _sess.update_session_state(session_id, clarifyCount=0, lastAskedAxis=None)
         yield sse_event("done", {})
         yield {"event": "__v2_done__"}
