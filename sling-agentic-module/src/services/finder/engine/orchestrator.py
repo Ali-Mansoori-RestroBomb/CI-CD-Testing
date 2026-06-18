@@ -91,6 +91,22 @@ def _intent_from_state(state):
         return Intent()
 
 
+async def _anchor_with_continuity(turn, gps, state):
+    """A named place overrides; when the diner mentions NO location (unspecified),
+    reuse the prior anchor so the search stays put across refinements ('romantic'
+    after 'date night in juhu' stays in Juhu). Falls back to GPS."""
+    from src.services.finder.engine.types import SearchAnchor
+    loc = turn.location
+    if loc.place_name or loc.mode == "there":
+        return await resolve_anchor(loc, gps)
+    saved = state.get("anchor") or {}
+    if loc.mode == "unspecified" and saved.get("lat") is not None and saved.get("lng") is not None:
+        return SearchAnchor(saved["lat"], saved["lng"], saved.get("mode") or "here",
+                            saved.get("start_radius_km") or 1.5, saved.get("max_radius_km") or 7.0,
+                            label=saved.get("label"))
+    return await resolve_anchor(loc, gps)
+
+
 # ---------------------------------------------------------------------------
 # Progressive radius expansion multipliers (applied to start_radius_km)
 # ---------------------------------------------------------------------------
@@ -138,6 +154,11 @@ async def run_turn(message, history, ctx, device_id, session_id):
     # Branch 1b: clarify — vague planning opener, ask & narrow before any card
     # ------------------------------------------------------------------
     if turn.turn_type == "clarify" and turn.clarify:
+        # remember the partial request (occasion/vibe + any named location) so the
+        # diner's answer continues it instead of starting over
+        anc = await _anchor_with_continuity(turn, gps, state)
+        await save_state(db, session_id, device_id, intent=turn.intent.__dict__,
+                         anchor=(anc.__dict__ if anc else (state.get("anchor") or {})), add_shown=[])
         q = turn.clarify.get("question") or "Tell me a bit more — which area, and what's the vibe?"
         chips = [c for c in (turn.clarify.get("chips") or []) if isinstance(c, str)][:5]
         yield sse_event("token", {"text": q})
@@ -182,7 +203,7 @@ async def run_turn(message, history, ctx, device_id, session_id):
     # ------------------------------------------------------------------
     # Branch 3: search (new_search / refine / more / widen)
     # ------------------------------------------------------------------
-    anchor = await resolve_anchor(turn.location, gps)
+    anchor = await _anchor_with_continuity(turn, gps, state)
 
     if anchor is None:
         # No GPS + no named area — ask the diner

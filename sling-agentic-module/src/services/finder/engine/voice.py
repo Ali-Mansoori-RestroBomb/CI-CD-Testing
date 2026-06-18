@@ -26,11 +26,17 @@ _TIMING_NOTE = ("\nTIMING: the diner asked about what's open now / the hour. We'
 def _facts(result: RankResult, intent: Intent, memory_hint: str, language: str = "en") -> str:
     timing = _TIMING_NOTE if (intent.open_now or intent.open_after) else ""
     lang = _LANG_LINE.format(lang=language)
+    # Taste is a SOFT discovery nudge only — when the diner has an explicit ask
+    # (cuisine/occasion/vibe/diet), do NOT mention their general taste (it caused
+    # 'health food' to bleed into a date-night answer).
+    explicit = bool(intent.categories or intent.occasion or intent.ambience
+                    or intent.audience or intent.dietary)
+    taste = "" if explicit else f"\nDiner's usual taste (reference only if it genuinely fits): {memory_hint}"
     if result.no_match:
         asked = (intent.categories or intent.mood or ["that"])[0]
         base = (f"No genuinely matching '{asked}' place was found near the diner. Be honest "
-                f"and offer to widen the search or try something else. Diner taste: {memory_hint}")
-        return base + timing + lang
+                f"and offer to widen the search or try something else.")
+        return base + taste + timing + lang
     p = result.pick or {}
     dishes = p.get("signatureDishes") or (p.get("attributes") or {}).get("signature_dishes") or []
     base = (
@@ -38,10 +44,9 @@ def _facts(result: RankResult, intent: Intent, memory_hint: str, language: str =
         f"Cuisines: {', '.join(p.get('cuisines') or []) or '—'}\n"
         f"Rating: {(p.get('google') or {}).get('rating') or p.get('rating') or '—'}\n"
         f"Distance: {p.get('distanceKm') or '—'} km\n"
-        f"Signature dishes: {', '.join(dishes) or '—'}\n"
-        f"Diner taste (reference naturally only if it fits): {memory_hint}"
+        f"Signature dishes: {', '.join(dishes) or '—'}"
     )
-    return base + timing + lang
+    return base + taste + timing + lang
 
 
 def chips(result: RankResult, intent: Intent) -> list[dict]:
