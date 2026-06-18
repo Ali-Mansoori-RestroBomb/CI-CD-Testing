@@ -193,6 +193,25 @@ const RestaurantSchema = new Schema(
       expenses: {
         approvalThreshold: { type: Number, default: 2000 },
       },
+      charges: {
+        type: [{
+          _id: false,
+          name: { type: String, required: true },
+          type: { type: String, enum: ['flat', 'percent'], default: 'flat' },
+          value: { type: Number, required: true },
+          autoApplyTo: { type: String, enum: ['none', 'takeaway', 'delivery', 'all'], default: 'none' },
+          enabled: { type: Boolean, default: true },
+        }],
+        default: [],
+      },
+      billLayout: {
+        showLogo: { type: Boolean, default: true },
+        showGSTIN: { type: Boolean, default: true },
+        showCustomerInfo: { type: Boolean, default: true },
+        showCharges: { type: Boolean, default: true },
+        showRoundOff: { type: Boolean, default: true },
+        customFooter: { type: String, default: '' },
+      },
     },
     onboarding: {
       phase: {

@@ -137,7 +137,26 @@ export async function patchMe(req, res, next) {
       else if (req.body.segment === null) updates.segment = null;
     }
     if (req.body.settings && typeof req.body.settings === 'object') {
-      updates.settings = { ...(current?.settings || {}), ...req.body.settings };
+      const incoming = { ...req.body.settings };
+      if (Array.isArray(incoming.charges)) {
+        incoming.charges = incoming.charges
+          .filter((c) => c && typeof c.name === 'string' && c.name.trim()
+            && ['flat', 'percent'].includes(c.type) && Number.isFinite(Number(c.value)))
+          .map((c) => ({
+            name: c.name.trim(), type: c.type, value: Number(c.value),
+            autoApplyTo: ['none', 'takeaway', 'delivery', 'all'].includes(c.autoApplyTo) ? c.autoApplyTo : 'none',
+            enabled: c.enabled !== false,
+          }));
+      }
+      if (incoming.billLayout && typeof incoming.billLayout === 'object') {
+        const bl = incoming.billLayout; const out = {};
+        for (const k of ['showLogo', 'showGSTIN', 'showCustomerInfo', 'showCharges', 'showRoundOff']) {
+          if (typeof bl[k] === 'boolean') out[k] = bl[k];
+        }
+        if (typeof bl.customFooter === 'string') out.customFooter = bl.customFooter.slice(0, 200);
+        incoming.billLayout = { ...(current?.settings?.billLayout || {}), ...out };
+      }
+      updates.settings = { ...(current?.settings || {}), ...incoming };
       if (updates.settings.deliveryEnabled === true && !hasPlanFeature(current, 'delivery')) {
         updates.settings.deliveryEnabled = false;
       }
