@@ -59,3 +59,14 @@ def test_retrieve_ands_category_into_geonear_query():
     asyncio.run(retrieve(db, a, Intent(categories=["health food restaurant"]), 3.0))
     geonear = [s for s in db.finderrestaurants.captured if "$geoNear" in s][0]["$geoNear"]
     assert "cuisines" in str(geonear["query"])                      # category pushed into the geo query
+
+
+def test_is_eatery_filters_non_food():
+    from src.services.finder.engine.retrieve import _is_eatery
+    assert _is_eatery({"cuisines": ["Fast food restaurant"]})
+    assert _is_eatery({"cuisines": ["Cake shop"]})
+    assert _is_eatery({"cuisines": ["Gift shop", "Cafe"]})      # mixed -> the food tag wins
+    assert _is_eatery({"cuisines": []})                          # unknown -> keep
+    assert not _is_eatery({"cuisines": ["Gift shop"]})          # the live bug: gift shop
+    assert not _is_eatery({"cuisines": ["Beauty salon"]})
+    assert not _is_eatery({"cuisines": ["Gym"]})
