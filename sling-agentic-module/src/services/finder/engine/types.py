@@ -4,8 +4,9 @@ from dataclasses import dataclass, field
 class Intent:
     categories: list[str] = field(default_factory=list)
     mood: list[str] = field(default_factory=list)
-    ambience: list[str] = field(default_factory=list)
-    occasion: str | None = None
+    ambience: list[str] = field(default_factory=list)   # catalog ambience tags (cozy/romantic/lively/...)
+    occasion: str | None = None                          # catalog occasion tag (first_date/family_with_elders/...)
+    audience: list[str] = field(default_factory=list)    # catalog audience tags (couples/families/large_groups/...)
     group_size: int | None = None
     budget_lean: str | None = None
     budget_max_inr: int | None = None

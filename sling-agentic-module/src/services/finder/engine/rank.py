@@ -1,5 +1,16 @@
-"""Multi-dimensional relevance gate + deterministic ranking + freshness."""
+"""Multi-dimensional relevance gate + deterministic ranking + freshness.
+
+Cuisine is the hard gate (when expressed). Vibe (mood/ambience/occasion/audience) is
+a strong RANKING signal rather than a hard gate — the enrichment tags cover ~1/3 of
+the catalog, so gating on them would wrongly empty out results; instead a genuine vibe
+match outranks raw proximity, so a cozy/romantic spot a bit further beats a closer
+generic one, while places with no tags stay eligible as fallback.
+"""
 from src.services.finder.engine.types import RankResult
+
+
+def _lower_set(xs) -> set:
+    return {str(x).lower() for x in (xs or []) if str(x).strip()}
 
 
 def _text(doc) -> str:
@@ -11,29 +22,41 @@ def _text(doc) -> str:
     return " ".join(parts).lower()
 
 
+def vibe_score(doc, intent) -> float:
+    """0..1 overlap of the diner's vibe tags with the doc's enrichment tags. Averaged
+    across the dimensions the diner actually expressed (ambience, occasion, audience)."""
+    attrs = doc.get("attributes") or {}
+    d_amb, d_aud = _lower_set(attrs.get("ambience")), _lower_set(attrs.get("audience"))
+    d_occ = _lower_set(attrs.get("indian_occasions"))
+    i_amb = _lower_set((intent.ambience or []) + (intent.mood or []))
+    i_aud = _lower_set(intent.audience)
+    i_occ = {intent.occasion.lower()} if intent.occasion else set()
+    total = 0.0
+    dims = 0
+    if i_amb:
+        dims += 1
+        total += len(i_amb & d_amb) / len(i_amb)
+    if i_occ:
+        dims += 1
+        total += 1.0 if (i_occ & d_occ) else 0.0
+    if i_aud:
+        dims += 1
+        total += len(i_aud & d_aud) / len(i_aud)
+    return (total / dims) if dims else 0.0
+
+
+def _vibe_expressed(intent) -> bool:
+    return bool(intent.ambience or intent.mood or intent.audience or intent.occasion)
+
+
 def relevant(cand, intent) -> bool:
     doc = cand.doc
     hay = _text(doc)
-    dims_expressed = False
-    # cuisine / dish
+    # cuisine / dish is the only HARD gate (vibe is sparse -> ranked, not gated)
     cats = [c.lower() for c in (intent.categories or [])]
     if cats:
-        dims_expressed = True
-        if not any(c in hay for c in cats):
-            return False
-    # vibe / mood / ambience / occasion
-    vibe = [v.lower() for v in (intent.mood or []) + (intent.ambience or [])]
-    if intent.occasion:
-        vibe.append(intent.occasion.lower())
-    if vibe:
-        dims_expressed = True
-        if not any(v in hay for v in vibe):
-            return False
-    # budget gate (price band lean) — soft, handled in score; a hard cap is in retrieve
-    if not dims_expressed:
-        # pure-discovery: any real eatery passes (non-food already excluded upstream)
-        return True
-    return True
+        return any(c in hay for c in cats)
+    return True   # pure-discovery or vibe-only: eligible; vibe_score sorts the slate
 
 
 def score_one(cand, intent) -> float:
@@ -41,13 +64,12 @@ def score_one(cand, intent) -> float:
     proximity = 1.0 / (1.0 + cand.distance_km)                 # nearer is higher
     rating = float((doc.get("google") or {}).get("rating") or doc.get("rating") or 0.0)
     quality = rating / 5.0
-    # quality-over-volume: a small bump capped so famous high-volume don't dominate
-    fit = 0.0
-    hay = _text(doc)
-    for v in (intent.mood or []) + (intent.ambience or []):
-        if v.lower() in hay:
-            fit += 0.1
-    return round(0.6 * proximity + 0.3 * quality + min(fit, 0.3), 6)
+    if _vibe_expressed(intent):
+        # vibe-led: a real vibe match outranks raw proximity; proximity/quality break ties
+        vs = vibe_score(doc, intent)
+        return round(0.5 * vs + 0.32 * proximity + 0.18 * quality, 6)
+    # discovery: nearest well-loved
+    return round(0.62 * proximity + 0.30 * quality + 0.08 * vibe_score(doc, intent), 6)
 
 
 def rank(candidates, intent, shown) -> RankResult:

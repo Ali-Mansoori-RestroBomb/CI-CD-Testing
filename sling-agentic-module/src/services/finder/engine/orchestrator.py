@@ -35,6 +35,23 @@ async def _grounding() -> list:
     return _grounding_cache
 
 
+_vibe_cache = None
+
+
+async def _vibe() -> dict:
+    """Catalog vibe vocabularies (ambience/audience/occasions) for the brain to map
+    a diner's vibe onto. Best-effort; {} on failure. Module-cached."""
+    global _vibe_cache
+    if _vibe_cache is None:
+        try:
+            from src.services.finder.intent_grounding import vibe_tags
+            from src.services.finder.coverage import _db
+            _vibe_cache = await vibe_tags(_db())
+        except Exception:
+            _vibe_cache = {}
+    return _vibe_cache
+
+
 async def _load_state(db, sid) -> dict:
     return await _state.load_state(db, sid)
 
@@ -93,7 +110,8 @@ async def run_turn(message, history, ctx, device_id, session_id):
     gps_present = gps_lat is not None and gps_lng is not None
 
     grounding = await _grounding()
-    turn = understand_turn(message, state, gps_present, hint, grounding)
+    vibe = await _vibe()
+    turn = understand_turn(message, state, gps_present, hint, grounding, vibe)
 
     # ------------------------------------------------------------------
     # Branch 1: named-place question

@@ -7,7 +7,30 @@ _MODEL = "gpt-4o-mini"
 _TURN_TYPES = {"new_search", "refine", "more", "widen", "place_question", "chit_chat"}
 
 
-def _sys(grounding: list) -> str:
+def _vibe_block(vibe: dict | None) -> str:
+    if not vibe:
+        return ""
+    amb = ", ".join((vibe.get("ambience") or [])[:30])
+    aud = ", ".join((vibe.get("audience") or [])[:20])
+    occ = ", ".join((vibe.get("occasions") or [])[:30])
+    if not (amb or aud or occ):
+        return ""
+    return (
+        "\nVIBE MAPPING — when the diner expresses a mood / occasion / who they're with, "
+        "map it onto the catalog's REAL vibe tags below (use the exact tag strings, and "
+        "EXPAND generously to every tag that fits the vibe):\n"
+        f"- `ambience` (list) from these: {amb}. e.g. 'cozy'/'romantic date' -> "
+        "[cozy, romantic, quiet, classy]; 'lively'/'fun night' -> [lively, fun, trendy].\n"
+        f"- `occasion` (ONE tag) from these: {occ}. e.g. date/anniversary -> first_date or "
+        "anniversary_couple; with parents/family -> family_with_elders; with friends -> "
+        "casual_friends_catchup; office/work lunch -> office_lunch.\n"
+        f"- `audience` (list) from these: {aud}. e.g. a date -> [couples]; family -> "
+        "[families]; friends/group -> [large_groups]; solo work -> [young_professionals].\n"
+        "Leave these empty when the diner expresses no vibe/occasion.\n"
+    )
+
+
+def _sys(grounding: list, vibe: dict | None = None) -> str:
     cats = ", ".join(grounding[:60]) if grounding else ""
     return (
         "You are the brain of a Mumbai restaurant chat concierge. Read the FULL "
@@ -22,7 +45,7 @@ def _sys(grounding: list) -> str:
         "'widen' = search a wider radius; 'place_question' = asking about ONE specifically "
         "NAMED venue (a real place name in the message) — NOT for a generic ask; "
         "'chit_chat' = greeting/meta/off-topic.\n"
-        "- intent: {categories[], mood[], ambience[], occasion, group_size, "
+        "- intent: {categories[], mood[], ambience[], occasion, audience[], group_size, "
         "budget_lean(value|mid|premium), budget_max_inr, dietary[], open_now, open_after}. "
         "On refine/more/widen, MERGE with the prior intent in the state. dietary ONLY "
         "if explicitly stated (veg/jain/vegan/non-veg/eggless/halal) — NEVER infer it.\n"
@@ -47,6 +70,7 @@ def _sys(grounding: list) -> str:
         "restaurant']. Only use a category NOT in the list if truly nothing fits. "
         "Leave categories empty ONLY for pure-discovery ('surprise me', 'good food').\n"
         f"Catalog categories (use these exact strings): {cats}.\n"
+        + _vibe_block(vibe) +
         "Output ONLY the JSON object."
     )
 
@@ -88,6 +112,7 @@ def _to_turn(data: dict) -> TurnUnderstanding:
         mood=_as_list(ti.get("mood")),
         ambience=_as_list(ti.get("ambience")),
         occasion=ti.get("occasion"),
+        audience=_as_list(ti.get("audience")),
         group_size=ti.get("group_size"),
         budget_lean=ti.get("budget_lean"),
         budget_max_inr=ti.get("budget_max_inr"),
@@ -134,9 +159,9 @@ def _rules_fallback(message: str, state: dict) -> TurnUnderstanding:
     return TurnUnderstanding(turn_type=tt, intent=intent, location=LocationFrame(mode="here"))
 
 
-def understand_turn(message, state, gps_present, memory_hint, grounding) -> TurnUnderstanding:
+def understand_turn(message, state, gps_present, memory_hint, grounding, vibe=None) -> TurnUnderstanding:
     try:
-        raw = _llm_json(_sys(grounding or []), _user(message, state or {}, gps_present, memory_hint))
+        raw = _llm_json(_sys(grounding or [], vibe), _user(message, state or {}, gps_present, memory_hint))
         data = _extract_json(raw)
         if data is None:
             return _rules_fallback(message, state or {})

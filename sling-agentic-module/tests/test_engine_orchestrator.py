@@ -13,6 +13,7 @@ def _events(gen):
 
 def _stub_all(monkeypatch, turn, anchor, result):
     monkeypatch.setattr(O, "_grounding", lambda: _aw([]))
+    monkeypatch.setattr(O, "_vibe", lambda: _aw({}))
     monkeypatch.setattr(O, "_load_state", lambda db, sid: _aw({}))
     monkeypatch.setattr(O, "_taste_hint", lambda db, dev: _aw(""))
     monkeypatch.setattr(O, "understand_turn", lambda *a, **k: turn)

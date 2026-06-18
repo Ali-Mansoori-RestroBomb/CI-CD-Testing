@@ -1,4 +1,4 @@
-from src.services.finder.engine.rank import relevant, rank
+from src.services.finder.engine.rank import relevant, rank, vibe_score, score_one
 from src.services.finder.engine.types import Candidate, Intent
 
 def _c(name, cuisines, dist, **extra):
@@ -15,10 +15,22 @@ def test_cuisine_gate_drops_offcategory():
     assert relevant(HEALTH, intent) is True
     assert relevant(BAR, intent) is False        # bar is not health food
 
-def test_vibe_gate_uses_ambience():
+def test_vibe_is_ranked_not_gated():
+    # vibe no longer hard-gates (tags are sparse) — both pass, but the cozy place
+    # scores higher for a cozy intent, so it ranks first.
     intent = Intent(mood=["cozy", "romantic"])
-    assert relevant(COZY, intent) is True
-    assert relevant(BAR, intent) is False        # loud bar fails cozy/romantic
+    assert relevant(COZY, intent) is True and relevant(BAR, intent) is True
+    assert vibe_score(COZY.doc, intent) > vibe_score(BAR.doc, intent)
+    r = rank([BAR, COZY], intent, shown=set())
+    assert r.pick["name"] == "Cozy Cafe"         # cozy match outranks the closer bar
+
+def test_vibe_score_matches_ambience_occasion_audience():
+    doc = {"attributes": {"ambience": ["cozy", "romantic"], "audience": ["couples"],
+                          "indian_occasions": ["first_date"]}}
+    full = Intent(ambience=["cozy", "romantic"], audience=["couples"], occasion="first_date")
+    assert vibe_score(doc, full) == 1.0          # every expressed dimension matches
+    none = Intent(ambience=["lively"], occasion="office_lunch")
+    assert vibe_score(doc, none) == 0.0
 
 def test_pure_discovery_passes_any_eatery():
     intent = Intent()                            # "surprise me"
