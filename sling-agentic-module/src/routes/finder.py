@@ -17,7 +17,6 @@ from src.models.finder import (
     EventBatch, EventAck,
     ConciergeRequest,
 )
-from src.services.finder.concierge import run_concierge
 from src.services.finder import coverage as coverage_svc
 from src.services.finder.orchestrator import recommend as recommend_svc
 from src.services.finder.feedback import submit_feedback as feedback_svc, get_score as score_svc
@@ -177,12 +176,13 @@ async def events(batch: EventBatch, x_finder_device_id: str | None = Header(defa
 
 @router.post("/concierge")
 async def concierge(req: ConciergeRequest, x_finder_device_id: str | None = Header(default=None)):
-    """Phase B2 — streaming AI concierge (SSE). Anonymous, device-id scoped."""
+    """Streaming AI concierge (SSE). Anonymous, device-id scoped. New engine."""
     device_id = x_finder_device_id or "anon"
     ctx = req.context.model_dump(exclude_none=True) if req.context else {}
     history = [t.model_dump() for t in req.history]
+    from src.services.finder.engine.orchestrator import run_turn
     return EventSourceResponse(
-        run_concierge(req.message, history, ctx, device_id, req.sessionId)
+        run_turn(req.message, history, ctx, device_id, req.sessionId)
     )
 
 
