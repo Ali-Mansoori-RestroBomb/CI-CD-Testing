@@ -11,6 +11,19 @@ import Skeleton from '../../components/ui/Skeleton.jsx';
 import { IconKitchen } from '../../components/icons/index.jsx';
 import KdsOrderHeadline from './components/KdsOrderHeadline.jsx';
 import { kdsCounterDisplay, elapsed } from './kitchenUtils.js';
+import { markItemsServed } from '../../api/orders.js';
+
+export function ServeItemButton({ restaurantId, orderId, itemIndex, served, onServed }) {
+  if (served) {
+    return <span className="text-xs font-bold text-green-700 line-through">Served</span>;
+  }
+  return (
+    <button
+      className="shrink-0 rounded bg-green-600 px-2 py-1 text-xs font-bold text-white hover:bg-green-700"
+      onClick={async () => { await markItemsServed(restaurantId, [{ orderId, itemIndex }]); onServed?.(); }}
+    >Serve</button>
+  );
+}
 
 function kdsCafeEntryOrderLabel(entry, orderMap) {
   const id = entry?.orderId;
@@ -24,6 +37,7 @@ export default function CafeView({
   orders, cafeMakeNext, loading, error, labels, counterMode,
   stations = [], activeStation = 'All', setActiveStation,
   markCafeItemsDone, updateStatus, kitchenReject, bulkStart,
+  spotServe = false, restaurantId, fetchOrders,
 }) {
   const [orderTypeFilter, setOrderTypeFilter] = useState('all');
   const [cafeViewMode, setCafeViewMode] = useState('make_next');
@@ -258,7 +272,22 @@ export default function CafeView({
                     {order.orderType === 'counter' ? 'Counter' : order.orderType === 'delivery' ? 'Delivery' : `${labels.table} ${order.tableNumber}`}
                     {order.isTakeaway && ' · Takeaway'}
                   </p>
-                  <Button size="sm" variant="secondary" className="mt-2 w-full" onClick={() => updateStatus(order._id, 'served', order.version)}>Mark {labels.served}</Button>
+                  {spotServe ? (
+                    <>
+                      {order.items.map((it, i) => (
+                        <div key={i} className="flex items-center justify-between gap-2 py-0.5 text-sm">
+                          <span className={it.served ? 'line-through text-gray-400' : ''}>{it.quantity}× {it.name}</span>
+                          <ServeItemButton restaurantId={restaurantId} orderId={order._id} itemIndex={i} served={!!it.served} onServed={fetchOrders} />
+                        </div>
+                      ))}
+                      <Button size="sm" className="mt-2 w-full min-h-[44px] bg-green-600 text-white font-bold"
+                        onClick={async () => { await markItemsServed(restaurantId, order.items.map((_, i) => ({ orderId: order._id, itemIndex: i })).filter((_, i) => !order.items[i].served)); fetchOrders(); }}>
+                        DONE ALL
+                      </Button>
+                    </>
+                  ) : (
+                    <Button size="sm" variant="secondary" className="mt-2 w-full" onClick={() => updateStatus(order._id, 'served', order.version)}>Mark {labels.served}</Button>
+                  )}
                 </div>
               ))}
               {readyOrders.length === 0 && <p className="py-8 text-center text-sm text-gray-400">Empty</p>}
@@ -365,7 +394,22 @@ export default function CafeView({
                       {order.orderType === 'counter' ? 'Counter' : order.orderType === 'delivery' ? 'Delivery' : `${labels.table} ${order.tableNumber}`}
                       {order.isTakeaway && ' · TA'}
                     </p>
-                    <Button size="sm" variant="secondary" className="mt-2 w-full" onClick={() => updateStatus(order._id, 'served', order.version)}>Mark {labels.served}</Button>
+                    {spotServe ? (
+                      <>
+                        {order.items.map((it, i) => (
+                          <div key={i} className="flex items-center justify-between gap-2 py-0.5 text-sm">
+                            <span className={it.served ? 'line-through text-gray-400' : ''}>{it.quantity}× {it.name}</span>
+                            <ServeItemButton restaurantId={restaurantId} orderId={order._id} itemIndex={i} served={!!it.served} onServed={fetchOrders} />
+                          </div>
+                        ))}
+                        <Button size="sm" className="mt-2 w-full min-h-[44px] bg-green-600 text-white font-bold"
+                          onClick={async () => { await markItemsServed(restaurantId, order.items.map((_, i) => ({ orderId: order._id, itemIndex: i })).filter((_, i) => !order.items[i].served)); fetchOrders(); }}>
+                          DONE ALL
+                        </Button>
+                      </>
+                    ) : (
+                      <Button size="sm" variant="secondary" className="mt-2 w-full" onClick={() => updateStatus(order._id, 'served', order.version)}>Mark {labels.served}</Button>
+                    )}
                   </div>
                 ))}
               </div>

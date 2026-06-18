@@ -129,6 +129,9 @@ export default function KitchenDisplay() {
           stations={stations} activeStation={activeStation} setActiveStation={setActiveStation}
           markCafeItemsDone={markCafeItemsDone} updateStatus={updateStatus}
           kitchenReject={kitchenReject} bulkStart={bulkStart}
+          spotServe={!!restaurant?.flags?.spotMapOrdering}
+          restaurantId={restaurantId}
+          fetchOrders={fetchOrders}
         />
         {ringOverlay}
         {availabilityToastEl}
