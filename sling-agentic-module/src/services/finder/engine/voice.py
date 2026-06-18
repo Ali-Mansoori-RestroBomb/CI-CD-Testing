@@ -24,15 +24,24 @@ _TIMING_NOTE = ("\nTIMING: the diner asked about what's open now / the hour. We'
 
 
 def _geo_line(p, intent, anchor) -> str:
-    """How to talk about WHERE the place is — honestly relative to the diner."""
+    """How to talk about WHERE the place is — honestly, using the place's REAL area."""
     dist = p.get("distanceKm")
+    place_area = p.get("area")
     if anchor is not None and getattr(anchor, "mode", None) == "there":
-        # diner is planning to TRAVEL to this area — never imply it's near them now
-        area = (anchor.label or p.get("area") or "that area")
-        d = f" (~{dist} km from the diner — they're travelling there)" if dist else ""
-        return (f"Location: this place is IN {area}{d}. The diner is NOT there now — they're "
-                f"PLANNING to go. Frame it as 'in {area}'. NEVER say 'near you', 'right next to "
-                f"you', 'on your doorstep', or 'X-min walk'.")
+        searched = anchor.label or place_area or "that area"
+        d = f" (~{dist} km from the diner)" if dist else ""
+        pa = (place_area or "").lower()
+        sa = (searched or "").lower()
+        same = bool(pa and sa and (pa in sa or sa in pa))
+        if place_area and not same:
+            # the searched area was sparse — the match is actually in a different area
+            return (f"Location: this place is in {place_area}{d}. The diner asked about "
+                    f"{searched}, but the closest good fit is in {place_area} — be honest about "
+                    f"that (say {searched} is light on spots, so this one's in {place_area}). "
+                    f"They're travelling there; NEVER say 'near you' / 'right next to you' / 'X-min walk'.")
+        return (f"Location: this place is in {place_area or searched}{d}. The diner is PLANNING "
+                f"to go there, not standing there. Frame it 'in {place_area or searched}'. "
+                f"NEVER say 'near you', 'right next to you', or 'X-min walk'.")
     return f"Distance from the diner: {dist if dist is not None else '—'} km (they're nearby)."
 
 
