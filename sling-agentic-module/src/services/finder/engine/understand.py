@@ -1,0 +1,128 @@
+"""The LLM brain: understand + route + language, in full context. No keyword routers."""
+import json, logging, re
+from src.services.finder.engine.types import TurnUnderstanding, Intent, LocationFrame
+
+log = logging.getLogger(__name__)
+_MODEL = "gpt-4o-mini"
+_TURN_TYPES = {"new_search", "refine", "more", "widen", "place_question", "chit_chat"}
+_LIST_FIELDS = ("categories", "mood", "ambience", "dietary")
+
+
+def _sys(grounding: list) -> str:
+    cats = ", ".join(grounding[:60]) if grounding else ""
+    return (
+        "You are the brain of a Mumbai restaurant chat concierge. Read the FULL "
+        "conversation state and the new message and output STRICT JSON describing "
+        "THIS turn. Understand Hinglish and English natively. Never hardcode; reason.\n"
+        "Fields:\n"
+        "- turn_type: one of new_search|refine|more|widen|place_question|chit_chat. "
+        "'more' = show more of the same; 'refine' = adjust the current search "
+        "(cheaper/cozier/different/another area); 'widen' = search a wider radius; "
+        "'place_question' = asking about ONE named venue; 'chit_chat' = greeting/meta/off-topic.\n"
+        "- intent: {categories[], mood[], ambience[], occasion, group_size, "
+        "budget_lean(value|mid|premium), budget_max_inr, dietary[], open_now, open_after}. "
+        "On refine/more/widen, MERGE with the prior intent in the state. dietary ONLY "
+        "if explicitly stated (veg/jain/vegan/non-veg/eggless/halal) — NEVER infer it.\n"
+        "- location: {mode: here|there|unspecified, place_name, place_kind: area|landmark|landmark_category}. "
+        "'near me'/no place = here; a named area/landmark = there; 'a beach'/'a mall' = landmark_category.\n"
+        "- place_query: {name, sub_question: what_to_order|reviews|best_seller|timings|general} for place_question.\n"
+        "- language: 'en' or 'hi-en' (Hinglish).\n"
+        f"For `categories`, prefer these real catalog categories when a cuisine/dish is implied "
+        f"(you may also use a standard name not listed): {cats}.\n"
+        "Output ONLY the JSON object."
+    )
+
+
+def _user(message: str, state: dict, gps_present: bool, memory_hint: str) -> str:
+    return json.dumps({
+        "message": message,
+        "current_search": state.get("intent") or {},
+        "current_location": state.get("anchor") or {},
+        "shown_count": len(state.get("shown") or []),
+        "gps_available": gps_present,
+        "diner_taste": memory_hint or "",
+    }, ensure_ascii=False)
+
+
+def _llm_json(system: str, user: str) -> str:
+    import os
+    from langchain_openai import ChatOpenAI
+    from langchain_core.messages import SystemMessage, HumanMessage
+    from src.config.settings import settings
+    key = (getattr(settings, "openai_api_key", None) or os.environ.get("OPENAI_API_KEY"))
+    llm = ChatOpenAI(model=_MODEL, api_key=key, temperature=0, max_tokens=500, timeout=20, max_retries=1)
+    r = llm.invoke([SystemMessage(content=system), HumanMessage(content=user)])
+    return r.content if isinstance(r.content, str) else str(r.content)
+
+
+def _as_list(v):
+    if v is None:
+        return []
+    if isinstance(v, list):
+        return [x for x in v if x]
+    return [v]
+
+
+def _to_turn(data: dict) -> TurnUnderstanding:
+    ti = data.get("intent") or {}
+    intent = Intent(
+        categories=_as_list(ti.get("categories")),
+        mood=_as_list(ti.get("mood")),
+        ambience=_as_list(ti.get("ambience")),
+        occasion=ti.get("occasion"),
+        group_size=ti.get("group_size"),
+        budget_lean=ti.get("budget_lean"),
+        budget_max_inr=ti.get("budget_max_inr"),
+        dietary=_as_list(ti.get("dietary")),
+        open_now=bool(ti.get("open_now")),
+        open_after=ti.get("open_after"),
+    )
+    loc = data.get("location") or {}
+    frame = LocationFrame(
+        mode=(loc.get("mode") or "unspecified"),
+        place_name=loc.get("place_name"),
+        place_kind=loc.get("place_kind"),
+    )
+    tt = data.get("turn_type")
+    if tt not in _TURN_TYPES:
+        tt = "new_search"
+    return TurnUnderstanding(
+        turn_type=tt,
+        intent=intent,
+        location=frame,
+        place_query=data.get("place_query"),
+        language=data.get("language") or "en",
+    )
+
+
+def _extract_json(text: str):
+    text = re.sub(r"^```[a-zA-Z]*\n?", "", (text or "").strip())
+    text = re.sub(r"\n?```$", "", text).strip()
+    try:
+        d = json.loads(text)
+        return d if isinstance(d, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _rules_fallback(message: str, state: dict) -> TurnUnderstanding:
+    # minimal: keep prior intent, treat as a here search; chit_chat if it's a question/greeting
+    prior = state.get("intent") or {}
+    intent = Intent(
+        categories=_as_list(prior.get("categories")),
+        mood=_as_list(prior.get("mood")),
+    )
+    tt = "chit_chat" if message.strip().endswith("?") and not prior else "new_search"
+    return TurnUnderstanding(turn_type=tt, intent=intent, location=LocationFrame(mode="here"))
+
+
+def understand_turn(message, state, gps_present, memory_hint, grounding) -> TurnUnderstanding:
+    try:
+        raw = _llm_json(_sys(grounding or []), _user(message, state or {}, gps_present, memory_hint))
+        data = _extract_json(raw)
+        if data is None:
+            return _rules_fallback(message, state or {})
+        return _to_turn(data)
+    except Exception as e:  # noqa: BLE001
+        log.warning("understand_turn failed -> rules fallback: %s", e)
+        return _rules_fallback(message, state or {})
