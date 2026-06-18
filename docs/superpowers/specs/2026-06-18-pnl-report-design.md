@@ -95,25 +95,49 @@ Ratio strip:  Food cost %  ·  Labour %  ·  Prime cost %  ·  Gross %  ·  Net 
 
 ## 7. Frontend
 
-- New **`/reports/pnl`** tab in `client/src/layouts/ReportsLayout.jsx` (from the GST port), gated to owner/accountant + `pnl`.
-- **`client/src/pages/owner/ReportsPnlPage.jsx`**:
-  - Reuses the GST page date-range picker (presets: This Month / Last Month / This FY / Last FY / custom).
-  - Grouped statement with **current vs prior** columns + ↑↓ % deltas.
-  - **Ratio strip** (Food cost % · Labour % · Prime % · Gross % · Net %) with target-band hints.
-  - **Recipe-vs-purchase COGS variance** panel (only when inventory exists).
-  - **Manual Adjustments** section — add/edit/delete off-POS lines inline (label, amount, P&L group, date).
-  - **CSV + PDF export**, reusing the GST report export plumbing.
-- API helpers added to `client/src/api/reports.js`.
+**Overriding UX constraint:** the default view must be usable by a low-literacy owner after being shown **once** — numbers and pictures over words, no accounting jargon, one consistent layout, large touch targets. The detailed accountant statement lives behind a toggle.
+
+### 7.1 Dual view (same data, two skins)
+- **Simple view** — default for the **owner**. Big rupee numbers, icons, color, plain language.
+- **Detailed view** — full Petpooja-style statement; toggle is **default-ON for the accountant** role, available to owner via a "Detailed" switch. The choice is remembered per user (localStorage).
+
+### 7.2 Simple view (low-literacy default)
+- **Headline, three big tiles, top to bottom:**
+  - 🟢 **Money in** — total sales for the period (one big ₹ number).
+  - 🔴 **Money out** — total of all costs (one big ₹ number).
+  - 🏆 **You kept ₹X** in green if profit, or 🔻 **Short by ₹X** in red if loss — the largest element on screen, with a clear up/down icon. No word "profit/loss" required to understand it.
+- **Where the money went** — a short list of icon-led rows, each = a P&L group in plain language with its ₹ amount and a proportional colored bar:
+  - 🛒 **Stock / raw material** (COGS)
+  - 🧑‍🍳 **Staff pay** (Labour)
+  - 🏠 **Rent & bills** (Operating — rent/utilities/etc. rolled up)
+  - 📣 **Other costs** (marketing, packaging, delivery commission, repairs, misc, manual adjustments)
+- **Compared to last period:** each tile/row shows a simple ↑ green / ↓ red arrow + "more than last month" / "less than last month" — **no percentages, no math**.
+- **No jargon** in this view: no "COGS", "prime cost", "margin", or ratio strip. Tooltips/labels keep the technical term secondary (small, greyed) only where helpful.
+- Tapping any row drills into that group's underlying entries (e.g. the expense lines), reusing existing list components.
+- Numbers are the universal layer; regional-language labels are a noted future polish (§9), not required for MVP.
+
+### 7.3 Detailed view (accountant / power user)
+- The full statement from §2: grouped lines with **current vs prior** columns + ↑↓ **% deltas**.
+- **Ratio strip** (Food cost % · Labour % · Prime % · Gross % · Net %) with target-band hints.
+- **Recipe-vs-purchase COGS variance** panel (only when inventory exists).
+
+### 7.4 Shared
+- Both views share the GST-page **date-range picker** (presets: This Month / Last Month / This FY / Last FY / custom) — the one control the user learns once.
+- **Manual Adjustments** management (add/edit/delete off-POS lines: label, amount, P&L group, date) lives in the Detailed view; the Simple view only *reflects* them inside "Other costs".
+- **CSV + PDF export**, reusing the GST report export plumbing.
+- New **`/reports/pnl`** tab in `client/src/layouts/ReportsLayout.jsx`, gated to owner/accountant + `pnl`.
+- **`client/src/pages/owner/ReportsPnlPage.jsx`** hosts the view toggle and both skins; API helpers added to `client/src/api/reports.js`.
 - `accountant` added to the `OwnerLayout` nav allowlist for Reports + Expenses.
 
 ## 8. Testing
 
 - **Service unit:** net-of-GST revenue by channel; expense grouping by `pnlGroup`; purchase-based COGS; recipe-based COGS + variance; ratios; prior-period deltas; manual adjustments included by date; TZ correctness.
 - **Controller integration:** gating — owner ✓, accountant ✓, manager/cashier ✗; plan-feature gate (Growth+ required); segment-agnostic (cafe and restro both return a report); adjustments CRUD.
-- **Frontend render:** statement renders; compare columns; empty-period state; adjustment add/remove.
+- **Frontend render:** Simple view renders three tiles + plain-language cost rows; profit shows green/"You kept", loss shows red/"Short by"; compare arrows say more/less (no %); Detailed view renders full statement + ratio strip + compare %; view toggle switches skins and persists; default view = Simple for owner, Detailed for accountant; empty-period state; adjustment add/remove (Detailed).
 - **Edge cases:** zero-sales period (no divide-by-zero in ratios); negative net profit shown as loss; expenses-only period; aggregator-only revenue; recipe-based path absent when no inventory.
 
 ## 9. Follow-on Projects (noted, not built here)
 
 1. **Custom role-builder / RBAC** — owner-defined roles + permission/feature catalog; replaces hardcoded role gates (including the P&L gate) with permission checks.
 2. **Cost-at-consumption** — stamp `Ingredient.costPerUnit` onto `StockLog` consumption rows so recipe-based COGS is historically exact.
+3. **Regional-language labels** — translate the Simple view's plain-language labels (and optionally audio cues) into regional languages; numbers/icons already carry the meaning, so this is additive polish.
