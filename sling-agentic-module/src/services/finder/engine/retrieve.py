@@ -18,18 +18,39 @@ def _category_clause(intent) -> dict | None:
     return {"cuisines": {"$regex": rx, "$options": "i"}}
 
 
+# Veg derivation from cuisines — the `dietary` field is empty (0/33k docs), so a
+# veg/jain/vegan ask is honoured by EXCLUDING clearly meat-centric places (their
+# every cuisine is non-veg) while keeping veg + mixed (a 'North Indian, Seafood' place
+# has veg options). Not jain-strict — the data can't support that.
+_VEG_WORDS = {"veg", "vegetarian", "pure_veg", "veg_only", "jain", "vegan", "sattvic"}
+_NONVEG_CUISINE_RE = re.compile(
+    r"seafood|kebab|kabab|mughlai|non.?veg|\bmeat\b|steak|barbecue|\bbbq\b|fish|"
+    r"chicken|mutton|tandoori chicken|afghani|nihari|grill house", re.IGNORECASE)
+
+
+def _diet_blocks(doc, dietary) -> bool:
+    """True if a veg/jain/vegan diner should NOT be shown this place — only when
+    EVERY cuisine is meat-centric (no veg/general cuisine to fall back on)."""
+    if not any((d or "").lower() in _VEG_WORDS for d in (dietary or [])):
+        return False
+    cuisines = [c for c in (doc.get("cuisines") or []) if isinstance(c, str) and c.strip()]
+    if not cuisines:
+        return False                                   # unknown -> keep
+    has_nonveg = any(_NONVEG_CUISINE_RE.search(c) for c in cuisines)
+    has_other = any(not _NONVEG_CUISINE_RE.search(c) for c in cuisines)   # a veg/general cuisine
+    return has_nonveg and not has_other
+
+
 def _hard_filter(intent) -> dict:
     f = {}
     ands = []
-    if intent.dietary:
-        # match docs whose dietary tags include ALL requested (veg/jain/...)
-        ands.append({"dietary": {"$all": [d.lower() for d in intent.dietary]}})
+    # NOTE: dietary is NOT a Mongo filter — the `dietary` field is empty in the
+    # catalog; veg is derived from cuisines in _diet_blocks (applied in retrieve()).
     if intent.budget_max_inr:
         ands.append({"$or": [{"perHeadInr": {"$lte": int(intent.budget_max_inr * 1.2)}},
                              {"perHeadInr": None}]})
-    # NOTE: open_now/open_after are intentionally NOT filtered — the catalog has no
-    # openNow/openHours data (0/33k docs), so filtering would exclude everything.
-    # Treat "open now" as pure-discovery (show nearest); we can't verify live hours.
+    # NOTE: open_now/open_after are not a Mongo filter either — applied in retrieve()
+    # via sources.google.openHours (drops known-closed at the real clock time).
     if ands:
         f["$and"] = ands
     return f
@@ -72,9 +93,12 @@ async def retrieve(db, anchor, intent, radius_km) -> list[Candidate]:
     if open_filter:
         from src.services.finder.engine.open_hours import is_open_at, now_ist
         when = now_ist()
+    diet = intent.dietary or []
     out = []
     async for d in db.finderrestaurants.aggregate(pipeline):
         if not _is_food_doc(d) or not _is_eatery(d):
+            continue
+        if diet and _diet_blocks(d, diet):           # veg diner: drop pure-meat places
             continue
         if open_filter:
             oh = ((d.get("sources") or {}).get("google") or {}).get("openHours") or {}

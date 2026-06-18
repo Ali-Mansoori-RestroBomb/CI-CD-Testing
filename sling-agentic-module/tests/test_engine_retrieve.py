@@ -6,8 +6,19 @@ def test_hard_filter_only_explicit_constraints_no_area():
     f = _hard_filter(Intent(dietary=["veg"], budget_max_inr=500))
     s = str(f)
     assert "area" not in s and "subArea" not in s          # NEVER area
-    assert "veg" in s                                       # dietary hard filter present
+    assert "dietary" not in s                               # dietary is NOT a Mongo filter (field empty)
     assert "600" in s                                       # budget cap present (500 * 1.2 tolerance = 600)
+
+def test_diet_blocks_veg_only_excludes_pure_meat():
+    from src.services.finder.engine.retrieve import _diet_blocks
+    veg = ["veg"]
+    assert _diet_blocks({"cuisines": ["Seafood restaurant"]}, veg)                 # pure meat -> blocked
+    assert _diet_blocks({"cuisines": ["Kebab shop", "Mughlai restaurant"]}, veg)   # all non-veg -> blocked
+    assert not _diet_blocks({"cuisines": ["North Indian restaurant", "Seafood"]}, veg)  # mixed -> kept (has veg)
+    assert not _diet_blocks({"cuisines": ["Vegetarian restaurant"]}, veg)          # veg -> kept
+    assert not _diet_blocks({"cuisines": ["Cafe"]}, veg)                           # general -> kept
+    assert not _diet_blocks({"cuisines": []}, veg)                                 # unknown -> kept
+    assert not _diet_blocks({"cuisines": ["Seafood restaurant"]}, [])              # no veg ask -> kept
 
 def test_hard_filter_empty_when_no_constraints():
     assert _hard_filter(Intent()) == {}
