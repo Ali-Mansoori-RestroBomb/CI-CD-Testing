@@ -193,6 +193,11 @@ const OrderSchema = new Schema(
     dynoStatusCode: { type: Number, default: 0 },
     dynoStatusResponse: { type: Schema.Types.Mixed },
     dynoStatusUpdatedAt: { type: Date },
+    billing: {
+      gstin: { type: String, default: null },
+      legalName: { type: String, default: null },
+      isB2B: { type: Boolean, default: false },
+    },
     /**
      * Connect: true business timestamp of the order (when the customer actually placed it).
      * Set by POS mappers (e.g. petpooja mapOrders, manualMapping.service) from the source record.

@@ -14,6 +14,8 @@ import UpsellConfig from './pages/owner/UpsellConfig.jsx';
 import UpsellSettingsPage from './pages/owner/UpsellSettingsPage.jsx';
 import MenuIntelligencePage from './pages/owner/MenuIntelligencePage.jsx';
 import OwnerLayout from './layouts/OwnerLayout.jsx';
+import ReportsLayout from './layouts/ReportsLayout.jsx';
+import ReportsGstPage from './pages/owner/ReportsGstPage.jsx';
 import SuperadminLayout from './layouts/SuperadminLayout.jsx';
 import SuperadminDashboard from './pages/superadmin/SuperadminDashboard.jsx';
 import KitchenDisplay from './pages/kitchen/KitchenDisplay.jsx';
@@ -125,7 +127,12 @@ function App() {
           <Route path="inventory" element={<InventoryRouteGate legacy={<InventoryPage />} next={<UnifiedInventoryPage />} />} />
           <Route path="daily-stock" element={<InventoryRouteGate legacy={<InventoryPage />} next={<UnifiedInventoryPage />} legacyQuery="tab=daily-stock" newQuery="view=register" />} />
           <Route path="prep-today" element={<PrepToday />} />
-          <Route path="shift-reports" element={<ShiftReportsPage />} />
+          <Route path="shift-reports" element={<Navigate to="/reports/shifts" replace />} />
+          <Route path="reports" element={<ReportsLayout />}>
+            <Route index element={<Navigate to="/reports/gst" replace />} />
+            <Route path="gst" element={<ReportsGstPage />} />
+            <Route path="shifts" element={<ShiftReportsPage />} />
+          </Route>
           <Route path="expenses" element={<ExpensesPage />} />
           <Route path="onboarding" element={<OnboardingWizard />} />
           <Route path="onboarding/menu" element={<MenuFirst />} />

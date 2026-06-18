@@ -7,6 +7,7 @@ import Button from '../ui/Button.jsx';
 import Input from '../ui/Input.jsx';
 import Alert from '../ui/Alert.jsx';
 import KotReprintMenu from './KotReprintMenu.jsx';
+import B2BInvoiceFields from '../billing/B2BInvoiceFields.jsx';
 
 const DISCOUNT_REASONS = [
   { value: 'complaint', label: 'Customer complaint' },
@@ -74,6 +75,8 @@ export default function BillManagementModal({ restaurantId, table, onClose, onRe
 
   const [downloadBillLoading, setDownloadBillLoading] = useState(false);
   const [downloadInvoiceLoading, setDownloadInvoiceLoading] = useState(false);
+
+  const [billing, setBilling] = useState({ gstin: null, legalName: null, isB2B: false, valid: true });
 
   const fetchBill = useCallback(() => {
     if (!restaurantId || !tableId) return;
@@ -527,6 +530,8 @@ export default function BillManagementModal({ restaurantId, table, onClose, onRe
                 </Button>
               </form>
 
+              <B2BInvoiceFields value={billing} onChange={setBilling} />
+
               <div className="rounded-lg border border-gray-200 p-3 space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="text-sm font-semibold text-gray-800">
@@ -721,9 +726,10 @@ export default function BillManagementModal({ restaurantId, table, onClose, onRe
                 <Button
                   variant="primary"
                   loading={billDoneLoading}
-                  disabled={!splitsMatchTotal}
+                  disabled={!splitsMatchTotal || !billing.valid}
                   onClick={() => {
                     if (!splitsMatchTotal) return;
+                    if (!billing.valid) return;
                     setBillDoneLoading(true);
                     axios
                       .post(`/restaurants/${restaurantId}/tables/${tableId}/bill-done`, {
@@ -733,6 +739,9 @@ export default function BillManagementModal({ restaurantId, table, onClose, onRe
                               amount: parseFloat(r.amount, 10) || 0,
                             }))
                           : [{ method: singlePaymentMethod, amount: grandTotalNum }],
+                        billing: billing.isB2B
+                          ? { gstin: billing.gstin, legalName: billing.legalName, isB2B: true }
+                          : undefined,
                       })
                       .then(() => {
                         onRefresh?.();

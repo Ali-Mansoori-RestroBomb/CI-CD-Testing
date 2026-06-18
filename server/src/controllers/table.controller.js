@@ -16,6 +16,7 @@ import {
   isItemAdjustmentReason,
 } from '../services/sessionBill.service.js';
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
+import { isValidGstin } from '../utils/gstin.js';
 
 const SESSION_ORDER_TYPES = ['dine_in', 'counter'];
 const SPLIT_PAYMENT_METHODS = ['cash', 'upi', 'card', 'online', 'manual'];
@@ -95,7 +96,7 @@ async function getRestaurantWithSlug(restaurantId, select = 'name slug') {
  * Build invoice / bill PDF and return buffer + meta. Uses current open session for table (or optional sessionId).
  * @param {{ allocateInvoiceNumber?: boolean, documentTitle?: string, invoiceNumberLabel?: string }} [options]
  */
-async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null, sessionIdParam = null, options = {}) {
+export async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null, sessionIdParam = null, options = {}) {
   const allocateInvoiceNumber = options.allocateInvoiceNumber !== false;
   const documentTitle = options.documentTitle || 'TAX INVOICE';
   const invoiceNumberLabel = options.invoiceNumberLabel || (allocateInvoiceNumber ? 'Invoice No' : 'Bill ref');
@@ -125,7 +126,7 @@ async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null, sessio
   if (orderIds?.length) orderFilter._id = { $in: orderIds };
   const orders = await Order.find(orderFilter)
     .sort({ createdAt: 1 })
-    .select('orderNumber items subtotal total createdAt status payment appliedOffer')
+    .select('orderNumber items subtotal total createdAt status payment appliedOffer billing')
     .lean();
 
   const restaurant = await Restaurant.findById(restaurantId)
@@ -167,6 +168,9 @@ async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null, sessio
     if (paidOrder) paymentInfo = paidOrder.payment;
   }
 
+  // Pull B2B billing details from the lead order (populated by Tasks 4 + 5).
+  const billing = orders[0]?.billing || null;
+
   const buffer = await generateInvoicePdf({
     restaurant,
     table,
@@ -180,6 +184,7 @@ async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null, sessio
     documentTitle,
     invoiceNumberLabel,
     isProforma: !allocateInvoiceNumber,
+    billing,
   });
 
   return {
@@ -816,6 +821,27 @@ export async function markBillDone(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const { tableId } = req.params;
+
+    // Optional B2B billing capture. Validate up-front so we never half-close
+    // a session against malformed input.
+    const billingInput = req.body?.billing;
+    let billingPayload = null;
+    if (billingInput && (billingInput.isB2B || billingInput.gstin || billingInput.legalName)) {
+      if (!isValidGstin(billingInput.gstin)) {
+        return res.status(400).json({
+          error: 'Invalid GSTIN format. Expected 15 chars: 2-digit state + 10-char PAN + entity code + Z + checksum.',
+        });
+      }
+      if (!billingInput.legalName || typeof billingInput.legalName !== 'string' || !billingInput.legalName.trim()) {
+        return res.status(400).json({ error: 'Legal name is required for B2B invoice.' });
+      }
+      billingPayload = {
+        gstin: billingInput.gstin,
+        legalName: billingInput.legalName.trim(),
+        isB2B: true,
+      };
+    }
+
     const table = await Table.findOne({ _id: tableId, restaurantId }).lean();
     if (!table) {
       return res.status(404).json({ error: 'Table not found' });
@@ -866,6 +892,21 @@ export async function markBillDone(req, res, next) {
     sessionDoc.endedAt = now;
     sessionDoc.closedBy = closedBy;
     await sessionDoc.save();
+
+    // Stamp the B2B billing payload on every order in this closed session so
+    // the GST report and any reissued invoice carry the buyer GSTIN/legalName.
+    if (billingPayload) {
+      await Order.updateMany(
+        {
+          restaurantId,
+          tableId: table._id,
+          sessionId: sessionDoc._id,
+          orderType: { $in: SESSION_ORDER_TYPES },
+          status: { $ne: 'cancelled' },
+        },
+        { $set: { billing: billingPayload } }
+      );
+    }
 
     const restaurant = await Restaurant.findById(restaurantId).select('name').lean();
     const restaurantName = restaurant?.name ?? '';

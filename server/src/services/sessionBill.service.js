@@ -1,7 +1,15 @@
 /**
  * Session-level bill math: item lines, offer discounts, manual discount, GST.
  * Used by getTableBill, invoices, and public customer bill snapshot.
+ *
+ * Totals delegate to the pure `computeBill` primitive in shared/billingMath.js
+ * so cloud, relay (print agent), and client all produce byte-identical bills.
+ * The session-aware logic — voided item filtering, per-order offer capping,
+ * the `replacedOffer` rule, the `fixed | percentage` discount types, and the
+ * CGST/SGST split — stays here.
  */
+
+import { computeBill } from '../shared/billingMath.js';
 
 export const MANUAL_DISCOUNT_REASONS = [
   'complaint',
@@ -63,9 +71,9 @@ export function cappedOfferDiscountForOrder(order) {
  * @param {number|null|undefined} gstRatePercent - restaurant GST % (e.g. 5)
  */
 export function computeSessionBill(session, orders, gstRatePercent) {
-  const rawSubtotal = ordersRawSubtotal(orders);
   const replaced = session?.manualDiscount?.replacedOffer === true;
 
+  // 1. Per-order offer capping + replacedOffer rule — stays here (session-aware).
   let offerDiscountTotal = 0;
   if (!replaced) {
     for (const o of orders || []) {
@@ -73,8 +81,12 @@ export function computeSessionBill(session, orders, gstRatePercent) {
     }
   }
 
+  // 2. Translate session manualDiscount → flat amount using legacy semantics
+  //    (fixed | percentage with integer rounding | fallback to persisted amount).
+  //    Pre-computing here lets us pass a 'flat' value into computeBill while
+  //    preserving byte-identical behavior with previous releases.
+  const rawSubtotal = ordersRawSubtotal(orders);
   const subtotalAfterOffers = Math.max(0, rawSubtotal - offerDiscountTotal);
-
   let manualDiscountAmount = 0;
   const md = session?.manualDiscount;
   if (md && subtotalAfterOffers > 0) {
@@ -92,8 +104,31 @@ export function computeSessionBill(session, orders, gstRatePercent) {
     manualDiscountAmount = Math.min(manualDiscountAmount, subtotalAfterOffers);
   }
 
-  const taxableValue = Math.max(0, subtotalAfterOffers - manualDiscountAmount);
+  // 3. Delegate subtotal / taxable / grandTotal to the shared primitive.
+  //    Build one computeBill item per non-voided order line.
+  const items = [];
+  for (const o of orders || []) {
+    for (const it of o?.items || []) {
+      if (isItemVoided(it)) continue;
+      items.push({ qty: Number(it.quantity) || 0, unitPrice: Number(it.price) || 0 });
+    }
+  }
+  const bill = computeBill({
+    items,
+    gstRatePercent: gstRatePercent != null ? Number(gstRatePercent) : 0,
+    manualDiscount: manualDiscountAmount > 0
+      ? { type: 'flat', value: manualDiscountAmount }
+      : null,
+    offerDiscounts: offerDiscountTotal > 0
+      ? [{ name: 'offers', amount: offerDiscountTotal }]
+      : [],
+  });
 
+  const taxableValue = bill.taxableAmount;
+
+  // 4. CGST/SGST split using the legacy un-rounded formula. Preserves the
+  //    historical invariant cgst + sgst === totalTax exactly, and keeps the
+  //    cloud's persisted bill snapshots byte-identical to pre-refactor.
   const gstRate = gstRatePercent != null ? Number(gstRatePercent) : 0;
   let gstBreakdown;
   if (gstRate > 0 && taxableValue > 0) {

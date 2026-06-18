@@ -32,6 +32,7 @@ import { touchSessionActivityById } from '../services/tableSessionActivity.servi
 import { scheduleBrainCustomerMemoryUpdate } from '../services/customerMemory.service.js';
 import AggregatorAlert from '../models/AggregatorAlert.js';
 import { setDynoTargetStatus } from '../services/dynoStatusTransition.service.js';
+import { isValidGstin } from '../utils/gstin.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -652,6 +653,26 @@ export async function createManualOrder(req, res, next) {
     const restaurantId = assertRestaurantMatch(req);
     const { tableId, items, orderType: orderTypeBody, isTakeaway: isTakeawayBody, customerName, customerPhone } = req.body;
 
+    // Optional B2B billing capture. Validate up-front so we never persist a
+    // half-formed billing payload onto a freshly created order.
+    const billingInput = req.body?.billing;
+    let billingPayload = null;
+    if (billingInput && (billingInput.isB2B || billingInput.gstin || billingInput.legalName)) {
+      if (!isValidGstin(billingInput.gstin)) {
+        return res.status(400).json({
+          error: 'Invalid GSTIN format. Expected 15 chars: 2-digit state + 10-char PAN + entity code + Z + checksum.',
+        });
+      }
+      if (!billingInput.legalName || typeof billingInput.legalName !== 'string' || !billingInput.legalName.trim()) {
+        return res.status(400).json({ error: 'Legal name is required for B2B invoice.' });
+      }
+      billingPayload = {
+        gstin: billingInput.gstin,
+        legalName: billingInput.legalName.trim(),
+        isB2B: true,
+      };
+    }
+
     if (!items || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ error: 'items (array) required' });
     }
@@ -824,6 +845,7 @@ export async function createManualOrder(req, res, next) {
       status: manualRail ? 'preparing' : 'received',
       preparingAt: manualRail ? new Date() : undefined,
       estimatedTime,
+      billing: billingPayload || { gstin: null, legalName: null, isB2B: false },
     };
     if (manualRail) {
       const waves = buildWaveProgress(orderItems, restaurant.settings.kitchen);

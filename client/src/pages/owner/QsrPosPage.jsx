@@ -6,6 +6,7 @@ import Card from '../../components/ui/Card.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
 import { getLabels } from '../../utils/labels.js';
 import TreeFlowBuilder from './TreeFlowBuilder.jsx';
+import B2BInvoiceFields from '../../components/billing/B2BInvoiceFields.jsx';
 
 export default function QsrPosPage() {
   const user = useAuthStore((s) => s.user);
@@ -30,6 +31,7 @@ export default function QsrPosPage() {
   const [orderMode, setOrderMode] = useState('spot');
   const [flashTableLabel, setFlashTableLabel] = useState('');
   const [cartSheetOpen, setCartSheetOpen] = useState(false);
+  const [billing, setBilling] = useState({ gstin: null, legalName: null, isB2B: false, valid: true });
   const [query, setQuery] = useState('');
 
   const isCafe = restaurant?.segment === 'cafe';
@@ -124,6 +126,7 @@ export default function QsrPosPage() {
 
   const placeOrder = useCallback(async () => {
     if (placing || cart.length === 0) return;
+    if (!billing.valid) return;
     const cafeSpotMode = isCafe && orderMode === 'spot';
     if (cafeSpotMode && !selectedTableId) {
       alert(`Please select a ${labels.table.toLowerCase()}`);
@@ -140,6 +143,9 @@ export default function QsrPosPage() {
           variantKey: c.variantKey,
           price: c.price,
         })),
+        billing: billing.isB2B
+          ? { gstin: billing.gstin, legalName: billing.legalName, isB2B: true }
+          : undefined,
       };
       if (cafeSpotMode) {
         payload.tableId = selectedTableId;
@@ -161,6 +167,7 @@ export default function QsrPosPage() {
       setCustomerPhone('');
       setIsTakeaway(false);
       setSelectedTableId('');
+      setBilling({ gstin: null, legalName: null, isB2B: false, valid: true });
       setCartSheetOpen(false);
       fetchTables();
       setTimeout(() => setTokenFlash(null), 3000);
@@ -169,7 +176,7 @@ export default function QsrPosPage() {
     } finally {
       setPlacing(false);
     }
-  }, [placing, cart, restaurantId, isTakeaway, customerName, customerPhone, captureCustomer, isCafe, orderMode, selectedTableId, tables, labels, fetchTables]);
+  }, [placing, cart, restaurantId, isTakeaway, customerName, customerPhone, captureCustomer, isCafe, orderMode, selectedTableId, tables, labels, fetchTables, billing]);
 
   const catIdxRef = useRef(0);
   useEffect(() => {
@@ -339,9 +346,10 @@ export default function QsrPosPage() {
           </button>
         </div>
       )}
+      <B2BInvoiceFields value={billing} onChange={setBilling} />
       <button
         onClick={placeOrder}
-        disabled={placing || cart.length === 0 || (isCafe && orderMode === 'spot' && !selectedTableId)}
+        disabled={placing || cart.length === 0 || (isCafe && orderMode === 'spot' && !selectedTableId) || !billing.valid}
         className="w-full rounded-xl bg-green-600 py-3 text-base font-bold text-white transition hover:bg-green-700 disabled:opacity-50"
       >
         {placing ? 'Placing...' : 'Place Order'}

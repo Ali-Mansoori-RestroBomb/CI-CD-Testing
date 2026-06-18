@@ -50,7 +50,7 @@ const NAV_GROUPS = [
     { to: '/analytics', label: 'Analytics', feature: 'analytics', roles: ['owner'] },
     { to: '/menu-doctor', label: 'Menu Doctor', feature: 'menuMatrix', roles: ['owner'] },
     { to: '/inventory', label: 'Inventory', feature: 'inventory', roles: ['owner', 'manager'] },
-    { to: '/shift-reports', label: 'Shift Reports', feature: 'shiftReports', roles: ['owner', 'manager'] },
+    { to: '/reports', label: 'Reports', roles: ['owner', 'manager'] },
     { to: '/expenses', label: 'Expenses & Withdrawal', roles: ['owner', 'manager', 'cashier'] },
     { to: '/payments', label: 'Payments', feature: 'onlinePayments', roles: ['owner', 'manager'] },
   ]},

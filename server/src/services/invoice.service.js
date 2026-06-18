@@ -60,6 +60,7 @@ export function generateInvoicePdf({
   documentTitle = 'TAX INVOICE',
   invoiceNumberLabel = 'Invoice No',
   isProforma = false,
+  billing = null,
 }) {
   const doc = new PDFDocument({ size: 'A4', margin: 40 });
   const chunks = [];
@@ -96,6 +97,12 @@ export function generateInvoicePdf({
   doc.text(`Date: ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}`);
   doc.text(`Table: ${table.tableNumber}`);
   doc.text(`Customer: ${formatCustomerLine(customerName, customerPhone, table.tableNumber)}`);
+  if (billing && billing.isB2B && billing.gstin) {
+    doc.text(`Customer GSTIN: ${billing.gstin}`);
+    if (billing.legalName) {
+      doc.text(`Legal Name: ${billing.legalName}`);
+    }
+  }
   doc.text(`Place of supply: ${restaurant.state || '—'}`);
   doc.moveDown(0.5);
 
