@@ -80,6 +80,12 @@ router.post(
   requireActivePlan,
   orderController.markCafeItemsDone
 );
+router.post(
+  '/:restaurantId/orders/mark-items-served',
+  requireKitchen,
+  requireActivePlan,
+  orderController.markItemsServed
+);
 router.patch(
   '/:restaurantId/orders/:orderId/assign-rider',
   requireOrdersTableMap,

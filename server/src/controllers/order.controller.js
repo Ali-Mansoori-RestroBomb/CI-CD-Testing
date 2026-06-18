@@ -1005,6 +1005,46 @@ export async function markCafeItemsDone(req, res, next) {
   }
 }
 
+export async function markItemsServed(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { entries } = req.body;
+    if (!Array.isArray(entries) || entries.length === 0) {
+      return res.status(400).json({ error: 'entries (array of { orderId, itemIndex }) required' });
+    }
+    const orderIds = [...new Set(entries.map((e) => e.orderId))];
+    const orders = await Order.find({ _id: { $in: orderIds }, restaurantId });
+    const orderMap = new Map(orders.map((o) => [o._id.toString(), o]));
+    const io = req.app.get('io');
+    const now = new Date();
+    const servedOrderIds = [];
+
+    for (const { orderId, itemIndex } of entries) {
+      const order = orderMap.get(orderId?.toString());
+      if (!order || itemIndex == null) continue;
+      const item = order.items?.[itemIndex];
+      if (!item || item.billAdjustment?.voided) continue;
+      if (!item.served) { item.served = true; item.servedAt = now; order.markModified('items'); }
+    }
+
+    for (const order of orders) {
+      const liveItems = (order.items || []).filter((it) => !it.billAdjustment?.voided);
+      const allServed = liveItems.length > 0 && liveItems.every((it) => it.served);
+      if (allServed && !['served', 'delivered', 'cancelled'].includes(order.status)) {
+        order.status = 'served';
+        order.servedAt = now;
+        servedOrderIds.push(order._id);
+      }
+      await order.save();
+      await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
+    }
+
+    res.json({ updated: orders.length, servedOrderIds });
+  } catch (err) {
+    next(err);
+  }
+}
+
 const DEFAULT_ETA_MIN = 15;
 const GUEST_WAITING_URGENT_MIN = 20;
 const SIMPLE_ORDER_MAX_ITEMS = 2;

@@ -134,6 +134,7 @@ const OrderSchema = new Schema(
     estimatedTime: { type: Number },
     preparingAt: { type: Date },
     readyAt: { type: Date },
+    servedAt: { type: Date },
     moodSelected: { type: String },
     appliedOffer: {
       offerId: { type: Schema.Types.ObjectId, ref: 'Offer' },
