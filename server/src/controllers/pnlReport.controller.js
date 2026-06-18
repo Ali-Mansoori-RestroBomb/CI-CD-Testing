@@ -8,8 +8,19 @@ const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const MAX_DAYS = 366;
 
+function assertAccess(req) {
+  const restaurantId = req.params.restaurantId;
+  if (!restaurantId || req.user?.restaurantId?.toString() !== restaurantId) {
+    const err = new Error('Forbidden');
+    err.status = 403;
+    throw err;
+  }
+  return restaurantId;
+}
+
 export async function getPnlReport(req, res, next) {
   try {
+    const restaurantId = assertAccess(req);
     const { from, to } = req.query;
     const compare = String(req.query.compare || 'false') === 'true';
     const format = String(req.query.format || 'json').toLowerCase();
@@ -21,7 +32,7 @@ export async function getPnlReport(req, res, next) {
     }
     if (!['json', 'csv', 'pdf'].includes(format)) return res.status(400).json({ error: 'format must be json, csv, or pdf' });
 
-    const report = await buildPnlReport(req.params.restaurantId, from, to, { compare });
+    const report = await buildPnlReport(restaurantId, from, to, { compare });
     if (format === 'csv') {
       const csv = renderPnlCsv(report);
       res.setHeader('Content-Type', 'text/csv');
@@ -44,6 +55,7 @@ const ADJ_GROUPS = ['cogs', 'labour', 'operating', 'other'];
 
 export async function createAdjustment(req, res, next) {
   try {
+    const restaurantId = assertAccess(req);
     const { label, amount, pnlGroup, occurredAt, note } = req.body || {};
     if (!label || typeof label !== 'string' || !label.trim()) return res.status(400).json({ error: 'label required' });
     if (!(Number(amount) > 0)) return res.status(400).json({ error: 'amount must be > 0' });
@@ -51,7 +63,7 @@ export async function createAdjustment(req, res, next) {
     const when = new Date(occurredAt);
     if (Number.isNaN(when.getTime())) return res.status(400).json({ error: 'invalid occurredAt' });
     const adjustment = await PnlAdjustment.create({
-      restaurantId: req.params.restaurantId,
+      restaurantId,
       occurredAt: when, label: label.trim(), amount: Number(amount), pnlGroup, note: note || '',
       recordedBy: { userId: req.user?.id, name: req.user?.name || '', role: req.user?.role || '' },
     });
@@ -61,9 +73,10 @@ export async function createAdjustment(req, res, next) {
 
 export async function listAdjustments(req, res, next) {
   try {
-    const restaurant = await Restaurant.findById(req.params.restaurantId).select('settings').lean();
+    const restaurantId = assertAccess(req);
+    const restaurant = await Restaurant.findById(restaurantId).select('settings').lean();
     const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
-    const match = { restaurantId: req.params.restaurantId };
+    const match = { restaurantId };
     if (req.query.from && req.query.to) {
       const { start } = dateRangeInTZ(req.query.from, tz);
       const { end } = dateRangeInTZ(req.query.to, tz);
@@ -76,6 +89,7 @@ export async function listAdjustments(req, res, next) {
 
 export async function deleteAdjustment(req, res, next) {
   try {
+    assertAccess(req);
     await PnlAdjustment.deleteOne({ _id: req.params.id, restaurantId: req.params.restaurantId });
     return res.json({ success: true });
   } catch (err) { next(err); }

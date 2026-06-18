@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
 import { useAuthStore } from '../../store/authStore.js';
-import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { fetchPnlReport, downloadPnlReport } from '../../api/reports.js';
 import PnlSimpleView from '../../components/owner/pnl/PnlSimpleView.jsx';
 import PnlDetailedView from '../../components/owner/pnl/PnlDetailedView.jsx';
@@ -22,7 +21,6 @@ const PRESETS = [
 
 export default function ReportsPnlPage() {
   const user = useAuthStore((s) => s.user);
-  useRestaurant();
   const restaurantId = user?.restaurantId;
   const defaultView = localStorage.getItem('pnl_view') || (user?.role === 'accountant' ? 'detailed' : 'simple');
 

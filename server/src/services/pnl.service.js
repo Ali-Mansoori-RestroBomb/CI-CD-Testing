@@ -157,7 +157,7 @@ export async function buildPnlReport(restaurantId, fromYmd, toYmd, { compare = f
   // Equal-length window ending the day before `from`.
   const fromMs = Date.parse(`${fromYmd}T00:00:00Z`);
   const toMs = Date.parse(`${toYmd}T00:00:00Z`);
-  const lenDays = Math.round((toMs - fromMs) / MS_PER_DAY); // inclusive-day span
+  const lenDays = Math.round((toMs - fromMs) / MS_PER_DAY); // diff in calendar days (Apr1->Apr30 = 29); used as offset so the previous window is equal length
   const prevTo = new Date(fromMs - MS_PER_DAY);
   const prevFrom = new Date(prevTo.getTime() - lenDays * MS_PER_DAY);
   const previous = await buildPnlPeriod(restaurantId, ymd(prevFrom), ymd(prevTo));
