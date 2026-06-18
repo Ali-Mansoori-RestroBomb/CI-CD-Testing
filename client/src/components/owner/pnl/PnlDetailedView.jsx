@@ -34,10 +34,10 @@ export default function PnlDetailedView({ report }) {
         <Row label="  Counter" amount={c.revenueByChannel.counter} prev={p?.revenueByChannel?.counter} />
         <Row label="  Delivery" amount={c.revenueByChannel.delivery} prev={p?.revenueByChannel?.delivery} />
         <Row label="  Aggregator" amount={c.revenueByChannel.aggregator} prev={p?.revenueByChannel?.aggregator} />
-        <Row label="COGS" amount={c.cogs} prev={p?.cogs} delta={d?.cogs} />
+        <Row label="COGS / Food Cost" amount={c.cogs} prev={p?.cogs} delta={d?.cogs} />
         <Row label="Gross Profit" amount={c.grossProfit} prev={p?.grossProfit} delta={d?.grossProfit} bold />
         <Row label="Labour" amount={c.labour} prev={p?.labour} delta={d?.labour} />
-        <Row label="Prime Cost (COGS + Labour)" amount={c.primeCost} prev={p?.primeCost} bold />
+        <Row label="Prime Cost (COGS + Labour)" amount={c.primeCost} prev={p?.primeCost} delta={d?.primeCost} bold />
         <Row label="Operating Expenses" amount={c.operating} prev={p?.operating} delta={d?.operating} />
         <Row label="Net Profit / (Loss)" amount={c.netProfit} prev={p?.netProfit} delta={d?.netProfit} bold />
       </div>
@@ -55,7 +55,7 @@ export default function PnlDetailedView({ report }) {
           <div className="text-amber-700">
             Theoretical {rupee(c.recipeCogs.theoretical)} vs Purchases {rupee(c.cogs)} → variance {rupee(c.recipeCogs.variance)}
           </div>
-          <div className="text-xs text-amber-600 mt-1">Based on current ingredient prices.</div>
+          <div className="text-xs text-amber-600 mt-1">Theoretical food cost uses current ingredient prices.</div>
         </div>
       )}
     </div>
