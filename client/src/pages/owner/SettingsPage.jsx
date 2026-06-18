@@ -16,6 +16,7 @@ import { getSegmentPlanName, hasPlanFeature } from '../../config/plans.js';
 import { getBusinessSegmentMeta } from '../../config/businessSegments.js';
 import { getSessions, revokeSession } from '../../api/sessions.js';
 import PrinterModeSelector from '../../components/owner/PrinterModeSelector.jsx';
+import ChargesSettings from '../../components/owner/ChargesSettings.jsx';
 
 function ActiveSessions() {
   const [sessions, setSessions] = useState([]);
@@ -350,6 +351,32 @@ export default function SettingsPage() {
           </div>
         </Card>
       )}
+
+      <Card className="mb-6">
+        <h2 className="mb-1 text-lg font-semibold text-gray-900">Charges &amp; bill layout</h2>
+        <p className="mb-4 text-sm text-gray-500">
+          Define preset charges (packaging, service, etc.) and control what appears on printed bills.
+        </p>
+        <ChargesSettings
+          settings={restaurant?.settings}
+          onSave={async ({ charges, billLayout }) => {
+            setError('');
+            setSaving(true);
+            try {
+              await axios.patch('/restaurants/me', {
+                settings: { charges, billLayout },
+              });
+              setSuccess('Charges and bill layout saved');
+              refetch();
+              setTimeout(() => setSuccess(''), 2000);
+            } catch (err) {
+              setError(err.response?.data?.error || 'Failed to save');
+            } finally {
+              setSaving(false);
+            }
+          }}
+        />
+      </Card>
 
       {(restaurant?.settings?.deliveryEnabled || restaurant?.segment === 'cloud_kitchen') && (
         <Card className="mb-6">
