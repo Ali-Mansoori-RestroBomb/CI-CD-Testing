@@ -52,7 +52,9 @@ def score_one(cand, intent) -> float:
 
 def rank(candidates, intent, shown) -> RankResult:
     rel = [c for c in candidates if relevant(c, intent)]
-    rel = [c for c in rel if (c.doc.get("slug") or "").lower() not in shown]
+    # exclude-shown keys on finderSlug (the catalog's stable identity; `slug` does not
+    # exist on the raw doc) — this is what makes repeated asks surface NEW places
+    rel = [c for c in rel if (c.doc.get("finderSlug") or c.doc.get("slug") or "").lower() not in shown]
     if not rel:
         return RankResult(no_match=True, reason="no relevant match in range")
     rel.sort(key=lambda c: score_one(c, intent), reverse=True)

@@ -160,14 +160,16 @@ async def run_turn(message, history, ctx, device_id, session_id):
         yield ev
 
     # Persist state (best-effort — failures are logged in save_state)
+    # key shown-history on finderSlug (the doc's stable identity; `slug` is absent on
+    # the raw doc) so repeated asks exclude what was already shown
     add_shown = []
     if result.pick:
-        slug = result.pick.get("slug")
+        slug = result.pick.get("finderSlug") or result.pick.get("slug")
         if slug:
             add_shown.append(slug)
     for alt in (result.alternatives or []):
         if alt:
-            s = alt.get("slug")
+            s = alt.get("finderSlug") or alt.get("slug")
             if s:
                 add_shown.append(s)
 
