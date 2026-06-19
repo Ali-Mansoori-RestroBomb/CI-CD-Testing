@@ -112,6 +112,15 @@ def _real_place(name) -> bool:
     return bool(n) and n not in _BOGUS_PLACE and len(n) >= 3
 
 
+async def _taste_prefs(dev) -> list:
+    """The diner's top remembered cuisines (best-first, <=2). [] if none/disabled."""
+    try:
+        from src.services.finder import taste
+        return list(taste.derive_nudge(await taste.load(dev)).prefer_cuisines or [])
+    except Exception:  # noqa: BLE001
+        return []
+
+
 async def _anchor_with_continuity(turn, gps, state):
     """A genuine NEW named place overrides. Otherwise: an explicit 'near me' uses GPS;
     a follow-up ('more'/'different'/'cheaper') or a turn with no real location continues
@@ -228,6 +237,30 @@ async def run_turn(message, history, ctx, device_id, session_id):
             yield ev
         yield sse_event("done", {})
         return
+
+    # ------------------------------------------------------------------
+    # Branch 2b: taste-confirm — on a pure-discovery search, ASK about the diner's usual
+    # before applying it (taste is a soft memory, never silently forced). Once per session.
+    # ------------------------------------------------------------------
+    _discovery = not (turn.intent.categories or turn.intent.occasion or turn.intent.ambience
+                      or turn.intent.mood or turn.intent.audience)
+    if turn.turn_type == "new_search" and _discovery and not state.get("taste_asked"):
+        prefs = await _taste_prefs(device_id)
+        if prefs:
+            top = prefs[0]
+            anc = await _anchor_with_continuity(turn, gps, state)
+            await save_state(db, session_id, device_id, intent=turn.intent.__dict__,
+                             anchor=(anc.__dict__ if anc else (state.get("anchor") or {})),
+                             add_shown=[], taste_asked=True)
+            yield sse_event("token", {"text": (
+                f"You usually go for {top} — want me to lean that way today, or shall I "
+                f"surprise you with something different?")})
+            yield sse_event("chips", {"chips": [
+                {"label": f"yes, {top}", "value": top},
+                {"label": "surprise me", "value": "surprise me with something different"},
+            ]})
+            yield sse_event("done", {})
+            return
 
     # ------------------------------------------------------------------
     # Branch 3: search (new_search / refine / more / widen)

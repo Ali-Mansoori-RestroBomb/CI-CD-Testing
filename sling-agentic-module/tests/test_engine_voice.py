@@ -11,10 +11,11 @@ def test_facts_are_grounded_no_invention():
     # explicit ask (a cuisine) -> the diner's general taste is NOT injected (no bleed)
     assert "Mahavir Nagar" not in f
 
-def test_taste_referenced_only_for_pure_discovery():
-    # no explicit intent -> taste hint is available for a natural nudge
+def test_taste_never_silently_injected_into_voice():
+    # taste is asked about explicitly (taste-confirm branch), never silently put in the
+    # voice — so even a pure-discovery answer does not leak the diner's usual taste.
     f = _facts(RankResult(pick=PICK), Intent(), "veg · Mahavir Nagar")
-    assert "Mahavir Nagar" in f
+    assert "Mahavir Nagar" not in f
 
 def test_facts_include_language_directive():
     f = _facts(RankResult(pick=PICK), Intent(categories=["health food"]), "", language="hi-en")

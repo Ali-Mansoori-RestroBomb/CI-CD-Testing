@@ -20,10 +20,12 @@ async def load_state(db, sid) -> dict:
     if not doc:
         return {}
     return {"intent": doc.get("intent") or {}, "anchor": doc.get("anchor") or {},
-            "shown": list(doc.get("shown") or []), "last_pick": doc.get("last_pick")}
+            "shown": list(doc.get("shown") or []), "last_pick": doc.get("last_pick"),
+            "taste_asked": bool(doc.get("taste_asked"))}
 
 
-async def save_state(db, sid, device, *, intent, anchor, add_shown, last_pick=None) -> None:
+async def save_state(db, sid, device, *, intent, anchor, add_shown, last_pick=None,
+                     taste_asked=None) -> None:
     if not sid:
         return
     try:
@@ -31,6 +33,8 @@ async def save_state(db, sid, device, *, intent, anchor, add_shown, last_pick=No
                 "updatedAt": datetime.utcnow()}
         if last_pick:
             setd["last_pick"] = last_pick           # slug of the pick — used to explain "why this"
+        if taste_asked is not None:
+            setd["taste_asked"] = bool(taste_asked)   # asked the diner about their usual this session
         update = {"$set": setd}
         if add_shown:
             update["$push"] = {"shown": {"$each": list(add_shown), "$slice": -_SHOWN_CAP}}

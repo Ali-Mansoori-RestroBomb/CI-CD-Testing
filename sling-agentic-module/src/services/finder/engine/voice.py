@@ -53,12 +53,9 @@ def _facts(result: RankResult, intent: Intent, memory_hint: str, language: str =
                   f"around that ('for {when}…'). We've checked listed hours for then, but say "
                   f"to call ahead since hours can be stale. Do NOT say 'open right now'.")
     lang = _LANG_LINE.format(lang=language)
-    # Taste is a SOFT discovery nudge only — when the diner has an explicit ask
-    # (cuisine/occasion/vibe/diet), do NOT mention their general taste (it caused
-    # 'health food' to bleed into a date-night answer).
-    explicit = bool(intent.categories or intent.occasion or intent.ambience
-                    or intent.audience or intent.dietary)
-    taste = "" if explicit else f"\nDiner's usual taste (reference only if it genuinely fits): {memory_hint}"
+    # Taste is NEVER silently applied here — the engine asks the diner about their usual
+    # before leaning on it (taste-confirm branch). So the voice does not inject it.
+    taste = ""
     if result.no_match:
         asked = (intent.categories or intent.mood or ["that"])[0]
         base = (f"No genuinely matching '{asked}' place was found. Be honest "
