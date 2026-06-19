@@ -100,20 +100,40 @@ def _haversine_km(lat1, lng1, lat2, lng2) -> float:
     return 2 * r * math.asin(min(1.0, math.sqrt(a)))
 
 
+# Generic 'where I am' phrases the brain sometimes drops into place_name (it echoes the
+# prior anchor label). These are NOT real places — never geocode them.
+_BOGUS_PLACE = {"near you", "near me", "nearby", "near", "here", "around me", "around here",
+                "around", "close by", "current location", "my location", "you", "this area",
+                "same area", "same", "somewhere", "anywhere", "this place"}
+
+
+def _real_place(name) -> bool:
+    n = (name or "").strip().lower()
+    return bool(n) and n not in _BOGUS_PLACE and len(n) >= 3
+
+
 async def _anchor_with_continuity(turn, gps, state):
-    """A named place overrides; when the diner mentions NO location (unspecified),
-    reuse the prior anchor so the search stays put across refinements ('romantic'
-    after 'date night in juhu' stays in Juhu). Falls back to GPS."""
-    from src.services.finder.engine.types import SearchAnchor
+    """A genuine NEW named place overrides. Otherwise: an explicit 'near me' uses GPS;
+    a follow-up ('more'/'different'/'cheaper') or a turn with no real location continues
+    the PRIOR anchor (so 'a different one' stays nearby, 'romantic' after 'date in juhu'
+    stays in Juhu). Bogus place_names the brain echoes ('near you') never get geocoded."""
+    from src.services.finder.engine.types import SearchAnchor, LocationFrame
     loc = turn.location
-    if loc.place_name or loc.mode == "there":
-        return await resolve_anchor(loc, gps)
+    pname = (loc.place_name or "").strip().lower()
     saved = state.get("anchor") or {}
-    if loc.mode == "unspecified" and saved.get("lat") is not None and saved.get("lng") is not None:
+    has_saved = saved.get("lat") is not None and saved.get("lng") is not None
+
+    if _real_place(loc.place_name):                     # a real, new named area/landmark
+        return await resolve_anchor(loc, gps)
+    # explicit 'near me' (mode=here with NO echoed label) -> the diner's GPS, overrides continuity
+    explicit_here = loc.mode == "here" and not pname
+    is_followup = turn.turn_type in ("more", "refine", "widen")
+    if has_saved and not explicit_here and (is_followup or loc.mode == "unspecified" or pname in _BOGUS_PLACE):
         return SearchAnchor(saved["lat"], saved["lng"], saved.get("mode") or "here",
                             saved.get("start_radius_km") or 1.5, saved.get("max_radius_km") or 7.0,
                             label=saved.get("label"))
-    return await resolve_anchor(loc, gps)
+    # explicit here, or nothing saved -> resolve from GPS with a CLEAN frame (ignore bogus name)
+    return await resolve_anchor(LocationFrame(mode="here", place_name=None), gps)
 
 
 # ---------------------------------------------------------------------------

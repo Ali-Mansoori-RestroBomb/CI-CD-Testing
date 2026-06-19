@@ -38,19 +38,31 @@ async def _centroid_from_catalog(name: str):
     return (lats[mid], lngs[mid])   # median (robust to outliers)
 
 
+# Generic 'where I am' phrases the brain sometimes drops into place_name — never geocode.
+_BOGUS_PLACE = {"near you", "near me", "nearby", "near", "here", "around me", "around here",
+                "around", "close by", "current location", "my location", "you", "this area",
+                "same area", "same", "somewhere", "anywhere", "this place"}
+
+
+def _named(frame) -> bool:
+    n = (frame.place_name or "").strip().lower()
+    return bool(n) and n not in _BOGUS_PLACE and len(n) >= 3
+
+
 async def resolve_anchor(frame: LocationFrame, gps, *, geocode=None) -> SearchAnchor | None:
     geocode = geocode or _default_geocode
     glat, glng = gps if gps else (None, None)
 
-    # A named place ALWAYS means "there" — the brain sometimes leaves mode='here' while
-    # still extracting place_name ('cozy spot in bandra'); honour the named place.
-    if frame.mode in ("here", "unspecified") and not frame.place_name:
+    # A REAL named place means "there" — the brain sometimes leaves mode='here' while
+    # extracting place_name ('cozy spot in bandra'). But a bogus 'near you' echo is NOT a
+    # place — treat it as here.
+    if frame.mode in ("here", "unspecified") and not _named(frame):
         if glat is not None and glng is not None:
             return SearchAnchor(glat, glng, "here", HERE_START_KM, HERE_MAX_KM, label="near you")
         return None  # no GPS -> caller asks for an area
 
-    # there (or here-with-a-named-place)
-    if frame.place_name:
+    # there (or here-with-a-real-named-place)
+    if _named(frame):
         coords = await geocode(frame.place_name)
         if coords:
             if frame.place_kind == "landmark":
