@@ -17,7 +17,6 @@ from src.models.finder import (
     EventBatch, EventAck,
     ConciergeRequest,
 )
-from src.services.finder.concierge import run_concierge
 from src.services.finder import coverage as coverage_svc
 from src.services.finder.orchestrator import recommend as recommend_svc
 from src.services.finder.feedback import submit_feedback as feedback_svc, get_score as score_svc
@@ -119,8 +118,17 @@ async def feedback(
     from src.services.finder import analytics_store
     if analytics_store.store_backend() == "mongo":
         from src.services.finder.feedback import submit_feedback_async
-        return await submit_feedback_async(req, x_finder_device_id, user_id=user_id)
-    return feedback_svc(req, x_finder_device_id, user_id=user_id)
+        resp = await submit_feedback_async(req, x_finder_device_id, user_id=user_id)
+    else:
+        resp = feedback_svc(req, x_finder_device_id, user_id=user_id)
+    # taste memory — every feedback type (tag/share/return) is a POSITIVE signal → loved.
+    try:
+        from src.services.finder import taste as _taste
+        if _taste.taste_enabled():
+            await _taste.record_feedback(x_finder_device_id, req.restaurantId, "loved")
+    except Exception:  # noqa: BLE001 — never block feedback on memory
+        pass
+    return resp
 
 
 @router.get("/score", response_model=ScoreResponse)
@@ -168,12 +176,13 @@ async def events(batch: EventBatch, x_finder_device_id: str | None = Header(defa
 
 @router.post("/concierge")
 async def concierge(req: ConciergeRequest, x_finder_device_id: str | None = Header(default=None)):
-    """Phase B2 — streaming AI concierge (SSE). Anonymous, device-id scoped."""
+    """Streaming AI concierge (SSE). Anonymous, device-id scoped. New engine."""
     device_id = x_finder_device_id or "anon"
     ctx = req.context.model_dump(exclude_none=True) if req.context else {}
     history = [t.model_dump() for t in req.history]
+    from src.services.finder.engine.orchestrator import run_turn
     return EventSourceResponse(
-        run_concierge(req.message, history, ctx, device_id, req.sessionId)
+        run_turn(req.message, history, ctx, device_id, req.sessionId)
     )
 
 

@@ -208,7 +208,10 @@ async def run_concierge(message, history, context, device_id, session_id):
     from src.services.finder.landmarks import (
         plan_landmark_turn, nearest_of_category, CATEGORY_LABEL,
     )
-    _lm = plan_landmark_turn(message, history, _ctx0.get("lat"), _ctx0.get("lng"))
+    # "widen the search" is a control phrase, not a landmark — don't let the
+    # gazetteer falsely match it ("Which beach?"); let it reach the v2 widen path.
+    _lm = None if _is_widen(message) else plan_landmark_turn(
+        message, history, _ctx0.get("lat"), _ctx0.get("lng"))
     if _lm and _lm["type"] == "ask" and _lm["options"]:
         yield sse_event("token", {"text": f"Which {_lm['label']}? Here are the closest to you:"})
         yield sse_event("chips", {"chips": [f"near {n}" for n in _lm["options"]]})
@@ -533,7 +536,7 @@ _PICK_SYS = _VOICE + (
 )
 
 
-def _facts_block(card: dict, message: str, note: str = "") -> str:
+def _facts_block(card: dict, message: str, note: str = "", taste_hint: str = "") -> str:
     """The real, grounded facts the voiced answer must stick to."""
     rating = card.get("rating")
     reviews = card.get("reviewCount")
@@ -547,6 +550,8 @@ def _facts_block(card: dict, message: str, note: str = "") -> str:
         f"Standout dishes: {', '.join(card.get('signatureDishes') or []) or '—'}\n"
         f"Price band: {card.get('priceBand') or '—'}"
     )
+    if taste_hint:
+        block += f"\nYour usual taste (reference naturally only if it fits): {taste_hint}"
     return block + (f"\n{note}" if note else "")
 
 
@@ -580,11 +585,28 @@ def _weak_match_note(intent, card: dict) -> str:
     )
 
 
-async def _stream_voiced(sys_prompt: str, card: dict, message: str, fallback: str, note: str = ""):
+def _is_widen(message: str) -> bool:
+    """True when the diner tapped/typed a 'widen the search' intent — we then
+    re-run their LAST query with the geo cap relaxed (trip-tier), instead of
+    parsing 'widen the search' as a fresh (vague) query."""
+    m = (message or "").strip().lower()
+    return ("widen" in m) or m in {"look further", "search wider",
+                                    "look a bit further out", "further out"}
+
+
+def _is_off_category(intent, pick: dict) -> bool:
+    """True when the diner asked for a specific food/cuisine and the pick does NOT
+    serve it (the existing weak-match note fires). Empty note → matches (or no food
+    asked) → not off-category."""
+    return bool(_weak_match_note(intent, pick or {}))
+
+
+async def _stream_voiced(sys_prompt: str, card: dict, message: str, fallback: str,
+                         note: str = "", taste_hint: str = ""):
     """Async-yield sse 'token' events for the voiced answer, STREAMED text-first
     (first words in ~400ms). Emits `fallback` as one token if nothing streamed."""
     from src.services.finder.llm_client import stream_complete
-    facts = _facts_block(card, message, note)
+    facts = _facts_block(card, message, note, taste_hint)
     got = False
     try:
         async for chunk in stream_complete(sys_prompt, facts, max_tokens=140):
@@ -595,6 +617,15 @@ async def _stream_voiced(sys_prompt: str, card: dict, message: str, fallback: st
         log.warning("voiced stream failed: %s", e)
     if not got and fallback:
         yield sse_event("token", {"text": fallback})
+
+
+def _recognition_line(profile) -> str:
+    """A short 'I remember you' opener — only when we genuinely know the diner.
+    Empty for new/thin devices (gated by is_known)."""
+    from src.services.finder.taste import is_known, taste_hint as _hint
+    if not is_known(profile):
+        return ""
+    return f"(returning diner — {_hint(profile)})"
 
 
 def _is_bare_what(q) -> bool:
@@ -749,6 +780,18 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     # understand() is sync + can touch the LLM — keep the event loop free.
     fresh = await asyncio.to_thread(understand, message, False)
 
+    # taste memory — capture this turn + load the voice hint (best-effort)
+    _taste_hint = ""
+    _profile = None
+    try:
+        from src.services.finder import taste as _taste
+        if _taste.taste_enabled():
+            await _taste.observe(device_id, fresh)
+            _profile = await _taste.load(device_id)
+            _taste_hint = _taste.taste_hint(_profile)
+    except Exception as _e:  # noqa: BLE001
+        log.warning("concierge taste load failed (ignored): %s", _e)
+
     # ── Named-venue answer (LLM extracts the name → catalog resolves it) ───────
     # The diner referenced ONE specific place by name (any phrasing) — the parser
     # put it in fresh.named_place. Resolve it against the catalog and answer about
@@ -766,7 +809,8 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
                     _card = _to_out(_doc).model_dump()
                     # Answer FIRST (streamed, text-first), THEN the card.
                     async for _ev in _stream_voiced(
-                        _NAMED_PLACE_SYS, _card, message, _named_place_line(_card)):
+                        _NAMED_PLACE_SYS, _card, message, _named_place_line(_card),
+                        taste_hint=_taste_hint):
                         yield _ev
                     yield sse_event("card", {
                         "pick": _card, "backups": [], "why": _card.get("whyLine"),
@@ -809,9 +853,14 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     # under 1500" that merely contains a mood word ('lively'/'cozy') matching a
     # refine pattern. Gate on length so fresh vibe tiles aren't mistaken for
     # refinements of the previous (different-area) search.
+    # "widen the search" re-runs the LAST query with the geo cap relaxed — NOT a
+    # fresh parse of the words "widen the search" (which would clarify/ask vibe).
+    _do_widen = bool(prev) and _is_widen(message)
     _is_follow = _sess.is_followup(message, signals) and len(message.split()) <= 4
     _continued = bool(prev and (last_asked or _is_follow))
-    if _continued:
+    if _do_widen:
+        intent = prev
+    elif _continued:
         intent = _sess.merge_with_previous(fresh, prev, signals) if _is_follow else _accumulate(prev, fresh)
     else:
         intent = fresh
@@ -826,11 +875,17 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     # → the search then loses the area entirely and returns a wrong-area pick. So
     # when no area was parsed, try the whole message as an area name.
     from src.services.finder.locations import resolve_location, known_areas
+    # Skip area-recovery when widening: the message is "widen the search", not an
+    # area — resolving it would otherwise match a bogus place ("Which beach?").
     try:
         _ka = await known_areas()
-        if not getattr(intent, "area", None):
+        # "near me"/"nearby" etc. are NOT areas — resolving the whole message can
+        # otherwise pick up "near" as a bogus area, which then filters the search
+        # to garbage. Guard the recovery against these junk tokens.
+        _JUNK_AREA = {"near", "near me", "nearby", "me", "around", "around me", "here"}
+        if not _do_widen and not getattr(intent, "area", None):
             rm = resolve_location(message, _ka)
-            if rm.get("status") == "resolved":
+            if rm.get("status") == "resolved" and rm["area"].strip().lower() not in _JUNK_AREA:
                 intent.area = rm["area"]
         if getattr(intent, "area", None):
             r = resolve_location(intent.area, _ka)
@@ -859,9 +914,11 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     if intent_changed:
         last_asked = None  # a fresh intent resets the clarify memory
 
-    plan = decide_turn(intent, message=message, has_coords=has_coords,
-                       clarify_count=clarify_count, last_asked=last_asked,
-                       is_refine=_continued)
+    # When widening, go straight to ANSWER on the prior intent (skip clarify).
+    plan = {"mode": "ANSWER"} if _do_widen else decide_turn(
+        intent, message=message, has_coords=has_coords,
+        clarify_count=clarify_count, last_asked=last_asked,
+        is_refine=_continued)
 
     if plan["mode"] == "CHAT":
         # No sentinel, no `done` → run_concierge falls through to the LLM loop
@@ -895,17 +952,29 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     _excl = list(dict.fromkeys((sdoc or {}).get("shownSlugs") or []))[-30:]
     summary, full = await _find(
         intent.raw or message, device_id=device_id, sessionId=session_id,
-        area=getattr(intent, "area", None), lat=ctx.get("lat"), lng=ctx.get("lng"),
+        # "near me" parses to no explicit area; fall back to the diner's GPS area
+        # (like the other concierge paths) so it searches their actual locale
+        # instead of the area-less path. The area pattern is belt-aware.
+        area=getattr(intent, "area", None) or ctx.get("area"),
+        lat=ctx.get("lat"), lng=ctx.get("lng"),
         result_band=band, rotate_seed=seed,
         dietary=intent.dietary_strict, avoid_allergens=getattr(intent, "avoid_allergens", None),
-        exclude_slugs=_excl,
+        exclude_slugs=_excl, widen=_do_widen,
     )
     if not full.get("pick"):
-        yield sse_event("token", {"text": "Hmm, nothing nailed that — want me to widen the search?"})
-        yield sse_event("chips", {"chips": [
-            {"label": "widen it", "value": "show me more options"},
-            {"label": "near me", "value": "near me"}]})
+        if _do_widen:
+            yield sse_event("token", {"text": "Even casting a wider net, nothing nailed that — want to try something else?"})
+            _np_chips = [{"label": "something else", "value": "a different one"}]
+        else:
+            yield sse_event("token", {"text": "Hmm, nothing nailed that — want me to widen the search?"})
+            _np_chips = [{"label": "widen the search", "value": "widen the search"},
+                         {"label": "something else", "value": "a different one"}]
+        yield sse_event("chips", {"chips": _np_chips})
         if session_id:
+            try:
+                await _sess.append_to_session(session_id, device_id, message, intent, None)
+            except Exception:  # noqa: BLE001
+                pass
             await _sess.update_session_state(session_id, clarifyCount=0, lastAskedAxis=None)
         yield sse_event("done", {})
         yield {"event": "__v2_done__"}
@@ -916,10 +985,38 @@ async def _run_concierge_v2(message, history, context, device_id, session_id):
     # silently passing off a wrong-category place.
     _pick = full.get("pick") or {}
     _note = _weak_match_note(intent, _pick)
+    if _is_off_category(intent, _pick):
+        _asked = (getattr(intent, "cuisine_tokens", None) or
+                  getattr(intent, "signature_dish_tokens", None) or ["that"])[0]
+        if _do_widen:
+            # already cast wide (trip-tier) and still nothing — don't loop the offer
+            yield sse_event("token", {"text":
+                f"Even casting a wider net I couldn't find a proper {_asked} spot — want to try something else?"})
+            _ov_chips = [{"label": "something else", "value": "a different one"}]
+        else:
+            yield sse_event("token", {"text":
+                f"Couldn't find a proper {_asked} spot right by you — want me to widen the search a bit?"})
+            _ov_chips = [{"label": "widen the search", "value": "widen the search"},
+                         {"label": "something else", "value": "a different one"}]
+        yield sse_event("chips", {"chips": _ov_chips})
+        if session_id:
+            # SAVE the query so a 'widen the search' tap can re-run THIS intent
+            # (wider). Without this the next turn has no prior query to widen.
+            try:
+                await _sess.append_to_session(session_id, device_id, message, intent, None)
+            except Exception:  # noqa: BLE001
+                pass
+            await _sess.update_session_state(session_id, clarifyCount=0, lastAskedAxis=None)
+        yield sse_event("done", {})
+        yield {"event": "__v2_done__"}
+        return
+    _rec = _recognition_line(_profile) if not history else ""
+    if _rec:
+        yield sse_event("token", {"text": _rec + " "})
     async for _ev in _stream_voiced(
         _PICK_SYS, _pick, message,
         f"{_pick.get('name') or 'this spot'} — {full.get('tierLabel') or 'a solid pick'}.",
-        note=_note):
+        note=_note, taste_hint=_taste_hint):
         yield _ev
     yield sse_event("card", full)
     yield sse_event("chips", {"chips": [

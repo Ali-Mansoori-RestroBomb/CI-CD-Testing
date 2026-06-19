@@ -1,0 +1,321 @@
+"""The one concierge entrypoint: ①understand → ②③④ geo → ⑤voice, + state + memory."""
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from src.services.finder.engine.understand import understand_turn
+from src.services.finder.engine.location import resolve_anchor
+from src.services.finder.engine.retrieve import retrieve
+from src.services.finder.engine.rank import rank
+from src.services.finder.engine.voice import stream_voice
+from src.services.finder.engine.place import resolve_venue
+from src.services.finder.engine.types import RankResult
+from src.services.finder.engine import state as _state
+from src.orchestrator.ask import sse_event
+
+log = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Module-level indirections — tests monkeypatch these names directly.
+# ---------------------------------------------------------------------------
+
+_grounding_cache = None
+
+async def _grounding() -> list:
+    """Return food-category grounding list (best-effort; empty on failure). Module-cached."""
+    global _grounding_cache
+    if _grounding_cache is None:
+        try:
+            from src.services.finder.intent_grounding import food_categories
+            from src.services.finder.coverage import _db
+            _grounding_cache = await food_categories(_db())
+        except Exception:
+            _grounding_cache = []
+    return _grounding_cache
+
+
+_vibe_cache = None
+
+
+async def _vibe() -> dict:
+    """Catalog vibe vocabularies (ambience/audience/occasions) for the brain to map
+    a diner's vibe onto. Best-effort; {} on failure. Module-cached."""
+    global _vibe_cache
+    if _vibe_cache is None:
+        try:
+            from src.services.finder.intent_grounding import vibe_tags
+            from src.services.finder.coverage import _db
+            _vibe_cache = await vibe_tags(_db())
+        except Exception:
+            _vibe_cache = {}
+    return _vibe_cache
+
+
+async def _load_state(db, sid) -> dict:
+    return await _state.load_state(db, sid)
+
+
+async def _taste_hint(db, dev) -> str:
+    try:
+        from src.services.finder import taste
+        return taste.taste_hint(await taste.load(dev))
+    except Exception:
+        return ""
+
+
+async def save_state(db, sid, dev, **kw) -> None:
+    return await _state.save_state(db, sid, dev, **kw)
+
+
+async def observe_memory(dev, intent, area_label=None) -> None:
+    try:
+        from src.services.finder import taste
+        await taste.observe(dev, _intent_as_query(intent, area_label))
+    except Exception:
+        pass
+
+
+def _intent_as_query(intent, area_label=None):
+    from src.models.finder import StructuredQuery
+    return StructuredQuery(raw="", cuisine_tokens=list(intent.categories or []), area=area_label)
+
+
+def _intent_from_state(state):
+    """Rebuild an Intent from the stored session intent dict (for explaining a pick)."""
+    from src.services.finder.engine.types import Intent
+    si = state.get("intent") or {}
+    try:
+        return Intent(**{k: v for k, v in si.items() if k in Intent.__dataclass_fields__})
+    except Exception:  # noqa: BLE001
+        return Intent()
+
+
+def _haversine_km(lat1, lng1, lat2, lng2) -> float:
+    import math
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = math.radians(lat2 - lat1), math.radians(lng2 - lng1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(min(1.0, math.sqrt(a)))
+
+
+async def _anchor_with_continuity(turn, gps, state):
+    """A named place overrides; when the diner mentions NO location (unspecified),
+    reuse the prior anchor so the search stays put across refinements ('romantic'
+    after 'date night in juhu' stays in Juhu). Falls back to GPS."""
+    from src.services.finder.engine.types import SearchAnchor
+    loc = turn.location
+    if loc.place_name or loc.mode == "there":
+        return await resolve_anchor(loc, gps)
+    saved = state.get("anchor") or {}
+    if loc.mode == "unspecified" and saved.get("lat") is not None and saved.get("lng") is not None:
+        return SearchAnchor(saved["lat"], saved["lng"], saved.get("mode") or "here",
+                            saved.get("start_radius_km") or 1.5, saved.get("max_radius_km") or 7.0,
+                            label=saved.get("label"))
+    return await resolve_anchor(loc, gps)
+
+
+# ---------------------------------------------------------------------------
+# Progressive radius expansion multipliers (applied to start_radius_km)
+# ---------------------------------------------------------------------------
+_EXPAND = [1.0, 2.0, 3.5]
+
+
+# ---------------------------------------------------------------------------
+# Main entrypoint
+# ---------------------------------------------------------------------------
+async def run_turn(message, history, ctx, device_id, session_id):
+    """Async generator of ServerSentEvent objects. One concierge turn end-to-end."""
+    yield sse_event("status", {"state": "thinking"})
+
+    ctx = ctx or {}
+    from src.services.finder.coverage import _db
+    db = _db()
+
+    # Parallel: load session state + taste memory
+    state, hint = await asyncio.gather(
+        _load_state(db, session_id),
+        _taste_hint(db, device_id),
+    )
+
+    gps_lat = ctx.get("lat")
+    gps_lng = ctx.get("lng")
+    gps = (gps_lat, gps_lng)
+    gps_present = gps_lat is not None and gps_lng is not None
+
+    grounding = await _grounding()
+    vibe = await _vibe()
+    turn = understand_turn(message, state, gps_present, hint, grounding, vibe)
+
+    # ------------------------------------------------------------------
+    # Branch 1: named-place question
+    # ------------------------------------------------------------------
+    if turn.turn_type == "place_question" and turn.place_query:
+        doc = await resolve_venue(db, turn.place_query.get("name") or "")
+        res = RankResult(pick=doc, no_match=(doc is None))
+        async for ev in stream_voice(res, turn.intent, turn.language, hint, place_query=turn.place_query):
+            yield ev
+        yield sse_event("done", {})
+        return
+
+    # ------------------------------------------------------------------
+    # Branch 1b: clarify — vague planning opener, ask & narrow before any card
+    # ------------------------------------------------------------------
+    if turn.turn_type == "clarify" and turn.clarify:
+        # remember the partial request (occasion/vibe + any named location) so the
+        # diner's answer continues it instead of starting over
+        anc = await _anchor_with_continuity(turn, gps, state)
+        await save_state(db, session_id, device_id, intent=turn.intent.__dict__,
+                         anchor=(anc.__dict__ if anc else (state.get("anchor") or {})), add_shown=[])
+        q = turn.clarify.get("question") or "Tell me a bit more — which area, and what's the vibe?"
+        chips = [c for c in (turn.clarify.get("chips") or []) if isinstance(c, str)][:5]
+        yield sse_event("token", {"text": q})
+        if chips:
+            yield sse_event("chips", {"chips": [{"label": c, "value": c} for c in chips]})
+        yield sse_event("done", {})
+        return
+
+    # ------------------------------------------------------------------
+    # Branch 1c: explain — "why this?" about the just-shown pick
+    # ------------------------------------------------------------------
+    if turn.turn_type == "explain":
+        slug = state.get("last_pick")
+        doc = None
+        if slug:
+            try:
+                from src.services.finder.restaurant_detail import get_restaurant
+                doc = await get_restaurant(slug)
+            except Exception:  # noqa: BLE001
+                doc = None
+        if doc is None:
+            yield sse_event("token", {"text": "I haven't shown you a spot yet — tell me what you're in the mood for and I'll pick one."})
+            yield sse_event("done", {})
+            return
+        prior = _intent_from_state(state)
+        res = RankResult(pick=doc, no_match=False)
+        async for ev in stream_voice(res, prior, turn.language, hint, explain=True):
+            yield ev
+        yield sse_event("done", {})
+        return
+
+    # ------------------------------------------------------------------
+    # Branch 2: chit-chat
+    # ------------------------------------------------------------------
+    if turn.turn_type == "chit_chat":
+        res = RankResult(no_match=True, reason="chat")
+        async for ev in stream_voice(res, turn.intent, turn.language, hint):
+            yield ev
+        yield sse_event("done", {})
+        return
+
+    # ------------------------------------------------------------------
+    # Branch 3: search (new_search / refine / more / widen)
+    # ------------------------------------------------------------------
+    anchor = await _anchor_with_continuity(turn, gps, state)
+
+    if anchor is None:
+        # No GPS + no named area — ask the diner
+        yield sse_event("token", {"text": "Which area are you in? Tap one or type it."})
+        yield sse_event("chips", {"chips": [
+            {"label": a.title(), "value": a}
+            for a in await _ask_area_chips(state)
+        ]})
+        yield sse_event("done", {})
+        return
+
+    yield sse_event("status", {"state": "searching"})
+
+    shown = set((s or "").lower() for s in (state.get("shown") or []))
+
+    # For widen, jump straight to max radius; otherwise expand progressively
+    if turn.turn_type == "widen":
+        radius_km = anchor.max_radius_km
+        expand_mults = [1.0]
+    else:
+        radius_km = anchor.start_radius_km
+        expand_mults = _EXPAND
+
+    result = RankResult(no_match=True)
+    for mult in expand_mults:
+        r = min(radius_km * mult, anchor.max_radius_km)
+        cands = await retrieve(db, anchor, turn.intent, r)
+        result = rank(cands, turn.intent, shown)
+        if not result.no_match:
+            result.radius_used = r
+            break
+
+    # For a THERE search the ranking distance is from the searched AREA — but the diner
+    # is NOT standing there, so DISPLAY the honest travel distance from their real GPS
+    # (so the card/voice never claim a place across town is 'a 6-min walk away').
+    if anchor.mode == "there" and gps_present and result.pick:
+        for d in [result.pick] + (result.alternatives or []):
+            coords = (d.get("geo") or {}).get("coordinates")
+            if coords and len(coords) == 2:
+                d["distanceKm"] = round(_haversine_km(gps_lat, gps_lng, coords[1], coords[0]), 1)
+
+    # Heartbeat before LLM cold start so the client doesn't see a silent gap
+    yield sse_event("status", {"state": "generating"})
+
+    # Stream voice tokens / card / chips (anchor lets the voice frame 'in <area>' vs 'near you')
+    async for ev in stream_voice(result, turn.intent, turn.language, hint, anchor=anchor):
+        yield ev
+
+    # Persist state (best-effort — failures are logged in save_state)
+    # key shown-history on finderSlug (the doc's stable identity; `slug` is absent on
+    # the raw doc) so repeated asks exclude what was already shown
+    add_shown = []
+    if result.pick:
+        slug = result.pick.get("finderSlug") or result.pick.get("slug")
+        if slug:
+            add_shown.append(slug)
+    for alt in (result.alternatives or []):
+        if alt:
+            s = alt.get("finderSlug") or alt.get("slug")
+            if s:
+                add_shown.append(s)
+
+    await save_state(
+        db, session_id, device_id,
+        intent=turn.intent.__dict__,
+        anchor=anchor.__dict__,
+        add_shown=add_shown,
+        last_pick=(add_shown[0] if add_shown else None),   # the pick's slug — for "why this"
+    )
+
+    # Observe taste memory (best-effort)
+    await observe_memory(device_id, turn.intent, getattr(anchor, "label", None))
+
+    yield sse_event("done", {})
+
+
+_top_areas_cache = None
+
+
+async def _top_areas(limit: int = 5) -> list[str]:
+    """The catalog's highest-coverage areas, derived from the data (NOT hardcoded).
+    Cached module-level. Best-effort: [] on failure."""
+    global _top_areas_cache
+    if _top_areas_cache is None:
+        try:
+            from src.services.finder.coverage import _db
+            cur = _db().finderrestaurants.aggregate([
+                # exclude empty / the "Unknown" null-placeholder (data hygiene, not geo hardcoding)
+                {"$match": {"area": {"$type": "string", "$nin": ["", "Unknown"]}}},
+                {"$group": {"_id": "$area", "n": {"$sum": 1}}},
+                {"$sort": {"n": -1}},
+                {"$limit": 12},
+            ])
+            _top_areas_cache = [r["_id"] async for r in cur if r.get("_id")]
+        except Exception:  # noqa: BLE001
+            _top_areas_cache = []
+    return _top_areas_cache[:limit]
+
+
+async def _ask_area_chips(state) -> list[str]:
+    """Up to 6 area suggestions: the diner's recent area first, then the catalog's
+    actual top-coverage areas (data-derived, never a hardcoded city list)."""
+    recent = (state.get("anchor") or {}).get("label")
+    base = await _top_areas(5)
+    rl = (recent or "").strip().lower()
+    return ([recent] if recent else []) + [a for a in base if a.strip().lower() != rl]

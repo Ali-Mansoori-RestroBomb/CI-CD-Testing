@@ -1,0 +1,220 @@
+"""The LLM brain: understand + route + language, in full context. No keyword routers."""
+import json, logging, os, re
+from src.services.finder.engine.types import TurnUnderstanding, Intent, LocationFrame
+
+log = logging.getLogger(__name__)
+# Understanding model — env-overridable (FINDER_UNDERSTAND_MODEL), defaults to gpt-5-mini.
+_MODEL = os.environ.get("FINDER_UNDERSTAND_MODEL", "gpt-5-mini")
+_TURN_TYPES = {"new_search", "refine", "more", "widen", "place_question", "chit_chat",
+               "clarify", "explain"}
+
+
+def _vibe_block(vibe: dict | None) -> str:
+    if not vibe:
+        return ""
+    amb = ", ".join((vibe.get("ambience") or [])[:30])
+    aud = ", ".join((vibe.get("audience") or [])[:20])
+    occ = ", ".join((vibe.get("occasions") or [])[:30])
+    if not (amb or aud or occ):
+        return ""
+    return (
+        "\nVIBE MAPPING — when the diner expresses a mood / occasion / who they're with, "
+        "map it onto the catalog's REAL vibe tags below (use the exact tag strings, and "
+        "EXPAND generously to every tag that fits the vibe):\n"
+        f"- `ambience` (list) from these: {amb}. e.g. 'cozy'/'romantic date' -> "
+        "[cozy, romantic, quiet, classy]; 'lively'/'fun night' -> [lively, fun, trendy].\n"
+        f"- `occasion` (ONE tag) from these: {occ}. e.g. date/anniversary -> first_date or "
+        "anniversary_couple; with parents/family -> family_with_elders; with friends -> "
+        "casual_friends_catchup; office/work lunch -> office_lunch.\n"
+        f"- `audience` (list) from these: {aud}. e.g. a date -> [couples]; family -> "
+        "[families]; friends/group -> [large_groups]; solo work -> [young_professionals].\n"
+        "Leave these empty when the diner expresses no vibe/occasion.\n"
+    )
+
+
+def _sys(grounding: list, vibe: dict | None = None) -> str:
+    cats = ", ".join(grounding[:60]) if grounding else ""
+    return (
+        "You are the brain of a Mumbai restaurant chat concierge. Read the FULL "
+        "conversation state and the new message and output STRICT JSON describing "
+        "THIS turn. Understand Hinglish and English natively. Never hardcode; reason.\n"
+        "Fields:\n"
+        "- turn_type: one of new_search|refine|more|widen|place_question|chit_chat|clarify|explain. "
+        "'new_search' = a FRESH ask with enough to act on (a craving/cuisine, OR a clear "
+        "vibe+occasion); 'more' = show more of the same; 'refine' = ONLY when adjusting an "
+        "EXISTING result already in the state (cheaper/cozier/another area) AND not a new "
+        "craving; 'widen' = wider radius; 'place_question' = asking about ONE specifically "
+        "NAMED venue; 'chit_chat' = greeting/off-topic. "
+        "'clarify' = an OCCASION / PLANNING request on its FIRST turn — a date, anniversary, "
+        "office/colleagues outing, family outing, friends' catch-up, celebration, 'help me "
+        "plan…'. Act like a real concierge: even if they named a cuisine or area, ask ONE "
+        "sharp question for the MOST useful missing detail before recommending, so the pick is "
+        "right. Do NOT dump cards on the opening of a plan. "
+        "'explain' = the diner asks WHY the just-shown pick ('why this', 'why that place', "
+        "'why did you pick this', 'kyun ye?') — explain the current pick, do not search.\n"
+        "- clarify: when turn_type=='clarify', set clarify={question, chips}. Tailor the "
+        "question to the OCCASION and to what's MISSING (don't re-ask what they gave): "
+        "DATE/anniversary -> vibe + budget ('cozy & intimate or lively? roughly what budget?'); "
+        "COLLEAGUES/office -> group size + budget + veg-friendly; FAMILY -> kid-friendly + veg "
+        "+ budget; FRIENDS -> lively-vs-chill + budget. chips = 3-5 concrete tappable options "
+        "(e.g. 'cozy & intimate', 'rooftop', 'lively', 'under 1500', 'under 3000', '4-6 people', "
+        "'pure veg'). IMPORTANT: clarify ONLY ONCE — on the opening of the plan. If the prior "
+        "state already carries the occasion/vibe/budget (the diner is ANSWERING your question), "
+        "route to new_search/refine and actually search. A plain craving ('biryani near me') "
+        "is new_search, never clarify.\n"
+        "- intent: {categories[], mood[], ambience[], occasion, audience[], group_size, "
+        "budget_lean(value|mid|premium), budget_max_inr, dietary[], open_now, open_after, "
+        "plan_day, plan_time}. "
+        "TIMING: set open_now=true ONLY when the diner wants somewhere open RIGHT NOW "
+        "('open now', 'anything open', 'hungry now'). When they're PLANNING FOR A FUTURE "
+        "time, leave open_now=false and set plan_day (today|tomorrow|day_after|monday..sunday) "
+        "and/or plan_time ('HH:MM' or lunch|evening|dinner|night|morning) — e.g. 'date night "
+        "tomorrow' -> plan_day='tomorrow', plan_time='evening'; 'lunch on saturday' -> "
+        "plan_day='saturday', plan_time='lunch'. Never set open_now for a future plan.\n"
+        "On refine/more/widen, MERGE with the prior intent in the state. dietary ONLY "
+        "if explicitly stated (veg/jain/vegan/non-veg/eggless/halal) — NEVER infer it.\n"
+        "CRITICAL — `diner_taste` in the input is the diner's GENERAL history: a SOFT "
+        "background preference used ONLY for breaking ties later. NEVER copy diner_taste "
+        "into categories / mood / ambience / dietary. Every intent field must reflect ONLY "
+        "what the CURRENT message explicitly asks for. If the current message names no "
+        "cuisine/dish, `categories` MUST be empty even if diner_taste mentions one "
+        "('what is open now', 'surprise me', 'good food nearby' -> categories []). A "
+        "correction or rejection ('I didn't ask for X', 'no, something else', 'not health "
+        "food') CLEARS that dimension — do NOT re-add it from diner_taste or prior state.\n"
+        "- location: {mode: here|there|unspecified, place_name, place_kind: area|landmark|landmark_category}. "
+        "EXPLICIT 'near me'/'nearby'/'around me'/'close by' = here; a named area/landmark "
+        "(e.g. 'in juhu', 'near the beach') = there (set place_name); NO location mentioned at "
+        "all = unspecified (we continue with wherever the diner was already searching). "
+        "'a beach'/'a mall' = landmark_category.\n"
+        "- place_query: {name, sub_question: what_to_order|reviews|best_seller|timings|general} for place_question.\n"
+        "- language: 'en' or 'hi-en' (Hinglish).\n"
+        "For `categories`: set them to the MOST SPECIFIC food categories from the "
+        "catalog list below that match what the diner wants, using the EXACT strings "
+        "from that list (verbatim). Reason about what the food IS and map to the "
+        "specific category, NOT a generic 'restaurant'/'cafe': e.g. salads / bowls / "
+        "'healthy' / 'something light' / 'post-gym' -> ['health food restaurant', "
+        "'salad shop']; biryani -> ['indian restaurant']; wings/ribs -> ['barbecue "
+        "restaurant']. Only use a category NOT in the list if truly nothing fits. "
+        "Leave categories empty ONLY for pure-discovery ('surprise me', 'good food').\n"
+        f"Catalog categories (use these exact strings): {cats}.\n"
+        + _vibe_block(vibe) +
+        "Output ONLY the JSON object."
+    )
+
+
+def _user(message: str, state: dict, gps_present: bool, memory_hint: str) -> str:
+    return json.dumps({
+        "message": message,
+        "current_search": state.get("intent") or {},
+        "current_location": state.get("anchor") or {},
+        "shown_count": len(state.get("shown") or []),
+        "gps_available": gps_present,
+        "diner_taste": memory_hint or "",
+    }, ensure_ascii=False)
+
+
+_IS_REASONING = _MODEL.startswith(("gpt-5", "o1", "o3", "o4"))
+# gpt-5 reasoning effort for the per-message understand call — 'minimal' keeps it fast
+# enough for an interactive concierge while retaining gpt-5 understanding quality.
+_REASONING_EFFORT = os.environ.get("FINDER_UNDERSTAND_EFFORT", "minimal")
+
+
+def _make_llm(key):
+    from langchain_openai import ChatOpenAI
+    if _IS_REASONING:
+        # reasoning models: no temperature!=1; cap output via max_completion_tokens;
+        # reasoning_effort drives latency.
+        try:
+            return ChatOpenAI(model=_MODEL, api_key=key, timeout=30, max_retries=1,
+                              reasoning_effort=_REASONING_EFFORT, max_completion_tokens=1200)
+        except Exception:  # noqa: BLE001 — older langchain: pass via model_kwargs
+            return ChatOpenAI(model=_MODEL, api_key=key, timeout=30, max_retries=1,
+                              model_kwargs={"reasoning_effort": _REASONING_EFFORT,
+                                            "max_completion_tokens": 1200})
+    return ChatOpenAI(model=_MODEL, api_key=key, temperature=0, max_tokens=600,
+                      timeout=30, max_retries=1)
+
+
+def _llm_json(system: str, user: str) -> str:
+    from langchain_core.messages import SystemMessage, HumanMessage
+    from src.config.settings import settings
+    key = (getattr(settings, "openai_api_key", None) or os.environ.get("OPENAI_API_KEY"))
+    r = _make_llm(key).invoke([SystemMessage(content=system), HumanMessage(content=user)])
+    return r.content if isinstance(r.content, str) else str(r.content)
+
+
+def _as_list(v):
+    if v is None:
+        return []
+    if isinstance(v, list):
+        return [x for x in v if x]
+    return [v]
+
+
+def _to_turn(data: dict) -> TurnUnderstanding:
+    ti = data.get("intent") or {}
+    intent = Intent(
+        categories=_as_list(ti.get("categories")),
+        mood=_as_list(ti.get("mood")),
+        ambience=_as_list(ti.get("ambience")),
+        occasion=ti.get("occasion"),
+        audience=_as_list(ti.get("audience")),
+        group_size=ti.get("group_size"),
+        budget_lean=ti.get("budget_lean"),
+        budget_max_inr=ti.get("budget_max_inr"),
+        dietary=_as_list(ti.get("dietary")),
+        open_now=bool(ti.get("open_now")),
+        open_after=ti.get("open_after"),
+        plan_day=ti.get("plan_day"),
+        plan_time=ti.get("plan_time"),
+    )
+    loc = data.get("location") or {}
+    frame = LocationFrame(
+        mode=(loc.get("mode") or "unspecified"),
+        place_name=loc.get("place_name"),
+        place_kind=loc.get("place_kind"),
+    )
+    tt = data.get("turn_type")
+    if tt not in _TURN_TYPES:
+        tt = "new_search"
+    return TurnUnderstanding(
+        turn_type=tt,
+        intent=intent,
+        location=frame,
+        place_query=data.get("place_query"),
+        clarify=data.get("clarify") if isinstance(data.get("clarify"), dict) else None,
+        language=data.get("language") or "en",
+    )
+
+
+def _extract_json(text: str):
+    text = re.sub(r"^```[a-zA-Z]*\n?", "", (text or "").strip())
+    text = re.sub(r"\n?```$", "", text).strip()
+    try:
+        d = json.loads(text)
+        return d if isinstance(d, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _rules_fallback(message: str, state: dict) -> TurnUnderstanding:
+    # minimal: keep prior intent, treat as a here search; chit_chat if it's a question/greeting
+    prior = state.get("intent") or {}
+    intent = Intent(
+        categories=_as_list(prior.get("categories")),
+        mood=_as_list(prior.get("mood")),
+    )
+    tt = "chit_chat" if message.strip().endswith("?") and not prior else "new_search"
+    return TurnUnderstanding(turn_type=tt, intent=intent, location=LocationFrame(mode="here"))
+
+
+def understand_turn(message, state, gps_present, memory_hint, grounding, vibe=None) -> TurnUnderstanding:
+    try:
+        raw = _llm_json(_sys(grounding or [], vibe), _user(message, state or {}, gps_present, memory_hint))
+        data = _extract_json(raw)
+        if data is None:
+            return _rules_fallback(message, state or {})
+        return _to_turn(data)
+    except Exception as e:  # noqa: BLE001
+        log.warning("understand_turn failed -> rules fallback: %s", e)
+        return _rules_fallback(message, state or {})

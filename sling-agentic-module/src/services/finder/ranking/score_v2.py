@@ -22,6 +22,9 @@ _BONUS_NAME = 0.22          # the dish/cuisine is in the place's NAME
 _BONUS_PRIMARY_CUIS = 0.18  # the dish/cuisine is the place's primary cuisine
 _BONUS_CAP = 0.45
 
+_TASTE_CUISINE_BONUS = 0.03   # tiebreaker only — must stay below specialist/quality terms
+_TASTE_BUDGET_BONUS = 0.02
+
 
 def _specialist_bonus(doc: dict, q: StructuredQuery) -> float:
     if _os.environ.get("FINDER_RANKING_V3") != "1":
@@ -71,6 +74,21 @@ def _fine_dining_adjust(doc: dict, q: StructuredQuery) -> float:
     return -_BAR_ONLY_PENALTY if (is_bar and not has_restaurant) else 0.0
 
 
+def _taste_tiebreak(doc: dict, q: StructuredQuery) -> float:
+    pref = getattr(q, "prefer_cuisines", None) or []
+    lean = getattr(q, "budget_lean", None)
+    if not pref and not lean:
+        return 0.0
+    bonus = 0.0
+    if pref:
+        hay = " ".join(doc.get("cuisines") or []).lower()
+        if any(c in hay for c in pref):
+            bonus += _TASTE_CUISINE_BONUS
+    if lean and (doc.get("priceBand") or doc.get("price_band")) == lean:
+        bonus += _TASTE_BUDGET_BONUS
+    return bonus
+
+
 def score_one_v2(doc: dict, q: StructuredQuery,
                  user_lat: float | None = None, user_lng: float | None = None) -> dict:
     ms = match_strength(doc, q)
@@ -78,6 +96,7 @@ def score_one_v2(doc: dict, q: StructuredQuery,
     sit = situational(doc, q, user_lat, user_lng)
     score = (ms * qm + sit + _specialist_bonus(doc, q)
              + _fine_dining_adjust(doc, q))
+    score += _taste_tiebreak(doc, q)
     # Surface the raw km too (situational discards it): the card shows it
     # ("1.6 km") and the v3 tier layer reads it for GPS-relative tiering —
     # without it every near-me result tier-bucketed as unknown/'trip'.

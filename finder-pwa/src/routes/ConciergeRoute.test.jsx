@@ -107,70 +107,40 @@ beforeEach(() => {
   finderStorage.clear()   // no stale Plate leaks between tests
 })
 
-describe('ConciergeRoute — as-you-type suggestions', () => {
-  it('shows a name suggestion after the debounce and routes to the deep-dive on tap', async () => {
+describe('ConciergeRoute — no as-you-type typeahead', () => {
+  it('does not fire a /search typeahead while typing (dropdown removed)', async () => {
     getMock.mockResolvedValue({
       results: [{ slug: 'bastian-bandra', name: 'Bastian', area: 'Bandra West', rating: 4.5 }],
     })
     renderRoute()
-
     const input = screen.getByLabelText('Message the concierge')
-    fireEvent.change(input, { target: { value: 'basti' } })
-
-    // Debounced /search call fires and the suggestion row renders.
-    await waitFor(() => expect(getMock).toHaveBeenCalledWith('/search?q=basti'))
-    const row = await screen.findByText('Bastian')
-    expect(screen.getByText(/Bandra West/)).toBeInTheDocument()
-
-    fireEvent.click(row)
-    expect(navigateMock).toHaveBeenCalledWith('/r/bastian-bandra')
-    expect(trackMock).toHaveBeenCalledWith('search_suggestion_tap', { restaurantId: 'bastian-bandra' })
-  })
-
-  it('does not query for inputs shorter than 2 chars', async () => {
-    getMock.mockResolvedValue({ results: [] })
-    renderRoute()
-    const input = screen.getByLabelText('Message the concierge')
-    fireEvent.change(input, { target: { value: 'b' } })
-    // Give the debounce window a chance to (not) fire.
-    await new Promise((r) => setTimeout(r, 250))
-    expect(getMock).not.toHaveBeenCalled()
+    fireEvent.change(input, { target: { value: 'bastian' } })
+    // Give the old debounce window a chance to (not) fire.
+    await new Promise((r) => setTimeout(r, 300))
+    expect(getMock).not.toHaveBeenCalledWith(expect.stringContaining('/search'))
+    expect(screen.queryByText('Bastian')).not.toBeInTheDocument()
   })
 })
 
 describe('ConciergeRoute — submit always sends to the concierge', () => {
-  it('submitting the exact name still SENDS to the concierge and never silently navigates', async () => {
-    // Even with a strong top name match present, submit/Enter must send the
-    // message — a place opens ONLY on a direct suggestion-row tap.
-    getMock.mockResolvedValue({
-      results: [{ slug: 'bastian-bandra', name: 'Bastian', area: 'Bandra West', rating: 4.5 }],
-    })
+  it('submitting a place name SENDS to the concierge and never silently navigates', async () => {
+    // A place name is just a message — the concierge answers it (with typo
+    // tolerance); submit must never auto-navigate to a deep-dive.
     sendMock.mockResolvedValue(undefined)
     renderRoute()
     const input = screen.getByLabelText('Message the concierge')
-    // Type the full name so the suggestion (and strong top match) is present.
     fireEvent.change(input, { target: { value: 'bastian' } })
-    await waitFor(() => expect(getMock).toHaveBeenCalledWith('/search?q=bastian'))
-    await screen.findByText('Bastian')
-
     fireEvent.click(screen.getByLabelText('Send'))
     await waitFor(() => expect(sendMock).toHaveBeenCalled())
     expect(sendMock.mock.calls[0][0]).toMatchObject({ message: 'bastian' })
-    // Submit must NOT navigate to a deep-dive on its own.
     expect(navigateMock).not.toHaveBeenCalled()
-    expect(trackMock).not.toHaveBeenCalledWith('search_known_item', expect.anything())
   })
 
   it('submitting a discovery query sends to the concierge and does not navigate', async () => {
-    // Even with a (weak) suggestion present, a discovery query must reach the concierge.
-    getMock.mockResolvedValue({
-      results: [{ slug: 'biryani-house', name: 'Biryani House', area: 'Andheri', rating: 4.1 }],
-    })
+    sendMock.mockResolvedValue(undefined)
     renderRoute()
     const input = screen.getByLabelText('Message the concierge')
     fireEvent.change(input, { target: { value: 'best biryani in bandra' } })
-    await waitFor(() => expect(getMock).toHaveBeenCalled())
-
     fireEvent.click(screen.getByLabelText('Send'))
     await waitFor(() => expect(sendMock).toHaveBeenCalled())
     expect(navigateMock).not.toHaveBeenCalled()

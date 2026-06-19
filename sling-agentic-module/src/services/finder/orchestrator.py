@@ -1092,6 +1092,21 @@ def relax_specialty(filt: dict[str, Any], q: StructuredQuery) -> dict[str, Any]:
     return new_f
 
 
+def _sort_by_distance(docs: list, lat: float, lng: float) -> list:
+    """Nearest-first by geo.coordinates ([lng,lat]). Docs without coords sink to
+    the end. Pure + total — never raises."""
+    import math
+    def _d(doc):
+        c = (doc.get("geo") or {}).get("coordinates") or [None, None]
+        if c[0] is None or c[1] is None:
+            return float("inf")
+        dlat = math.radians(c[1] - lat); dlon = math.radians(c[0] - lng)
+        h = (math.sin(dlat/2)**2
+             + math.cos(math.radians(lat)) * math.cos(math.radians(c[1])) * math.sin(dlon/2)**2)
+        return 2 * 6371 * math.asin(math.sqrt(h))
+    return sorted(docs, key=_d)
+
+
 def relax_distance(
     filt: dict[str, Any],
     user_lat: float | None,
@@ -1443,6 +1458,47 @@ def _merge_plate(q: StructuredQuery, req: RecommendRequest) -> None:
         q.avoid_allergens = list(dict.fromkeys([*q.avoid_allergens, *req.avoidAllergens]))
 
 
+def _is_vague(q: StructuredQuery) -> bool:
+    """A query is vague when it names no cuisine, dish, or specialty — e.g.
+    'i'm hungry', 'suggest something'. 'something cheesy' is NOT vague (it
+    carries cuisine_tokens). Area/location is handled separately by GPS and is
+    irrelevant to vagueness here."""
+    return not (
+        (getattr(q, "cuisine_tokens", None) or [])
+        or (getattr(q, "cuisine", None) or [])
+        or (getattr(q, "signature_dish_tokens", None) or [])
+        or getattr(q, "specialty_cuisine_token", None)
+    )
+
+
+def _merge_taste(q: StructuredQuery, nudge) -> StructuredQuery:
+    """Set prefer_cuisines/budget_lean ONLY on vague queries. Never sets area —
+    live GPS owns location."""
+    if nudge is None or not _is_vague(q):
+        return q
+    updates = {}
+    if getattr(nudge, "prefer_cuisines", None):
+        updates["prefer_cuisines"] = list(nudge.prefer_cuisines)
+    if getattr(nudge, "budget_lean", None):
+        updates["budget_lean"] = nudge.budget_lean
+    return q.model_copy(update=updates) if updates else q
+
+
+async def _apply_taste(q: StructuredQuery, device_id: str) -> StructuredQuery:
+    """Capture this turn + apply the soft nudge. Flag-gated, best-effort —
+    returns q unchanged when disabled or on any error."""
+    from src.services.finder import taste
+    if not taste.taste_enabled():
+        return q
+    try:
+        await taste.observe(device_id, q)
+        nudge = taste.derive_nudge(await taste.load(device_id))
+        return _merge_taste(q, nudge)
+    except Exception as e:  # noqa: BLE001 — memory is never load-bearing
+        log.warning("taste apply failed (ignored): %s", e)
+        return q
+
+
 async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False) -> RecommendResponse:
     # New request → clear the in-process first_party_lift cache
     reset_first_party_cache()
@@ -1453,6 +1509,7 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
     # consent), force the rules-only parse path regardless of FINDER_LLM_PARSE.
     q = await asyncio.to_thread(understand, req.rawQuery, no_llm)
     _merge_plate(q, req)
+    q = await _apply_taste(q, device_id)
 
     # A2.3 — city-wide search (audit finding H3). "best biryani in Mumbai"
     # parses "mumbai" AS the area, producing an unmatchable area:regex("mumbai")
@@ -1551,9 +1608,14 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
             and req.context.lat is not None and req.context.lng is not None):
         search_filter = relax_distance(search_filter, req.context.lat, req.context.lng, 2.5)
         _fetch_limit = 2000
+    _has_geo = req.context.lat is not None and req.context.lng is not None
+    if _has_geo:
+        _fetch_limit = max(_fetch_limit, 400)     # pull enough that nearby matches survive the cap
     docs = await _find_with_filter(
         db, search_filter, limit=_fetch_limit, prioritize_clause=_prio,
     )
+    if _has_geo:
+        docs = _sort_by_distance(docs, req.context.lat, req.context.lng)
     docs = [d for d in docs if _is_food_doc(d)]
     # If excluding everything we've shown empties the pool, allow repeats rather
     # than a false no_match (small area, all gems already surfaced).

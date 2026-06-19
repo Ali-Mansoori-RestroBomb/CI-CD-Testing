@@ -32,12 +32,14 @@ async def find_restaurants(
     lng: Optional[float] = None, budget_max: Optional[int] = None,
     open_now: bool = False, result_band: int = 0, rotate_seed: int = 0,
     dietary: Optional[list] = None, avoid_allergens: Optional[list] = None,
-    exclude_slugs: Optional[list] = None,
+    exclude_slugs: Optional[list] = None, widen: bool = False,
 ) -> tuple[dict, dict]:
     """Search restaurants. Returns (llm_summary, full_response).
 
     exclude_slugs: places already shown this session — filtered out so repeated
-    queries surface NEW places (kills the 'same hotels every combination' effect)."""
+    queries surface NEW places (kills the 'same hotels every combination' effect).
+    widen: trip-tier — relax the geo cap (~25km) so a 'widen the search' tap finds
+    matches beyond the immediate locale when nothing nearby fit."""
     ctx = Context(area=area, lat=lat, lng=lng)
     raw = query if not budget_max else f"{query} under {budget_max}"
     if open_now:
@@ -47,6 +49,7 @@ async def find_restaurants(
         resultBand=result_band, rotateSeed=rotate_seed,
         dietary=dietary or [], avoidAllergens=avoid_allergens or [],
         excludeSlugs=list(dict.fromkeys(exclude_slugs or []))[:30],
+        widen=1 if widen else 0,
     )
     resp = await recommend(req, device_id)
     full = public_recommend_dict(resp)
