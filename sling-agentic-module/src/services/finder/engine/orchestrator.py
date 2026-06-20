@@ -146,9 +146,16 @@ async def _anchor_with_continuity(turn, gps, state):
 
 
 # ---------------------------------------------------------------------------
-# Progressive radius expansion multipliers (applied to start_radius_km)
+# Station-by-station rings (km): start ~0m and widen the gate gradually, so the
+# nearest fitting place surfaces first. Capped at the anchor's max radius.
 # ---------------------------------------------------------------------------
-_EXPAND = [1.0, 2.0, 3.5]
+_RING_LADDER = [0.1, 0.3, 0.7, 1.5, 3.0, 5.0, 7.0, 10.0]
+
+
+def _rings(max_km: float) -> list[float]:
+    rings = [r for r in _RING_LADDER if r < max_km]
+    rings.append(round(float(max_km), 2))      # always finish at the full area
+    return rings
 
 
 # ---------------------------------------------------------------------------
@@ -281,22 +288,27 @@ async def run_turn(message, history, ctx, device_id, session_id):
 
     shown = set((s or "").lower() for s in (state.get("shown") or []))
 
-    # For widen, jump straight to max radius; otherwise expand progressively
-    if turn.turn_type == "widen":
-        radius_km = anchor.max_radius_km
-        expand_mults = [1.0]
-    else:
-        radius_km = anchor.start_radius_km
-        expand_mults = _EXPAND
+    # Station-by-station expansion: start ~0m and widen the gate gradually so the
+    # NEAREST fitting place surfaces first; only grow when nothing good is closer.
+    # 'widen' jumps straight to the full area. A vibe/occasion search keeps widening a
+    # ring until the pick is a genuine vibe match (so 'livelier' finds an actually-lively
+    # spot nearby instead of just the closest place) — always capped at the area's max,
+    # so it never leaves the diner's locale.
+    from src.services.finder.engine.rank import vibe_score
+    rings = [anchor.max_radius_km] if turn.turn_type == "widen" else _rings(anchor.max_radius_km)
+    vibe_led = bool(turn.intent.ambience or turn.intent.mood or turn.intent.occasion
+                    or turn.intent.audience)
 
     result = RankResult(no_match=True)
-    for mult in expand_mults:
-        r = min(radius_km * mult, anchor.max_radius_km)
+    for r in rings:
         cands = await retrieve(db, anchor, turn.intent, r)
-        result = rank(cands, turn.intent, shown)
-        if not result.no_match:
-            result.radius_used = r
-            break
+        res = rank(cands, turn.intent, shown)
+        if res.no_match:
+            continue
+        res.radius_used = r
+        result = res
+        if not vibe_led or vibe_score(res.pick, turn.intent) >= 0.5:
+            break   # nearest match (non-vibe) or a good-enough vibe match found
 
     # For a THERE search the ranking distance is from the searched AREA — but the diner
     # is NOT standing there, so DISPLAY the honest travel distance from their real GPS
