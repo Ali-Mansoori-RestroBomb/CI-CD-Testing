@@ -11,6 +11,8 @@ import { validateTreeNodes } from '../utils/validateTreeNodes.js';
 import { buildEscPosOrderReceipt, queuePrintJob } from '../services/printer.service.js';
 import { buildEscPosKOTSample } from '../services/kot.service.js';
 
+const CATEGORY_COLOR_PALETTE = ['#ef4444','#3b82f6','#22c55e','#f59e0b','#8b5cf6','#ec4899','#14b8a0','#94a3b8'];
+
 export async function getMe(req, res, next) {
   try {
     const restaurantId = req.user.restaurantId;
@@ -164,7 +166,30 @@ export async function patchMe(req, res, next) {
           if (typeof bl[k] === 'boolean') out[k] = bl[k];
         }
         if (typeof bl.customFooter === 'string') out.customFooter = bl.customFooter.slice(0, 200);
+        if (typeof bl.businessName === 'string') out.businessName = bl.businessName.slice(0, 120);
+        if (typeof bl.addressLine === 'string') out.addressLine = bl.addressLine.slice(0, 120);
+        if (typeof bl.showUpiQr === 'boolean') out.showUpiQr = bl.showUpiQr;
         incoming.billLayout = { ...(current?.settings?.billLayout || {}), ...out };
+      }
+      if (incoming.categoryColors && typeof incoming.categoryColors === 'object') {
+        const cc = incoming.categoryColors;
+        const filtered = {};
+        for (const [key, val] of Object.entries(cc)) {
+          if (typeof val === 'string' && CATEGORY_COLOR_PALETTE.includes(val)) {
+            filtered[key] = val;
+          }
+        }
+        incoming.categoryColors = Object.keys(filtered).length > 0 ? filtered : undefined;
+      }
+      if (incoming.fastKeys && typeof incoming.fastKeys === 'object') {
+        const fk = incoming.fastKeys;
+        const filtered = {};
+        for (const [id, key] of Object.entries(fk)) {
+          if (typeof id === 'string' && /^[0-9a-f]{24}$/.test(id) && typeof key === 'string' && key.length === 1 && /^[0-9a-zA-Z]$/.test(key)) {
+            filtered[id] = key;
+          }
+        }
+        incoming.fastKeys = Object.keys(filtered).length > 0 ? filtered : undefined;
       }
       if (incoming.fastOrderMode && !['both', 'dine_in', 'takeaway'].includes(incoming.fastOrderMode)) {
         delete incoming.fastOrderMode;

@@ -213,7 +213,12 @@ const RestaurantSchema = new Schema(
         showCharges: { type: Boolean, default: true },
         showRoundOff: { type: Boolean, default: true },
         customFooter: { type: String, default: '' },
+        businessName: { type: String, default: '' },
+        addressLine: { type: String, default: '' },
+        showUpiQr: { type: Boolean, default: true },
       },
+      categoryColors: { type: Map, of: String, default: undefined },
+      fastKeys: { type: Map, of: String, default: undefined },
       discounts: {
         type: [{
           _id: false,
