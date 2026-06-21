@@ -392,7 +392,7 @@ export default function MenuTab() {
   );
 
   return (
-    <>
+    <div data-testid="menu-tab">
       {isCounter && comboTemplates.length > 0 && (
         <div className="border-b border-primary-100 bg-primary-50 px-4 py-3">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-primary-900">Meal deals</p>
@@ -829,6 +829,6 @@ export default function MenuTab() {
           })()}
       </main>
       </div>
-    </>
+    </div>
   );
 }
