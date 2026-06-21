@@ -47,6 +47,7 @@ export default function OrdersPage() {
     menu,
     customerBill,
     handlePayBillOnline,
+    orderResult,
     handleViewOrderStatus,
     handleRequestBill,
     handleBillOrderMore,
@@ -116,21 +117,28 @@ export default function OrdersPage() {
           </div>
         )}
 
-        {currentOrderFromStorage?.orderType === 'counter' && (
-          <div className="rounded-2xl border border-gray-200/80 bg-white p-4 shadow-sm ring-1 ring-gray-100 text-center">
-            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Your token</p>
-            <p className="mt-1 text-4xl font-black text-primary-600">
-              #{currentOrderFromStorage.tokenNumber ?? currentOrderFromStorage.orderNumber}
-            </p>
-            {(currentOrderStatus === 'ready' || currentOrderFromStorage?.status === 'ready') && (
-              <div className="mt-3 rounded-xl border border-green-200 bg-green-50 p-3">
-                <p className="text-sm font-semibold text-green-800">
-                  Ready! Please collect at the counter.
-                </p>
-              </div>
-            )}
-          </div>
-        )}
+        {(() => {
+          const counterOrder =
+            (orderResult?.orderType === 'counter' ? orderResult : null) ||
+            (currentOrderFromStorage?.orderType === 'counter' ? currentOrderFromStorage : null);
+          if (!counterOrder) return null;
+          const counterStatus = currentOrderStatus || counterOrder.status;
+          return (
+            <div className="rounded-2xl border border-gray-200/80 bg-white p-4 shadow-sm ring-1 ring-gray-100 text-center">
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Your token</p>
+              <p className="mt-1 text-4xl font-black text-primary-600">
+                #{counterOrder.tokenNumber ?? counterOrder.orderNumber}
+              </p>
+              {counterStatus === 'ready' && (
+                <div className="mt-3 rounded-xl border border-green-200 bg-green-50 p-3">
+                  <p className="text-sm font-semibold text-green-800">
+                    Ready! Please collect at the counter.
+                  </p>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {!currentOrderFromStorage && sessionOrders.length === 0 && (
           <div className="flex flex-col items-center justify-center rounded-2xl border border-gray-100 bg-white p-8 text-center shadow-sm">

@@ -43,6 +43,7 @@ function buildCounterCtx(overrides = {}) {
     },
     currentOrderStatus: 'ready',
     currentOrderStatusLabel: 'Ready',
+    orderResult: null,
     handleClearCurrentOrderAndOrderAgain: vi.fn(),
     sessionOrders: [],
     requestBillLoading: false,
@@ -92,6 +93,32 @@ describe('OrdersPage counter token display', () => {
 
     expect(screen.getByText('#7')).toBeInTheDocument();
     expect(screen.getByText(/collect at the counter/i)).toBeInTheDocument();
+  });
+
+  it('shows token from orderResult when currentOrderFromStorage is null (just-placed counter order)', () => {
+    ctxModule.__setCtx(
+      buildCounterCtx({
+        orderResult: {
+          orderType: 'counter',
+          tokenNumber: 9,
+          status: 'preparing',
+          orderNumber: 'ORD-0009',
+        },
+        currentOrderFromStorage: null,
+        currentOrderStatus: 'preparing',
+        currentOrderStatusLabel: 'Preparing',
+      })
+    );
+
+    render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText('#9')).toBeInTheDocument();
+    // not ready yet — collect banner should NOT appear
+    expect(screen.queryByText(/collect at the counter/i)).toBeNull();
   });
 
   it('does NOT show counter token block for a dine_in order', () => {
