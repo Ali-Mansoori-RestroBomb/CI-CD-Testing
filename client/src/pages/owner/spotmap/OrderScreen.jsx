@@ -200,7 +200,6 @@ export default function OrderScreen({
         payload.orderType = 'counter';
         payload.isTakeaway = isTakeaway;
       }
-      if (fastOrderMode !== 'dine_in') payload.isTakeaway = isTakeaway;
       if (captureCustomer && customerName.trim())
         payload.customerName = customerName.trim();
       if (captureCustomer && customerPhone.trim())

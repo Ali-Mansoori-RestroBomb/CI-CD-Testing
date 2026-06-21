@@ -139,4 +139,40 @@ describe('OrderScreen', () => {
       )
     );
   });
+
+  it('counter takeaway payload has orderType and isTakeaway=true, no tableId', async () => {
+    const counterTarget = { label: 'Counter' }; // no tableId
+    renderOS({ fastOrderMode: 'takeaway', target: counterTarget });
+
+    // in takeaway mode, toggle should not be visible, isTakeaway defaults to true
+    fireEvent.click(screen.getByText('Cappuccino'));
+    fireEvent.click(screen.getByRole('button', { name: /punch/i }));
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          orderType: 'counter',
+          isTakeaway: true,
+        })
+      )
+    );
+
+    // Ensure payload does NOT include tableId
+    const calls = axios.post.mock.calls;
+    expect(calls[calls.length - 1][1]).not.toHaveProperty('tableId');
+  });
+
+  it('dine-in spot payload does not include isTakeaway', async () => {
+    renderOS({ fastOrderMode: 'both' });
+    fireEvent.click(screen.getByText('Cappuccino'));
+    fireEvent.click(screen.getByRole('button', { name: /punch/i }));
+
+    await waitFor(() => {
+      const calls = axios.post.mock.calls;
+      const payload = calls[calls.length - 1][1];
+      expect(payload).toHaveProperty('tableId', 't1');
+      expect(payload).not.toHaveProperty('isTakeaway');
+    });
+  });
 });
