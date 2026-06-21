@@ -6,6 +6,7 @@ import { useStickToBottom } from '../hooks/useStickToBottom'
 import { useViewportKeyboard } from '../hooks/useViewportKeyboard'
 import { ConciergeCard } from '../components/finder/ConciergeCard'
 import { ResultRail } from '../components/finder/ResultRail'
+import { PlaceCard } from '../components/finder/PlaceCard'
 import { SearchSuggestions } from '../components/finder/SearchSuggestions'
 import { ChipRow } from '../components/finder/ChipRow'
 import { ContextBar } from '../components/finder/ContextBar'
@@ -492,10 +493,13 @@ function ConciergeChat() {
         }
         // First-rail guideway tip (spec §6.5) — fires exactly once ever.
         const railTip = rec?.pick ? nextTip('first_rail') : null
+        // Append the card AFTER the streamed voice bubble so the order is
+        // text → hero → alternatives. Safe: the SSE sends every token before the
+        // `card` event, so no more content patches land on the trailing bubble.
         setMsgs(m => {
           const c = [...m]
-          c.splice(Math.max(0, c.length - 1), 0, { role: 'assistant', card: rec })
-          if (railTip) c.splice(c.length - 1, 0, { role: 'assistant', content: railTip })
+          c.push({ role: 'assistant', card: rec })
+          if (railTip) c.push({ role: 'assistant', content: railTip })
           return c
         })
       },
@@ -568,9 +572,10 @@ function ConciergeChat() {
   // recovery chips so they don't double up. LLM-emitted chips are always kept
   // (they're intentional). "The current turn produced a card" is detected by the
   // card being the second-to-last message (cards are spliced just before the
-  // trailing assistant text bubble). A no_match follow-up has no card insertion,
-  // so its second-to-last message is the user bubble → recovery chips still show.
-  const lastTurnHasCard = !streaming && msgs.length >= 2 && Boolean(msgs[msgs.length - 2]?.card)
+  // trailing assistant text bubble). The card now lands AFTER the voice (text →
+  // hero → alternatives), optionally with a railTip after it, so scan the last
+  // two messages. A no_match follow-up has no card → recovery chips still show.
+  const lastTurnHasCard = !streaming && msgs.slice(-2).some((mm) => mm?.card)
   // Precedence: the LLM's own chips → (no-match recovery chips | fallback) unless
   // the last turn already delivered a card (RefineDeck covers that affordance).
   // 'kaise use karein?' (spec §6.5): the guideway's recall affordance — taps
@@ -640,23 +645,37 @@ function ConciergeChat() {
           // time-aware greeting, so suppress the static seed greeting bubble
           // (avoids two stacked greetings before the conversation starts).
           if (showStarters && i === 0 && m.role === 'assistant') return null
-          if (m.card) return (
-            <div key={i} className="msg-in shrink-0">
-              {m.card.pick ? (
-                <ResultRail
-                  picks={[m.card.pick, ...(m.card.backups || [])].filter(Boolean)}
-                  tierLabel={tierHeading(m.card)}
-                  widenAvailable={!!m.card.widenAvailable}
-                  onWiden={() => handleWiden(m.card)}
-                  onMore={() => handleMore(i, m.card)}
-                  onReject={handleReject}
-                  source="concierge"
-                />
-              ) : (
-                <ConciergeCard rec={m.card} onReject={handleReject} />
-              )}
-            </div>
-          )
+          if (m.card) {
+            const backups = (m.card.backups || []).filter(Boolean)
+            return (
+              <div key={i} className="msg-in shrink-0 flex flex-col gap-3">
+                {m.card.pick ? (
+                  <>
+                    {/* HERO — the one recommendation, full-width and prominent */}
+                    <div className="px-5">
+                      <p className="font-mono text-micro uppercase tracking-[0.12em] text-acid mb-1.5">{tierHeading(m.card)}</p>
+                      <PlaceCard pick={m.card.pick} onReject={handleReject} source="concierge" hero />
+                    </div>
+                    {/* OTHER OPTIONS — the alternatives + the 'more' card, as a labeled
+                        horizontal scroll below the hero (text → hero → alternatives). */}
+                    {(backups.length > 0 || m.card.widenAvailable) && (
+                      <ResultRail
+                        picks={backups}
+                        tierLabel="OTHER OPTIONS →"
+                        widenAvailable={!!m.card.widenAvailable}
+                        onWiden={() => handleWiden(m.card)}
+                        onMore={() => handleMore(i, m.card)}
+                        onReject={handleReject}
+                        source="concierge"
+                      />
+                    )}
+                  </>
+                ) : (
+                  <ConciergeCard rec={m.card} onReject={handleReject} />
+                )}
+              </div>
+            )
+          }
           const isLast = i === msgs.length - 1
           // The streaming bubble is the last assistant turn while a turn is live.
           const isLive = isLast && m.role === 'assistant' && streaming

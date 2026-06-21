@@ -44,7 +44,7 @@ function priceMark(priceTier, priceBand) {
   return null
 }
 
-export function PlaceCard({ pick, onReject, source = 'rail' }) {
+export function PlaceCard({ pick, onReject, source = 'rail', hero = false }) {
   const nav = useNavigate()
   const [shareOpen, setShareOpen] = useState(false)
   const [going, setGoing] = useState(false)
@@ -75,8 +75,10 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
   return (
     <>
       <div
-        className="w-[72vw] max-w-[300px] h-[480px] shrink-0 snap-center rounded-2xl bg-canvas-700 overflow-hidden flex flex-col"
-        style={{ border: '1px solid rgba(124,255,178,0.3)' }}
+        className={hero
+          ? "w-full rounded-2xl bg-canvas-700 overflow-hidden flex flex-col"
+          : "w-[72vw] max-w-[300px] h-[480px] shrink-0 snap-center rounded-2xl bg-canvas-700 overflow-hidden flex flex-col"}
+        style={{ border: hero ? '1px solid rgba(124,255,178,0.55)' : '1px solid rgba(124,255,178,0.3)' }}
       >
         <button onClick={openDetail} className="text-left w-full flex-1 min-h-0 overflow-hidden">
           {showPhoto ? (
@@ -85,12 +87,12 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
               alt={pick.name}
               loading="lazy"
               onError={() => setImgError(true)}
-              className="w-full h-36 object-cover"
+              className={hero ? "w-full h-44 object-cover" : "w-full h-36 object-cover"}
             />
           ) : (
             <div
               aria-hidden
-              className="w-full h-36 flex items-center justify-center"
+              className={hero ? "w-full h-44 flex items-center justify-center" : "w-full h-36 flex items-center justify-center"}
               style={{ background: placeholderBg }}
             >
               <span className="display text-3xl text-canvas/80 select-none">
