@@ -27,7 +27,7 @@ const TABS = [
   { key: 'waste', label: 'Waste Log' },
 ];
 
-const INGREDIENT_CATEGORIES = ['Dairy', 'Produce', 'Dry Goods', 'Beverages', 'Meat', 'Spices', 'Oils', 'Bakery', 'Other'];
+const INGREDIENT_CATEGORIES = ['Dairy', 'Produce', 'Vegetable', 'Dry Goods', 'Beverages', 'Meat', 'Spices', 'Oils', 'Bakery', 'Other'];
 const UNITS = ['kg', 'g', 'litre', 'ml', 'piece', 'dozen', 'bunch', 'pack'];
 const WASTE_REASONS = [
   { value: 'spoilage', label: 'Spoilage' },
