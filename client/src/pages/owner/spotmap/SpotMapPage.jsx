@@ -49,7 +49,7 @@ export default function SpotMapPage() {
         )}
       </div>
 
-      {sheet && <RunningOrderSheet table={sheet} onAddItems={() => { setOrdering(sheet); setSheet(null); }} onBill={() => { setSheet(null); /* Phase 3: open bill */ }} onClose={() => setSheet(null)} />}
+      {sheet && <RunningOrderSheet table={sheet} restaurantId={restaurantId} onAddItems={() => { setOrdering(sheet); setSheet(null); }} onBill={() => { setSheet(null); /* Phase 3: open bill */ }} onClose={() => { setSheet(null); refresh(); }} />}
     </div>
   );
 }
