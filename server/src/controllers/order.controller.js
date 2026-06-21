@@ -805,7 +805,7 @@ export async function createManualOrder(req, res, next) {
       return res.status(400).json({ error: 'No valid items' });
     }
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings name').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('settings name flags').lean();
     let session = null;
     if (!isCounter) {
       session = await TableSession.findOne({
@@ -874,7 +874,7 @@ export async function createManualOrder(req, res, next) {
       const waves = buildWaveProgress(orderItems, restaurant.settings.kitchen);
       if (waves?.length) orderData.waveProgress = waves;
     }
-    if (isCounter) {
+    if (isCounter && !restaurant?.flags?.spotMapOrdering) {
       const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
       orderData.tokenNumber = await getNextToken(restaurantId, tz);
     }
