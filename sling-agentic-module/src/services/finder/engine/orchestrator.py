@@ -306,6 +306,10 @@ async def run_turn(message, history, ctx, device_id, session_id):
     vibe_led = bool(turn.intent.ambience or turn.intent.mood or turn.intent.occasion
                     or turn.intent.audience)
 
+    # We want a FULL SLATE — the nearest pick PLUS enough alternatives to fill the rail
+    # (>=5 options). So keep widening the ring until the slate is full (and, for a vibe
+    # search, the pick is a genuine vibe match), not just until the first single match.
+    _SLATE_MIN_ALTS = 4                       # pick + 4 alternatives = 5 options
     result = RankResult(no_match=True)
     for r in rings:
         cands = await retrieve(db, anchor, turn.intent, r)
@@ -313,9 +317,11 @@ async def run_turn(message, history, ctx, device_id, session_id):
         if res.no_match:
             continue
         res.radius_used = r
-        result = res
-        if not vibe_led or vibe_score(res.pick, turn.intent) >= 0.5:
-            break   # nearest match (non-vibe) or a good-enough vibe match found
+        result = res                          # always keep the widest non-empty slate so far
+        enough = len(res.alternatives or []) >= _SLATE_MIN_ALTS
+        good_vibe = (not vibe_led) or vibe_score(res.pick, turn.intent) >= 0.5
+        if enough and good_vibe:
+            break                             # full slate + (for vibe) a real match — done
 
     # For a THERE search the ranking distance is from the searched AREA — but the diner
     # is NOT standing there, so DISPLAY the honest travel distance from their real GPS
