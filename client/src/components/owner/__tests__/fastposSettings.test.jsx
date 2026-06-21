@@ -14,6 +14,12 @@ vi.mock('../../../api/axiosInstance.js', () => ({
   },
 }));
 
+vi.mock('../../../store/authStore.js', () => ({
+  useAuthStore: vi.fn((selector) =>
+    selector({ user: { restaurantId: 'rest-123', role: 'owner' } })
+  ),
+}));
+
 import axios from '../../../api/axiosInstance.js';
 
 beforeEach(() => {
@@ -24,8 +30,9 @@ beforeEach(() => {
 // 1. CategoryColorsSettings
 // ---------------------------------------------------------------------------
 describe('CategoryColorsSettings', () => {
-  it('renders color swatches for each fetched category', async () => {
-    axios.get.mockResolvedValue({ data: { categories: ['Hot Drinks', 'Cold Drinks'] } });
+  it('renders color swatches for each fetched category (bare array response)', async () => {
+    // Server returns a bare sorted array — not { categories: [...] }
+    axios.get.mockResolvedValue({ data: ['Cold Drinks', 'Hot Drinks'] });
 
     render(
       <CategoryColorsSettings
@@ -44,10 +51,30 @@ describe('CategoryColorsSettings', () => {
     expect(swatches.length).toBe(16); // 2 categories × 8 swatches
   });
 
+  it('uses the real restaurantId in the API URL (not "me")', async () => {
+    // Bare array — if component read res.data.categories this would yield [] and render
+    // "No categories found", not the category names. Verifies the unwrap fix is in effect.
+    axios.get.mockResolvedValue({ data: ['Beverages'] });
+
+    render(
+      <CategoryColorsSettings
+        settings={{ categoryColors: {} }}
+        onSave={vi.fn()}
+      />
+    );
+
+    await waitFor(() => expect(screen.getByText('Beverages')).toBeInTheDocument());
+
+    // URL must contain the real restaurantId, not the literal string "me"
+    expect(axios.get).toHaveBeenCalledWith(
+      expect.stringContaining('/restaurants/rest-123/menu/categories')
+    );
+  });
+
   it('calls onSave with categoryColors when a swatch is clicked', async () => {
     const user = userEvent.setup();
     const onSave = vi.fn();
-    axios.get.mockResolvedValue({ data: { categories: ['Hot Drinks'] } });
+    axios.get.mockResolvedValue({ data: ['Hot Drinks'] });
 
     render(<CategoryColorsSettings settings={{ categoryColors: {} }} onSave={onSave} />);
 

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import axios from '../../api/axiosInstance.js';
+import { useAuthStore } from '../../store/authStore.js';
 
 const PALETTE = [
   '#ef4444',
@@ -13,20 +14,23 @@ const PALETTE = [
 ];
 
 export default function CategoryColorsSettings({ settings = {}, onSave }) {
+  const user = useAuthStore((s) => s.user);
+  const restaurantId = user?.restaurantId;
   const [categories, setCategories] = useState([]);
   const [colors, setColors] = useState(() => settings.categoryColors ?? {});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    if (!restaurantId) return;
     axios
-      .get('/restaurants/me/menu/categories')
+      .get(`/restaurants/${restaurantId}/menu/categories`)
       .then((res) => {
-        setCategories(res.data?.categories ?? []);
+        setCategories(Array.isArray(res.data) ? res.data : (res.data?.categories ?? []));
       })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, []);
+  }, [restaurantId]);
 
   const pickColor = (category, hex) => {
     const next = { ...colors, [category]: hex };

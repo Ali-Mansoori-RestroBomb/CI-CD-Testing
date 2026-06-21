@@ -138,10 +138,10 @@ export default function SettingsPage() {
   const [menuItems, setMenuItems] = useState([]);
 
   useEffect(() => {
-    if (hasPlanFeature(restaurant, 'fastPos')) {
+    if (hasPlanFeature(restaurant, 'fastPos') && restaurant?._id) {
       axios
-        .get('/restaurants/me/menu/items')
-        .then((res) => setMenuItems(res.data?.menuItems ?? []))
+        .get(`/restaurants/${restaurant._id}/menu/items`)
+        .then((res) => setMenuItems(Array.isArray(res.data) ? res.data : (res.data?.menuItems ?? res.data?.items ?? [])))
         .catch(() => {});
     }
   }, [restaurant?._id]);
