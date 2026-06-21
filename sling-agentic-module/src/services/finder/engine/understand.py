@@ -71,7 +71,7 @@ def _sys(grounding: list, vibe: dict | None = None) -> str:
         "follow-up (more/cheaper/cozier) are NEVER clarify — show directly. Also, when the "
         "diner DELEGATES the choice ('surprise me', 'you pick', 'anything', 'chef's choice') "
         "they want YOU to decide — that's new_search, never clarify.\n"
-        "- intent: {categories[], mood[], ambience[], occasion, audience[], group_size, "
+        "- intent: {categories[], dish_terms[], mood[], ambience[], occasion, audience[], group_size, "
         "budget_lean(value|mid|premium), budget_max_inr, dietary[], open_now, open_after, "
         "plan_day, plan_time}. "
         "TIMING: set open_now=true ONLY when the diner wants somewhere open RIGHT NOW "
@@ -105,6 +105,12 @@ def _sys(grounding: list, vibe: dict | None = None) -> str:
         "'salad shop']; biryani -> ['indian restaurant']; wings/ribs -> ['barbecue "
         "restaurant']. Only use a category NOT in the list if truly nothing fits. "
         "Leave categories empty ONLY for pure-discovery ('surprise me', 'good food').\n"
+        "For `dish_terms`: the LITERAL dish/food name(s) the diner said, verbatim and "
+        "lowercased — e.g. 'pav bhaji', 'misal pav', 'mysore masala dosa', 'biryani'. This is "
+        "SEPARATE from `categories` (which you grounded to broad catalog buckets): keep the "
+        "exact dish so we can match it to a place's known signature dishes. Set it ONLY when a "
+        "specific dish is named; leave [] for a cuisine-only or vibe-only ask (e.g. 'north "
+        "indian', 'cozy date' -> dish_terms []). Same clearing rules as categories.\n"
         f"Catalog categories (use these exact strings): {cats}.\n"
         + _vibe_block(vibe) +
         "Output ONLY the JSON object."
@@ -164,6 +170,7 @@ def _to_turn(data: dict) -> TurnUnderstanding:
     ti = data.get("intent") or {}
     intent = Intent(
         categories=_as_list(ti.get("categories")),
+        dish_terms=_as_list(ti.get("dish_terms")),
         mood=_as_list(ti.get("mood")),
         ambience=_as_list(ti.get("ambience")),
         occasion=ti.get("occasion"),
@@ -211,6 +218,7 @@ def _rules_fallback(message: str, state: dict) -> TurnUnderstanding:
     prior = state.get("intent") or {}
     intent = Intent(
         categories=_as_list(prior.get("categories")),
+        dish_terms=_as_list(prior.get("dish_terms")),
         mood=_as_list(prior.get("mood")),
     )
     tt = "chit_chat" if message.strip().endswith("?") and not prior else "new_search"

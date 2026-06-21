@@ -8,14 +8,26 @@ from src.services.finder.engine.types import Candidate
 
 
 def _category_clause(intent) -> dict | None:
-    """When the intent carries cuisine/dish categories (grounded to the catalog's
-    real cuisine strings), match them on `cuisines` so retrieval is category-aware.
+    """Category-aware retrieval. Two kinds of signal, OR'd for RECALL:
+      - grounded `categories` (broad catalog buckets) matched on `cuisines`;
+      - literal `dish_terms` ('pav bhaji') matched on `attributes.signature_dishes`
+        (the enrichment that names a place's known dishes) + `name`.
+    The dish clause is what RETRIEVES the actual specialists — they often sit under a
+    plain 'Restaurant' cuisine, so a cuisine-only filter would exclude them before the
+    gate ever sees them. Ranking then prioritises the real dish match (rank._dish_score).
     None for pure-vibe / pure-discovery (the rank gate handles those)."""
     cats = [c for c in (intent.categories or []) if c]
-    if not cats:
+    dishes = [d for d in (getattr(intent, "dish_terms", None) or []) if d]
+    ors = []
+    if cats:
+        ors.append({"cuisines": {"$regex": "|".join(re.escape(c) for c in cats), "$options": "i"}})
+    if dishes:
+        drx = "|".join(re.escape(d) for d in dishes)
+        ors.append({"attributes.signature_dishes": {"$regex": drx, "$options": "i"}})
+        ors.append({"name": {"$regex": drx, "$options": "i"}})
+    if not ors:
         return None
-    rx = "|".join(re.escape(c) for c in cats)
-    return {"cuisines": {"$regex": rx, "$options": "i"}}
+    return ors[0] if len(ors) == 1 else {"$or": ors}
 
 
 # Veg derivation from cuisines — the `dietary` field is empty (0/33k docs), so a

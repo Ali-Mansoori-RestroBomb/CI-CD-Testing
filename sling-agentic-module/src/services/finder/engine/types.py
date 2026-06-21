@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 @dataclass
 class Intent:
     categories: list[str] = field(default_factory=list)
+    dish_terms: list[str] = field(default_factory=list)   # LITERAL dishes named ('pav bhaji') — verbatim, separate from grounded `categories`; drives signature_dishes precision
     mood: list[str] = field(default_factory=list)
     ambience: list[str] = field(default_factory=list)   # catalog ambience tags (cozy/romantic/lively/...)
     occasion: str | None = None                          # catalog occasion tag (first_date/family_with_elders/...)

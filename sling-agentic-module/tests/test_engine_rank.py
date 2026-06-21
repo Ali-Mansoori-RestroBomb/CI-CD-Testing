@@ -59,3 +59,44 @@ def test_rank_stamps_distance_km_onto_pick_and_alternatives():
     assert r.pick["distanceKm"] == 0.8
     assert len(r.alternatives) == 1
     assert r.alternatives[0]["distanceKm"] == 3.2
+
+
+# ── dish precision + venue-vs-occasion guards ──────────────────────────────
+
+def test_dish_match_outranks_nearer_same_bucket():
+    # 'pav bhaji' grounds to broad street-food buckets; the place that actually LISTS pav
+    # bhaji as a signature dish beats the closer bhelpuri house that only shares the bucket.
+    intent = Intent(categories=["street food", "snack bar"], dish_terms=["pav bhaji"])
+    near = _c("Bhelpuri House", ["Snack bar"], 0.1, attributes={"signature_dishes": ["bhelpuri", "panipuri"]})
+    far  = _c("Sai Pavbhaji", ["Restaurant"], 0.8, attributes={"signature_dishes": ["pav bhaji", "vada pav"]})
+    assert rank([near, far], intent, set()).pick["name"] == "Sai Pavbhaji"
+
+def test_dessert_only_is_not_a_meal_hero():
+    cake = _c("The Cake Gallery", ["Cake shop", "Dessert shop"], 0.1, rating=4.7)
+    rest = _c("Real Restaurant", ["Restaurant"], 0.5, rating=4.0)
+    assert rank([cake, rest], Intent(), set()).pick["name"] == "Real Restaurant"
+
+def test_dessert_hero_ok_when_dessert_is_asked():
+    cake = _c("The Cake Gallery", ["Cake shop"], 0.3, rating=4.7, attributes={"signature_dishes": ["cake"]})
+    rest = _c("Real Restaurant", ["Restaurant"], 0.1, rating=4.0)
+    intent = Intent(categories=["dessert shop"], dish_terms=["cake"])
+    assert rank([cake, rest], intent, set()).pick["name"] == "The Cake Gallery"
+
+def test_snack_stall_is_not_a_date_hero():
+    intent = Intent(occasion="first_date", ambience=["cozy", "romantic"], audience=["couples"])
+    stall = _c("Jai Ambe Bhelpuri House", ["Snack bar", "Fast food restaurant"], 0.1, rating=4.3)
+    fine  = _c("Malinis Fine Dine", ["Fine dining restaurant"], 0.9, rating=4.0)
+    assert rank([stall, fine], intent, set()).pick["name"] == "Malinis Fine Dine"
+
+def test_name_signal_catches_mislabeled_sweet_shop_for_a_date():
+    # Google tags this sweet shop a plain 'Restaurant'; the NAME is the venue-type backstop.
+    intent = Intent(occasion="first_date", ambience=["romantic"], audience=["couples"])
+    sweet = _c("Thanjimaharaj Jain Sweet & Farshan", ["Restaurant"], 0.1, rating=4.6)
+    fine  = _c("Malinis Fine Dine", ["Fine dining restaurant"], 0.9, rating=4.0)
+    assert rank([sweet, fine], intent, set()).pick["name"] == "Malinis Fine Dine"
+
+def test_dish_match_exempts_a_quick_venue():
+    # A snacks corner that genuinely serves the asked dish stays eligible (guard skips it).
+    intent = Intent(dish_terms=["pav bhaji"])
+    snacks = _c("Sai Darbar Snacks Corner", ["Restaurant"], 0.1, attributes={"signature_dishes": ["pav bhaji"]})
+    assert rank([snacks], intent, set()).pick["name"] == "Sai Darbar Snacks Corner"
