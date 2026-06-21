@@ -90,11 +90,12 @@ export default function OrderScreen({
   onHold,
   restaurant,
   fastKeys = {},
+  initialCart = [],
 }) {
   /* ── state ─────────────────────────────────────────────── */
   const [q, setQ] = useState('');
   const [cat, setCat] = useState('favorites');
-  const [cart, setCart] = useState([]); // { menuItemId, name, price, quantity }
+  const [cart, setCart] = useState(() => initialCart ?? []); // { menuItemId, name, price, quantity }
   const [charges, setCharges] = useState([]);
   const [showChargePanel, setShowChargePanel] = useState(false);
   const [adHocName, setAdHocName] = useState('');

@@ -10,7 +10,8 @@
 //   - Takeaway mode: no grid — single "New order" CTA centred on screen
 //   - fastOrderMode threaded from useRestaurant()
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { useSpotMapData } from './useSpotMapData.js';
@@ -59,6 +60,7 @@ export default function SpotMapPage() {
   // Screen state
   const [ordering, setOrdering] = useState(null);      // table or counter target — shows OrderScreen
   const [sheet, setSheet] = useState(null);             // table — shows RunningOrderSheet
+  const [sheetItems, setSheetItems] = useState(null);  // enriched items for RunningOrderSheet
   const [settling, setSettling] = useState(null);       // { table } — shows SettleSheet
   const [addSpotOpen, setAddSpotOpen] = useState(false);
   const [parkedOpen, setParkedOpen] = useState(false);
@@ -67,10 +69,36 @@ export default function SpotMapPage() {
   // Counter target used in takeaway mode (no tableId)
   const takeawayTarget = { label: 'Counter / Takeaway' };
 
+  // Fetch bill items whenever the RunningOrderSheet opens for an occupied spot
+  useEffect(() => {
+    if (!sheet?.tableId) { setSheetItems(null); return; }
+    let cancelled = false;
+    axios
+      .get(`/restaurants/${restaurantId}/tables/${sheet.tableId}/bill`)
+      .then(({ data }) => {
+        if (cancelled) return;
+        const items = (data?.orders ?? []).flatMap((o) =>
+          (o.items ?? []).map((item) => ({
+            name: item.name,
+            quantity: item.quantity,
+            price: item.price,
+            lineTotal: item.quantity * item.price,
+          }))
+        );
+        setSheetItems(items);
+      })
+      .catch(() => {
+        // Silently fall back to total-only
+        if (!cancelled) setSheetItems(null);
+      });
+    return () => { cancelled = true; };
+  }, [sheet, restaurantId]);
+
   function tapSpot(t) {
     if (!t.status || t.status === 'free') {
       setOrdering(t);
     } else {
+      setSheetItems(null);
       setSheet(t);
     }
   }
@@ -124,6 +152,7 @@ export default function SpotMapPage() {
             presetCharges={presetCharges}
             offers={offers}
             restaurant={restaurant}
+            initialCart={resumedCart ?? []}
             onPunched={afterPunch}
             onBack={() => { setOrdering(null); setResumedCart(null); }}
             onHold={handleHold}
@@ -155,6 +184,7 @@ export default function SpotMapPage() {
           presetCharges={presetCharges}
           offers={offers}
           restaurant={restaurant}
+          initialCart={resumedCart ?? []}
           onPunched={afterPunch}
           onBack={() => { setOrdering(null); setResumedCart(null); }}
           onHold={handleHold}
@@ -183,11 +213,11 @@ export default function SpotMapPage() {
       {/* RunningOrderSheet */}
       {sheet && (
         <RunningOrderSheet
-          table={sheet}
+          table={sheetItems !== null ? { ...sheet, items: sheetItems } : sheet}
           restaurantId={restaurantId}
           onAddItems={() => { setOrdering(sheet); setSheet(null); }}
           onBill={() => handleBill(sheet)}
-          onClose={() => { setSheet(null); refresh(); }}
+          onClose={() => { setSheet(null); setSheetItems(null); refresh(); }}
         />
       )}
 

@@ -44,7 +44,6 @@ export default function AddSpotModal({ restaurantId, onClose, onCreated }) {
         ...(capacity.trim() ? { capacity: Number(capacity.trim()) } : {}),
       });
       onCreated();
-      onClose();
     } catch (e) {
       setError(e?.response?.data?.error || 'Could not add spot.');
     } finally {
