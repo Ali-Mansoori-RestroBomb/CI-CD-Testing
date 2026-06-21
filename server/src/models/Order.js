@@ -140,6 +140,15 @@ const OrderSchema = new Schema(
       failedAt: { type: Date },
       failureReason: { type: String },
       attempts: { type: Number, default: 0 },
+      /** Split-tender lines copied from the session settle. Mirrors TableSession.payment.split. */
+      split: {
+        type: [{
+          _id: false,
+          method: { type: String, enum: ['cash', 'upi', 'card', 'online', 'manual'] },
+          amount: { type: Number },
+        }],
+        default: undefined,
+      },
     },
     isTakeaway: { type: Boolean, default: false },
     estimatedTime: { type: Number },

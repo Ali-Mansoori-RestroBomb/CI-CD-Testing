@@ -937,6 +937,34 @@ export async function markBillDone(req, res, next) {
     if (io) {
       io.of('/customer').to(`table:${restaurantId}:${table._id}`).emit('session:closed', { restaurantName });
     }
+
+    // Auto-print bill on settle. Guard in try/catch so a print failure never
+    // breaks the HTTP response — settle has already committed at this point.
+    try {
+      const printResult = await buildInvoiceBuffer(restaurantId, String(table._id), null, String(sessionDoc._id), {});
+      if (printResult) {
+        const printSettings = printResult.restaurant?.settings || {};
+        if (printSettings.printerType && printSettings.printerType !== 'none') {
+          const escBuf = buildEscPosSessionInvoice({
+            restaurant: printResult.restaurant,
+            table: printResult.table,
+            orders: printResult.orders,
+            gstBreakdown: printResult.gstBreakdown,
+            invoiceNumber: printResult.invoiceNumber,
+            paymentInfo: printResult.paymentInfo,
+            billSummary: printResult.billSummary,
+          });
+          await queuePrintJob(restaurantId, escBuf, {
+            type: 'invoice',
+            printerKey: 'bill',
+            label: `Invoice #${printResult.invoiceNumber} (settle)`,
+          });
+        }
+      }
+    } catch (printErr) {
+      console.error('[markBillDone] auto-print failed (settle already committed):', printErr.message);
+    }
+
     res.json({ success: true, session: sessionDoc, message: 'Bill marked paid; table is free.' });
   } catch (err) {
     next(err);
