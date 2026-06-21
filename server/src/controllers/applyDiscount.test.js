@@ -127,7 +127,7 @@ describe('applyDiscountPreset', () => {
       200,
       `applyDiscount expected 200, got ${applyRes.status}: ${JSON.stringify(applyRes.body)}`
     );
-    assert.equal(applyRes.body.success, true);
+    assert.equal(applyRes.body.ok, true);
 
     // Now call getTableBill and verify the bill reflects the discount
     const billRes = await supertest(app)

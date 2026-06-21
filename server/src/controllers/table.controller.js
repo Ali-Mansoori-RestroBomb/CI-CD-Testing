@@ -1203,10 +1203,10 @@ export async function applyDiscountPreset(req, res, next) {
     const io = req.app.get('io');
     emitSessionBillUpdated(io, restaurantId, table._id);
 
+    // Clients should call GET .../bill for the live breakdown; we don't return a computed billBreakdown here.
     res.json({
-      success: true,
+      ok: true,
       manualDiscount: session.manualDiscount,
-      billBreakdown: computeSessionBill(session.toObject(), [], gstRate),
     });
   } catch (err) {
     next(err);
