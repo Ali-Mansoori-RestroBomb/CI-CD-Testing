@@ -22,7 +22,6 @@ import { fallbackChips, isClarifyingQuestion } from '../lib/chatChips'
 import { finderStorage } from '../storage/finderStorage'
 import { Search, Eye, Utensils, Trash2, IndianRupee, MapPin, ThumbsDown, ArrowDown, Sparkles, Mic, Lightbulb, Flame, Dices } from 'lucide-react'
 import { nextTip } from '../lib/guideway'
-import { unlockSteps } from '../lib/locationAsk'
 
 // Friendly, rotating "thinking" cues shown on the placeholder bubble while a
 // turn is in-flight but no tokens have arrived yet — anything but a bare "…".
@@ -152,6 +151,8 @@ function ConciergeChat() {
   // Whether we've already fired the just-in-time location ask this session (so the
   // first food search prompts for GPS once — not on page load, not on every message).
   const locAskedRef = useRef(false)
+  // Whether we've already shown the brief "location's off" note this session.
+  const locNotedRef = useRef(false)
   // Fire the landing-page hero query into the chat exactly once. A ref (not
   // state) so React strict-mode's double-mount can't double-send.
   const initialSentRef = useRef(false)
@@ -399,17 +400,15 @@ function ConciergeChat() {
       locAskedRef.current = true
       const permState = await queryLocationPermissionState()
       if (permState === 'denied') {
-        // Permission blocked — requestLocation() can't prompt. Continue without coords
-        // (the concierge will ask for an area). Only surface unlock steps when the diner
-        // EXPLICITLY asked for "near me" — otherwise the note is confusing.
+        // Permission blocked — requestLocation() can't prompt. Continue and find the
+        // nearest we can. Show a brief, friendly note ONCE — no technical unblock
+        // steps (we don't disclose the how/why), just that location's off.
         track('concierge_near_me_denied', { trigger: locTrigger })
-        if (explicitNearMe) {
+        if (!locNotedRef.current) {
+          locNotedRef.current = true
           setMsgs(m => [
             ...m,
-            {
-              role: 'assistant',
-              content: 'Location is blocked for this site — ' + unlockSteps() + ' (I\'ll search without it for now.)',
-            },
+            { role: 'assistant', content: '📍 Your location\'s off — showing the nearest I can find.' },
           ])
         }
       } else {

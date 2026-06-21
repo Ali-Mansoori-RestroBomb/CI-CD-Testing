@@ -808,8 +808,9 @@ describe('ConciergeRoute — denied location permission is not a silent dead end
     expect(requestLocationMock).not.toHaveBeenCalled()
     // The tracking event still fires.
     expect(trackMock).toHaveBeenCalledWith('concierge_near_me_denied', { trigger: 'near_me' })
-    // A friendly settings-guidance note appears in the chat (as an assistant bubble).
-    expect(await screen.findByText(/Location is blocked for this site/)).toBeInTheDocument()
+    // A brief, non-technical note appears (no unblock-steps disclosure).
+    expect(await screen.findByText(/location's off/i)).toBeInTheDocument()
+    expect(screen.queryByText(/settings|enable|unblock|address bar/i)).not.toBeInTheDocument()
     // The send still fires — searching without coords.
     const ctx = sendMock.mock.calls[0][0].context
     expect(ctx.lat).toBeUndefined()
