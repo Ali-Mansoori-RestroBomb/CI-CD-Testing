@@ -13,6 +13,11 @@
 //   • OFFER badge: amber on card top-right (replaces veg dot when offer)
 //   • Qty badge: blue-600 pill overlaying card top-right when qty > 0
 //   • Shortcut hint bar (dark monospace strip at bottom of item pane)
+// E9 — Responsive pass (ui-ux-pro-max §5 Layout & Responsive):
+//   • Mobile-first: item grid 2 cols on narrow → 3 cols on md+
+//   • Cart sidebar: hidden on narrow (< md), flex col on md+
+//   • Sticky cart footer trigger: visible on narrow, hidden on md+
+//   • No fixed pixel widths on outer containers (overflow-safe)
 
 import { useState, useMemo, useEffect, useRef } from 'react';
 import axios from '../../../api/axiosInstance.js';
@@ -104,6 +109,8 @@ export default function OrderScreen({
   const [customerPhone, setCustomerPhone] = useState('');
   const [isTakeaway, setIsTakeaway] = useState(fastOrderMode === 'takeaway');
   const [placing, setPlacing] = useState(false);
+  // E9: controls narrow-viewport slide-up cart sheet
+  const [showCartSheet, setShowCartSheet] = useState(false);
 
   /* ── refs ──────────────────────────────────────────────── */
   const searchRef = useRef(null);
@@ -396,7 +403,7 @@ export default function OrderScreen({
       {/* ── Main body: item grid + cart ── */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
         {/* ── Left: category bar + item grid + hint bar ── */}
-        <div className="flex-[1.7] flex flex-col min-w-0 border-r border-slate-200">
+        <div data-testid="item-pane" className="flex-[1.7] flex flex-col min-w-0 border-r border-slate-200">
           {/* Category bar — single horizontal-scroll row, never wraps */}
           <div className="bg-white border-b border-slate-200 shrink-0">
             <div
@@ -432,10 +439,10 @@ export default function OrderScreen({
             </div>
           </div>
 
-          {/* Item grid */}
-          <div className="flex-1 overflow-y-auto p-3 grid grid-cols-3 gap-2.5 content-start">
+          {/* Item grid — E9: 2 cols on narrow, 3 cols on md+ (ui-ux-pro-max §5) */}
+          <div className="flex-1 overflow-y-auto p-3 grid grid-cols-2 md:grid-cols-3 gap-2.5 content-start">
             {shown.length === 0 && (
-              <div className="col-span-3 text-sm text-slate-400 py-8 text-center">
+              <div className="col-span-2 md:col-span-3 text-sm text-slate-400 py-8 text-center">
                 No items
               </div>
             )}
@@ -546,8 +553,11 @@ export default function OrderScreen({
           </div>
         </div>
 
-        {/* ── Right: cart ── */}
-        <div className="w-[270px] shrink-0 bg-white flex flex-col">
+        {/* ── Right: cart sidebar — hidden on narrow, flex col on md+ (E9) ── */}
+        <div
+          data-testid="cart-sidebar"
+          className="hidden md:flex w-[270px] shrink-0 bg-white flex-col"
+        >
           <div className="px-3.5 py-2.5 border-b border-slate-100 text-[14px] font-black text-slate-900 shrink-0">
             Order · {target.label || (target.tableId ? 'Spot' : 'Counter')}
           </div>
@@ -726,6 +736,140 @@ export default function OrderScreen({
           </div>
         </div>
       </div>
+
+      {/* ── E9: Narrow-only sticky cart footer trigger (hidden on md+) ── */}
+      <div
+        data-testid="cart-footer-trigger"
+        className="md:hidden shrink-0 bg-white border-t border-slate-200 px-3.5 py-2.5 flex items-center gap-3"
+      >
+        <div className="flex-1 min-w-0">
+          <span className="text-[13px] text-slate-500 font-medium">Total</span>
+          <span className="ml-2 text-[17px] font-black text-slate-900">{rupee(total)}</span>
+          {cart.length > 0 && (
+            <span className="ml-2 text-[12px] text-slate-400">{cart.length} item{cart.length !== 1 ? 's' : ''}</span>
+          )}
+        </div>
+        <button
+          onClick={() => setShowCartSheet(true)}
+          className="flex-none bg-blue-600 text-white rounded-xl px-4 py-2.5 text-[14px] font-black hover:bg-blue-700 transition-colors"
+          aria-label="Open cart"
+        >
+          Cart {cart.length > 0 && `(${cart.length})`}
+        </button>
+      </div>
+
+      {/* ── E9: Narrow cart slide-up sheet ── */}
+      {showCartSheet && (
+        <div className="md:hidden fixed inset-0 z-40 flex flex-col justify-end">
+          {/* Scrim */}
+          <div
+            className="absolute inset-0 bg-black/50"
+            onClick={() => setShowCartSheet(false)}
+            aria-hidden="true"
+          />
+          {/* Sheet */}
+          <div className="relative bg-white rounded-t-2xl flex flex-col max-h-[80dvh] overflow-hidden z-10">
+            {/* Sheet handle + header */}
+            <div className="px-3.5 pt-3 pb-2.5 border-b border-slate-100 flex items-center justify-between shrink-0">
+              <span className="text-[14px] font-black text-slate-900">
+                Order · {target.label || (target.tableId ? 'Spot' : 'Counter')}
+              </span>
+              <button
+                onClick={() => setShowCartSheet(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+                aria-label="Close cart"
+              >
+                <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            {/* Cart lines */}
+            <div className="flex-1 overflow-y-auto px-3.5 py-2">
+              {cart.length === 0 && (
+                <div className="text-sm text-slate-400 pt-2">Tap items to add…</div>
+              )}
+              {cart.map((c) => (
+                <div
+                  key={c.menuItemId}
+                  className="flex items-center justify-between py-2 border-b border-slate-100"
+                >
+                  <div>
+                    <div className="text-[13px] font-bold text-slate-900">{c.name}</div>
+                    <div className="text-[12px] text-slate-400">{rupee(c.price)}</div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => dec(c.menuItemId)}
+                      className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center text-slate-700 hover:bg-slate-200"
+                      aria-label={`Decrease ${c.name}`}
+                    >
+                      <MinusIcon className="w-4 h-4" />
+                    </button>
+                    <span className="text-[13px] font-black text-slate-900 w-4 text-center">{c.quantity}</span>
+                    <button
+                      onClick={() => add({ _id: c.menuItemId, name: c.name, price: c.price })}
+                      className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center hover:bg-blue-700"
+                      aria-label={`Increase ${c.name}`}
+                    >
+                      <PlusIcon className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Sheet footer: total + Dine-in/Takeaway + Hold + Punch */}
+            <div className="px-3.5 pb-5 pt-2 border-t border-slate-100 shrink-0">
+              {showToggle && (
+                <div className="flex bg-slate-100 rounded-xl p-[3px] mb-2.5">
+                  <button
+                    onClick={() => setIsTakeaway(false)}
+                    className={`flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors ${
+                      !isTakeaway ? 'bg-slate-900 text-white shadow-sm' : 'bg-transparent text-slate-500'
+                    }`}
+                    aria-pressed={!isTakeaway}
+                  >
+                    Dine-in
+                  </button>
+                  <button
+                    onClick={() => setIsTakeaway(true)}
+                    className={`flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors ${
+                      isTakeaway ? 'bg-slate-900 text-white shadow-sm' : 'bg-transparent text-slate-500'
+                    }`}
+                    aria-pressed={isTakeaway}
+                  >
+                    Takeaway
+                  </button>
+                </div>
+              )}
+              <div className="flex justify-between items-baseline mb-2.5">
+                <span className="text-[13px] text-slate-500 font-medium">Total</span>
+                <span className="text-[19px] font-black text-slate-900">{rupee(total)}</span>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => { hold(); setShowCartSheet(false); }}
+                  className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-3 text-[14px] font-black hover:bg-slate-50 transition-colors"
+                  aria-label="Hold order"
+                >
+                  Hold
+                </button>
+                <button
+                  onClick={() => { punch(); setShowCartSheet(false); }}
+                  disabled={placing || cart.length === 0}
+                  className="flex-1 bg-blue-600 disabled:opacity-50 text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors"
+                  aria-label="Punch order"
+                >
+                  <CheckIcon className="w-4 h-4" />
+                  {placing ? 'Punching…' : 'Punch'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

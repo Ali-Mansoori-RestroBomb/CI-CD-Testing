@@ -48,8 +48,8 @@ export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot
         })}
       </div>
 
-      {/* Spot tiles grid */}
-      <div className="grid grid-cols-4 gap-2.5 mb-3">
+      {/* Spot tiles grid — E9: 3 cols on narrow, 4 on sm, 6 on md+ (ui-ux-pro-max §5) */}
+      <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2.5 mb-3">
         {tables.map((t) => {
           const c = statusColor(t.status);
           const occupied = t.status && t.status !== 'free';
