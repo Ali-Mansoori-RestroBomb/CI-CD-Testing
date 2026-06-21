@@ -168,4 +168,31 @@ describe('CafeView serve lifecycle', () => {
     // singles whose order.status === 'served'.
     expect(screen.queryByText('ORD-0001')).toBeNull();
   });
+
+  // -------------------------------------------------------------------------
+  // (d) Queue lane — a served order that slips into cafeMakeNext.queued
+  //     (race-condition window) must NOT be shown in the Queue lane.
+  // -------------------------------------------------------------------------
+  it('(d) served order in cafeMakeNext.queued is NOT shown in the Queue lane', () => {
+    const servedOrder = makeOrder({ status: 'served' });
+    // Simulate the race: orders is empty (served order already removed by hook),
+    // but cafeMakeNext.queued still contains a stale entry for the served order.
+    const staleCafeMakeNext = {
+      batches: [],
+      singles: [],
+      queued: [
+        {
+          orderId: 'o1',
+          order: servedOrder,
+          items: [{ name: 'Espresso', quantity: 1, menuItemId: 'm1' }],
+        },
+      ],
+      doneToday: 1,
+    };
+    renderView(defaultProps([], staleCafeMakeNext));
+
+    // ORD-0001 must not appear anywhere — the Queue lane must filter
+    // entries whose order.status is terminal (served/cancelled/etc).
+    expect(screen.queryByText('ORD-0001')).toBeNull();
+  });
 });

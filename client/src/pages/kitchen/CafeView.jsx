@@ -79,7 +79,10 @@ export default function CafeView({
     (singles || []).filter((s) => !s.order || ACTIVE_STATUSES.has(s.order.status)),
     (s) => s.order
   );
-  const filteredQueued = filterByOrderType(queued || [], (q) => q.order);
+  const filteredQueued = filterByOrderType(
+    (queued || []).filter((q) => !q.order || ACTIVE_STATUSES.has(q.order.status)),
+    (q) => q.order
+  );
 
   // Guard: exclude served/terminal orders from the Ready lane
   const readyOrders = orders.filter((o) => o.status === 'ready');
