@@ -14,7 +14,7 @@
 //   • Qty badge: blue-600 pill overlaying card top-right when qty > 0
 //   • Shortcut hint bar (dark monospace strip at bottom of item pane)
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import {
   PlusIcon,
@@ -89,6 +89,7 @@ export default function OrderScreen({
   onBack,
   onHold,
   restaurant,
+  fastKeys = {},
 }) {
   /* ── state ─────────────────────────────────────────────── */
   const [q, setQ] = useState('');
@@ -102,6 +103,9 @@ export default function OrderScreen({
   const [customerPhone, setCustomerPhone] = useState('');
   const [isTakeaway, setIsTakeaway] = useState(fastOrderMode === 'takeaway');
   const [placing, setPlacing] = useState(false);
+
+  /* ── refs ──────────────────────────────────────────────── */
+  const searchRef = useRef(null);
 
   /* ── derived ───────────────────────────────────────────── */
   const captureCustomer = restaurant?.settings?.fastPos?.captureCustomer !== false;
@@ -130,6 +134,82 @@ export default function OrderScreen({
     else list = (menu || []).filter((m) => m.category === cat);
     return list.filter((m) => m.isAvailable !== false);
   }, [cat, q, menu, favorites]);
+
+  /* ── keyboard fast-keys (E4) ──────────────────────────── */
+  useEffect(() => {
+    // Disable on touch devices
+    if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) return;
+
+    function handleKey(e) {
+      // Ignore when an editable element is focused
+      const tag = document.activeElement?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+
+      const { key } = e;
+
+      // Digit 1–9: check fastKeys override first, else use visible-item index
+      if (/^[1-9]$/.test(key)) {
+        // Check if any fastKeys mapping resolves to this key
+        const pinnedId = Object.entries(fastKeys).find(([, k]) => k === key)?.[0];
+        if (pinnedId) {
+          const item = [...menu, ...favorites].find((m) => m._id === pinnedId);
+          if (item) {
+            e.preventDefault();
+            add(item);
+          }
+        } else {
+          const idx = Number(key) - 1;
+          const item = shown[idx];
+          if (item) {
+            e.preventDefault();
+            add(item);
+          }
+        }
+        return;
+      }
+
+      if (key === '/') {
+        e.preventDefault();
+        searchRef.current?.focus();
+        return;
+      }
+
+      const lower = key.toLowerCase();
+
+      if (lower === 't' && fastOrderMode === 'both') {
+        e.preventDefault();
+        setIsTakeaway((v) => !v);
+        return;
+      }
+
+      if (lower === 'h') {
+        e.preventDefault();
+        // Call hold — but we need the current cart value
+        // We use a functional approach: onHold is called with state via closure
+        setCart((currentCart) => {
+          onHold?.(currentCart);
+          return currentCart;
+        });
+        return;
+      }
+
+      if (key === 'Enter') {
+        e.preventDefault();
+        punch();
+        return;
+      }
+
+      if (key === 'Escape') {
+        e.preventDefault();
+        onBack?.();
+        return;
+      }
+    }
+
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown, fastKeys, fastOrderMode, menu, favorites, placing]);
 
   /* ── cart helpers ──────────────────────────────────────── */
   const qtyOf = (id) => cart.find((c) => c.menuItemId === id)?.quantity || 0;
@@ -248,6 +328,7 @@ export default function OrderScreen({
         <div className="ml-auto flex items-center gap-2 bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 min-w-0 flex-1 max-w-xs">
           <SearchIcon className="w-4 h-4 text-slate-400 shrink-0" />
           <input
+            ref={searchRef}
             className="flex-1 bg-transparent outline-none text-sm text-slate-800 placeholder-slate-400 min-w-0"
             placeholder="Search items… (/)"
             value={q}
