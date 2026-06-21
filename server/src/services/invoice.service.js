@@ -61,6 +61,7 @@ export function generateInvoicePdf({
   invoiceNumberLabel = 'Invoice No',
   isProforma = false,
   billing = null,
+  paymentConfig = null,
 }) {
   const doc = new PDFDocument({ size: 'A4', margin: 40 });
   const chunks = [];
@@ -70,7 +71,8 @@ export function generateInvoicePdf({
     doc.on('error', reject);
   });
 
-  const supplierName = restaurant.legalName || restaurant.name;
+  const billLayout = restaurant.settings?.billLayout || {};
+  const supplierName = billLayout.businessName || restaurant.legalName || restaurant.name;
   const addressParts = [restaurant.address, restaurant.addressLine2, restaurant.city, restaurant.state, restaurant.pincode].filter(Boolean);
   const supplierAddress = addressParts.join(', ');
   const grandNum = Number(gstBreakdown?.grandTotal ?? 0);
@@ -81,6 +83,9 @@ export function generateInvoicePdf({
 
   doc.text('Supplier (Restaurant)', { continued: false });
   doc.text(supplierName);
+  if (billLayout.addressLine) {
+    doc.text(billLayout.addressLine);
+  }
   doc.text(supplierAddress || '—');
   if (restaurant.gstin) doc.text(`GSTIN: ${restaurant.gstin}`);
   if (restaurant.state) doc.text(`State: ${restaurant.state}${restaurant.stateCode ? ` (Code: ${restaurant.stateCode})` : ''}`);
@@ -162,8 +167,7 @@ export function generateInvoicePdf({
   }
 
   // Charges block (billLayout-gated, default on)
-  const layout = restaurant.settings?.billLayout || {};
-  if (billSummary && layout.showCharges !== false && Array.isArray(billSummary.charges) && billSummary.charges.length) {
+  if (billSummary && billLayout.showCharges !== false && Array.isArray(billSummary.charges) && billSummary.charges.length) {
     for (const ch of billSummary.charges) {
       doc.moveDown(0.3); y = doc.y;
       doc.text(`${ch.name}:`, col3, y);
@@ -192,8 +196,7 @@ export function generateInvoicePdf({
   y += 18;
 
   // Round-off line (billLayout-gated, default on)
-  const layoutForRoundOff = restaurant.settings?.billLayout || {};
-  if (billSummary && layoutForRoundOff.showRoundOff !== false && billSummary.roundOff) {
+  if (billSummary && billLayout.showRoundOff !== false && billSummary.roundOff) {
     doc.text('Round off:', col3, y);
     doc.text('₹' + Number(billSummary.roundOff).toFixed(2), col4, y);
     y += 18;
@@ -229,11 +232,20 @@ export function generateInvoicePdf({
     }
   }
 
-  // Custom footer (billLayout-gated)
-  const layoutForFooter = restaurant.settings?.billLayout || {};
-  if (layoutForFooter.customFooter && typeof layoutForFooter.customFooter === 'string' && layoutForFooter.customFooter.trim()) {
+  // UPI QR (billLayout-gated)
+  const resolvedPaymentConfig = paymentConfig || restaurant.paymentConfig;
+  const upiId = resolvedPaymentConfig?.upiId;
+  if (billLayout.showUpiQr !== false && upiId) {
+    const upiUri = `upi://pay?pa=${upiId}&pn=${encodeURIComponent(supplierName)}&am=${grandNum.toFixed(2)}&cu=INR`;
     doc.moveDown(0.5);
-    doc.fontSize(9).font('Helvetica').text(layoutForFooter.customFooter.trim(), { align: 'center' });
+    doc.fontSize(9).font('Helvetica-Bold').text('Pay via UPI:', { align: 'left' });
+    doc.font('Helvetica').fontSize(8).text(upiUri, { align: 'left' });
+  }
+
+  // Custom footer (billLayout-gated)
+  if (billLayout.customFooter && typeof billLayout.customFooter === 'string' && billLayout.customFooter.trim()) {
+    doc.moveDown(0.5);
+    doc.fontSize(9).font('Helvetica').text(billLayout.customFooter.trim(), { align: 'center' });
   }
 
   doc.end();
