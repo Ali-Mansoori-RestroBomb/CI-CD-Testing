@@ -23,3 +23,6 @@ data/scraped/
 /print-agent-android/keystore.properties
 /print-agent-android/*.keystore
 /print-agent-android/restrobomb-print-agent.keystore
+
+# SDD scratch (briefs/reports/diffs)
+sdd/
