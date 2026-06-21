@@ -23,17 +23,19 @@ _DESSERT_RE = re.compile(
 def _dish_score(doc, intent) -> float:
     """How well a place matches the diner's LITERAL dish. signature_dishes (the
     enrichment's name-independent record of what a place is known for) is the strong
-    signal; the dish in the NAME is weaker (often a generic 'X Junction'). 0 if no dish
-    asked or no match."""
+    signal — and the EARLIER the dish sits in that list, the more the place is known for
+    it (1.0 if it leads, 0.8 if it's listed but buried). The dish in the NAME is weaker
+    (often a generic 'X Junction'). 0 if no dish asked or no match."""
     dishes = [str(d).lower() for d in (getattr(intent, "dish_terms", None) or []) if str(d).strip()]
     if not dishes:
         return 0.0
     attrs = doc.get("attributes") or {}
-    sig = " ".join(doc.get("signatureDishes") or attrs.get("signature_dishes") or []).lower()
-    if any(d in sig for d in dishes):
-        return 1.0
+    sig = [str(x).lower() for x in (doc.get("signatureDishes") or attrs.get("signature_dishes") or [])]
+    for idx, s in enumerate(sig):
+        if any(d in s for d in dishes):
+            return 1.0 if idx < 3 else 0.8        # prominent vs merely-listed
     if any(d in (doc.get("name") or "").lower() for d in dishes):
-        return 0.5
+        return 0.6
     return 0.0
 
 

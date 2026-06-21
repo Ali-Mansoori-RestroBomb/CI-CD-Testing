@@ -301,14 +301,19 @@ async def run_turn(message, history, ctx, device_id, session_id):
     # ring until the pick is a genuine vibe match (so 'livelier' finds an actually-lively
     # spot nearby instead of just the closest place) — always capped at the area's max,
     # so it never leaves the diner's locale.
-    from src.services.finder.engine.rank import vibe_score
+    from src.services.finder.engine.rank import vibe_score, _dish_score
     rings = [anchor.max_radius_km] if turn.turn_type == "widen" else _rings(anchor.max_radius_km)
     vibe_led = bool(turn.intent.ambience or turn.intent.mood or turn.intent.occasion
                     or turn.intent.audience)
+    # A named DISH ('pav bhaji') keeps widening until the HERO actually serves it — a tight
+    # ring is full of same-bucket street-food places (the broad grounding) and would stop
+    # before reaching the specialist 0.5km out. Mirrors the vibe-led widening.
+    dish_led = bool([d for d in (turn.intent.dish_terms or []) if d])
 
     # We want a FULL SLATE — the nearest pick PLUS enough alternatives to fill the rail
-    # (>=5 options). So keep widening the ring until the slate is full (and, for a vibe
-    # search, the pick is a genuine vibe match), not just until the first single match.
+    # (>=5 options). So keep widening the ring until the slate is full AND (for a vibe
+    # search) the pick is a genuine vibe match AND (for a dish search) the pick actually
+    # serves that dish — not just until the first full slate of same-bucket non-matches.
     _SLATE_MIN_ALTS = 4                       # pick + 4 alternatives = 5 options
     result = RankResult(no_match=True)
     for r in rings:
@@ -320,8 +325,9 @@ async def run_turn(message, history, ctx, device_id, session_id):
         result = res                          # always keep the widest non-empty slate so far
         enough = len(res.alternatives or []) >= _SLATE_MIN_ALTS
         good_vibe = (not vibe_led) or vibe_score(res.pick, turn.intent) >= 0.5
-        if enough and good_vibe:
-            break                             # full slate + (for vibe) a real match — done
+        good_dish = (not dish_led) or _dish_score(res.pick, turn.intent) > 0
+        if enough and good_vibe and good_dish:
+            break                             # full slate + a real vibe/dish match — done
 
     # For a THERE search the ranking distance is from the searched AREA — but the diner
     # is NOT standing there, so DISPLAY the honest travel distance from their real GPS

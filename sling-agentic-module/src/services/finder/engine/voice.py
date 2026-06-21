@@ -180,9 +180,27 @@ async def stream_voice(result: RankResult, intent: Intent, language: str, memory
         yield sse_event("token", {"text": (f"{name} looks like your spot." if name
                                             else "Couldn't find a match nearby — want me to widen?")})
     if not result.no_match and result.pick:
-        yield sse_event("card", {"pick": _public_card(result.pick),
-                                 "backups": [_public_card(d) for d in (result.alternatives or [])]})
+        dt = [str(d).lower() for d in (getattr(intent, "dish_terms", None) or []) if str(d).strip()]
+        yield sse_event("card", {"pick": _lead_with_dish(_public_card(result.pick), dt),
+                                 "backups": [_lead_with_dish(_public_card(d), dt)
+                                             for d in (result.alternatives or [])]})
     yield sse_event("chips", {"chips": chips(result, intent)})
+
+
+def _lead_with_dish(card: dict, dish_terms: list[str]) -> dict:
+    """When the diner named a dish, float the matching signature dish(es) to the FRONT of
+    the card's list, so the relevance is visible (e.g. a place that serves pav bhaji but
+    lists 'dosa, idli, vada' first now leads with 'pav bhaji'). No-op without a dish ask."""
+    if not dish_terms or not card:
+        return card
+    dishes = card.get("signatureDishes") or []
+    if not dishes:
+        return card
+    lead = [x for x in dishes if any(t in str(x).lower() for t in dish_terms)]
+    if lead:
+        rest = [x for x in dishes if x not in lead]
+        card["signatureDishes"] = lead + rest
+    return card
 
 
 def _public_card(doc: dict) -> dict:
