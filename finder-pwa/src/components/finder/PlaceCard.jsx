@@ -108,10 +108,11 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
             {/* name — up to 2 lines */}
             <p className="text-cream font-medium leading-tight line-clamp-2">{pick.name}</p>
             {/* area · cuisines · price-per-head — 1 line */}
-            {meta && <p className="font-mono text-micro text-cream-dim mt-0.5 truncate">{meta}</p>}
-            {/* THE fact line: distance · rating · price band — 1 line, one register */}
+            {meta && <p className="font-mono text-micro text-cream-dim mt-0.5 truncate tabular-nums">{meta}</p>}
+            {/* THE fact line: distance · rating · price band — 1 line, one register.
+                tabular-nums keeps the figures aligned and stops the row shimmying. */}
             {(distLabel || pick.rating != null || priceLabel) && (
-              <p className="font-mono text-micro mt-1 truncate flex items-center gap-1 flex-wrap">
+              <p className="font-mono text-micro mt-1 truncate flex items-center gap-1 flex-wrap tabular-nums">
                 {distLabel && <span className="text-acid flex items-center gap-0.5"><MapPin size={11} aria-hidden /> {distLabel}</span>}
                 {distLabel && (pick.rating != null || priceLabel) && <span className="text-cream-dim"> · </span>}
                 {pick.rating != null && (
@@ -165,8 +166,16 @@ export function PlaceCard({ pick, onReject, source = 'rail' }) {
 
         {/* Action row — ONE swipeable line, pinned to the card bottom. A
             fixed-height action area is what keeps every card the same size
-            without clipping content (wrap mode stacked up to 4 rows). */}
-        <div className="flex gap-1.5 px-4 py-3 mt-auto shrink-0 overflow-x-auto whitespace-nowrap [scrollbar-width:none]">
+            without clipping content (wrap mode stacked up to 4 rows). The
+            right-edge mask fades the last chip so the overflow reads as
+            'swipe for more', not a clipped/broken row. */}
+        <div
+          className="flex gap-1.5 px-4 py-3 mt-auto shrink-0 overflow-x-auto whitespace-nowrap [scrollbar-width:none]"
+          style={{
+            maskImage: 'linear-gradient(to right, #000 88%, transparent)',
+            WebkitMaskImage: 'linear-gradient(to right, #000 88%, transparent)',
+          }}
+        >
           <button
             onClick={() => {
               if (going) return
