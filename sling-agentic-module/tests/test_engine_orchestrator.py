@@ -68,3 +68,13 @@ def test_no_gps_persists_craving_and_offers_near_me(monkeypatch):
     labels = [c["label"] for e in evs if e.event == "chips"
               for c in json.loads(e.data)["chips"]]
     assert "Near me" in labels
+
+
+def test_ip_coarse_location_searches_instead_of_asking(monkeypatch):
+    # No GPS, but a coarse IP location -> search around it (don't dead-end on 'which area?').
+    turn = TurnUnderstanding("new_search", Intent(categories=["biryani"]), LocationFrame(mode="here"))
+    _stub_all(monkeypatch, turn, None, RankResult(pick={"name": "X", "slug": "x"}))  # resolve_anchor -> None
+    evs = _events(O.run_turn("biryani near me", [], {"ip_lat": 19.06, "ip_lng": 72.83}, "dev", "s1"))
+    text = " ".join(str(e.data) for e in evs)
+    assert "Which area" not in text                       # IP gave us a location -> no area-ask
+    assert any(e.event == "token" for e in evs)            # streamed a result instead

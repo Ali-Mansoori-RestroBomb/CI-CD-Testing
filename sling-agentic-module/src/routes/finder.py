@@ -5,7 +5,7 @@ import csv
 import os
 from collections import Counter
 from datetime import date, datetime, timezone
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
@@ -175,10 +175,21 @@ async def events(batch: EventBatch, x_finder_device_id: str | None = Header(defa
 
 
 @router.post("/concierge")
-async def concierge(req: ConciergeRequest, x_finder_device_id: str | None = Header(default=None)):
+async def concierge(req: ConciergeRequest, request: Request,
+                    x_finder_device_id: str | None = Header(default=None)):
     """Streaming AI concierge (SSE). Anonymous, device-id scoped. New engine."""
     device_id = x_finder_device_id or "anon"
     ctx = req.context.model_dump(exclude_none=True) if req.context else {}
+    # Coarse IP location — ONLY when the diner sent no GPS (don't spend a lookup otherwise).
+    # The engine uses it as the LAST-resort anchor (after GPS / named area / saved area).
+    if ctx.get("lat") is None or ctx.get("lng") is None:
+        try:
+            from src.services.finder.ip_geo import coarse_location, client_ip
+            loc = await coarse_location(client_ip(request))
+            if loc:
+                ctx["ip_lat"], ctx["ip_lng"], ctx["ip_city"] = loc["lat"], loc["lng"], loc.get("city")
+        except Exception:  # noqa: BLE001 — never block a turn on IP geo
+            pass
     history = [t.model_dump() for t in req.history]
     from src.services.finder.engine.orchestrator import run_turn
     return EventSourceResponse(

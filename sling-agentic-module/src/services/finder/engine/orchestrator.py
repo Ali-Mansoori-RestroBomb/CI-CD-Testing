@@ -121,13 +121,14 @@ async def _taste_prefs(dev) -> list:
         return []
 
 
-async def _anchor_with_continuity(turn, gps, state, ctx_area=None):
+async def _anchor_with_continuity(turn, gps, state, ctx_area=None, ip_coords=None):
     """A genuine NEW named place overrides. Otherwise: an explicit 'near me' uses GPS;
     a follow-up ('more'/'different'/'cheaper') or a turn with no real location continues
     the PRIOR anchor (so 'a different one' stays nearby, 'romantic' after 'date in juhu'
     stays in Juhu). Bogus place_names the brain echoes ('near you') never get geocoded.
-    When there's no GPS, the diner's saved area (ctx_area) is the last-resort location —
-    so a GPS-blocked visitor still gets results near where they told us they are."""
+    Location fallback chain when there's no GPS: the diner's saved area (ctx_area) first,
+    then a coarse IP location (ip_coords) — both so a GPS-blocked visitor still gets results
+    instead of a dead end. IP is city-level, so it gets a wider start radius."""
     from src.services.finder.engine.types import SearchAnchor, LocationFrame
     loc = turn.location
     pname = (loc.place_name or "").strip().lower()
@@ -143,11 +144,14 @@ async def _anchor_with_continuity(turn, gps, state, ctx_area=None):
         return SearchAnchor(saved["lat"], saved["lng"], saved.get("mode") or "here",
                             saved.get("start_radius_km") or 1.5, saved.get("max_radius_km") or 7.0,
                             label=saved.get("label"))
-    # GPS (clean frame) -> else the diner's saved area -> else None (ask)
+    # GPS (clean frame) -> saved area -> coarse IP -> None (ask)
     anchor = await resolve_anchor(LocationFrame(mode="here", place_name=None), gps)
     if anchor is None and _real_place(ctx_area):
         anchor = await resolve_anchor(
             LocationFrame(mode="there", place_name=ctx_area, place_kind="area"), gps)
+    if anchor is None and ip_coords and ip_coords[0] is not None and ip_coords[1] is not None:
+        # city-level IP: wider start radius so we don't over-promise 'right next to you'
+        anchor = SearchAnchor(float(ip_coords[0]), float(ip_coords[1]), "here", 2.0, 7.0)
     return anchor
 
 
@@ -186,6 +190,7 @@ async def run_turn(message, history, ctx, device_id, session_id):
     gps = (gps_lat, gps_lng)
     gps_present = gps_lat is not None and gps_lng is not None
     ctx_area = ctx.get("area")            # the diner's saved area (GPS-blocked fallback location)
+    ip_coords = (ctx.get("ip_lat"), ctx.get("ip_lng"))   # coarse IP location (last-resort fallback)
 
     grounding = await _grounding()
     vibe = await _vibe()
@@ -219,7 +224,7 @@ async def run_turn(message, history, ctx, device_id, session_id):
     if turn.turn_type == "clarify" and turn.clarify:
         # remember the partial request (occasion/vibe + any named location) so the
         # diner's answer continues it instead of starting over
-        anc = await _anchor_with_continuity(turn, gps, state, ctx_area)
+        anc = await _anchor_with_continuity(turn, gps, state, ctx_area, ip_coords)
         await save_state(db, session_id, device_id, intent=turn.intent.__dict__,
                          anchor=(anc.__dict__ if anc else (state.get("anchor") or {})), add_shown=[])
         q = turn.clarify.get("question") or "Tell me a bit more — which area, and what's the vibe?"
@@ -273,7 +278,7 @@ async def run_turn(message, history, ctx, device_id, session_id):
         prefs = await _taste_prefs(device_id)
         if prefs:
             top = prefs[0]
-            anc = await _anchor_with_continuity(turn, gps, state, ctx_area)
+            anc = await _anchor_with_continuity(turn, gps, state, ctx_area, ip_coords)
             await save_state(db, session_id, device_id, intent=turn.intent.__dict__,
                              anchor=(anc.__dict__ if anc else (state.get("anchor") or {})),
                              add_shown=[], taste_asked=True)
@@ -290,7 +295,7 @@ async def run_turn(message, history, ctx, device_id, session_id):
     # ------------------------------------------------------------------
     # Branch 3: search (new_search / refine / more / widen)
     # ------------------------------------------------------------------
-    anchor = await _anchor_with_continuity(turn, gps, state, ctx_area)
+    anchor = await _anchor_with_continuity(turn, gps, state, ctx_area, ip_coords)
 
     if anchor is None:
         # No GPS + no named area — REMEMBER the craving so it survives the area answer
