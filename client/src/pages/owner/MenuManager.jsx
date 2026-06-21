@@ -16,6 +16,12 @@ import Skeleton from '../../components/ui/Skeleton.jsx';
 import { IconMenu, IconDocument } from '../../components/icons/index.jsx';
 import { getLabels } from '../../utils/labels.js';
 import ItemMappingWizard from '../../components/aggregator/ItemMappingWizard.jsx';
+import AddonsEditor from '../../components/owner/AddonsEditor.jsx';
+
+// Derive a URL-safe slug from a label — used for price-variant keys
+function slugFromLabel(label) {
+  return label.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
 
 const SPICE_OPTIONS = ['none', 'mild', 'medium', 'hot'];
 
@@ -277,19 +283,22 @@ export default function MenuManager() {
     }));
   };
   const addPriceVariant = () => {
-    const keys = ['default', 'ac', 'non_ac'];
-    let nextKey = keys.find((k) => !form.priceVariants.some((v) => v.key === k)) || `variant_${form.priceVariants.length}`;
     setForm((p) => ({
       ...p,
-      priceVariants: [...p.priceVariants, { key: nextKey, label: nextKey === 'ac' ? 'AC' : nextKey === 'non_ac' ? 'Non-AC' : nextKey, price: '' }],
+      variantType: 'portion',
+      priceVariants: [...p.priceVariants, { key: '', label: '', price: '' }],
     }));
   };
   const updatePriceVariant = (index, field, value) => {
     setForm((p) => {
       const next = [...p.priceVariants];
-      next[index] = { ...next[index], [field]: value };
-      if (field === 'key' && !next[index].label) next[index].label = value;
-      return { ...p, priceVariants: next };
+      if (field === 'label') {
+        // Derive key from label automatically — no manual key input
+        next[index] = { ...next[index], label: value, key: slugFromLabel(value) };
+      } else {
+        next[index] = { ...next[index], [field]: value };
+      }
+      return { ...p, variantType: 'portion', priceVariants: next };
     });
   };
   const removePriceVariant = (index) => {
@@ -897,84 +906,109 @@ export default function MenuManager() {
               onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
               placeholder="Brief description for customers and AI suggestions"
             />
-            <div>
-              <label className="mb-2 block text-sm font-medium text-gray-700">Pricing</label>
-              <div className="flex gap-4 mb-2">
-                <label className="flex items-center gap-2">
+            {/* Base price (always shown) */}
+            <Input
+              type="number"
+              step="0.01"
+              label="Base price (₹)"
+              value={form.price}
+              onChange={(e) => setForm((p) => ({ ...p, price: e.target.value }))}
+              required={!usePriceVariants}
+            />
+
+            {/* Price by size — compact optional box */}
+            <div className="rounded-xl border border-gray-200 bg-surface-50 p-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-gray-900">
+                    Price by size
+                    <span className="ml-1 text-xs font-semibold text-gray-400">· optional</span>
+                  </p>
+                  <p className="mt-0.5 text-xs text-gray-500">
+                    Same item in sizes/portions, each a full price (Half ₹120 · Full ₹200). Most items don&apos;t need this.
+                  </p>
+                </div>
+                <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs font-bold text-gray-700 select-none">
                   <input
-                    type="radio"
-                    name="priceMode"
-                    checked={!usePriceVariants}
-                    onChange={() => setForm((p) => ({ ...p, priceVariants: [] }))}
-                    className="rounded border-gray-300"
-                  />
-                  Single price
-                </label>
-                <label className="flex items-center gap-2">
-                  <input
-                    type="radio"
-                    name="priceMode"
+                    type="checkbox"
+                    aria-label="Add sizes"
                     checked={usePriceVariants}
-                    onChange={() => { if (!form.priceVariants.length) { addPriceVariant(); setForm((p) => ({ ...p, variantType: p.variantType || 'custom' })); } }}
+                    onChange={() => {
+                      if (usePriceVariants) {
+                        setForm((p) => ({ ...p, priceVariants: [], variantType: '' }));
+                      } else {
+                        addPriceVariant();
+                      }
+                    }}
                     className="rounded border-gray-300"
                   />
-                  Price variants
+                  Add sizes
                 </label>
               </div>
+
               {usePriceVariants && (
-                <div className="mb-2">
-                  <label className="mb-1 block text-xs font-medium text-gray-600">Variant template</label>
-                  <select
-                    value={orderedTemplates.find((t) => t.variants.length > 0 && t.variantType === form.variantType && t.variants.length === form.priceVariants.length && t.variants.every((tv, i) => form.priceVariants[i]?.key === tv.key))?.id || 'custom'}
-                    onChange={(e) => applyVariantTemplate(e.target.value)}
-                    className="w-full max-w-xs rounded border border-gray-300 px-3 py-2 text-sm"
-                  >
-                    <option value="">Select variant type…</option>
-                    {orderedTemplates.map((t) => (
-                      <option key={t.id} value={t.id}>{t.label}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              {!usePriceVariants ? (
-                <Input
-                  type="number"
-                  step="0.01"
-                  label="Price (₹)"
-                  value={form.price}
-                  onChange={(e) => setForm((p) => ({ ...p, price: e.target.value }))}
-                  required
-                />
-              ) : (
-                <div className="space-y-2">
+                <div className="mt-3 space-y-2">
+                  {/* Quick-fill template buttons */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {orderedTemplates
+                      .filter((t) => t.id !== 'custom' && t.variants.length > 0)
+                      .slice(0, 4)
+                      .map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => applyVariantTemplate(t.id)}
+                          className="rounded border border-gray-300 bg-white px-2 py-1 text-xs font-medium text-gray-600 hover:border-primary-400 hover:bg-primary-50 hover:text-primary-700 transition-colors"
+                        >
+                          {t.label}
+                        </button>
+                      ))}
+                  </div>
+
+                  {/* Size rows — label + price only; key is auto-derived */}
                   {form.priceVariants.map((v, i) => (
-                    <div key={i} className="flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 p-2">
+                    <div key={i} className="flex items-center gap-2">
                       <input
                         type="text"
-                        placeholder="Key (e.g. ac)"
-                        value={v.key}
-                        onChange={(e) => updatePriceVariant(i, 'key', e.target.value)}
-                        className="w-24 rounded border border-gray-300 px-2 py-1 text-sm"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Label (e.g. AC)"
+                        aria-label="Size label"
+                        placeholder="Label (e.g. Full)"
                         value={v.label}
                         onChange={(e) => updatePriceVariant(i, 'label', e.target.value)}
-                        className="w-24 rounded border border-gray-300 px-2 py-1 text-sm"
+                        className="flex-1 min-w-0 rounded-lg border border-gray-300 px-2.5 py-1.5 text-sm text-gray-900 focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
                       />
+                      <span className="shrink-0 text-sm text-gray-500">₹</span>
                       <input
                         type="number"
                         step="0.01"
+                        aria-label="Size price"
                         placeholder="Price"
                         value={v.price}
                         onChange={(e) => updatePriceVariant(i, 'price', e.target.value)}
-                        className="w-20 rounded border border-gray-300 px-2 py-1 text-sm"
+                        className="w-20 rounded-lg border border-gray-300 px-2.5 py-1.5 text-sm text-gray-900 focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
                       />
-                      <Button type="button" variant="ghost" size="sm" onClick={() => removePriceVariant(i)}>Remove</Button>
+                      <button
+                        type="button"
+                        aria-label={`Remove size ${v.label || i + 1}`}
+                        onClick={() => removePriceVariant(i)}
+                        className="shrink-0 rounded p-1 text-gray-400 hover:bg-red-50 hover:text-red-600 transition-colors"
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                          <path d="M18 6L6 18M6 6l12 12" />
+                        </svg>
+                      </button>
                     </div>
                   ))}
-                  <Button type="button" variant="secondary" size="sm" onClick={addPriceVariant}>Add variant</Button>
+
+                  <button
+                    type="button"
+                    onClick={addPriceVariant}
+                    className="flex items-center gap-1.5 rounded-lg border border-dashed border-gray-300 px-3 py-1.5 text-xs font-semibold text-gray-600 hover:border-primary-400 hover:bg-primary-50 hover:text-primary-700 transition-colors"
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+                      <path d="M12 5v14M5 12h14" />
+                    </svg>
+                    Add size
+                  </button>
                 </div>
               )}
             </div>
@@ -1160,213 +1194,24 @@ export default function MenuManager() {
             </div>
             {showCustomization && (
               <div className="space-y-4 rounded-lg border border-gray-100 bg-surface-50/50 p-4">
-            <div>
-                  <h4 className="mb-2 text-sm font-medium text-gray-700">Modifier groups (e.g. Milk, Syrup)</h4>
-                  <p className="mb-2 text-xs text-gray-500">
-                    Customers can add options like Oat milk +₹40 or Vanilla syrup +₹30 per item.
-                    {canInventory && ' Link a preparation (Inventory → Preparations) to deduct ingredients when ordered.'}
-                  </p>
-                  {(form.modifierGroups || []).map((grp, gi) => (
-                    <div key={gi} className="mb-4 rounded-lg border border-gray-200 bg-gray-50 p-3">
-                      <div className="mb-2 flex flex-wrap items-center gap-2">
-                        <input
-                          type="text"
-                          placeholder="Group name (e.g. Milk)"
-                          value={grp.name || ''}
-                          onChange={(e) =>
-                            setForm((p) => ({
-                              ...p,
-                              modifierGroups: (p.modifierGroups || []).map((g, i) =>
-                                i === gi ? { ...g, name: e.target.value, id: g.id || e.target.value.toLowerCase().replace(/\s+/g, '_').slice(0, 30) } : g
-                              ),
-                            }))
-                          }
-                          className="flex-1 min-w-[120px] rounded border border-gray-300 px-2 py-1.5 text-sm"
-                        />
-                        <label className="flex items-center gap-1 text-xs">
-                          <input
-                            type="checkbox"
-                            checked={!!grp.required}
-                            onChange={(e) =>
-                              setForm((p) => ({
-                                ...p,
-                                modifierGroups: (p.modifierGroups || []).map((g, i) => (i === gi ? { ...g, required: e.target.checked } : g)),
-                              }))
-                            }
-                            className="rounded border-gray-300"
-                          />
-                          Required
-                        </label>
-                        <input
-                          type="number"
-                          min={0}
-                          max={10}
-                          value={grp.min ?? 0}
-                          onChange={(e) =>
-                            setForm((p) => ({
-                              ...p,
-                              modifierGroups: (p.modifierGroups || []).map((g, i) => (i === gi ? { ...g, min: Number(e.target.value) || 0 } : g)),
-                            }))
-                          }
-                          className="w-12 rounded border border-gray-300 px-1 py-1 text-center text-xs"
-                        />
-                        <span className="text-xs text-gray-500">min</span>
-                        <input
-                          type="number"
-                          min={1}
-                          max={10}
-                          value={grp.max ?? 1}
-                          onChange={(e) =>
-                            setForm((p) => ({
-                              ...p,
-                              modifierGroups: (p.modifierGroups || []).map((g, i) => (i === gi ? { ...g, max: Number(e.target.value) || 1 } : g)),
-                            }))
-                          }
-                          className="w-12 rounded border border-gray-300 px-1 py-1 text-center text-xs"
-                        />
-                        <span className="text-xs text-gray-500">max</span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setForm((p) => ({ ...p, modifierGroups: (p.modifierGroups || []).filter((_, i) => i !== gi) }))
-                          }
-                          className="text-xs text-red-600 hover:underline"
-                        >
-                          Remove group
-                        </button>
-                      </div>
-                      <div className="space-y-1.5 pl-2">
-                        {(grp.options || []).map((opt, oi) => (
-                          <div key={oi} className="flex items-center gap-2">
-                            <input
-                              type="text"
-                              placeholder="Option label"
-                              value={opt.label || ''}
-                              onChange={(e) =>
-                                setForm((p) => ({
-                                  ...p,
-                                  modifierGroups: (p.modifierGroups || []).map((g, i) =>
-                                    i === gi
-                                      ? { ...g, options: (g.options || []).map((o, j) => (j === oi ? { ...o, label: e.target.value } : o)) }
-                                      : g
-                                  ),
-                                }))
-                              }
-                              className="flex-1 min-w-0 rounded border border-gray-300 px-2 py-1 text-sm"
-                            />
-                            <input
-                              type="number"
-                              placeholder="+₹"
-                              value={opt.priceAdjust || ''}
-                              onChange={(e) =>
-                                setForm((p) => ({
-                                  ...p,
-                                  modifierGroups: (p.modifierGroups || []).map((g, i) =>
-                                    i === gi
-                                      ? { ...g, options: (g.options || []).map((o, j) => (j === oi ? { ...o, priceAdjust: Number(e.target.value) || 0 } : o)) }
-                                      : g
-                                  ),
-                                }))
-                              }
-                              className="w-16 rounded border border-gray-300 px-2 py-1 text-right text-sm"
-                            />
-                            <span className="text-xs text-gray-500">₹</span>
-                            {canInventory && (
-                              <select
-                                value={opt.preparationId || ''}
-                                onChange={(e) => {
-                                  const pid = e.target.value;
-                                  const prep = preparations.find((pr) => String(pr._id) === pid);
-                                  setForm((p) => ({
-                                    ...p,
-                                    modifierGroups: (p.modifierGroups || []).map((g, i) =>
-                                      i === gi
-                                        ? {
-                                            ...g,
-                                            options: (g.options || []).map((o, j) =>
-                                              j === oi
-                                                ? {
-                                                    ...o,
-                                                    preparationId: pid,
-                                                    ...(prep ? { label: prep.name, priceAdjust: Number(prep.price) || 0 } : {}),
-                                                  }
-                                                : o
-                                            ),
-                                          }
-                                        : g
-                                    ),
-                                  }));
-                                }}
-                                className="max-w-[140px] rounded border border-gray-300 px-1 py-1 text-xs"
-                                title="Inventory preparation (ingredient deduction)"
-                              >
-                                <option value="">No prep</option>
-                                {preparations.map((pr) => (
-                                  <option key={pr._id} value={pr._id}>
-                                    {pr.name}
-                                    {Number(pr.price) > 0 ? ` ₹${pr.price}` : ' (free)'}
-                                  </option>
-                                ))}
-                              </select>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setForm((p) => ({
-                                  ...p,
-                                  modifierGroups: (p.modifierGroups || []).map((g, i) =>
-                                    i === gi ? { ...g, options: (g.options || []).filter((_, j) => j !== oi) } : g
-                                  ),
-                                }))
-                              }
-                              className="text-xs text-red-600 hover:underline"
-                            >
-                              Remove
-                            </button>
-                          </div>
-                        ))}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setForm((p) => ({
-                              ...p,
-                              modifierGroups: (p.modifierGroups || []).map((g, i) =>
-                                i === gi ? { ...g, options: [...(g.options || []), { id: `opt_${Date.now()}`, label: '', priceAdjust: 0, preparationId: '' }] } : g
-                              ),
-                            }))
-                          }
-                          className="text-xs text-primary-600 hover:underline"
-                        >
-                          + Add option
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setForm((p) => ({
-                        ...p,
-                        modifierGroups: [...(p.modifierGroups || []), { id: '', name: '', required: false, min: 0, max: 1, options: [] }],
-                      }))
-                    }
-                    className="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
-                  >
-                    + Add modifier group
-                  </button>
-                </div>
+                {/* Add-ons & choices — AddonsEditor (Task 3) */}
+                <AddonsEditor
+                  value={form.modifierGroups || []}
+                  onChange={(g) => setForm((p) => ({ ...p, modifierGroups: g }))}
+                />
+                {/* Spice level */}
                 <div>
                   <label className="mb-1 block text-sm font-medium text-gray-700">Spice level</label>
-              <select
-                value={form.spiceLevel}
-                onChange={(e) => setForm((p) => ({ ...p, spiceLevel: e.target.value }))}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2"
-              >
-                {SPICE_OPTIONS.map((o) => (
-                  <option key={o} value={o}>{o}</option>
-                ))}
-              </select>
-            </div>
+                  <select
+                    value={form.spiceLevel}
+                    onChange={(e) => setForm((p) => ({ ...p, spiceLevel: e.target.value }))}
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2"
+                  >
+                    {SPICE_OPTIONS.map((o) => (
+                      <option key={o} value={o}>{o}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
             )}
 
