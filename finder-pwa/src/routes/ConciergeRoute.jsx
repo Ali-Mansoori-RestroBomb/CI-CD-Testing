@@ -149,6 +149,9 @@ function ConciergeChat() {
   // Coords captured by an explicit "near me" this session. Once set, every
   // follow-up turn stays proximity-aware (the GPS prompt only fires once).
   const sessionGeoRef = useRef(null)
+  // Whether we've already fired the just-in-time location ask this session (so the
+  // first food search prompts for GPS once — not on page load, not on every message).
+  const locAskedRef = useRef(false)
   // Fire the landing-page hero query into the chat exactly once. A ref (not
   // state) so React strict-mode's double-mount can't double-send.
   const initialSentRef = useRef(false)
@@ -377,36 +380,49 @@ function ConciergeChat() {
     setStatusCue(STATUS_CUES[Math.floor(Math.random() * STATUS_CUES.length)])
     track('concierge_message', { query: t })
 
-    // "Near me" → actually capture GPS before sending. The explicit user action
-    // (typing or tapping "near me") IS the location consent under DPDP, so we
-    // persist location consent and fire the browser permission prompt on demand.
-    // Coords are remembered for the session so follow-ups stay proximity-aware.
-    if (isNearMeIntent(t) && !sessionGeoRef.current) {
+    // Just-in-time location: capture GPS before sending. Almost every food search
+    // benefits from the diner's location (proximity, distance, "near me" continuity),
+    // and the top searches ('cozy date spot', 'surprise me', 'lively for friends')
+    // never say the words "near me" — so we ask on the FIRST search of the session
+    // (and always for an explicit "near me"), NOT on page load. The act of searching
+    // IS the DPDP location consent. We ask at most once per session so it never nags.
+    const explicitNearMe = isNearMeIntent(t)
+    // The diner named a specific area ('in bandra', 'around andheri') — they told us
+    // where, so skip the just-in-time GPS ask (named-area searches don't go "unknown").
+    // The negative lookahead drops common non-place words ('in the mood', 'at night').
+    const namesArea = /\b(in|around)\s+(?!the\b|a\b|my\b|this\b|that\b|mood\b|night\b|morning\b|evening\b|afternoon\b|search\b)[a-z]{3,}/i.test(t)
+    // Ask once per session, on the FIRST search that needs location (or any explicit
+    // "near me") — NOT on page load. Most food searches don't say "near me".
+    const wantLoc = (explicitNearMe || (!locAskedRef.current && !namesArea)) && !sessionGeoRef.current
+    const locTrigger = explicitNearMe ? 'near_me' : 'first_search'
+    if (wantLoc) {
+      locAskedRef.current = true
       const permState = await queryLocationPermissionState()
       if (permState === 'denied') {
-        // Permission already denied — requestLocation() can't prompt. Surface
-        // settings guidance as an assistant note BEFORE the user bubble, then
-        // continue sending without coords (the concierge will ask for an area).
-        track('concierge_near_me_denied', {})
-        setMsgs(m => [
-          ...m,
-          {
-            role: 'assistant',
-            content: 'Location is blocked for this site — ' + unlockSteps() + ' (I\'ll search without it for now.)',
-          },
-        ])
+        // Permission blocked — requestLocation() can't prompt. Continue without coords
+        // (the concierge will ask for an area). Only surface unlock steps when the diner
+        // EXPLICITLY asked for "near me" — otherwise the note is confusing.
+        track('concierge_near_me_denied', { trigger: locTrigger })
+        if (explicitNearMe) {
+          setMsgs(m => [
+            ...m,
+            {
+              role: 'assistant',
+              content: 'Location is blocked for this site — ' + unlockSteps() + ' (I\'ll search without it for now.)',
+            },
+          ])
+        }
       } else {
         // 'prompt' | 'granted' | 'unknown' — fire the browser prompt (or use the
-        // already-granted coords). The tap itself is the DPDP location consent.
+        // already-granted coords). The search itself is the DPDP location consent.
         const c = getConsent()
-        if (c && !c.location) setConsent({ ...c, location: true })   // the tap is the consent
+        if (c && !c.location) setConsent({ ...c, location: true })
         const loc = await requestLocation()                          // triggers the prompt
         if (loc) {
           sessionGeoRef.current = loc
-          track('concierge_near_me_located', {})
+          track('concierge_near_me_located', { trigger: locTrigger })
         } else {
-          // Prompt was dismissed or position unavailable — send without coords.
-          track('concierge_near_me_denied', {})
+          track('concierge_near_me_denied', { trigger: locTrigger })
         }
       }
     }

@@ -299,7 +299,7 @@ describe('ConciergeRoute — "near me" captures GPS and searches proximity', () 
     expect(ctx.lng).toBeUndefined()
   })
 
-  it('does not request location for a normal (non near-me) query', async () => {
+  it('does not request location when the diner NAMED an area (in bandra)', async () => {
     getMock.mockResolvedValue({ results: [] })
     sendMock.mockResolvedValue(undefined)
     renderRoute()
@@ -307,7 +307,33 @@ describe('ConciergeRoute — "near me" captures GPS and searches proximity', () 
     typeAndSend('romantic dinner in bandra')
 
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
-    expect(requestLocationMock).not.toHaveBeenCalled()
+    expect(requestLocationMock).not.toHaveBeenCalled()   // they told us where
+  })
+
+  it('asks for location on the FIRST vibe search that did not say "near me"', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockResolvedValue(undefined)
+    requestLocationMock.mockResolvedValue({ lat: 19.07, lng: 72.87 })
+    renderRoute()
+
+    typeAndSend('cozy romantic date spot under 1500')   // no "near me", no named area
+
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    expect(requestLocationMock).toHaveBeenCalled()       // just-in-time ask fires
+    expect(sendMock.mock.calls[0][0].context).toMatchObject({ lat: 19.07, lng: 72.87 })
+  })
+
+  it('asks for location at most once per session', async () => {
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockResolvedValue(undefined)
+    requestLocationMock.mockResolvedValue(null)          // diner dismisses the prompt
+    renderRoute()
+
+    typeAndSend('surprise me')
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    typeAndSend('something cheaper')
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2))
+    expect(requestLocationMock).toHaveBeenCalledTimes(1) // not re-asked on the follow-up
   })
 })
 
@@ -781,7 +807,7 @@ describe('ConciergeRoute — denied location permission is not a silent dead end
     // requestLocation must never be called when the permission is already denied.
     expect(requestLocationMock).not.toHaveBeenCalled()
     // The tracking event still fires.
-    expect(trackMock).toHaveBeenCalledWith('concierge_near_me_denied', {})
+    expect(trackMock).toHaveBeenCalledWith('concierge_near_me_denied', { trigger: 'near_me' })
     // A friendly settings-guidance note appears in the chat (as an assistant bubble).
     expect(await screen.findByText(/Location is blocked for this site/)).toBeInTheDocument()
     // The send still fires — searching without coords.
