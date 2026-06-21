@@ -91,7 +91,7 @@ export async function patchMe(req, res, next) {
     if (!restaurantId) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
-    const current = await Restaurant.findById(restaurantId).select('segment settings plan.tier').lean();
+    const current = await Restaurant.findById(restaurantId).select('segment settings plan.tier paymentConfig').lean();
     if (!current) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
@@ -146,6 +146,16 @@ export async function patchMe(req, res, next) {
             name: c.name.trim(), type: c.type, value: Number(c.value),
             autoApplyTo: ['none', 'takeaway', 'delivery', 'dine_in', 'all'].includes(c.autoApplyTo) ? c.autoApplyTo : 'none',
             enabled: c.enabled !== false,
+          }));
+      }
+      if (Array.isArray(incoming.discounts)) {
+        incoming.discounts = incoming.discounts
+          .filter((d) => d && typeof d.name === 'string' && d.name.trim()
+            && ['flat', 'percent'].includes(d.type) && Number.isFinite(Number(d.value)))
+          .map((d) => ({
+            name: d.name.trim(), type: d.type, value: Number(d.value),
+            ...(Number.isFinite(Number(d.maxAmount)) && { maxAmount: Number(d.maxAmount) }),
+            enabled: d.enabled !== false,
           }));
       }
       if (incoming.billLayout && typeof incoming.billLayout === 'object') {
@@ -207,6 +217,18 @@ export async function patchMe(req, res, next) {
     }
     if (updates.segment === 'cloud_kitchen' && !updates.settings) {
       updates.settings = { ...(current?.settings || {}), deliveryEnabled: true };
+    }
+    if (req.body.paymentConfig && typeof req.body.paymentConfig === 'object') {
+      const incomingPaymentConfig = {};
+      if (typeof req.body.paymentConfig.upiId === 'string') {
+        incomingPaymentConfig.upiId = req.body.paymentConfig.upiId.trim();
+      }
+      if (typeof req.body.paymentConfig.upiQrImageUrl === 'string') {
+        incomingPaymentConfig.upiQrImageUrl = req.body.paymentConfig.upiQrImageUrl.trim();
+      }
+      if (Object.keys(incomingPaymentConfig).length > 0) {
+        updates.paymentConfig = { ...(current?.paymentConfig || {}), ...incomingPaymentConfig };
+      }
     }
     const restaurant = await Restaurant.findByIdAndUpdate(
       restaurantId,

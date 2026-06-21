@@ -214,6 +214,17 @@ const RestaurantSchema = new Schema(
         showRoundOff: { type: Boolean, default: true },
         customFooter: { type: String, default: '' },
       },
+      discounts: {
+        type: [{
+          _id: false,
+          name: { type: String, required: true },
+          type: { type: String, enum: ['flat', 'percent'], default: 'flat' },
+          value: { type: Number, required: true },
+          maxAmount: { type: Number },
+          enabled: { type: Boolean, default: true },
+        }],
+        default: [],
+      },
     },
     onboarding: {
       phase: {
@@ -279,6 +290,8 @@ const RestaurantSchema = new Schema(
         mid: { type: String },
         merchantKeyEncrypted: { type: String },
       },
+      upiId: { type: String, default: '' },
+      upiQrImageUrl: { type: String, default: '' },
     },
     lastInvoiceNumber: { type: Number, default: 0 },
     banners: {
