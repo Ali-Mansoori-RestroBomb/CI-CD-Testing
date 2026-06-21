@@ -2138,7 +2138,7 @@ export async function bulkStatus(req, res, next) {
 }
 
 /**
- * PATCH /:restaurantId/orders/:orderId/cancel
+ * POST /:restaurantId/orders/:orderId/cancel
  * Body: { password?: string, reason?: string }
  *
  * Settled-password gate:

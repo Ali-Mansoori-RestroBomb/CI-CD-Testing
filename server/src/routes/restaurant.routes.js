@@ -59,6 +59,6 @@ router.get('/me/data/export', requireOwner, auditMiddleware('export.full'), expo
 router.delete('/me/data', requireOwner, (_req, res) => res.status(501).json({ error: 'Not implemented yet', code: 'NOT_IMPLEMENTED' }));
 
 // ── Order cancellation ──
-router.post('/:rid/orders/:orderId/cancel', requireOwnerOrManager, requireActivePlan, cancelOrder);
+router.post('/:restaurantId/orders/:orderId/cancel', requireOwnerOrManager, requireActivePlan, cancelOrder);
 
 export default router;
