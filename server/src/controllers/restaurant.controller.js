@@ -156,6 +156,12 @@ export async function patchMe(req, res, next) {
         if (typeof bl.customFooter === 'string') out.customFooter = bl.customFooter.slice(0, 200);
         incoming.billLayout = { ...(current?.settings?.billLayout || {}), ...out };
       }
+      if (incoming.fastOrderMode && !['both', 'dine_in', 'takeaway'].includes(incoming.fastOrderMode)) {
+        delete incoming.fastOrderMode;
+      }
+      if (incoming.kitchen && typeof incoming.kitchen === 'object' && incoming.kitchen.mode && !['kds', 'kot_only'].includes(incoming.kitchen.mode)) {
+        delete incoming.kitchen.mode;
+      }
       updates.settings = { ...(current?.settings || {}), ...incoming };
       if (updates.settings.deliveryEnabled === true && !hasPlanFeature(current, 'delivery')) {
         updates.settings.deliveryEnabled = false;

@@ -123,6 +123,7 @@ const RestaurantSchema = new Schema(
         railModeEnabled: { type: Boolean, default: false },
         cafeMode: { type: Boolean, default: false },
         autoFireBufferMinutes: { type: Number, default: 3 },
+        mode: { type: String, enum: ['kds', 'kot_only'], default: 'kds' },
         stations: {
           type: [{
             name: { type: String, required: true },
@@ -182,6 +183,7 @@ const RestaurantSchema = new Schema(
         captureCustomer: { type: Boolean, default: true },
         showImages: { type: Boolean, default: false },
       },
+      fastOrderMode: { type: String, enum: ['both', 'dine_in', 'takeaway'], default: 'both' },
       frequentItemIds: { type: [Schema.Types.ObjectId], default: undefined },
       /** Short notice on customer menu (e.g. Ask Your Restaurant broadcast). Max 500 chars. */
       customerAnnouncement: { type: String, maxlength: 500, default: '' },
