@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId } from 'react';
 
 // ---------------------------------------------------------------------------
 // ID generation — crypto.randomUUID when available, index-based fallback
@@ -48,6 +48,8 @@ function TrashIcon() {
 
 // ---------------------------------------------------------------------------
 // OptionRow — single add-on option with label + price
+// Fix 4: use option.id (stable) instead of index in DOM id suffix
+// Fix 3: removed dead _empty reference; just render option.priceAdjust
 // ---------------------------------------------------------------------------
 function OptionRow({ option, groupIndex, optionIndex, onUpdate, onRemove, labelId, priceId }) {
   return (
@@ -78,7 +80,7 @@ function OptionRow({ option, groupIndex, optionIndex, onUpdate, onRemove, labelI
         id={priceId}
         aria-label="option price"
         type="number"
-        value={option.priceAdjust === 0 && option._empty ? '' : option.priceAdjust}
+        value={option.priceAdjust}
         placeholder="0"
         min="0"
         onChange={(e) => onUpdate(groupIndex, optionIndex, 'priceAdjust', e.target.value === '' ? 0 : Number(e.target.value))}
@@ -312,7 +314,7 @@ function GroupCard({ group, groupIndex, onChange, onRemoveGroup, nameInputId, re
         </button>
       </div>
 
-      {/* Option rows */}
+      {/* Option rows — Fix 4: use option.id in DOM id suffix for stable for/id linkage */}
       {group.options.map((option, oIdx) => (
         <OptionRow
           key={option.id}
@@ -321,8 +323,8 @@ function GroupCard({ group, groupIndex, onChange, onRemoveGroup, nameInputId, re
           optionIndex={oIdx}
           onUpdate={handleUpdateOption}
           onRemove={handleRemoveOption}
-          labelId={`${nameInputId}-opt-label-${oIdx}`}
-          priceId={`${nameInputId}-opt-price-${oIdx}`}
+          labelId={`${nameInputId}-opt-label-${option.id}`}
+          priceId={`${nameInputId}-opt-price-${option.id}`}
         />
       ))}
 
@@ -357,43 +359,40 @@ function GroupCard({ group, groupIndex, onChange, onRemoveGroup, nameInputId, re
 }
 
 // ---------------------------------------------------------------------------
-// AddonsEditor — semi-controlled component
-// Keeps local state for the rendered groups so that tests using a static
-// `value` prop still see updates in the DOM. On every change it also calls
-// onChange(nextGroups) so the parent can persist.
+// AddonsEditor — FULLY CONTROLLED component
+// Fix 1: No local groups state. Renders directly from `value` prop.
+//         Every mutation computes next array from `value` and calls onChange(next).
+// Fix 2: New-group creation goes through canonicalize so all emits are canonical.
 // Props:
-//   value:    ModifierGroup[]  — initial / controlled groups array
+//   value:    ModifierGroup[]  — controlled groups array (source of truth)
 //   onChange: (groups: ModifierGroup[]) => void
 // ---------------------------------------------------------------------------
 export default function AddonsEditor({ value = [], onChange }) {
   const baseId = useId();
-  // Local groups drive the DOM. Initialise from value prop.
-  const [groups, setGroups] = useState(() => value);
 
-  function emit(nextGroups) {
-    setGroups(nextGroups);
-    onChange(nextGroups);
-  }
+  // Fix 1: read directly from value prop — no local snapshot
+  const groups = value;
 
   function handleAddGroup() {
-    const newGroup = {
+    // Fix 2: route new group through canonicalize so invariants hold
+    const newGroup = canonicalize({
       id: genId(),
       name: '',
       required: false,
       min: 0,
-      max: 1,          // Single by default
+      max: 1,          // Single by default → canonicalize sets max=1, min=0
       options: [],
-    };
-    emit([...groups, newGroup]);
+    });
+    onChange([...groups, newGroup]);
   }
 
   function handleGroupChange(groupIndex, updatedGroup) {
     const next = groups.map((g, i) => (i === groupIndex ? updatedGroup : g));
-    emit(next);
+    onChange(next);
   }
 
   function handleRemoveGroup(groupIndex) {
-    emit(groups.filter((_, i) => i !== groupIndex));
+    onChange(groups.filter((_, i) => i !== groupIndex));
   }
 
   return (
