@@ -54,8 +54,8 @@ The server already branches session-vs-counter on order type at `/orders`; this 
 
 ## 6. Migration / interim
 
-- **Interim relief (optional, before the build ships):** flip Kebabji & 9 Teas spots `counter → dine_in` so their QRs route to `/t/` (standard PWA) immediately. Reversible. (Discussed earlier; user's call.)
-- After this slice ships, counter-type spots are harmless (the alias renders the standard PWA), so no data migration is required.
+- **Interim flip: SKIPPED (decided).** Prod check found each cafe has 22 `dine_in` scan-spots (already → standard PWA) + 1 special `counter` table (`tableNumber:0`, "Counter"/"Counter Pickup") that is **dual-purpose**: the `/counter/` menu link AND the server anchor for POS counter orders (`createManualOrder` does `Table.findOne({tableType:'counter'})`). Flipping it to `dine_in` would fix the link but make the next counter POS punch auto-create a new counter table — a messy side effect. Since real scan-spots already serve the standard PWA, the build is the clean fix; no interim data change.
+- After this slice ships, counter-type spots are harmless (the alias renders the standard PWA), so **no data migration is required**.
 
 ## 7. Testing
 
@@ -63,10 +63,10 @@ The server already branches session-vs-counter on order type at `/orders`; this 
 - **No-regression:** the dine-in `/t/` flow is unchanged; delivery/kiosk routes untouched.
 - NO emoji (the PWA has its own components; keep its existing icon conventions, add no emoji).
 
-## 8. Open decisions (resolve in planning)
-- Exact session-vs-counter resolution when a `counter`-type spot is scanned under `fastOrderMode:'both'` (recommend: a scanned *spot* QR = dine-in session; pure-takeaway stores use `fastOrderMode:'takeaway'`).
-- Whether to keep any "your usual"/repeat affordance from `UsualCard` in the standard PWA (recommend: drop for now — YAGNI — the standard PWA already has its own surfacing).
-- Do the interim spot-flip for the 2 cafes now, or wait for the build.
+## 8. Decisions (resolved 2026-06-21)
+- **Scanned spot = dine-in session** under `fastOrderMode:'both'`; pure grab-and-go counters set `fastOrderMode:'takeaway'` for standalone orders. `tableType:'counter'` is no longer the behavior switch.
+- **Drop the QSR-only extras** (guided cravings, `UsualCard` "your usual", water-nudge). Keep the standard cafe/dine-in `MenuTab` everywhere. No repeat-order port (YAGNI).
+- **Interim spot-flip SKIPPED** (see §6) — build is the clean fix.
 
 ## 9. Out of scope
 Loyalty/CRM, the guided cravings flow (intentionally dropped), and any restro change.
