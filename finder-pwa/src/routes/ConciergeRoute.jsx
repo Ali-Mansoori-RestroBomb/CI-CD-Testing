@@ -54,6 +54,32 @@ function tierHeading(card) {
   return area ? `right here in ${area}` : 'right here'
 }
 
+// Reserved hero slot shown while the brain is searching, so the answer fills a
+// shimmering placeholder instead of popping in (perceived-speed win). Mirrors the
+// real hero's shape: tall photo block + name/meta/fact lines + an action row. The
+// `aria-live` status bubble already narrates progress, so this is aria-hidden.
+function SkeletonHero() {
+  const pulse = 'bg-canvas-600 animate-pulse motion-reduce:animate-none'
+  return (
+    <div className="msg-in shrink-0 px-5" aria-hidden="true" data-testid="skeleton-hero">
+      <p className="font-mono text-micro uppercase tracking-[0.12em] text-acid/50 mb-1.5">finding your spot…</p>
+      <div className="w-full rounded-2xl bg-canvas-700 overflow-hidden" style={{ border: '1px solid rgba(124,255,178,0.2)' }}>
+        <div className={`w-full h-44 ${pulse}`} />
+        <div className="px-4 py-3 flex flex-col gap-2.5">
+          <div className={`h-4 w-2/3 rounded ${pulse}`} />
+          <div className={`h-3 w-1/2 rounded ${pulse}`} />
+          <div className={`h-3 w-2/5 rounded ${pulse}`} />
+          <div className="flex gap-1.5 mt-1">
+            <div className={`h-8 w-24 rounded-pill ${pulse}`} />
+            <div className={`h-8 w-16 rounded-pill ${pulse}`} />
+            <div className={`h-8 w-24 rounded-pill ${pulse}`} />
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // Map a raw error message from the stream hook to friendly, specific copy.
 // Network/fetch failures ("Failed to fetch", "NetworkError", "Load failed") get
 // a clear connection cue; rate/budget/degraded messages are already user-facing
@@ -166,6 +192,10 @@ function ConciergeChat() {
   // Status cue for the current in-flight turn — picked once per send so it
   // doesn't flicker between cues on every re-render while we wait for tokens.
   const [statusCue, setStatusCue] = useState(STATUS_CUES[0])
+  // True from the brain's 'searching' status until the result card lands — drives the
+  // skeleton hero so the answer fills a reserved slot instead of popping in. Only the
+  // SEARCH path emits 'searching', so a clarify/place-answer turn never shows it.
+  const [awaitingResult, setAwaitingResult] = useState(false)
   // Voice dictation (Web Speech API). `listening` drives the mic's red/pulse
   // state; `stopDictationRef` holds the active session's stop() so a second tap
   // (or unmount) ends it. The mic itself is hidden entirely when unsupported.
@@ -234,6 +264,10 @@ function ConciergeChat() {
     }
     if (isAtBottom) scrollToBottom('smooth')
   }, [msgs, isAtBottom, scrollToBottom])
+
+  // Safety net: clear the skeleton whenever a turn ends (clarify, no-match, error,
+  // or stop) — the card handler clears it on the happy path the moment the hero lands.
+  useEffect(() => { if (!streaming) setAwaitingResult(false) }, [streaming])
 
   // The landing hero box + vibe chips route here with the typed text as the
   // initial query (state preferred; ?q= fallback for hard-nav/share links).
@@ -477,6 +511,7 @@ function ConciergeChat() {
       // Insert the card BEFORE the trailing assistant text bubble so the bubble
       // stays last and keeps receiving token text (the reply references the card).
       card: (rec) => {
+        setAwaitingResult(false)          // the real hero replaces the skeleton
         lastPickRef.current = rec?.pick ? { slug: rec.pick.slug, name: rec.pick.name } : lastPickRef.current
         // Remember the area we searched (so a GPS-blocked return visit reuses it) and
         // reflect it in the visible pill when we're not on live GPS.
@@ -503,6 +538,9 @@ function ConciergeChat() {
           return c
         })
       },
+      // The brain emits 'searching' only when it's about to return places (not on a
+      // clarify/place-answer turn) → reserve the hero slot with a skeleton.
+      status: (d) => { if (d?.state === 'searching') setAwaitingResult(true) },
       chips: ({ chips }) => setChips(Array.isArray(chips) ? chips : []),
       // The search came back empty — offer recovery chips so the diner can
       // loosen one constraint in a tap instead of hitting a dead end.
@@ -713,6 +751,10 @@ function ConciergeChat() {
             </div>
           )
         })}
+        {/* Skeleton hero — reserves the result slot while the brain is searching, so
+            the answer fills in (it sits below the streaming voice bubble, matching the
+            text → hero → alternatives order). Cleared the instant the card lands. */}
+        {awaitingResult && <SkeletonHero />}
         {/* Fresh empty-state — time-aware greeting + tappable starter prompts.
             Hidden the moment a user turn exists or a hero query auto-sent. */}
         {showStarters && <StarterPrompts onPick={sendMessage} disabled={streaming} />}

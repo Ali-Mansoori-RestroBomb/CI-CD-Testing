@@ -1,0 +1,3 @@
+# RestroFinder — find where to eat in Mumbai
+User-agent: *
+Allow: /
