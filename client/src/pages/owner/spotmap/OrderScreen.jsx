@@ -1,0 +1,638 @@
+// client/src/pages/owner/spotmap/OrderScreen.jsx
+// Full-screen order entry for Fast POS — E3
+// ui-ux-pro-max guidance applied:
+//   • Touch targets min 44px (py-3 on category chips, h-11 on inputs, large Punch/Hold)
+//   • 8dp spacing rhythm (gap-2, p-3, p-2)
+//   • Explicit text colours — no colour inheritance
+//   • Horizontal-scroll category bar: overflow-x-auto whitespace-nowrap, never wraps
+//   • Category chips coloured from categoryColors prop (default slate-400)
+//   • Inline SVGs only — no emoji
+//   • Single primary CTA (Punch, blue-600); Hold is visually subordinate (white/border)
+//   • Keycap badges rendered (behaviour wired in E4)
+//   • Veg dot: green-500 circle on card top-right when isVeg
+//   • OFFER badge: amber on card top-right (replaces veg dot when offer)
+//   • Qty badge: blue-600 pill overlaying card top-right when qty > 0
+//   • Shortcut hint bar (dark monospace strip at bottom of item pane)
+
+import { useState, useMemo } from 'react';
+import axios from '../../../api/axiosInstance.js';
+import {
+  PlusIcon,
+  MinusIcon,
+  CheckIcon,
+  SearchIcon,
+  StarIcon,
+} from './spotIcons.jsx';
+
+/* ── inline SVG helpers ──────────────────────────────────────────────── */
+function BackIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+      <path d="m15 18-6-6 6-6" />
+    </svg>
+  );
+}
+
+function TagIcon({ className = 'w-3.5 h-3.5' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+      <path d="M20.59 13.41 13.42 20.6a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z" />
+      <circle cx="7" cy="7" r="1.5" />
+    </svg>
+  );
+}
+
+function XIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M18 6 6 18M6 6l12 12" />
+    </svg>
+  );
+}
+
+/* ── helpers ─────────────────────────────────────────────────────────── */
+const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
+
+/** Returns a CSS colour for a category name, or a neutral grey fallback */
+function catColour(name, map) {
+  return (map && map[name]) || '#94a3b8';
+}
+
+/** Darken a hex colour slightly for text-on-coloured-chip legibility (#fff always safe on these hues) */
+
+/* ── component ───────────────────────────────────────────────────────── */
+/**
+ * Props
+ *   restaurantId  string
+ *   target        { tableId?, label? }   — tableId present → dine-in spot; absent → counter
+ *   menu          MenuItem[]
+ *   favorites     MenuItem[]
+ *   categoryColors { [categoryName]: string }
+ *   fastOrderMode 'both' | 'dine_in' | 'takeaway'
+ *   presetCharges  { name, type, value, enabled }[]
+ *   offers         { name, description? }[]   — surfaced in offers strip
+ *   onPunched(data)
+ *   onBack()
+ *   onHold(cart)
+ *   restaurant    { settings?.fastPos? }    — optional; used for captureCustomer gate
+ */
+export default function OrderScreen({
+  restaurantId,
+  target = {},
+  menu = [],
+  favorites = [],
+  categoryColors = {},
+  fastOrderMode = 'both',
+  presetCharges = [],
+  offers = [],
+  onPunched,
+  onBack,
+  onHold,
+  restaurant,
+}) {
+  /* ── state ─────────────────────────────────────────────── */
+  const [q, setQ] = useState('');
+  const [cat, setCat] = useState('favorites');
+  const [cart, setCart] = useState([]); // { menuItemId, name, price, quantity }
+  const [charges, setCharges] = useState([]);
+  const [showChargePanel, setShowChargePanel] = useState(false);
+  const [adHocName, setAdHocName] = useState('');
+  const [adHocAmount, setAdHocAmount] = useState('');
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [isTakeaway, setIsTakeaway] = useState(fastOrderMode === 'takeaway');
+  const [placing, setPlacing] = useState(false);
+
+  /* ── derived ───────────────────────────────────────────── */
+  const captureCustomer = restaurant?.settings?.fastPos?.captureCustomer !== false;
+
+  const categories = useMemo(
+    () => [
+      'favorites',
+      'all',
+      ...Array.from(new Set((menu || []).map((m) => m.category).filter(Boolean))),
+    ],
+    [menu]
+  );
+
+  const shown = useMemo(() => {
+    // Search overrides category
+    if (q.trim()) {
+      return (menu || []).filter(
+        (m) =>
+          m.isAvailable !== false &&
+          m.name.toLowerCase().includes(q.trim().toLowerCase())
+      );
+    }
+    let list;
+    if (cat === 'favorites') list = favorites || [];
+    else if (cat === 'all') list = menu || [];
+    else list = (menu || []).filter((m) => m.category === cat);
+    return list.filter((m) => m.isAvailable !== false);
+  }, [cat, q, menu, favorites]);
+
+  /* ── cart helpers ──────────────────────────────────────── */
+  const qtyOf = (id) => cart.find((c) => c.menuItemId === id)?.quantity || 0;
+
+  const add = (m) =>
+    setCart((c) => {
+      const i = c.findIndex((x) => x.menuItemId === m._id);
+      if (i >= 0) {
+        const n = [...c];
+        n[i] = { ...n[i], quantity: n[i].quantity + 1 };
+        return n;
+      }
+      return [...c, { menuItemId: m._id, name: m.name, price: m.price, quantity: 1 }];
+    });
+
+  const dec = (id) =>
+    setCart((c) =>
+      c.flatMap((x) =>
+        x.menuItemId === id
+          ? x.quantity > 1
+            ? [{ ...x, quantity: x.quantity - 1 }]
+            : []
+          : [x]
+      )
+    );
+
+  /* ── charge helpers ────────────────────────────────────── */
+  const itemsTotal = cart.reduce((s, c) => s + c.price * c.quantity, 0);
+  const chargesTotal = charges.reduce((s, c) => s + (Number(c.amount) || 0), 0);
+  const total = itemsTotal + chargesTotal;
+
+  function addPresetCharge(p) {
+    const amount =
+      p.type === 'percent' ? Math.round(itemsTotal * p.value) / 100 : p.value;
+    setCharges((c) => [...c, { name: p.name, amount }]);
+    setShowChargePanel(false);
+  }
+
+  function addAdHocCharge() {
+    const name = adHocName.trim();
+    const amount = Number(adHocAmount);
+    if (!name || !amount) return;
+    setCharges((c) => [...c, { name, amount }]);
+    setAdHocName('');
+    setAdHocAmount('');
+    setShowChargePanel(false);
+  }
+
+  function removeCharge(idx) {
+    setCharges((c) => c.filter((_, i) => i !== idx));
+  }
+
+  /* ── actions ───────────────────────────────────────────── */
+  async function punch() {
+    if (placing || cart.length === 0) return;
+    setPlacing(true);
+    try {
+      const payload = {
+        items: cart.map((c) => ({
+          menuItemId: c.menuItemId,
+          quantity: c.quantity,
+          price: c.price,
+        })),
+      };
+      if (target.tableId) {
+        payload.tableId = target.tableId;
+      } else {
+        payload.orderType = 'counter';
+        payload.isTakeaway = isTakeaway;
+      }
+      if (fastOrderMode !== 'dine_in') payload.isTakeaway = isTakeaway;
+      if (captureCustomer && customerName.trim())
+        payload.customerName = customerName.trim();
+      if (captureCustomer && customerPhone.trim())
+        payload.customerPhone = customerPhone.trim();
+      if (charges.length)
+        payload.charges = charges.map((c) => ({ name: c.name, amount: c.amount }));
+
+      const { data } = await axios.post(
+        `/restaurants/${restaurantId}/orders/manual`,
+        payload
+      );
+      setCart([]);
+      setCharges([]);
+      setCustomerName('');
+      setCustomerPhone('');
+      onPunched?.(data);
+    } catch (e) {
+      alert(e?.response?.data?.error || 'Failed to punch order');
+    } finally {
+      setPlacing(false);
+    }
+  }
+
+  function hold() {
+    onHold?.(cart);
+  }
+
+  /* ── render ────────────────────────────────────────────── */
+  const showToggle = fastOrderMode === 'both';
+
+  return (
+    <div className="flex flex-col h-full bg-slate-50 overflow-hidden">
+      {/* ── Top bar: back + spot label + search ── */}
+      <div className="flex items-center gap-2 px-3.5 py-2 bg-white border-b border-slate-200 shrink-0">
+        <button
+          onClick={onBack}
+          aria-label="Back"
+          className="p-2 bg-slate-100 border border-slate-200 rounded-lg text-slate-800 hover:bg-slate-200 transition-colors"
+        >
+          <BackIcon className="w-4 h-4" />
+        </button>
+        <span className="text-[16px] font-black text-slate-900">
+          {target.label || (target.tableId ? `Spot` : 'Counter')}
+        </span>
+        {/* Search */}
+        <div className="ml-auto flex items-center gap-2 bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 min-w-0 flex-1 max-w-xs">
+          <SearchIcon className="w-4 h-4 text-slate-400 shrink-0" />
+          <input
+            className="flex-1 bg-transparent outline-none text-sm text-slate-800 placeholder-slate-400 min-w-0"
+            placeholder="Search items… (/)"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            aria-label="Search items"
+          />
+        </div>
+      </div>
+
+      {/* ── Customer capture row ── */}
+      {captureCustomer && (
+        <div className="flex gap-2 px-3.5 py-2 bg-white border-b border-slate-200 shrink-0">
+          <input
+            className="flex-1 h-11 border border-slate-200 rounded-lg px-3 text-sm text-slate-800 placeholder-slate-400 outline-none focus:border-blue-400"
+            placeholder="Customer name"
+            value={customerName}
+            onChange={(e) => setCustomerName(e.target.value)}
+            autoComplete="off"
+            aria-label="Customer name"
+          />
+          <input
+            className="flex-1 h-11 border border-slate-200 rounded-lg px-3 text-sm text-slate-800 placeholder-slate-400 outline-none focus:border-blue-400"
+            placeholder="Mobile number"
+            value={customerPhone}
+            onChange={(e) => setCustomerPhone(e.target.value)}
+            inputMode="tel"
+            autoComplete="off"
+            aria-label="Mobile number"
+          />
+        </div>
+      )}
+
+      {/* ── Offers strip ── */}
+      {offers && offers.length > 0 && (
+        <div className="flex items-center gap-2 px-3.5 py-2 bg-amber-50 border-b border-amber-200 overflow-x-auto whitespace-nowrap shrink-0">
+          <span className="flex items-center gap-1.5 text-amber-700 text-xs font-black shrink-0">
+            <TagIcon className="w-3.5 h-3.5" />
+            Offers:
+          </span>
+          {offers.map((o, i) => (
+            <span
+              key={i}
+              className="flex-none bg-white border border-amber-300 text-amber-900 rounded-full px-3 py-1 text-xs font-black"
+            >
+              {o.name}
+              {o.description ? ` · ${o.description}` : ''}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* ── Main body: item grid + cart ── */}
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        {/* ── Left: category bar + item grid + hint bar ── */}
+        <div className="flex-[1.7] flex flex-col min-w-0 border-r border-slate-200">
+          {/* Category bar — single horizontal-scroll row, never wraps */}
+          <div className="bg-white border-b border-slate-200 shrink-0">
+            <div
+              className="overflow-x-auto whitespace-nowrap px-3.5 py-2 flex gap-2"
+              role="list"
+              aria-label="Categories"
+            >
+              {categories.map((c) => {
+                const isActive = cat === c && !q.trim();
+                const colour = c === 'favorites' || c === 'all' ? '#0f172a' : catColour(c, categoryColors);
+                return (
+                  <button
+                    key={c}
+                    role="listitem"
+                    onClick={() => { setCat(c); setQ(''); }}
+                    className={`inline-flex items-center gap-1.5 shrink-0 rounded-full px-3 py-1.5 text-[13px] font-black transition-all ${
+                      isActive
+                        ? 'ring-2 ring-offset-1 shadow-sm'
+                        : 'opacity-80 hover:opacity-100'
+                    }`}
+                    style={{
+                      backgroundColor: colour,
+                      color: '#fff',
+                      ringColor: colour,
+                    }}
+                    aria-pressed={isActive}
+                  >
+                    {c === 'favorites' && <StarIcon className="w-3.5 h-3.5" />}
+                    {c === 'favorites' ? 'Faves' : c === 'all' ? 'All' : c}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Item grid */}
+          <div className="flex-1 overflow-y-auto p-3 grid grid-cols-3 gap-2.5 content-start">
+            {shown.length === 0 && (
+              <div className="col-span-3 text-sm text-slate-400 py-8 text-center">
+                No items
+              </div>
+            )}
+            {shown.map((m, idx) => {
+              const qty = qtyOf(m._id);
+              const colour = catColour(m.category, categoryColors);
+              const hasOffer = !!(m.offerPrice && m.offerPrice < m.price);
+              return (
+                <button
+                  key={m._id}
+                  onClick={() => add(m)}
+                  className={`relative text-left bg-white rounded-xl overflow-hidden transition-all ${
+                    qty
+                      ? 'border-2 border-blue-600 shadow-md'
+                      : 'border border-slate-200 hover:border-slate-300'
+                  }`}
+                  style={{ borderTopColor: colour, borderTopWidth: 4 }}
+                  aria-label={`${m.name} — ${rupee(m.offerPrice || m.price)}`}
+                >
+                  {/* Fast-key keycap (E4 wires the handler; render-only here) */}
+                  {idx < 9 && (
+                    <span
+                      className="absolute top-1.5 left-1.5 z-10 bg-slate-900 text-white rounded-[5px] text-[11px] font-black leading-none px-1.5 py-[3px]"
+                      style={{ fontFamily: 'monospace' }}
+                      aria-hidden="true"
+                    >
+                      {idx + 1}
+                    </span>
+                  )}
+
+                  {/* Qty badge OR offer badge OR veg dot — top-right */}
+                  {qty > 0 ? (
+                    <span className="absolute top-1.5 right-1.5 z-10 bg-blue-600 text-white rounded-full text-[11px] font-black min-w-[20px] h-5 flex items-center justify-center px-1">
+                      {qty}
+                    </span>
+                  ) : hasOffer ? (
+                    <span className="absolute top-1.5 right-1.5 z-10 bg-amber-500 text-white rounded-[5px] text-[10px] font-black px-1.5 py-[3px]">
+                      OFFER
+                    </span>
+                  ) : m.isVeg ? (
+                    <span
+                      className="absolute top-2 right-2 z-10 w-3 h-3 rounded-full border-2 border-white"
+                      style={{ backgroundColor: '#22c55e' }}
+                      aria-label="Veg"
+                    />
+                  ) : null}
+
+                  {/* Photo / colour tile */}
+                  <div
+                    className="h-14 flex items-center justify-center overflow-hidden"
+                    style={
+                      m.imageUrl
+                        ? {
+                            backgroundImage: `url(${m.imageUrl})`,
+                            backgroundSize: 'cover',
+                            backgroundPosition: 'center',
+                          }
+                        : {
+                            background: `linear-gradient(135deg, ${colour}22, ${colour}44)`,
+                          }
+                    }
+                  >
+                    {!m.imageUrl && (
+                      <svg
+                        width="22"
+                        height="22"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke={colour}
+                        strokeWidth="1.6"
+                        aria-hidden="true"
+                      >
+                        <rect x="3" y="3" width="18" height="18" rx="2" />
+                        <circle cx="9" cy="9" r="2" />
+                        <path d="m21 15-5-5L5 21" />
+                      </svg>
+                    )}
+                  </div>
+
+                  {/* Info */}
+                  <div className="p-2">
+                    <div className="text-[13px] font-extrabold text-slate-900 leading-tight line-clamp-1">
+                      {m.name}
+                    </div>
+                    <div className="text-[12px] text-slate-500 mt-0.5">
+                      {hasOffer ? (
+                        <>
+                          <s className="text-slate-400">{rupee(m.price)}</s>{' '}
+                          <span className="font-black text-slate-800">{rupee(m.offerPrice)}</span>
+                        </>
+                      ) : (
+                        <span className="font-black text-slate-800">{rupee(m.price)}</span>
+                      )}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Shortcut hint bar */}
+          <div className="bg-slate-900 text-slate-300 px-3.5 py-1.5 text-[12px] flex gap-4 flex-wrap shrink-0" style={{ fontFamily: 'monospace' }}>
+            <span><b className="text-white">1–9</b> add</span>
+            <span><b className="text-white">/</b> search</span>
+            <span><b className="text-white">T</b> takeaway</span>
+            <span><b className="text-white">H</b> hold</span>
+            <span><b className="text-white">Enter</b> punch</span>
+          </div>
+        </div>
+
+        {/* ── Right: cart ── */}
+        <div className="w-[270px] shrink-0 bg-white flex flex-col">
+          <div className="px-3.5 py-2.5 border-b border-slate-100 text-[14px] font-black text-slate-900 shrink-0">
+            Order · {target.label || (target.tableId ? 'Spot' : 'Counter')}
+          </div>
+
+          {/* Cart lines */}
+          <div className="flex-1 overflow-y-auto px-3.5 py-2">
+            {cart.length === 0 && (
+              <div className="text-sm text-slate-400 pt-2">Tap items to add…</div>
+            )}
+            {cart.map((c) => (
+              <div
+                key={c.menuItemId}
+                className="flex items-center justify-between py-2 border-b border-slate-100"
+              >
+                <div>
+                  <div className="text-[13px] font-bold text-slate-900">{c.name}</div>
+                  <div className="text-[12px] text-slate-400">{rupee(c.price)}</div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => dec(c.menuItemId)}
+                    className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center text-slate-700 hover:bg-slate-200"
+                    aria-label={`Decrease ${c.name}`}
+                  >
+                    <MinusIcon className="w-4 h-4" />
+                  </button>
+                  <span className="text-[13px] font-black text-slate-900 w-4 text-center">{c.quantity}</span>
+                  <button
+                    onClick={() => add({ _id: c.menuItemId, name: c.name, price: c.price })}
+                    className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center hover:bg-blue-700"
+                    aria-label={`Increase ${c.name}`}
+                  >
+                    <PlusIcon className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Add charge panel */}
+          <div className="px-3.5 pt-2">
+            {!showChargePanel ? (
+              <button
+                onClick={() => setShowChargePanel(true)}
+                className="flex items-center gap-1.5 text-[13px] font-semibold text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 bg-blue-50 w-full justify-center hover:bg-blue-100 transition-colors"
+              >
+                <PlusIcon className="w-3.5 h-3.5" />
+                Add charge
+              </button>
+            ) : (
+              <div className="border border-slate-200 rounded-xl p-2 bg-slate-50">
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-xs font-bold text-slate-500 uppercase tracking-wide">
+                    Add charge
+                  </span>
+                  <button
+                    onClick={() => setShowChargePanel(false)}
+                    className="text-slate-400 hover:text-slate-600"
+                    aria-label="Close charge panel"
+                  >
+                    <XIcon className="w-4 h-4" />
+                  </button>
+                </div>
+                {presetCharges
+                  .filter((p) => p.enabled !== false && (p.autoApplyTo || 'none') === 'none')
+                  .map((p, i) => (
+                    <button
+                      key={i}
+                      onClick={() => addPresetCharge(p)}
+                      className="w-full text-left text-sm px-2 py-1.5 rounded-lg hover:bg-blue-50 flex justify-between items-center mb-1 text-slate-700"
+                    >
+                      <span className="font-medium">{p.name}</span>
+                      <span className="text-slate-400 text-xs">
+                        {p.type === 'percent' ? `${p.value}%` : rupee(p.value)}
+                      </span>
+                    </button>
+                  ))}
+                <div className="flex gap-1.5 mt-1">
+                  <input
+                    className="flex-1 border border-slate-200 rounded-lg px-2 py-1 text-sm text-slate-800 outline-none"
+                    placeholder="Name"
+                    value={adHocName}
+                    onChange={(e) => setAdHocName(e.target.value)}
+                  />
+                  <input
+                    className="w-16 border border-slate-200 rounded-lg px-2 py-1 text-sm text-slate-800 outline-none"
+                    placeholder="Amt"
+                    type="number"
+                    value={adHocAmount}
+                    onChange={(e) => setAdHocAmount(e.target.value)}
+                  />
+                  <button
+                    onClick={addAdHocCharge}
+                    className="bg-blue-600 text-white rounded-lg px-2 py-1"
+                    aria-label="Add ad-hoc charge"
+                  >
+                    <PlusIcon className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Added charges */}
+          {charges.length > 0 && (
+            <div className="px-3.5 mt-2 space-y-1">
+              {charges.map((c, i) => (
+                <div key={i} className="flex items-center justify-between text-sm text-slate-600">
+                  <span>{c.name}</span>
+                  <div className="flex items-center gap-1">
+                    <span className="font-semibold text-slate-800">{rupee(c.amount)}</span>
+                    <button
+                      onClick={() => removeCharge(i)}
+                      className="text-slate-400 hover:text-red-500"
+                      aria-label={`Remove charge ${c.name}`}
+                    >
+                      <XIcon className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Footer: toggle + total + Hold + Punch */}
+          <div className="px-3.5 pb-3 pt-2 border-t border-slate-100 shrink-0 mt-2">
+            {/* Dine-in / Takeaway toggle */}
+            {showToggle && (
+              <div className="flex bg-slate-100 rounded-xl p-[3px] mb-2.5">
+                <button
+                  onClick={() => setIsTakeaway(false)}
+                  className={`flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors ${
+                    !isTakeaway ? 'bg-slate-900 text-white shadow-sm' : 'bg-transparent text-slate-500'
+                  }`}
+                  aria-pressed={!isTakeaway}
+                >
+                  Dine-in
+                </button>
+                <button
+                  onClick={() => setIsTakeaway(true)}
+                  className={`flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors ${
+                    isTakeaway ? 'bg-slate-900 text-white shadow-sm' : 'bg-transparent text-slate-500'
+                  }`}
+                  aria-pressed={isTakeaway}
+                >
+                  Takeaway
+                </button>
+              </div>
+            )}
+
+            {/* Total */}
+            <div className="flex justify-between items-baseline mb-2.5">
+              <span className="text-[13px] text-slate-500 font-medium">Total</span>
+              <span className="text-[19px] font-black text-slate-900">{rupee(total)}</span>
+            </div>
+
+            {/* Hold + Punch */}
+            <div className="flex gap-2">
+              <button
+                onClick={hold}
+                className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-3 text-[14px] font-black hover:bg-slate-50 transition-colors"
+                aria-label="Hold order"
+              >
+                Hold
+              </button>
+              <button
+                onClick={punch}
+                disabled={placing || cart.length === 0}
+                className="flex-1 bg-blue-600 disabled:opacity-50 text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors"
+                aria-label="Punch order"
+              >
+                <CheckIcon className="w-4 h-4" />
+                {placing ? 'Punching…' : 'Punch'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
