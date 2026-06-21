@@ -226,6 +226,9 @@ const OrderSchema = new Schema(
       importId: { type: Schema.Types.ObjectId, ref: 'ConnectImport', index: true },
       importedAt: { type: Date },
     },
+    cancelReason: { type: String },
+    cancelledBy: { type: String },
+    cancelledAt: { type: Date },
   },
   { timestamps: true }
 );

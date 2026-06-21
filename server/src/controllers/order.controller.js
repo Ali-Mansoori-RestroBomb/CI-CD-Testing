@@ -2211,6 +2211,7 @@ export async function cancelOrder(req, res, next) {
     order.status = 'cancelled';
     order.cancelReason = reason ? String(reason).trim().slice(0, 200) : 'Cancelled by manager';
     order.cancelledBy = req.user.role;
+    order.cancelledAt = new Date();
     await order.save();
 
     // 6. Restore ingredient stock (best-effort; no-op if no Recipe exists)

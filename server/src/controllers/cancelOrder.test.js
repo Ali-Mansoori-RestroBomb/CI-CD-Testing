@@ -249,15 +249,16 @@ describe('cancelOrder', () => {
     }
   });
 
-  it('case 1b: unsettled order, no password → 200, cancelled', async () => {
+  it('case 1b: unsettled order, no password → 200, cancelled, cancelReason persisted', async () => {
     const { restaurant, order } = await seed({ sessionPaid: false });
+    const TEST_REASON = 'Customer changed their mind';
 
     const server = app.listen(0);
     try {
       const result = await jsonPost(
         server,
         `/test/${restaurant._id}/orders/${order._id}/cancel`,
-        {},
+        { reason: TEST_REASON },
         { 'X-User-Role': 'owner' }
       );
 
@@ -265,6 +266,9 @@ describe('cancelOrder', () => {
 
       const updated = await Order.findById(order._id).lean();
       assert.equal(updated.status, 'cancelled', 'Unsettled order should be cancelled without a password');
+      assert.equal(updated.cancelReason, TEST_REASON, 'cancelReason should be persisted on the Order document');
+      assert.ok(updated.cancelledBy, 'cancelledBy should be set');
+      assert.ok(updated.cancelledAt instanceof Date || updated.cancelledAt, 'cancelledAt should be set');
     } finally {
       server.close();
     }
