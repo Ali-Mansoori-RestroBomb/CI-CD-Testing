@@ -145,7 +145,28 @@ describe('markBillDone split payment + auto-print', () => {
     assert.equal(cashRow.amount, 80, 'cash amount should be 80');
     assert.equal(upiRow.amount, 100, 'upi amount should be 100');
 
-    // 2. A PrintJob must be queued for this restaurant (auto-print on settle)
+    // 2. Order.payment.split must be stamped on all non-cancelled session orders
+    const sessionOrders = await Order.find({ sessionId: session._id }).lean();
+    assert.ok(sessionOrders.length > 0, 'should have at least one order in session');
+    for (const ord of sessionOrders) {
+      assert.ok(
+        Array.isArray(ord.payment?.split),
+        `order ${ord._id} should have payment.split array`
+      );
+      assert.equal(
+        ord.payment.split.length,
+        2,
+        `order ${ord._id} payment.split should have 2 entries`
+      );
+      const ordCash = ord.payment.split.find((r) => r.method === 'cash');
+      const ordUpi = ord.payment.split.find((r) => r.method === 'upi');
+      assert.ok(ordCash, `order ${ord._id}: cash split entry missing`);
+      assert.ok(ordUpi, `order ${ord._id}: upi split entry missing`);
+      assert.equal(ordCash.amount, 80, `order ${ord._id}: cash amount should be 80`);
+      assert.equal(ordUpi.amount, 100, `order ${ord._id}: upi amount should be 100`);
+    }
+
+    // 3. A PrintJob must be queued for this restaurant (auto-print on settle)
     const printJobs = await PrintJob.find({ restaurantId: restaurant._id }).lean();
     assert.ok(printJobs.length >= 1, `expected at least 1 PrintJob, got ${printJobs.length}`);
     const invoiceJob = printJobs.find((j) => j.type === 'invoice' || j.printerKey === 'bill');
@@ -193,13 +214,11 @@ describe('markBillDone split payment + auto-print', () => {
     assert.ok(printJobs.length >= 1, `expected at least 1 PrintJob, got ${printJobs.length}`);
   });
 
-  test('print failure does not break the settle response', async () => {
-    // We simulate a print error by temporarily breaking the printer service.
-    // The settle should still return 200 even if the print path throws.
-    // This test verifies the try/catch guard in markBillDone.
-    // We can't easily stub in ESM, so instead we test the observable outcome:
-    // If printerType='none' (printing disabled), markBillDone should still
-    // succeed (no PrintJob created, but settle returns 200).
+  test('printer disabled (printerType=none) → settle still succeeds', async () => {
+    // printerType='none' causes markBillDone to skip the queuePrintJob call
+    // entirely (the printerType guard short-circuits before the try/catch).
+    // This test asserts that settle completes with 200 and the session is
+    // closed when printing is disabled — it does NOT exercise the catch branch.
     const { default: supertest } = await import('supertest');
 
     // Override: printerType='none' means queuePrintJob is NOT called (no-op path)

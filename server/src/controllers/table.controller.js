@@ -931,6 +931,21 @@ export async function markBillDone(req, res, next) {
       );
     }
 
+    // Stamp payment split onto every order in this session so invoices and the
+    // GST report can surface per-order payment breakdown.
+    if (splits.length > 0) {
+      await Order.updateMany(
+        {
+          restaurantId,
+          tableId: table._id,
+          sessionId: sessionDoc._id,
+          orderType: { $in: SESSION_ORDER_TYPES },
+          status: { $ne: 'cancelled' },
+        },
+        { $set: { 'payment.split': splits } }
+      );
+    }
+
     const restaurant = await Restaurant.findById(restaurantId).select('name').lean();
     const restaurantName = restaurant?.name ?? '';
     const io = req.app.get('io');
