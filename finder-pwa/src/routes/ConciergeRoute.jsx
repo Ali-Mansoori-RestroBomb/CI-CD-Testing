@@ -5,6 +5,7 @@ import { useConciergeStream } from '../hooks/useConciergeStream'
 import { useStickToBottom } from '../hooks/useStickToBottom'
 import { useViewportKeyboard } from '../hooks/useViewportKeyboard'
 import { ConciergeCard } from '../components/finder/ConciergeCard'
+import { MapPinPicker } from '../components/finder/MapPinPicker'
 import { ResultRail } from '../components/finder/ResultRail'
 import { PlaceCard } from '../components/finder/PlaceCard'
 import { SearchSuggestions } from '../components/finder/SearchSuggestions'
@@ -174,16 +175,20 @@ function ConciergeChat() {
   const shownPicksRef = useRef([])
   // Coords captured by an explicit "near me" this session. Once set, every
   // follow-up turn stays proximity-aware (the GPS prompt only fires once).
-  const sessionGeoRef = useRef(null)
+  // Seeds from a location the diner pinned on the map in a past session — so a
+  // GPS-blocked returning diner is immediately precise without re-pinning.
+  const sessionGeoRef = useRef(finderStorage.getPinnedGeo())
   // Whether we've already fired the just-in-time location ask this session (so the
   // first food search prompts for GPS once — not on page load, not on every message).
   const locAskedRef = useRef(false)
   // Whether we've already shown the brief "location's off" note this session.
   const locNotedRef = useRef(false)
+  // Map-pin picker (precise location for diners whose browser won't give us GPS).
+  const [mapOpen, setMapOpen] = useState(false)
   // The location label shown to the diner (always visible): 'Near you' once GPS is
-  // captured, else the area we're searching (last card → saved area). Seeds from the
-  // remembered area so a returning, GPS-blocked diner immediately sees where we'll look.
-  const [whereLabel, setWhereLabel] = useState(() => finderStorage.getArea() || null)
+  // captured, a pinned location, else the area we're searching (last card → saved area).
+  const [whereLabel, setWhereLabel] = useState(
+    () => (finderStorage.getPinnedGeo() ? 'Pinned location' : (finderStorage.getArea() || null)))
   // Fire the landing-page hero query into the chat exactly once. A ref (not
   // state) so React strict-mode's double-mount can't double-send.
   const initialSentRef = useRef(false)
@@ -573,6 +578,18 @@ function ConciergeChat() {
     sendMessage(t)
   }
 
+  // Diner pinned a precise spot on the map — treat it like GPS: use it now, remember it
+  // for next time, reflect it in the pill, and continue the pending search from there.
+  function onMapConfirm(loc) {
+    sessionGeoRef.current = loc
+    finderStorage.setPinnedGeo(loc)
+    setWhereLabel('Pinned location')
+    setMapOpen(false)
+    track('concierge_map_pin_set', {})
+    const t = lastUserTextRef.current
+    if (t && !streaming) sendMessage(t)   // re-run the last ask from the pinned location
+  }
+
   function submit(e) {
     e?.preventDefault()
     const text = input
@@ -788,12 +805,18 @@ function ConciergeChat() {
       {/* Always-visible location — WHERE we're searching. 'Near you' on live GPS,
           else the area (last search → saved area). Tap to change: essential when GPS
           is off, or when the diner is somewhere other than their saved area. */}
-      <div className="px-5 pt-1.5 shrink-0 flex" data-testid="location-pill-row">
+      <div className="px-5 pt-1.5 shrink-0 flex gap-2 items-center" data-testid="location-pill-row">
         <button
           onClick={() => setInput(whereLabel ? 'change area to ' : 'in ')}
           className="chip chip-action shrink-0"
           aria-label={`${whereLabel || 'set your area'} — tap to change search location`}>
           📍 {whereLabel || 'Set your area'} ✎
+        </button>
+        <button
+          onClick={() => setMapOpen(true)}
+          className="chip chip-action shrink-0 text-cream-dim"
+          aria-label="Set your location on a map">
+          Set on map
         </button>
       </div>
       <ContextBar
@@ -843,6 +866,13 @@ function ConciergeChat() {
           : <button type="submit" disabled={!input.trim()} aria-label="Send"
               className="btn-pill bg-cream text-canvas disabled:bg-canvas-600 disabled:text-cream-dim px-5">→</button>}
       </form>
+      <MapPinPicker
+        open={mapOpen}
+        initial={sessionGeoRef.current
+          || (geo.lat && geo.lng ? { lat: geo.lat, lng: geo.lng } : null)}
+        onConfirm={onMapConfirm}
+        onClose={() => setMapOpen(false)}
+      />
     </section>
   )
 }

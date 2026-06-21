@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.106.2",
+    "leaflet": "^1.9.4",
     "lucide-react": "^1.17.0",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",
