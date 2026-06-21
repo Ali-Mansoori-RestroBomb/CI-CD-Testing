@@ -64,5 +64,7 @@ def test_no_gps_persists_craving_and_offers_near_me(monkeypatch):
     monkeypatch.setattr(O, "save_state", _save)
     evs = _events(O.run_turn("frankie", [], {}, "dev", "s1"))
     assert (saved.get("intent") or {}).get("dish_terms") == ["frankie"]   # craving persisted
-    labels = [c["label"] for e in evs if e.event == "chips" for c in e.data["chips"]]
+    import json
+    labels = [c["label"] for e in evs if e.event == "chips"
+              for c in json.loads(e.data)["chips"]]
     assert "Near me" in labels
