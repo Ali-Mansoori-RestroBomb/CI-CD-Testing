@@ -717,7 +717,7 @@ function ConciergeChat() {
           type="button"
           onClick={() => scrollToBottom('smooth')}
           aria-label="Scroll to latest"
-          className="concierge-jump absolute left-1/2 -translate-x-1/2 z-10 btn-pill bg-acid text-canvas px-4 py-1.5 text-xs font-semibold shadow-lg"
+          className="concierge-jump absolute right-4 z-30 btn-pill bg-acid text-canvas px-3.5 py-1 text-xs font-semibold shadow-lg"
         >
           ↓ latest
         </button>

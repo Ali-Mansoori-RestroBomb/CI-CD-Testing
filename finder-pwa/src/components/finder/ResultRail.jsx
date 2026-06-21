@@ -113,11 +113,14 @@ export function ResultRail({ picks = [], tierLabel, widenAvailable, onWiden, onM
       {/* Horizontal snap rail */}
       <div ref={railRef} className="overflow-x-auto snap-x snap-mandatory flex gap-3 px-5 pb-3">
         {picks.map((pick, i) => (
-          // Wrapper div holds the data-rail-index attribute read by the observer callback.
+          // Wrapper holds the data-rail-index for the observer. snap-center + shrink-0
+          // MUST be on this direct scroll child (not the inner PlaceCard) or scroll-snap
+          // never engages — so the rail snaps cleanly card-to-card.
           <div
             key={pick.slug || i}
             data-rail-index={i}
             ref={(el) => { cardRefs.current[i] = el }}
+            className="snap-center shrink-0"
           >
             <PlaceCard
               pick={pick}

@@ -367,8 +367,8 @@
 /* The ↓latest pill slides up as it appears. translateX(-50%) is kept so the
    horizontal centering (left-1/2 -translate-x-1/2) survives the animation. */
 @keyframes jumpIn {
-  from { opacity: 0; transform: translateX(-50%) translateY(8px); }
-  to   { opacity: 1; transform: translateX(-50%) translateY(0); }
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -378,8 +378,8 @@
   /* Hold the orb still + drop the bloom transitions for reduced-motion users. */
   .flavor-orb { animation: none; }
   .vibe-tile .vibe-bloom { transition: none; }
-  /* Keep the centering transform but drop the slide-in for the ↓latest pill. */
-  .concierge-jump { animation: none; opacity: 1; transform: translateX(-50%); }
+  /* Drop the slide-in for the ↓latest pill (now bottom-right, no centering transform). */
+  .concierge-jump { animation: none; opacity: 1; transform: none; }
   /* Skip the morph/crossfade for users who prefer reduced motion. */
   ::view-transition-group(concierge-input),
   ::view-transition-old(concierge-input),
