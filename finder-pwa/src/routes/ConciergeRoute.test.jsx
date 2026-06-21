@@ -335,6 +335,29 @@ describe('ConciergeRoute — "near me" captures GPS and searches proximity', () 
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2))
     expect(requestLocationMock).toHaveBeenCalledTimes(1) // not re-asked on the follow-up
   })
+
+  it('always shows the location pill — "Set your area" when nothing is known', () => {
+    getMock.mockResolvedValue({ results: [] })
+    renderRoute()
+    expect(screen.getByLabelText('change search location')).toHaveTextContent(/set your area/i)
+  })
+
+  it('shows the SAVED area in the pill and sends it as the location when GPS is blocked', async () => {
+    finderStorage.setArea('Andheri West')
+    getMock.mockResolvedValue({ results: [] })
+    sendMock.mockResolvedValue(undefined)
+    requestLocationMock.mockResolvedValue(null)
+    queryLocationPermissionStateMock.mockResolvedValue('denied')
+    renderRoute()
+
+    expect(screen.getByLabelText('change search location')).toHaveTextContent(/Andheri West/)
+
+    typeAndSend('cozy cafe')
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    const ctx = sendMock.mock.calls[0][0].context
+    expect(ctx).toMatchObject({ area: 'Andheri West' })   // saved area used as the location
+    expect(ctx.lat).toBeUndefined()
+  })
 })
 
 describe('ConciergeRoute — rich empty-state (time-aware greeting + starters)', () => {

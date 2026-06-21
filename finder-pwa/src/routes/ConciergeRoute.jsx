@@ -153,6 +153,10 @@ function ConciergeChat() {
   const locAskedRef = useRef(false)
   // Whether we've already shown the brief "location's off" note this session.
   const locNotedRef = useRef(false)
+  // The location label shown to the diner (always visible): 'Near you' once GPS is
+  // captured, else the area we're searching (last card → saved area). Seeds from the
+  // remembered area so a returning, GPS-blocked diner immediately sees where we'll look.
+  const [whereLabel, setWhereLabel] = useState(() => finderStorage.getArea() || null)
   // Fire the landing-page hero query into the chat exactly once. A ref (not
   // state) so React strict-mode's double-mount can't double-send.
   const initialSentRef = useRef(false)
@@ -419,6 +423,7 @@ function ConciergeChat() {
         const loc = await requestLocation()                          // triggers the prompt
         if (loc) {
           sessionGeoRef.current = loc
+          setWhereLabel('Near you')
           track('concierge_near_me_located', { trigger: locTrigger })
         } else {
           track('concierge_near_me_denied', { trigger: locTrigger })
@@ -443,13 +448,17 @@ function ConciergeChat() {
     // permission is already granted.
     if (!coords && (hasConsent('location') || await locationPermissionGranted())) {
       const loc = await requestLocation({ timeout: 4000 })
-      if (loc) { coords = loc; sessionGeoRef.current = loc }
+      if (loc) { coords = loc; sessionGeoRef.current = loc; setWhereLabel('Near you') }
     }
     // Inject the remembered Plate dietary profile so the concierge respects the
     // diner's standing dietary/allergen constraints without re-typing them.
     const plate = finderStorage.getPlate()
+    const savedArea = finderStorage.getArea()
     const ctx = {
       ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
+      // No live GPS → pass the diner's saved area so they still get nearby results
+      // (the backend uses it only as a fallback; a named area in the message wins).
+      ...(!coords && savedArea ? { area: savedArea } : {}),
       ...(lastPickRef.current?.slug ? { lastPick: lastPickRef.current } : {}),
       ...(shownPicksRef.current?.length ? { shownPicks: shownPicksRef.current } : {}),
       ...(plate?.dietary?.length ? { dietary: plate.dietary } : {}),
@@ -468,6 +477,13 @@ function ConciergeChat() {
       // stays last and keeps receiving token text (the reply references the card).
       card: (rec) => {
         lastPickRef.current = rec?.pick ? { slug: rec.pick.slug, name: rec.pick.name } : lastPickRef.current
+        // Remember the area we searched (so a GPS-blocked return visit reuses it) and
+        // reflect it in the visible pill when we're not on live GPS.
+        const cardArea = rec?.tierInfo?.area || rec?.pick?.area
+        if (cardArea && !/^(near( me)?|me|nearby)$/i.test(String(cardArea).trim())) {
+          finderStorage.setArea(cardArea)
+          if (!sessionGeoRef.current) setWhereLabel(cardArea)
+        }
         if (rec?.pick?.slug) {
           shownPicksRef.current = [
             { slug: rec.pick.slug, name: rec.pick.name },
@@ -708,19 +724,23 @@ function ConciergeChat() {
       )}
       {/* Visible session memory (spec §5.4) — what the chat already knows.
           Tapping a chip prefills a correction instead of re-interrogating. */}
+      {/* Always-visible location — WHERE we're searching. 'Near you' on live GPS,
+          else the area (last search → saved area). Tap to change: essential when GPS
+          is off, or when the diner is somewhere other than their saved area. */}
+      <div className="px-5 pt-1.5 shrink-0 flex" data-testid="location-pill-row">
+        <button
+          onClick={() => setInput(whereLabel ? 'change area to ' : 'in ')}
+          className="chip chip-action shrink-0"
+          aria-label="change search location">
+          📍 {whereLabel || 'Set your area'} ✎
+        </button>
+      </div>
       <ContextBar
         axes={(() => {
-          const lastCard = [...msgs].reverse().find((m) => m.card)?.card
           const plate = finderStorage.getPlate()
-          const rawArea = lastCard?.tierInfo?.area || lastCard?.pick?.area || null
-          // junk guard: near-me parses can leave 'near'/'near me' as the area
-          const area = rawArea && !/^(near( me)?|me|nearby)$/i.test(rawArea.trim()) ? rawArea : null
-          return {
-            area,
-            dietary: plate?.dietary?.length ? plate.dietary.join(' · ') : null,
-          }
+          return { dietary: plate?.dietary?.length ? plate.dietary.join(' · ') : null }
         })()}
-        onEdit={(axis) => setInput(axis === 'area' ? 'change area to ' : `change ${axis} to `)}
+        onEdit={(axis) => setInput(`change ${axis} to `)}
       />
       {/* help recall only on idle non-card turns — after a card the
           RefineDeck is the single affordance (chip discipline, ff47abc9) */}

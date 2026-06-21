@@ -4,6 +4,7 @@ const KEY_SCORE  = 'finder_score_cache'
 const KEY_SESSION = 'finder_session_id'
 const KEY_PLATE  = 'finder_plate'
 const KEY_VIEWER = 'finder_viewer_id'
+const KEY_AREA   = 'finder_saved_area'   // the diner's remembered area (GPS-blocked fallback)
 const VIEWER_TTL_MS = 30 * 24 * 60 * 60 * 1000
 
 function randomId() {
@@ -25,6 +26,17 @@ export const finderStorage = {
   setPlate: (p) => {
     try { localStorage.setItem(KEY_PLATE, JSON.stringify(p)) } catch { /* quota/SSR */ }
   },
+  // Remembered area — used as the search location ONLY when live GPS isn't available,
+  // and always shown to the diner so they can change it when they're somewhere else.
+  getArea: () => {
+    const a = localStorage.getItem(KEY_AREA)
+    return a && a.trim() ? a : null
+  },
+  setArea: (a) => {
+    try {
+      if (a && String(a).trim()) localStorage.setItem(KEY_AREA, String(a).trim())
+    } catch { /* quota/SSR */ }
+  },
   // Per-tab conversation id so the backend can merge follow-up refinements
   // ("cheaper", "in Lower Parel instead") with the previous query (A3.1).
   // sessionStorage → survives in-tab navigation, resets on a new tab/session.
@@ -42,5 +54,5 @@ export const finderStorage = {
       return id
     } catch { return null }
   },
-  clear: () => [KEY_DEVICE, KEY_LANG, KEY_SCORE, KEY_PLATE].forEach(k => localStorage.removeItem(k))
+  clear: () => [KEY_DEVICE, KEY_LANG, KEY_SCORE, KEY_PLATE, KEY_AREA].forEach(k => localStorage.removeItem(k))
 }
