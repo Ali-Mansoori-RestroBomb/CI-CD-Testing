@@ -293,12 +293,15 @@ async def run_turn(message, history, ctx, device_id, session_id):
     anchor = await _anchor_with_continuity(turn, gps, state, ctx_area)
 
     if anchor is None:
-        # No GPS + no named area — ask the diner
+        # No GPS + no named area — REMEMBER the craving so it survives the area answer
+        # (else the next turn re-asks it and the flow loops), then ask WHERE. Offer a
+        # Near-me retry first, then the diner's saved/known area, then top areas.
+        await save_state(db, session_id, device_id, intent=turn.intent.__dict__,
+                         anchor=(state.get("anchor") or {}), add_shown=[])
         yield sse_event("token", {"text": "Which area are you in? Tap one or type it."})
-        yield sse_event("chips", {"chips": [
-            {"label": a.title(), "value": a}
-            for a in await _ask_area_chips(state)
-        ]})
+        chips = [{"label": "Near me", "value": "near me"}] + [
+            {"label": a.title(), "value": a} for a in await _ask_area_chips(state, ctx_area)]
+        yield sse_event("chips", {"chips": chips})
         yield sse_event("done", {})
         return
 
@@ -407,10 +410,10 @@ async def _top_areas(limit: int = 5) -> list[str]:
     return _top_areas_cache[:limit]
 
 
-async def _ask_area_chips(state) -> list[str]:
-    """Up to 6 area suggestions: the diner's recent area first, then the catalog's
-    actual top-coverage areas (data-derived, never a hardcoded city list)."""
-    recent = (state.get("anchor") or {}).get("label")
+async def _ask_area_chips(state, ctx_area=None) -> list[str]:
+    """Up to 5 area suggestions: the diner's saved/recent area first (most useful), then
+    the catalog's actual top-coverage areas (data-derived, never a hardcoded city list)."""
+    recent = (state.get("anchor") or {}).get("label") or ctx_area
     base = await _top_areas(5)
     rl = (recent or "").strip().lower()
-    return ([recent] if recent else []) + [a for a in base if a.strip().lower() != rl]
+    return ([recent] if recent else []) + [a for a in base if a.strip().lower() != rl][:5]

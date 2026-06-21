@@ -51,3 +51,18 @@ def test_no_gps_asks_for_area(monkeypatch):
     evs = _events(O.run_turn("near me", [], {}, "dev", "s1"))
     text = " ".join(str(e.data) for e in evs).lower()
     assert "area" in text and any(e.event == "chips" for e in evs)
+
+
+def test_no_gps_persists_craving_and_offers_near_me(monkeypatch):
+    # Regression: the area-ask must REMEMBER the craving (else the next turn re-asks it and
+    # the flow loops 'craving? -> area? -> craving?'), and must offer a Near-me retry chip.
+    turn = TurnUnderstanding("new_search", Intent(dish_terms=["frankie"]), LocationFrame(mode="here"))
+    _stub_all(monkeypatch, turn, None, RankResult(no_match=True))
+    saved = {}
+    async def _save(db, sid, dev, **kw):
+        saved.update(kw)
+    monkeypatch.setattr(O, "save_state", _save)
+    evs = _events(O.run_turn("frankie", [], {}, "dev", "s1"))
+    assert (saved.get("intent") or {}).get("dish_terms") == ["frankie"]   # craving persisted
+    labels = [c["label"] for e in evs if e.event == "chips" for c in e.data["chips"]]
+    assert "Near me" in labels
