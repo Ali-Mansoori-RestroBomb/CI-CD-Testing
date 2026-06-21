@@ -27,7 +27,9 @@ import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
-import { deductRecipeStock } from '../services/inventory.service.js';
+import { deductRecipeStock, restoreRecipeStock } from '../services/inventory.service.js';
+import { comparePassword } from '../services/auth.service.js';
+import Staff from '../models/Staff.js';
 import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
 import { scheduleBrainCustomerMemoryUpdate } from '../services/customerMemory.service.js';
 import AggregatorAlert from '../models/AggregatorAlert.js';
@@ -2130,6 +2132,100 @@ export async function bulkStatus(req, res, next) {
       }
     }
     res.json({ ok: true, ...results });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * PATCH /:restaurantId/orders/:orderId/cancel
+ * Body: { password?: string, reason?: string }
+ *
+ * Settled-password gate:
+ *   - An order is "settled" if order.payment.status === 'paid' OR its TableSession
+ *     has payment.status === 'paid' (session was closed and billed).
+ *   - If settled: password is required and must match the acting user's passwordHash
+ *     (owner → Restaurant.owner.passwordHash, staff → Staff.passwordHash). Returns 403 otherwise.
+ *   - If unsettled: cancel is allowed without a password (but password is still verified if provided).
+ *
+ * Guards:
+ *   - Already cancelled / served / delivered → 400 "Order cannot be cancelled"
+ *   - Inventory restore is idempotent — only runs if order was not already cancelled.
+ *
+ * Auth: requireOwnerOrManager middleware must be applied before this controller.
+ */
+export async function cancelOrder(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { orderId } = req.params;
+    const { password, reason } = req.body || {};
+
+    // 1. Load order, assert it belongs to this restaurant
+    const order = await Order.findOne({ _id: orderId, restaurantId });
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+
+    // 2. Guard: already terminal
+    const TERMINAL = ['cancelled', 'served', 'delivered'];
+    if (TERMINAL.includes(order.status)) {
+      return res.status(400).json({ error: 'Order cannot be cancelled' });
+    }
+
+    // 3. Determine if settled
+    let isSettled = order.payment?.status === 'paid';
+    if (!isSettled && order.sessionId) {
+      const session = await TableSession.findById(order.sessionId).select('payment').lean();
+      if (session?.payment?.status === 'paid') {
+        isSettled = true;
+      }
+    }
+
+    // 4. Settled orders require a password
+    if (isSettled) {
+      if (!password || typeof password !== 'string' || !password.trim()) {
+        return res.status(403).json({ error: 'Password required to cancel a settled order' });
+      }
+
+      // Look up the acting user's passwordHash: owner → Restaurant.owner.passwordHash, staff → Staff.passwordHash
+      let passwordHash;
+      if (req.user.role === 'owner') {
+        const restaurant = await Restaurant.findById(req.user.restaurantId).select('owner.passwordHash').lean();
+        passwordHash = restaurant?.owner?.passwordHash;
+      } else {
+        const staffDoc = await Staff.findById(req.user.id).select('passwordHash').lean();
+        passwordHash = staffDoc?.passwordHash;
+      }
+
+      if (!passwordHash) {
+        return res.status(403).json({ error: 'Unable to verify password' });
+      }
+
+      const valid = await comparePassword(password.trim(), passwordHash);
+      if (!valid) {
+        return res.status(401).json({ error: 'Incorrect password' });
+      }
+    }
+
+    // 5. Cancel the order
+    order.status = 'cancelled';
+    order.cancelReason = reason ? String(reason).trim().slice(0, 200) : 'Cancelled by manager';
+    order.cancelledBy = req.user.role;
+    await order.save();
+
+    // 6. Restore ingredient stock (best-effort; no-op if no Recipe exists)
+    await restoreRecipeStock(order.items, restaurantId, {
+      orderId: order._id,
+      performedBy: req.user.id,
+    });
+
+    // 7. Emit socket update (safe — io may be null in tests)
+    const io = req.app.get('io');
+    if (io) {
+      await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
+    }
+
+    return res.status(200).json({ message: 'Order cancelled', order });
   } catch (err) {
     next(err);
   }

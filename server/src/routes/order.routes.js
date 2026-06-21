@@ -1,5 +1,5 @@
 import express from 'express';
-import { requireOrdersTableMap, requireKitchen, requireTableMapOrBilling } from '../middleware/auth.middleware.js';
+import { requireOrdersTableMap, requireKitchen, requireTableMapOrBilling, requireOwnerOrManager } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as orderController from '../controllers/order.controller.js';
@@ -98,6 +98,12 @@ router.post(
   requireActivePlan,
   requirePlanFeature('splitBill'),
   orderController.splitBill
+);
+router.patch(
+  '/:restaurantId/orders/:orderId/cancel',
+  requireOwnerOrManager,
+  requireActivePlan,
+  orderController.cancelOrder
 );
 
 export default router;
