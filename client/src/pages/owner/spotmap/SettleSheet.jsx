@@ -70,7 +70,7 @@ function CheckCircleIcon(p) {
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
-const TOL = 0.05;
+const TOL = 0.02;
 
 const METHODS = ['cash', 'upi', 'card'];
 const METHOD_LABELS = { cash: 'Cash', upi: 'UPI', card: 'Card', split: 'Split' };
@@ -221,7 +221,7 @@ export default function SettleSheet({
   const splitBalanced = Math.abs(splitRemaining) < TOL;
 
   function updateSplitRow(idx, field, val) {
-    setSplitRows((rows) => rows.map((r, i) => (i === idx ? { ...r, [field]: field === 'amount' ? val : val } : r)));
+    setSplitRows((rows) => rows.map((r, i) => (i === idx ? { ...r, [field]: val } : r)));
   }
   function addSplitRow() {
     setSplitRows((rows) => [...rows, { method: 'cash', amount: '' }]);
