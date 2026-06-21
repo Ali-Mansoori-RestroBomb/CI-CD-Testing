@@ -17,6 +17,11 @@ import { getBusinessSegmentMeta } from '../../config/businessSegments.js';
 import { getSessions, revokeSession } from '../../api/sessions.js';
 import PrinterModeSelector from '../../components/owner/PrinterModeSelector.jsx';
 import ChargesSettings from '../../components/owner/ChargesSettings.jsx';
+import CategoryColorsSettings from '../../components/owner/CategoryColorsSettings.jsx';
+import DiscountPresetsSettings from '../../components/owner/DiscountPresetsSettings.jsx';
+import UpiQrSettings from '../../components/owner/UpiQrSettings.jsx';
+import ReceiptDesigner from '../../components/owner/ReceiptDesigner.jsx';
+import FastKeysSettings from '../../components/owner/FastKeysSettings.jsx';
 
 function ActiveSessions() {
   const [sessions, setSessions] = useState([]);
@@ -130,6 +135,16 @@ export default function SettingsPage() {
     restaurant?.settings?.fastPos?.showImages ?? false
   );
   const [fastPosSaving, setFastPosSaving] = useState(false);
+  const [menuItems, setMenuItems] = useState([]);
+
+  useEffect(() => {
+    if (hasPlanFeature(restaurant, 'fastPos')) {
+      axios
+        .get('/restaurants/me/menu/items')
+        .then((res) => setMenuItems(res.data?.menuItems ?? []))
+        .catch(() => {});
+    }
+  }, [restaurant?._id]);
 
   useEffect(() => {
     if (restaurant?.settings) {
@@ -348,6 +363,139 @@ export default function SettingsPage() {
                 </span>
               </span>
             </label>
+          </div>
+        </Card>
+      )}
+
+      {hasPlanFeature(restaurant, 'fastPos') && (
+        <Card className="mb-6">
+          <h2 className="mb-1 text-lg font-semibold text-gray-900">Fast POS settings</h2>
+          <p className="mb-6 text-sm text-gray-500">
+            Configure category colours, discounts, UPI, receipt design, and keyboard shortcuts for the Fast POS screen.
+          </p>
+
+          <div className="space-y-8">
+            <div>
+              <h3 className="mb-1 text-sm font-semibold text-gray-700">Category colours</h3>
+              <p className="mb-3 text-xs text-gray-500">
+                Pick a colour for each menu category to colour-code the Fast POS tiles.
+              </p>
+              <CategoryColorsSettings
+                settings={restaurant?.settings}
+                onSave={async ({ categoryColors }) => {
+                  setError('');
+                  setSaving(true);
+                  try {
+                    await axios.patch('/restaurants/me', { settings: { categoryColors } });
+                    setSuccess('Category colours saved');
+                    refetch();
+                    setTimeout(() => setSuccess(''), 2000);
+                  } catch (err) {
+                    setError(err.response?.data?.error || 'Failed to save');
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+              />
+            </div>
+
+            <div className="border-t border-gray-100 pt-6">
+              <h3 className="mb-1 text-sm font-semibold text-gray-700">Discount presets</h3>
+              <p className="mb-3 text-xs text-gray-500">
+                Define discount templates that staff can apply at checkout with one tap.
+              </p>
+              <DiscountPresetsSettings
+                settings={restaurant?.settings}
+                onSave={async ({ discounts }) => {
+                  setError('');
+                  setSaving(true);
+                  try {
+                    await axios.patch('/restaurants/me', { settings: { discounts } });
+                    setSuccess('Discount presets saved');
+                    refetch();
+                    setTimeout(() => setSuccess(''), 2000);
+                  } catch (err) {
+                    setError(err.response?.data?.error || 'Failed to save');
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+              />
+            </div>
+
+            <div className="border-t border-gray-100 pt-6">
+              <h3 className="mb-1 text-sm font-semibold text-gray-700">UPI payment</h3>
+              <p className="mb-3 text-xs text-gray-500">
+                Your UPI ID and QR image for printed receipts and tap-to-pay links.
+              </p>
+              <UpiQrSettings
+                restaurant={restaurant}
+                onSave={async ({ paymentConfig }) => {
+                  setError('');
+                  setSaving(true);
+                  try {
+                    await axios.patch('/restaurants/me', { paymentConfig });
+                    setSuccess('UPI settings saved');
+                    refetch();
+                    setTimeout(() => setSuccess(''), 2000);
+                  } catch (err) {
+                    setError(err.response?.data?.error || 'Failed to save');
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+              />
+            </div>
+
+            <div className="border-t border-gray-100 pt-6">
+              <h3 className="mb-1 text-sm font-semibold text-gray-700">Receipt designer</h3>
+              <p className="mb-3 text-xs text-gray-500">
+                Control what appears on printed bills and preview the layout live.
+              </p>
+              <ReceiptDesigner
+                settings={restaurant?.settings}
+                restaurant={restaurant}
+                onSave={async ({ settings: billSettings }) => {
+                  setError('');
+                  setSaving(true);
+                  try {
+                    await axios.patch('/restaurants/me', { settings: billSettings });
+                    setSuccess('Receipt layout saved');
+                    refetch();
+                    setTimeout(() => setSuccess(''), 2000);
+                  } catch (err) {
+                    setError(err.response?.data?.error || 'Failed to save');
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+              />
+            </div>
+
+            <div className="border-t border-gray-100 pt-6">
+              <h3 className="mb-1 text-sm font-semibold text-gray-700">Keyboard shortcuts</h3>
+              <p className="mb-3 text-xs text-gray-500">
+                Assign a single key to items so staff can add them to the cart without touching the screen.
+              </p>
+              <FastKeysSettings
+                settings={restaurant?.settings}
+                menuItems={menuItems}
+                onSave={async ({ fastKeys }) => {
+                  setError('');
+                  setSaving(true);
+                  try {
+                    await axios.patch('/restaurants/me', { settings: { fastKeys } });
+                    setSuccess('Keyboard shortcuts saved');
+                    refetch();
+                    setTimeout(() => setSuccess(''), 2000);
+                  } catch (err) {
+                    setError(err.response?.data?.error || 'Failed to save');
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+              />
+            </div>
           </div>
         </Card>
       )}
