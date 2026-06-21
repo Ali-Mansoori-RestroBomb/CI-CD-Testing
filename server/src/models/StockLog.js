@@ -15,7 +15,7 @@ const StockLogSchema = new Schema(
     unit: { type: String },
     referenceType: {
       type: String,
-      enum: ['order', 'purchase_order', 'preparation', 'waste_log', 'stock_take', 'manual', 'daily_stock'],
+      enum: ['order', 'order_cancel', 'purchase_order', 'preparation', 'waste_log', 'stock_take', 'manual', 'daily_stock'],
     },
     referenceId: { type: Schema.Types.ObjectId },
     note: { type: String, maxlength: 500 },
