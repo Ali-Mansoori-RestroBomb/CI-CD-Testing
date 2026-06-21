@@ -99,11 +99,4 @@ router.post(
   requirePlanFeature('splitBill'),
   orderController.splitBill
 );
-router.patch(
-  '/:restaurantId/orders/:orderId/cancel',
-  requireOwnerOrManager,
-  requireActivePlan,
-  orderController.cancelOrder
-);
-
 export default router;

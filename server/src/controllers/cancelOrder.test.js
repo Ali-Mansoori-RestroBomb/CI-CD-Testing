@@ -31,8 +31,8 @@ let app;
 const OWNER_PASSWORD = 'OwnerPass123!';
 const MANAGER_PASSWORD = 'ManagerPass123!';
 
-/** Tiny helper: make a JSON PATCH request to the local test server. */
-function jsonPatch(server, path, body, headers = {}) {
+/** Tiny helper: make a JSON POST request to the local test server. */
+function jsonPost(server, path, body, headers = {}) {
   const port = server.address().port;
   return new Promise((resolve, reject) => {
     const payload = JSON.stringify(body);
@@ -41,7 +41,7 @@ function jsonPatch(server, path, body, headers = {}) {
         hostname: 'localhost',
         port,
         path,
-        method: 'PATCH',
+        method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Content-Length': Buffer.byteLength(payload),
@@ -88,9 +88,9 @@ describe('cancelOrder', () => {
     app = express();
     app.use(express.json());
 
-    // Route: PATCH /:restaurantId/orders/:orderId/cancel
+    // Route: POST /:restaurantId/orders/:orderId/cancel
     // Middleware stubs req.user: uses X-User-Role header to switch between owner and manager.
-    app.patch(
+    app.post(
       '/test/:restaurantId/orders/:orderId/cancel',
       async (req, _res, next) => {
         try {
@@ -227,7 +227,7 @@ describe('cancelOrder', () => {
 
     const server = app.listen(0);
     try {
-      const result = await jsonPatch(
+      const result = await jsonPost(
         server,
         `/test/${restaurant._id}/orders/${order._id}/cancel`,
         { password: OWNER_PASSWORD },
@@ -249,12 +249,33 @@ describe('cancelOrder', () => {
     }
   });
 
+  it('case 1b: unsettled order, no password → 200, cancelled', async () => {
+    const { restaurant, order } = await seed({ sessionPaid: false });
+
+    const server = app.listen(0);
+    try {
+      const result = await jsonPost(
+        server,
+        `/test/${restaurant._id}/orders/${order._id}/cancel`,
+        {},
+        { 'X-User-Role': 'owner' }
+      );
+
+      assert.equal(result.status, 200, `Expected 200 but got ${result.status}: ${JSON.stringify(result.body)}`);
+
+      const updated = await Order.findById(order._id).lean();
+      assert.equal(updated.status, 'cancelled', 'Unsettled order should be cancelled without a password');
+    } finally {
+      server.close();
+    }
+  });
+
   it('case 2: settled order (session.payment.status=paid), no password → 403', async () => {
     const { restaurant, order } = await seed({ sessionPaid: true });
 
     const server = app.listen(0);
     try {
-      const result = await jsonPatch(
+      const result = await jsonPost(
         server,
         `/test/${restaurant._id}/orders/${order._id}/cancel`,
         {},
@@ -279,7 +300,7 @@ describe('cancelOrder', () => {
     const server = app.listen(0);
     try {
       // First cancel — should succeed
-      const first = await jsonPatch(
+      const first = await jsonPost(
         server,
         `/test/${restaurant._id}/orders/${order._id}/cancel`,
         { password: MANAGER_PASSWORD },
@@ -299,7 +320,7 @@ describe('cancelOrder', () => {
       assert.ok(logs[0].quantity > 0, 'StockLog quantity must be positive (stock returned)');
 
       // Second cancel attempt → 400
-      const second = await jsonPatch(
+      const second = await jsonPost(
         server,
         `/test/${restaurant._id}/orders/${order._id}/cancel`,
         { password: MANAGER_PASSWORD },
