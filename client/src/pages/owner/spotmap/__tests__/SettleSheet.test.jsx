@@ -211,6 +211,24 @@ describe('SettleSheet', () => {
     expect(screen.queryByTestId('upi-qr')).not.toBeInTheDocument();
   });
 
+  it('self-fetches bill on mount when bill prop is null (production contract)', async () => {
+    // Parent passes bill={null} — SettleSheet must self-populate via GET /bill
+    axios.get.mockResolvedValueOnce({ data: baseBill });
+
+    render(<SettleSheet {...defaultProps} bill={null} />);
+
+    // Should call GET /restaurants/r1/tables/tbl1/bill on mount
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith('/restaurants/r1/tables/tbl1/bill')
+    );
+
+    // Grand total and item line appear WITHOUT any discount action
+    await waitFor(() => {
+      expect(screen.getAllByText(/₹260/).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText(/Cold Coffee/)).toBeInTheDocument();
+    });
+  });
+
   it('Settle & print with Cash POSTs paymentMethod cash', async () => {
     axios.post.mockResolvedValue({ data: { ok: true } });
     const onSettled = vi.fn();

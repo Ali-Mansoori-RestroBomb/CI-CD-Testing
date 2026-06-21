@@ -51,6 +51,8 @@ export default function SpotMapPage() {
   const discounts = restaurant?.settings?.discounts || [];
   const presetCharges = restaurant?.settings?.charges || [];
   const fastOrderMode = restaurant?.settings?.fastOrderMode || 'both';
+  // fastKeys arrives as a plain object from the API (Mongoose Map serialised to JSON)
+  const fastKeys = restaurant?.settings?.fastKeys || {};
   const upiId = restaurant?.paymentConfig?.upiId || null;
   const offers = restaurant?.offers || [];
 
@@ -149,6 +151,7 @@ export default function SpotMapPage() {
             favorites={favorites}
             categoryColors={categoryColors}
             fastOrderMode="takeaway"
+            fastKeys={fastKeys}
             presetCharges={presetCharges}
             offers={offers}
             restaurant={restaurant}
@@ -181,6 +184,7 @@ export default function SpotMapPage() {
           favorites={favorites}
           categoryColors={categoryColors}
           fastOrderMode={fastOrderMode}
+          fastKeys={fastKeys}
           presetCharges={presetCharges}
           offers={offers}
           restaurant={restaurant}

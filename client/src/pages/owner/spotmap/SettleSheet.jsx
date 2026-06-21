@@ -20,7 +20,7 @@
 //   onSettled     () => void
 //   onClose       () => void
 
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import axios from '../../../api/axiosInstance.js';
 
@@ -191,6 +191,14 @@ export default function SettleSheet({
     }
   }, [restaurantId, table.tableId]);
 
+  // ── Mount fetch — parent passes bill={null}; self-populate on open ──────────
+  useEffect(() => {
+    if (!initialBill) {
+      refetchBill();
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []); // run once on mount
+
   // ── Apply discount ──────────────────────────────────────────────────────────
   async function applyDiscount(preset) {
     setApplyingDiscount(true);
@@ -323,16 +331,9 @@ export default function SettleSheet({
                 <PlusIcon className="w-3 h-3" />
                 Discount
               </button>
-              {/* Misc charge chip — display only; see report for endpoint status */}
-              <button
-                onClick={() => setPicker(picker === 'charge' ? null : 'charge')}
-                aria-label="Misc charge"
-                className="flex items-center gap-1.5 bg-blue-50 border border-blue-200 text-blue-700 rounded-lg px-3 py-1.5 text-xs font-black transition-colors hover:bg-blue-100"
-                style={{ minHeight: 36 }}
-              >
-                <PlusIcon className="w-3 h-3" />
-                Misc charge
-              </button>
+              {/* Misc charge chip — hidden until a session-charge endpoint exists.
+                  Charges must be added at order time via ItemGridCart.
+                  TODO: restore when POST /tables/:id/charge is implemented. */}
             </div>
 
             {/* Discount picker */}
@@ -356,30 +357,7 @@ export default function SettleSheet({
               </PickerPanel>
             )}
 
-            {/* Misc charge picker — informs user no server endpoint yet */}
-            {picker === 'charge' && (
-              <PickerPanel title="Misc charge" onClose={() => setPicker(null)}>
-                {charges.length === 0 && (
-                  <p className="text-xs text-gray-500 px-2 py-1">No charge presets configured.</p>
-                )}
-                {charges.map((c, i) => (
-                  <PresetRow
-                    key={i}
-                    label={c.name}
-                    meta={c.type === 'percent' ? `${c.value}%` : rupee(c.value)}
-                    onClick={() => {
-                      // No session-level charge endpoint exists yet (charges are punched
-                      // at order-time via ItemGridCart). Show informational note.
-                      setError('Misc charges must be added when placing the order. No session-charge endpoint yet.');
-                      setPicker(null);
-                    }}
-                  />
-                ))}
-                <p className="text-xs text-gray-400 px-1 mt-1">
-                  Charges are added at order time. A session-charge endpoint is needed to apply here.
-                </p>
-              </PickerPanel>
-            )}
+            {/* Misc charge picker omitted — no session-charge endpoint yet. */}
           </div>
 
           {/* ── Bill lines ──────────────────────────────────────────── */}

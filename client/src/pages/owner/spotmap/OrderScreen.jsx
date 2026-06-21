@@ -427,7 +427,8 @@ export default function OrderScreen({
                     style={{
                       backgroundColor: colour,
                       color: '#fff',
-                      ringColor: colour,
+                      // ringColor is not a real CSS property — use boxShadow for coloured ring
+                      ...(isActive ? { boxShadow: `0 0 0 2px #fff, 0 0 0 4px ${colour}` } : {}),
                     }}
                     aria-pressed={isActive}
                   >
