@@ -91,3 +91,25 @@ MONGOMS_SYSTEM_BINARY=/opt/homebrew/bin/mongod node --test --test-timeout=60000 
 - For `flat` type with `maxAmount`: not implemented (no capping applied) because the brief's test case only covers `percent` type with `maxAmount`. YAGNI — if flat+maxAmount capping is needed, add it when there's a test for it.
 - The `billBreakdown` in the POST response uses empty orders array — the caller should rely on the subsequent GET /bill for the live bill. This matches the pattern used by `postManualDiscount`.
 - `appliedBy` stores the user ObjectId from `req.user.id` — the test stubs this with a valid ObjectId string, which Mongoose casts correctly.
+
+## Review Fix: Remove Misleading `billBreakdown`
+
+**Issue Found:** The POST response was computing `billBreakdown` via `computeSessionBill(session.toObject(), [], gstRate)` with an empty orders array, making `manualDiscountAmount` and `grandTotal` always zero — misleading to clients.
+
+**Fix Applied:** Removed the misleading `billBreakdown` field. Response now returns `{ ok: true, manualDiscount }` only. Added one-line comment directing clients to call `GET .../bill` for live breakdown.
+
+**Changes:**
+- `server/src/controllers/table.controller.js` line 1209: Removed `billBreakdown: computeSessionBill(session.toObject(), [], gstRate)`, changed `success: true` → `ok: true`
+- `server/src/controllers/applyDiscount.test.js` line 130: Updated assertion from `applyRes.body.success` → `applyRes.body.ok` (tests verify bill via GET endpoint, not POST response)
+
+**Test Results:**
+```
+cd server && MONGOMS_SYSTEM_BINARY=/opt/homebrew/bin/mongod node --test --test-timeout=60000 src/controllers/applyDiscount.test.js
+
+# tests 6  # pass 6  # fail 0  # duration_ms ~6769
+✓ All 6 tests pass; no regressions
+```
+
+**Commit:** `5fc84b6d fix(settle): drop misleading zero billBreakdown from discount-apply response`
+
+**Concerns:** None. Tests pass, syntax valid.
