@@ -27,13 +27,15 @@ export function RefineDeck({ baseQuery, onRefine }) {
             <button
               key={n.key}
               onClick={() => onRefine(n.suffix)}
-              aria-label={n.label}
               className="chip"
             >
               <Icon size={14} strokeWidth={2} aria-hidden />
               <span>{n.short}</span>
-              {/* Hidden label so the e2e regex (different one|cheaper|cozier|livelier) still matches */}
-              <span className="sr-only">{n.label}</span>
+              {/* Only the REMAINDER of the full label (labels start with `short`), so the
+                  accessible name reads cleanly as the full label and CONTAINS the visible
+                  text — clears axe label-content-name-mismatch. Keeps the e2e regex
+                  (different one|cheaper|…) matching on text content. No aria-label override. */}
+              <span className="sr-only">{n.label.slice(n.short.length)}</span>
             </button>
           )
         })}

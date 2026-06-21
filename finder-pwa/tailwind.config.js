@@ -21,7 +21,9 @@ export default {
           200: '#f9e4c8',
           300: '#f0cb91',
           muted: 'rgba(254, 244, 232, 0.62)',
-          dim: 'rgba(254, 244, 232, 0.42)',
+          // 0.55 (was 0.42) so secondary text clears WCAG 4.5:1 on canvas-700 cards
+          // — same warm hue, just legible (Lighthouse a11y: color-contrast).
+          dim: 'rgba(254, 244, 232, 0.55)',
         },
         flame: {
           DEFAULT: '#ea580c',     // brand orange (retained from original)

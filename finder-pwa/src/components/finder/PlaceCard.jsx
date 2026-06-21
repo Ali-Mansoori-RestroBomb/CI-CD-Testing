@@ -80,7 +80,7 @@ export function PlaceCard({ pick, onReject, source = 'rail', hero = false }) {
           : "w-[72vw] max-w-[300px] h-[480px] shrink-0 snap-center rounded-2xl bg-canvas-700 overflow-hidden flex flex-col"}
         style={{ border: hero ? '1px solid rgba(124,255,178,0.55)' : '1px solid rgba(124,255,178,0.3)' }}
       >
-        <button onClick={openDetail} className="text-left w-full flex-1 min-h-0 overflow-hidden">
+        <button onClick={openDetail} className="text-left w-full flex-1 min-h-0 overflow-hidden transition-transform active:scale-[0.98]">
           {showPhoto ? (
             <img
               src={pick.photoUrl}

@@ -750,7 +750,7 @@ function ConciergeChat() {
         <button
           onClick={() => setInput(whereLabel ? 'change area to ' : 'in ')}
           className="chip chip-action shrink-0"
-          aria-label="change search location">
+          aria-label={`${whereLabel || 'set your area'} — tap to change search location`}>
           📍 {whereLabel || 'Set your area'} ✎
         </button>
       </div>

@@ -339,7 +339,7 @@ describe('ConciergeRoute — "near me" captures GPS and searches proximity', () 
   it('always shows the location pill — "Set your area" when nothing is known', () => {
     getMock.mockResolvedValue({ results: [] })
     renderRoute()
-    expect(screen.getByLabelText('change search location')).toHaveTextContent(/set your area/i)
+    expect(screen.getByLabelText(/change search location/i)).toHaveTextContent(/set your area/i)
   })
 
   it('shows the SAVED area in the pill and sends it as the location when GPS is blocked', async () => {
@@ -350,7 +350,7 @@ describe('ConciergeRoute — "near me" captures GPS and searches proximity', () 
     queryLocationPermissionStateMock.mockResolvedValue('denied')
     renderRoute()
 
-    expect(screen.getByLabelText('change search location')).toHaveTextContent(/Andheri West/)
+    expect(screen.getByLabelText(/change search location/i)).toHaveTextContent(/Andheri West/)
 
     typeAndSend('cozy cafe')
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
@@ -676,7 +676,7 @@ describe('ConciergeRoute — refine deck under a pick', () => {
     )
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
 
-    const cheaper = await screen.findByLabelText('cheaper')
+    const cheaper = await screen.findByRole('button', { name: 'cheaper' })
     sendMock.mockResolvedValueOnce(undefined)
     fireEvent.click(cheaper)
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2))
@@ -697,7 +697,7 @@ describe('ConciergeRoute — refine deck under a pick', () => {
     )
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
     await screen.findByText('Which area are you in?')
-    expect(screen.queryByLabelText('cheaper')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'cheaper' })).toBeNull()
   })
 })
 
@@ -874,7 +874,7 @@ describe('ConciergeRoute — single chip source: card + RefineDeck suppresses fa
     )
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
     // The card rendered — RefineDeck is present.
-    expect(await screen.findByLabelText('cheaper')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'cheaper' })).toBeInTheDocument()
     // No fallback chips because a card turn is the last turn and the turn is idle.
     expect(screen.queryByText('Bandra')).not.toBeInTheDocument()
     expect(screen.queryByText('near me')).not.toBeInTheDocument()
@@ -892,7 +892,7 @@ describe('ConciergeRoute — single chip source: card + RefineDeck suppresses fa
       </MemoryRouter>,
     )
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
-    await screen.findByLabelText('cheaper')
+    await screen.findByRole('button', { name: 'cheaper' })
 
     // Second turn: no_match — the previous card is still in msgs but this turn has no card.
     sendMock.mockImplementationOnce(async (_payload, handlers) => {
