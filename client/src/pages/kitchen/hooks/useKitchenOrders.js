@@ -52,17 +52,36 @@ export default function useKitchenOrders({ restaurantId, railMode, activeStation
     });
   }, [orders, tick]);
 
+  // Statuses the fetch filter accepts — orders outside this set should not
+  // remain in local state after a socket update.
+  const FETCH_FILTER_STATUSES = new Set(['received', 'preparing', 'ready', 'out_for_delivery']);
+
   // Socket subscriptions
   useEffect(() => {
     if (!socket || !restaurantId) return;
     socket.on('order:new', () => fetchOrders());
-    socket.on('order:updated', () => fetchOrders());
+    // When an order:updated event arrives with the updated order payload, check
+    // if it has transitioned to a status outside our fetch filter (e.g. served,
+    // delivered, cancelled). If so, remove it from local state immediately
+    // rather than waiting for the next full re-fetch — this prevents stale
+    // "served" cards from lingering on the board during the race-condition
+    // window between the server flip and the completed re-fetch.
+    socket.on('order:updated', (payload) => {
+      if (payload?._id && !FETCH_FILTER_STATUSES.has(payload.status)) {
+        // Terminal status: remove this order from local state now
+        setOrders((prev) => prev.filter((o) => String(o._id) !== String(payload._id)));
+      } else {
+        // Active status (or no payload): re-fetch as before
+        fetchOrders();
+      }
+    });
     socket.on('menu:stock_update', (data) => {
       if (data?.menuItemId != null) {
         setStockMap((prev) => ({ ...prev, [data.menuItemId]: data }));
       }
     });
     return () => { socket.off('order:new'); socket.off('order:updated'); socket.off('menu:stock_update'); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [socket, restaurantId, fetchOrders]);
 
   // Initial fetch
