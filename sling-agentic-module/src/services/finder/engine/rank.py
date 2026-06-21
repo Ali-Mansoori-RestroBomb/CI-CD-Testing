@@ -30,6 +30,10 @@ def _dish_score(doc, intent) -> float:
     if not dishes:
         return 0.0
     attrs = doc.get("attributes") or {}
+    # a cuisine-style term ('korean', 'seafood') that IS the place's cuisine is a specialist
+    cuis = [str(c).lower() for c in (doc.get("cuisines") or [])]
+    if any(d in c for d in dishes for c in cuis):
+        return 1.0
     sig = [str(x).lower() for x in (doc.get("signatureDishes") or attrs.get("signature_dishes") or [])]
     for idx, s in enumerate(sig):
         if any(d in s for d in dishes):

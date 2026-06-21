@@ -100,3 +100,23 @@ def test_dish_match_exempts_a_quick_venue():
     intent = Intent(dish_terms=["pav bhaji"])
     snacks = _c("Sai Darbar Snacks Corner", ["Restaurant"], 0.1, attributes={"signature_dishes": ["pav bhaji"]})
     assert rank([snacks], intent, set()).pick["name"] == "Sai Darbar Snacks Corner"
+
+def test_dish_score_matches_cuisine_style_term():
+    from src.services.finder.engine.rank import _dish_score
+    intent = Intent(dish_terms=["korean"])
+    korean = {"cuisines": ["Fast food restaurant", "Korean restaurant"], "attributes": {}}
+    other = {"cuisines": ["Asian restaurant"], "attributes": {"signature_dishes": ["sushi"]}}
+    assert _dish_score(korean, intent) == 1.0       # 'korean' IS its cuisine -> specialist
+    assert _dish_score(other, intent) == 0.0
+
+def test_nonveg_gate_helpers():
+    from src.services.finder.engine.retrieve import _nonveg_intent, _veg_only
+    assert _nonveg_intent(Intent(dish_terms=["kolhapuri mutton"])) is True
+    assert _nonveg_intent(Intent(dish_terms=["paneer tikka"])) is False        # tikka is not meat
+    assert _nonveg_intent(Intent(categories=["non vegetarian restaurant"])) is True
+    # all-veg signature dishes -> veg-only even with no explicit veg tag (Google region tag)
+    veg = {"cuisines": ["South Indian restaurant"], "attributes": {"signature_dishes": ["dosa", "idli", "pav bhaji"]}}
+    assert _veg_only(veg) is True
+    nonveg = {"cuisines": ["Non Vegetarian Restaurant"], "attributes": {"signature_dishes": ["mutton"]}}
+    assert _veg_only(nonveg) is False
+    assert _veg_only({"cuisines": ["Vegetarian restaurant"], "attributes": {}}) is True

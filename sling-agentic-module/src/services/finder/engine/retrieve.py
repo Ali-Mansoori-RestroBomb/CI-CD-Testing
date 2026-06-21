@@ -25,9 +25,41 @@ def _category_clause(intent) -> dict | None:
         drx = "|".join(re.escape(d) for d in dishes)
         ors.append({"attributes.signature_dishes": {"$regex": drx, "$options": "i"}})
         ors.append({"name": {"$regex": drx, "$options": "i"}})
+        ors.append({"cuisines": {"$regex": drx, "$options": "i"}})   # cuisine-style terms (korean/seafood)
     if not ors:
         return None
     return ors[0] if len(ors) == 1 else {"$or": ors}
+
+
+# An explicit MEAT craving must not surface a pure-veg house. Meat words in the ask.
+# NOTE: no 'tikka'/'tandoori' — paneer/soya tikka and tandoori roti are veg.
+_MEAT_RE = re.compile(
+    r"mutton|chicken|murgh?|\bfish\b|prawn|shrimp|crab|kekda|kebab|kabab|keema|qeema|\bbeef\b|"
+    r"\blamb\b|gosht|seafood|\bmeat\b|non.?veg|\bnonveg\b|tangri|seekh|nalli|\bpaya\b|bheja",
+    re.IGNORECASE)
+# Explicit veg-ONLY venue markers (a cuisine the diner can trust is meat-free):
+_VEG_ONLY_RE = re.compile(
+    r"vegetarian|pure ?veg|\bveg\b|shakahari|jain|sattvic|satvik|udupi|swaminarayan",
+    re.IGNORECASE)
+
+
+def _nonveg_intent(intent) -> bool:
+    terms = " ".join([str(t) for t in
+                      (intent.categories or []) + (getattr(intent, "dish_terms", None) or [])])
+    return bool(_MEAT_RE.search(terms))
+
+
+def _veg_only(doc) -> bool:
+    """A place a meat craving should skip: either an explicit veg cuisine tag, OR its known
+    signature dishes are ALL vegetarian (catches dosa/thali houses that Google tags only by
+    region, e.g. 'South Indian restaurant', with no veg flag). Empty/unknown -> not veg-only."""
+    cuisines = [c for c in (doc.get("cuisines") or []) if isinstance(c, str) and c.strip()]
+    if any(_NONVEG_CUISINE_RE.search(c) for c in cuisines):
+        return False
+    if any(_VEG_ONLY_RE.search(c) for c in cuisines):
+        return True
+    sig = [s for s in ((doc.get("attributes") or {}).get("signature_dishes") or []) if str(s).strip()]
+    return bool(sig) and not _MEAT_RE.search(" ".join(str(s) for s in sig))
 
 
 # Veg derivation from cuisines — the `dietary` field is empty (0/33k docs), so a
@@ -107,11 +139,14 @@ async def retrieve(db, anchor, intent, radius_km) -> list[Candidate]:
         from src.services.finder.engine.open_hours import is_open_at, now_ist, planned_dt
         when = planned_dt(intent.plan_day, intent.plan_time) or now_ist()
     diet = intent.dietary or []
+    meat = _nonveg_intent(intent)                    # asked for mutton/chicken/fish/non-veg
     out = []
     async for d in db.finderrestaurants.aggregate(pipeline):
         if not _is_food_doc(d) or not _is_eatery(d):
             continue
         if diet and _diet_blocks(d, diet):           # veg diner: drop pure-meat places
+            continue
+        if meat and _veg_only(d):                     # meat craving: drop pure-veg houses
             continue
         if open_filter:
             oh = ((d.get("sources") or {}).get("google") or {}).get("openHours") or {}

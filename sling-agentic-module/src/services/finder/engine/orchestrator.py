@@ -195,7 +195,18 @@ async def run_turn(message, history, ctx, device_id, session_id):
     # Branch 1: named-place question
     # ------------------------------------------------------------------
     if turn.turn_type == "place_question" and turn.place_query:
-        doc = await resolve_venue(db, turn.place_query.get("name") or "")
+        name = (turn.place_query.get("name") or "").strip()
+        doc = await resolve_venue(db, name) if name else None
+        if doc is None and not name:
+            # "what's good there / what to order / best dish" — refers to the JUST-SHOWN
+            # pick, not a named place; answer about it instead of starting a new search.
+            slug = state.get("last_pick")
+            if slug:
+                try:
+                    from src.services.finder.restaurant_detail import get_restaurant
+                    doc = await get_restaurant(slug)
+                except Exception:  # noqa: BLE001
+                    doc = None
         res = RankResult(pick=doc, no_match=(doc is None))
         async for ev in stream_voice(res, turn.intent, turn.language, hint, place_query=turn.place_query):
             yield ev
