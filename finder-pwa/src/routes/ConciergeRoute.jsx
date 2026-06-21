@@ -45,6 +45,26 @@ const RECOVERY_CHIPS = [
   { label: 'try nearby areas', value: 'try nearby areas too' },
 ]
 
+// The concierge voice (LLM) emits light markdown (**bold**, *italic*, _italic_) for
+// emphasis. Render it inline so the diner sees bold/italic, not raw asterisks. Builds
+// React nodes (no HTML injection); streaming-safe — an unclosed '**' just shows as-is
+// until its pair arrives.
+export function renderRich(text) {
+  if (!text || typeof text !== 'string' || !/[*_]/.test(text)) return text
+  const out = []
+  const re = /\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|__([^_\n]+)__|_([^_\n]+)_/g
+  let last = 0, m, key = 0
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index))
+    const bold = m[1] != null || m[3] != null
+    const inner = m[1] ?? m[2] ?? m[3] ?? m[4]
+    out.push(bold ? <strong key={key++}>{inner}</strong> : <em key={key++}>{inner}</em>)
+    last = re.lastIndex
+  }
+  if (last < text.length) out.push(text.slice(last))
+  return out
+}
+
 // Human heading for a card's rail (spec §5.2 — honest tier framing).
 function tierHeading(card) {
   const t = card?.tierInfo?.tier
@@ -762,7 +782,7 @@ function ConciergeChat() {
           }
           return (
             <div key={i} className={`msg-in shrink-0 max-w-[88%] px-3.5 py-2 rounded-2xl text-sm leading-snug ${m.role === 'user' ? 'self-end bg-magenta text-canvas' : 'self-start bg-canvas-700 text-cream'}`}>
-              {m.content}
+              {m.role === 'user' ? m.content : renderRich(m.content)}
               {/* Blinking caret while tokens are still flowing into this bubble. */}
               {isLive && m.content ? <span className="concierge-caret" aria-hidden="true">▍</span> : null}
             </div>

@@ -74,7 +74,7 @@ vi.mock('../lib/conciergeStorage', () => ({
 Element.prototype.scrollIntoView = vi.fn()
 Element.prototype.scrollTo = vi.fn()
 
-import ConciergeRoute from './ConciergeRoute.jsx'
+import ConciergeRoute, { renderRich } from './ConciergeRoute.jsx'
 // Real storage (not mocked) — the route reads finderStorage.getPlate() to inject
 // the diner's standing dietary profile into the concierge request context.
 import { finderStorage } from '../storage/finderStorage'
@@ -942,6 +942,16 @@ describe('ConciergeRoute — single chip source: card + RefineDeck suppresses fa
     // No card → fallback chips must still appear.
     expect(await screen.findByText('Bandra')).toBeInTheDocument()
     expect(screen.getByText('near me')).toBeInTheDocument()
+  })
+
+  it('renderRich turns the voice markdown into emphasis, not raw asterisks', () => {
+    const { container } = render(<div>{renderRich('Try the **dim sum** and *char siu* — solid.')}</div>)
+    expect(container.querySelector('strong').textContent).toBe('dim sum')
+    expect(container.querySelector('em').textContent).toBe('char siu')
+    expect(container.textContent).not.toMatch(/\*/)         // no raw asterisks
+    expect(container.textContent).toBe('Try the dim sum and char siu — solid.')
+    // plain text (no markdown) passes through untouched
+    expect(renderRich('just plain text')).toBe('just plain text')
   })
 })
 
