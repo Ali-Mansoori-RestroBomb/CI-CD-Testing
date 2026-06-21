@@ -1,17 +1,43 @@
 // client/src/pages/owner/spotmap/__tests__/SpotMapPage.test.jsx
 import { render, screen, waitFor } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+
 vi.mock('../../../../store/authStore.js', () => ({ useAuthStore: (sel) => sel({ user: { restaurantId: 'r1' } }) }));
+vi.mock('../../../../context/RestaurantContext.jsx', () => ({
+  useRestaurant: () => ({
+    settings: { fastPos: {}, categoryColors: {}, discounts: [], charges: [], fastOrderMode: 'dine_in' },
+    paymentConfig: { upiId: null },
+  }),
+}));
 vi.mock('../useSpotMapData.js', async (orig) => {
   const actual = await orig();
-  return { ...actual, useSpotMapData: () => ({ tables: [{ tableId: 't1', tableNumber: 1, status: 'free' }], menu: [], favorites: [], counterOrders: [], loading: false, refresh: vi.fn() }) };
+  return {
+    ...actual,
+    useSpotMapData: () => ({
+      tables: [{ tableId: 't1', tableNumber: 1, status: 'free' }],
+      menu: [],
+      favorites: [],
+      loading: false,
+      refresh: vi.fn(),
+    }),
+  };
 });
+vi.mock('../../../../api/axiosInstance.js', () => ({
+  default: { get: vi.fn(() => Promise.resolve({ data: [] })), post: vi.fn() },
+}));
+
 import SpotMapPage from '../SpotMapPage.jsx';
 
 describe('SpotMapPage', () => {
-  it('renders the mode toggle and the spot grid by default', async () => {
+  it('renders the spot grid by default (no Spot/Counter toggle)', async () => {
     render(<SpotMapPage />);
-    expect(screen.getByRole('button', { name: /counter/i })).toBeInTheDocument();
+    // No Counter mode toggle button
+    expect(screen.queryByRole('button', { name: /counter/i })).toBeNull();
+    // Spot tile renders
     await waitFor(() => expect(screen.getByText('1')).toBeInTheDocument());
+    // Add spot button present
+    expect(screen.getByRole('button', { name: /add spot/i })).toBeInTheDocument();
+    // Parked button present
+    expect(screen.getByRole('button', { name: /parked/i })).toBeInTheDocument();
   });
 });
