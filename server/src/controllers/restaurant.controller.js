@@ -11,7 +11,7 @@ import { validateTreeNodes } from '../utils/validateTreeNodes.js';
 import { buildEscPosOrderReceipt, queuePrintJob } from '../services/printer.service.js';
 import { buildEscPosKOTSample } from '../services/kot.service.js';
 
-const CATEGORY_COLOR_PALETTE = ['#ef4444','#3b82f6','#22c55e','#f59e0b','#8b5cf6','#ec4899','#14b8a0','#94a3b8'];
+const CATEGORY_COLOR_PALETTE = ['#ef4444','#3b82f6','#22c55e','#f59e0b','#8b5cf6','#ec4899','#14b8a6','#94a3b8'];
 
 export async function getMe(req, res, next) {
   try {

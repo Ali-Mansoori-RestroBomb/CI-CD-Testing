@@ -5,7 +5,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import Restaurant from '../models/Restaurant.js';
 import { patchMe } from './restaurant.controller.js';
 
-const PALETTE = ['#ef4444','#3b82f6','#22c55e','#f59e0b','#8b5cf6','#ec4899','#14b8a0','#94a3b8'];
+const PALETTE = ['#ef4444','#3b82f6','#22c55e','#f59e0b','#8b5cf6','#ec4899','#14b8a6','#94a3b8'];
 
 let mongoServer;
 
@@ -59,5 +59,18 @@ describe('presentationSettings', () => {
     const after1 = await Restaurant.findById(r._id);
     assert.equal(after1.settings.billLayout.businessName, 'KEBABJI');
     assert.equal(after1.settings.billLayout.showUpiQr, false);
+  });
+
+  test('billLayout businessName length capped at 120', async () => {
+    const r = await Restaurant.create({
+      name: 'Cafe',
+      segment: 'cafe',
+      owner: { name: 'Test', email: 'test3@test.com', phone: '9999999999', passwordHash: 'dummy' }
+    });
+    const longName = 'A'.repeat(200);
+    const { req, res } = mockReqRes(r._id.toString(), { settings: { billLayout: { businessName: longName } } });
+    await patchMe(req, res, (e) => { if (e) throw e; });
+    const after1 = await Restaurant.findById(r._id);
+    assert.ok(after1.settings.billLayout.businessName.length <= 120, `Expected <= 120 chars, got ${after1.settings.billLayout.businessName.length}`);
   });
 });
