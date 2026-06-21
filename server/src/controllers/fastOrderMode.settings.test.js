@@ -45,3 +45,26 @@ test('kitchen.mode saves kot_only', async () => {
   const after1 = await Restaurant.findById(r._id);
   assert.equal(after1.settings.kitchen.mode, 'kot_only');
 });
+
+test('kitchen.mode invalid does not clobber existing kitchen keys', async () => {
+  const r = await Restaurant.create({
+    name: 'Cafe',
+    segment: 'cafe',
+    owner: { name: 'Owner', email: 'owner@test.com', phone: '9999999999', passwordHash: 'hash' },
+    settings: {
+      kitchen: {
+        mode: 'kds',
+        railModeEnabled: true,
+        cafeMode: true,
+        autoFireBufferMinutes: 5
+      }
+    }
+  });
+  const { req, res } = mockReqRes(r._id.toString(), { settings: { kitchen: { mode: 'invalid' } } });
+  await patchMe(req, res, (e) => { if (e) throw e; });
+  const after = await Restaurant.findById(r._id);
+  assert.equal(after.settings.kitchen.railModeEnabled, true, 'railModeEnabled should be preserved');
+  assert.equal(after.settings.kitchen.cafeMode, true, 'cafeMode should be preserved');
+  assert.equal(after.settings.kitchen.autoFireBufferMinutes, 5, 'autoFireBufferMinutes should be preserved');
+  assert.equal(after.settings.kitchen.mode, 'kds', 'invalid mode should not be set, default preserved');
+});

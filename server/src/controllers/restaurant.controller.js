@@ -159,8 +159,10 @@ export async function patchMe(req, res, next) {
       if (incoming.fastOrderMode && !['both', 'dine_in', 'takeaway'].includes(incoming.fastOrderMode)) {
         delete incoming.fastOrderMode;
       }
-      if (incoming.kitchen && typeof incoming.kitchen === 'object' && incoming.kitchen.mode && !['kds', 'kot_only'].includes(incoming.kitchen.mode)) {
-        delete incoming.kitchen.mode;
+      if (incoming.kitchen && typeof incoming.kitchen === 'object') {
+        const validKitchen = {};
+        if (['kds', 'kot_only'].includes(incoming.kitchen.mode)) validKitchen.mode = incoming.kitchen.mode;
+        incoming.kitchen = { ...(current?.settings?.kitchen || {}), ...validKitchen };
       }
       updates.settings = { ...(current?.settings || {}), ...incoming };
       if (updates.settings.deliveryEnabled === true && !hasPlanFeature(current, 'delivery')) {
