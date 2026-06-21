@@ -1122,6 +1122,97 @@ export async function postManualDiscount(req, res, next) {
   }
 }
 
+/**
+ * POST /:restaurantId/tables/:tableId/discount
+ * Apply a discount preset from Fast POS settings. Accepts:
+ *   { name, type: 'flat'|'percent', value, maxAmount? }
+ * Maps flat→fixed, percent→percentage. If maxAmount is set, the computed
+ * discount is capped and stored as a fixed amount so computeSessionBill
+ * applies it correctly without re-computing percentage vs cap logic.
+ */
+export async function applyDiscountPreset(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { tableId } = req.params;
+    const body = req.body || {};
+    const presetName = body.name != null ? String(body.name).trim() : '';
+    const rawType = body.type;
+    const value = Number(body.value);
+    const maxAmount = body.maxAmount != null ? Number(body.maxAmount) : null;
+
+    // Normalise aliases: 'flat' → 'fixed', 'percent' → 'percentage'
+    let discountType;
+    if (rawType === 'flat' || rawType === 'fixed') discountType = 'fixed';
+    else if (rawType === 'percent' || rawType === 'percentage') discountType = 'percentage';
+
+    if (!discountType) {
+      return res.status(400).json({ error: "type must be 'flat', 'fixed', 'percent', or 'percentage'" });
+    }
+    if (!Number.isFinite(value) || value < 0) {
+      return res.status(400).json({ error: 'value must be a non-negative number' });
+    }
+    if (discountType === 'percentage' && value > 100) {
+      return res.status(400).json({ error: 'Percentage value cannot exceed 100' });
+    }
+    if (maxAmount != null && (!Number.isFinite(maxAmount) || maxAmount < 0)) {
+      return res.status(400).json({ error: 'maxAmount must be a non-negative number' });
+    }
+
+    const table = await Table.findOne({ _id: tableId, restaurantId }).lean();
+    if (!table) return res.status(404).json({ error: 'Table not found' });
+
+    const session = await TableSession.findOne({ restaurantId, tableId: table._id, endedAt: null });
+    if (!session) return res.status(404).json({ error: 'No open session for this table' });
+
+    let storedDiscountType = discountType;
+    let storedValue = value;
+
+    // If maxAmount is given, compute the uncapped discount and cap it,
+    // then store as a fixed amount so computeSessionBill applies it exactly.
+    if (maxAmount != null && discountType === 'percentage') {
+      const orders = await Order.find({
+        restaurantId,
+        tableId: table._id,
+        sessionId: session._id,
+        orderType: { $in: SESSION_ORDER_TYPES },
+        status: { $ne: 'cancelled' },
+      })
+        .select('items')
+        .lean();
+      const rawSubtotal = orders.reduce((sum, o) => {
+        return sum + (o.items || []).reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.quantity) || 0), 0);
+      }, 0);
+      const v = Math.min(100, Math.max(0, value));
+      const uncapped = Math.round((rawSubtotal * v) / 100);
+      storedDiscountType = 'fixed';
+      storedValue = Math.min(uncapped, maxAmount);
+    }
+
+    session.manualDiscount = {
+      discountType: storedDiscountType,
+      value: storedValue,
+      presetName: presetName || undefined,
+      appliedBy: req.user?.id || req.user?._id,
+      appliedAt: new Date(),
+    };
+    await session.save();
+
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
+    const gstRate = restaurant?.settings?.gstRatePercent;
+
+    const io = req.app.get('io');
+    emitSessionBillUpdated(io, restaurantId, table._id);
+
+    res.json({
+      success: true,
+      manualDiscount: session.manualDiscount,
+      billBreakdown: computeSessionBill(session.toObject(), [], gstRate),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function deleteManualDiscount(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);

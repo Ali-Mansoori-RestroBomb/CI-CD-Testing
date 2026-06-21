@@ -128,6 +128,13 @@ router.post(
   tableController.markBillDone
 );
 router.post(
+  '/:restaurantId/tables/:tableId/discount',
+  requireOwnerOrManager,
+  requireBilling,
+  requireActivePlan,
+  tableController.applyDiscountPreset
+);
+router.post(
   '/:restaurantId/tables/:tableId/manual-discount',
   requireOwnerOrManager,
   requireBilling,
