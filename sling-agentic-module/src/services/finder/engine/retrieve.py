@@ -49,6 +49,12 @@ def _nonveg_intent(intent) -> bool:
     return bool(_MEAT_RE.search(terms))
 
 
+def _is_veg_cuisine(c: str) -> bool:
+    """A genuinely-vegetarian cuisine tag — guards the 'Non Vegetarian Restaurant' substring
+    trap (it contains 'vegetarian' but is the opposite)."""
+    return bool(_VEG_ONLY_RE.search(c)) and not _NONVEG_CUISINE_RE.search(c)
+
+
 def _veg_only(doc) -> bool:
     """A place a meat craving should skip: either an explicit veg cuisine tag, OR its known
     signature dishes are ALL vegetarian (catches dosa/thali houses that Google tags only by
@@ -56,7 +62,7 @@ def _veg_only(doc) -> bool:
     cuisines = [c for c in (doc.get("cuisines") or []) if isinstance(c, str) and c.strip()]
     if any(_NONVEG_CUISINE_RE.search(c) for c in cuisines):
         return False
-    if any(_VEG_ONLY_RE.search(c) for c in cuisines):
+    if any(_is_veg_cuisine(c) for c in cuisines):
         return True
     sig = [s for s in ((doc.get("attributes") or {}).get("signature_dishes") or []) if str(s).strip()]
     return bool(sig) and not _MEAT_RE.search(" ".join(str(s) for s in sig))
@@ -72,17 +78,33 @@ _NONVEG_CUISINE_RE = re.compile(
     r"chicken|mutton|tandoori chicken|afghani|nihari|grill house", re.IGNORECASE)
 
 
+# A few clearly-vegetarian dish markers — a place listing one of these has veg food a
+# veg diner can actually eat, so it stays even if it also serves meat.
+_VEG_DISH_RE = re.compile(
+    r"paneer|\bdal\b|dosa|idli|\bvada\b|sabzi|\bbhaji\b|aloo|gobi|bhindi|chole|rajma|"
+    r"sambar|uttapam|poha|\bmisal\b|khichdi|thali|\bveg\b|jain|chaat|samosa|kachori|falafel|hummus",
+    re.IGNORECASE)
+
+
 def _diet_blocks(doc, dietary) -> bool:
-    """True if a veg/jain/vegan diner should NOT be shown this place — only when
-    EVERY cuisine is meat-centric (no veg/general cuisine to fall back on)."""
+    """True if a veg/jain/vegan diner should NOT be shown this place. Blocked when EITHER
+    every cuisine is meat-centric, OR the place's known dishes are meat with no veg dish to
+    fall back on (catches a wings/fried-chicken joint Google tags only 'Fast food restaurant').
+    A place with a veg cuisine tag, or any clearly-veg dish (paneer/dal/dosa…), stays."""
     if not any((d or "").lower() in _VEG_WORDS for d in (dietary or [])):
         return False
     cuisines = [c for c in (doc.get("cuisines") or []) if isinstance(c, str) and c.strip()]
-    if not cuisines:
-        return False                                   # unknown -> keep
-    has_nonveg = any(_NONVEG_CUISINE_RE.search(c) for c in cuisines)
-    has_other = any(not _NONVEG_CUISINE_RE.search(c) for c in cuisines)   # a veg/general cuisine
-    return has_nonveg and not has_other
+    if any(_is_veg_cuisine(c) for c in cuisines):
+        return False                                   # explicit veg house -> definitely keep
+    if cuisines:
+        has_nonveg = any(_NONVEG_CUISINE_RE.search(c) for c in cuisines)
+        has_other = any(not _NONVEG_CUISINE_RE.search(c) for c in cuisines)
+        if has_nonveg and not has_other:               # every cuisine is meat-centric
+            return True
+    sig = " ".join(str(s) for s in ((doc.get("attributes") or {}).get("signature_dishes") or []))
+    if sig and _MEAT_RE.search(sig) and not _VEG_DISH_RE.search(sig):
+        return True                                    # dishes are meat, nothing veg to eat
+    return False
 
 
 def _hard_filter(intent) -> dict:

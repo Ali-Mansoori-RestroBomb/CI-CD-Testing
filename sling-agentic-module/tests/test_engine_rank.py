@@ -120,3 +120,15 @@ def test_nonveg_gate_helpers():
     nonveg = {"cuisines": ["Non Vegetarian Restaurant"], "attributes": {"signature_dishes": ["mutton"]}}
     assert _veg_only(nonveg) is False
     assert _veg_only({"cuisines": ["Vegetarian restaurant"], "attributes": {}}) is True
+
+def test_veg_diner_drops_meat_dish_joint_keeps_mixed():
+    from src.services.finder.engine.retrieve import _diet_blocks
+    veg = ["pure_veg"]
+    # wings/fried-chicken joint tagged only 'Fast food restaurant' -> blocked for a veg diner
+    burger = {"cuisines": ["Fast food restaurant"], "attributes": {"signature_dishes": ["wings", "fried chicken", "burgers"]}}
+    assert _diet_blocks(burger, veg) is True
+    # a North Indian place with paneer/dal alongside butter chicken -> kept (veg can eat)
+    mixed = {"cuisines": ["North Indian restaurant"], "attributes": {"signature_dishes": ["butter chicken", "dal makhani", "paneer"]}}
+    assert _diet_blocks(mixed, veg) is False
+    assert _diet_blocks({"cuisines": ["Vegetarian restaurant"], "attributes": {}}, veg) is False
+    assert _diet_blocks(burger, []) is False             # non-veg diner -> never blocked
