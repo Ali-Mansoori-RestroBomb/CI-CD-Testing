@@ -1,6 +1,6 @@
 // client/src/pages/owner/spotmap/__tests__/OrderScreenKeys.test.jsx
 // TDD suite for E4 fast-key handler on OrderScreen
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // Stub matchMedia — jsdom/happy-dom don't implement it.
@@ -169,5 +169,51 @@ describe('OrderScreen fast-keys (E4)', () => {
     const punchBtn = screen.getByRole('button', { name: /punch/i });
     expect(punchBtn).not.toBeDisabled();
     expect(document.body.textContent).toContain('250');
+  });
+
+  it('freshness: Enter punch uses latest cart and customerName after click-add + type (stale-closure regression)', async () => {
+    // This test catches the pre-fix bug where the keydown handler closed over a
+    // stale `punch` function that saw an empty cart / blank customerName because
+    // clicking an item card or typing into the name field did not re-register
+    // the effect (those state vars were not in the effect deps).
+    const onPunched = vi.fn();
+    renderOS({ onPunched });
+
+    // 1. Add Cappuccino by CLICKING its card (not a keypress)
+    const cappucinoCard = screen.getByRole('button', { name: /cappuccino/i });
+    await act(async () => {
+      fireEvent.click(cappucinoCard);
+    });
+
+    // 2. Type a customer name into the name input
+    const nameInput = screen.getByPlaceholderText(/customer name/i);
+    await act(async () => {
+      fireEvent.change(nameInput, { target: { value: 'Riya' } });
+    });
+
+    // 3. Blur the input so the focus-guard doesn't block Enter
+    await act(async () => {
+      fireEvent.blur(nameInput);
+    });
+
+    // 4. Fire Enter on document
+    await act(async () => {
+      keyDown('Enter');
+    });
+
+    // 5. The POST must have been called (cart was non-empty at keypress time)
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+
+    // 6. Payload must include Cappuccino in items AND the typed customerName
+    const postPayload = axios.post.mock.calls[0][1];
+    expect(postPayload.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ menuItemId: 'm1' }),
+      ])
+    );
+    expect(postPayload.customerName).toBe('Riya');
+
+    // 7. onPunched callback fired
+    await waitFor(() => expect(onPunched).toHaveBeenCalled());
   });
 });

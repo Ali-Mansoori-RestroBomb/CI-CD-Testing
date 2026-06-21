@@ -106,6 +106,9 @@ export default function OrderScreen({
 
   /* ── refs ──────────────────────────────────────────────── */
   const searchRef = useRef(null);
+  // Always holds the latest action callbacks + state the keydown handler needs,
+  // so the handler registered once (no stale-closure bug on cart/customerName/etc.)
+  const handlersRef = useRef({});
 
   /* ── derived ───────────────────────────────────────────── */
   const captureCustomer = restaurant?.settings?.fastPos?.captureCustomer !== false;
@@ -145,24 +148,26 @@ export default function OrderScreen({
       const tag = document.activeElement?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
 
+      // Always read from ref so we use the latest closures (fresh cart, customerName, etc.)
+      const h = handlersRef.current;
       const { key } = e;
 
       // Digit 1–9: check fastKeys override first, else use visible-item index
       if (/^[1-9]$/.test(key)) {
         // Check if any fastKeys mapping resolves to this key
-        const pinnedId = Object.entries(fastKeys).find(([, k]) => k === key)?.[0];
+        const pinnedId = Object.entries(h.fastKeys).find(([, k]) => k === key)?.[0];
         if (pinnedId) {
-          const item = [...menu, ...favorites].find((m) => m._id === pinnedId);
+          const item = [...h.menu, ...h.favorites].find((m) => m._id === pinnedId);
           if (item) {
             e.preventDefault();
-            add(item);
+            h.add(item);
           }
         } else {
           const idx = Number(key) - 1;
-          const item = shown[idx];
+          const item = h.shown[idx];
           if (item) {
             e.preventDefault();
-            add(item);
+            h.add(item);
           }
         }
         return;
@@ -176,7 +181,7 @@ export default function OrderScreen({
 
       const lower = key.toLowerCase();
 
-      if (lower === 't' && fastOrderMode === 'both') {
+      if (lower === 't' && h.fastOrderMode === 'both') {
         e.preventDefault();
         setIsTakeaway((v) => !v);
         return;
@@ -184,10 +189,9 @@ export default function OrderScreen({
 
       if (lower === 'h') {
         e.preventDefault();
-        // Call hold — but we need the current cart value
-        // We use a functional approach: onHold is called with state via closure
+        // Use functional setCart to read current cart, then call onHold
         setCart((currentCart) => {
-          onHold?.(currentCart);
+          h.onHold?.(currentCart);
           return currentCart;
         });
         return;
@@ -195,21 +199,23 @@ export default function OrderScreen({
 
       if (key === 'Enter') {
         e.preventDefault();
-        punch();
+        // punch() closes over latest cart/customerName/customerPhone/charges via ref
+        h.punch();
         return;
       }
 
       if (key === 'Escape') {
         e.preventDefault();
-        onBack?.();
+        h.onBack?.();
         return;
       }
     }
 
     document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
+    // Intentionally empty deps: handler is stable; ref provides always-fresh values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown, fastKeys, fastOrderMode, menu, favorites, placing]);
+  }, []);
 
   /* ── cart helpers ──────────────────────────────────────── */
   const qtyOf = (id) => cart.find((c) => c.menuItemId === id)?.quantity || 0;
@@ -306,6 +312,12 @@ export default function OrderScreen({
   function hold() {
     onHold?.(cart);
   }
+
+  // Sync the ref every render so the stable keydown handler always reads the
+  // latest closures. add()/punch() close over fresh cart/customerName/etc. on
+  // every render; by writing them here (after definition) the effect registered
+  // once with [] deps will pick them up without a stale-closure bug.
+  handlersRef.current = { shown, add, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites };
 
   /* ── render ────────────────────────────────────────────── */
   const showToggle = fastOrderMode === 'both';
