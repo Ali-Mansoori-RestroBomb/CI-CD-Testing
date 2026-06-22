@@ -4,6 +4,7 @@ const TABS = [
   { to: '/reports/gst', label: 'GST' },
   { to: '/reports/pnl', label: 'P&L' },
   { to: '/reports/shifts', label: 'Shift Reports' },
+  { to: '/reports/expenses', label: 'Expenses' },
 ];
 
 export default function ReportsLayout() {

@@ -17,6 +17,7 @@ import OwnerLayout from './layouts/OwnerLayout.jsx';
 import ReportsLayout from './layouts/ReportsLayout.jsx';
 import ReportsGstPage from './pages/owner/ReportsGstPage.jsx';
 import ReportsPnlPage from './pages/owner/ReportsPnlPage.jsx';
+import ExpenseReportPage from './pages/owner/ExpenseReportPage.jsx';
 import SuperadminLayout from './layouts/SuperadminLayout.jsx';
 import SuperadminDashboard from './pages/superadmin/SuperadminDashboard.jsx';
 import KitchenDisplay from './pages/kitchen/KitchenDisplay.jsx';
@@ -136,6 +137,7 @@ function App() {
             <Route path="gst" element={<ReportsGstPage />} />
             <Route path="pnl" element={<ReportsPnlPage />} />
             <Route path="shifts" element={<ShiftReportsPage />} />
+            <Route path="expenses" element={<ExpenseReportPage />} />
           </Route>
           <Route path="expenses" element={<ExpensesPage />} />
           <Route path="onboarding" element={<OnboardingWizard />} />
