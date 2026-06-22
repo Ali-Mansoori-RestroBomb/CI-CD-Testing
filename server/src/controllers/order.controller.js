@@ -2541,7 +2541,7 @@ export async function voidOrderItem(req, res, next) {
       await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
     }
 
-    return res.status(200).json(order);
+    return res.status(200).json({ ok: true, order });
   } catch (err) {
     next(err);
   }
