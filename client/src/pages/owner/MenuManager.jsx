@@ -1198,6 +1198,7 @@ export default function MenuManager() {
                 <AddonsEditor
                   value={form.modifierGroups || []}
                   onChange={(g) => setForm((p) => ({ ...p, modifierGroups: g }))}
+                  preparations={preparations}
                 />
                 {/* Spice level */}
                 <div>

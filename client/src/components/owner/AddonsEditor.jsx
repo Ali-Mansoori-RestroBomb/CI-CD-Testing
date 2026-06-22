@@ -47,13 +47,13 @@ function TrashIcon() {
 }
 
 // ---------------------------------------------------------------------------
-// OptionRow — single add-on option with label + price
+// OptionRow — single add-on option with label + price + optional prep link
 // Fix 4: use option.id (stable) instead of index in DOM id suffix
 // Fix 3: removed dead _empty reference; just render option.priceAdjust
 // ---------------------------------------------------------------------------
-function OptionRow({ option, groupIndex, optionIndex, onUpdate, onRemove, labelId, priceId }) {
+function OptionRow({ option, groupIndex, optionIndex, onUpdate, onRemove, labelId, priceId, preparations }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px', flexWrap: 'wrap' }}>
       <input
         id={labelId}
         aria-label="option label"
@@ -63,6 +63,7 @@ function OptionRow({ option, groupIndex, optionIndex, onUpdate, onRemove, labelI
         onChange={(e) => onUpdate(groupIndex, optionIndex, 'label', e.target.value)}
         style={{
           flex: 1,
+          minWidth: '100px',
           padding: '7px 9px',
           border: '1px solid #e2e8f0',
           borderRadius: '7px',
@@ -98,6 +99,31 @@ function OptionRow({ option, groupIndex, optionIndex, onUpdate, onRemove, labelI
         onFocus={(e) => { e.target.style.borderColor = '#2563eb'; e.target.style.boxShadow = '0 0 0 3px rgba(37,99,235,0.12)'; }}
         onBlur={(e) => { e.target.style.borderColor = '#e2e8f0'; e.target.style.boxShadow = 'none'; }}
       />
+      {preparations && preparations.length > 0 && (
+        <select
+          aria-label="links to prep"
+          value={option.preparationId || ''}
+          onChange={(e) => onUpdate(groupIndex, optionIndex, 'preparationId', e.target.value)}
+          style={{
+            padding: '7px 6px',
+            border: '1px solid #e2e8f0',
+            borderRadius: '7px',
+            fontSize: '12px',
+            color: '#475569',
+            backgroundColor: '#fff',
+            minHeight: '36px',
+            outline: 'none',
+            maxWidth: '130px',
+          }}
+          onFocus={(e) => { e.target.style.borderColor = '#2563eb'; }}
+          onBlur={(e) => { e.target.style.borderColor = '#e2e8f0'; }}
+        >
+          <option value="">— no prep —</option>
+          {preparations.map((p) => (
+            <option key={p._id} value={p._id}>{p.name}</option>
+          ))}
+        </select>
+      )}
       <button
         type="button"
         onClick={() => onRemove(groupIndex, optionIndex)}
@@ -131,7 +157,7 @@ function OptionRow({ option, groupIndex, optionIndex, onUpdate, onRemove, labelI
 // ---------------------------------------------------------------------------
 // GroupCard — one modifier group
 // ---------------------------------------------------------------------------
-function GroupCard({ group, groupIndex, onChange, onRemoveGroup, nameInputId, requiredCheckId }) {
+function GroupCard({ group, groupIndex, onChange, onRemoveGroup, nameInputId, requiredCheckId, preparations }) {
   const isSingle = group.max === 1;
 
   function updateGroup(patch) {
@@ -325,6 +351,7 @@ function GroupCard({ group, groupIndex, onChange, onRemoveGroup, nameInputId, re
           onRemove={handleRemoveOption}
           labelId={`${nameInputId}-opt-label-${option.id}`}
           priceId={`${nameInputId}-opt-price-${option.id}`}
+          preparations={preparations}
         />
       ))}
 
@@ -364,10 +391,12 @@ function GroupCard({ group, groupIndex, onChange, onRemoveGroup, nameInputId, re
 //         Every mutation computes next array from `value` and calls onChange(next).
 // Fix 2: New-group creation goes through canonicalize so all emits are canonical.
 // Props:
-//   value:    ModifierGroup[]  — controlled groups array (source of truth)
-//   onChange: (groups: ModifierGroup[]) => void
+//   value:        ModifierGroup[]            — controlled groups array (source of truth)
+//   onChange:     (groups: ModifierGroup[]) => void
+//   preparations: { _id: string, name: string }[]  — optional; when non-empty each option row
+//                 shows a small "links to prep" select that sets option.preparationId
 // ---------------------------------------------------------------------------
-export default function AddonsEditor({ value = [], onChange }) {
+export default function AddonsEditor({ value = [], onChange, preparations = [] }) {
   const baseId = useId();
 
   // Fix 1: read directly from value prop — no local snapshot
@@ -458,6 +487,7 @@ export default function AddonsEditor({ value = [], onChange }) {
           onRemoveGroup={handleRemoveGroup}
           nameInputId={`${baseId}-g${gIdx}-name`}
           requiredCheckId={`${baseId}-g${gIdx}-req`}
+          preparations={preparations}
         />
       ))}
     </div>

@@ -6,7 +6,7 @@ import AddonsEditor from '../AddonsEditor.jsx';
 function lastCall(fn) { return fn.mock.calls[fn.mock.calls.length - 1][0]; }
 
 // Stateful wrapper so the fully-controlled AddonsEditor re-renders on onChange
-function Wrapper({ initialValue = [], onChangeSpy }) {
+function Wrapper({ initialValue = [], onChangeSpy, preparations = [] }) {
   const [value, setValue] = useState(initialValue);
   return (
     <AddonsEditor
@@ -15,6 +15,7 @@ function Wrapper({ initialValue = [], onChangeSpy }) {
         setValue(next);
         onChangeSpy(next);
       }}
+      preparations={preparations}
     />
   );
 }
@@ -64,5 +65,54 @@ describe('AddonsEditor', () => {
     // The editor must now show the new value, not the stale snapshot
     expect(screen.getByDisplayValue('Spice level')).toBeTruthy();
     expect(screen.queryByDisplayValue('Roti type')).toBeNull();
+  });
+
+  it('renders a "links to prep" select per option when preparations are provided and emits preparationId', () => {
+    const onChange = vi.fn();
+    const initialGroups = [{
+      id: 'g1',
+      name: 'Extras',
+      required: false,
+      min: 0,
+      max: 1,
+      options: [{ id: 'o1', label: 'Cheese', priceAdjust: 30, preparationId: '' }],
+    }];
+    render(
+      <Wrapper
+        initialValue={initialGroups}
+        onChangeSpy={onChange}
+        preparations={[{ _id: 'p1', name: 'Cheese prep' }]}
+      />
+    );
+
+    // The prep select must be present
+    const prepSelect = screen.getByLabelText('links to prep');
+    expect(prepSelect).toBeTruthy();
+
+    // Select 'Cheese prep'
+    fireEvent.change(prepSelect, { target: { value: 'p1' } });
+
+    // Emitted groups must carry preparationId: 'p1' on the option
+    const emitted = lastCall(onChange);
+    expect(emitted[0].options[0].preparationId).toBe('p1');
+    // Other option fields must be preserved
+    expect(emitted[0].options[0].label).toBe('Cheese');
+    expect(emitted[0].options[0].priceAdjust).toBe(30);
+  });
+
+  it('does NOT render a "links to prep" select when preparations prop is empty (default)', () => {
+    const onChange = vi.fn();
+    const initialGroups = [{
+      id: 'g1',
+      name: 'Extras',
+      required: false,
+      min: 0,
+      max: 1,
+      options: [{ id: 'o1', label: 'Cheese', priceAdjust: 30 }],
+    }];
+    render(<Wrapper initialValue={initialGroups} onChangeSpy={onChange} />);
+
+    // No prep select must appear when preparations is empty
+    expect(screen.queryByLabelText('links to prep')).toBeNull();
   });
 });
