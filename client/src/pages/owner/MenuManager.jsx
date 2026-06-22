@@ -469,6 +469,20 @@ export default function MenuManager() {
       .catch(() => setError('Reset failed'));
   };
 
+  const handleToggleTodaysSpecial = (item) => {
+    const next = !item.isTodaysSpecial;
+    // Optimistic update
+    setItems((prev) => prev.map((i) => i._id === item._id ? { ...i, isTodaysSpecial: next } : i));
+    axios
+      .patch(`/restaurants/${restaurantId}/menu/items/${item._id}`, { isTodaysSpecial: next })
+      .then(() => { fetchItems(); })
+      .catch(() => {
+        // Roll back optimistic update
+        setItems((prev) => prev.map((i) => i._id === item._id ? { ...i, isTodaysSpecial: item.isTodaysSpecial } : i));
+        setError('Update failed');
+      });
+  };
+
   const handleDelete = (itemId) => {
     if (deleteConfirmId !== itemId) {
       setDeleteConfirmId(itemId);
@@ -1515,7 +1529,7 @@ export default function MenuManager() {
                           : `₹${item.price}`}
                       </td>
                       <td className="px-4 py-3">
-                        <div className="flex flex-wrap gap-1">
+                        <div className="flex flex-wrap items-center gap-1">
                           {item.isVeg !== false ? <Badge variant="success">Veg</Badge> : <Badge variant="neutral">Non-veg</Badge>}
                           {item.isTodaysSpecial && <Badge variant="warning">{labels.todaysSpecial}</Badge>}
                           {item.isChefSpecial && <Badge variant="info">{labels.chefSpecial}</Badge>}
@@ -1526,6 +1540,33 @@ export default function MenuManager() {
                           )}
                           {item.isManualBestseller && <Badge variant="neutral">Bestseller</Badge>}
                           {item.spiceLevel && item.spiceLevel !== 'none' && <Badge variant="neutral">{item.spiceLevel}</Badge>}
+                          <button
+                            type="button"
+                            aria-label="Toggle today's special"
+                            aria-pressed={!!item.isTodaysSpecial}
+                            onClick={() => handleToggleTodaysSpecial(item)}
+                            title={item.isTodaysSpecial ? `Remove ${labels.todaysSpecial}` : `Mark as ${labels.todaysSpecial}`}
+                            className={`inline-flex items-center justify-center rounded p-1 transition-colors focus:outline-none focus:ring-2 focus:ring-amber-400 focus:ring-offset-1 ${
+                              item.isTodaysSpecial
+                                ? 'text-amber-500 hover:text-amber-600 hover:bg-amber-50'
+                                : 'text-gray-300 hover:text-amber-400 hover:bg-amber-50'
+                            }`}
+                            style={{ minWidth: 28, minHeight: 28 }}
+                          >
+                            <svg
+                              width="16"
+                              height="16"
+                              viewBox="0 0 24 24"
+                              fill={item.isTodaysSpecial ? 'currentColor' : 'none'}
+                              stroke="currentColor"
+                              strokeWidth="1.8"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                            >
+                              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                            </svg>
+                          </button>
                         </div>
                       </td>
                       <td className="px-4 py-3">
