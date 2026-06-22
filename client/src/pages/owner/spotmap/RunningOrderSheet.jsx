@@ -1,12 +1,160 @@
 import { useState } from 'react';
 import { statusColor } from './useSpotMapData.js';
 import { PlusIcon, ReceiptIcon, XIcon } from './spotIcons.jsx';
-import { cancelOrder as cancelOrderApi } from '../../../api/orders.js';
+import { cancelOrder as cancelOrderApi, voidOrderItem } from '../../../api/orders.js';
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
 
+// Reason options mirror OrderDetailDrawer — keep in sync with server enum.
+const VOID_REASONS = [
+  { value: 'cancelled',          label: 'Cancelled' },
+  { value: 'wrong_qty',          label: 'Wrong quantity' },
+  { value: 'wrong_price',        label: 'Wrong price' },
+  { value: 'customer_complaint', label: 'Customer complaint' },
+  { value: 'other',              label: 'Other' },
+];
+
 /**
- * Cancel confirmation modal.
+ * VoidItemForm — inline reason + optional note + optional password.
+ *
+ * ui-ux-pro-max guidance applied:
+ *   - Progressive disclosure: expands inline rather than opening a modal (§8)
+ *   - Destructive action in red, visually separated from primary CTA (§8 destructive-emphasis)
+ *   - Password revealed proactively for settled orders; reactively on 403 (§8 progressive-disclosure)
+ *   - Touch targets min 44px (§2 touch-target-size)
+ *   - No emoji — inline SVG only (§4 no-emoji-icons)
+ */
+function VoidItemForm({ item, isSettled, restaurantId, onSuccess, onCancel }) {
+  const [reason,       setReason]       = useState('cancelled');
+  const [note,         setNote]         = useState('');
+  const [password,     setPassword]     = useState('');
+  const [loading,      setLoading]      = useState(false);
+  const [error,        setError]        = useState('');
+  // needsPassword starts true for proactively-known settled orders;
+  // flips true reactively when server responds 403 (session-settled case).
+  const [needsPassword, setNeedsPassword] = useState(isSettled);
+
+  async function handleConfirm() {
+    setError('');
+    if (needsPassword && !password.trim()) {
+      setError('Password is required for settled orders.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const result = await voidOrderItem(restaurantId, item.orderId, item.itemId, {
+        reason,
+        reasonNote: note.trim() || undefined,
+        password:   needsPassword ? password : undefined,
+      });
+      onSuccess(result);
+    } catch (err) {
+      const status  = err?.response?.status;
+      const message = err?.response?.data?.error || '';
+      if (status === 403) {
+        // Server says password required (order is session-settled).
+        setNeedsPassword(true);
+        setError('This order is settled — enter your password to cancel the item.');
+      } else if (status === 401 && needsPassword) {
+        setError(message || 'Incorrect password. Please try again.');
+      } else {
+        setError(message || 'Failed to cancel item. Try again.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const inputCls =
+    'w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 ' +
+    'placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-red-300';
+
+  return (
+    <div className="mt-1 mb-1 space-y-2 rounded-xl bg-red-50 px-3 py-3">
+      {/* Reason select */}
+      <div>
+        <label
+          htmlFor={`void-reason-${item.itemId}`}
+          className="mb-1 block text-xs font-medium text-gray-500"
+        >
+          Reason
+        </label>
+        <select
+          id={`void-reason-${item.itemId}`}
+          aria-label="Reason"
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          className={inputCls}
+          style={{ minHeight: 40 }}
+        >
+          {VOID_REASONS.map((r) => (
+            <option key={r.value} value={r.value}>{r.label}</option>
+          ))}
+        </select>
+      </div>
+
+      {/* Optional note */}
+      <input
+        type="text"
+        aria-label="Cancellation note"
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        placeholder="Note (optional)"
+        className={inputCls}
+        style={{ minHeight: 40 }}
+      />
+
+      {/* Password — proactive for settled, reactive on 403 */}
+      {needsPassword && (
+        <div>
+          <label
+            htmlFor={`void-pw-${item.itemId}`}
+            className="mb-1 block text-xs font-medium text-gray-500"
+          >
+            Password
+          </label>
+          <input
+            id={`void-pw-${item.itemId}`}
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Your account password"
+            className={inputCls}
+            style={{ minHeight: 40 }}
+            autoComplete="current-password"
+          />
+        </div>
+      )}
+
+      {error && (
+        <p className="text-xs text-red-600" role="alert">{error}</p>
+      )}
+
+      <div className="flex gap-2">
+        <button
+          onClick={handleConfirm}
+          disabled={loading}
+          aria-label="Confirm cancel"
+          className="flex-1 rounded-full bg-red-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-700 disabled:opacity-50"
+          style={{ minHeight: 40 }}
+        >
+          {loading ? 'Cancelling…' : 'Confirm cancel'}
+        </button>
+        <button
+          onClick={onCancel}
+          disabled={loading}
+          className="rounded-full bg-black/[0.06] px-4 py-2 text-sm text-gray-700 transition hover:bg-black/[0.11] disabled:opacity-50"
+          style={{ minHeight: 40 }}
+        >
+          Keep
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Cancel confirmation modal (whole-order cancel).
  *
  * - Unsettled: shows reason textarea + "Confirm cancel" — no password field.
  * - Settled: adds a "Password" field (required by server) before allowing confirm.
@@ -130,24 +278,31 @@ function CancelModal({ settled, onConfirm, onDismiss, busy }) {
  *   onBill        — () => void   — open bill/settle flow
  *   onClose       — () => void   — dismiss this sheet
  *
- * items[] shape: [{ name, quantity, price, lineTotal }]
- * If table.items is absent/empty we fall back to showing only the running total row.
+ * items[] shape (enriched by SpotMapPage bill fetch):
+ *   [{ name, quantity, price, lineTotal, orderId, itemId, voided }]
  *
- * Cancel flow:
- *   - Shows "Cancel order" text link at the bottom.
- *   - Unsettled (sessionPaymentStatus !== 'paid'): confirm modal without password.
- *   - Settled (sessionPaymentStatus === 'paid'): confirm modal WITH password field.
- *   - On confirm: POST /restaurants/:rid/orders/:orderId/cancel
- *   - On success: calls onClose (parent refreshes).
+ * Per-item Cancel flow:
+ *   - Inline × button per non-voided line → VoidItemForm expands inline.
+ *   - Unsettled: no password needed upfront; 403-reactive reveal if session settled.
+ *   - Settled (sessionPaymentStatus === 'paid'): password shown proactively.
+ *   - On success: calls onClose (parent refreshes and re-fetches bill).
+ *   - Voided lines: struck-through, no Cancel control.
+ *
+ * Cancel-order flow (whole order):
+ *   - "Cancel order" link at bottom → CancelModal.
+ *   - Settled orders require password.
+ *   - On success: calls onClose.
  */
 export default function RunningOrderSheet({ table, restaurantId, onAddItems, onBill, onClose }) {
   const c = statusColor(table.status);
-  const [showCancel, setShowCancel] = useState(false);
-  const [cancelBusy, setCancelBusy] = useState(false);
+  const [showCancel,  setShowCancel]  = useState(false);
+  const [cancelBusy,  setCancelBusy]  = useState(false);
   const [cancelError, setCancelError] = useState('');
+  // Which item's VoidItemForm is currently open (by itemId). Only one at a time.
+  const [voidingItemId, setVoidingItemId] = useState(null);
 
   const settled = table.sessionPaymentStatus === 'paid';
-  const items = Array.isArray(table.items) ? table.items : [];
+  const items   = Array.isArray(table.items) ? table.items : [];
   const grandTotal = table.runningTotal;
 
   async function handleConfirmCancel({ reason, password }) {
@@ -164,6 +319,15 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
       setCancelBusy(false);
     }
   }
+
+  function handleVoidSuccess() {
+    setVoidingItemId(null);
+    // Close sheet — parent (SpotMapPage) re-fetches the bill on next open.
+    onClose();
+  }
+
+  // Determine whether each item has orderId + itemId so Cancel is available.
+  const hasIds = (item) => Boolean(item.orderId && item.itemId);
 
   return (
     <>
@@ -198,19 +362,62 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
           <div className="px-4 pt-3 pb-1">
             {items.length > 0 ? (
               <ul aria-label="Order items">
-                {items.map((item, i) => (
-                  <li
-                    key={i}
-                    className="flex justify-between items-center py-1.5 border-b border-slate-100 last:border-0"
-                  >
-                    <span className="text-sm text-gray-900">
-                      {item.quantity} &times; {item.name}
-                    </span>
-                    <span className="text-sm text-slate-500 tabular-nums">
-                      {rupee(item.lineTotal ?? item.quantity * item.price)}
-                    </span>
-                  </li>
-                ))}
+                {items.map((item, i) => {
+                  const voided   = item.voided === true;
+                  const isVoiding = hasIds(item) && voidingItemId === item.itemId;
+
+                  return (
+                    <li
+                      key={item.itemId ?? i}
+                      className="border-b border-slate-100 last:border-0"
+                    >
+                      {/* Item row */}
+                      <div className="flex justify-between items-center py-1.5">
+                        <span
+                          className={`text-sm flex-1 ${voided ? 'line-through text-gray-400' : 'text-gray-900'}`}
+                        >
+                          {item.quantity} &times; {item.name}
+                          {voided && (
+                            <span className="ml-2 text-xs font-semibold text-gray-400 not-italic">Voided</span>
+                          )}
+                        </span>
+                        <div className="flex items-center gap-2 ml-2">
+                          <span className={`text-sm tabular-nums ${voided ? 'line-through text-gray-400' : 'text-slate-500'}`}>
+                            {rupee(item.lineTotal ?? item.quantity * item.price)}
+                          </span>
+                          {/* Cancel button — only for non-voided items that have ids */}
+                          {!voided && hasIds(item) && (
+                            <button
+                              aria-label="Cancel item"
+                              onClick={() =>
+                                setVoidingItemId(isVoiding ? null : item.itemId)
+                              }
+                              className={`p-1 rounded-lg transition-colors ${
+                                isVoiding
+                                  ? 'text-red-600 bg-red-50 hover:bg-red-100'
+                                  : 'text-gray-400 hover:text-red-500 hover:bg-red-50'
+                              }`}
+                              style={{ minWidth: 32, minHeight: 32 }}
+                            >
+                              <XIcon className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Inline void form — appears below the row */}
+                      {isVoiding && (
+                        <VoidItemForm
+                          item={item}
+                          isSettled={settled}
+                          restaurantId={restaurantId}
+                          onSuccess={handleVoidSuccess}
+                          onCancel={() => setVoidingItemId(null)}
+                        />
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             ) : null}
 

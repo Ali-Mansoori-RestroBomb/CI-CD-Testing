@@ -122,10 +122,13 @@ export default function SpotMapPage() {
         if (cancelled) return;
         const items = (data?.orders ?? []).flatMap((o) =>
           (o.items ?? []).map((item) => ({
-            name: item.name,
+            name:     item.name,
             quantity: item.quantity,
-            price: item.price,
+            price:    item.price,
             lineTotal: item.quantity * item.price,
+            orderId:  o._id,
+            itemId:   item._id,
+            voided:   item.billAdjustment?.voided === true,
           }))
         );
         setSheetItems(items);
