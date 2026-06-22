@@ -118,6 +118,16 @@ const RestaurantSchema = new Schema(
         ],
         default: undefined,
       },
+      operatingHours: {
+        type: [{
+          dayOfWeek: { type: Number, min: 0, max: 6, required: true },
+          opens: { type: String, required: true },
+          closes: { type: String, required: true },
+          closed: { type: Boolean, default: false },
+        }],
+        default: undefined,
+      },
+      businessDayStart: { type: String, default: '00:00' },
       whatsappOrderAlerts: { type: Boolean, default: false },
       kitchen: {
         railModeEnabled: { type: Boolean, default: false },
