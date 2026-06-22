@@ -32,9 +32,14 @@ import {
   IconSupport,
   IconLaunchpad,
   IconBrain,
+  IconReports,
+  IconExpenses,
+  IconCustomers,
+  IconAggregator,
+  IconConnect,
 } from '../icons/index.jsx';
 
-const ICON_MAP = {
+export const ICON_MAP = {
   '/dashboard': IconDashboard,
   '/analytics': IconChart,
   '/menu': IconMenu,
@@ -70,6 +75,11 @@ const ICON_MAP = {
   '/menu-doctor': IconMenuDoctor,
   '/support': IconSupport,
   '/launchpad': IconLaunchpad,
+  '/reports': IconReports,
+  '/expenses': IconExpenses,
+  '/customers': IconCustomers,
+  '/aggregator': IconAggregator,
+  '/connect/import': IconConnect,
   // Superadmin
   '/superadmin': IconDashboard,
   '/superadmin/restaurants': IconShoppingBag,
