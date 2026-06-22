@@ -168,6 +168,7 @@ export default function ExpenseReportPage() {
             <input
               type="date"
               value={from}
+              max={today()}
               onChange={(e) => setFrom(e.target.value)}
               className="border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
             />
@@ -175,6 +176,8 @@ export default function ExpenseReportPage() {
             <input
               type="date"
               value={to}
+              min={from || undefined}
+              max={today()}
               onChange={(e) => setTo(e.target.value)}
               className="border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
             />

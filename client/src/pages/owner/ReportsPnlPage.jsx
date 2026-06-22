@@ -60,9 +60,9 @@ export default function ReportsPnlPage() {
         ))}
         {preset === 'custom' && (
           <span className="flex items-center gap-1 text-sm">
-            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="border rounded px-2 py-1" />
+            <input type="date" value={from} max={ymd(new Date())} onChange={(e) => setFrom(e.target.value)} className="border rounded px-2 py-1" />
             <span>to</span>
-            <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="border rounded px-2 py-1" />
+            <input type="date" value={to} min={from || undefined} max={ymd(new Date())} onChange={(e) => setTo(e.target.value)} className="border rounded px-2 py-1" />
           </span>
         )}
       </div>

@@ -132,12 +132,15 @@ export default function ReportsGstPage() {
             <input
               type="date"
               value={from}
+              max={ymd(new Date())}
               onChange={(e) => setFrom(e.target.value)}
               className="rounded border border-gray-300 px-3 py-2 text-sm"
             />
             <input
               type="date"
               value={to}
+              min={from || undefined}
+              max={ymd(new Date())}
               onChange={(e) => setTo(e.target.value)}
               className="rounded border border-gray-300 px-3 py-2 text-sm"
             />
