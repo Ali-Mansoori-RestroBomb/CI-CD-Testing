@@ -280,3 +280,111 @@ describe('SettleSheet', () => {
     );
   });
 });
+
+// ─── mode="cart" / mode="order" tests ────────────────────────────────────────
+
+const cartLineItems = [
+  { name: 'Espresso', quantity: 2, price: 80 },
+  { name: 'Croissant', quantity: 1, price: 90 },
+];
+const cartTotal = 250; // 2*80 + 90
+
+const cartProps = {
+  restaurantId: 'r1',
+  table: { tableId: 'tbl1', tableNumber: 3 },
+  mode: 'cart',
+  lineItems: cartLineItems,
+  total: cartTotal,
+  discounts: discountPresets,
+  upiId: 'owner@upi',
+  primaryLabel: 'Pay & punch',
+  onConfirm: vi.fn(),
+  onClose: vi.fn(),
+};
+
+describe('SettleSheet mode="cart"', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('renders total from props, not a fetch', async () => {
+    render(<SettleSheet {...cartProps} />);
+    // Total should appear
+    expect(screen.getAllByText(/₹250/).length).toBeGreaterThanOrEqual(1);
+    // Line items appear
+    expect(screen.getByText(/Espresso/)).toBeInTheDocument();
+    expect(screen.getByText(/Croissant/)).toBeInTheDocument();
+  });
+
+  it('shows custom primaryLabel on the primary button', () => {
+    render(<SettleSheet {...cartProps} />);
+    expect(screen.getByRole('button', { name: /pay & punch/i })).toBeInTheDocument();
+  });
+
+  it('payment chips all render (cash/upi/card/split)', () => {
+    render(<SettleSheet {...cartProps} />);
+    expect(screen.getByRole('button', { name: /^cash$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^upi$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^card$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^split$/i })).toBeInTheDocument();
+  });
+
+  it('primary button click with cash selected calls onConfirm({ paymentMethod: "cash" })', async () => {
+    const onConfirm = vi.fn();
+    render(<SettleSheet {...cartProps} onConfirm={onConfirm} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /pay & punch/i }));
+
+    await waitFor(() =>
+      expect(onConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({ paymentMethod: 'cash' }),
+        null // manualDiscount — no discount selected, starts null
+      )
+    );
+    // Axios must NOT have been called for bill-done
+    expect(axios.post).not.toHaveBeenCalledWith(
+      expect.stringContaining('bill-done'),
+      expect.anything()
+    );
+  });
+
+  it('primary button with balanced split calls onConfirm({ paymentSplits: [...] })', async () => {
+    const onConfirm = vi.fn();
+    render(<SettleSheet {...cartProps} onConfirm={onConfirm} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /^split$/i }));
+
+    const amountInputs = screen.getAllByRole('spinbutton');
+    fireEvent.change(amountInputs[0], { target: { value: '160' } });
+    fireEvent.change(amountInputs[1], { target: { value: '90' } });
+
+    const primaryBtn = screen.getByRole('button', { name: /pay & punch/i });
+    await waitFor(() => expect(primaryBtn).not.toBeDisabled());
+    fireEvent.click(primaryBtn);
+
+    await waitFor(() =>
+      expect(onConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          paymentSplits: expect.arrayContaining([
+            expect.objectContaining({ amount: 160 }),
+            expect.objectContaining({ amount: 90 }),
+          ]),
+        }),
+        null // manualDiscount — no discount applied in this test
+      )
+    );
+  });
+
+  it('does NOT call axios /bill or /bill-done in cart mode', async () => {
+    const onConfirm = vi.fn();
+    render(<SettleSheet {...cartProps} onConfirm={onConfirm} />);
+    fireEvent.click(screen.getByRole('button', { name: /pay & punch/i }));
+
+    await waitFor(() => expect(onConfirm).toHaveBeenCalled());
+    // No GET /bill fetch
+    expect(axios.get).not.toHaveBeenCalled();
+    // No POST /bill-done
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+});

@@ -10,15 +10,24 @@
 //     the UI renders the picker but charges are applied at order-punch time via ItemGridCart.
 //     See report: fp-task-E6-report.md § "Misc charge apply decision".
 //
-// Props:
+// Props (shared):
 //   restaurantId  string
 //   table         { tableId, tableNumber }
-//   bill          billPayload from GET /restaurants/:rid/tables/:tableId/bill
 //   discounts     [{ name, type, value, maxAmount? }]  — presets
 //   charges       [{ name, type, value, enabled? }]    — misc charge presets (display-only)
 //   upiId         string | null
-//   onSettled     () => void
 //   onClose       () => void
+//   mode          'session' | 'cart' | 'order'  (default: 'session')
+//
+// mode === 'session' (default):
+//   bill          billPayload from GET /restaurants/:rid/tables/:tableId/bill  (may be null → self-fetch)
+//   onSettled     () => void
+//
+// mode === 'cart' | 'order':
+//   lineItems     [{ name, quantity, price }]
+//   total         number
+//   primaryLabel  string  (default: "Settle & print bill")
+//   onConfirm     ({ paymentMethod } | { paymentSplits }, manualDiscount) => void
 
 import { useState, useMemo, useCallback, useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -157,17 +166,27 @@ function SplitRow({ row, idx, grandTotal, onChange, onRemove, canRemove }) {
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function SettleSheet({
+  // shared
   restaurantId,
   table,
-  bill: initialBill,
   discounts = [],
   charges = [],
   upiId,
-  onSettled,
   onClose,
+  mode = 'session',
+  // session-only
+  bill: initialBill,
+  onSettled,
+  // cart/order-only
+  lineItems,
+  total: propTotal,
+  primaryLabel = 'Settle & print bill',
+  onConfirm,
 }) {
-  // Live bill — refreshed after discount/charge apply
-  const [bill, setBill] = useState(initialBill);
+  const isSession = mode === 'session';
+
+  // Live bill — refreshed after discount/charge apply (session only)
+  const [bill, setBill] = useState(isSession ? initialBill : null);
   const [picker, setPicker] = useState(null); // 'discount' | 'charge' | null
   const [payMode, setPayMode] = useState('cash'); // 'cash' | 'upi' | 'card' | 'split'
   const [splitRows, setSplitRows] = useState([
@@ -177,28 +196,32 @@ export default function SettleSheet({
   const [settling, setSettling] = useState(false);
   const [error, setError] = useState('');
   const [applyingDiscount, setApplyingDiscount] = useState(false);
+  // cart/order mode: track manual discount selection for onConfirm
+  const [manualDiscount, setManualDiscount] = useState(null);
   // Customer-detail capture at settle time (when none was taken at order time)
   const [showCustForm, setShowCustForm] = useState(false);
   const [custName, setCustName] = useState('');
   const [custPhone, setCustPhone] = useState('');
   const [savingCust, setSavingCust] = useState(false);
 
-  const grandTotal = bill?.grandTotal ?? 0;
-  const breakdown = bill?.billBreakdown ?? {};
+  // Derived totals differ by mode
+  const grandTotal = isSession ? (bill?.grandTotal ?? 0) : (propTotal ?? 0);
+  const breakdown = isSession ? (bill?.billBreakdown ?? {}) : {};
 
-  // ── Refetch bill ────────────────────────────────────────────────────────────
+  // ── Refetch bill (session-only) ─────────────────────────────────────────────
   const refetchBill = useCallback(async () => {
+    if (!isSession) return;
     try {
       const { data } = await axios.get(`/restaurants/${restaurantId}/tables/${table.tableId}/bill`);
       setBill(data);
     } catch {
       // Ignore — user sees stale total until next action
     }
-  }, [restaurantId, table.tableId]);
+  }, [isSession, restaurantId, table.tableId]);
 
-  // ── Mount fetch — parent passes bill={null}; self-populate on open ──────────
+  // ── Mount fetch — parent passes bill={null}; self-populate on open (session) ─
   useEffect(() => {
-    if (!initialBill) {
+    if (isSession && !initialBill) {
       refetchBill();
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -209,14 +232,19 @@ export default function SettleSheet({
     setApplyingDiscount(true);
     setError('');
     try {
-      await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/discount`, {
-        name: preset.name,
-        type: preset.type,
-        value: preset.value,
-        ...(preset.maxAmount != null ? { maxAmount: preset.maxAmount } : {}),
-      });
-      // POST returns { ok, manualDiscount } — always refetch for live breakdown
-      await refetchBill();
+      if (isSession) {
+        await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/discount`, {
+          name: preset.name,
+          type: preset.type,
+          value: preset.value,
+          ...(preset.maxAmount != null ? { maxAmount: preset.maxAmount } : {}),
+        });
+        // POST returns { ok, manualDiscount } — always refetch for live breakdown
+        await refetchBill();
+      } else {
+        // cart/order mode: store locally for onConfirm, no server call
+        setManualDiscount(preset);
+      }
     } catch (e) {
       setError(e?.response?.data?.error || 'Failed to apply discount');
     } finally {
@@ -262,7 +290,7 @@ export default function SettleSheet({
     setSplitRows((rows) => rows.filter((_, i) => i !== idx));
   }
 
-  // ── Settle & print ──────────────────────────────────────────────────────────
+  // ── Primary action ──────────────────────────────────────────────────────────
   const canSettle = payMode !== 'split' || splitBalanced;
 
   async function handleSettle() {
@@ -281,8 +309,14 @@ export default function SettleSheet({
       } else {
         body = { paymentMethod: payMode };
       }
-      await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/bill-done`, body);
-      onSettled?.();
+
+      if (isSession) {
+        await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/bill-done`, body);
+        onSettled?.();
+      } else {
+        // cart/order mode: hand off to parent; no HTTP call here
+        onConfirm?.(body, manualDiscount);
+      }
     } catch (e) {
       setError(e?.response?.data?.error || 'Failed to settle bill');
     } finally {
@@ -384,8 +418,8 @@ export default function SettleSheet({
             {/* Misc charge picker omitted — no session-charge endpoint yet. */}
           </div>
 
-          {/* ── Customer details — collapsible add when none captured ─── */}
-          {!bill?.customerName && !bill?.customerPhone && (
+          {/* ── Customer details — collapsible add when none captured (session only) ─── */}
+          {isSession && !bill?.customerName && !bill?.customerPhone && (
             <div className="px-4 pt-1 pb-1">
               {!showCustForm ? (
                 <button
@@ -446,34 +480,48 @@ export default function SettleSheet({
 
           {/* ── Bill lines ──────────────────────────────────────────── */}
           <div className="px-4 pt-2 pb-1">
-            {/* Items */}
-            {(bill?.orders ?? []).flatMap((o) => o.items ?? []).map((item, i) => (
-              <div key={i} className="flex justify-between py-1 border-b border-gray-50">
-                <span className="text-sm text-gray-700">
-                  {item.quantity} × {item.name}
-                </span>
-                <span className="text-sm text-gray-700 tabular-nums">
-                  {rupee(item.quantity * item.price)}
-                </span>
+            {/* Items — session: flattened from bill.orders; cart/order: from lineItems prop */}
+            {isSession
+              ? (bill?.orders ?? []).flatMap((o) => o.items ?? []).map((item, i) => (
+                  <div key={i} className="flex justify-between py-1 border-b border-gray-50">
+                    <span className="text-sm text-gray-700">
+                      {item.quantity} × {item.name}
+                    </span>
+                    <span className="text-sm text-gray-700 tabular-nums">
+                      {rupee(item.quantity * item.price)}
+                    </span>
+                  </div>
+                ))
+              : (lineItems ?? []).map((item, i) => (
+                  <div key={i} className="flex justify-between py-1 border-b border-gray-50">
+                    <span className="text-sm text-gray-700">
+                      {item.quantity} × {item.name}
+                    </span>
+                    <span className="text-sm text-gray-700 tabular-nums">
+                      {rupee(item.quantity * item.price)}
+                    </span>
+                  </div>
+                ))
+            }
+
+            {/* Subtotal (session-only; cart shows total directly) */}
+            {isSession && (
+              <div className="flex justify-between py-1.5 mt-1">
+                <span className="text-xs text-gray-500">Subtotal</span>
+                <span className="text-xs text-gray-500 tabular-nums">{rupee(breakdown.rawSubtotal)}</span>
               </div>
-            ))}
+            )}
 
-            {/* Subtotal */}
-            <div className="flex justify-between py-1.5 mt-1">
-              <span className="text-xs text-gray-500">Subtotal</span>
-              <span className="text-xs text-gray-500 tabular-nums">{rupee(breakdown.rawSubtotal)}</span>
-            </div>
-
-            {/* Offer discount */}
-            {breakdown.offerDiscountTotal > 0 && (
+            {/* Offer discount (session-only) */}
+            {isSession && breakdown.offerDiscountTotal > 0 && (
               <div className="flex justify-between py-0.5">
                 <span className="text-xs text-green-700">Offer discount</span>
                 <span className="text-xs text-green-700 tabular-nums">−{rupee(breakdown.offerDiscountTotal)}</span>
               </div>
             )}
 
-            {/* Manual discount */}
-            {breakdown.manualDiscountAmount > 0 && (
+            {/* Manual discount — session: from breakdown; cart/order: from local state */}
+            {isSession && breakdown.manualDiscountAmount > 0 && (
               <div className="flex justify-between py-0.5">
                 <span className="text-xs text-green-700">
                   Discount{bill?.manualDiscount?.presetName ? ` (${bill.manualDiscount.presetName})` : ''}
@@ -481,17 +529,24 @@ export default function SettleSheet({
                 <span className="text-xs text-green-700 tabular-nums">−{rupee(breakdown.manualDiscountAmount)}</span>
               </div>
             )}
+            {!isSession && manualDiscount && (
+              <div className="flex justify-between py-0.5">
+                <span className="text-xs text-green-700">
+                  Discount{manualDiscount.name ? ` (${manualDiscount.name})` : ''}
+                </span>
+              </div>
+            )}
 
-            {/* Charges */}
-            {(breakdown.charges ?? []).map((c, i) => (
+            {/* Charges (session-only) */}
+            {isSession && (breakdown.charges ?? []).map((c, i) => (
               <div key={i} className="flex justify-between py-0.5">
                 <span className="text-xs text-gray-600">{c.name}</span>
                 <span className="text-xs text-gray-600 tabular-nums">+{rupee(c.amount)}</span>
               </div>
             ))}
 
-            {/* GST */}
-            {breakdown.totalTax > 0 && (
+            {/* GST (session-only) */}
+            {isSession && breakdown.totalTax > 0 && (
               <div className="flex justify-between py-0.5">
                 <span className="text-xs text-gray-500">
                   GST ({breakdown.cgstPercent}% CGST + {breakdown.sgstPercent}% SGST)
@@ -500,8 +555,8 @@ export default function SettleSheet({
               </div>
             )}
 
-            {/* Round-off */}
-            {breakdown.roundOff !== 0 && breakdown.roundOff != null && (
+            {/* Round-off (session-only) */}
+            {isSession && breakdown.roundOff !== 0 && breakdown.roundOff != null && (
               <div className="flex justify-between py-0.5">
                 <span className="text-xs text-gray-400">Round-off</span>
                 <span className="text-xs text-gray-400 tabular-nums">
@@ -608,17 +663,17 @@ export default function SettleSheet({
 
         </div>{/* end scrollable body */}
 
-        {/* ── Sticky footer: Settle & print bill ──────────────────────── */}
+        {/* ── Sticky footer: primary action ───────────────────────────── */}
         <div className="px-4 pt-2 pb-4 border-t border-gray-100 bg-white">
           <button
             onClick={handleSettle}
             disabled={settling || !canSettle}
-            aria-label="Settle & print bill"
+            aria-label={primaryLabel}
             className="w-full flex items-center justify-center gap-2 bg-green-600 disabled:opacity-50 text-white rounded-xl py-3.5 text-base font-black transition-colors hover:bg-green-700"
             style={{ minHeight: 52 }}
           >
             <PrintIcon className="w-5 h-5" />
-            {settling ? 'Settling…' : 'Settle & print bill'}
+            {settling ? 'Settling…' : primaryLabel}
           </button>
         </div>
       </div>
