@@ -159,7 +159,7 @@ export default function OwnerLayout() {
   if (role === 'cashier' && location.pathname !== '/tables' && location.pathname !== '/table-map' && location.pathname !== '/expenses') {
     return <Navigate to="/tables" replace />;
   }
-  if (role === 'accountant' && !['/reports', '/reports/pnl', '/reports/gst', '/reports/shifts', '/expenses'].includes(location.pathname)) {
+  if (role === 'accountant' && !['/reports', '/reports/pnl', '/reports/gst', '/reports/shifts', '/reports/expenses', '/expenses'].includes(location.pathname)) {
     return <Navigate to="/reports/pnl" replace />;
   }
 

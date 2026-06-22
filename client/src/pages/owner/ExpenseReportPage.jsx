@@ -208,8 +208,8 @@ export default function ExpenseReportPage() {
         </div>
       )}
 
-      {/* ── Grand total hero card ── */}
-      {summary && !loading && (
+      {/* ── Grand total hero card + breakdown sections (only when there is data) ── */}
+      {summary && !loading && grandCount > 0 && (
         <>
           <div className="bg-white rounded-xl border border-gray-200 px-5 py-4 flex items-center justify-between">
             <div>
@@ -268,7 +268,7 @@ export default function ExpenseReportPage() {
       )}
 
       {/* ── Empty state (no data but fetch succeeded) ── */}
-      {summary && !loading && grandTotal === 0 && grandCount === 0 && (
+      {summary && !loading && grandCount === 0 && (
         <p className="text-sm text-gray-400 text-center py-8">No approved expenses found for this period.</p>
       )}
     </div>

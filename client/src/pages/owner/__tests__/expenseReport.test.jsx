@@ -61,4 +61,27 @@ describe('ExpenseReportPage', () => {
     expect(capturedCsv).toContain('300');
     expect(capturedCsv).toContain('200');
   });
+
+  it('zero-data period: shows empty-state message and hides breakdown cards', async () => {
+    const EMPTY_SUMMARY = {
+      total: 0,
+      count: 0,
+      byCategory: [],
+      byMode: {},
+      byType: {},
+      bySpentBy: [],
+    };
+    expensesSummary.mockResolvedValue({ data: EMPTY_SUMMARY });
+
+    render(<ExpenseReportPage />);
+    await waitFor(() =>
+      expect(screen.getByText(/no approved expenses found for this period/i)).toBeInTheDocument()
+    );
+
+    expect(screen.queryByText(/by category/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/by payment mode/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/by type/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/top spenders/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/total expenses/i)).not.toBeInTheDocument();
+  });
 });
