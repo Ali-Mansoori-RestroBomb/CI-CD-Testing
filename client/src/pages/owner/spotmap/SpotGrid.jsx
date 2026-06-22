@@ -65,8 +65,17 @@ export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot
                   background: c.tint,
                 }}
               >
-                <div className="text-[22px] font-black text-gray-900">{t.tableNumber}</div>
-                <div className="text-xs font-bold" style={{ color: c.text }}>{c.label.toUpperCase()}</div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[22px] font-black text-gray-900 leading-none">{t.tableNumber}</span>
+                  <span
+                    className={`text-[9px] font-black px-1.5 py-0.5 rounded leading-none ${
+                      t.isAc ? 'bg-sky-100 text-sky-700' : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    {t.isAc ? 'AC' : 'NON-AC'}
+                  </span>
+                </div>
+                <div className="text-xs font-bold mt-0.5" style={{ color: c.text }}>{c.label.toUpperCase()}</div>
                 {occupied && t.runningTotal != null && (
                   <div className="text-xs text-gray-600 mt-0.5">&#8377;{Math.round(Number(t.runningTotal) || 0)}</div>
                 )}

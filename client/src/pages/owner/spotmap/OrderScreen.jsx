@@ -441,7 +441,7 @@ export default function OrderScreen({
           </div>
 
           {/* Item grid — 2 cols narrow → 3 md → 4 lg → 5 xl (more cols = squarer, denser tiles) */}
-          <div className="flex-1 min-h-0 overflow-y-auto p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 content-start">
+          <div className="flex-1 min-h-0 overflow-y-auto p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 content-start items-start auto-rows-max">
             {shown.length === 0 && (
               <div className="col-span-2 md:col-span-3 lg:col-span-4 xl:col-span-5 text-sm text-slate-400 py-8 text-center">
                 No items

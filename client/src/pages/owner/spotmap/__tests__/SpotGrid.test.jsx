@@ -37,6 +37,16 @@ describe('SpotGrid', () => {
     expect(onOpenParked).toHaveBeenCalled();
   });
 
+  it('marks AC and Non-AC spots', () => {
+    const mixed = [
+      { tableId: 'a1', tableNumber: 11, status: 'free', isAc: true },
+      { tableId: 'a2', tableNumber: 12, status: 'free', isAc: false },
+    ];
+    render(<SpotGrid tables={mixed} parkedCount={0} onTapSpot={() => {}} onAddSpot={() => {}} onOpenParked={() => {}} />);
+    expect(screen.getByText('AC')).toBeInTheDocument();
+    expect(screen.getByText('NON-AC')).toBeInTheDocument();
+  });
+
   it('a free spot shows a delete control that calls onDeleteSpot', () => {
     const onDeleteSpot = vi.fn();
     render(<SpotGrid tables={tables} parkedCount={0} onTapSpot={() => {}} onAddSpot={() => {}} onOpenParked={() => {}} onDeleteSpot={onDeleteSpot} />);

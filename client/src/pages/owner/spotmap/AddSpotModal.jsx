@@ -28,6 +28,7 @@ export default function AddSpotModal({ restaurantId, onClose, onCreated }) {
   const [tableNumber, setTableNumber] = useState('');
   const [label, setLabel] = useState('');
   const [capacity, setCapacity] = useState('');
+  const [isAc, setIsAc] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -40,6 +41,7 @@ export default function AddSpotModal({ restaurantId, onClose, onCreated }) {
     try {
       await axios.post(`/restaurants/${restaurantId}/tables`, {
         tableNumber: num,
+        isAc,
         ...(label.trim() ? { label: label.trim() } : {}),
         ...(capacity.trim() ? { capacity: Number(capacity.trim()) } : {}),
       });
@@ -113,7 +115,7 @@ export default function AddSpotModal({ restaurantId, onClose, onCreated }) {
         </div>
 
         {/* Capacity (optional) */}
-        <div className="mb-5">
+        <div className="mb-3">
           <label htmlFor="add-spot-capacity" className="block text-xs font-bold text-gray-700 mb-1">
             Capacity <span className="text-gray-400 font-normal">(optional)</span>
           </label>
@@ -127,6 +129,29 @@ export default function AddSpotModal({ restaurantId, onClose, onCreated }) {
             className="w-full border border-gray-300 rounded-xl px-3 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-400"
             style={{ minHeight: 44 }}
           />
+        </div>
+
+        {/* AC / Non-AC */}
+        <div className="mb-5">
+          <span className="block text-xs font-bold text-gray-700 mb-1">Seating</span>
+          <div className="flex bg-gray-100 rounded-xl p-[3px]">
+            <button
+              type="button"
+              onClick={() => setIsAc(false)}
+              aria-pressed={!isAc}
+              className={`flex-1 rounded-[9px] py-2 text-sm font-black transition-colors ${!isAc ? 'bg-white shadow-sm text-gray-900' : 'text-gray-500'}`}
+            >
+              Non-AC
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsAc(true)}
+              aria-pressed={isAc}
+              className={`flex-1 rounded-[9px] py-2 text-sm font-black transition-colors ${isAc ? 'bg-white shadow-sm text-sky-700' : 'text-gray-500'}`}
+            >
+              AC
+            </button>
+          </div>
         </div>
 
         {/* Actions */}

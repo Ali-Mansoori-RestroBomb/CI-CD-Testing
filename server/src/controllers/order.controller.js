@@ -1487,7 +1487,7 @@ export async function getActiveOrdersByTable(req, res, next) {
     const restaurantId = assertRestaurantMatch(req);
     const [restaurant, tables, openSessions, waitlistEntries, learnedAvgDining, smartAvgDining] = await Promise.all([
       Restaurant.findById(restaurantId).select('settings').lean(),
-      Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }).select('_id tableNumber label capacity orderingEnabled tableType floorOrWing').lean(),
+      Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }).select('_id tableNumber label capacity orderingEnabled tableType floorOrWing isAc').lean(),
       TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt payment manualDiscount').lean(),
       WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
       getLearnedAvgDiningMinutes(restaurantId),
@@ -1536,6 +1536,7 @@ export async function getActiveOrdersByTable(req, res, next) {
             orderingEnabled: table.orderingEnabled !== false,
             tableType: table.tableType || 'dine_in',
             floorOrWing: table.floorOrWing,
+            isAc: !!table.isAc,
             status: pendingRoomOrder ? 'pending_captain' : 'free',
             orderId: pendingRoomOrder?._id ?? null,
             orderNumber: pendingRoomOrder?.orderNumber ?? null,
@@ -1577,6 +1578,7 @@ export async function getActiveOrdersByTable(req, res, next) {
           orderingEnabled: table.orderingEnabled !== false,
           tableType: table.tableType || 'dine_in',
           floorOrWing: table.floorOrWing,
+          isAc: !!table.isAc,
           status,
           orderId: latestOrder?._id,
           orderNumber: latestOrder?.orderNumber,
