@@ -64,7 +64,7 @@ describe('OrderScreen fast-keys (E4)', () => {
     // A qty badge > 0 should now appear — the item is in the cart
     // We verify by checking that the cart total area shows the item
     // (punch button relies on cart.length > 0)
-    const punchBtn = screen.getByRole('button', { name: /punch/i });
+    const punchBtn = screen.getByRole('button', { name: /punch \(pay later\)/i });
     expect(punchBtn).not.toBeDisabled();
   });
 
@@ -136,7 +136,7 @@ describe('OrderScreen fast-keys (E4)', () => {
     customerNameInput.focus();
     keyDown('1');
     // Cart should remain empty — punch button should be disabled
-    const punchBtn = screen.getByRole('button', { name: /punch/i });
+    const punchBtn = screen.getByRole('button', { name: /punch \(pay later\)/i });
     expect(punchBtn).toBeDisabled();
   });
 
@@ -146,7 +146,7 @@ describe('OrderScreen fast-keys (E4)', () => {
     searchInput.focus();
     keyDown('2');
     // Cart still empty
-    const punchBtn = screen.getByRole('button', { name: /punch/i });
+    const punchBtn = screen.getByRole('button', { name: /punch \(pay later\)/i });
     expect(punchBtn).toBeDisabled();
   });
 
@@ -157,7 +157,7 @@ describe('OrderScreen fast-keys (E4)', () => {
     keyDown('1');
     // Burger should appear in cart, not Cappuccino
     // Check that 'Burger' appears in cart column (more than just in the grid)
-    const punchBtn = screen.getByRole('button', { name: /punch/i });
+    const punchBtn = screen.getByRole('button', { name: /punch \(pay later\)/i });
     expect(punchBtn).not.toBeDisabled();
     // Total should be 250 (Burger price), not 180
     expect(document.body.textContent).toContain('250');
@@ -166,7 +166,7 @@ describe('OrderScreen fast-keys (E4)', () => {
   it('"2" adds the second visible item (Burger)', () => {
     renderOS();
     keyDown('2');
-    const punchBtn = screen.getByRole('button', { name: /punch/i });
+    const punchBtn = screen.getByRole('button', { name: /punch \(pay later\)/i });
     expect(punchBtn).not.toBeDisabled();
     expect(document.body.textContent).toContain('250');
   });

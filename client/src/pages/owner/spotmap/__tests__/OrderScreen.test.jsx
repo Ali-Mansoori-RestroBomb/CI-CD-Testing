@@ -1,9 +1,14 @@
 // client/src/pages/owner/spotmap/__tests__/OrderScreen.test.jsx
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('../../../../api/axiosInstance.js', () => ({
   default: { post: vi.fn(() => Promise.resolve({ data: { _id: 'ord1', tokenNumber: 3 } })) },
+}));
+
+// SettleSheet uses qrcode.react — provide a simple stub so it renders without error
+vi.mock('qrcode.react', () => ({
+  QRCodeSVG: ({ value }) => <svg data-testid="upi-qr" data-value={value} />,
 }));
 
 import axios from '../../../../api/axiosInstance.js';
@@ -146,7 +151,8 @@ describe('OrderScreen', () => {
 
     // in takeaway mode, toggle should not be visible, isTakeaway defaults to true
     fireEvent.click(screen.getByText('Cappuccino'));
-    fireEvent.click(screen.getByRole('button', { name: /punch/i }));
+    // Counter uses "Punch (pay later)" for no-payment punch; use exact label
+    fireEvent.click(screen.getByRole('button', { name: /punch \(pay later\)/i }));
 
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
@@ -174,5 +180,139 @@ describe('OrderScreen', () => {
       expect(payload).toHaveProperty('tableId', 't1');
       expect(payload).not.toHaveProperty('isTakeaway');
     });
+  });
+});
+
+// ─── Counter / Pay-&-punch tests ───────────────────────────────────────────────
+
+const DISCOUNTS = [{ name: '10% Off', type: 'percent', value: 10 }];
+const UPI_ID = 'shop@upi';
+
+function renderCounter(overrides = {}) {
+  return render(
+    <OrderScreen
+      restaurantId={RESTAURANT_ID}
+      menu={menu}
+      favorites={favorites}
+      categoryColors={categoryColors}
+      fastOrderMode="both"
+      presetCharges={[]}
+      offers={[]}
+      discounts={DISCOUNTS}
+      upiId={UPI_ID}
+      target={{ label: 'Counter' }} // no tableId → counter
+      onPunched={vi.fn()}
+      onBack={vi.fn()}
+      onHold={vi.fn()}
+      {...overrides}
+    />
+  );
+}
+
+describe('OrderScreen — counter Pay-&-punch footer', () => {
+  beforeEach(() => {
+    axios.post.mockClear();
+  });
+
+  it('shows "Pay & punch" and "Punch (pay later)" buttons for counter target', () => {
+    renderCounter();
+    expect(screen.getByRole('button', { name: /pay & punch/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /punch \(pay later\)/i })).toBeTruthy();
+  });
+
+  it('shows "Skip KOT" toggle for counter target', () => {
+    renderCounter();
+    expect(screen.getByRole('checkbox', { name: /skip kot/i })).toBeTruthy();
+  });
+
+  it('dine-in target does NOT show Pay & punch or Skip KOT toggle', () => {
+    renderOS(); // uses the spot target with tableId
+    expect(screen.queryByRole('button', { name: /pay & punch/i })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: /skip kot/i })).toBeNull();
+  });
+
+  it('"Pay & punch" opens SettleSheet in cart mode', async () => {
+    renderCounter();
+    fireEvent.click(screen.getByText('Cappuccino')); // add to cart
+    // Click Pay & punch in the sidebar (first occurrence since sidebar is rendered for desktop)
+    const payPunchBtns = screen.getAllByRole('button', { name: /pay & punch/i });
+    fireEvent.click(payPunchBtns[0]);
+    // SettleSheet should be visible — it renders as role="dialog"
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy());
+    // The primary CTA in the dialog also has aria-label "Pay & punch"
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('button', { name: /pay & punch/i })).toBeTruthy();
+  });
+
+  it('confirming SettleSheet with cash calls punch endpoint with paymentMethod:cash', async () => {
+    const onPunched = vi.fn();
+    renderCounter({ onPunched });
+    fireEvent.click(screen.getByText('Cappuccino'));
+    // Open settle sheet
+    const payPunchBtns = screen.getAllByRole('button', { name: /pay & punch/i });
+    fireEvent.click(payPunchBtns[0]);
+
+    // SettleSheet opens; Cash is default — click the primary confirm button inside the dialog
+    await waitFor(() => screen.getByRole('dialog'));
+    const dialog = screen.getByRole('dialog');
+    // The primary CTA in SettleSheet has the primaryLabel ("Pay & punch") as aria-label
+    fireEvent.click(within(dialog).getByRole('button', { name: /pay & punch/i }));
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        `/restaurants/${RESTAURANT_ID}/orders/manual`,
+        expect.objectContaining({
+          paymentMethod: 'cash',
+          orderType: 'counter',
+        })
+      )
+    );
+    await waitFor(() => expect(onPunched).toHaveBeenCalled());
+  });
+
+  it('"Punch (pay later)" POSTs without paymentMethod', async () => {
+    const onPunched = vi.fn();
+    renderCounter({ onPunched });
+    fireEvent.click(screen.getByText('Cappuccino'));
+    fireEvent.click(screen.getByRole('button', { name: /punch \(pay later\)/i }));
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        `/restaurants/${RESTAURANT_ID}/orders/manual`,
+        expect.objectContaining({ orderType: 'counter' })
+      )
+    );
+
+    const calls = axios.post.mock.calls;
+    const payload = calls[calls.length - 1][1];
+    expect(payload).not.toHaveProperty('paymentMethod');
+    expect(payload).not.toHaveProperty('paymentSplits');
+    await waitFor(() => expect(onPunched).toHaveBeenCalled());
+  });
+
+  it('toggling Skip KOT then punching sends skipKot:true', async () => {
+    renderCounter();
+    fireEvent.click(screen.getByText('Cappuccino'));
+    fireEvent.click(screen.getByRole('checkbox', { name: /skip kot/i })); // toggle ON
+    fireEvent.click(screen.getByRole('button', { name: /punch \(pay later\)/i }));
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        `/restaurants/${RESTAURANT_ID}/orders/manual`,
+        expect.objectContaining({ skipKot: true })
+      )
+    );
+  });
+
+  it('when Skip KOT is off, skipKot is not sent (or false)', async () => {
+    renderCounter();
+    fireEvent.click(screen.getByText('Cappuccino'));
+    // Do NOT toggle Skip KOT
+    fireEvent.click(screen.getByRole('button', { name: /punch \(pay later\)/i }));
+
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const payload = axios.post.mock.calls[axios.post.mock.calls.length - 1][1];
+    // skipKot should be absent or false
+    expect(payload.skipKot).toBeFalsy();
   });
 });

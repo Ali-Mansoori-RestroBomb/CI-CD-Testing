@@ -28,6 +28,7 @@ import {
   SearchIcon,
   StarIcon,
 } from './spotIcons.jsx';
+import SettleSheet from './SettleSheet.jsx';
 
 /* ── inline SVG helpers ──────────────────────────────────────────────── */
 function BackIcon({ className = 'w-4 h-4' }) {
@@ -84,6 +85,8 @@ function catColour(name, map) {
  *   categoryColors { [categoryName]: string }
  *   fastOrderMode 'both' | 'dine_in' | 'takeaway'
  *   presetCharges  { name, type, value, enabled }[]
+ *   discounts      { name, type, value, maxAmount? }[]  — passed to SettleSheet
+ *   upiId          string | null                        — passed to SettleSheet
  *   offers         { name, description? }[]   — surfaced in offers strip
  *   onPunched(data)
  *   onBack()
@@ -98,6 +101,8 @@ export default function OrderScreen({
   categoryColors = {},
   fastOrderMode = 'both',
   presetCharges = [],
+  discounts = [],
+  upiId,
   offers = [],
   onPunched,
   onBack,
@@ -118,6 +123,10 @@ export default function OrderScreen({
   const [customerPhone, setCustomerPhone] = useState('');
   const [isTakeaway, setIsTakeaway] = useState(fastOrderMode === 'takeaway');
   const [placing, setPlacing] = useState(false);
+  // Counter-only: skip KOT on this punch
+  const [skipKot, setSkipKot] = useState(false);
+  // Counter-only: Pay & punch settle sheet
+  const [showSettleSheet, setShowSettleSheet] = useState(false);
   // E9: controls narrow-viewport slide-up cart sheet
   const [showCartSheet, setShowCartSheet] = useState(false);
 
@@ -286,7 +295,13 @@ export default function OrderScreen({
   }
 
   /* ── actions ───────────────────────────────────────────── */
-  async function punch() {
+
+  /**
+   * Core punch — accepts optional payment fields (counter only) and skipKot.
+   *   paymentFields : { paymentMethod } | { paymentSplits } | {}  (pay later → empty)
+   *   manualDiscount: discount preset | null
+   */
+  async function punchWithPayload({ paymentFields = {}, manualDiscount = null } = {}) {
     if (placing || cart.length === 0) return;
     setPlacing(true);
     try {
@@ -302,6 +317,12 @@ export default function OrderScreen({
       } else {
         payload.orderType = 'counter';
         payload.isTakeaway = isTakeaway;
+        // skipKot flag — counter only
+        if (skipKot) payload.skipKot = true;
+        // payment (Pay & punch path)
+        if (paymentFields.paymentMethod) payload.paymentMethod = paymentFields.paymentMethod;
+        if (paymentFields.paymentSplits) payload.paymentSplits = paymentFields.paymentSplits;
+        if (manualDiscount) payload.manualDiscount = manualDiscount;
       }
       if (captureCustomer && customerName.trim())
         payload.customerName = customerName.trim();
@@ -318,12 +339,23 @@ export default function OrderScreen({
       setCharges([]);
       setCustomerName('');
       setCustomerPhone('');
+      setShowSettleSheet(false);
       onPunched?.(data);
     } catch (e) {
       alert(e?.response?.data?.error || 'Failed to punch order');
     } finally {
       setPlacing(false);
     }
+  }
+
+  /** Dine-in or Punch-pay-later: no payment fields */
+  function punch() {
+    return punchWithPayload();
+  }
+
+  /** Called by SettleSheet onConfirm (Pay & punch path) */
+  function payAndPunch(paymentBody, manualDiscount) {
+    return punchWithPayload({ paymentFields: paymentBody, manualDiscount });
   }
 
   function hold() {
@@ -692,7 +724,7 @@ export default function OrderScreen({
             </div>
           )}
 
-          {/* Footer: toggle + total + Hold + Punch */}
+          {/* Footer: toggle + total + action buttons */}
           <div className="px-3.5 pb-3 pt-2 border-t border-slate-100 shrink-0 mt-2">
             {/* Dine-in / Takeaway toggle */}
             {showToggle && (
@@ -724,25 +756,81 @@ export default function OrderScreen({
               <span className="text-[19px] font-black text-slate-900">{rupee(total)}</span>
             </div>
 
-            {/* Hold + Punch */}
-            <div className="flex gap-2">
-              <button
-                onClick={hold}
-                className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-3 text-[14px] font-black hover:bg-slate-50 transition-colors"
-                aria-label="Hold order"
-              >
-                Hold
-              </button>
-              <button
-                onClick={punch}
-                disabled={placing || cart.length === 0}
-                className="flex-1 bg-blue-600 disabled:opacity-50 text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors"
-                aria-label="Punch order"
-              >
-                <CheckIcon className="w-4 h-4" />
-                {placing ? 'Punching…' : 'Punch'}
-              </button>
-            </div>
+            {!target.tableId ? (
+              /* ── Counter footer: Skip KOT + Pay & punch (primary) + Punch pay-later (secondary) ── */
+              <>
+                {/* Skip KOT toggle — ui-ux-pro-max: visible label, checkbox role, ≥44px row */}
+                <label
+                  className="flex items-center gap-2 mb-2.5 cursor-pointer select-none"
+                  style={{ minHeight: 36 }}
+                >
+                  <input
+                    type="checkbox"
+                    className="w-4 h-4 accent-amber-500 cursor-pointer"
+                    checked={skipKot}
+                    onChange={(e) => setSkipKot(e.target.checked)}
+                    aria-label="Skip KOT"
+                  />
+                  <span className="text-[13px] font-semibold text-slate-700">Skip KOT</span>
+                </label>
+
+                {/* Primary: Pay & punch */}
+                <button
+                  onClick={() => {
+                    if (cart.length === 0) return;
+                    setShowSettleSheet(true);
+                  }}
+                  disabled={placing || cart.length === 0}
+                  className="w-full mb-2 bg-blue-600 disabled:opacity-50 text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors"
+                  style={{ minHeight: 48 }}
+                  aria-label="Pay & punch"
+                >
+                  <CheckIcon className="w-4 h-4" />
+                  {placing ? 'Punching…' : 'Pay & punch'}
+                </button>
+
+                {/* Secondary row: Hold + Punch pay-later */}
+                <div className="flex gap-2">
+                  <button
+                    onClick={hold}
+                    className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-2.5 text-[13px] font-black hover:bg-slate-50 transition-colors"
+                    style={{ minHeight: 44 }}
+                    aria-label="Hold order"
+                  >
+                    Hold
+                  </button>
+                  <button
+                    onClick={punch}
+                    disabled={placing || cart.length === 0}
+                    className="flex-1 bg-white border border-slate-200 disabled:opacity-50 text-slate-700 rounded-xl py-2.5 text-[13px] font-black hover:bg-slate-50 transition-colors"
+                    style={{ minHeight: 44 }}
+                    aria-label="Punch (pay later)"
+                  >
+                    Punch (pay later)
+                  </button>
+                </div>
+              </>
+            ) : (
+              /* ── Dine-in footer: Hold + Punch (unchanged) ── */
+              <div className="flex gap-2">
+                <button
+                  onClick={hold}
+                  className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-3 text-[14px] font-black hover:bg-slate-50 transition-colors"
+                  aria-label="Hold order"
+                >
+                  Hold
+                </button>
+                <button
+                  onClick={punch}
+                  disabled={placing || cart.length === 0}
+                  className="flex-1 bg-blue-600 disabled:opacity-50 text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors"
+                  aria-label="Punch order"
+                >
+                  <CheckIcon className="w-4 h-4" />
+                  {placing ? 'Punching…' : 'Punch'}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -830,7 +918,7 @@ export default function OrderScreen({
               ))}
             </div>
 
-            {/* Sheet footer: total + Dine-in/Takeaway + Hold + Punch */}
+            {/* Sheet footer: total + Dine-in/Takeaway + action buttons */}
             <div className="px-3.5 pb-5 pt-2 border-t border-slate-100 shrink-0">
               {showToggle && (
                 <div className="flex bg-slate-100 rounded-xl p-[3px] mb-2.5">
@@ -858,27 +946,96 @@ export default function OrderScreen({
                 <span className="text-[13px] text-slate-500 font-medium">Total</span>
                 <span className="text-[19px] font-black text-slate-900">{rupee(total)}</span>
               </div>
-              <div className="flex gap-2">
-                <button
-                  onClick={() => { hold(); setShowCartSheet(false); }}
-                  className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-3 text-[14px] font-black hover:bg-slate-50 transition-colors"
-                  aria-label="Hold order"
-                >
-                  Hold
-                </button>
-                <button
-                  onClick={() => { punch(); setShowCartSheet(false); }}
-                  disabled={placing || cart.length === 0}
-                  className="flex-1 bg-blue-600 disabled:opacity-50 text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors"
-                  aria-label="Punch order"
-                >
-                  <CheckIcon className="w-4 h-4" />
-                  {placing ? 'Punching…' : 'Punch'}
-                </button>
-              </div>
+              {!target.tableId ? (
+                /* ── Counter footer (sheet) ── */
+                <>
+                  <label
+                    className="flex items-center gap-2 mb-2.5 cursor-pointer select-none"
+                    style={{ minHeight: 36 }}
+                  >
+                    <input
+                      type="checkbox"
+                      className="w-4 h-4 accent-amber-500 cursor-pointer"
+                      checked={skipKot}
+                      onChange={(e) => setSkipKot(e.target.checked)}
+                      aria-label="Skip KOT"
+                    />
+                    <span className="text-[13px] font-semibold text-slate-700">Skip KOT</span>
+                  </label>
+                  <button
+                    onClick={() => {
+                      if (cart.length === 0) return;
+                      setShowCartSheet(false);
+                      setShowSettleSheet(true);
+                    }}
+                    disabled={placing || cart.length === 0}
+                    className="w-full mb-2 bg-blue-600 disabled:opacity-50 text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors"
+                    style={{ minHeight: 48 }}
+                    aria-label="Pay & punch"
+                  >
+                    <CheckIcon className="w-4 h-4" />
+                    {placing ? 'Punching…' : 'Pay & punch'}
+                  </button>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => { hold(); setShowCartSheet(false); }}
+                      className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-2.5 text-[13px] font-black hover:bg-slate-50 transition-colors"
+                      style={{ minHeight: 44 }}
+                      aria-label="Hold order"
+                    >
+                      Hold
+                    </button>
+                    <button
+                      onClick={() => { punch(); setShowCartSheet(false); }}
+                      disabled={placing || cart.length === 0}
+                      className="flex-1 bg-white border border-slate-200 disabled:opacity-50 text-slate-700 rounded-xl py-2.5 text-[13px] font-black hover:bg-slate-50 transition-colors"
+                      style={{ minHeight: 44 }}
+                      aria-label="Punch (pay later)"
+                    >
+                      Punch (pay later)
+                    </button>
+                  </div>
+                </>
+              ) : (
+                /* ── Dine-in footer (sheet) ── */
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => { hold(); setShowCartSheet(false); }}
+                    className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-3 text-[14px] font-black hover:bg-slate-50 transition-colors"
+                    aria-label="Hold order"
+                  >
+                    Hold
+                  </button>
+                  <button
+                    onClick={() => { punch(); setShowCartSheet(false); }}
+                    disabled={placing || cart.length === 0}
+                    className="flex-1 bg-blue-600 disabled:opacity-50 text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors"
+                    aria-label="Punch order"
+                  >
+                    <CheckIcon className="w-4 h-4" />
+                    {placing ? 'Punching…' : 'Punch'}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
+      )}
+
+      {/* ── Pay & punch SettleSheet (counter only) ── */}
+      {showSettleSheet && !target.tableId && (
+        <SettleSheet
+          mode="cart"
+          restaurantId={restaurantId}
+          table={{ tableId: null, tableNumber: target.label || 'Counter' }}
+          lineItems={cart.map((c) => ({ name: c.name, quantity: c.quantity, price: c.price }))}
+          total={total}
+          discounts={discounts}
+          upiId={upiId}
+          primaryLabel="Pay & punch"
+          onConfirm={payAndPunch}
+          onClose={() => setShowSettleSheet(false)}
+        />
       )}
     </div>
   );
