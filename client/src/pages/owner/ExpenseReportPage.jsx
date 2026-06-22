@@ -72,12 +72,12 @@ function SectionCard({ title, children }) {
 
 function TableRow({ label, amount, count, total }) {
   return (
-    <div className="flex items-center justify-between px-4 py-2.5 hover:bg-gray-50 transition-colors">
-      <span className="text-sm text-gray-700">{label}</span>
-      <span className="flex items-center gap-4 text-right">
-        <span className="text-xs text-gray-400 tabular-nums">{count} txn{count !== 1 ? 's' : ''}</span>
-        <span className="text-xs text-gray-400 tabular-nums w-10 text-right">{pct(amount, total)}</span>
-        <span className="text-sm font-medium text-gray-900 tabular-nums w-24 text-right">{fmt(amount)}</span>
+    <div className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-gray-50 transition-colors">
+      <span className="text-sm text-gray-700 flex-1 min-w-0 truncate" title={label}>{label}</span>
+      <span className="flex items-center gap-3 shrink-0 text-right">
+        <span className="text-xs text-gray-400 tabular-nums whitespace-nowrap">{count} txn{count !== 1 ? 's' : ''}</span>
+        <span className="text-xs text-gray-400 tabular-nums w-12 text-right whitespace-nowrap">{pct(amount, total)}</span>
+        <span className="text-sm font-medium text-gray-900 tabular-nums w-24 text-right whitespace-nowrap">{fmt(amount)}</span>
       </span>
     </div>
   );
@@ -147,7 +147,7 @@ export default function ExpenseReportPage() {
   const grandCount = summary?.count || 0;
 
   return (
-    <div className="space-y-5 max-w-3xl">
+    <div className="space-y-5">
       {/* ── Header row: presets + date range ── */}
       <div className="flex flex-wrap items-center gap-2">
         {PRESETS.map((p) => (
