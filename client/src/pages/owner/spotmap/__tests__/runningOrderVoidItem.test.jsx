@@ -3,8 +3,11 @@
  *
  * Items must carry orderId + itemId (threaded from SpotMapPage bill fetch).
  * Voided items render struck-through with no Cancel control.
- * Non-voided items have a Cancel (×) button that expands an inline form.
- * Submitting the form calls voidOrderItem → axios.post(…/orders/<oid>/items/<itemId>/cancel).
+ * Non-voided items have a Cancel (x) button that expands an inline form.
+ * Submitting the form calls voidOrderItem -> axios.post(.../orders/<oid>/items/<itemId>/cancel).
+ *
+ * Task 3b: on a successful void, onItemsChanged is called (sheet stays open),
+ * NOT onClose.
  */
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -92,7 +95,7 @@ describe('RunningOrderSheet — per-item void', () => {
         onClose={() => {}}
       />
     );
-    // Two non-voided items → two Cancel controls (aria-label "Cancel item")
+    // Two non-voided items -> two Cancel controls (aria-label "Cancel item")
     const cancelBtns = screen.getAllByRole('button', { name: /cancel item/i });
     expect(cancelBtns).toHaveLength(2);
   });
@@ -107,7 +110,7 @@ describe('RunningOrderSheet — per-item void', () => {
         onClose={() => {}}
       />
     );
-    // Only one non-voided item → one Cancel control
+    // Only one non-voided item -> one Cancel control
     const cancelBtns = screen.getAllByRole('button', { name: /cancel item/i });
     expect(cancelBtns).toHaveLength(1);
 
@@ -161,6 +164,55 @@ describe('RunningOrderSheet — per-item void', () => {
         expect.objectContaining({ reason: 'wrong_qty' })
       )
     );
+  });
+
+  it('on void success, calls onItemsChanged and NOT onClose — sheet stays open', async () => {
+    const onClose = vi.fn();
+    const onItemsChanged = vi.fn();
+
+    render(
+      <RunningOrderSheet
+        table={table}
+        restaurantId={RID}
+        onAddItems={() => {}}
+        onBill={() => {}}
+        onClose={onClose}
+        onItemsChanged={onItemsChanged}
+      />
+    );
+
+    const [firstCancelBtn] = screen.getAllByRole('button', { name: /cancel item/i });
+    fireEvent.click(firstCancelBtn);
+    fireEvent.click(screen.getByRole('button', { name: /confirm cancel/i }));
+
+    await waitFor(() => expect(onItemsChanged).toHaveBeenCalledTimes(1));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('sheet remains rendered after a successful void', async () => {
+    const onItemsChanged = vi.fn();
+
+    render(
+      <RunningOrderSheet
+        table={table}
+        restaurantId={RID}
+        onAddItems={() => {}}
+        onBill={() => {}}
+        onClose={() => {}}
+        onItemsChanged={onItemsChanged}
+      />
+    );
+
+    const [firstCancelBtn] = screen.getAllByRole('button', { name: /cancel item/i });
+    fireEvent.click(firstCancelBtn);
+    fireEvent.click(screen.getByRole('button', { name: /confirm cancel/i }));
+
+    await waitFor(() => expect(onItemsChanged).toHaveBeenCalledTimes(1));
+
+    // Sheet should still be rendered — spot number still visible
+    expect(screen.getByText(/Spot 10/i)).toBeInTheDocument();
+    // Action buttons still present
+    expect(screen.getByRole('button', { name: /add items/i })).toBeInTheDocument();
   });
 
   it('settled table — cancelling an item shows a password field', async () => {

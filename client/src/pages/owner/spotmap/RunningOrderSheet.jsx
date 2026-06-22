@@ -274,9 +274,10 @@ function CancelModal({ settled, onConfirm, onDismiss, busy }) {
  *   table         — table object from active-by-table (has runningTotal, orderId,
  *                   sessionPaymentStatus, customerName, items[])
  *   restaurantId  — string
- *   onAddItems    — () => void   — open item-grid for this spot
- *   onBill        — () => void   — open bill/settle flow
- *   onClose       — () => void   — dismiss this sheet
+ *   onAddItems      — () => void   — open item-grid for this spot
+ *   onBill          — () => void   — open bill/settle flow
+ *   onClose         — () => void   — dismiss this sheet
+ *   onItemsChanged  — () => void   — re-fetch bill in-place (sheet stays open)
  *
  * items[] shape (enriched by SpotMapPage bill fetch):
  *   [{ name, quantity, price, lineTotal, orderId, itemId, voided }]
@@ -285,7 +286,7 @@ function CancelModal({ settled, onConfirm, onDismiss, busy }) {
  *   - Inline × button per non-voided line → VoidItemForm expands inline.
  *   - Unsettled: no password needed upfront; 403-reactive reveal if session settled.
  *   - Settled (sessionPaymentStatus === 'paid'): password shown proactively.
- *   - On success: calls onClose (parent refreshes and re-fetches bill).
+ *   - On success: calls onItemsChanged (parent re-fetches bill in-place, sheet stays open).
  *   - Voided lines: struck-through, no Cancel control.
  *
  * Cancel-order flow (whole order):
@@ -293,7 +294,7 @@ function CancelModal({ settled, onConfirm, onDismiss, busy }) {
  *   - Settled orders require password.
  *   - On success: calls onClose.
  */
-export default function RunningOrderSheet({ table, restaurantId, onAddItems, onBill, onClose }) {
+export default function RunningOrderSheet({ table, restaurantId, onAddItems, onBill, onClose, onItemsChanged }) {
   const c = statusColor(table.status);
   const [showCancel,  setShowCancel]  = useState(false);
   const [cancelBusy,  setCancelBusy]  = useState(false);
@@ -322,8 +323,8 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
 
   function handleVoidSuccess() {
     setVoidingItemId(null);
-    // Close sheet — parent (SpotMapPage) re-fetches the bill on next open.
-    onClose();
+    // Re-fetch the bill in-place (sheet stays open, voided line renders struck-through).
+    onItemsChanged?.();
   }
 
   // Determine whether each item has orderId + itemId so Cancel is available.

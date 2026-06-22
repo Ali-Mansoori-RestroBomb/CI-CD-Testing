@@ -86,6 +86,7 @@ export default function SpotMapPage() {
   const [ordering, setOrdering] = useState(null);      // table or counter target — shows OrderScreen
   const [sheet, setSheet] = useState(null);             // table — shows RunningOrderSheet
   const [sheetItems, setSheetItems] = useState(null);  // enriched items for RunningOrderSheet
+  const [billRefetchKey, setBillRefetchKey] = useState(0); // increment to re-fetch bill in-place
   const [settling, setSettling] = useState(null);       // { table } — shows SettleSheet
   const [addSpotOpen, setAddSpotOpen] = useState(false);
   const [parkedOpen, setParkedOpen] = useState(false);
@@ -138,7 +139,7 @@ export default function SpotMapPage() {
         if (!cancelled) setSheetItems(null);
       });
     return () => { cancelled = true; };
-  }, [sheet, restaurantId]);
+  }, [sheet, restaurantId, billRefetchKey]);
 
   function tapSpot(t) {
     if (!t.status || t.status === 'free') {
@@ -278,6 +279,7 @@ export default function SpotMapPage() {
           onAddItems={() => { setOrdering(sheet); setSheet(null); }}
           onBill={() => handleBill(sheet)}
           onClose={() => { setSheet(null); setSheetItems(null); refresh(); }}
+          onItemsChanged={() => setBillRefetchKey((k) => k + 1)}
         />
       )}
 
