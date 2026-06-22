@@ -22,6 +22,7 @@ import DiscountPresetsSettings from '../../components/owner/DiscountPresetsSetti
 import UpiQrSettings from '../../components/owner/UpiQrSettings.jsx';
 import ReceiptDesigner from '../../components/owner/ReceiptDesigner.jsx';
 import FastKeysSettings from '../../components/owner/FastKeysSettings.jsx';
+import OperatingHoursSettings from '../../components/owner/OperatingHoursSettings.jsx';
 
 function ActiveSessions() {
   const [sessions, setSessions] = useState([]);
@@ -206,6 +207,32 @@ export default function SettingsPage() {
             </div>
           </div>
         </div>
+      </Card>
+
+      <Card className="mb-6">
+        <h2 className="mb-1 text-lg font-semibold text-gray-900">Operating hours</h2>
+        <p className="mb-4 text-sm text-gray-500">
+          Set your opening and closing times for each day of the week. These are displayed to customers and used in reports.
+        </p>
+        <OperatingHoursSettings
+          settings={restaurant?.settings}
+          onSave={async ({ operatingHours, businessDayStart }) => {
+            setError('');
+            setSaving(true);
+            try {
+              await axios.patch('/restaurants/me', {
+                settings: { operatingHours, businessDayStart },
+              });
+              setSuccess('Operating hours saved');
+              refetch();
+              setTimeout(() => setSuccess(''), 2000);
+            } catch (err) {
+              setError(err.response?.data?.error || 'Failed to save');
+            } finally {
+              setSaving(false);
+            }
+          }}
+        />
       </Card>
 
       {restaurant?.segment === 'qsr' && (
