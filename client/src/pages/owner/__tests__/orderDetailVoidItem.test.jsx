@@ -237,5 +237,105 @@ describe('OrderDetailDrawer — per-item cancel/void', () => {
         )
       );
     });
+
+    it('note input has an aria-label', () => {
+      renderDrawer(UNPAID_ORDER);
+      fireEvent.click(screen.getByRole('button', { name: /cancel item/i }));
+      expect(screen.getByRole('textbox', { name: /cancellation note/i })).toBeInTheDocument();
+    });
+  });
+
+  describe('session-settled order — reactive 403 password reveal', () => {
+    // This fixture simulates an order whose own payment is unpaid but whose
+    // session is paid — the client does not know this upfront, the server
+    // responds 403, and the form must reveal the password field reactively.
+    const SESSION_SETTLED_ORDER = {
+      ...UNPAID_ORDER,
+      _id: 'ord3',
+      orderNumber: 'ORD-0003',
+      payment: { status: 'unpaid' },
+      items: [{ ...ITEM_A, _id: 'item_e', billAdjustment: { voided: false } }],
+    };
+
+    it('reveals the password field when the server responds 403', async () => {
+      const err403 = Object.assign(new Error('Forbidden'), {
+        response: { status: 403, data: { error: 'Password required' } },
+      });
+      axios.post.mockRejectedValueOnce(err403);
+
+      renderDrawer(SESSION_SETTLED_ORDER);
+      fireEvent.click(screen.getByRole('button', { name: /cancel item/i }));
+
+      // No password field yet — order looks unpaid
+      expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /confirm cancel/i }));
+
+      // After 403 the password field should appear
+      await waitFor(() =>
+        expect(screen.getByLabelText(/password/i)).toBeInTheDocument()
+      );
+
+      // And a helpful message is shown
+      expect(screen.getByText(/settled.*enter your password/i)).toBeInTheDocument();
+    });
+
+    it('re-submits with the password after 403 reveal', async () => {
+      const err403 = Object.assign(new Error('Forbidden'), {
+        response: { status: 403, data: { error: 'Password required' } },
+      });
+      // First call → 403, second call → success
+      axios.post
+        .mockRejectedValueOnce(err403)
+        .mockResolvedValueOnce({ data: { order: SESSION_SETTLED_ORDER } });
+
+      renderDrawer(SESSION_SETTLED_ORDER);
+      fireEvent.click(screen.getByRole('button', { name: /cancel item/i }));
+
+      // First submit — no password → 403
+      fireEvent.click(screen.getByRole('button', { name: /confirm cancel/i }));
+
+      // Wait for password field to appear
+      await waitFor(() => expect(screen.getByLabelText(/password/i)).toBeInTheDocument());
+
+      // Enter password and re-submit
+      fireEvent.change(screen.getByLabelText(/password/i), { target: { value: 'mypassword' } });
+      fireEvent.click(screen.getByRole('button', { name: /confirm cancel/i }));
+
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(
+          '/restaurants/r1/orders/ord3/items/item_e/cancel',
+          expect.objectContaining({ password: 'mypassword' })
+        )
+      );
+      // Two calls total
+      expect(axios.post).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps password field visible and shows error on 401 wrong password', async () => {
+      const err403 = Object.assign(new Error('Forbidden'), {
+        response: { status: 403, data: { error: 'Password required' } },
+      });
+      const err401 = Object.assign(new Error('Unauthorized'), {
+        response: { status: 401, data: { error: 'Incorrect password' } },
+      });
+      // 403 → reveal, then 401 on second attempt
+      axios.post.mockRejectedValueOnce(err403).mockRejectedValueOnce(err401);
+
+      renderDrawer(SESSION_SETTLED_ORDER);
+      fireEvent.click(screen.getByRole('button', { name: /cancel item/i }));
+
+      // First submit
+      fireEvent.click(screen.getByRole('button', { name: /confirm cancel/i }));
+      await waitFor(() => expect(screen.getByLabelText(/password/i)).toBeInTheDocument());
+
+      // Enter wrong password
+      fireEvent.change(screen.getByLabelText(/password/i), { target: { value: 'wrong' } });
+      fireEvent.click(screen.getByRole('button', { name: /confirm cancel/i }));
+
+      // Password field stays, 401 message shown
+      await waitFor(() => expect(screen.getByText(/incorrect password/i)).toBeInTheDocument());
+      expect(screen.getByLabelText(/password/i)).toBeInTheDocument();
+    });
   });
 });

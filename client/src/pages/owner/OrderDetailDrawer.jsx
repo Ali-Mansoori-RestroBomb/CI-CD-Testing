@@ -56,15 +56,18 @@ function Timeline({ order }) {
  * Renders inside the line-item row after the Cancel button is clicked.
  */
 function VoidItemForm({ item, isSettled, restaurantId, orderId, onSuccess, onCancel }) {
-  const [reason, setReason]         = useState('cancelled');
-  const [note,   setNote]           = useState('');
-  const [password, setPassword]     = useState('');
-  const [loading,  setLoading]      = useState(false);
-  const [error,    setError]        = useState('');
+  const [reason, setReason]             = useState('cancelled');
+  const [note,   setNote]               = useState('');
+  const [password, setPassword]         = useState('');
+  const [loading,  setLoading]          = useState(false);
+  const [error,    setError]            = useState('');
+  // needsPassword starts true for proactively-known settled orders;
+  // flips true reactively when server responds 403 (session-settled case).
+  const [needsPassword, setNeedsPassword] = useState(isSettled);
 
   async function handleConfirm() {
     setError('');
-    if (isSettled && !password.trim()) {
+    if (needsPassword && !password.trim()) {
       setError('Password is required for settled orders.');
       return;
     }
@@ -73,11 +76,23 @@ function VoidItemForm({ item, isSettled, restaurantId, orderId, onSuccess, onCan
       const result = await voidOrderItem(restaurantId, orderId, item._id, {
         reason,
         reasonNote: note.trim() || undefined,
-        password:   isSettled ? password : undefined,
+        password:   needsPassword ? password : undefined,
       });
       onSuccess(result);
     } catch (err) {
-      setError(err?.response?.data?.error || 'Failed to cancel item. Try again.');
+      const status  = err?.response?.status;
+      const message = err?.response?.data?.error || '';
+      if (status === 403) {
+        // Server says password required (order is session-settled).
+        // Reveal the password field and prompt the user to re-submit.
+        setNeedsPassword(true);
+        setError('This order is settled — enter your password to cancel the item.');
+      } else if (status === 401 && needsPassword) {
+        // Wrong password — keep field visible, show server message.
+        setError(message || 'Incorrect password. Please try again.');
+      } else {
+        setError(message || 'Failed to cancel item. Try again.');
+      }
     } finally {
       setLoading(false);
     }
@@ -109,14 +124,15 @@ function VoidItemForm({ item, isSettled, restaurantId, orderId, onSuccess, onCan
       {/* Optional note */}
       <input
         type="text"
+        aria-label="Cancellation note"
         value={note}
         onChange={(e) => setNote(e.target.value)}
         placeholder="Note (optional)"
         className="w-full rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-[13px] text-gray-700 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-red-300"
       />
 
-      {/* Password — only for settled (paid) orders */}
-      {isSettled && (
+      {/* Password — shown proactively for order-paid orders, or revealed reactively on 403 */}
+      {needsPassword && (
         <div>
           <label
             htmlFor={`void-pw-${item._id}`}
@@ -171,7 +187,11 @@ export default function OrderDetailDrawer({
   const [voidingItemId, setVoidingItemId] = useState(null); // which item is open for voiding
 
   const restaurantId = useAuthStore((s) => s.user?.restaurantId);
-  const isSettled    = order?.payment?.status === 'paid';
+  // An order is considered proactively settled if its own payment OR the table
+  // session payment is 'paid'. The server also enforces this check and returns
+  // 403 for session-settled orders — VoidItemForm handles the reactive case too.
+  const isSettled    = order?.payment?.status === 'paid' ||
+                       order?.session?.payment?.status === 'paid';
 
   // Keep local order in sync if the parent passes a new one (e.g. after socket update)
   // We only sync when the parent order reference changes and no void-form is open.
@@ -305,11 +325,11 @@ export default function OrderDetailDrawer({
                             Voided
                           </span>
                         ) : (
-                          /* Cancel control — min 44×44 hit area via padding */
+                          /* Cancel control — 44×44 hit area via p-2.5 (10px padding around 24px icon) */
                           <button
                             aria-label="Cancel item"
                             onClick={() => setVoidingItemId(isOpen ? null : item._id)}
-                            className="flex h-7 w-7 items-center justify-center rounded-full text-gray-400 transition hover:bg-red-50 hover:text-red-500"
+                            className="flex items-center justify-center rounded-full p-2.5 text-gray-400 transition hover:bg-red-50 hover:text-red-500"
                             title="Cancel this item"
                           >
                             <svg
