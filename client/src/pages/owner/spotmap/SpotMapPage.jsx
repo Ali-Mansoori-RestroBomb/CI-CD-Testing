@@ -10,7 +10,7 @@
 //   - Takeaway mode: no grid — single "New order" CTA centred on screen
 //   - fastOrderMode threaded from useRestaurant()
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useLayoutEffect, useCallback } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
@@ -22,6 +22,29 @@ import RunningOrderSheet from './RunningOrderSheet.jsx';
 import SettleSheet from './SettleSheet.jsx';
 import AddSpotModal from './AddSpotModal.jsx';
 import ParkedTray from './ParkedTray.jsx';
+
+// Fill the viewport from the wrapper's own top down to the bottom edge.
+// Robust to the AskSpotlight bar, plan banners, and page padding above this page
+// (which a hardcoded `100vh - Nrem` can't account for). Re-measures on resize +
+// on every render (view switches), bailing when the value is unchanged.
+function useFillHeight() {
+  const nodeRef = useRef(null);
+  const [h, setH] = useState(null);
+  const measure = useCallback(() => {
+    const node = nodeRef.current;
+    if (!node) return;
+    const top = node.getBoundingClientRect().top;
+    const next = Math.max(280, Math.round(window.innerHeight - top));
+    setH((prev) => (prev === next ? prev : next));
+  }, []);
+  useLayoutEffect(() => {
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  });
+  const ref = useCallback((node) => { nodeRef.current = node; }, []);
+  return [ref, h];
+}
 
 // ── Takeaway empty state ─────────────────────────────────────────────────────
 function TakeawayHome({ onNew }) {
@@ -67,6 +90,9 @@ export default function SpotMapPage() {
   const [addSpotOpen, setAddSpotOpen] = useState(false);
   const [parkedOpen, setParkedOpen] = useState(false);
   const [resumedCart, setResumedCart] = useState(null); // cart to resume in OrderScreen
+
+  // Fill the viewport (handles the AI bar / banners / page padding above this page)
+  const [fillRef, fillH] = useFillHeight();
 
   // Counter target used in takeaway mode (no tableId)
   const takeawayTarget = { label: 'Counter / Takeaway' };
@@ -139,11 +165,22 @@ export default function SpotMapPage() {
     refresh();
   }
 
+  async function handleDeleteSpot(table) {
+    const label = table.tableNumber != null ? `Spot ${table.tableNumber}` : 'this spot';
+    if (!window.confirm(`Delete ${label}? This can't be undone.`)) return;
+    try {
+      await axios.delete(`/restaurants/${restaurantId}/tables/${table.tableId}`);
+      refresh();
+    } catch (e) {
+      alert(e?.response?.data?.error || 'Failed to delete spot');
+    }
+  }
+
   // ── Takeaway mode ────────────────────────────────────────────────────────
   if (fastOrderMode === 'takeaway') {
     if (ordering) {
       return (
-        <div className="h-[calc(100vh-3.5rem)] flex flex-col">
+        <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
           <OrderScreen
             restaurantId={restaurantId}
             target={takeawayTarget}
@@ -164,7 +201,7 @@ export default function SpotMapPage() {
       );
     }
     return (
-      <div className="h-[calc(100vh-3.5rem)] flex flex-col">
+      <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
         <TakeawayHome onNew={() => setOrdering(takeawayTarget)} />
       </div>
     );
@@ -176,7 +213,7 @@ export default function SpotMapPage() {
       ? { tableId: ordering.tableId, label: `Spot ${ordering.tableNumber}` }
       : takeawayTarget;
     return (
-      <div className="h-[calc(100vh-3.5rem)] flex flex-col">
+      <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
         <OrderScreen
           restaurantId={restaurantId}
           target={target}
@@ -199,7 +236,7 @@ export default function SpotMapPage() {
 
   // ── Home: spot grid ──────────────────────────────────────────────────────
   return (
-    <div className="h-[calc(100vh-3.5rem)] flex flex-col p-3">
+    <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col p-3">
       <div className="flex-1 min-h-0 overflow-y-auto bg-slate-50 rounded-xl p-3">
         {loading ? (
           <div className="text-sm text-gray-500">Loading...</div>
@@ -210,6 +247,7 @@ export default function SpotMapPage() {
             onTapSpot={tapSpot}
             onAddSpot={() => setAddSpotOpen(true)}
             onOpenParked={() => setParkedOpen(true)}
+            onDeleteSpot={handleDeleteSpot}
           />
         )}
       </div>

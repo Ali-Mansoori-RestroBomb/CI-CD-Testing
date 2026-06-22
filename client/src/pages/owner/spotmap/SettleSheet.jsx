@@ -177,6 +177,11 @@ export default function SettleSheet({
   const [settling, setSettling] = useState(false);
   const [error, setError] = useState('');
   const [applyingDiscount, setApplyingDiscount] = useState(false);
+  // Customer-detail capture at settle time (when none was taken at order time)
+  const [showCustForm, setShowCustForm] = useState(false);
+  const [custName, setCustName] = useState('');
+  const [custPhone, setCustPhone] = useState('');
+  const [savingCust, setSavingCust] = useState(false);
 
   const grandTotal = bill?.grandTotal ?? 0;
   const breakdown = bill?.billBreakdown ?? {};
@@ -217,6 +222,25 @@ export default function SettleSheet({
     } finally {
       setApplyingDiscount(false);
       setPicker(null);
+    }
+  }
+
+  // ── Save customer details (open session) ────────────────────────────────────
+  async function saveCustomer() {
+    if (savingCust || (!custName.trim() && !custPhone.trim())) return;
+    setSavingCust(true);
+    setError('');
+    try {
+      await axios.patch(`/restaurants/${restaurantId}/tables/${table.tableId}/session-guest`, {
+        customerName: custName.trim(),
+        customerPhone: custPhone.trim(),
+      });
+      await refetchBill();
+      setShowCustForm(false);
+    } catch (e) {
+      setError(e?.response?.data?.error || 'Failed to save customer details');
+    } finally {
+      setSavingCust(false);
     }
   }
 
@@ -359,6 +383,66 @@ export default function SettleSheet({
 
             {/* Misc charge picker omitted — no session-charge endpoint yet. */}
           </div>
+
+          {/* ── Customer details — collapsible add when none captured ─── */}
+          {!bill?.customerName && !bill?.customerPhone && (
+            <div className="px-4 pt-1 pb-1">
+              {!showCustForm ? (
+                <button
+                  onClick={() => setShowCustForm(true)}
+                  aria-label="Add customer details"
+                  className="flex items-center gap-1.5 bg-blue-50 border border-blue-200 text-blue-700 rounded-lg px-3 py-1.5 text-xs font-black hover:bg-blue-100 transition-colors"
+                  style={{ minHeight: 36 }}
+                >
+                  <PlusIcon className="w-3 h-3" />
+                  Add customer details
+                </button>
+              ) : (
+                <div className="border border-gray-200 rounded-xl p-2.5 bg-gray-50">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-xs font-black text-gray-700 uppercase tracking-wide">Customer</span>
+                    <button
+                      onClick={() => setShowCustForm(false)}
+                      aria-label="Close customer form"
+                      className="p-1 rounded-lg text-gray-400 hover:text-gray-700 transition-colors"
+                      style={{ minWidth: 28, minHeight: 28 }}
+                    >
+                      <XIcon className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      className="flex-1 border border-gray-200 rounded-lg px-3 text-sm text-gray-900 outline-none focus:ring-2 focus:ring-blue-400"
+                      style={{ minHeight: 40 }}
+                      placeholder="Customer name"
+                      value={custName}
+                      onChange={(e) => setCustName(e.target.value)}
+                      aria-label="Customer name"
+                      autoComplete="off"
+                    />
+                    <input
+                      className="flex-1 border border-gray-200 rounded-lg px-3 text-sm text-gray-900 outline-none focus:ring-2 focus:ring-blue-400"
+                      style={{ minHeight: 40 }}
+                      placeholder="Mobile number"
+                      value={custPhone}
+                      onChange={(e) => setCustPhone(e.target.value)}
+                      aria-label="Mobile number"
+                      inputMode="tel"
+                      autoComplete="off"
+                    />
+                  </div>
+                  <button
+                    onClick={saveCustomer}
+                    disabled={savingCust || (!custName.trim() && !custPhone.trim())}
+                    className="mt-2 w-full bg-blue-600 disabled:opacity-50 text-white rounded-lg py-2 text-sm font-black hover:bg-blue-700 transition-colors"
+                    style={{ minHeight: 40 }}
+                  >
+                    {savingCust ? 'Saving…' : 'Save customer'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* ── Bill lines ──────────────────────────────────────────── */}
           <div className="px-4 pt-2 pb-1">

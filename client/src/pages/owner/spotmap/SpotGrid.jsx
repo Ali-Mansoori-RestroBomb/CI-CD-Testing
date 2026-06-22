@@ -31,7 +31,7 @@ function ParkedBadge({ count }) {
  *   onAddSpot     () => void
  *   onOpenParked  () => void
  */
-export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot, onOpenParked }) {
+export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot, onOpenParked, onDeleteSpot }) {
   return (
     <div>
       {/* Colour key */}
@@ -54,26 +54,40 @@ export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot
           const c = statusColor(t.status);
           const occupied = t.status && t.status !== 'free';
           return (
-            <button
-              key={t.tableId}
-              onClick={() => onTapSpot(t)}
-              className="text-left rounded-xl bg-white border-2 p-3 min-h-[84px] cursor-pointer transition-opacity active:opacity-80"
-              style={{
-                borderColor: '#e5e7eb',
-                borderTopWidth: 7,
-                borderTopColor: c.border,
-                background: c.tint,
-              }}
-            >
-              <div className="text-[22px] font-black text-gray-900">{t.tableNumber}</div>
-              <div className="text-xs font-bold" style={{ color: c.text }}>{c.label.toUpperCase()}</div>
-              {occupied && t.runningTotal != null && (
-                <div className="text-xs text-gray-600 mt-0.5">&#8377;{Math.round(Number(t.runningTotal) || 0)}</div>
+            <div key={t.tableId} className="relative">
+              <button
+                onClick={() => onTapSpot(t)}
+                className="w-full text-left rounded-xl bg-white border-2 p-3 min-h-[84px] cursor-pointer transition-opacity active:opacity-80"
+                style={{
+                  borderColor: '#e5e7eb',
+                  borderTopWidth: 7,
+                  borderTopColor: c.border,
+                  background: c.tint,
+                }}
+              >
+                <div className="text-[22px] font-black text-gray-900">{t.tableNumber}</div>
+                <div className="text-xs font-bold" style={{ color: c.text }}>{c.label.toUpperCase()}</div>
+                {occupied && t.runningTotal != null && (
+                  <div className="text-xs text-gray-600 mt-0.5">&#8377;{Math.round(Number(t.runningTotal) || 0)}</div>
+                )}
+                {occupied && t.customerName && (
+                  <div className="text-[11px] text-gray-400 truncate">{t.customerName}</div>
+                )}
+              </button>
+              {/* Delete — only for free spots (occupied spots must be settled first) */}
+              {!occupied && onDeleteSpot && (
+                <button
+                  onClick={(e) => { e.stopPropagation(); onDeleteSpot(t); }}
+                  aria-label={`Delete spot ${t.tableNumber}`}
+                  title="Delete spot"
+                  className="absolute top-1 right-1 w-6 h-6 rounded-full bg-white/95 border border-slate-200 text-slate-400 hover:text-red-600 hover:border-red-300 flex items-center justify-center shadow-sm transition-colors"
+                >
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+                    <path d="M18 6 6 18M6 6l12 12" />
+                  </svg>
+                </button>
               )}
-              {occupied && t.customerName && (
-                <div className="text-[11px] text-gray-400 truncate">{t.customerName}</div>
-              )}
-            </button>
+            </div>
           );
         })}
       </div>

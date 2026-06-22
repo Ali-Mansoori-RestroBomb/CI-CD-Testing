@@ -440,10 +440,10 @@ export default function OrderScreen({
             </div>
           </div>
 
-          {/* Item grid — E9: 2 cols on narrow, 3 cols on md+ (ui-ux-pro-max §5) */}
-          <div className="flex-1 overflow-y-auto p-3 grid grid-cols-2 md:grid-cols-3 gap-2.5 content-start">
+          {/* Item grid — 2 cols narrow → 3 md → 4 lg → 5 xl (more cols = squarer, denser tiles) */}
+          <div className="flex-1 overflow-y-auto p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 content-start">
             {shown.length === 0 && (
-              <div className="col-span-2 md:col-span-3 text-sm text-slate-400 py-8 text-center">
+              <div className="col-span-2 md:col-span-3 lg:col-span-4 xl:col-span-5 text-sm text-slate-400 py-8 text-center">
                 No items
               </div>
             )}
@@ -491,9 +491,9 @@ export default function OrderScreen({
                     />
                   ) : null}
 
-                  {/* Photo / colour tile */}
+                  {/* Photo / colour tile — proper aspect ratio so dishes aren't cropped to a sliver */}
                   <div
-                    className="h-14 flex items-center justify-center overflow-hidden"
+                    className="aspect-[4/3] w-full flex items-center justify-center overflow-hidden"
                     style={
                       m.imageUrl
                         ? {

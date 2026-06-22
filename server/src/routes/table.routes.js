@@ -49,6 +49,12 @@ router.patch(
   requireActivePlan,
   tableController.update
 );
+router.delete(
+  '/:restaurantId/tables/:tableId',
+  requireOwnerOrManager,
+  requireActivePlan,
+  tableController.remove
+);
 router.get(
   '/:restaurantId/tables/qr-pdf',
   requireOwnerOrManager,

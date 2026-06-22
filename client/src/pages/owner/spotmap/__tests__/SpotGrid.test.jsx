@@ -37,6 +37,19 @@ describe('SpotGrid', () => {
     expect(onOpenParked).toHaveBeenCalled();
   });
 
+  it('a free spot shows a delete control that calls onDeleteSpot', () => {
+    const onDeleteSpot = vi.fn();
+    render(<SpotGrid tables={tables} parkedCount={0} onTapSpot={() => {}} onAddSpot={() => {}} onOpenParked={() => {}} onDeleteSpot={onDeleteSpot} />);
+    fireEvent.click(screen.getByRole('button', { name: /delete spot 1/i }));
+    expect(onDeleteSpot).toHaveBeenCalledWith(tables[0]);
+  });
+
+  it('an occupied spot has no delete control', () => {
+    const onDeleteSpot = vi.fn();
+    render(<SpotGrid tables={tables} parkedCount={0} onTapSpot={() => {}} onAddSpot={() => {}} onOpenParked={() => {}} onDeleteSpot={onDeleteSpot} />);
+    expect(screen.queryByRole('button', { name: /delete spot 2/i })).toBeNull();
+  });
+
   it('does NOT render TAKEAWAY/TOKENS lane', () => {
     render(<SpotGrid tables={tables} parkedCount={0} onTapSpot={() => {}} onAddSpot={() => {}} onOpenParked={() => {}} />);
     expect(screen.queryByText(/TAKEAWAY/i)).toBeNull();

@@ -986,6 +986,33 @@ export async function markBillDone(req, res, next) {
   }
 }
 
+export async function remove(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { tableId } = req.params;
+
+    const table = await Table.findOne({ _id: tableId, restaurantId });
+    if (!table) return res.status(404).json({ error: 'Spot not found' });
+
+    // Guard: never delete a spot with an active (open) session — settle/close it first.
+    const openSession = await TableSession.findOne({
+      restaurantId,
+      tableId: table._id,
+      endedAt: null,
+    }).lean();
+    if (openSession) {
+      return res.status(409).json({
+        error: 'This spot has an active order. Settle or close it before deleting.',
+      });
+    }
+
+    await Table.deleteOne({ _id: table._id, restaurantId });
+    res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function patchSessionGuest(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);

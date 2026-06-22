@@ -12,6 +12,7 @@ vi.mock('../../../../api/axiosInstance.js', () => ({
   default: {
     get: vi.fn(),
     post: vi.fn(),
+    patch: vi.fn(),
   },
 }));
 
@@ -244,5 +245,38 @@ describe('SettleSheet', () => {
       )
     );
     await waitFor(() => expect(onSettled).toHaveBeenCalled());
+  });
+
+  it('lets the cashier add customer details when none were captured', async () => {
+    const noCust = { ...baseBill, customerName: '', customerPhone: '' };
+    axios.get.mockResolvedValueOnce({ data: noCust }); // mount fetch (bill={null})
+    axios.patch.mockResolvedValueOnce({ data: { success: true, customerName: 'Asha', customerPhone: '9000000000' } });
+    axios.get.mockResolvedValueOnce({ data: { ...noCust, customerName: 'Asha', customerPhone: '9000000000' } }); // refetch after save
+
+    render(
+      <SettleSheet
+        restaurantId="r1"
+        table={{ tableId: 'tbl1', tableNumber: 3 }}
+        bill={null}
+        discounts={[]}
+        charges={[]}
+        upiId={null}
+        onSettled={() => {}}
+        onClose={() => {}}
+      />
+    );
+
+    const addBtn = await screen.findByRole('button', { name: /add customer details/i });
+    fireEvent.click(addBtn);
+    fireEvent.change(screen.getByLabelText(/customer name/i), { target: { value: 'Asha' } });
+    fireEvent.change(screen.getByLabelText(/mobile number/i), { target: { value: '9000000000' } });
+    fireEvent.click(screen.getByRole('button', { name: /save customer/i }));
+
+    await waitFor(() =>
+      expect(axios.patch).toHaveBeenCalledWith(
+        '/restaurants/r1/tables/tbl1/session-guest',
+        expect.objectContaining({ customerName: 'Asha', customerPhone: '9000000000' })
+      )
+    );
   });
 });
