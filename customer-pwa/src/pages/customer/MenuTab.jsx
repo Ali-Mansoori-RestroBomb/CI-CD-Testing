@@ -110,6 +110,9 @@ export default function MenuTab() {
     setComboBuilderTemplate = () => {},
   } = ctx;
 
+  const isOpen = menu?.isOpen !== false; // treat undefined as open (legacy payloads)
+  const opensAt = menu?.opensAt ?? null;
+
   const allItems = menu?.items || [];
   /** Merge partial suggestion objects with full menu row so ItemDetailSheet always gets modifierGroups / priceVariants. */
   const resolveItemForDetail = useCallback(
@@ -490,6 +493,18 @@ export default function MenuTab() {
           </>
         )}
       </div>
+      {!isOpen && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="border-b border-amber-200 bg-amber-50 px-4 py-3 text-center"
+        >
+          <p className="text-sm font-semibold text-amber-900">
+            We&apos;re closed{opensAt ? ` — opens at ${opensAt}` : ''}
+          </p>
+        </div>
+      )}
+
       <div className={smartBarExpanded ? 'pointer-events-none opacity-50 transition-opacity' : 'transition-opacity'}>
         <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
 

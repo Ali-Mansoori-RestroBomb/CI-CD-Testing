@@ -664,27 +664,52 @@ export default function CartPage() {
               </button>
             </div>
           )}
-          {canPlaceOrder ? (
-            <button
-              type="button"
-              onClick={() => {
-                setError('');
-                if (incompleteCombo) {
-                  setShowContinueWithoutComboModal(true);
-                } else {
-                  handlePlaceOrder();
-                }
-              }}
-              disabled={!canPlaceDelivery || placing}
-              className="w-full rounded-xl bg-gradient-to-r from-primary-600 to-primary-500 py-3.5 font-semibold text-white shadow-lg disabled:opacity-50"
-            >
-              {placing ? 'Placing…' : `Place order · ₹${displayTotal.toFixed(0)}`}
-            </button>
-          ) : (
-            <p className="text-center text-sm text-gray-500">
-              Only the person who started the group can place the order.
-            </p>
-          )}
+          {(() => {
+            const restaurantOpen = menu?.isOpen !== false;
+            if (!restaurantOpen) {
+              const opensAt = menu?.opensAt ?? null;
+              return (
+                <>
+                  <button
+                    type="button"
+                    disabled
+                    aria-disabled="true"
+                    aria-label={`Place order — restaurant is closed${opensAt ? `, opens at ${opensAt}` : ''}`}
+                    className="w-full rounded-xl bg-gradient-to-r from-primary-600 to-primary-500 py-3.5 font-semibold text-white shadow-lg opacity-50 cursor-not-allowed"
+                  >
+                    Place order · ₹{displayTotal.toFixed(0)}
+                  </button>
+                  <p className="mt-2 text-center text-sm text-amber-800" role="status">
+                    We&apos;re closed{opensAt ? ` — opens at ${opensAt}` : ''}
+                  </p>
+                </>
+              );
+            }
+            if (!canPlaceOrder) {
+              return (
+                <p className="text-center text-sm text-gray-500">
+                  Only the person who started the group can place the order.
+                </p>
+              );
+            }
+            return (
+              <button
+                type="button"
+                onClick={() => {
+                  setError('');
+                  if (incompleteCombo) {
+                    setShowContinueWithoutComboModal(true);
+                  } else {
+                    handlePlaceOrder();
+                  }
+                }}
+                disabled={!canPlaceDelivery || placing}
+                className="w-full rounded-xl bg-gradient-to-r from-primary-600 to-primary-500 py-3.5 font-semibold text-white shadow-lg disabled:opacity-50"
+              >
+                {placing ? 'Placing…' : `Place order · ₹${displayTotal.toFixed(0)}`}
+              </button>
+            );
+          })()}
         </div>
       </div>
 
