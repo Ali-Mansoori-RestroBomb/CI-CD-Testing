@@ -604,7 +604,9 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           discounts={discounts}
           upiId={upiId}
           primaryLabel="Pay & print bill"
-          onConfirm={(payment) => settleOrder(settleSheetOrder._id, payment)}
+          onConfirm={(payment, manualDiscount) =>
+            settleOrder(settleSheetOrder._id, manualDiscount ? { ...payment, manualDiscount } : payment)
+          }
           onClose={() => setSettleSheetOrder(null)}
         />
       )}

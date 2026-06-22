@@ -75,6 +75,21 @@ vi.mock('../../../components/aggregator/DynoSyncStatus.jsx', () => ({
   default: () => null,
 }));
 
+// SettleSheet mock — renders a minimal dialog and exposes its onConfirm so tests
+// can invoke it directly with a custom discount argument.
+let capturedOnConfirm = null;
+vi.mock('../spotmap/SettleSheet.jsx', () => ({
+  default: ({ onConfirm, primaryLabel, onClose }) => {
+    capturedOnConfirm = onConfirm;
+    return (
+      <div role="dialog">
+        <button onClick={() => onConfirm?.({ paymentMethod: 'cash' })}>{primaryLabel}</button>
+        <button onClick={onClose}>Close</button>
+      </div>
+    );
+  },
+}));
+
 // ── Import after mocks ────────────────────────────────────────────────────────
 
 import axios from '../../../api/axiosInstance.js';
@@ -195,6 +210,39 @@ describe('OrdersPage — counter settle', () => {
         expect(axios.post).toHaveBeenCalledWith(
           '/restaurants/r1/orders/ord1/settle',
           expect.objectContaining({ paymentMethod: 'cash' })
+        )
+      );
+    });
+
+    it('forwards manualDiscount to POST /settle when SettleSheet onConfirm is called with a discount', async () => {
+      axios.post.mockResolvedValue({ data: { ok: true } });
+      axios.get
+        .mockResolvedValueOnce({ data: { orders: [UNPAID_COUNTER_ORDER], total: 1 } })
+        .mockResolvedValue({ data: { orders: [], total: 0 } });
+
+      render(<OrdersPage />);
+
+      // Open the settle sheet
+      const settleBtn = await screen.findByRole('button', { name: /settle \/ pay/i });
+      fireEvent.click(settleBtn);
+
+      // SettleSheet mock is now rendered; capturedOnConfirm holds the prop passed by OrdersPage.
+      await waitFor(() => expect(capturedOnConfirm).toBeTruthy());
+
+      // Simulate SettleSheet calling onConfirm with a manualDiscount (as the real component does
+      // when a cashier selects a discount preset before confirming).
+      capturedOnConfirm(
+        { paymentMethod: 'cash' },
+        { name: '10% off', type: 'percentage', value: 10 }
+      );
+
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(
+          '/restaurants/r1/orders/ord1/settle',
+          expect.objectContaining({
+            paymentMethod: 'cash',
+            manualDiscount: expect.objectContaining({ name: '10% off', value: 10 }),
+          })
         )
       );
     });

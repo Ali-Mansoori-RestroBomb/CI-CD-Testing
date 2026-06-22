@@ -204,6 +204,43 @@ describe('settleCounterOrder', () => {
   // ---------------------------------------------------------------------------
   // Case 5: missing order → 404
   // ---------------------------------------------------------------------------
+
+  // ---------------------------------------------------------------------------
+  // Case 6: settle with manualDiscount — discounted amount recorded
+  // ---------------------------------------------------------------------------
+  test('settleCounterOrder with manualDiscount (10% off): amount is discounted grandTotal', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, order } = await seed();
+
+    // Order has 2x Chai @ 30 = 60 subtotal + 5% GST = 63 raw grandTotal.
+    // With 10% percentage discount applied before GST: 60 * 0.9 = 54, GST 5% = 56.7
+    // The exact discounted amount depends on computeSessionBill internals.
+    // We just assert it is strictly less than the undiscounted grandTotal (63).
+    const res = await supertest(app)
+      .post(`/test/${restaurant._id}/orders/${order._id}/settle`)
+      .send({
+        paymentMethod: 'cash',
+        manualDiscount: { name: '10% off', type: 'percentage', value: 10 },
+      });
+
+    assert.equal(res.status, 200, `expected 200, got ${res.status}: ${JSON.stringify(res.body)}`);
+
+    const saved = await Order.findById(order._id).lean();
+    assert.ok(saved, 'order should exist');
+    assert.equal(saved.payment?.status, 'paid', 'payment.status should be paid');
+
+    // Discount must reduce the charged amount below the undiscounted total (63).
+    assert.ok(
+      typeof saved.payment?.amount === 'number' && saved.payment.amount < 63,
+      `payment.amount (${saved.payment?.amount}) should be less than undiscounted 63`
+    );
+
+    // manualDiscount must be persisted on the order.
+    assert.ok(saved.manualDiscount, 'order.manualDiscount should be persisted');
+    assert.equal(saved.manualDiscount.name, '10% off', 'discount name should be preserved');
+    assert.equal(saved.manualDiscount.value, 10, 'discount value should be 10');
+  });
+
   test('settleCounterOrder with non-existent orderId: 404', async () => {
     const { default: supertest } = await import('supertest');
     const { restaurant } = await seed();
