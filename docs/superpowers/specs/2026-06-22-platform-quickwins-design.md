@@ -14,12 +14,13 @@
 - A toggle control in the desktop sidebar (header or footer) flips `sidebarCollapsed`.
 - **Collapsed:** sidebar width `w-64 → w-16` (icon-only); nav **labels hidden**, **icons remain** with a **tooltip** (`title`/`aria-label`) showing the label; the main content padding adapts (`md:pl-64 → md:pl-16`). **Expanded** = today's behavior.
 - **Persist** `sidebarCollapsed` in `localStorage` (key `tableos-sidebar-collapsed`), read on mount so it survives reloads.
-- **Mobile drawer behavior is unchanged** (collapse is a desktop-only concept; the drawer stays full-width with labels).
+- **Collapsible parent sections (accordion):** the sidebar is organized into named groups (`NAV_GROUPS` in `OwnerLayout.jsx`: Live, Menu & Spots, Business, Team, Guests, Settings, + segment groups). Make **each section header collapsible** — clicking a section title toggles its child links open/closed (with a rotating chevron). **Per-section** open/closed state is **persisted in localStorage** (e.g. key `tableos-sidebar-sections`), so each owner's layout sticks across reloads. This applies in the **expanded** sidebar; in the collapsed mini-rail every item shows as an icon (no section accordion).
+- **Mobile drawer behavior is unchanged** (the whole-sidebar mini-rail collapse is desktop-only; the drawer stays full-width with labels — though section accordions may also apply there).
 - **Icons — fill the gaps:** `AppLayout` maps per-route `Icon*` components, but several nav routes currently have **no icon** (e.g. Today's prep, Service slots / Shift hours, Brain, Menu Doctor, Menu Intelligence, Offers, Inventory, Reports, Expenses & Withdrawal, Payments, Upsell settings, and any others). **Add a real, distinct inline-SVG icon for every nav item that lacks one** — so EVERY item shows a proper icon in **both** the expanded sidebar and the collapsed rail (no first-letter/generic fallbacks). First audit the nav list (`OwnerLayout.jsx` routes) against the existing `Icon*` map to find the missing ones, then add matching icons. The collapsed rail then shows each item's real icon + a tooltip label.
 
 **Files:** `client/src/components/ui/AppLayout.jsx` (state + toggle + widths + collapsed render + the route→icon map) + the `Icon*` icon component file(s) (add the new icons). No server change.
 
-**Testing (vitest):** toggling collapse adds the collapsed classes (rail width) + hides labels + keeps the toggle reachable; the state persists to `localStorage`; expanding restores labels; **every rendered nav item has an icon element** (no iconless items) in both states.
+**Testing (vitest):** toggling collapse adds the collapsed classes (rail width) + hides labels + keeps the toggle reachable; the state persists to `localStorage`; expanding restores labels; **every rendered nav item has an icon element** (no iconless items) in both states; **clicking a section header collapses/expands that section's links** and the per-section state persists.
 
 ---
 
