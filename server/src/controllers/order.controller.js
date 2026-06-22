@@ -14,7 +14,7 @@ import { getNextToken } from '../services/token.service.js';
 import { validateBuildYourComboLine, isBuildYourComboRequestLine } from '../services/combo.service.js';
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
 import { validateDeliverability } from '../services/delivery.service.js';
-import { computeSessionBill } from '../services/sessionBill.service.js';
+import { computeSessionBill, isItemAdjustmentReason } from '../services/sessionBill.service.js';
 import {
   printOrderReceipt,
   buildEscPosOrderReceipt,
@@ -2410,6 +2410,136 @@ export async function settleCounterOrder(req, res, next) {
     await order.save();
 
     await printOrderReceipt(order, restaurant);
+
+    return res.status(200).json(order);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /restaurants/:restaurantId/orders/:orderId/items/:itemId/cancel
+ * Body: { reason?, reasonNote?, password? }
+ *
+ * Voids a single line item (whole line) — mirrors cancelOrder's settled-detection
+ * and password gate. Restores recipe stock for that item (best-effort). Recomputes
+ * order.subtotal + order.total via computeSessionBill.
+ *
+ * Guards:
+ *   - Order not found → 404
+ *   - Item not found → 404
+ *   - Order already cancelled → 409
+ *   - Item already voided → 409
+ *   - Settled order without password → 403
+ *
+ * Auth: requireOwnerOrManager + requireActivePlan applied at route level.
+ */
+export async function voidOrderItem(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { orderId, itemId } = req.params;
+    const { password, reason, reasonNote } = req.body || {};
+
+    // 1. Load order, assert it belongs to this restaurant
+    const order = await Order.findOne({ _id: orderId, restaurantId });
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+
+    // 2. Find the item subdoc
+    const item = order.items.id(itemId);
+    if (!item) {
+      return res.status(404).json({ error: 'Item not found' });
+    }
+
+    // 3. Guard: order already cancelled
+    if (order.status === 'cancelled') {
+      return res.status(409).json({ error: 'Cannot void item on a cancelled order' });
+    }
+
+    // 4. Guard: item already voided
+    if (item.billAdjustment?.voided) {
+      return res.status(409).json({ error: 'Item already voided' });
+    }
+
+    // 5. Determine if settled (mirrors cancelOrder)
+    let isSettled = order.payment?.status === 'paid';
+    if (!isSettled && order.sessionId) {
+      const session = await TableSession.findById(order.sessionId).select('payment').lean();
+      if (session?.payment?.status === 'paid') {
+        isSettled = true;
+      }
+    }
+
+    // 6. Settled orders require a password
+    if (isSettled) {
+      if (!password || typeof password !== 'string' || !password.trim()) {
+        return res.status(403).json({ error: 'Password required to cancel an item on a settled order' });
+      }
+
+      // Look up the acting user's passwordHash: owner → Restaurant.owner.passwordHash, staff → Staff.passwordHash
+      let passwordHash;
+      if (req.user.role === 'owner') {
+        const restaurant = await Restaurant.findById(req.user.restaurantId).select('owner.passwordHash').lean();
+        passwordHash = restaurant?.owner?.passwordHash;
+      } else {
+        const staffDoc = await Staff.findById(req.user.id).select('passwordHash').lean();
+        passwordHash = staffDoc?.passwordHash;
+      }
+
+      if (!passwordHash) {
+        return res.status(403).json({ error: 'Unable to verify password' });
+      }
+
+      const valid = await comparePassword(password.trim(), passwordHash);
+      if (!valid) {
+        return res.status(401).json({ error: 'Incorrect password' });
+      }
+    }
+
+    // 7. Apply the void
+    const validatedReason = isItemAdjustmentReason(reason) ? reason : 'cancelled';
+    const trimmedNote = reasonNote ? String(reasonNote).trim().slice(0, 200) : undefined;
+
+    item.billAdjustment = {
+      voided: true,
+      reason: validatedReason,
+      reasonNote: trimmedNote,
+      originalQty: item.quantity,
+      originalPrice: item.price,
+      adjustedBy: req.user.id,
+      adjustedAt: new Date(),
+    };
+
+    // 8. Restore recipe stock (best-effort)
+    try {
+      await restoreRecipeStock([item], restaurantId, {
+        orderId: order._id,
+        performedBy: req.user.id,
+      });
+    } catch (stockErr) {
+      // Non-fatal: log but do not block the void
+      console.warn('[voidOrderItem] restoreRecipeStock failed (non-fatal):', stockErr?.message);
+    }
+
+    // 9. Recompute subtotal + total via computeSessionBill
+    //    Build a session-like proxy for manualDiscount (same pattern as settleCounterOrder).
+    const restaurantDoc = await Restaurant.findById(restaurantId).select('settings').lean();
+    const gstRate = restaurantDoc?.settings?.gstRatePercent;
+    const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
+    const bill = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
+
+    order.subtotal = bill.rawSubtotal;
+    order.total = bill.grandTotal;
+
+    order.markModified('items');
+    await order.save();
+
+    // 10. Emit socket update (safe — io may be null in tests)
+    const io = req.app.get('io');
+    if (io) {
+      await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
+    }
 
     return res.status(200).json(order);
   } catch (err) {
