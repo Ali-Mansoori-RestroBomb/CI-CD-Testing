@@ -17,6 +17,7 @@ import useAggregatorRing from '../../hooks/useAggregatorRing.js';
 import AggregatorRingModal from '../../components/aggregator/AggregatorRingModal.jsx';
 import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx';
 import DynoSyncStatus from '../../components/aggregator/DynoSyncStatus.jsx';
+import SettleSheet from './spotmap/SettleSheet.jsx';
 
 const PAGE_SIZE = 25;
 
@@ -107,6 +108,13 @@ function getNextAction(order) {
   return null;
 }
 
+function isCounterOrder(order) {
+  return order.orderType === 'counter';
+}
+function isCounterPaid(order) {
+  return order.payment?.status === 'paid';
+}
+
 export default function OrdersPage({ tableType, statusOptions, title = 'Orders', description = 'View and manage orders. Assign riders to delivery orders.' }) {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
@@ -135,6 +143,10 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [printBusyKey, setPrintBusyKey] = useState('');
   const [sortOrder, setSortOrder] = useState('desc');
+  const [settleSheetOrder, setSettleSheetOrder] = useState(null);
+
+  const discounts = restaurant?.settings?.discounts || [];
+  const upiId = restaurant?.paymentConfig?.upiId || null;
 
   const isRoomOnlyPage = tableType === 'room';
 
@@ -204,6 +216,12 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
     axios.patch(`/restaurants/${restaurantId}/orders/${orderId}/assign-rider`, { riderId })
       .then(() => fetchOrders())
       .catch((err) => setError(err.response?.data?.error || 'Assign failed'));
+  };
+
+  const settleOrder = (orderId, payment) => {
+    return axios.post(`/restaurants/${restaurantId}/orders/${orderId}/settle`, payment)
+      .then(() => { setSettleSheetOrder(null); fetchOrders(); fetchSummary(); })
+      .catch((err) => setError(err.response?.data?.error || 'Settle failed'));
   };
 
   const printerType = restaurant?.settings?.printerType || 'none';
@@ -429,6 +447,24 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                               {action.label}
                             </button>
                           )}
+                          {isCounterOrder(order) && !isCounterPaid(order) && (
+                            <button
+                              onClick={() => setSettleSheetOrder(order)}
+                              className="rounded-full bg-green-600 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-green-700"
+                              style={{ minHeight: 28 }}
+                            >
+                              Settle / Pay
+                            </button>
+                          )}
+                          {isCounterOrder(order) && isCounterPaid(order) && (
+                            <span className="inline-flex items-center rounded-full bg-green-50 px-2.5 py-0.5 text-[11px] font-semibold text-green-700 border border-green-200">
+                              <svg className="mr-1 w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="m9 12 2 2 4-4" />
+                                <circle cx="12" cy="12" r="10" />
+                              </svg>
+                              Paid
+                            </span>
+                          )}
                           {order.orderType === 'delivery' && !order.delivery?.riderId &&
                             ['received', 'preparing', 'ready'].includes(order.status) && (
                             <select
@@ -478,6 +514,24 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                           className="rounded-full bg-gray-900 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-gray-800">
                           {action.label}
                         </button>
+                      )}
+                      {isCounterOrder(order) && !isCounterPaid(order) && (
+                        <button
+                          onClick={() => setSettleSheetOrder(order)}
+                          className="rounded-full bg-green-600 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-green-700"
+                          style={{ minHeight: 28 }}
+                        >
+                          Settle / Pay
+                        </button>
+                      )}
+                      {isCounterOrder(order) && isCounterPaid(order) && (
+                        <span className="inline-flex items-center rounded-full bg-green-50 px-2.5 py-0.5 text-[11px] font-semibold text-green-700 border border-green-200">
+                          <svg className="mr-1 w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="m9 12 2 2 4-4" />
+                            <circle cx="12" cy="12" r="10" />
+                          </svg>
+                          Paid
+                        </span>
                       )}
                     </div>
                   </div>
@@ -529,6 +583,32 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           printerActions={(order) => renderPrintButtons(order)}
         />
       )}
+
+      {/* Settle / Pay sheet for unpaid counter orders */}
+      {settleSheetOrder && (
+        <SettleSheet
+          mode="order"
+          restaurantId={restaurantId}
+          table={{
+            tableId: null,
+            tableNumber: settleSheetOrder.tokenNumber
+              ? `Token #${settleSheetOrder.tokenNumber}`
+              : settleSheetOrder.orderNumber,
+          }}
+          lineItems={(settleSheetOrder.items || []).map((it) => ({
+            name: it.name,
+            quantity: it.quantity,
+            price: it.price,
+          }))}
+          total={settleSheetOrder.total}
+          discounts={discounts}
+          upiId={upiId}
+          primaryLabel="Pay & print bill"
+          onConfirm={(payment) => settleOrder(settleSheetOrder._id, payment)}
+          onClose={() => setSettleSheetOrder(null)}
+        />
+      )}
+
       <AudioUnlockBanner />
       <AggregatorRingModal
         order={pendingOrder}
