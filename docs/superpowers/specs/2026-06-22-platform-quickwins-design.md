@@ -15,11 +15,11 @@
 - **Collapsed:** sidebar width `w-64 → w-16` (icon-only); nav **labels hidden**, **icons remain** with a **tooltip** (`title`/`aria-label`) showing the label; the main content padding adapts (`md:pl-64 → md:pl-16`). **Expanded** = today's behavior.
 - **Persist** `sidebarCollapsed` in `localStorage` (key `tableos-sidebar-collapsed`), read on mount so it survives reloads.
 - **Mobile drawer behavior is unchanged** (collapse is a desktop-only concept; the drawer stays full-width with labels).
-- **Icons:** the collapsed rail shows each item's mapped icon. Any nav route without a mapped icon gets a sensible **fallback** (a generic icon or the label's first letter) so no item is iconless in the rail.
+- **Icons — fill the gaps:** `AppLayout` maps per-route `Icon*` components, but several nav routes currently have **no icon** (e.g. Today's prep, Service slots / Shift hours, Brain, Menu Doctor, Menu Intelligence, Offers, Inventory, Reports, Expenses & Withdrawal, Payments, Upsell settings, and any others). **Add a real, distinct inline-SVG icon for every nav item that lacks one** — so EVERY item shows a proper icon in **both** the expanded sidebar and the collapsed rail (no first-letter/generic fallbacks). First audit the nav list (`OwnerLayout.jsx` routes) against the existing `Icon*` map to find the missing ones, then add matching icons. The collapsed rail then shows each item's real icon + a tooltip label.
 
-**Files:** `client/src/components/ui/AppLayout.jsx` (state + toggle + widths + collapsed render); possibly the `Icon*` map for fallbacks. No server change.
+**Files:** `client/src/components/ui/AppLayout.jsx` (state + toggle + widths + collapsed render + the route→icon map) + the `Icon*` icon component file(s) (add the new icons). No server change.
 
-**Testing (vitest):** toggling collapse adds the collapsed classes (rail width) + hides labels + keeps the toggle reachable; the state persists to `localStorage`; expanding restores labels.
+**Testing (vitest):** toggling collapse adds the collapsed classes (rail width) + hides labels + keeps the toggle reachable; the state persists to `localStorage`; expanding restores labels; **every rendered nav item has an icon element** (no iconless items) in both states.
 
 ---
 
