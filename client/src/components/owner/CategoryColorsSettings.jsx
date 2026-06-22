@@ -2,15 +2,13 @@ import { useState, useEffect } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 
+// 16 well-separated presets for quick picking. For menus with more categories
+// (or a specific brand colour), each row also has a "custom" picker (any hex).
 const PALETTE = [
-  '#ef4444',
-  '#3b82f6',
-  '#22c55e',
-  '#f59e0b',
-  '#8b5cf6',
-  '#ec4899',
-  '#14b8a6',
-  '#94a3b8',
+  '#ef4444', '#f97316', '#f59e0b', '#ca8a04',
+  '#22c55e', '#10b981', '#14b8a6', '#06b6d4',
+  '#3b82f6', '#6366f1', '#8b5cf6', '#a855f7',
+  '#ec4899', '#f43f5e', '#78716c', '#64748b',
 ];
 
 export default function CategoryColorsSettings({ settings = {}, onSave }) {
@@ -57,10 +55,11 @@ export default function CategoryColorsSettings({ settings = {}, onSave }) {
     <div className="space-y-4">
       {categories.map((cat) => {
         const selected = colors[cat];
+        const isCustom = selected && !PALETTE.includes(selected);
         return (
-          <div key={cat} className="flex items-center gap-3">
-            <span className="w-40 shrink-0 text-sm font-medium text-gray-800">{cat}</span>
-            <div className="flex flex-wrap gap-2">
+          <div key={cat} className="flex items-start gap-3">
+            <span className="w-40 shrink-0 text-sm font-medium text-gray-800 pt-1.5">{cat}</span>
+            <div className="flex flex-wrap items-center gap-2">
               {PALETTE.map((hex) => {
                 const isSelected = selected === hex;
                 return (
@@ -80,6 +79,33 @@ export default function CategoryColorsSettings({ settings = {}, onSave }) {
                   />
                 );
               })}
+
+              {/* Custom colour — any hex, for menus with more categories than presets */}
+              <label
+                title="Custom colour"
+                className={[
+                  'relative h-7 w-7 rounded-full flex items-center justify-center transition-all cursor-pointer',
+                  isCustom
+                    ? 'ring-2 ring-offset-1 ring-gray-900 scale-110'
+                    : 'border-2 border-dashed border-gray-300 text-gray-400 hover:scale-110',
+                  saving ? 'opacity-50 pointer-events-none' : '',
+                ].join(' ')}
+                style={isCustom ? { backgroundColor: selected } : undefined}
+              >
+                <input
+                  type="color"
+                  aria-label={`custom color for ${cat}`}
+                  value={isCustom ? selected : '#000000'}
+                  disabled={saving}
+                  onChange={(e) => pickColor(cat, e.target.value)}
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                />
+                {!isCustom && (
+                  <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+                    <path d="M12 5v14M5 12h14" />
+                  </svg>
+                )}
+              </label>
             </div>
           </div>
         );

@@ -58,9 +58,18 @@ function XIcon({ className = 'w-4 h-4' }) {
 /* ── helpers ─────────────────────────────────────────────────────────── */
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
 
-/** Returns a CSS colour for a category name, or a neutral grey fallback */
+/** Stable, distinct fallback colour derived from the category name (so categories
+ *  the owner hasn't explicitly coloured still differ from each other). */
+function hashHue(name) {
+  if (!name) return '#94a3b8';
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return `hsl(${h % 360}, 64%, 45%)`;
+}
+
+/** Returns the owner-picked colour for a category, else a stable per-name hue. */
 function catColour(name, map) {
-  return (map && map[name]) || '#94a3b8';
+  return (map && map[name]) || hashHue(name);
 }
 
 /** Darken a hex colour slightly for text-on-coloured-chip legibility (#fff always safe on these hues) */

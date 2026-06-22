@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import CategoryColorsSettings from '../CategoryColorsSettings.jsx';
@@ -46,9 +46,28 @@ describe('CategoryColorsSettings', () => {
       expect(screen.getByText('Cold Drinks')).toBeInTheDocument();
     });
 
-    // Each category should have 8 color swatch buttons
+    // Each category should have 16 preset color swatch buttons
     const swatches = screen.getAllByRole('button', { name: /pick color/i });
-    expect(swatches.length).toBe(16); // 2 categories × 8 swatches
+    expect(swatches.length).toBe(32); // 2 categories × 16 swatches
+  });
+
+  it('offers a custom colour picker per category (for menus with many categories)', async () => {
+    const onSave = vi.fn();
+    axios.get.mockResolvedValue({ data: ['Hot Drinks', 'Cold Drinks'] });
+
+    render(<CategoryColorsSettings settings={{ categoryColors: {} }} onSave={onSave} />);
+
+    await waitFor(() => expect(screen.getByText('Hot Drinks')).toBeInTheDocument());
+
+    // One custom <input type="color"> per category
+    const custom = screen.getByLabelText(/custom color for Hot Drinks/i);
+    expect(custom).toBeInTheDocument();
+    fireEvent.change(custom, { target: { value: '#123456' } });
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        categoryColors: expect.objectContaining({ 'Hot Drinks': '#123456' }),
+      })
+    );
   });
 
   it('uses the real restaurantId in the API URL (not "me")', async () => {
