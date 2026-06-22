@@ -2,6 +2,7 @@
 import { buildPnlReport, renderPnlCsv, renderPnlPdf } from '../services/pnl.service.js';
 import PnlAdjustment from '../models/PnlAdjustment.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
+import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import Restaurant from '../models/Restaurant.js';
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
@@ -76,10 +77,11 @@ export async function listAdjustments(req, res, next) {
     const restaurantId = assertAccess(req);
     const restaurant = await Restaurant.findById(restaurantId).select('settings').lean();
     const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
+    const offset = businessDayOffsetMinutes(restaurant);
     const match = { restaurantId };
     if (req.query.from && req.query.to) {
-      const { start } = dateRangeInTZ(req.query.from, tz);
-      const { end } = dateRangeInTZ(req.query.to, tz);
+      const { start } = dateRangeInTZ(req.query.from, tz, undefined, offset);
+      const { end } = dateRangeInTZ(req.query.to, tz, undefined, offset);
       match.occurredAt = { $gte: start, $lt: end };
     }
     const adjustments = await PnlAdjustment.find(match).sort({ occurredAt: -1 }).lean();

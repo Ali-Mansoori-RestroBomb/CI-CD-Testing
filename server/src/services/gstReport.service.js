@@ -15,6 +15,7 @@
 import mongoose from 'mongoose';
 import PDFDocument from 'pdfkit';
 import { dateRangeInTZ } from '../utils/dateRange.js';
+import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { computeSessionBill, isItemVoided } from './sessionBill.service.js';
 
 // Lazy model lookups so this module can be imported before mongoose connects
@@ -81,12 +82,13 @@ export async function buildGstReportData(restaurantId, fromYmd, toYmd) {
   if (!restaurant) throw new Error('Restaurant not found');
 
   const tz = restaurant.settings?.timezone || 'Asia/Kolkata';
+  const offset = businessDayOffsetMinutes(restaurant);
   // dateRangeInTZ returns { start, end } for ONE day-string, where `end` is the
   // next-midnight after that day. `toYmd` is INCLUSIVE (the last day requested,
   // matching the controller's filename + validation UX), so we take `start` from
   // fromYmd and `end` from toYmd → [start of fromYmd, start of (toYmd + 1 day)).
-  const { start } = dateRangeInTZ(fromYmd, tz);
-  const { end } = dateRangeInTZ(toYmd, tz);
+  const { start } = dateRangeInTZ(fromYmd, tz, undefined, offset);
+  const { end } = dateRangeInTZ(toYmd, tz, undefined, offset);
   const gstRate = Number(restaurant.settings?.gstRatePercent) || 0;
 
   const orders = await Order()

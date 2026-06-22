@@ -9,6 +9,7 @@ import StockLog from '../models/StockLog.js';
 import Ingredient from '../models/Ingredient.js';
 import Restaurant from '../models/Restaurant.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
+import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 
 function isAggregatorOrder(o) {
   return o.source === 'swiggy' || o.source === 'zomato' || o.externalVendor === 'swiggy' || o.externalVendor === 'zomato';
@@ -113,8 +114,9 @@ export async function buildPnlPeriod(restaurantId, fromYmd, toYmd) {
   if (!restaurant) throw new Error('Restaurant not found');
   const tz = restaurant.settings?.timezone || 'Asia/Kolkata';
   const gstRate = Number(restaurant.settings?.gstRatePercent) || 0;
-  const { start } = dateRangeInTZ(fromYmd, tz);
-  const { end } = dateRangeInTZ(toYmd, tz);
+  const offset = businessDayOffsetMinutes(restaurant);
+  const { start } = dateRangeInTZ(fromYmd, tz, undefined, offset);
+  const { end } = dateRangeInTZ(toYmd, tz, undefined, offset);
 
   const revenue = await computePnlRevenue(restaurantId, start, end, tz, gstRate);
   const costs = await computePnlCosts(restaurantId, start, end);

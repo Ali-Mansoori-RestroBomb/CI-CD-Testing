@@ -26,33 +26,8 @@ import mongoose from 'mongoose';
 import Order from '../models/Order.js';
 import TableSession from '../models/TableSession.js';
 import Restaurant from '../models/Restaurant.js';
-
-/**
- * Convert a 'YYYY-MM-DD' in the given IANA timezone into a UTC [start, end) window.
- * Lifted from inventory.controller.js — DST-safe.
- */
-function dateRangeInTZ(raw, timeZone) {
-  const fmt = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hourCycle: 'h23',
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
-  });
-  const ymdToUtc = (y, m, d) => {
-    const guess = Date.UTC(y, m - 1, d);
-    const parts = fmt.formatToParts(new Date(guess));
-    const g = (t) => +parts.find((p) => p.type === t).value;
-    const seenUtc = Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute'), g('second'));
-    return new Date(guess - (seenUtc - guess));
-  };
-  const [y, m, d] = raw.split('-').map(Number);
-  const start = ymdToUtc(y, m, d);
-  const next = new Date(start.getTime() + 24 * 60 * 60 * 1000);
-  const np = fmt.formatToParts(next);
-  const g = (t) => +np.find((p) => p.type === t).value;
-  const end = ymdToUtc(g('year'), g('month'), g('day'));
-  return { start, end };
-}
+import { dateRangeInTZ } from '../utils/dateRange.js';
+import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 
 function todayInTZ(timeZone) {
   return new Date().toLocaleDateString('en-CA', { timeZone }); // 'YYYY-MM-DD'
@@ -112,9 +87,9 @@ const PRESETS = new Set(Object.keys(PRESET_LABELS));
 const MAX_RANGE_DAYS = 92; // ~1 quarter; caps aggregation cost on this un-gated endpoint
 
 /** Compute UTC [start,end), validate span, derive days/isLive. Returns { error } on bad input. */
-function finalizeWindow({ fromYmd, toYmd, mode, preset, label }, timezone, today) {
-  const { start } = dateRangeInTZ(fromYmd, timezone);
-  const { end } = dateRangeInTZ(toYmd, timezone);
+function finalizeWindow({ fromYmd, toYmd, mode, preset, label }, timezone, today, offset = 0) {
+  const { start } = dateRangeInTZ(fromYmd, timezone, undefined, offset);
+  const { end } = dateRangeInTZ(toYmd, timezone, undefined, offset);
   if (!(start instanceof Date) || Number.isNaN(start.getTime()) ||
       !(end instanceof Date) || Number.isNaN(end.getTime())) {
     return { error: 'Invalid date' };
@@ -131,7 +106,7 @@ function finalizeWindow({ fromYmd, toYmd, mode, preset, label }, timezone, today
  * Priority: preset > from/to > date > default(today). All "now" math is in restaurant TZ.
  * Returns { error } on bad input, else { start, end, fromYmd, toYmd, mode, preset, label, days, isLive, today }.
  */
-function resolveWindow(query, timezone) {
+function resolveWindow(query, timezone, offset = 0) {
   const today = todayInTZ(timezone);
 
   if (query.preset != null && String(query.preset).trim() !== '') {
@@ -146,7 +121,7 @@ function resolveWindow(query, timezone) {
       case 'last_7':     fromYmd = addDaysStr(today, -6);  toYmd = today; break;
       case 'last_30':    fromYmd = addDaysStr(today, -29); toYmd = today; break;
     }
-    return finalizeWindow({ fromYmd, toYmd, mode, preset, label: PRESET_LABELS[preset] }, timezone, today);
+    return finalizeWindow({ fromYmd, toYmd, mode, preset, label: PRESET_LABELS[preset] }, timezone, today, offset);
   }
 
   if (query.from != null || query.to != null) {
@@ -156,16 +131,16 @@ function resolveWindow(query, timezone) {
     if (!isYmd(fromYmd) || !isYmd(toYmd)) return { error: 'Invalid date — expected YYYY-MM-DD' };
     if (fromYmd > toYmd) return { error: 'from must be on or before to' };
     const mode = fromYmd === toYmd ? 'day' : 'range';
-    return finalizeWindow({ fromYmd, toYmd, mode, preset: null, label: rangeLabel(fromYmd, toYmd) }, timezone, today);
+    return finalizeWindow({ fromYmd, toYmd, mode, preset: null, label: rangeLabel(fromYmd, toYmd) }, timezone, today, offset);
   }
 
   if (query.date != null && String(query.date).trim() !== '') {
     const d = String(query.date).trim();
     if (!isYmd(d)) return { error: 'Invalid date — expected YYYY-MM-DD' };
-    return finalizeWindow({ fromYmd: d, toYmd: d, mode: 'day', preset: null, label: rangeLabel(d, d) }, timezone, today);
+    return finalizeWindow({ fromYmd: d, toYmd: d, mode: 'day', preset: null, label: rangeLabel(d, d) }, timezone, today, offset);
   }
 
-  return finalizeWindow({ fromYmd: today, toYmd: today, mode: 'day', preset: 'today', label: 'Today' }, timezone, today);
+  return finalizeWindow({ fromYmd: today, toYmd: today, mode: 'day', preset: 'today', label: 'Today' }, timezone, today, offset);
 }
 
 /** Operational live statuses — count toward totals.revenue. */
@@ -190,7 +165,7 @@ export async function getTodaySummary(req, res, next) {
   try {
     const restaurantId = assertAccess(req);
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings.timezone segment').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.timezone settings.businessDayStart segment').lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
@@ -198,7 +173,8 @@ export async function getTodaySummary(req, res, next) {
     // The previous top-level restaurant.timezone read never resolved, so this silently always
     // defaulted to Asia/Kolkata and ignored any configured timezone.
     const timezone = (req.query.tz && String(req.query.tz).trim()) || restaurant.settings?.timezone || 'Asia/Kolkata';
-    const win = resolveWindow(req.query, timezone);
+    const offset = businessDayOffsetMinutes(restaurant);
+    const win = resolveWindow(req.query, timezone, offset);
     if (win.error) {
       return res.status(400).json({ error: win.error });
     }
