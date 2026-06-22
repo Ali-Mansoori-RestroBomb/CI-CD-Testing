@@ -403,7 +403,7 @@ export default function OrderScreen({
       {/* ── Main body: item grid + cart ── */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
         {/* ── Left: category bar + item grid + hint bar ── */}
-        <div data-testid="item-pane" className="flex-[1.7] flex flex-col min-w-0 border-r border-slate-200">
+        <div data-testid="item-pane" className="flex-[1.7] flex flex-col min-w-0 min-h-0 border-r border-slate-200">
           {/* Category bar — single horizontal-scroll row, never wraps */}
           <div className="bg-white border-b border-slate-200 shrink-0">
             <div
@@ -441,7 +441,7 @@ export default function OrderScreen({
           </div>
 
           {/* Item grid — 2 cols narrow → 3 md → 4 lg → 5 xl (more cols = squarer, denser tiles) */}
-          <div className="flex-1 overflow-y-auto p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 content-start">
+          <div className="flex-1 min-h-0 overflow-y-auto p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 content-start">
             {shown.length === 0 && (
               <div className="col-span-2 md:col-span-3 lg:col-span-4 xl:col-span-5 text-sm text-slate-400 py-8 text-center">
                 No items
@@ -557,7 +557,7 @@ export default function OrderScreen({
         {/* ── Right: cart sidebar — hidden on narrow, flex col on md+ (E9) ── */}
         <div
           data-testid="cart-sidebar"
-          className="hidden md:flex w-[270px] shrink-0 bg-white flex-col"
+          className="hidden md:flex w-[270px] shrink-0 bg-white flex-col min-h-0"
         >
           <div className="px-3.5 py-2.5 border-b border-slate-100 text-[14px] font-black text-slate-900 shrink-0">
             Order · {target.label || (target.tableId ? 'Spot' : 'Counter')}
