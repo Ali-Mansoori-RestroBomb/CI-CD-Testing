@@ -40,4 +40,13 @@ describe('SpotMapPage', () => {
     // Parked button present
     expect(screen.getByRole('button', { name: /parked/i })).toBeInTheDocument();
   });
+
+  it('locks body scroll while mounted and restores it on unmount', async () => {
+    document.body.style.overflow = '';
+    const { unmount } = render(<SpotMapPage />);
+    await waitFor(() => expect(screen.getByText('1')).toBeInTheDocument());
+    expect(document.body.style.overflow).toBe('hidden');
+    unmount();
+    expect(document.body.style.overflow).toBe('');
+  });
 });

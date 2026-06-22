@@ -94,6 +94,21 @@ export default function SpotMapPage() {
   // Fill the viewport (handles the AI bar / banners / page padding above this page)
   const [fillRef, fillH] = useFillHeight();
 
+  // Lock body scroll while this full-screen POS is mounted. The dashboard shell is
+  // min-h-screen and sits below the AI bar, so the body is taller than the viewport;
+  // without this you can scroll the fitted content up and reveal blank space beneath.
+  // The spot grid + order screen keep their own internal scroll.
+  useEffect(() => {
+    const prevBody = document.body.style.overflow;
+    const prevHtml = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevBody;
+      document.documentElement.style.overflow = prevHtml;
+    };
+  }, []);
+
   // Counter target used in takeaway mode (no tableId)
   const takeawayTarget = { label: 'Counter / Takeaway' };
 
