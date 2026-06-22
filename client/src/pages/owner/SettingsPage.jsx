@@ -23,6 +23,7 @@ import UpiQrSettings from '../../components/owner/UpiQrSettings.jsx';
 import ReceiptDesigner from '../../components/owner/ReceiptDesigner.jsx';
 import FastKeysSettings from '../../components/owner/FastKeysSettings.jsx';
 import OperatingHoursSettings from '../../components/owner/OperatingHoursSettings.jsx';
+import KotSettings from '../../components/owner/KotSettings.jsx';
 
 function ActiveSessions() {
   const [sessions, setSessions] = useState([]);
@@ -122,9 +123,7 @@ export default function SettingsPage() {
   const [pushSubscribing, setPushSubscribing] = useState(false);
   const [pushError, setPushError] = useState('');
   const [pushSuccess, setPushSuccess] = useState('');
-  const [kotEnabled, setKotEnabled] = useState(restaurant?.settings?.kot?.enabled !== false);
-  const [kotSaving, setKotSaving] = useState(false);
-  const [kotTestBusy, setKotTestBusy] = useState(false);
+
   const [tableSessionIdleTimeoutMinutes, setTableSessionIdleTimeoutMinutes] = useState(
     restaurant?.settings?.tableSessionIdleTimeoutMinutes ?? 0
   );
@@ -158,7 +157,6 @@ export default function SettingsPage() {
       setDeliveryBufferMinutes(restaurant.settings.deliveryBufferMinutes ?? 20);
       setMinutesPerKm(restaurant.settings.minutesPerKm ?? 4);
       setServiceablePinCodes(restaurant.settings.serviceablePinCodes || []);
-      setKotEnabled(restaurant.settings.kot?.enabled !== false);
       setTableSessionIdleTimeoutMinutes(restaurant.settings.tableSessionIdleTimeoutMinutes ?? 0);
       setFastPosCaptureCustomer(restaurant.settings.fastPos?.captureCustomer ?? true);
       setFastPosShowImages(restaurant.settings.fastPos?.showImages ?? false);
@@ -168,20 +166,6 @@ export default function SettingsPage() {
   useEffect(() => {
     setLocationSet(!!restaurant?.location?.coordinates?.length);
   }, [restaurant?.location]);
-
-  const testPrintKOT = async () => {
-    setKotTestBusy(true);
-    setError('');
-    try {
-      const res = await axios.post('/restaurants/me/settings/test-print?type=kot');
-      setSuccess(res.data?.message || 'Test KOT sent');
-      setTimeout(() => setSuccess(''), 2500);
-    } catch (err) {
-      setError(err.response?.data?.error || 'Test print failed');
-    } finally {
-      setKotTestBusy(false);
-    }
-  };
 
   const businessMeta = getBusinessSegmentMeta(restaurant?.segment);
 
@@ -981,51 +965,7 @@ export default function SettingsPage() {
 
         {/* KOT — Kitchen Order Tickets */}
         <div className="mt-6 border-t border-gray-200 pt-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h4 className="font-semibold text-gray-900">Kitchen Order Tickets (KOT)</h4>
-              <p className="text-sm text-gray-600">
-                Print a kitchen-formatted slip alongside the bill on every order.
-              </p>
-            </div>
-            <label className="relative inline-flex cursor-pointer items-center">
-              <input
-                type="checkbox"
-                className="sr-only peer"
-                checked={kotEnabled}
-                disabled={kotSaving}
-                onChange={(e) => {
-                  const next = e.target.checked;
-                  setKotEnabled(next);
-                  setError('');
-                  setKotSaving(true);
-                  axios
-                    .patch('/restaurants/me', {
-                      settings: { kot: { enabled: next } },
-                    })
-                    .then(() => {
-                      setSuccess('KOT setting saved');
-                      refetch();
-                      setTimeout(() => setSuccess(''), 2000);
-                    })
-                    .catch((err) => {
-                      setKotEnabled(!next);
-                      setError(err.response?.data?.error || 'Failed to save KOT setting');
-                    })
-                    .finally(() => setKotSaving(false));
-                }}
-              />
-              <div className="w-11 h-6 bg-gray-200 peer-checked:bg-orange-500 rounded-full peer peer-checked:after:translate-x-full after:absolute after:left-[2px] after:top-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all" />
-            </label>
-          </div>
-          <button
-            type="button"
-            onClick={testPrintKOT}
-            disabled={kotTestBusy}
-            className="mt-3 px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 disabled:opacity-50 rounded border border-gray-300"
-          >
-            {kotTestBusy ? 'Sending…' : 'Test print KOT'}
-          </button>
+          <KotSettings restaurant={restaurant} onSettingsSaved={refetch} />
         </div>
       </Card>
 
