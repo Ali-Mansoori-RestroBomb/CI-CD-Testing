@@ -2322,3 +2322,97 @@ export async function cancelOrder(req, res, next) {
     next(err);
   }
 }
+
+/**
+ * POST /restaurants/:restaurantId/orders/:orderId/settle
+ *
+ * Settle a pay-later COUNTER order: record payment and print the bill.
+ * Mirrors the pay-&-punch block in createManualOrder and markBillDone in
+ * table.controller.js.
+ *
+ * Body: { paymentMethod } | { paymentSplits } (+ optional manualDiscount)
+ *
+ * Guards:
+ *   - orderType !== 'counter' → 409
+ *   - payment.status === 'paid' → 409 "Order already settled"
+ *   - order not found → 404
+ *
+ * Auth: requireOrdersTableMap middleware applied in the route.
+ */
+export async function settleCounterOrder(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { orderId } = req.params;
+
+    const order = await Order.findOne({ _id: orderId, restaurantId });
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+
+    if (order.orderType !== 'counter') {
+      return res.status(409).json({ error: 'Only counter/takeaway orders use per-order settle' });
+    }
+
+    if (order.payment?.status === 'paid') {
+      return res.status(409).json({ error: 'Order already settled' });
+    }
+
+    const restaurant = await Restaurant.findById(restaurantId).lean();
+    if (!restaurant) {
+      return res.status(404).json({ error: 'Restaurant not found' });
+    }
+
+    const paymentMethodBody = req.body?.paymentMethod || null;
+    const paymentSplitsBody = req.body?.paymentSplits || null;
+    const manualDiscountBody = req.body?.manualDiscount || null;
+
+    const SPLIT_METHODS = ['cash', 'upi', 'card', 'online', 'manual'];
+
+    // Apply manual discount before computing the bill total.
+    if (manualDiscountBody) {
+      order.manualDiscount = {
+        name: manualDiscountBody.name,
+        discountType: manualDiscountBody.type || manualDiscountBody.discountType,
+        value: Number(manualDiscountBody.value) || 0,
+        maxAmount: manualDiscountBody.maxAmount != null ? Number(manualDiscountBody.maxAmount) : undefined,
+      };
+    }
+
+    // Build a minimal session-like object so computeSessionBill can resolve
+    // the manualDiscount field (it reads session?.manualDiscount).
+    const sessionProxy = manualDiscountBody ? { manualDiscount: order.manualDiscount } : {};
+    const gstRate = restaurant.settings?.gstRatePercent;
+    const { grandTotal } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
+
+    // Parse splits (mirrors normalizeBillPaymentSplits in table.controller.js).
+    let splits;
+    if (Array.isArray(paymentSplitsBody) && paymentSplitsBody.length > 0) {
+      splits = paymentSplitsBody
+        .filter((r) => SPLIT_METHODS.includes(r?.method) && Number(r?.amount) > 0)
+        .map((r) => ({ method: r.method, amount: Math.round(Number(r.amount) * 100) / 100 }));
+    } else {
+      const method = SPLIT_METHODS.includes(paymentMethodBody) ? paymentMethodBody : 'cash';
+      splits = [{ method, amount: grandTotal }];
+    }
+
+    const primaryMethod = splits.length > 1 ? 'manual' : splits[0].method;
+
+    const PAYMENT_METHOD_ENUM = ['cash', 'razorpay', 'cashfree', 'phonepe', 'paytm', 'manual'];
+    order.payment = order.payment || {};
+    order.payment.status = 'paid';
+    order.payment.method = PAYMENT_METHOD_ENUM.includes(primaryMethod) ? primaryMethod : 'manual';
+    order.payment.paidAt = new Date();
+    order.payment.amount = grandTotal;
+    order.payment.split = splits;
+    // Top-level paymentMethod field supports cash/upi/card/online/manual.
+    order.paymentMethod = primaryMethod;
+    order.markModified('payment');
+    await order.save();
+
+    await printOrderReceipt(order, restaurant);
+
+    return res.status(200).json(order);
+  } catch (err) {
+    next(err);
+  }
+}
