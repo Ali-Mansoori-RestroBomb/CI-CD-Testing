@@ -25,6 +25,7 @@ import { MemoryRouter } from 'react-router-dom';
 import AppLayout from '../AppLayout.jsx';
 
 const LS_COLLAPSE_KEY = 'tableos-sidebar-collapsed';
+const LS_SECTIONS_KEY = 'tableos-sidebar-sections';
 
 const GROUPS = [
   {
@@ -155,5 +156,23 @@ describe('Desktop sidebar collapse toggle', () => {
 
     // localStorage should now be 'false'
     expect(localStorage.getItem(LS_COLLAPSE_KEY)).toBe('false');
+  });
+
+  it('rail mode shows icons for accordion-closed sections (closed+rail = still reachable)', () => {
+    // Pre-seed: "Business" section is accordion-CLOSED AND sidebar is rail-collapsed.
+    // Without the fix, the Business icon(s) would be invisible and unreachable.
+    localStorage.setItem(LS_SECTIONS_KEY, JSON.stringify({ Business: false }));
+    localStorage.setItem(LS_COLLAPSE_KEY, 'true');
+    renderLayout();
+
+    const aside = getDesktopAside();
+
+    // Must be in rail mode
+    expect(aside.classList.contains('w-16')).toBe(true);
+
+    // The "Analytics" link belongs to the "Business" section, which is accordion-closed.
+    // Its icon-only link must still exist in the rail — aria-label="Analytics" on the NavLink.
+    const analyticsLink = within(aside).getByRole('link', { name: 'Analytics' });
+    expect(analyticsLink).toBeDefined();
   });
 });

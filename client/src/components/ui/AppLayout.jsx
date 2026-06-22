@@ -268,14 +268,14 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
       return sidebarGroups.map((group, gi) => {
         const isOpen = openSections[group.section] !== false;
         if (sidebarCollapsed) {
-          // In rail mode: only show icons, hide section headings
+          // In rail mode: show ALL section icons regardless of accordion open state.
+          // The section heading is hidden in rail mode, so accordion-collapsed sections
+          // would become completely unreachable if we gated icons on isOpen.
           return (
             <div key={group.section} className={gi > 0 ? 'mt-2' : ''}>
-              {isOpen && (
-                <div className="flex flex-col items-center gap-0.5">
-                  {group.links.map((link) => renderNavLink(link, onClose, true))}
-                </div>
-              )}
+              <div className="flex flex-col items-center gap-0.5">
+                {group.links.map((link) => renderNavLink(link, onClose, true))}
+              </div>
             </div>
           );
         }
