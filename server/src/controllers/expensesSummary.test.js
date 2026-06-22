@@ -98,10 +98,11 @@ describe('expensesSummary — DB integration', () => {
   });
 
   it('includes only 2 valid in-range approved non-voided expenses, excludes out-of-range / voided / pending', async () => {
-    // Date boundary: range is 2026-06-10 (inclusive) to 2026-06-10 (exclusive upper = 2026-06-11T00:00Z)
-    const inRange1Date = new Date('2026-06-10T08:00:00.000Z');
-    const inRange2Date = new Date('2026-06-10T15:00:00.000Z');
-    const outOfRangeDate = new Date('2026-06-09T23:59:59.000Z'); // before window
+    // Date boundary: range is 2026-06-10 in Asia/Kolkata (no businessDayStart → calendar).
+    // IST = UTC+05:30, so IST midnight Jun10 = 2026-06-09T18:30:00Z (lo), IST midnight Jun11 = 2026-06-10T18:30:00Z (hi).
+    const inRange1Date = new Date('2026-06-10T08:00:00.000Z');  // IST Jun10 13:30 — inside
+    const inRange2Date = new Date('2026-06-10T15:00:00.000Z');  // IST Jun10 20:30 — inside
+    const outOfRangeDate = new Date('2026-06-09T10:00:00.000Z'); // IST Jun9 15:30 — before window
     const voidedDate = new Date('2026-06-10T10:00:00.000Z');     // in-range but voided
     const pendingDate = new Date('2026-06-10T12:00:00.000Z');    // in-range but unapproved
 
