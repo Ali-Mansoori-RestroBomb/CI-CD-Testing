@@ -35,6 +35,7 @@ import { scheduleBrainCustomerMemoryUpdate } from '../services/customerMemory.se
 import AggregatorAlert from '../models/AggregatorAlert.js';
 import { setDynoTargetStatus } from '../services/dynoStatusTransition.service.js';
 import { isValidGstin } from '../utils/gstin.js';
+import { isRestaurantOpen } from '../utils/operatingHours.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -367,6 +368,9 @@ export async function createOrder(req, res, next) {
 
     const restaurant = await Restaurant.findById(restaurantId).select('settings name paymentConfig plan location').lean();
     const settings = restaurant?.settings || {};
+    if (!isRestaurantOpen(restaurant)) {
+      return res.status(403).json({ error: 'Restaurant is currently closed' });
+    }
     if (!isDelivery && !isCounter && table && settings.requireTableOccupancy === true && table.orderingEnabled !== true) {
       return res.status(403).json({
         error: 'TABLE_NOT_OCCUPIED',
