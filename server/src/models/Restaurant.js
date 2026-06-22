@@ -145,6 +145,7 @@ const RestaurantSchema = new Schema(
       },
       kot: {
         enabled: { type: Boolean, default: true },
+        printForTakeaway: { type: Boolean, default: true },
       },
       orderingFlow: {
         mode: { type: String, enum: ['direct', 'guided'], default: 'direct' },
