@@ -2399,6 +2399,36 @@ export async function cancelOrder(req, res, next) {
       await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
     }
 
+    // 8. Free the spot. The spot grid marks a table occupied purely by an open
+    // TableSession (endedAt: null), not by order status. So if cancelling this
+    // order leaves the session with no billable orders (everything cancelled /
+    // rejected), close the session — otherwise the spot stays "occupied" forever.
+    if (order.sessionId) {
+      const billableRemaining = await Order.countDocuments({
+        restaurantId,
+        sessionId: order.sessionId,
+        status: { $nin: ['cancelled', 'rejected'] },
+      });
+      if (billableRemaining === 0) {
+        const closedSession = await TableSession.findOneAndUpdate(
+          { _id: order.sessionId, endedAt: null },
+          {
+            $set: {
+              endedAt: new Date(),
+              closedBy: req.user?.id?.toString() || req.user?.role || 'owner',
+            },
+          },
+          { new: true }
+        );
+        // Tell the customer PWA the session ended (mirror markBillDone).
+        if (closedSession && io && order.tableId) {
+          io.of('/customer')
+            .to(`table:${restaurantId}:${order.tableId}`)
+            .emit('session:closed', {});
+        }
+      }
+    }
+
     return res.status(200).json({ message: 'Order cancelled', order });
   } catch (err) {
     next(err);

@@ -339,4 +339,64 @@ describe('cancelOrder', () => {
       server.close();
     }
   });
+
+  it('case 4: cancelling the only order frees the spot (session closed)', async () => {
+    const { restaurant, order, session } = await seed({ sessionPaid: false });
+
+    const server = app.listen(0);
+    try {
+      const result = await jsonPost(
+        server,
+        `/test/${restaurant._id}/orders/${order._id}/cancel`,
+        {},
+        { 'X-User-Role': 'manager' }
+      );
+      assert.equal(result.status, 200, `Expected 200 but got ${result.status}: ${JSON.stringify(result.body)}`);
+
+      const updatedSession = await TableSession.findById(session._id).lean();
+      assert.ok(updatedSession.endedAt != null, 'Session should be closed (endedAt set) so the spot frees');
+    } finally {
+      server.close();
+    }
+  });
+
+  it('case 5: cancelling one of two orders keeps the spot occupied (session stays open)', async () => {
+    const { restaurant, order, session, table, menuItem } = await seed({ sessionPaid: false });
+
+    // A second billable order on the same session.
+    // NOTE: distinct external* fields only to dodge the (mis-designed) sparse
+    // unique index on { restaurantId, externalVendor, externalOrderId } — sparse
+    // is ineffective there because restaurantId is always present, so two orders
+    // with absent external* fields collide on (rid, null, null) when the index is
+    // built (as Order.init() does in tests). Irrelevant to the billable-count logic.
+    await Order.create({
+      restaurantId: restaurant._id,
+      tableId: table._id,
+      sessionId: session._id,
+      orderType: 'dine_in',
+      tableType: 'dine_in',
+      status: 'received',
+      externalVendor: 'swiggy',
+      externalOrderId: 'sess2-' + Date.now(),
+      items: [{ menuItemId: menuItem._id, name: 'Croissant', price: 50, quantity: 1 }],
+      subtotal: 50,
+      total: 50,
+    });
+
+    const server = app.listen(0);
+    try {
+      const result = await jsonPost(
+        server,
+        `/test/${restaurant._id}/orders/${order._id}/cancel`,
+        {},
+        { 'X-User-Role': 'manager' }
+      );
+      assert.equal(result.status, 200, `Expected 200 but got ${result.status}: ${JSON.stringify(result.body)}`);
+
+      const updatedSession = await TableSession.findById(session._id).lean();
+      assert.equal(updatedSession.endedAt, null, 'Session must stay open while a billable order remains');
+    } finally {
+      server.close();
+    }
+  });
 });
