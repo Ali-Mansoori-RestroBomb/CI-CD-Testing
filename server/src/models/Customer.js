@@ -18,6 +18,7 @@ const CustomerSchema = new Schema(
     lastOrderAt: { type: Date },
     lastOrderId: { type: Schema.Types.ObjectId, ref: 'Order' },
     totalSpend: { type: Number, default: 0 },
+    loyaltyPoints: { type: Number, default: 0 },
     tags: { type: [String], default: [] },
     notes: [
       {

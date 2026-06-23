@@ -56,6 +56,7 @@ const ALL_FALSE = {
   brainExpectedStock: false,
   brainSuggestedPar: false,
   pnl: false,
+  loyaltyProgram: false,
 };
 
 export const PLAN_FEATURES = {
@@ -84,6 +85,7 @@ export const PLAN_FEATURES = {
     upsell: true,
     sizeNudge: true,
     repeatCustomer: true,
+    loyaltyProgram: true,
     waveKds: true,
     customerCourseTracking: true,
     kitchenNarrator: false,
@@ -120,6 +122,7 @@ export const PLAN_FEATURES = {
     upsell: true,
     sizeNudge: true,
     repeatCustomer: true,
+    loyaltyProgram: true,
     waveKds: true,
     customerCourseTracking: true,
     kitchenNarrator: true,
@@ -156,6 +159,7 @@ export const PLAN_FEATURES = {
     upsell: true,
     sizeNudge: true,
     repeatCustomer: true,
+    loyaltyProgram: true,
     waveKds: true,
     customerCourseTracking: true,
     kitchenNarrator: true,

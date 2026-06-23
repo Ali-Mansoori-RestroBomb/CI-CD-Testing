@@ -206,6 +206,12 @@ const RestaurantSchema = new Schema(
       expenses: {
         approvalThreshold: { type: Number, default: 2000 },
       },
+      loyalty: {
+        enabled:             { type: Boolean, default: false },
+        earnPointsPer100:    { type: Number, default: 0 },
+        redeemValuePerPoint: { type: Number, default: 0 },
+        minRedeemPoints:     { type: Number, default: 0 },
+      },
       charges: {
         type: [{
           _id: false,
