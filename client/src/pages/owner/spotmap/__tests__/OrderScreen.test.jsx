@@ -316,3 +316,90 @@ describe('OrderScreen — counter Pay-&-punch footer', () => {
     expect(payload.skipKot).toBeFalsy();
   });
 });
+
+// ─── AC / non-AC zone pricing ───────────────────────────────────────────────
+
+const ZONE_MENU = [
+  {
+    _id: 'mz', name: 'Latte', price: 200, category: 'Coffee', isVeg: true,
+    priceVariants: [
+      { key: 'ac', label: 'AC', price: 230 },
+      { key: 'non_ac', label: 'Non-AC', price: 200 },
+    ],
+  },
+  { _id: 'mp', name: 'PlainItem', price: 100, category: 'Food', isVeg: true }, // no variants
+];
+
+function renderZone(isAc, extra = {}) {
+  return render(
+    <OrderScreen
+      restaurantId={RESTAURANT_ID}
+      menu={ZONE_MENU}
+      favorites={[ZONE_MENU[0]]}
+      categoryColors={categoryColors}
+      fastOrderMode="both"
+      presetCharges={[]}
+      offers={[]}
+      target={{ tableId: 't1', label: 'Spot 16', isAc }}
+      onPunched={vi.fn()}
+      onBack={vi.fn()}
+      onHold={vi.fn()}
+      {...extra}
+    />
+  );
+}
+
+async function punchedItems() {
+  await waitFor(() => expect(axios.post).toHaveBeenCalled());
+  const payload = axios.post.mock.calls[axios.post.mock.calls.length - 1][1];
+  return payload.items;
+}
+
+describe('OrderScreen — AC/non-AC zone pricing', () => {
+  beforeEach(() => axios.post.mockClear());
+
+  it('AC spot shows the AC variant price and charges it with variantKey ac', async () => {
+    renderZone(true);
+    // tile shows the AC price, not the base
+    expect(screen.getAllByText('₹230').length).toBeGreaterThan(0);
+    expect(screen.queryByText('₹200')).toBeNull();
+    fireEvent.click(screen.getByText('Latte'));
+    fireEvent.click(screen.getByRole('button', { name: /punch/i }));
+    const items = await punchedItems();
+    expect(items).toContainEqual(
+      expect.objectContaining({ menuItemId: 'mz', price: 230, variantKey: 'ac', variantLabel: 'AC' })
+    );
+  });
+
+  it('non-AC spot charges the non_ac variant price with variantKey non_ac', async () => {
+    renderZone(false);
+    expect(screen.getAllByText('₹200').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByText('Latte'));
+    fireEvent.click(screen.getByRole('button', { name: /punch/i }));
+    const items = await punchedItems();
+    expect(items).toContainEqual(
+      expect.objectContaining({ menuItemId: 'mz', price: 200, variantKey: 'non_ac', variantLabel: 'Non-AC' })
+    );
+  });
+
+  it('item without variants uses base price on an AC spot (no variant tag)', async () => {
+    renderZone(true);
+    fireEvent.click(screen.getByText('All')); // reveal PlainItem
+    fireEvent.click(screen.getByText('PlainItem'));
+    fireEvent.click(screen.getByRole('button', { name: /punch/i }));
+    const items = await punchedItems();
+    const line = items.find((i) => i.menuItemId === 'mp');
+    expect(line.price).toBe(100);
+    expect(line.variantKey).toBeUndefined();
+  });
+
+  it('counter target (no isAc) uses base price and sends no variant', async () => {
+    renderZone(undefined, { target: { label: 'Counter' } });
+    fireEvent.click(screen.getByText('Latte'));
+    fireEvent.click(screen.getByRole('button', { name: /punch \(pay later\)/i }));
+    const items = await punchedItems();
+    const line = items.find((i) => i.menuItemId === 'mz');
+    expect(line.price).toBe(200); // base, no zone
+    expect(line.variantKey).toBeUndefined();
+  });
+});
