@@ -831,7 +831,7 @@ export async function createManualOrder(req, res, next) {
       return res.status(400).json({ error: 'No valid items' });
     }
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings name flags').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('settings name flags plan').lean();
     let session = null;
     if (!isCounter) {
       session = await TableSession.findOne({
