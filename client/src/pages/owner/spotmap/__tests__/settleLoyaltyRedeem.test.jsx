@@ -232,3 +232,116 @@ describe('SettleSheet — loyalty redeem control', () => {
     await waitFor(() => expect(onSettled).toHaveBeenCalled());
   });
 });
+
+// ─── Fix 2: session mode falls back to bill?.loyalty when no loyalty prop ──────
+
+const billWithLoyalty = {
+  ...billWithPhone,
+  loyalty: {
+    enabled: true,
+    balance: 120,
+    redeemValuePerPoint: 1,
+    minRedeemPoints: 30,
+  },
+};
+
+describe('SettleSheet — bill.loyalty fallback (Fix 2)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    axios.post.mockResolvedValue({ data: { ok: true } });
+    axios.get.mockResolvedValue({ data: billWithLoyalty });
+  });
+
+  it('shows redeem control when no loyalty prop but bill?.loyalty present (session mode)', async () => {
+    // No loyalty prop passed; bill has loyalty embedded
+    render(
+      <SettleSheet
+        restaurantId="r1"
+        table={{ tableId: 'tbl1', tableNumber: 3 }}
+        mode="session"
+        bill={billWithLoyalty}
+        discounts={[]}
+        upiId={null}
+        onSettled={vi.fn()}
+        onClose={vi.fn()}
+        // NOTE: no loyalty prop — SettleSheet must fall back to bill?.loyalty
+      />
+    );
+
+    expect(screen.getByText(/redeem points/i)).toBeInTheDocument();
+    expect(screen.getByText(/120/)).toBeInTheDocument();
+  });
+
+  it('bill.loyalty fallback: settle POSTs loyaltyRedeemPoints', async () => {
+    const onSettled = vi.fn();
+    render(
+      <SettleSheet
+        restaurantId="r1"
+        table={{ tableId: 'tbl1', tableNumber: 3 }}
+        mode="session"
+        bill={billWithLoyalty}
+        discounts={[]}
+        upiId={null}
+        onSettled={onSettled}
+        onClose={vi.fn()}
+      />
+    );
+
+    const redeemInput = screen.getByLabelText(/redeem points/i);
+    fireEvent.change(redeemInput, { target: { value: '60' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /settle & print bill/i }));
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        '/restaurants/r1/tables/tbl1/bill-done',
+        expect.objectContaining({ loyaltyRedeemPoints: 60 })
+      )
+    );
+    await waitFor(() => expect(onSettled).toHaveBeenCalled());
+  });
+
+  it('explicit loyalty prop takes precedence over bill?.loyalty', () => {
+    const overrideLoyalty = {
+      enabled: true,
+      balance: 999,
+      redeemValuePerPoint: 5,
+      minRedeemPoints: 10,
+    };
+    render(
+      <SettleSheet
+        restaurantId="r1"
+        table={{ tableId: 'tbl1', tableNumber: 3 }}
+        mode="session"
+        bill={billWithLoyalty}
+        discounts={[]}
+        upiId={null}
+        onSettled={vi.fn()}
+        onClose={vi.fn()}
+        loyalty={overrideLoyalty}
+      />
+    );
+
+    // Should show 999 (from prop), not 120 (from bill)
+    expect(screen.getByText(/999/)).toBeInTheDocument();
+  });
+
+  it('no redeem control in cart/order mode when no loyalty prop (bill.loyalty not used in non-session mode)', () => {
+    render(
+      <SettleSheet
+        restaurantId="r1"
+        table={{ tableId: 'tbl1', tableNumber: 3 }}
+        mode="order"
+        lineItems={[{ name: 'Espresso', quantity: 1, price: 100 }]}
+        total={100}
+        discounts={[]}
+        upiId={null}
+        onConfirm={vi.fn()}
+        onClose={vi.fn()}
+        // no loyalty prop, no customerPhone
+      />
+    );
+
+    expect(screen.queryByText(/redeem points/i)).not.toBeInTheDocument();
+  });
+});

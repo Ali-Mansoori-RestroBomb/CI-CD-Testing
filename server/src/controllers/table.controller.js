@@ -612,9 +612,26 @@ export async function getTableBill(req, res, next) {
     const subtotalSum = orders.reduce((sum, o) => sum + (o.subtotal ?? 0), 0);
     const totalSum = orders.reduce((sum, o) => sum + (o.total ?? 0), 0);
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.gstRatePercent settings.loyalty plan').lean();
     const gstRate = restaurant?.settings?.gstRatePercent;
     const billBreakdown = computeSessionBill(openSession, orders, gstRate);
+
+    // Loyalty block — only when plan feature enabled + restaurant setting on + session has phone
+    let loyaltyPayload = { enabled: false };
+    const loyaltyEnabled =
+      restaurant?.settings?.loyalty?.enabled === true &&
+      hasPlanFeature(restaurant, 'loyaltyProgram');
+    if (loyaltyEnabled && openSession.customerPhone) {
+      const customer = await loyaltyResolveCustomer(restaurantId, {
+        phone: openSession.customerPhone,
+      });
+      loyaltyPayload = {
+        enabled: true,
+        balance: customer?.loyaltyPoints ?? 0,
+        redeemValuePerPoint: restaurant.settings.loyalty.redeemValuePerPoint ?? 1,
+        minRedeemPoints: restaurant.settings.loyalty.minRedeemPoints ?? 0,
+      };
+    }
 
     const payload = {
       tableId: table._id,
@@ -644,6 +661,7 @@ export async function getTableBill(req, res, next) {
         totalTax: billBreakdown.totalTax,
         grandTotal: billBreakdown.grandTotal,
       },
+      loyalty: loyaltyPayload,
     };
 
     res.json(payload);
