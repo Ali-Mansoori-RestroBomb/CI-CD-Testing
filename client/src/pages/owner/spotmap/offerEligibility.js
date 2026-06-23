@@ -9,7 +9,11 @@
  * @param {Array} items   - Cart items: [{ menuItemId, price, quantity }]
  * @param {number} subtotal - Cart subtotal (sum of price*quantity for all items)
  * @param {number} [now]  - Timestamp in ms (defaults to Date.now())
- * @returns {Array} One row per offer: { offerId, label, code, type, eligible, discountPreview, reason }
+ * @returns {Array} One row per offer: { offerId, label, code, type, active, eligible, discountPreview, reason }
+ *   `active`  - offer is in its time window + under maxUses (independent of the cart).
+ *   `eligible`- active AND the cart satisfies it (minOrder / combo items present).
+ *   A combo is `active` but not yet `eligible` until its items are in the cart — the
+ *   UI uses `active` to keep a combo card tappable (tapping adds its items).
  */
 export function evaluateOffers(offers, items, subtotal, now = Date.now()) {
   return offers.map((offer) => {
@@ -24,12 +28,12 @@ export function evaluateOffers(offers, items, subtotal, now = Date.now()) {
     const startAt = offer.startAt != null ? Number(offer.startAt) : -Infinity;
     const endAt = offer.endAt != null ? Number(offer.endAt) : Infinity;
     if (!offer.isActive || startAt > now || endAt < now) {
-      return { ...base, eligible: false, discountPreview: 0, reason: 'Not active now' };
+      return { ...base, active: false, eligible: false, discountPreview: 0, reason: 'Not active now' };
     }
 
     // --- 2. Usage limit check (mirrors: maxUses != null && usageCount >= maxUses) ---
     if (offer.maxUses != null && (offer.usageCount || 0) >= offer.maxUses) {
-      return { ...base, eligible: false, discountPreview: 0, reason: 'Usage limit reached' };
+      return { ...base, active: false, eligible: false, discountPreview: 0, reason: 'Usage limit reached' };
     }
 
     // --- 3. Applicable subtotal (mirrors: itemIds scoping) ---
@@ -45,7 +49,7 @@ export function evaluateOffers(offers, items, subtotal, now = Date.now()) {
     const minOrder = Number(offer.minOrderAmount) || 0;
     if (applicableSubtotal < minOrder) {
       const shortfall = minOrder - applicableSubtotal;
-      return { ...base, eligible: false, discountPreview: 0, reason: `Add ₹${shortfall} more` };
+      return { ...base, active: true, eligible: false, discountPreview: 0, reason: `Add ₹${shortfall} more` };
     }
 
     // --- 5. Discount computation (mirrors resolveAppliedOffer switch by type) ---
@@ -65,7 +69,7 @@ export function evaluateOffers(offers, items, subtotal, now = Date.now()) {
         }
       }
       if (missing) {
-        return { ...base, eligible: false, discountPreview: 0, reason: 'Combo items missing' };
+        return { ...base, active: true, eligible: false, discountPreview: 0, reason: 'Combo items missing' };
       }
       // comboItemTotal = sum of match.price * ci.qty for each combo item
       const comboItemTotal = comboItems.reduce((s, ci) => {
@@ -86,6 +90,6 @@ export function evaluateOffers(offers, items, subtotal, now = Date.now()) {
     // --- 6. Cap to overall subtotal (mirrors: Math.min(discountAmount, subtotal)) ---
     discountAmount = Math.min(discountAmount, subtotal);
 
-    return { ...base, eligible: true, discountPreview: discountAmount, reason: '' };
+    return { ...base, active: true, eligible: true, discountPreview: discountAmount, reason: '' };
   });
 }

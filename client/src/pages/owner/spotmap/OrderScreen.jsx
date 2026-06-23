@@ -579,11 +579,14 @@ export default function OrderScreen({
               {evaluatedOffers.map((row) => {
                 const isSelected = selectedOfferId === row.offerId;
                 const isCombo = row.type === 'combo';
+                // A combo is tappable whenever it is active (in-window) — tapping ADDS its
+                // items, which is what makes it eligible. Non-combo offers need eligibility.
+                const tappable = isCombo ? row.active : row.eligible;
                 return (
                   <button
                     key={row.offerId}
                     onClick={() => {
-                      if (!row.eligible) return;
+                      if (!tappable) return;
                       if (isCombo && !isSelected) {
                         // Combo: add each comboItem × qty, then select (only when
                         // selecting — re-tapping to de-select must NOT re-add items)
@@ -600,9 +603,9 @@ export default function OrderScreen({
                       }
                       setSelectedOfferId(isSelected ? null : row.offerId);
                     }}
-                    disabled={!row.eligible}
+                    disabled={!tappable}
                     className={`w-full text-left rounded-xl border px-4 py-3 transition-all ${
-                      !row.eligible
+                      !tappable
                         ? 'opacity-40 border-slate-200 bg-white cursor-default'
                         : isSelected
                         ? 'border-amber-500 bg-amber-50 shadow-md ring-2 ring-amber-400 ring-offset-1'
@@ -629,6 +632,10 @@ export default function OrderScreen({
                               <polyline points="20 6 9 17 4 12" />
                             </svg>
                             {row.discountPreview > 0 ? `Saves ₹${row.discountPreview}` : 'Applied'}
+                          </span>
+                        ) : isCombo && row.active ? (
+                          <span className="inline-flex items-center gap-1 bg-amber-100 text-amber-700 rounded-lg px-2.5 py-1 text-[12px] font-black">
+                            Tap to add
                           </span>
                         ) : (
                           <span className="text-[12px] text-slate-400 font-medium">{row.reason}</span>
