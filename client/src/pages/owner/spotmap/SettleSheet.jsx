@@ -218,8 +218,8 @@ export default function SettleSheet({
   // Loyalty redeem: session mode falls back to bill?.loyalty when no loyalty prop passed
   const effectiveLoyalty = loyalty || (isSession ? bill?.loyalty : null);
   const effectivePhone = isSession ? (bill?.customerPhone || '') : (customerPhoneProp || '');
-  const showLoyaltyRedeem = !!(effectiveLoyalty?.enabled && effectivePhone);
   const redeemBalance = effectiveLoyalty?.balance ?? 0;
+  const showLoyaltyRedeem = !!(effectiveLoyalty?.enabled && effectivePhone && redeemBalance > 0);
   const redeemValuePerPoint = effectiveLoyalty?.redeemValuePerPoint ?? 1;
   const minRedeemPoints = effectiveLoyalty?.minRedeemPoints ?? 0;
   const redeemParsed = parseInt(redeemPoints, 10) || 0;
