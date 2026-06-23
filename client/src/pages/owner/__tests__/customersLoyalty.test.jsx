@@ -1,9 +1,7 @@
 // client/src/pages/owner/__tests__/customersLoyalty.test.jsx
 //
-// TDD for Task 6: Loyalty points column + balance/history/adjust drawer.
-//
-// RED phase: Points column and drawer loyalty section don't exist yet.
-// GREEN phase: after implementing the Points column + loyalty section.
+// Tests for: Loyalty points column + balance/history/adjust drawer (Task 6).
+// Covers plan-gating (loyaltyProgram feature flag) and fetch error surfacing.
 
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -53,7 +51,7 @@ vi.mock('../CustomerDetailDrawer.jsx', () => ({
 import axios from '../../../api/axiosInstance.js';
 import { getCustomerLoyalty, adjustCustomerLoyalty } from '../../../api/customers.js';
 import CustomersPage from '../CustomersPage.jsx';
-import CustomerDetailDrawer from '../CustomerDetailDrawer.jsx';
+import { RestaurantProvider } from '../../../context/RestaurantContext.jsx';
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -77,6 +75,25 @@ const LOYALTY_DATA = {
   ],
 };
 
+// Restaurant objects for plan-gating
+const RESTAURANT_WITH_LOYALTY = {
+  plan: { tier: 'growth', isActive: true, featureOverrides: {} },
+};
+
+const RESTAURANT_WITHOUT_LOYALTY = {
+  plan: { tier: 'starter', isActive: true, featureOverrides: {} },
+};
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+function renderCustomersPage(restaurant = RESTAURANT_WITH_LOYALTY) {
+  return render(
+    <RestaurantProvider restaurant={restaurant}>
+      <CustomersPage />
+    </RestaurantProvider>
+  );
+}
+
 // ── CustomersPage — Points column ─────────────────────────────────────────────
 
 describe('CustomersPage — Points column', () => {
@@ -91,15 +108,15 @@ describe('CustomersPage — Points column', () => {
     });
   });
 
-  it('renders a "Points" column header in the customers table', async () => {
-    render(<CustomersPage />);
+  it('renders a "Points" column header when restaurant has loyaltyProgram', async () => {
+    renderCustomersPage(RESTAURANT_WITH_LOYALTY);
     await waitFor(() =>
       expect(screen.getByRole('columnheader', { name: /^points$/i })).toBeInTheDocument()
     );
   });
 
   it('displays the loyaltyPoints value (120) for the customer row', async () => {
-    render(<CustomersPage />);
+    renderCustomersPage(RESTAURANT_WITH_LOYALTY);
     await waitFor(() => expect(screen.getByText('120')).toBeInTheDocument());
   });
 
@@ -111,22 +128,22 @@ describe('CustomersPage — Points column', () => {
         summary: { total: 1, newThisMonth: 0, vip: 0, churned: 0 },
       },
     });
-    render(<CustomersPage />);
+    renderCustomersPage(RESTAURANT_WITH_LOYALTY);
     await waitFor(() => expect(screen.getByText('—')).toBeInTheDocument());
+  });
+
+  it('does NOT render the Points column header when restaurant lacks loyaltyProgram', async () => {
+    renderCustomersPage(RESTAURANT_WITHOUT_LOYALTY);
+    await waitFor(() => expect(screen.queryByRole('columnheader', { name: /^points$/i })).not.toBeInTheDocument());
   });
 });
 
 // ── CustomerDetailDrawer — loyalty section ────────────────────────────────────
 
 // For drawer tests we import CustomerDetailDrawer directly (un-mocked).
-// We need to un-mock it and re-import. Use a separate describe block with
-// a factory import so we get the real component.
+// We need to un-mock it and re-import via vi.importActual.
 
 describe('CustomerDetailDrawer — loyalty balance, history, adjust', () => {
-  // We need the real CustomerDetailDrawer, not the stub above.
-  // Clear the module mock and re-import via an inline dynamic require.
-  // Since vitest module mocking is hoisted, we use a separate vi.importActual.
-
   let RealDrawer;
 
   beforeEach(async () => {
@@ -160,13 +177,15 @@ describe('CustomerDetailDrawer — loyalty balance, history, adjust', () => {
     RealDrawer = mod.default;
   });
 
-  function renderDrawer() {
+  function renderDrawer(restaurant = RESTAURANT_WITH_LOYALTY) {
     return render(
-      <RealDrawer
-        customerId="cust1"
-        restaurantId="r1"
-        onClose={vi.fn()}
-      />
+      <RestaurantProvider restaurant={restaurant}>
+        <RealDrawer
+          customerId="cust1"
+          restaurantId="r1"
+          onClose={vi.fn()}
+        />
+      </RestaurantProvider>
     );
   }
 
@@ -201,7 +220,6 @@ describe('CustomerDetailDrawer — loyalty balance, history, adjust', () => {
     await waitFor(() => getCustomerLoyalty.mock.calls.length > 0);
     await waitFor(() => screen.getByTestId('loyalty-balance'));
 
-    // Enter a points value and submit
     const pointsInput = screen.getByLabelText(/adjust points/i);
     fireEvent.change(pointsInput, { target: { value: '20' } });
 
@@ -223,5 +241,26 @@ describe('CustomerDetailDrawer — loyalty balance, history, adjust', () => {
     fireEvent.click(screen.getByRole('button', { name: /apply/i }));
 
     await waitFor(() => expect(getCustomerLoyalty).toHaveBeenCalledTimes(2));
+  });
+
+  it('does NOT render LoyaltySection when restaurant lacks loyaltyProgram', async () => {
+    renderDrawer(RESTAURANT_WITHOUT_LOYALTY);
+    // Wait for the drawer to finish loading the customer data (heading appears after load)
+    await waitFor(() => screen.getByRole('heading', { name: /Priya Sharma/i }));
+    // LoyaltySection must not be present — loyalty-balance testid should not exist
+    expect(screen.queryByTestId('loyalty-balance')).not.toBeInTheDocument();
+    // getCustomerLoyalty should not have been called at all
+    expect(getCustomerLoyalty).not.toHaveBeenCalled();
+  });
+
+  it('shows "Couldn\'t load loyalty" error message when getCustomerLoyalty rejects', async () => {
+    getCustomerLoyalty.mockRejectedValue(new Error('403 Forbidden'));
+    renderDrawer(RESTAURANT_WITH_LOYALTY);
+    await waitFor(() => getCustomerLoyalty.mock.calls.length > 0);
+    await waitFor(() =>
+      expect(screen.getByTestId('loyalty-error')).toHaveTextContent("Couldn't load loyalty")
+    );
+    // The balance card should not appear
+    expect(screen.queryByTestId('loyalty-balance')).not.toBeInTheDocument();
   });
 });

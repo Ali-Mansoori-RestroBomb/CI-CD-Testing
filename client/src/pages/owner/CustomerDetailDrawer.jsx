@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { getCustomerLoyalty, adjustCustomerLoyalty } from '../../api/customers.js';
 import { useAuthStore } from '../../store/authStore.js';
+import { useRestaurant } from '../../context/RestaurantContext.jsx';
+import { hasPlanFeature } from '../../config/plans.js';
 import Badge from '../../components/ui/Badge.jsx';
 
 const SEGMENT_STYLES = {
@@ -30,6 +32,7 @@ const TX_META = {
 function LoyaltySection({ restaurantId, customerId }) {
   const [loyalty, setLoyalty] = useState(null);
   const [loyaltyLoading, setLoyaltyLoading] = useState(true);
+  const [loyaltyError, setLoyaltyError] = useState('');
   const [adjustPoints, setAdjustPoints] = useState('');
   const [adjustNote, setAdjustNote] = useState('');
   const [adjusting, setAdjusting] = useState(false);
@@ -37,9 +40,10 @@ function LoyaltySection({ restaurantId, customerId }) {
 
   const fetchLoyalty = () => {
     setLoyaltyLoading(true);
+    setLoyaltyError('');
     getCustomerLoyalty(restaurantId, customerId)
       .then(({ data }) => setLoyalty(data))
-      .catch(() => {})
+      .catch(() => { setLoyaltyError("Couldn't load loyalty"); })
       .finally(() => setLoyaltyLoading(false));
   };
 
@@ -67,6 +71,12 @@ function LoyaltySection({ restaurantId, customerId }) {
       <div className="py-4">
         <div className="h-4 w-20 animate-pulse rounded bg-gray-100" />
       </div>
+    );
+  }
+
+  if (loyaltyError) {
+    return (
+      <p className="text-[12px] text-red-500" role="alert" data-testid="loyalty-error">{loyaltyError}</p>
     );
   }
 
@@ -167,6 +177,9 @@ function LoyaltySection({ restaurantId, customerId }) {
 }
 
 export default function CustomerDetailDrawer({ customerId, restaurantId, onClose }) {
+  const restaurant = useRestaurant();
+  const showLoyalty = hasPlanFeature(restaurant, 'loyaltyProgram');
+
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [noteBody, setNoteBody] = useState('');
@@ -318,7 +331,7 @@ export default function CustomerDetailDrawer({ customerId, restaurantId, onClose
             )}
 
             {/* Loyalty */}
-            <LoyaltySection restaurantId={restaurantId} customerId={customerId} />
+            {showLoyalty && <LoyaltySection restaurantId={restaurantId} customerId={customerId} />}
 
             {/* Order history */}
             <div>
