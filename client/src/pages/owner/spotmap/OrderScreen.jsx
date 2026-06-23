@@ -139,6 +139,38 @@ export default function OrderScreen({
   /* ── derived ───────────────────────────────────────────── */
   const captureCustomer = restaurant?.settings?.fastPos?.captureCustomer !== false;
 
+  // ── AC / non-AC zone pricing ─────────────────────────────
+  // Mirror the customer PWA (MenuPage.getEffectivePrice): the selected spot's
+  // isAc picks the matching priceVariant ('ac' / 'non_ac' | 'default'); falls
+  // back to the base price when the item has no variants or no zone applies
+  // (takeaway / counter). The server (createManualOrder) accepts any price that
+  // matches the base or a priceVariant, and records variantKey/variantLabel.
+  const priceZone = target?.isAc === true ? 'ac' : target?.isAc === false ? 'non_ac' : null;
+  const menuById = useMemo(() => {
+    const mp = new Map();
+    (menu || []).forEach((m) => { if (m?._id != null) mp.set(m._id, m); });
+    return mp;
+  }, [menu]);
+  // Favorites/recents may arrive without priceVariants — resolve to the full menu item.
+  const fullItem = (item) => (item?.priceVariants ? item : (item?._id != null && menuById.get(item._id)) || item);
+  const effectivePrice = (item) => {
+    const m = fullItem(item);
+    const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
+    if (!pv.length) return Number(m?.price) || 0;
+    if (priceZone === 'ac') {
+      const v = pv.find((x) => x?.key === 'ac');
+      return v?.price != null ? Number(v.price) : Number(m?.price) || 0;
+    }
+    if (priceZone === 'non_ac') {
+      const v = pv.find((x) => x?.key === 'non_ac' || x?.key === 'default');
+      return v?.price != null ? Number(v.price) : Number(m?.price) || 0;
+    }
+    return Number(m?.price) || 0;
+  };
+  const zoneVariant = priceZone === 'ac' ? { key: 'ac', label: 'AC' }
+    : priceZone === 'non_ac' ? { key: 'non_ac', label: 'Non-AC' }
+    : null;
+
   const categories = useMemo(
     () => [
       'favorites',
@@ -246,15 +278,24 @@ export default function OrderScreen({
   /* ── cart helpers ──────────────────────────────────────── */
   const qtyOf = (id) => cart.find((c) => c.menuItemId === id)?.quantity || 0;
 
-  const add = (m) =>
+  const add = (item) =>
     setCart((c) => {
+      const m = fullItem(item);
       const i = c.findIndex((x) => x.menuItemId === m._id);
       if (i >= 0) {
         const n = [...c];
         n[i] = { ...n[i], quantity: n[i].quantity + 1 };
         return n;
       }
-      return [...c, { menuItemId: m._id, name: m.name, price: m.price, quantity: 1 }];
+      const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
+      const v = priceZone && pv.length ? zoneVariant : null;
+      return [...c, {
+        menuItemId: m._id,
+        name: m.name,
+        price: effectivePrice(m),
+        quantity: 1,
+        ...(v ? { variantKey: v.key, variantLabel: v.label } : {}),
+      }];
     });
 
   const dec = (id) =>
@@ -310,6 +351,7 @@ export default function OrderScreen({
           menuItemId: c.menuItemId,
           quantity: c.quantity,
           price: c.price,
+          ...(c.variantKey ? { variantKey: c.variantKey, variantLabel: c.variantLabel } : {}),
         })),
       };
       if (target.tableId) {
@@ -491,7 +533,8 @@ export default function OrderScreen({
             {shown.map((m, idx) => {
               const qty = qtyOf(m._id);
               const colour = catColour(m.category, categoryColors);
-              const hasOffer = !!(m.offerPrice && m.offerPrice < m.price);
+              const base = effectivePrice(m);
+              const hasOffer = !!(m.offerPrice && m.offerPrice < base);
               return (
                 <button
                   key={m._id}
@@ -502,7 +545,7 @@ export default function OrderScreen({
                       : 'border border-slate-200 hover:border-slate-300'
                   }`}
                   style={{ borderTopColor: colour, borderTopWidth: 4 }}
-                  aria-label={`${m.name} — ${rupee(m.offerPrice || m.price)}`}
+                  aria-label={`${m.name} — ${rupee(m.offerPrice || base)}`}
                 >
                   {/* Fast-key keycap (E4 wires the handler; render-only here) */}
                   {idx < 9 && (
@@ -572,11 +615,11 @@ export default function OrderScreen({
                     <div className="text-[12px] text-slate-500 mt-0.5">
                       {hasOffer ? (
                         <>
-                          <s className="text-slate-400">{rupee(m.price)}</s>{' '}
+                          <s className="text-slate-400">{rupee(base)}</s>{' '}
                           <span className="font-black text-slate-800">{rupee(m.offerPrice)}</span>
                         </>
                       ) : (
-                        <span className="font-black text-slate-800">{rupee(m.price)}</span>
+                        <span className="font-black text-slate-800">{rupee(base)}</span>
                       )}
                     </div>
                   </div>

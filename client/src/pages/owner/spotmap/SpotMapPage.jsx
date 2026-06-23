@@ -236,7 +236,7 @@ export default function SpotMapPage() {
   // ── OrderScreen (dine_in / both mode) ───────────────────────────────────
   if (ordering) {
     const target = ordering.tableId
-      ? { tableId: ordering.tableId, label: `Spot ${ordering.tableNumber}` }
+      ? { tableId: ordering.tableId, label: `Spot ${ordering.tableNumber}`, isAc: ordering.isAc }
       : takeawayTarget;
     return (
       <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
