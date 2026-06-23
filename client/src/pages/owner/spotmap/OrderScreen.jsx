@@ -374,7 +374,7 @@ export default function OrderScreen({
    *   paymentFields : { paymentMethod } | { paymentSplits } | {}  (pay later → empty)
    *   manualDiscount: discount preset | null
    */
-  async function punchWithPayload({ paymentFields = {}, manualDiscount = null } = {}) {
+  async function punchWithPayload({ paymentFields = {}, manualDiscount = null, overrideOfferId = null } = {}) {
     if (placing || cart.length === 0) return;
     setPlacing(true);
     try {
@@ -404,7 +404,10 @@ export default function OrderScreen({
       // Offer selection (both spot + counter). OrderScreen has no manual-discount
       // UI, so this punch only carries offerId; the SettleSheet enforces XOR with
       // manual discount + loyalty, and the server rejects offer+discount together.
-      if (selectedOfferId) payload.offerId = selectedOfferId;
+      // overrideOfferId: SettleSheet selected an offer (takes precedence over the
+      // OrderScreen-level chip selection since SettleSheet enforces mutual exclusivity).
+      const effectiveOfferId = overrideOfferId || selectedOfferId;
+      if (effectiveOfferId) payload.offerId = effectiveOfferId;
       if (captureCustomer && customerName.trim())
         payload.customerName = customerName.trim();
       if (captureCustomer && customerPhone.trim())
@@ -435,9 +438,15 @@ export default function OrderScreen({
     return punchWithPayload();
   }
 
-  /** Called by SettleSheet onConfirm (Pay & punch path) */
-  function payAndPunch(paymentBody, manualDiscount) {
-    return punchWithPayload({ paymentFields: paymentBody, manualDiscount });
+  /** Called by SettleSheet onConfirm (Pay & punch path).
+   *  Third arg is { offerId, offerCode? } from SettleSheet when user picks an offer there.
+   *  Takes precedence over OrderScreen-level selectedOfferId (SettleSheet enforces XOR). */
+  function payAndPunch(paymentBody, manualDiscount, offerPayload) {
+    return punchWithPayload({
+      paymentFields: paymentBody,
+      manualDiscount,
+      overrideOfferId: offerPayload?.offerId ?? null,
+    });
   }
 
   function hold() {

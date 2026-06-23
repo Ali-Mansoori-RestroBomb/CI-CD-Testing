@@ -339,7 +339,8 @@ describe('SettleSheet mode="cart"', () => {
     await waitFor(() =>
       expect(onConfirm).toHaveBeenCalledWith(
         expect.objectContaining({ paymentMethod: 'cash' }),
-        null // manualDiscount — no discount selected, starts null
+        null, // manualDiscount — no discount selected, starts null
+        null  // offerPayload — no offer selected
       )
     );
     // Axios must NOT have been called for bill-done
@@ -371,7 +372,8 @@ describe('SettleSheet mode="cart"', () => {
             expect.objectContaining({ amount: 90 }),
           ]),
         }),
-        null // manualDiscount — no discount applied in this test
+        null, // manualDiscount — no discount applied in this test
+        null  // offerPayload — no offer selected
       )
     );
   });

@@ -9,6 +9,9 @@
 //   - Misc charge picker: note — there is NO session-level misc-charge endpoint yet;
 //     the UI renders the picker but charges are applied at order-punch time via ItemGridCart.
 //     See report: fp-task-E6-report.md § "Misc charge apply decision".
+//   - OFFERS block (ui-ux-pro-max §8 Forms & Feedback + §4 Style):
+//     amber palette, 44px chip touch targets, promo code input with Apply, mutually exclusive
+//     with manualDiscount + redeemPoints (mirrors existing "discount clears redeem" pattern).
 //
 // Props (shared):
 //   restaurantId  string
@@ -18,6 +21,8 @@
 //   upiId         string | null
 //   onClose       () => void
 //   mode          'session' | 'cart' | 'order'  (default: 'session')
+//   offers        [Offer]  — evaluated client-side via evaluateOffers; optional
+//   offerId       string | null  — pre-selected offer id from OrderScreen
 //
 // mode === 'session' (default):
 //   bill          billPayload from GET /restaurants/:rid/tables/:tableId/bill  (may be null → self-fetch)
@@ -27,11 +32,12 @@
 //   lineItems     [{ name, quantity, price }]
 //   total         number
 //   primaryLabel  string  (default: "Settle & print bill")
-//   onConfirm     ({ paymentMethod } | { paymentSplits }, manualDiscount) => void
+//   onConfirm     ({ paymentMethod } | { paymentSplits }, manualDiscount, { offerId, offerCode? }) => void
 
 import { useState, useMemo, useCallback, useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import axios from '../../../api/axiosInstance.js';
+import { evaluateOffers } from './offerEligibility.js';
 
 // ─── Inline SVG Icons (no emoji) ─────────────────────────────────────────────
 
@@ -72,6 +78,21 @@ function CheckCircleIcon(p) {
     <SvgWrap {...p}>
       <circle cx="12" cy="12" r="10" />
       <path d="m9 12 2 2 4-4" />
+    </SvgWrap>
+  );
+}
+function TagIcon(p) {
+  return (
+    <SvgWrap {...p}>
+      <path d="M20.59 13.41 13.42 20.6a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z" />
+      <circle cx="7" cy="7" r="1.5" />
+    </SvgWrap>
+  );
+}
+function CheckSmallIcon(p) {
+  return (
+    <SvgWrap {...p}>
+      <polyline points="20 6 9 17 4 12" />
     </SvgWrap>
   );
 }
@@ -187,6 +208,10 @@ export default function SettleSheet({
   loyalty,
   // explicit phone for cart/order mode (session mode reads from bill)
   customerPhone: customerPhoneProp,
+  // offers
+  offers = [],
+  // pre-selected offer id (from OrderScreen when user picked an offer before opening SettleSheet)
+  offerId: initialOfferId = null,
 }) {
   const isSession = mode === 'session';
 
@@ -210,10 +235,43 @@ export default function SettleSheet({
   const [savingCust, setSavingCust] = useState(false);
   // Loyalty redeem
   const [redeemPoints, setRedeemPoints] = useState('');
+  // Offers
+  const [selectedOfferId, setSelectedOfferId] = useState(initialOfferId ?? null);
+  const [promoCode, setPromoCode] = useState('');
+  const [promoError, setPromoError] = useState('');
 
   // Derived totals differ by mode
   const grandTotal = isSession ? (bill?.grandTotal ?? 0) : (propTotal ?? 0);
   const breakdown = isSession ? (bill?.billBreakdown ?? {}) : {};
+
+  // ── Evaluated offers (client-side preview) ──────────────────────────────────
+  // cart/order: evaluate against lineItems; session: evaluate against bill items
+  const evaluatedOffers = useMemo(() => {
+    if (!offers || offers.length === 0) return [];
+    const items = isSession
+      ? (bill?.orders ?? []).flatMap((o) => o.items ?? []).map((it) => ({
+          menuItemId: it.menuItemId || it._id || it.name,
+          price: it.price,
+          quantity: it.quantity,
+        }))
+      : (lineItems ?? []).map((it) => ({
+          menuItemId: it.menuItemId || it.name,
+          price: it.price,
+          quantity: it.quantity,
+        }));
+    const subtotal = isSession
+      ? (bill?.billBreakdown?.rawSubtotal ?? grandTotal)
+      : (propTotal ?? 0);
+    return evaluateOffers(offers, items, subtotal);
+  }, [offers, isSession, bill, lineItems, propTotal, grandTotal]);
+
+  // Selected offer row (for discount preview display)
+  const selectedOfferRow = selectedOfferId
+    ? evaluatedOffers.find((r) => r.offerId === selectedOfferId) || null
+    : null;
+
+  // Whether ANY offer is selected (used for mutual exclusivity with discount + loyalty)
+  const offerSelected = !!selectedOfferId;
 
   // Loyalty redeem: session mode falls back to bill?.loyalty when no loyalty prop passed
   const effectiveLoyalty = loyalty || (isSession ? bill?.loyalty : null);
@@ -251,8 +309,9 @@ export default function SettleSheet({
   async function applyDiscount(preset) {
     setApplyingDiscount(true);
     setError('');
-    // Mutual exclusivity: discount clears redeem points
+    // Mutual exclusivity: discount clears redeem points AND offer selection
     setRedeemPoints('');
+    setSelectedOfferId(null);
     try {
       if (isSession) {
         await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/discount`, {
@@ -332,23 +391,68 @@ export default function SettleSheet({
         body = { paymentMethod: payMode };
       }
 
-      // Include loyalty redeem points if any were entered
-      if (showLoyaltyRedeem && redeemParsed > 0) {
+      // Include loyalty redeem points if any were entered (and no offer selected)
+      if (showLoyaltyRedeem && redeemParsed > 0 && !offerSelected) {
         body = { ...body, loyaltyRedeemPoints: redeemParsed };
       }
 
       if (isSession) {
+        // Session mode: apply selected offer as a discount via the /discount endpoint
+        // before settling the bill, using replaceOffer: true so it replaces any prior offer.
+        if (offerSelected && selectedOfferRow) {
+          await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/discount`, {
+            name: selectedOfferRow.label,
+            type: 'fixed',
+            value: selectedOfferRow.discountPreview,
+            replaceOffer: true,
+          });
+          await refetchBill();
+        }
         await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/bill-done`, body);
         onSettled?.();
       } else {
-        // cart/order mode: hand off to parent; no HTTP call here
-        onConfirm?.(body, manualDiscount);
+        // cart/order mode: hand off to parent; no HTTP call here.
+        // When offer is selected: pass null for manualDiscount, pass offer info as third arg.
+        // When no offer: pass manualDiscount as before (backward-compatible).
+        const offerPayload = offerSelected
+          ? { offerId: selectedOfferId, offerCode: promoCode || undefined }
+          : null;
+        onConfirm?.(body, offerSelected ? null : manualDiscount, offerPayload);
       }
     } catch (e) {
       setError(e?.response?.data?.error || 'Failed to settle bill');
     } finally {
       setSettling(false);
     }
+  }
+
+  // ── Offer selection helpers ─────────────────────────────────────────────────
+  function selectOffer(offerId) {
+    // Mutual exclusivity: selecting an offer clears manualDiscount + redeemPoints
+    setManualDiscount(null);
+    setRedeemPoints('');
+    setPromoError('');
+    setSelectedOfferId(offerId);
+  }
+
+  function clearOffer() {
+    setSelectedOfferId(null);
+    setPromoCode('');
+    setPromoError('');
+  }
+
+  function applyPromoCode() {
+    const code = promoCode.trim().toUpperCase();
+    if (!code) return;
+    const match = (offers || []).find(
+      (o) => o.code && o.code.toUpperCase() === code
+    );
+    if (!match) {
+      setPromoError('Code not found');
+      return;
+    }
+    setPromoError('');
+    selectOffer(match._id);
   }
 
   // ── UPI QR visibility ───────────────────────────────────────────────────────
@@ -402,13 +506,100 @@ export default function SettleSheet({
         {/* ── Scrollable body ─────────────────────────────────────────── */}
         <div className="flex-1 overflow-y-auto">
 
+          {/* ── OFFERS block — above discount presets ───────────────── */}
+          {evaluatedOffers.length > 0 && (
+            <div className="px-4 pt-3 pb-1">
+              <div className="border border-amber-200 bg-amber-50 rounded-xl p-3">
+                {/* Header */}
+                <div className="flex items-center gap-1.5 mb-2">
+                  <TagIcon className="w-3.5 h-3.5 text-amber-600" />
+                  <span className="text-xs font-black text-amber-800 uppercase tracking-wide">
+                    Offers
+                  </span>
+                </div>
+
+                {/* Offer chips — one per eligible offer */}
+                <div className="flex flex-col gap-1.5">
+                  {evaluatedOffers.filter((r) => r.eligible).map((row) => {
+                    const isSelected = selectedOfferId === row.offerId;
+                    return (
+                      <button
+                        key={row.offerId}
+                        onClick={() => {
+                          if (isSelected) {
+                            clearOffer();
+                          } else {
+                            selectOffer(row.offerId);
+                          }
+                        }}
+                        aria-pressed={isSelected}
+                        aria-label={`${row.label} offer`}
+                        className={`flex items-center justify-between w-full rounded-lg px-3 py-2.5 text-sm font-black transition-all border ${
+                          isSelected
+                            ? 'border-amber-500 bg-amber-100 ring-2 ring-amber-400 ring-offset-1 text-amber-900'
+                            : 'border-amber-200 bg-white text-amber-800 hover:border-amber-400 hover:bg-amber-50'
+                        }`}
+                        style={{ minHeight: 44 }}
+                      >
+                        <span>{row.label}</span>
+                        <span className="flex items-center gap-1 text-emerald-700 tabular-nums font-black">
+                          {isSelected && <CheckSmallIcon className="w-3.5 h-3.5" />}
+                          {row.discountPreview > 0 && `−₹${row.discountPreview}`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Promo code input */}
+                <div className="flex items-center gap-2 mt-2.5">
+                  <input
+                    id="promo-code-input"
+                    type="text"
+                    aria-label="Promo code"
+                    placeholder="Promo code"
+                    value={promoCode}
+                    onChange={(e) => {
+                      setPromoCode(e.target.value);
+                      setPromoError('');
+                    }}
+                    className="flex-1 border border-amber-200 bg-white rounded-lg px-3 text-sm text-gray-900 uppercase placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                    style={{ minHeight: 40 }}
+                    autoComplete="off"
+                  />
+                  <button
+                    onClick={applyPromoCode}
+                    aria-label="Apply promo code"
+                    className="flex-none bg-amber-500 text-white text-xs font-black rounded-lg px-3 py-2 hover:bg-amber-600 transition-colors"
+                    style={{ minHeight: 40 }}
+                  >
+                    Apply
+                  </button>
+                </div>
+                {promoError && (
+                  <p className="text-xs text-red-600 mt-1">{promoError}</p>
+                )}
+
+                {/* Live offer discount preview when selected */}
+                {selectedOfferRow && (
+                  <div className="mt-2 flex items-center justify-between text-xs text-emerald-700">
+                    <span className="font-semibold">{selectedOfferRow.label} applied</span>
+                    {selectedOfferRow.discountPreview > 0 && (
+                      <span className="font-black tabular-nums">−₹{selectedOfferRow.discountPreview}</span>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* ── Apply Discount / Misc charge chips ──────────────────── */}
           <div className="relative px-4 pt-3 pb-1">
             <div className="flex gap-2">
-              {/* Discount chip */}
+              {/* Discount chip — disabled when an offer is selected (mutual exclusivity) */}
               <button
                 onClick={() => setPicker(picker === 'discount' ? null : 'discount')}
-                disabled={applyingDiscount}
+                disabled={applyingDiscount || offerSelected}
                 aria-label="Discount"
                 className="flex items-center gap-1.5 bg-green-50 border border-green-200 text-green-700 rounded-lg px-3 py-1.5 text-xs font-black disabled:opacity-50 transition-colors hover:bg-green-100"
                 style={{ minHeight: 36 }}
@@ -486,8 +677,9 @@ export default function SettleSheet({
                     step={1}
                     value={redeemPoints}
                     onChange={(e) => {
-                      // Mutual exclusivity: entering redeem clears manual discount
+                      // Mutual exclusivity: entering redeem clears manual discount + offer
                       if (manualDiscount) setManualDiscount(null);
+                      if (selectedOfferId) setSelectedOfferId(null);
                       setRedeemPoints(e.target.value);
                     }}
                     placeholder={`${minRedeemPoints}–${maxRedeemPoints} pts`}
@@ -625,11 +817,20 @@ export default function SettleSheet({
                 <span className="text-xs text-green-700 tabular-nums">−{rupee(breakdown.manualDiscountAmount)}</span>
               </div>
             )}
-            {!isSession && manualDiscount && (
+            {!isSession && manualDiscount && !offerSelected && (
               <div className="flex justify-between py-0.5">
                 <span className="text-xs text-green-700">
                   Discount{manualDiscount.name ? ` (${manualDiscount.name})` : ''}
                 </span>
+              </div>
+            )}
+            {/* Offer discount preview in cart/order mode */}
+            {!isSession && offerSelected && selectedOfferRow && selectedOfferRow.discountPreview > 0 && (
+              <div className="flex justify-between py-0.5">
+                <span className="text-xs text-emerald-700">
+                  {selectedOfferRow.label}
+                </span>
+                <span className="text-xs text-emerald-700 tabular-nums">−{rupee(selectedOfferRow.discountPreview)}</span>
               </div>
             )}
 
