@@ -1251,6 +1251,8 @@ export default function OrderScreen({
           total={total}
           discounts={discounts}
           upiId={upiId}
+          offers={offers}
+          offerId={selectedOfferId}
           primaryLabel="Pay & punch"
           onConfirm={payAndPunch}
           onClose={() => setShowSettleSheet(false)}

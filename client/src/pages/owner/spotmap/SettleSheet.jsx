@@ -397,13 +397,14 @@ export default function SettleSheet({
       }
 
       if (isSession) {
-        // Session mode: apply selected offer as a discount via the /discount endpoint
-        // before settling the bill, using replaceOffer: true so it replaces any prior offer.
+        // Session mode: apply selected offer as a manual discount via /manual-discount
+        // with replaceOffer:true so the server clears any existing offer-level discounts
+        // and applies the flat preview amount without double-counting.
         if (offerSelected && selectedOfferRow) {
-          await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/discount`, {
-            name: selectedOfferRow.label,
+          await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/manual-discount`, {
             type: 'fixed',
             value: selectedOfferRow.discountPreview,
+            reason: 'manager_discretion',
             replaceOffer: true,
           });
           await refetchBill();

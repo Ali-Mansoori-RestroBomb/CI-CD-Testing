@@ -266,7 +266,7 @@ describe('SettleSheet — OFFERS block (cart mode)', () => {
 });
 
 describe('SettleSheet — OFFERS block (session mode)', () => {
-  it('session mode: selecting offer and settling POSTs via /tables/:id/discount with replaceOffer', async () => {
+  it('session mode: selecting offer and settling POSTs via /tables/:id/manual-discount with replaceOffer', async () => {
     const onSettled = vi.fn();
     render(<SettleSheet {...sessionProps} onSettled={onSettled} />);
 
@@ -279,10 +279,10 @@ describe('SettleSheet — OFFERS block (session mode)', () => {
 
     await waitFor(() => {
       const discountCall = axios.post.mock.calls.find((c) =>
-        c[0].includes('/discount')
+        c[0].includes('/manual-discount')
       );
       expect(discountCall).toBeTruthy();
-      expect(discountCall[1]).toMatchObject({ replaceOffer: true });
+      expect(discountCall[1]).toMatchObject({ replaceOffer: true, type: 'fixed', reason: 'manager_discretion' });
     });
   });
 

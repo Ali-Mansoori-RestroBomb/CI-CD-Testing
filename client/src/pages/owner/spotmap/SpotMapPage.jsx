@@ -299,6 +299,7 @@ export default function SpotMapPage() {
           discounts={discounts}
           charges={presetCharges}
           upiId={upiId}
+          offers={offers}
           onSettled={handleSettled}
           onClose={() => { setSettling(null); refresh(); }}
         />

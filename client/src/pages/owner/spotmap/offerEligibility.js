@@ -25,9 +25,15 @@ export function evaluateOffers(offers, items, subtotal, now = Date.now()) {
     };
 
     // --- 1. Active window check (mirrors: isActive + startAt/$lte/now + endAt/$gte/now) ---
-    const startAt = offer.startAt != null ? Number(offer.startAt) : -Infinity;
-    const endAt = offer.endAt != null ? Number(offer.endAt) : Infinity;
-    if (!offer.isActive || startAt > now || endAt < now) {
+    // toMs: handles both epoch-ms numbers and ISO date strings (Number("ISO") === NaN)
+    const toMs = (v) => {
+      if (v == null) return null;
+      const n = (typeof v === 'number') ? v : new Date(v).getTime();
+      return Number.isNaN(n) ? null : n;
+    };
+    const startAt = toMs(offer.startAt);
+    const endAt = toMs(offer.endAt);
+    if (!offer.isActive || (startAt != null && startAt > now) || (endAt != null && endAt < now)) {
       return { ...base, active: false, eligible: false, discountPreview: 0, reason: 'Not active now' };
     }
 

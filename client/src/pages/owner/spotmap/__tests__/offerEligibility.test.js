@@ -251,6 +251,30 @@ describe('evaluateOffers', () => {
     });
   });
 
+  describe('ISO date string parsing', () => {
+    it('expired offer with endAt as ISO string in the past returns active:false', () => {
+      // endAt is an ISO string representing a past date
+      const offers = [makeOffer({ endAt: '2025-01-01T00:00:00Z' })];
+      const results = evaluateOffers(offers, ITEMS, SUBTOTAL, NOW);
+      const r = results[0];
+      expect(r.active).toBe(false);
+      expect(r.eligible).toBe(false);
+      expect(r.discountPreview).toBe(0);
+      expect(r.reason).toMatch(/Not active/i);
+    });
+
+    it('active offer with ISO string startAt in past and endAt in future is eligible', () => {
+      const offers = [makeOffer({
+        startAt: '2025-06-01T00:00:00Z',
+        endAt: '2027-06-01T00:00:00Z',
+      })];
+      const results = evaluateOffers(offers, ITEMS, SUBTOTAL, NOW);
+      const r = results[0];
+      expect(r.active).toBe(true);
+      expect(r.eligible).toBe(true);
+    });
+  });
+
   describe('multiple offers', () => {
     it('returns one row per offer in same order', () => {
       const offers = [
