@@ -181,6 +181,21 @@ describe('OrderScreen', () => {
       expect(payload).not.toHaveProperty('isTakeaway');
     });
   });
+
+  it('toggling Takeaway on a spot routes to counter/takeaway with no tableId', async () => {
+    renderOS({ fastOrderMode: 'both' }); // target has tableId t1
+    // switch the Dine-in/Takeaway toggle to Takeaway
+    fireEvent.click(screen.getByRole('button', { name: /takeaway/i }));
+    fireEvent.click(screen.getByText('Cappuccino'));
+    fireEvent.click(screen.getByRole('button', { name: /punch/i }));
+
+    await waitFor(() => {
+      const payload = axios.post.mock.calls[axios.post.mock.calls.length - 1][1];
+      expect(payload.orderType).toBe('counter');
+      expect(payload.isTakeaway).toBe(true);
+      expect(payload).not.toHaveProperty('tableId');
+    });
+  });
 });
 
 // ─── Counter / Pay-&-punch tests ───────────────────────────────────────────────

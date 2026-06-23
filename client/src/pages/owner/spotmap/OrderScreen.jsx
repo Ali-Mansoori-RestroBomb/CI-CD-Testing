@@ -354,7 +354,10 @@ export default function OrderScreen({
           ...(c.variantKey ? { variantKey: c.variantKey, variantLabel: c.variantLabel } : {}),
         })),
       };
-      if (target.tableId) {
+      // A Takeaway order is never tied to a spot — even if a spot was tapped, the
+      // "Takeaway" toggle routes it to counter/takeaway (else it saves as dine-in
+      // and shows under Dine-in in the Orders page).
+      if (target.tableId && !isTakeaway) {
         payload.tableId = target.tableId;
       } else {
         payload.orderType = 'counter';
