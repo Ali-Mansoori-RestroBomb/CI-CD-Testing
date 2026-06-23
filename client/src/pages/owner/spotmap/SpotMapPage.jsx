@@ -25,8 +25,15 @@ import ParkedTray from './ParkedTray.jsx';
 
 // Fill the viewport from the wrapper's own top down to the bottom edge.
 // Robust to the AskSpotlight bar, plan banners, and page padding above this page
-// (which a hardcoded `100vh - Nrem` can't account for). Re-measures on resize +
-// on every render (view switches), bailing when the value is unchanged.
+// (which a hardcoded `100vh - Nrem` can't account for). Measures once on mount and
+// on window resize.
+//
+// NOTE: the effect MUST have a dependency array. A bare useLayoutEffect (no deps)
+// re-ran `measure()` on every render, and when the measured top/height oscillated
+// by a sub-pixel (rounding to a different integer each pass) `setH` changed every
+// time → re-render → effect runs again → "Maximum update depth exceeded" (React
+// #185), blanking the whole Fast POS screen. `measure` is a stable useCallback, so
+// `[measure]` makes this run once on mount; the resize listener handles the rest.
 function useFillHeight() {
   const nodeRef = useRef(null);
   const [h, setH] = useState(null);
@@ -41,7 +48,7 @@ function useFillHeight() {
     measure();
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
-  });
+  }, [measure]);
   const ref = useCallback((node) => { nodeRef.current = node; }, []);
   return [ref, h];
 }
