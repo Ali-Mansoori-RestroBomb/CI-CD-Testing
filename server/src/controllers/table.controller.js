@@ -14,6 +14,7 @@ import {
   recomputeOrderMoneyFields,
   isManualDiscountReason,
   isItemAdjustmentReason,
+  ordersRawSubtotal,
 } from '../services/sessionBill.service.js';
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
 import { isValidGstin } from '../utils/gstin.js';
@@ -912,8 +913,9 @@ export async function markBillDone(req, res, next) {
         phone: sessionDoc.customerPhone,
       });
       if (loyaltyCustomerBill) {
+        const billRawSubtotal = ordersRawSubtotal(orders);
         try {
-          loyaltyPreviewBill = previewRedeem(restaurantRow, loyaltyCustomerBill, loyaltyRedeemPointsBill);
+          loyaltyPreviewBill = previewRedeem(restaurantRow, loyaltyCustomerBill, loyaltyRedeemPointsBill, billRawSubtotal);
         } catch (previewErr) {
           if (previewErr.status === 400) {
             return res.status(400).json({ error: previewErr.message });
@@ -980,13 +982,18 @@ export async function markBillDone(req, res, next) {
     // ---------- Loyalty post-save: commit redeem then earn ----------
     if (loyaltyEnabledBill) {
       if (loyaltyPreviewBill && loyaltyCustomerBill) {
-        await commitRedeem({
-          restaurant: restaurantRow,
-          customer: loyaltyCustomerBill,
-          points: loyaltyPreviewBill.points,
-          sessionId: sessionDoc._id,
-          performedBy: performedByBill,
-        });
+        try {
+          await commitRedeem({
+            restaurant: restaurantRow,
+            customer: loyaltyCustomerBill,
+            points: loyaltyPreviewBill.points,
+            sessionId: sessionDoc._id,
+            performedBy: performedByBill,
+          });
+        } catch (_redeemErr) {
+          // best-effort: if commit fails after session is closed, log but do not 500
+          console.error('[markBillDone] loyalty commitRedeem failed (session already closed):', _redeemErr.message);
+        }
       }
       if (!loyaltyCustomerBill && sessionDoc.customerPhone) {
         loyaltyCustomerBill = await loyaltyResolveCustomer(restaurantId, {

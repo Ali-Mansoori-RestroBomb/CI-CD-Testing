@@ -946,7 +946,7 @@ export async function createManualOrder(req, res, next) {
         });
         if (loyaltyCustomerManual) {
           try {
-            loyaltyPreviewManual = previewRedeem(restaurant, loyaltyCustomerManual, loyaltyRedeemPointsManual);
+            loyaltyPreviewManual = previewRedeem(restaurant, loyaltyCustomerManual, loyaltyRedeemPointsManual, subtotal);
           } catch (previewErr) {
             if (previewErr.status === 400) {
               return res.status(400).json({ error: previewErr.message });
@@ -1014,13 +1014,18 @@ export async function createManualOrder(req, res, next) {
       // ---------- Loyalty post-save: commit redeem then earn ----------
       if (loyaltyEnabledManual) {
         if (loyaltyPreviewManual && loyaltyCustomerManual) {
-          await commitRedeem({
-            restaurant,
-            customer: loyaltyCustomerManual,
-            points: loyaltyPreviewManual.points,
-            orderId: order._id,
-            performedBy: performedByManual,
-          });
+          try {
+            await commitRedeem({
+              restaurant,
+              customer: loyaltyCustomerManual,
+              points: loyaltyPreviewManual.points,
+              orderId: order._id,
+              performedBy: performedByManual,
+            });
+          } catch (_redeemErr) {
+            // best-effort: if commit fails after order is saved paid, log but do not 500
+            console.error('[createManualOrder] loyalty commitRedeem failed (order already saved paid):', _redeemErr.message);
+          }
         }
         if (!loyaltyCustomerManual && (order.customerId || order.customerPhone)) {
           loyaltyCustomerManual = await resolveCustomer(restaurantId, {
@@ -2466,7 +2471,7 @@ export async function settleCounterOrder(req, res, next) {
         // previewRedeem throws with .status 400 on insufficient balance.
         // Return 400 BEFORE committing the order paid.
         try {
-          loyaltyPreview = previewRedeem(restaurant, loyaltyCustomer, loyaltyRedeemPointsBody);
+          loyaltyPreview = previewRedeem(restaurant, loyaltyCustomer, loyaltyRedeemPointsBody, order.subtotal);
         } catch (previewErr) {
           if (previewErr.status === 400) {
             return res.status(400).json({ error: previewErr.message });
@@ -2529,13 +2534,18 @@ export async function settleCounterOrder(req, res, next) {
 
     // ---------- Loyalty post-save: commit redeem then earn ----------
     if (loyaltyPreview && loyaltyCustomer) {
-      await commitRedeem({
-        restaurant,
-        customer: loyaltyCustomer,
-        points: loyaltyPreview.points,
-        orderId: order._id,
-        performedBy,
-      });
+      try {
+        await commitRedeem({
+          restaurant,
+          customer: loyaltyCustomer,
+          points: loyaltyPreview.points,
+          orderId: order._id,
+          performedBy,
+        });
+      } catch (_redeemErr) {
+        // best-effort: if commit fails after order is saved paid, log but do not 500
+        console.error('[settleCounterOrder] loyalty commitRedeem failed (order already saved paid):', _redeemErr.message);
+      }
     }
     // Earn on net paid amount (post-redemption grandTotal). Best-effort.
     if (loyaltyEnabled) {

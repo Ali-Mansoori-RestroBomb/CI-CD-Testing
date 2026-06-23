@@ -240,8 +240,8 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       const { data } = await getCustomerLoyalty(restaurantId, customerId);
       setSettleSheetLoyalty({
         enabled: true,
-        balance: data?.loyaltyPoints ?? 0,
-        redeemValuePerPoint: restaurant.settings.loyalty.redeemValuePerPoint ?? 1,
+        balance: data?.balance ?? 0,
+        redeemValuePerPoint: restaurant.settings.loyalty.redeemValuePerPoint ?? 0,
         minRedeemPoints: restaurant.settings.loyalty.minRedeemPoints ?? 0,
       });
     } catch {

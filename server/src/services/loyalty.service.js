@@ -101,9 +101,18 @@ export async function creditLoyaltyPoints({
  * Validate a redemption without mutating any state.
  * Throws an Error with .status === 400 on any invalid condition.
  *
+ * When billSubtotal is provided, the effective points redeemed are clamped so
+ * the discount cannot exceed the bill (prevents burning points with no value).
+ * The minimum-points threshold is still checked against the ORIGINAL requested
+ * amount — if the request is below min, it throws regardless of clamping.
+ *
+ * @param {object} restaurant
+ * @param {object} customer
+ * @param {number} points  - points the customer wants to redeem
+ * @param {number|null} [billSubtotal] - pre-discount order/session subtotal
  * @returns {{ points: number, redeemAmount: number }}
  */
-export function previewRedeem(restaurant, customer, points) {
+export function previewRedeem(restaurant, customer, points, billSubtotal) {
   const bad = (m) => {
     const e = new Error(m);
     e.status = 400;
@@ -112,12 +121,19 @@ export function previewRedeem(restaurant, customer, points) {
 
   if (!enabled(restaurant)) throw bad('Loyalty not enabled');
 
-  const p = Math.floor(Number(points) || 0);
+  const requested = Math.floor(Number(points) || 0);
   const min = Number(restaurant.settings.loyalty.minRedeemPoints) || 0;
-  if (p <= 0 || p < min) throw bad(`Minimum ${min} points to redeem`);
-  if (!customer || (customer.loyaltyPoints || 0) < p) throw bad('Not enough points');
+  if (requested <= 0 || requested < min) throw bad(`Minimum ${min} points to redeem`);
+  if (!customer || (customer.loyaltyPoints || 0) < requested) throw bad('Not enough points');
 
   const value = Number(restaurant.settings.loyalty.redeemValuePerPoint) || 0;
+
+  // Clamp effective points to what the bill can absorb.
+  const maxByBill = billSubtotal != null && value > 0
+    ? Math.floor(billSubtotal / value)
+    : Infinity;
+  const p = Math.min(requested, maxByBill);
+
   return { points: p, redeemAmount: Math.round(p * value) };
 }
 

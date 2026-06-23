@@ -158,6 +158,33 @@ describe('loyalty.service', () => {
         'should throw 400 for insufficient points'
       );
     });
+
+    it('caps effective points to what the bill can absorb (1000 pts on Rs 300 bill → 300 pts used)', async () => {
+      const { previewRedeem, commitRedeem } = await import('./loyalty.service.js');
+      const restaurant = await seedRestaurant({ redeemValuePerPoint: 1, minRedeemPoints: 50 });
+      const customer = await seedCustomer(restaurant._id, { loyaltyPoints: 1000 });
+      const orderId = new mongoose.Types.ObjectId();
+
+      // Request 1000 pts on a Rs 300 bill — should clamp to 300 pts (Rs 300 discount)
+      const preview = previewRedeem(restaurant, customer, 1000, 300);
+
+      assert.equal(preview.points, 300, 'clamped points should be 300 (max the Rs 300 bill can absorb)');
+      assert.equal(preview.redeemAmount, 300, 'redeemAmount should be Rs 300');
+
+      // Commit using the clamped preview — only 300 pts deducted, not 1000
+      const newBalance = await commitRedeem({ restaurant, customer, points: preview.points, orderId });
+
+      assert.equal(newBalance, 700, 'balance should be 700 (1000 - 300), not 0');
+
+      const Customer = mongoose.model('Customer');
+      const updated = await Customer.findById(customer._id);
+      assert.equal(updated.loyaltyPoints, 700, 'only 300 pts should be deducted from 1000');
+
+      const LoyaltyTransaction = mongoose.model('LoyaltyTransaction');
+      const txns = await LoyaltyTransaction.find({ customerId: customer._id }).lean();
+      assert.equal(txns.length, 1, 'one redeem txn');
+      assert.equal(txns[0].points, -300, 'txn should record -300, not -1000');
+    });
   });
 
   describe('commitRedeem', () => {

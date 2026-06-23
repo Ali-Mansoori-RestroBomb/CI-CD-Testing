@@ -154,7 +154,7 @@ describe('OrdersPage — settle loyalty threading', () => {
   });
 
   it('passes loyalty prop with balance when loyalty on + order has customerId', async () => {
-    getCustomerLoyalty.mockResolvedValue({ data: { loyaltyPoints: 180 } });
+    getCustomerLoyalty.mockResolvedValue({ data: { balance: 180, transactions: [] } });
     axios.get.mockResolvedValue({ data: { orders: [ORDER_WITH_CUSTOMER], total: 1 } });
 
     render(<OrdersPage />);

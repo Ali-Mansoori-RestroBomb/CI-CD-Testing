@@ -220,8 +220,11 @@ export default function SettleSheet({
   const effectivePhone = isSession ? (bill?.customerPhone || '') : (customerPhoneProp || '');
   const redeemBalance = effectiveLoyalty?.balance ?? 0;
   const showLoyaltyRedeem = !!(effectiveLoyalty?.enabled && effectivePhone && redeemBalance > 0);
-  const redeemValuePerPoint = effectiveLoyalty?.redeemValuePerPoint ?? 1;
+  const redeemValuePerPoint = effectiveLoyalty?.redeemValuePerPoint ?? 0;
   const minRedeemPoints = effectiveLoyalty?.minRedeemPoints ?? 0;
+  // Cap max redeemable points to what the bill can absorb (prevent burning points with no value)
+  const maxRedeemByBill = redeemValuePerPoint > 0 ? Math.floor(grandTotal / redeemValuePerPoint) : 0;
+  const maxRedeemPoints = Math.min(redeemBalance, maxRedeemByBill);
   const redeemParsed = parseInt(redeemPoints, 10) || 0;
   const redeemDiscount = redeemParsed > 0 ? redeemParsed * redeemValuePerPoint : 0;
 
@@ -479,7 +482,7 @@ export default function SettleSheet({
                     type="number"
                     aria-label="Redeem points"
                     min={minRedeemPoints}
-                    max={redeemBalance}
+                    max={maxRedeemPoints}
                     step={1}
                     value={redeemPoints}
                     onChange={(e) => {
@@ -487,7 +490,7 @@ export default function SettleSheet({
                       if (manualDiscount) setManualDiscount(null);
                       setRedeemPoints(e.target.value);
                     }}
-                    placeholder={`${minRedeemPoints}–${redeemBalance} pts`}
+                    placeholder={`${minRedeemPoints}–${maxRedeemPoints} pts`}
                     className="flex-1 border border-amber-300 bg-white rounded-lg px-3 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-amber-400 tabular-nums"
                     style={{ minHeight: 40 }}
                   />
