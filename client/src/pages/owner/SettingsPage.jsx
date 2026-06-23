@@ -17,6 +17,14 @@ import { getBusinessSegmentMeta } from '../../config/businessSegments.js';
 import { getSessions, revokeSession } from '../../api/sessions.js';
 import PrinterModeSelector from '../../components/owner/PrinterModeSelector.jsx';
 import ChargesSettings from '../../components/owner/ChargesSettings.jsx';
+import CategoryColorsSettings from '../../components/owner/CategoryColorsSettings.jsx';
+import DiscountPresetsSettings from '../../components/owner/DiscountPresetsSettings.jsx';
+import UpiQrSettings from '../../components/owner/UpiQrSettings.jsx';
+import ReceiptDesigner from '../../components/owner/ReceiptDesigner.jsx';
+import FastKeysSettings from '../../components/owner/FastKeysSettings.jsx';
+import OperatingHoursSettings from '../../components/owner/OperatingHoursSettings.jsx';
+import KotSettings from '../../components/owner/KotSettings.jsx';
+import LoyaltySettings from '../../components/owner/LoyaltySettings.jsx';
 
 function ActiveSessions() {
   const [sessions, setSessions] = useState([]);
@@ -116,9 +124,7 @@ export default function SettingsPage() {
   const [pushSubscribing, setPushSubscribing] = useState(false);
   const [pushError, setPushError] = useState('');
   const [pushSuccess, setPushSuccess] = useState('');
-  const [kotEnabled, setKotEnabled] = useState(restaurant?.settings?.kot?.enabled !== false);
-  const [kotSaving, setKotSaving] = useState(false);
-  const [kotTestBusy, setKotTestBusy] = useState(false);
+
   const [tableSessionIdleTimeoutMinutes, setTableSessionIdleTimeoutMinutes] = useState(
     restaurant?.settings?.tableSessionIdleTimeoutMinutes ?? 0
   );
@@ -130,6 +136,16 @@ export default function SettingsPage() {
     restaurant?.settings?.fastPos?.showImages ?? false
   );
   const [fastPosSaving, setFastPosSaving] = useState(false);
+  const [menuItems, setMenuItems] = useState([]);
+
+  useEffect(() => {
+    if (hasPlanFeature(restaurant, 'fastPos') && restaurant?._id) {
+      axios
+        .get(`/restaurants/${restaurant._id}/menu/items`)
+        .then((res) => setMenuItems(Array.isArray(res.data) ? res.data : (res.data?.menuItems ?? res.data?.items ?? [])))
+        .catch(() => {});
+    }
+  }, [restaurant?._id]);
 
   useEffect(() => {
     if (restaurant?.settings) {
@@ -142,7 +158,6 @@ export default function SettingsPage() {
       setDeliveryBufferMinutes(restaurant.settings.deliveryBufferMinutes ?? 20);
       setMinutesPerKm(restaurant.settings.minutesPerKm ?? 4);
       setServiceablePinCodes(restaurant.settings.serviceablePinCodes || []);
-      setKotEnabled(restaurant.settings.kot?.enabled !== false);
       setTableSessionIdleTimeoutMinutes(restaurant.settings.tableSessionIdleTimeoutMinutes ?? 0);
       setFastPosCaptureCustomer(restaurant.settings.fastPos?.captureCustomer ?? true);
       setFastPosShowImages(restaurant.settings.fastPos?.showImages ?? false);
@@ -152,20 +167,6 @@ export default function SettingsPage() {
   useEffect(() => {
     setLocationSet(!!restaurant?.location?.coordinates?.length);
   }, [restaurant?.location]);
-
-  const testPrintKOT = async () => {
-    setKotTestBusy(true);
-    setError('');
-    try {
-      const res = await axios.post('/restaurants/me/settings/test-print?type=kot');
-      setSuccess(res.data?.message || 'Test KOT sent');
-      setTimeout(() => setSuccess(''), 2500);
-    } catch (err) {
-      setError(err.response?.data?.error || 'Test print failed');
-    } finally {
-      setKotTestBusy(false);
-    }
-  };
 
   const businessMeta = getBusinessSegmentMeta(restaurant?.segment);
 
@@ -191,6 +192,32 @@ export default function SettingsPage() {
             </div>
           </div>
         </div>
+      </Card>
+
+      <Card className="mb-6">
+        <h2 className="mb-1 text-lg font-semibold text-gray-900">Operating hours</h2>
+        <p className="mb-4 text-sm text-gray-500">
+          Set your opening and closing times for each day of the week. These are displayed to customers and used in reports.
+        </p>
+        <OperatingHoursSettings
+          settings={restaurant?.settings}
+          onSave={async ({ operatingHours, businessDayStart }) => {
+            setError('');
+            setSaving(true);
+            try {
+              await axios.patch('/restaurants/me', {
+                settings: { operatingHours, businessDayStart },
+              });
+              setSuccess('Operating hours saved');
+              refetch();
+              setTimeout(() => setSuccess(''), 2000);
+            } catch (err) {
+              setError(err.response?.data?.error || 'Failed to save');
+            } finally {
+              setSaving(false);
+            }
+          }}
+        />
       </Card>
 
       {restaurant?.segment === 'qsr' && (
@@ -348,6 +375,139 @@ export default function SettingsPage() {
                 </span>
               </span>
             </label>
+          </div>
+        </Card>
+      )}
+
+      {hasPlanFeature(restaurant, 'fastPos') && (
+        <Card className="mb-6">
+          <h2 className="mb-1 text-lg font-semibold text-gray-900">Fast POS settings</h2>
+          <p className="mb-6 text-sm text-gray-500">
+            Configure category colours, discounts, UPI, receipt design, and keyboard shortcuts for the Fast POS screen.
+          </p>
+
+          <div className="space-y-8">
+            <div>
+              <h3 className="mb-1 text-sm font-semibold text-gray-700">Category colours</h3>
+              <p className="mb-3 text-xs text-gray-500">
+                Pick a colour for each menu category to colour-code the Fast POS tiles.
+              </p>
+              <CategoryColorsSettings
+                settings={restaurant?.settings}
+                onSave={async ({ categoryColors }) => {
+                  setError('');
+                  setSaving(true);
+                  try {
+                    await axios.patch('/restaurants/me', { settings: { categoryColors } });
+                    setSuccess('Category colours saved');
+                    refetch();
+                    setTimeout(() => setSuccess(''), 2000);
+                  } catch (err) {
+                    setError(err.response?.data?.error || 'Failed to save');
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+              />
+            </div>
+
+            <div className="border-t border-gray-100 pt-6">
+              <h3 className="mb-1 text-sm font-semibold text-gray-700">Discount presets</h3>
+              <p className="mb-3 text-xs text-gray-500">
+                Define discount templates that staff can apply at checkout with one tap.
+              </p>
+              <DiscountPresetsSettings
+                settings={restaurant?.settings}
+                onSave={async ({ discounts }) => {
+                  setError('');
+                  setSaving(true);
+                  try {
+                    await axios.patch('/restaurants/me', { settings: { discounts } });
+                    setSuccess('Discount presets saved');
+                    refetch();
+                    setTimeout(() => setSuccess(''), 2000);
+                  } catch (err) {
+                    setError(err.response?.data?.error || 'Failed to save');
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+              />
+            </div>
+
+            <div className="border-t border-gray-100 pt-6">
+              <h3 className="mb-1 text-sm font-semibold text-gray-700">UPI payment</h3>
+              <p className="mb-3 text-xs text-gray-500">
+                Your UPI ID and QR image for printed receipts and tap-to-pay links.
+              </p>
+              <UpiQrSettings
+                restaurant={restaurant}
+                onSave={async ({ paymentConfig }) => {
+                  setError('');
+                  setSaving(true);
+                  try {
+                    await axios.patch('/restaurants/me', { paymentConfig });
+                    setSuccess('UPI settings saved');
+                    refetch();
+                    setTimeout(() => setSuccess(''), 2000);
+                  } catch (err) {
+                    setError(err.response?.data?.error || 'Failed to save');
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+              />
+            </div>
+
+            <div className="border-t border-gray-100 pt-6">
+              <h3 className="mb-1 text-sm font-semibold text-gray-700">Receipt designer</h3>
+              <p className="mb-3 text-xs text-gray-500">
+                Control what appears on printed bills and preview the layout live.
+              </p>
+              <ReceiptDesigner
+                settings={restaurant?.settings}
+                restaurant={restaurant}
+                onSave={async ({ settings: billSettings }) => {
+                  setError('');
+                  setSaving(true);
+                  try {
+                    await axios.patch('/restaurants/me', { settings: billSettings });
+                    setSuccess('Receipt layout saved');
+                    refetch();
+                    setTimeout(() => setSuccess(''), 2000);
+                  } catch (err) {
+                    setError(err.response?.data?.error || 'Failed to save');
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+              />
+            </div>
+
+            <div className="border-t border-gray-100 pt-6">
+              <h3 className="mb-1 text-sm font-semibold text-gray-700">Keyboard shortcuts</h3>
+              <p className="mb-3 text-xs text-gray-500">
+                Assign a single key to items so staff can add them to the cart without touching the screen.
+              </p>
+              <FastKeysSettings
+                settings={restaurant?.settings}
+                menuItems={menuItems}
+                onSave={async ({ fastKeys }) => {
+                  setError('');
+                  setSaving(true);
+                  try {
+                    await axios.patch('/restaurants/me', { settings: { fastKeys } });
+                    setSuccess('Keyboard shortcuts saved');
+                    refetch();
+                    setTimeout(() => setSuccess(''), 2000);
+                  } catch (err) {
+                    setError(err.response?.data?.error || 'Failed to save');
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+              />
+            </div>
           </div>
         </Card>
       )}
@@ -806,51 +966,7 @@ export default function SettingsPage() {
 
         {/* KOT — Kitchen Order Tickets */}
         <div className="mt-6 border-t border-gray-200 pt-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h4 className="font-semibold text-gray-900">Kitchen Order Tickets (KOT)</h4>
-              <p className="text-sm text-gray-600">
-                Print a kitchen-formatted slip alongside the bill on every order.
-              </p>
-            </div>
-            <label className="relative inline-flex cursor-pointer items-center">
-              <input
-                type="checkbox"
-                className="sr-only peer"
-                checked={kotEnabled}
-                disabled={kotSaving}
-                onChange={(e) => {
-                  const next = e.target.checked;
-                  setKotEnabled(next);
-                  setError('');
-                  setKotSaving(true);
-                  axios
-                    .patch('/restaurants/me', {
-                      settings: { kot: { enabled: next } },
-                    })
-                    .then(() => {
-                      setSuccess('KOT setting saved');
-                      refetch();
-                      setTimeout(() => setSuccess(''), 2000);
-                    })
-                    .catch((err) => {
-                      setKotEnabled(!next);
-                      setError(err.response?.data?.error || 'Failed to save KOT setting');
-                    })
-                    .finally(() => setKotSaving(false));
-                }}
-              />
-              <div className="w-11 h-6 bg-gray-200 peer-checked:bg-orange-500 rounded-full peer peer-checked:after:translate-x-full after:absolute after:left-[2px] after:top-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all" />
-            </label>
-          </div>
-          <button
-            type="button"
-            onClick={testPrintKOT}
-            disabled={kotTestBusy}
-            className="mt-3 px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 disabled:opacity-50 rounded border border-gray-300"
-          >
-            {kotTestBusy ? 'Sending…' : 'Test print KOT'}
-          </button>
+          <KotSettings restaurant={restaurant} onSettingsSaved={refetch} />
         </div>
       </Card>
 
@@ -905,6 +1021,30 @@ export default function SettingsPage() {
           Devices currently logged into your restaurant dashboard. Remove any device you don't recognise.
         </p>
         <ActiveSessions />
+      </Card>
+
+      <Card className="mb-6">
+        <h2 className="mb-1 text-lg font-semibold text-gray-900">Loyalty program</h2>
+        <p className="mb-4 text-sm text-gray-500">
+          Reward repeat customers with points they can redeem for discounts.
+        </p>
+        <LoyaltySettings
+          restaurant={restaurant}
+          onSave={async ({ loyalty }) => {
+            setError('');
+            setSaving(true);
+            try {
+              await axios.patch('/restaurants/me', { settings: { loyalty } });
+              setSuccess('Loyalty settings saved');
+              refetch();
+              setTimeout(() => setSuccess(''), 2000);
+            } catch (err) {
+              setError(err.response?.data?.error || 'Failed to save loyalty settings');
+            } finally {
+              setSaving(false);
+            }
+          }}
+        />
       </Card>
 
       <Card>

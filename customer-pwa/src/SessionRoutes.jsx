@@ -5,7 +5,6 @@ import MenuTab from './pages/customer/MenuTab.jsx';
 import OrdersPage from './pages/customer/OrdersPage.jsx';
 import CartPage from './pages/customer/CartPage.jsx';
 import MorePage from './pages/customer/MorePage.jsx';
-import QsrStage from './components/qsr/QsrStage.jsx';
 import { debug } from './debug.js';
 
 /**
@@ -59,9 +58,9 @@ export function SessionRoutesCounter() {
     <Routes>
       <Route path="*" element={<CustomerSessionLayout counterOnly />}>
         <Route index element={<Navigate to={indexRedirectTo} replace />} />
-        <Route path="menu" element={<QsrStage />} />
-        <Route path="orders" element={<QsrStage />} />
-        <Route path="cart" element={<QsrStage />} />
+        <Route path="menu" element={<MenuTab />} />
+        <Route path="orders" element={<OrdersPage />} />
+        <Route path="cart" element={<CartPage />} />
       </Route>
     </Routes>
   );

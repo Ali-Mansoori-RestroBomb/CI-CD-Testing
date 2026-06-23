@@ -1,4 +1,5 @@
 // client/src/pages/owner/spotmap/__tests__/useSpotMapData.fetch.test.js
+// E7: counter-orders fetch removed — useSpotMapData now only fetches 3 endpoints.
 import { renderHook, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -25,22 +26,20 @@ describe('useSpotMapData fetch URLs', () => {
     expect(urls).not.toContain('/restaurants/r1/tables/active-orders');
   });
 
-  it('counter-orders call uses real statuses (received,preparing,ready) not "active"', async () => {
+  it('does NOT fetch counter orders (E7: counter lane removed)', async () => {
     renderHook(() => useSpotMapData('r1'));
     await waitFor(() => expect(axios.get).toHaveBeenCalled());
+    // The counter-orders endpoint should not be called
     const counterCall = axios.get.mock.calls.find((c) => c[0] === '/restaurants/r1/orders');
-    expect(counterCall).toBeTruthy();
-    const params = counterCall[1]?.params || {};
-    expect(params.status).toBe('received,preparing,ready');
-    expect(params.status).not.toBe('active');
+    expect(counterCall).toBeFalsy();
   });
 
-  it('counter-orders call uses scope=counter (not orderType)', async () => {
+  it('fetches exactly 3 endpoints: active-by-table, menu/items, frequent-items', async () => {
     renderHook(() => useSpotMapData('r1'));
-    await waitFor(() => expect(axios.get).toHaveBeenCalled());
-    const counterCall = axios.get.mock.calls.find((c) => c[0] === '/restaurants/r1/orders');
-    expect(counterCall).toBeTruthy();
-    const params = counterCall[1]?.params || {};
-    expect(params.scope).toBe('counter');
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(3));
+    const urls = axios.get.mock.calls.map((c) => c[0]);
+    expect(urls).toContain('/restaurants/r1/orders/active-by-table');
+    expect(urls).toContain('/restaurants/r1/menu/items');
+    expect(urls).toContain('/restaurants/me/frequent-items');
   });
 });

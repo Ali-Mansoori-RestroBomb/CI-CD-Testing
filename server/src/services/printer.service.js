@@ -155,7 +155,8 @@ export function buildEscPosSessionInvoice({
   billSummary = null,
 }) {
   const sym = currencyLabel(restaurant);
-  const supplierName = restaurant?.legalName || restaurant?.name || 'Restaurant';
+  const layout = restaurant?.settings?.billLayout || {};
+  const supplierName = layout.businessName || restaurant?.legalName || restaurant?.name || 'Restaurant';
   const parts = [
     bufInit(),
     bufAlign(1),
@@ -163,6 +164,11 @@ export function buildEscPosSessionInvoice({
     bufLine('TAX INVOICE'),
     bufBold(false),
     bufLine(supplierName),
+  ];
+  if (layout.addressLine) {
+    parts.push(bufLine(layout.addressLine));
+  }
+  parts.push(
     bufAlign(0),
     bufLine('--------------------------------'),
     bufLine(`Invoice: ${invoiceNumber}`),
@@ -175,7 +181,7 @@ export function buildEscPosSessionInvoice({
     bufLine('Item / Qty / Rate / Amt'),
     bufBold(false),
     bufLine('--------------------------------'),
-  ];
+  );
 
   let itemsRunningTotal = 0;
   for (const order of orders || []) {
@@ -213,7 +219,6 @@ export function buildEscPosSessionInvoice({
     );
   }
 
-  const layout = restaurant?.settings?.billLayout || {};
   if (billSummary && layout.showCharges !== false && Array.isArray(billSummary.charges)) {
     for (const ch of billSummary.charges) {
       parts.push(bufLine(`${ch.name}: ${sym}${Number(ch.amount).toFixed(2)}`));
@@ -280,6 +285,16 @@ export function buildEscPosSessionInvoice({
         )
       );
     }
+  }
+
+  // UPI QR (billLayout-gated)
+  const upiId = restaurant?.paymentConfig?.upiId;
+  if (layout.showUpiQr !== false && upiId) {
+    const upiName = encodeURIComponent(supplierName);
+    const upiUri = `upi://pay?pa=${upiId}&pn=${upiName}&am=${Number(grandTotal).toFixed(2)}&cu=INR`;
+    parts.push(bufLine('--------------------------------'));
+    parts.push(bufLine('Pay via UPI:'));
+    parts.push(bufLine(upiUri));
   }
 
   parts.push(bufLine(''));

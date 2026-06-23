@@ -1,0 +1,778 @@
+// client/src/pages/owner/spotmap/SettleSheet.jsx
+//
+// UI/UX rules applied (ui-ux-pro-max):
+//   - Flat design, dark-on-light (#0f172a on white). No emoji — inline SVG only.
+//   - Touch targets ≥ 44px height. Explicit text colours everywhere.
+//   - Single primary CTA (green Settle & print bill) at the bottom.
+//   - Payment chips compact 4-up row; split allocation rows with live balance indicator.
+//   - UPI QR rendered via qrcode.react QRCodeSVG when UPI/Split-with-UPI chosen + upiId present.
+//   - Misc charge picker: note — there is NO session-level misc-charge endpoint yet;
+//     the UI renders the picker but charges are applied at order-punch time via ItemGridCart.
+//     See report: fp-task-E6-report.md § "Misc charge apply decision".
+//
+// Props (shared):
+//   restaurantId  string
+//   table         { tableId, tableNumber }
+//   discounts     [{ name, type, value, maxAmount? }]  — presets
+//   charges       [{ name, type, value, enabled? }]    — misc charge presets (display-only)
+//   upiId         string | null
+//   onClose       () => void
+//   mode          'session' | 'cart' | 'order'  (default: 'session')
+//
+// mode === 'session' (default):
+//   bill          billPayload from GET /restaurants/:rid/tables/:tableId/bill  (may be null → self-fetch)
+//   onSettled     () => void
+//
+// mode === 'cart' | 'order':
+//   lineItems     [{ name, quantity, price }]
+//   total         number
+//   primaryLabel  string  (default: "Settle & print bill")
+//   onConfirm     ({ paymentMethod } | { paymentSplits }, manualDiscount) => void
+
+import { useState, useMemo, useCallback, useEffect } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
+import axios from '../../../api/axiosInstance.js';
+
+// ─── Inline SVG Icons (no emoji) ─────────────────────────────────────────────
+
+function SvgWrap({ className = 'w-4 h-4', children }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {children}
+    </svg>
+  );
+}
+
+function PlusIcon(p) {
+  return <SvgWrap {...p}><path d="M12 5v14M5 12h14" /></SvgWrap>;
+}
+function XIcon(p) {
+  return <SvgWrap {...p}><path d="M18 6 6 18M6 6l12 12" /></SvgWrap>;
+}
+function PrintIcon(p) {
+  return (
+    <SvgWrap {...p}>
+      <path d="M6 9V2h12v7" />
+      <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+      <path d="M6 14h12v8H6z" />
+    </SvgWrap>
+  );
+}
+function CheckCircleIcon(p) {
+  return (
+    <SvgWrap {...p}>
+      <circle cx="12" cy="12" r="10" />
+      <path d="m9 12 2 2 4-4" />
+    </SvgWrap>
+  );
+}
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
+const TOL = 0.02;
+
+const METHODS = ['cash', 'upi', 'card'];
+const METHOD_LABELS = { cash: 'Cash', upi: 'UPI', card: 'Card', split: 'Split' };
+
+function buildUpiUri(upiId, amount) {
+  return `upi://pay?pa=${encodeURIComponent(upiId)}&am=${Math.round(amount)}&cu=INR`;
+}
+
+// ─── Sub-components ──────────────────────────────────────────────────────────
+
+/** Compact pill used inside the discount/charge pickers. */
+function PresetRow({ label, meta, onClick }) {
+  return (
+    <button
+      onClick={onClick}
+      className="w-full flex items-center justify-between px-3 py-2.5 text-sm text-gray-900 hover:bg-gray-50 rounded-lg transition-colors"
+      style={{ minHeight: 44 }}
+    >
+      <span className="font-semibold">{label}</span>
+      <span className="text-gray-500 text-xs">{meta}</span>
+    </button>
+  );
+}
+
+/** Floating picker panel. */
+function PickerPanel({ title, children, onClose }) {
+  return (
+    <div className="absolute left-0 right-0 z-10 bg-white border border-gray-200 rounded-xl shadow-lg mx-4 overflow-hidden">
+      <div className="flex items-center justify-between px-3 py-2 border-b border-gray-100">
+        <span className="text-xs font-black text-gray-700 uppercase tracking-wide">{title}</span>
+        <button
+          onClick={onClose}
+          aria-label="Close picker"
+          className="p-1 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors"
+          style={{ minWidth: 32, minHeight: 32 }}
+        >
+          <XIcon className="w-3.5 h-3.5" />
+        </button>
+      </div>
+      <div className="p-2">{children}</div>
+    </div>
+  );
+}
+
+/** Single split allocation row: method selector + amount input. */
+function SplitRow({ row, idx, grandTotal, onChange, onRemove, canRemove }) {
+  return (
+    <div className="flex items-center gap-2 py-1.5">
+      <select
+        value={row.method}
+        onChange={(e) => onChange(idx, 'method', e.target.value)}
+        className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-400"
+        style={{ minHeight: 38 }}
+        aria-label={`Payment method for row ${idx + 1}`}
+      >
+        {METHODS.map((m) => (
+          <option key={m} value={m}>{METHOD_LABELS[m]}</option>
+        ))}
+      </select>
+      <input
+        type="number"
+        min="0"
+        max={grandTotal}
+        value={row.amount}
+        onChange={(e) => onChange(idx, 'amount', e.target.value)}
+        className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-400 tabular-nums"
+        style={{ minHeight: 38 }}
+        aria-label={`Amount for row ${idx + 1}`}
+      />
+      {canRemove && (
+        <button
+          onClick={() => onRemove(idx)}
+          aria-label="Remove split row"
+          className="p-1.5 rounded-lg text-gray-400 hover:text-red-500 transition-colors"
+          style={{ minWidth: 32, minHeight: 32 }}
+        >
+          <XIcon className="w-3.5 h-3.5" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ─── Main Component ───────────────────────────────────────────────────────────
+
+export default function SettleSheet({
+  // shared
+  restaurantId,
+  table,
+  discounts = [],
+  charges = [],
+  upiId,
+  onClose,
+  mode = 'session',
+  // session-only
+  bill: initialBill,
+  onSettled,
+  // cart/order-only
+  lineItems,
+  total: propTotal,
+  primaryLabel = 'Settle & print bill',
+  onConfirm,
+  // loyalty
+  // { enabled, balance, redeemValuePerPoint, minRedeemPoints }
+  loyalty,
+  // explicit phone for cart/order mode (session mode reads from bill)
+  customerPhone: customerPhoneProp,
+}) {
+  const isSession = mode === 'session';
+
+  // Live bill — refreshed after discount/charge apply (session only)
+  const [bill, setBill] = useState(isSession ? initialBill : null);
+  const [picker, setPicker] = useState(null); // 'discount' | 'charge' | null
+  const [payMode, setPayMode] = useState('cash'); // 'cash' | 'upi' | 'card' | 'split'
+  const [splitRows, setSplitRows] = useState([
+    { method: 'cash', amount: '' },
+    { method: 'upi', amount: '' },
+  ]);
+  const [settling, setSettling] = useState(false);
+  const [error, setError] = useState('');
+  const [applyingDiscount, setApplyingDiscount] = useState(false);
+  // cart/order mode: track manual discount selection for onConfirm
+  const [manualDiscount, setManualDiscount] = useState(null);
+  // Customer-detail capture at settle time (when none was taken at order time)
+  const [showCustForm, setShowCustForm] = useState(false);
+  const [custName, setCustName] = useState('');
+  const [custPhone, setCustPhone] = useState('');
+  const [savingCust, setSavingCust] = useState(false);
+  // Loyalty redeem
+  const [redeemPoints, setRedeemPoints] = useState('');
+
+  // Derived totals differ by mode
+  const grandTotal = isSession ? (bill?.grandTotal ?? 0) : (propTotal ?? 0);
+  const breakdown = isSession ? (bill?.billBreakdown ?? {}) : {};
+
+  // Loyalty redeem: session mode falls back to bill?.loyalty when no loyalty prop passed
+  const effectiveLoyalty = loyalty || (isSession ? bill?.loyalty : null);
+  const effectivePhone = isSession ? (bill?.customerPhone || '') : (customerPhoneProp || '');
+  const redeemBalance = effectiveLoyalty?.balance ?? 0;
+  const showLoyaltyRedeem = !!(effectiveLoyalty?.enabled && effectivePhone && redeemBalance > 0);
+  const redeemValuePerPoint = effectiveLoyalty?.redeemValuePerPoint ?? 0;
+  const minRedeemPoints = effectiveLoyalty?.minRedeemPoints ?? 0;
+  // Cap max redeemable points to what the bill can absorb (prevent burning points with no value)
+  const maxRedeemByBill = redeemValuePerPoint > 0 ? Math.floor(grandTotal / redeemValuePerPoint) : 0;
+  const maxRedeemPoints = Math.min(redeemBalance, maxRedeemByBill);
+  const redeemParsed = parseInt(redeemPoints, 10) || 0;
+  const redeemDiscount = redeemParsed > 0 ? redeemParsed * redeemValuePerPoint : 0;
+
+  // ── Refetch bill (session-only) ─────────────────────────────────────────────
+  const refetchBill = useCallback(async () => {
+    if (!isSession) return;
+    try {
+      const { data } = await axios.get(`/restaurants/${restaurantId}/tables/${table.tableId}/bill`);
+      setBill(data);
+    } catch {
+      // Ignore — user sees stale total until next action
+    }
+  }, [isSession, restaurantId, table.tableId]);
+
+  // ── Mount fetch — parent passes bill={null}; self-populate on open (session) ─
+  useEffect(() => {
+    if (isSession && !initialBill) {
+      refetchBill();
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []); // run once on mount
+
+  // ── Apply discount ──────────────────────────────────────────────────────────
+  async function applyDiscount(preset) {
+    setApplyingDiscount(true);
+    setError('');
+    // Mutual exclusivity: discount clears redeem points
+    setRedeemPoints('');
+    try {
+      if (isSession) {
+        await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/discount`, {
+          name: preset.name,
+          type: preset.type,
+          value: preset.value,
+          ...(preset.maxAmount != null ? { maxAmount: preset.maxAmount } : {}),
+        });
+        // POST returns { ok, manualDiscount } — always refetch for live breakdown
+        await refetchBill();
+      } else {
+        // cart/order mode: store locally for onConfirm, no server call
+        setManualDiscount(preset);
+      }
+    } catch (e) {
+      setError(e?.response?.data?.error || 'Failed to apply discount');
+    } finally {
+      setApplyingDiscount(false);
+      setPicker(null);
+    }
+  }
+
+  // ── Save customer details (open session) ────────────────────────────────────
+  async function saveCustomer() {
+    if (savingCust || (!custName.trim() && !custPhone.trim())) return;
+    setSavingCust(true);
+    setError('');
+    try {
+      await axios.patch(`/restaurants/${restaurantId}/tables/${table.tableId}/session-guest`, {
+        customerName: custName.trim(),
+        customerPhone: custPhone.trim(),
+      });
+      await refetchBill();
+      setShowCustForm(false);
+    } catch (e) {
+      setError(e?.response?.data?.error || 'Failed to save customer details');
+    } finally {
+      setSavingCust(false);
+    }
+  }
+
+  // ── Split helpers ───────────────────────────────────────────────────────────
+  const splitSum = useMemo(
+    () => splitRows.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0),
+    [splitRows]
+  );
+  const splitRemaining = grandTotal - splitSum;
+  const splitBalanced = Math.abs(splitRemaining) < TOL;
+
+  function updateSplitRow(idx, field, val) {
+    setSplitRows((rows) => rows.map((r, i) => (i === idx ? { ...r, [field]: val } : r)));
+  }
+  function addSplitRow() {
+    setSplitRows((rows) => [...rows, { method: 'cash', amount: '' }]);
+  }
+  function removeSplitRow(idx) {
+    setSplitRows((rows) => rows.filter((_, i) => i !== idx));
+  }
+
+  // ── Primary action ──────────────────────────────────────────────────────────
+  const canSettle = payMode !== 'split' || splitBalanced;
+
+  async function handleSettle() {
+    if (!canSettle || settling) return;
+    setSettling(true);
+    setError('');
+    try {
+      let body;
+      if (payMode === 'split') {
+        body = {
+          paymentSplits: splitRows.map((r) => ({
+            method: r.method,
+            amount: parseFloat(r.amount) || 0,
+          })),
+        };
+      } else {
+        body = { paymentMethod: payMode };
+      }
+
+      // Include loyalty redeem points if any were entered
+      if (showLoyaltyRedeem && redeemParsed > 0) {
+        body = { ...body, loyaltyRedeemPoints: redeemParsed };
+      }
+
+      if (isSession) {
+        await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/bill-done`, body);
+        onSettled?.();
+      } else {
+        // cart/order mode: hand off to parent; no HTTP call here
+        onConfirm?.(body, manualDiscount);
+      }
+    } catch (e) {
+      setError(e?.response?.data?.error || 'Failed to settle bill');
+    } finally {
+      setSettling(false);
+    }
+  }
+
+  // ── UPI QR visibility ───────────────────────────────────────────────────────
+  const showUpiQr =
+    upiId &&
+    (payMode === 'upi' ||
+      (payMode === 'split' && splitRows.some((r) => r.method === 'upi')));
+
+  const upiAmount =
+    payMode === 'upi'
+      ? grandTotal
+      : splitRows.filter((r) => r.method === 'upi').reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
+
+  // ─── Render ─────────────────────────────────────────────────────────────────
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center sm:justify-center bg-black/40"
+      onClick={onClose}
+    >
+      <div
+        className="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col"
+        style={{ maxHeight: '92dvh' }}
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settle-sheet-title"
+      >
+        {/* ── Header ─────────────────────────────────────────────────── */}
+        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
+          <div>
+            <div id="settle-sheet-title" className="text-base font-black text-gray-900">
+              Settle — Spot {table.tableNumber}
+            </div>
+            {(bill?.customerName || bill?.customerPhone) && (
+              <div className="text-xs text-gray-500 mt-0.5">
+                {[bill.customerName, bill.customerPhone].filter(Boolean).join(' · ')}
+              </div>
+            )}
+          </div>
+          <button
+            onClick={onClose}
+            aria-label="Close settle sheet"
+            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors"
+            style={{ minWidth: 36, minHeight: 36 }}
+          >
+            <XIcon className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* ── Scrollable body ─────────────────────────────────────────── */}
+        <div className="flex-1 overflow-y-auto">
+
+          {/* ── Apply Discount / Misc charge chips ──────────────────── */}
+          <div className="relative px-4 pt-3 pb-1">
+            <div className="flex gap-2">
+              {/* Discount chip */}
+              <button
+                onClick={() => setPicker(picker === 'discount' ? null : 'discount')}
+                disabled={applyingDiscount}
+                aria-label="Discount"
+                className="flex items-center gap-1.5 bg-green-50 border border-green-200 text-green-700 rounded-lg px-3 py-1.5 text-xs font-black disabled:opacity-50 transition-colors hover:bg-green-100"
+                style={{ minHeight: 36 }}
+              >
+                <PlusIcon className="w-3 h-3" />
+                Discount
+              </button>
+              {/* Misc charge chip — hidden until a session-charge endpoint exists.
+                  Charges must be added at order time via ItemGridCart.
+                  TODO: restore when POST /tables/:id/charge is implemented. */}
+            </div>
+
+            {/* Discount picker */}
+            {picker === 'discount' && (
+              <PickerPanel title="Apply discount" onClose={() => setPicker(null)}>
+                {discounts.length === 0 && (
+                  <p className="text-xs text-gray-500 px-2 py-1">No discount presets configured.</p>
+                )}
+                {discounts.map((d, i) => (
+                  <PresetRow
+                    key={i}
+                    label={d.name}
+                    meta={
+                      d.type === 'percent'
+                        ? `${d.value}%${d.maxAmount ? ` · max ₹${d.maxAmount}` : ''}`
+                        : rupee(d.value)
+                    }
+                    onClick={() => applyDiscount(d)}
+                  />
+                ))}
+              </PickerPanel>
+            )}
+
+            {/* Misc charge picker omitted — no session-charge endpoint yet. */}
+          </div>
+
+          {/* ── Loyalty Redeem control ────────────────────────────────── */}
+          {showLoyaltyRedeem && (
+            <div className="px-4 pt-2 pb-1">
+              <div className="border border-amber-200 bg-amber-50 rounded-xl p-3">
+                {/* Header row: label + balance badge */}
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-1.5">
+                    {/* Coin/gift SVG icon — no emoji */}
+                    <svg
+                      className="w-3.5 h-3.5 text-amber-600"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <circle cx="12" cy="12" r="10" />
+                      <path d="M12 6v6l4 2" />
+                    </svg>
+                    <span className="text-xs font-black text-amber-800 uppercase tracking-wide">
+                      Redeem Points
+                    </span>
+                  </div>
+                  <span className="text-xs font-bold text-amber-700 bg-amber-100 border border-amber-200 rounded-lg px-2 py-0.5 tabular-nums">
+                    Balance: {redeemBalance} pts
+                  </span>
+                </div>
+
+                {/* Input row */}
+                <div className="flex items-center gap-2">
+                  <input
+                    id="loyalty-redeem-input"
+                    type="number"
+                    aria-label="Redeem points"
+                    min={minRedeemPoints}
+                    max={maxRedeemPoints}
+                    step={1}
+                    value={redeemPoints}
+                    onChange={(e) => {
+                      // Mutual exclusivity: entering redeem clears manual discount
+                      if (manualDiscount) setManualDiscount(null);
+                      setRedeemPoints(e.target.value);
+                    }}
+                    placeholder={`${minRedeemPoints}–${maxRedeemPoints} pts`}
+                    className="flex-1 border border-amber-300 bg-white rounded-lg px-3 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-amber-400 tabular-nums"
+                    style={{ minHeight: 40 }}
+                  />
+                  {/* Live −₹ preview */}
+                  {redeemDiscount > 0 && (
+                    <span
+                      className="text-sm font-black text-green-700 tabular-nums whitespace-nowrap"
+                      aria-label={`Discount: minus rupees ${redeemDiscount}`}
+                    >
+                      −₹{redeemDiscount}
+                    </span>
+                  )}
+                </div>
+
+                {/* Helper text */}
+                <p className="text-xs text-amber-600 mt-1.5">
+                  {minRedeemPoints > 0 && `Min ${minRedeemPoints} pts · `}
+                  1 pt = ₹{redeemValuePerPoint}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* ── Customer details — collapsible add when none captured (session only) ─── */}
+          {isSession && !bill?.customerName && !bill?.customerPhone && (
+            <div className="px-4 pt-1 pb-1">
+              {!showCustForm ? (
+                <button
+                  onClick={() => setShowCustForm(true)}
+                  aria-label="Add customer details"
+                  className="flex items-center gap-1.5 bg-blue-50 border border-blue-200 text-blue-700 rounded-lg px-3 py-1.5 text-xs font-black hover:bg-blue-100 transition-colors"
+                  style={{ minHeight: 36 }}
+                >
+                  <PlusIcon className="w-3 h-3" />
+                  Add customer details
+                </button>
+              ) : (
+                <div className="border border-gray-200 rounded-xl p-2.5 bg-gray-50">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-xs font-black text-gray-700 uppercase tracking-wide">Customer</span>
+                    <button
+                      onClick={() => setShowCustForm(false)}
+                      aria-label="Close customer form"
+                      className="p-1 rounded-lg text-gray-400 hover:text-gray-700 transition-colors"
+                      style={{ minWidth: 28, minHeight: 28 }}
+                    >
+                      <XIcon className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      className="flex-1 border border-gray-200 rounded-lg px-3 text-sm text-gray-900 outline-none focus:ring-2 focus:ring-blue-400"
+                      style={{ minHeight: 40 }}
+                      placeholder="Customer name"
+                      value={custName}
+                      onChange={(e) => setCustName(e.target.value)}
+                      aria-label="Customer name"
+                      autoComplete="off"
+                    />
+                    <input
+                      className="flex-1 border border-gray-200 rounded-lg px-3 text-sm text-gray-900 outline-none focus:ring-2 focus:ring-blue-400"
+                      style={{ minHeight: 40 }}
+                      placeholder="Mobile number"
+                      value={custPhone}
+                      onChange={(e) => setCustPhone(e.target.value)}
+                      aria-label="Mobile number"
+                      inputMode="tel"
+                      autoComplete="off"
+                    />
+                  </div>
+                  <button
+                    onClick={saveCustomer}
+                    disabled={savingCust || (!custName.trim() && !custPhone.trim())}
+                    className="mt-2 w-full bg-blue-600 disabled:opacity-50 text-white rounded-lg py-2 text-sm font-black hover:bg-blue-700 transition-colors"
+                    style={{ minHeight: 40 }}
+                  >
+                    {savingCust ? 'Saving…' : 'Save customer'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── Bill lines ──────────────────────────────────────────── */}
+          <div className="px-4 pt-2 pb-1">
+            {/* Items — session: flattened from bill.orders; cart/order: from lineItems prop */}
+            {isSession
+              ? (bill?.orders ?? []).flatMap((o) => o.items ?? []).map((item, i) => (
+                  <div key={i} className="flex justify-between py-1 border-b border-gray-50">
+                    <span className="text-sm text-gray-700">
+                      {item.quantity} × {item.name}
+                    </span>
+                    <span className="text-sm text-gray-700 tabular-nums">
+                      {rupee(item.quantity * item.price)}
+                    </span>
+                  </div>
+                ))
+              : (lineItems ?? []).map((item, i) => (
+                  <div key={i} className="flex justify-between py-1 border-b border-gray-50">
+                    <span className="text-sm text-gray-700">
+                      {item.quantity} × {item.name}
+                    </span>
+                    <span className="text-sm text-gray-700 tabular-nums">
+                      {rupee(item.quantity * item.price)}
+                    </span>
+                  </div>
+                ))
+            }
+
+            {/* Subtotal (session-only; cart shows total directly) */}
+            {isSession && (
+              <div className="flex justify-between py-1.5 mt-1">
+                <span className="text-xs text-gray-500">Subtotal</span>
+                <span className="text-xs text-gray-500 tabular-nums">{rupee(breakdown.rawSubtotal)}</span>
+              </div>
+            )}
+
+            {/* Offer discount (session-only) */}
+            {isSession && breakdown.offerDiscountTotal > 0 && (
+              <div className="flex justify-between py-0.5">
+                <span className="text-xs text-green-700">Offer discount</span>
+                <span className="text-xs text-green-700 tabular-nums">−{rupee(breakdown.offerDiscountTotal)}</span>
+              </div>
+            )}
+
+            {/* Manual discount — session: from breakdown; cart/order: from local state */}
+            {isSession && breakdown.manualDiscountAmount > 0 && (
+              <div className="flex justify-between py-0.5">
+                <span className="text-xs text-green-700">
+                  Discount{bill?.manualDiscount?.presetName ? ` (${bill.manualDiscount.presetName})` : ''}
+                </span>
+                <span className="text-xs text-green-700 tabular-nums">−{rupee(breakdown.manualDiscountAmount)}</span>
+              </div>
+            )}
+            {!isSession && manualDiscount && (
+              <div className="flex justify-between py-0.5">
+                <span className="text-xs text-green-700">
+                  Discount{manualDiscount.name ? ` (${manualDiscount.name})` : ''}
+                </span>
+              </div>
+            )}
+
+            {/* Charges (session-only) */}
+            {isSession && (breakdown.charges ?? []).map((c, i) => (
+              <div key={i} className="flex justify-between py-0.5">
+                <span className="text-xs text-gray-600">{c.name}</span>
+                <span className="text-xs text-gray-600 tabular-nums">+{rupee(c.amount)}</span>
+              </div>
+            ))}
+
+            {/* GST (session-only) */}
+            {isSession && breakdown.totalTax > 0 && (
+              <div className="flex justify-between py-0.5">
+                <span className="text-xs text-gray-500">
+                  GST ({breakdown.cgstPercent}% CGST + {breakdown.sgstPercent}% SGST)
+                </span>
+                <span className="text-xs text-gray-500 tabular-nums">{rupee(breakdown.totalTax)}</span>
+              </div>
+            )}
+
+            {/* Round-off (session-only) */}
+            {isSession && breakdown.roundOff !== 0 && breakdown.roundOff != null && (
+              <div className="flex justify-between py-0.5">
+                <span className="text-xs text-gray-400">Round-off</span>
+                <span className="text-xs text-gray-400 tabular-nums">
+                  {breakdown.roundOff > 0 ? '+' : ''}{breakdown.roundOff}
+                </span>
+              </div>
+            )}
+
+            {/* Total */}
+            <div className="flex justify-between items-baseline pt-2 border-t-2 border-dashed border-gray-200 mt-1">
+              <span className="text-base font-black text-gray-900">Total</span>
+              <span className="text-xl font-black text-gray-900 tabular-nums">{rupee(grandTotal)}</span>
+            </div>
+          </div>
+
+          {/* ── Payment method chips ─────────────────────────────────── */}
+          <div className="px-4 pt-3 pb-1">
+            <div className="text-xs font-black text-gray-500 uppercase tracking-wide mb-2">Payment</div>
+            <div className="flex gap-1.5">
+              {['cash', 'upi', 'card', 'split'].map((m) => (
+                <button
+                  key={m}
+                  onClick={() => setPayMode(m)}
+                  aria-label={METHOD_LABELS[m] || m}
+                  aria-pressed={payMode === m}
+                  className={`flex-1 rounded-xl py-2 text-sm font-black transition-colors border
+                    ${payMode === m
+                      ? 'border-blue-600 bg-blue-50 text-blue-700'
+                      : 'border-gray-200 bg-white text-gray-900 hover:bg-gray-50'
+                    }`}
+                  style={{ minHeight: 44 }}
+                >
+                  {METHOD_LABELS[m] || m}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* ── Split allocation rows ─────────────────────────────────── */}
+          {payMode === 'split' && (
+            <div className="px-4 pt-2 pb-1">
+              {splitRows.map((row, idx) => (
+                <SplitRow
+                  key={idx}
+                  row={row}
+                  idx={idx}
+                  grandTotal={grandTotal}
+                  onChange={updateSplitRow}
+                  onRemove={removeSplitRow}
+                  canRemove={splitRows.length > 2}
+                />
+              ))}
+              <div className="flex items-center justify-between mt-1.5">
+                <button
+                  onClick={addSplitRow}
+                  className="flex items-center gap-1 text-xs text-blue-600 font-bold hover:text-blue-800 transition-colors"
+                  style={{ minHeight: 32 }}
+                >
+                  <PlusIcon className="w-3.5 h-3.5" /> Add row
+                </button>
+                {splitBalanced ? (
+                  <span
+                    className="flex items-center gap-1 text-xs font-black text-green-700"
+                    aria-label="Balanced"
+                  >
+                    <CheckCircleIcon className="w-3.5 h-3.5" />
+                    Balanced · ₹0 left
+                  </span>
+                ) : (
+                  <span className="text-xs font-bold text-red-600">
+                    ₹{Math.abs(splitRemaining).toFixed(0)} {splitRemaining > 0 ? 'left' : 'over'}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ── UPI QR ────────────────────────────────────────────────── */}
+          {showUpiQr && upiAmount > 0 && (
+            <div className="px-4 pt-2 pb-1 flex flex-col items-center">
+              <div className="bg-gray-50 border border-gray-200 rounded-2xl p-3 inline-block">
+                <QRCodeSVG
+                  value={buildUpiUri(upiId, upiAmount)}
+                  size={140}
+                  level="M"
+                  includeMargin={false}
+                />
+              </div>
+              <div className="text-xs text-gray-500 mt-1.5 text-center">
+                Scan to pay {rupee(upiAmount)} via UPI
+              </div>
+              <div className="text-xs text-gray-400 mt-0.5 font-mono break-all text-center px-2">
+                {upiId}
+              </div>
+            </div>
+          )}
+
+          {/* ── Error ────────────────────────────────────────────────── */}
+          {error && (
+            <div className="mx-4 mt-2 mb-1 bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-xs font-bold text-red-700">
+              {error}
+            </div>
+          )}
+
+        </div>{/* end scrollable body */}
+
+        {/* ── Sticky footer: primary action ───────────────────────────── */}
+        <div className="px-4 pt-2 pb-4 border-t border-gray-100 bg-white">
+          <button
+            onClick={handleSettle}
+            disabled={settling || !canSettle}
+            aria-label={primaryLabel}
+            className="w-full flex items-center justify-center gap-2 bg-green-600 disabled:opacity-50 text-white rounded-xl py-3.5 text-base font-black transition-colors hover:bg-green-700"
+            style={{ minHeight: 52 }}
+          >
+            <PrintIcon className="w-5 h-5" />
+            {settling ? 'Settling…' : primaryLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

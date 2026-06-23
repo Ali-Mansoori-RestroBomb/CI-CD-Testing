@@ -1,26 +1,483 @@
+import { useState } from 'react';
 import { statusColor } from './useSpotMapData.js';
-import { PlusIcon, ReceiptIcon } from './spotIcons.jsx';
+import { PlusIcon, ReceiptIcon, XIcon } from './spotIcons.jsx';
+import { cancelOrder as cancelOrderApi, voidOrderItem } from '../../../api/orders.js';
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
 
-export default function RunningOrderSheet({ table, onAddItems, onBill, onClose }) {
-  const c = statusColor(table.status);
+// Reason options mirror OrderDetailDrawer — keep in sync with server enum.
+const VOID_REASONS = [
+  { value: 'cancelled',          label: 'Cancelled' },
+  { value: 'wrong_qty',          label: 'Wrong quantity' },
+  { value: 'wrong_price',        label: 'Wrong price' },
+  { value: 'customer_complaint', label: 'Customer complaint' },
+  { value: 'other',              label: 'Other' },
+];
+
+/**
+ * VoidItemForm — inline reason + optional note + optional password.
+ *
+ * ui-ux-pro-max guidance applied:
+ *   - Progressive disclosure: expands inline rather than opening a modal (§8)
+ *   - Destructive action in red, visually separated from primary CTA (§8 destructive-emphasis)
+ *   - Password revealed proactively for settled orders; reactively on 403 (§8 progressive-disclosure)
+ *   - Touch targets min 44px (§2 touch-target-size)
+ *   - No emoji — inline SVG only (§4 no-emoji-icons)
+ */
+function VoidItemForm({ item, isSettled, restaurantId, onSuccess, onCancel }) {
+  const [reason,       setReason]       = useState('cancelled');
+  const [note,         setNote]         = useState('');
+  const [password,     setPassword]     = useState('');
+  const [loading,      setLoading]      = useState(false);
+  const [error,        setError]        = useState('');
+  // needsPassword starts true for proactively-known settled orders;
+  // flips true reactively when server responds 403 (session-settled case).
+  const [needsPassword, setNeedsPassword] = useState(isSettled);
+
+  async function handleConfirm() {
+    setError('');
+    if (needsPassword && !password.trim()) {
+      setError('Password is required for settled orders.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const result = await voidOrderItem(restaurantId, item.orderId, item.itemId, {
+        reason,
+        reasonNote: note.trim() || undefined,
+        password:   needsPassword ? password : undefined,
+      });
+      onSuccess(result);
+    } catch (err) {
+      const status  = err?.response?.status;
+      const message = err?.response?.data?.error || '';
+      if (status === 403) {
+        // Server says password required (order is session-settled).
+        setNeedsPassword(true);
+        setError('This order is settled — enter your password to cancel the item.');
+      } else if (status === 401 && needsPassword) {
+        setError(message || 'Incorrect password. Please try again.');
+      } else {
+        setError(message || 'Failed to cancel item. Try again.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const inputCls =
+    'w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 ' +
+    'placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-red-300';
+
   return (
-    <div className="fixed inset-0 z-40 flex items-end sm:items-center sm:justify-center bg-black/30" onClick={onClose}>
-      <div className="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between p-4" style={{ background: c.tint }}>
-          <div>
-            <div className="text-2xl font-black">Spot {table.tableNumber}</div>
-            {table.customerName && <div className="text-xs text-gray-500">{table.customerName}</div>}
-          </div>
-          <div className="text-white font-extrabold text-xs px-3 py-1.5 rounded-full" style={{ background: c.border }}>{c.label.toUpperCase()}</div>
+    <div className="mt-1 mb-1 space-y-2 rounded-xl bg-red-50 px-3 py-3">
+      {/* Reason select */}
+      <div>
+        <label
+          htmlFor={`void-reason-${item.itemId}`}
+          className="mb-1 block text-xs font-medium text-gray-500"
+        >
+          Reason
+        </label>
+        <select
+          id={`void-reason-${item.itemId}`}
+          aria-label="Reason"
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          className={inputCls}
+          style={{ minHeight: 40 }}
+        >
+          {VOID_REASONS.map((r) => (
+            <option key={r.value} value={r.value}>{r.label}</option>
+          ))}
+        </select>
+      </div>
+
+      {/* Optional note */}
+      <input
+        type="text"
+        aria-label="Cancellation note"
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        placeholder="Note (optional)"
+        className={inputCls}
+        style={{ minHeight: 40 }}
+      />
+
+      {/* Password — proactive for settled, reactive on 403 */}
+      {needsPassword && (
+        <div>
+          <label
+            htmlFor={`void-pw-${item.itemId}`}
+            className="mb-1 block text-xs font-medium text-gray-500"
+          >
+            Password
+          </label>
+          <input
+            id={`void-pw-${item.itemId}`}
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Your account password"
+            className={inputCls}
+            style={{ minHeight: 40 }}
+            autoComplete="current-password"
+          />
         </div>
-        <div className="px-4 py-3 flex justify-between text-lg font-black"><span>Running total</span><span>{rupee(table.runningTotal)}</span></div>
-        <div className="flex gap-2 p-3 border-t border-gray-100">
-          <button onClick={onAddItems} className="flex-[2] flex items-center justify-center gap-2 bg-blue-600 text-white rounded-xl py-4 text-base font-extrabold"><PlusIcon className="w-5 h-5" /> Add items</button>
-          <button onClick={onBill} className="flex-1 flex flex-col items-center gap-1 bg-gray-100 rounded-xl py-3 text-sm font-extrabold"><ReceiptIcon className="w-5 h-5" /> Bill</button>
+      )}
+
+      {error && (
+        <p className="text-xs text-red-600" role="alert">{error}</p>
+      )}
+
+      <div className="flex gap-2">
+        <button
+          onClick={handleConfirm}
+          disabled={loading}
+          aria-label="Confirm cancel"
+          className="flex-1 rounded-full bg-red-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-700 disabled:opacity-50"
+          style={{ minHeight: 40 }}
+        >
+          {loading ? 'Cancelling…' : 'Confirm cancel'}
+        </button>
+        <button
+          onClick={onCancel}
+          disabled={loading}
+          className="rounded-full bg-black/[0.06] px-4 py-2 text-sm text-gray-700 transition hover:bg-black/[0.11] disabled:opacity-50"
+          style={{ minHeight: 40 }}
+        >
+          Keep
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Cancel confirmation modal (whole-order cancel).
+ *
+ * - Unsettled: shows reason textarea + "Confirm cancel" — no password field.
+ * - Settled: adds a "Password" field (required by server) before allowing confirm.
+ *
+ * UI rules (ui-ux-pro-max):
+ *   - Destructive action uses red colour (#dc2626), clearly separated from primary CTA.
+ *   - Modal scrim 50% black, sheet slides up with rounded-t-2xl on mobile.
+ *   - Touch targets ≥44px height; explicit text colours (no grey-on-grey).
+ *   - No emoji — inline SVG only.
+ */
+function CancelModal({ settled, onConfirm, onDismiss, busy }) {
+  const [reason, setReason] = useState('');
+  const [password, setPassword] = useState('');
+
+  function handleConfirm() {
+    onConfirm({ reason: reason.trim(), password: password || undefined });
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center sm:justify-center bg-black/50">
+      <div
+        className="bg-white w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl p-5 shadow-2xl"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="cancel-dialog-title"
+      >
+        {/* Header */}
+        <div className="flex items-start justify-between mb-4">
+          <div>
+            <div id="cancel-dialog-title" className="text-base font-black text-gray-900">
+              Cancel order?
+            </div>
+            <div className="text-xs text-gray-500 mt-0.5">
+              Restores inventory
+              {settled ? ' · Password required (order was settled)' : ''}
+            </div>
+          </div>
+          <button
+            onClick={onDismiss}
+            aria-label="Close"
+            className="ml-3 p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors"
+            style={{ minWidth: 36, minHeight: 36 }}
+          >
+            <XIcon className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Password field — only for settled orders */}
+        {settled && (
+          <div className="mb-3">
+            <label
+              htmlFor="cancel-password"
+              className="block text-xs font-bold text-gray-700 mb-1"
+            >
+              Password
+            </label>
+            <input
+              id="cancel-password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Your login password"
+              className="w-full border border-gray-300 rounded-xl px-3 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-red-400"
+              style={{ minHeight: 44 }}
+              autoComplete="current-password"
+            />
+          </div>
+        )}
+
+        {/* Reason textarea */}
+        <div className="mb-4">
+          <label
+            htmlFor="cancel-reason"
+            className="block text-xs font-bold text-gray-700 mb-1"
+          >
+            Reason <span className="font-normal text-gray-400">(optional)</span>
+          </label>
+          <textarea
+            id="cancel-reason"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="e.g. Customer changed mind"
+            rows={2}
+            className="w-full border border-gray-300 rounded-xl px-3 py-2.5 text-sm text-gray-900 placeholder-gray-400 resize-none focus:outline-none focus:ring-2 focus:ring-red-400"
+          />
+        </div>
+
+        {/* Actions */}
+        <div className="flex gap-2">
+          <button
+            onClick={onDismiss}
+            disabled={busy}
+            className="flex-1 py-3 rounded-xl border border-gray-300 text-sm font-extrabold text-gray-700 bg-white hover:bg-gray-50 transition-colors disabled:opacity-50"
+            style={{ minHeight: 44 }}
+          >
+            Keep order
+          </button>
+          <button
+            onClick={handleConfirm}
+            disabled={busy || (settled && !password)}
+            aria-label="Confirm cancel"
+            className="flex-1 py-3 rounded-xl bg-red-600 text-white text-sm font-extrabold hover:bg-red-700 transition-colors disabled:opacity-50"
+            style={{ minHeight: 44 }}
+          >
+            {busy ? 'Cancelling…' : 'Confirm cancel'}
+          </button>
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * RunningOrderSheet
+ *
+ * Props:
+ *   table         — table object from active-by-table (has runningTotal, orderId,
+ *                   sessionPaymentStatus, customerName, items[])
+ *   restaurantId  — string
+ *   onAddItems      — () => void   — open item-grid for this spot
+ *   onBill          — () => void   — open bill/settle flow
+ *   onClose         — () => void   — dismiss this sheet
+ *   onItemsChanged  — () => void   — re-fetch bill in-place (sheet stays open)
+ *
+ * items[] shape (enriched by SpotMapPage bill fetch):
+ *   [{ name, quantity, price, lineTotal, orderId, itemId, voided }]
+ *
+ * Per-item Cancel flow:
+ *   - Inline × button per non-voided line → VoidItemForm expands inline.
+ *   - Unsettled: no password needed upfront; 403-reactive reveal if session settled.
+ *   - Settled (sessionPaymentStatus === 'paid'): password shown proactively.
+ *   - On success: calls onItemsChanged (parent re-fetches bill in-place, sheet stays open).
+ *   - Voided lines: struck-through, no Cancel control.
+ *
+ * Cancel-order flow (whole order):
+ *   - "Cancel order" link at bottom → CancelModal.
+ *   - Settled orders require password.
+ *   - On success: calls onClose.
+ */
+export default function RunningOrderSheet({ table, restaurantId, onAddItems, onBill, onClose, onItemsChanged }) {
+  const c = statusColor(table.status);
+  const [showCancel,  setShowCancel]  = useState(false);
+  const [cancelBusy,  setCancelBusy]  = useState(false);
+  const [cancelError, setCancelError] = useState('');
+  // Which item's VoidItemForm is currently open (by itemId). Only one at a time.
+  const [voidingItemId, setVoidingItemId] = useState(null);
+
+  const settled = table.sessionPaymentStatus === 'paid';
+  const items   = Array.isArray(table.items) ? table.items : [];
+  const grandTotal = table.runningTotal;
+
+  async function handleConfirmCancel({ reason, password }) {
+    setCancelBusy(true);
+    setCancelError('');
+    try {
+      await cancelOrderApi(restaurantId, table.orderId, { reason, password });
+      setShowCancel(false);
+      onClose();
+    } catch (err) {
+      const msg = err?.response?.data?.error || 'Failed to cancel order';
+      setCancelError(msg);
+    } finally {
+      setCancelBusy(false);
+    }
+  }
+
+  function handleVoidSuccess() {
+    setVoidingItemId(null);
+    // Re-fetch the bill in-place (sheet stays open, voided line renders struck-through).
+    onItemsChanged?.();
+  }
+
+  // Determine whether each item has orderId + itemId so Cancel is available.
+  const hasIds = (item) => Boolean(item.orderId && item.itemId);
+
+  return (
+    <>
+      <div
+        className="fixed inset-0 z-40 flex items-end sm:items-center sm:justify-center bg-black/30"
+        onClick={onClose}
+      >
+        <div
+          className="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl overflow-hidden shadow-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Header: spot number + status badge */}
+          <div
+            className="flex items-center justify-between px-4 py-3"
+            style={{ background: c.tint }}
+          >
+            <div>
+              <div className="text-2xl font-black text-gray-900">
+                Spot {table.tableNumber}
+                {table.customerName ? ` · ${table.customerName}` : ''}
+              </div>
+            </div>
+            <span
+              className="text-white font-extrabold text-xs px-3 py-1.5 rounded-full"
+              style={{ background: c.border }}
+            >
+              {c.label.toUpperCase()}
+            </span>
+          </div>
+
+          {/* Item lines */}
+          <div className="px-4 pt-3 pb-1">
+            {items.length > 0 ? (
+              <ul aria-label="Order items">
+                {items.map((item, i) => {
+                  const voided   = item.voided === true;
+                  const isVoiding = hasIds(item) && voidingItemId === item.itemId;
+
+                  return (
+                    <li
+                      key={item.itemId ?? i}
+                      className="border-b border-slate-100 last:border-0"
+                    >
+                      {/* Item row */}
+                      <div className="flex justify-between items-center py-1.5">
+                        <span
+                          className={`text-sm flex-1 ${voided ? 'line-through text-gray-400' : 'text-gray-900'}`}
+                        >
+                          {item.quantity} &times; {item.name}
+                          {voided && (
+                            <span className="ml-2 text-xs font-semibold text-gray-400 not-italic">Voided</span>
+                          )}
+                        </span>
+                        <div className="flex items-center gap-2 ml-2">
+                          <span className={`text-sm tabular-nums ${voided ? 'line-through text-gray-400' : 'text-slate-500'}`}>
+                            {rupee(item.lineTotal ?? item.quantity * item.price)}
+                          </span>
+                          {/* Cancel button — only for non-voided items that have ids */}
+                          {!voided && hasIds(item) && (
+                            <button
+                              aria-label="Cancel item"
+                              onClick={() =>
+                                setVoidingItemId(isVoiding ? null : item.itemId)
+                              }
+                              className={`p-1 rounded-lg transition-colors ${
+                                isVoiding
+                                  ? 'text-red-600 bg-red-50 hover:bg-red-100'
+                                  : 'text-gray-400 hover:text-red-500 hover:bg-red-50'
+                              }`}
+                              style={{ minWidth: 32, minHeight: 32 }}
+                            >
+                              <XIcon className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Inline void form — appears below the row */}
+                      {isVoiding && (
+                        <VoidItemForm
+                          item={item}
+                          isSettled={settled}
+                          restaurantId={restaurantId}
+                          onSuccess={handleVoidSuccess}
+                          onCancel={() => setVoidingItemId(null)}
+                        />
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+
+            {/* Grand total row */}
+            <div className="flex justify-between items-center pt-2 pb-1">
+              <span className="text-base font-black text-gray-900">Total</span>
+              <span className="text-base font-black text-gray-900 tabular-nums">
+                {rupee(grandTotal)}
+              </span>
+            </div>
+          </div>
+
+          {/* Action buttons: + Add items | Bill */}
+          <div className="flex gap-2 px-3 pt-1 pb-1 border-t border-gray-100">
+            <button
+              onClick={onAddItems}
+              className="flex-[2] flex items-center justify-center gap-2 bg-blue-600 text-white rounded-xl py-4 text-base font-extrabold"
+              style={{ minHeight: 52 }}
+            >
+              <PlusIcon className="w-5 h-5" />
+              Add items
+            </button>
+            <button
+              onClick={onBill}
+              className="flex-1 flex flex-col items-center gap-1 bg-gray-100 text-gray-900 rounded-xl py-3 text-sm font-extrabold border border-gray-200"
+              style={{ minHeight: 52 }}
+            >
+              <ReceiptIcon className="w-5 h-5" />
+              Bill
+            </button>
+          </div>
+
+          {/* Cancel order link */}
+          <div className="px-4 pb-4 pt-1 text-center">
+            {cancelError && (
+              <div className="mb-1 text-xs text-red-600 font-bold">{cancelError}</div>
+            )}
+            <button
+              onClick={() => { setCancelError(''); setShowCancel(true); }}
+              className="bg-transparent border-0 text-red-600 text-sm font-extrabold py-1.5 px-2 rounded hover:bg-red-50 transition-colors"
+              style={{ minHeight: 36 }}
+            >
+              Cancel order
+            </button>
+            <div className="text-xs text-slate-400 mt-0.5">
+              restores inventory · password only if settled
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {showCancel && (
+        <CancelModal
+          settled={settled}
+          busy={cancelBusy}
+          onConfirm={handleConfirmCancel}
+          onDismiss={() => { setShowCancel(false); setCancelError(''); }}
+        />
+      )}
+    </>
   );
 }

@@ -53,16 +53,16 @@ export default function ReportsPnlPage() {
   }, [restaurantId, from, to, compare, refreshKey]);
 
   return (
-    <div className="space-y-4 max-w-3xl">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         {PRESETS.map((p) => (
           <button key={p.id} onClick={() => applyPreset(p.id)} className={`px-3 py-1 rounded text-sm ${preset === p.id ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700'}`}>{p.label}</button>
         ))}
         {preset === 'custom' && (
           <span className="flex items-center gap-1 text-sm">
-            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="border rounded px-2 py-1" />
+            <input type="date" value={from} max={ymd(new Date())} onChange={(e) => setFrom(e.target.value)} className="border rounded px-2 py-1" />
             <span>to</span>
-            <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="border rounded px-2 py-1" />
+            <input type="date" value={to} min={from || undefined} max={ymd(new Date())} onChange={(e) => setTo(e.target.value)} className="border rounded px-2 py-1" />
           </span>
         )}
       </div>

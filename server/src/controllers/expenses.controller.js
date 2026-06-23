@@ -4,6 +4,8 @@ import Expense from '../models/Expense.js';
 import ExpenseCategory from '../models/ExpenseCategory.js';
 import Restaurant from '../models/Restaurant.js';
 import { putPublicObject } from '../services/storage.service.js';
+import { dateRangeInTZ } from '../utils/dateRange.js';
+import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 
 const VALID_TYPES = ['expense', 'withdrawal', 'deposit'];
 const VALID_MODES = ['cash', 'upi', 'card', 'bank', 'credit'];
@@ -178,18 +180,35 @@ export async function expensesSummary(req, res, next) {
       'voided.isVoided': { $ne: true },
       'approval.status': 'approved',
     };
+
+    // Load the restaurant for timezone + businessDayStart only when needed.
+    let restaurant = null;
     if (q.from || q.to) {
-      match.occurredAt = {};
+      restaurant = await Restaurant.findById(restaurantId)
+        .select('settings.timezone settings.businessDayStart')
+        .lean();
+    }
+
+    if (q.from || q.to) {
+      const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
+      const offset = businessDayOffsetMinutes(restaurant);
+
+      // Validate dates before constructing the range.
       if (q.from) {
-        const d = new Date(`${String(q.from)}T00:00:00.000Z`);
-        if (Number.isNaN(d.getTime())) return res.status(400).json({ error: 'Invalid from date' });
-        match.occurredAt.$gte = d;
+        const probe = new Date(`${String(q.from)}T00:00:00.000Z`);
+        if (Number.isNaN(probe.getTime())) return res.status(400).json({ error: 'Invalid from date' });
       }
       if (q.to) {
-        const d = new Date(`${String(q.to)}T00:00:00.000Z`);
-        if (Number.isNaN(d.getTime())) return res.status(400).json({ error: 'Invalid to date' });
-        match.occurredAt.$lt = new Date(d.getTime() + 24 * 60 * 60 * 1000);
+        const probe = new Date(`${String(q.to)}T00:00:00.000Z`);
+        if (Number.isNaN(probe.getTime())) return res.status(400).json({ error: 'Invalid to date' });
       }
+
+      const from = q.from || q.to;
+      const to = q.to || q.from;
+
+      const lo = dateRangeInTZ(String(from), tz, undefined, offset).start;
+      const hi = dateRangeInTZ(String(to), tz, undefined, offset).end;
+      match.occurredAt = { $gte: lo, $lt: hi };
     }
     if (q.type && VALID_TYPES.includes(q.type)) match.type = q.type;
 

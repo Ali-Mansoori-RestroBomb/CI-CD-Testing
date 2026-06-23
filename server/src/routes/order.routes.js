@@ -99,5 +99,10 @@ router.post(
   requirePlanFeature('splitBill'),
   orderController.splitBill
 );
-
+router.post(
+  '/:restaurantId/orders/:orderId/settle',
+  requireOrdersTableMap,
+  requireActivePlan,
+  orderController.settleCounterOrder
+);
 export default router;

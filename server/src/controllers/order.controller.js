@@ -14,6 +14,7 @@ import { getNextToken } from '../services/token.service.js';
 import { validateBuildYourComboLine, isBuildYourComboRequestLine } from '../services/combo.service.js';
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
 import { validateDeliverability } from '../services/delivery.service.js';
+import { computeSessionBill, isItemAdjustmentReason } from '../services/sessionBill.service.js';
 import {
   printOrderReceipt,
   buildEscPosOrderReceipt,
@@ -27,12 +28,21 @@ import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
-import { deductRecipeStock } from '../services/inventory.service.js';
+import { deductRecipeStock, restoreRecipeStock } from '../services/inventory.service.js';
+import { comparePassword } from '../services/auth.service.js';
+import Staff from '../models/Staff.js';
 import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
 import { scheduleBrainCustomerMemoryUpdate } from '../services/customerMemory.service.js';
 import AggregatorAlert from '../models/AggregatorAlert.js';
 import { setDynoTargetStatus } from '../services/dynoStatusTransition.service.js';
 import { isValidGstin } from '../utils/gstin.js';
+import { isRestaurantOpen } from '../utils/operatingHours.js';
+import {
+  resolveCustomer,
+  creditLoyaltyPoints,
+  previewRedeem,
+  commitRedeem,
+} from '../services/loyalty.service.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -365,6 +375,9 @@ export async function createOrder(req, res, next) {
 
     const restaurant = await Restaurant.findById(restaurantId).select('settings name paymentConfig plan location').lean();
     const settings = restaurant?.settings || {};
+    if (!isRestaurantOpen(restaurant)) {
+      return res.status(403).json({ error: 'Restaurant is currently closed' });
+    }
     if (!isDelivery && !isCounter && table && settings.requireTableOccupancy === true && table.orderingEnabled !== true) {
       return res.status(403).json({
         error: 'TABLE_NOT_OCCUPIED',
@@ -651,7 +664,20 @@ export async function createOrder(req, res, next) {
 export async function createManualOrder(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { tableId, items, orderType: orderTypeBody, isTakeaway: isTakeawayBody, customerName, customerPhone } = req.body;
+    const {
+      tableId,
+      items,
+      orderType: orderTypeBody,
+      isTakeaway: isTakeawayBody,
+      customerName,
+      customerPhone,
+    } = req.body;
+
+    // Pay-&-punch inputs
+    const skipKot = Boolean(req.body?.skipKot);
+    const paymentMethodBody = req.body?.paymentMethod || null;
+    const paymentSplitsBody = req.body?.paymentSplits || null;
+    const manualDiscountBody = req.body?.manualDiscount || null;
 
     // Optional B2B billing capture. Validate up-front so we never persist a
     // half-formed billing payload onto a freshly created order.
@@ -805,7 +831,7 @@ export async function createManualOrder(req, res, next) {
       return res.status(400).json({ error: 'No valid items' });
     }
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings name').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('settings name flags plan').lean();
     let session = null;
     if (!isCounter) {
       session = await TableSession.findOne({
@@ -874,7 +900,7 @@ export async function createManualOrder(req, res, next) {
       const waves = buildWaveProgress(orderItems, restaurant.settings.kitchen);
       if (waves?.length) orderData.waveProgress = waves;
     }
-    if (isCounter) {
+    if (isCounter && !restaurant?.flags?.spotMapOrdering) {
       const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
       orderData.tokenNumber = await getNextToken(restaurantId, tz);
     }
@@ -890,8 +916,155 @@ export async function createManualOrder(req, res, next) {
     }
     sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
 
-    await printOrderReceipt(order, restaurant);
-    await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
+    // -----------------------------------------------------------------------
+    // Pay-&-punch: if a payment method or splits were supplied, record payment
+    // and compute the grand total (mirrors the markBillDone pattern).
+    // -----------------------------------------------------------------------
+    const SPLIT_METHODS = ['cash', 'upi', 'card', 'online', 'manual'];
+    const hasPayment =
+      (paymentMethodBody && SPLIT_METHODS.includes(paymentMethodBody)) ||
+      (Array.isArray(paymentSplitsBody) && paymentSplitsBody.length > 0);
+
+    let paid = false;
+    let paidGrandTotal = 0;
+    if (hasPayment) {
+      // ---------- Loyalty redeem (before bill compute) ----------
+      const loyaltyEnabledManual =
+        restaurant?.settings?.loyalty?.enabled === true &&
+        hasPlanFeature(restaurant, 'loyaltyProgram');
+      const loyaltyRedeemPointsManual = req.body?.loyaltyRedeemPoints != null
+        ? Math.floor(Number(req.body.loyaltyRedeemPoints))
+        : 0;
+      let loyaltyCustomerManual = null;
+      let loyaltyPreviewManual = null;
+      const performedByManual = { userId: req.user?.id, name: req.user?.name, role: req.user?.role };
+
+      if (loyaltyRedeemPointsManual > 0 && loyaltyEnabledManual) {
+        loyaltyCustomerManual = await resolveCustomer(restaurantId, {
+          customerId: order.customerId,
+          phone: order.customerPhone,
+        });
+        if (loyaltyCustomerManual) {
+          try {
+            loyaltyPreviewManual = previewRedeem(restaurant, loyaltyCustomerManual, loyaltyRedeemPointsManual, subtotal);
+          } catch (previewErr) {
+            if (previewErr.status === 400) {
+              return res.status(400).json({ error: previewErr.message });
+            }
+            throw previewErr;
+          }
+          // Inject loyalty discount so computeSessionBill reduces the grandTotal.
+          order.manualDiscount = {
+            name: 'Loyalty redemption',
+            discountType: 'fixed',
+            type: 'fixed',
+            value: loyaltyPreviewManual.redeemAmount,
+            amount: loyaltyPreviewManual.redeemAmount,
+          };
+        }
+      }
+      // ---------- End loyalty redeem setup ----------
+
+      // Apply manual discount to the order before computing the bill total.
+      // (Only when no loyalty discount was set above.)
+      if (manualDiscountBody && !loyaltyPreviewManual) {
+        order.manualDiscount = {
+          name: manualDiscountBody.name,
+          discountType: manualDiscountBody.type || manualDiscountBody.discountType,
+          value: Number(manualDiscountBody.value) || 0,
+          maxAmount: manualDiscountBody.maxAmount != null ? Number(manualDiscountBody.maxAmount) : undefined,
+        };
+      }
+
+      // Build a minimal session-like object so computeSessionBill can resolve
+      // the manualDiscount field (it reads session?.manualDiscount).
+      const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
+      const gstRate = restaurant.settings?.gstRatePercent;
+      // computeSessionBill expects an array of orders with .items and .charges.
+      const { grandTotal } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
+
+      // Parse splits (mirrors normalizeBillPaymentSplits in table.controller.js).
+      let splits;
+      if (Array.isArray(paymentSplitsBody) && paymentSplitsBody.length > 0) {
+        splits = paymentSplitsBody
+          .filter((r) => SPLIT_METHODS.includes(r?.method) && Number(r?.amount) > 0)
+          .map((r) => ({ method: r.method, amount: Math.round(Number(r.amount) * 100) / 100 }));
+      } else {
+        splits = [{ method: paymentMethodBody, amount: grandTotal }];
+      }
+
+      const primaryMethod = splits.length > 1 ? 'manual' : splits[0].method;
+
+      order.payment = order.payment || {};
+      order.payment.status = 'paid';
+      // Order.payment.method enum: cash | razorpay | cashfree | phonepe | paytm | manual.
+      // Map upi/card/online to 'manual' since those aren't in the payment.method enum.
+      const PAYMENT_METHOD_ENUM = ['cash', 'razorpay', 'cashfree', 'phonepe', 'paytm', 'manual'];
+      order.payment.method = PAYMENT_METHOD_ENUM.includes(primaryMethod) ? primaryMethod : 'manual';
+      order.payment.paidAt = new Date();
+      order.payment.amount = grandTotal;
+      order.payment.split = splits;
+      // Top-level paymentMethod field supports cash/upi/card/online/manual.
+      order.paymentMethod = primaryMethod;
+      order.markModified('payment');
+      await order.save();
+      paid = true;
+      paidGrandTotal = grandTotal;
+
+      // ---------- Loyalty post-save: commit redeem then earn ----------
+      if (loyaltyEnabledManual) {
+        if (loyaltyPreviewManual && loyaltyCustomerManual) {
+          try {
+            await commitRedeem({
+              restaurant,
+              customer: loyaltyCustomerManual,
+              points: loyaltyPreviewManual.points,
+              orderId: order._id,
+              performedBy: performedByManual,
+            });
+          } catch (_redeemErr) {
+            // best-effort: if commit fails after order is saved paid, log but do not 500
+            console.error('[createManualOrder] loyalty commitRedeem failed (order already saved paid):', _redeemErr.message);
+          }
+        }
+        if (!loyaltyCustomerManual && (order.customerId || order.customerPhone)) {
+          loyaltyCustomerManual = await resolveCustomer(restaurantId, {
+            customerId: order.customerId,
+            phone: order.customerPhone,
+          }).catch(() => null);
+        }
+        try {
+          await creditLoyaltyPoints({
+            restaurant,
+            customer: loyaltyCustomerManual,
+            amount: paidGrandTotal,
+            orderId: order._id,
+            performedBy: performedByManual,
+          });
+        } catch (_earnErr) {
+          // best-effort
+        }
+      }
+      // ---------- End loyalty ----------
+    }
+
+    // -----------------------------------------------------------------------
+    // KOT: print unless disabled or explicitly skipped by the caller.
+    // For counter orders, printForTakeaway must be true (default) and skipKot
+    // must be false.
+    // -----------------------------------------------------------------------
+    const printKot =
+      restaurant.settings?.kot?.enabled !== false &&
+      (!isCounter || (restaurant.settings?.kot?.printForTakeaway !== false && !skipKot));
+
+    if (printKot) {
+      await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
+    }
+
+    // Bill: only print when a payment was captured at punch time.
+    if (paid) {
+      await printOrderReceipt(order, restaurant);
+    }
 
     res.status(201).json(order);
   } catch (err) {
@@ -1485,7 +1658,7 @@ export async function getActiveOrdersByTable(req, res, next) {
     const restaurantId = assertRestaurantMatch(req);
     const [restaurant, tables, openSessions, waitlistEntries, learnedAvgDining, smartAvgDining] = await Promise.all([
       Restaurant.findById(restaurantId).select('settings').lean(),
-      Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }).select('_id tableNumber label capacity orderingEnabled tableType floorOrWing').lean(),
+      Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }).select('_id tableNumber label capacity orderingEnabled tableType floorOrWing isAc').lean(),
       TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt payment manualDiscount').lean(),
       WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
       getLearnedAvgDiningMinutes(restaurantId),
@@ -1534,6 +1707,7 @@ export async function getActiveOrdersByTable(req, res, next) {
             orderingEnabled: table.orderingEnabled !== false,
             tableType: table.tableType || 'dine_in',
             floorOrWing: table.floorOrWing,
+            isAc: !!table.isAc,
             status: pendingRoomOrder ? 'pending_captain' : 'free',
             orderId: pendingRoomOrder?._id ?? null,
             orderNumber: pendingRoomOrder?.orderNumber ?? null,
@@ -1575,6 +1749,7 @@ export async function getActiveOrdersByTable(req, res, next) {
           orderingEnabled: table.orderingEnabled !== false,
           tableType: table.tableType || 'dine_in',
           floorOrWing: table.floorOrWing,
+          isAc: !!table.isAc,
           status,
           orderId: latestOrder?._id,
           orderNumber: latestOrder?.orderNumber,
@@ -2130,6 +2305,403 @@ export async function bulkStatus(req, res, next) {
       }
     }
     res.json({ ok: true, ...results });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /:restaurantId/orders/:orderId/cancel
+ * Body: { password?: string, reason?: string }
+ *
+ * Settled-password gate:
+ *   - An order is "settled" if order.payment.status === 'paid' OR its TableSession
+ *     has payment.status === 'paid' (session was closed and billed).
+ *   - If settled: password is required and must match the acting user's passwordHash
+ *     (owner → Restaurant.owner.passwordHash, staff → Staff.passwordHash). Returns 403 otherwise.
+ *   - If unsettled: cancel is allowed without a password (but password is still verified if provided).
+ *
+ * Guards:
+ *   - Already cancelled / served / delivered → 400 "Order cannot be cancelled"
+ *   - Inventory restore is idempotent — only runs if order was not already cancelled.
+ *
+ * Auth: requireOwnerOrManager middleware must be applied before this controller.
+ */
+export async function cancelOrder(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { orderId } = req.params;
+    const { password, reason } = req.body || {};
+
+    // 1. Load order, assert it belongs to this restaurant
+    const order = await Order.findOne({ _id: orderId, restaurantId });
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+
+    // 2. Guard: already terminal
+    const TERMINAL = ['cancelled', 'served', 'delivered'];
+    if (TERMINAL.includes(order.status)) {
+      return res.status(400).json({ error: 'Order cannot be cancelled' });
+    }
+
+    // 3. Determine if settled
+    let isSettled = order.payment?.status === 'paid';
+    if (!isSettled && order.sessionId) {
+      const session = await TableSession.findById(order.sessionId).select('payment').lean();
+      if (session?.payment?.status === 'paid') {
+        isSettled = true;
+      }
+    }
+
+    // 4. Settled orders require a password
+    if (isSettled) {
+      if (!password || typeof password !== 'string' || !password.trim()) {
+        return res.status(403).json({ error: 'Password required to cancel a settled order' });
+      }
+
+      // Look up the acting user's passwordHash: owner → Restaurant.owner.passwordHash, staff → Staff.passwordHash
+      let passwordHash;
+      if (req.user.role === 'owner') {
+        const restaurant = await Restaurant.findById(req.user.restaurantId).select('owner.passwordHash').lean();
+        passwordHash = restaurant?.owner?.passwordHash;
+      } else {
+        const staffDoc = await Staff.findById(req.user.id).select('passwordHash').lean();
+        passwordHash = staffDoc?.passwordHash;
+      }
+
+      if (!passwordHash) {
+        return res.status(403).json({ error: 'Unable to verify password' });
+      }
+
+      const valid = await comparePassword(password.trim(), passwordHash);
+      if (!valid) {
+        return res.status(401).json({ error: 'Incorrect password' });
+      }
+    }
+
+    // 5. Cancel the order
+    order.status = 'cancelled';
+    order.cancelReason = reason ? String(reason).trim().slice(0, 200) : 'Cancelled by manager';
+    order.cancelledBy = req.user.role;
+    order.cancelledAt = new Date();
+    await order.save();
+
+    // 6. Restore ingredient stock (best-effort; no-op if no Recipe exists)
+    await restoreRecipeStock(order.items, restaurantId, {
+      orderId: order._id,
+      performedBy: req.user.id,
+    });
+
+    // 7. Emit socket update (safe — io may be null in tests)
+    const io = req.app.get('io');
+    if (io) {
+      await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
+    }
+
+    return res.status(200).json({ message: 'Order cancelled', order });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /restaurants/:restaurantId/orders/:orderId/settle
+ *
+ * Settle a pay-later COUNTER order: record payment and print the bill.
+ * Mirrors the pay-&-punch block in createManualOrder and markBillDone in
+ * table.controller.js.
+ *
+ * Body: { paymentMethod } | { paymentSplits } (+ optional manualDiscount)
+ *
+ * Guards:
+ *   - orderType !== 'counter' → 409
+ *   - payment.status === 'paid' → 409 "Order already settled"
+ *   - order not found → 404
+ *
+ * Auth: requireOrdersTableMap middleware applied in the route.
+ */
+export async function settleCounterOrder(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { orderId } = req.params;
+
+    const order = await Order.findOne({ _id: orderId, restaurantId });
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+
+    if (order.orderType !== 'counter') {
+      return res.status(409).json({ error: 'Only counter/takeaway orders use per-order settle' });
+    }
+
+    if (order.payment?.status === 'paid') {
+      return res.status(409).json({ error: 'Order already settled' });
+    }
+
+    const restaurant = await Restaurant.findById(restaurantId).lean();
+    if (!restaurant) {
+      return res.status(404).json({ error: 'Restaurant not found' });
+    }
+
+    const paymentMethodBody = req.body?.paymentMethod || null;
+    const paymentSplitsBody = req.body?.paymentSplits || null;
+    const manualDiscountBody = req.body?.manualDiscount || null;
+    const loyaltyRedeemPointsBody = req.body?.loyaltyRedeemPoints != null
+      ? Math.floor(Number(req.body.loyaltyRedeemPoints))
+      : 0;
+
+    const SPLIT_METHODS = ['cash', 'upi', 'card', 'online', 'manual'];
+
+    // ---------- Loyalty redeem (before bill compute) ----------
+    let loyaltyCustomer = null;
+    let loyaltyPreview = null;
+    const performedBy = { userId: req.user.id, name: req.user.name, role: req.user.role };
+
+    const loyaltyEnabled =
+      restaurant?.settings?.loyalty?.enabled === true &&
+      hasPlanFeature(restaurant, 'loyaltyProgram');
+
+    if (loyaltyRedeemPointsBody > 0 && loyaltyEnabled) {
+      loyaltyCustomer = await resolveCustomer(restaurantId, {
+        customerId: order.customerId,
+        phone: order.customerPhone,
+      });
+      if (loyaltyCustomer) {
+        // previewRedeem throws with .status 400 on insufficient balance.
+        // Return 400 BEFORE committing the order paid.
+        try {
+          loyaltyPreview = previewRedeem(restaurant, loyaltyCustomer, loyaltyRedeemPointsBody, order.subtotal);
+        } catch (previewErr) {
+          if (previewErr.status === 400) {
+            return res.status(400).json({ error: previewErr.message });
+          }
+          throw previewErr;
+        }
+        // Inject loyalty discount so computeSessionBill reduces the grandTotal.
+        order.manualDiscount = {
+          name: 'Loyalty redemption',
+          discountType: 'fixed',
+          type: 'fixed',
+          value: loyaltyPreview.redeemAmount,
+          amount: loyaltyPreview.redeemAmount,
+        };
+      }
+    }
+    // ---------- End loyalty redeem setup ----------
+
+    // Apply any extra manual discount passed in the request body (only when no
+    // loyalty discount was applied, so the two don't stack at this endpoint).
+    if (manualDiscountBody && !loyaltyPreview) {
+      order.manualDiscount = {
+        name: manualDiscountBody.name,
+        discountType: manualDiscountBody.type || manualDiscountBody.discountType,
+        value: Number(manualDiscountBody.value) || 0,
+        maxAmount: manualDiscountBody.maxAmount != null ? Number(manualDiscountBody.maxAmount) : undefined,
+      };
+    }
+
+    // Build a minimal session-like object so computeSessionBill can resolve
+    // the manualDiscount field (it reads session?.manualDiscount).
+    const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
+    const gstRate = restaurant.settings?.gstRatePercent;
+    const { grandTotal } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
+
+    // Parse splits (mirrors normalizeBillPaymentSplits in table.controller.js).
+    let splits;
+    if (Array.isArray(paymentSplitsBody) && paymentSplitsBody.length > 0) {
+      splits = paymentSplitsBody
+        .filter((r) => SPLIT_METHODS.includes(r?.method) && Number(r?.amount) > 0)
+        .map((r) => ({ method: r.method, amount: Math.round(Number(r.amount) * 100) / 100 }));
+    } else {
+      const method = SPLIT_METHODS.includes(paymentMethodBody) ? paymentMethodBody : 'cash';
+      splits = [{ method, amount: grandTotal }];
+    }
+
+    const primaryMethod = splits.length > 1 ? 'manual' : splits[0].method;
+
+    const PAYMENT_METHOD_ENUM = ['cash', 'razorpay', 'cashfree', 'phonepe', 'paytm', 'manual'];
+    order.payment = order.payment || {};
+    order.payment.status = 'paid';
+    order.payment.method = PAYMENT_METHOD_ENUM.includes(primaryMethod) ? primaryMethod : 'manual';
+    order.payment.paidAt = new Date();
+    order.payment.amount = grandTotal;
+    order.payment.split = splits;
+    // Top-level paymentMethod field supports cash/upi/card/online/manual.
+    order.paymentMethod = primaryMethod;
+    order.markModified('payment');
+    await order.save();
+
+    // ---------- Loyalty post-save: commit redeem then earn ----------
+    if (loyaltyPreview && loyaltyCustomer) {
+      try {
+        await commitRedeem({
+          restaurant,
+          customer: loyaltyCustomer,
+          points: loyaltyPreview.points,
+          orderId: order._id,
+          performedBy,
+        });
+      } catch (_redeemErr) {
+        // best-effort: if commit fails after order is saved paid, log but do not 500
+        console.error('[settleCounterOrder] loyalty commitRedeem failed (order already saved paid):', _redeemErr.message);
+      }
+    }
+    // Earn on net paid amount (post-redemption grandTotal). Best-effort.
+    if (loyaltyEnabled) {
+      if (!loyaltyCustomer && (order.customerId || order.customerPhone)) {
+        loyaltyCustomer = await resolveCustomer(restaurantId, {
+          customerId: order.customerId,
+          phone: order.customerPhone,
+        }).catch(() => null);
+      }
+      try {
+        await creditLoyaltyPoints({
+          restaurant,
+          customer: loyaltyCustomer,
+          amount: grandTotal,
+          orderId: order._id,
+          performedBy,
+        });
+      } catch (_earnErr) {
+        // best-effort: earn failure must not block the settle response
+      }
+    }
+    // ---------- End loyalty ----------
+
+    await printOrderReceipt(order, restaurant);
+
+    return res.status(200).json(order);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /restaurants/:restaurantId/orders/:orderId/items/:itemId/cancel
+ * Body: { reason?, reasonNote?, password? }
+ *
+ * Voids a single line item (whole line) — mirrors cancelOrder's settled-detection
+ * and password gate. Restores recipe stock for that item (best-effort). Recomputes
+ * order.subtotal + order.total via computeSessionBill.
+ *
+ * Guards:
+ *   - Order not found → 404
+ *   - Item not found → 404
+ *   - Order already cancelled → 409
+ *   - Item already voided → 409
+ *   - Settled order without password → 403
+ *
+ * Auth: requireOwnerOrManager + requireActivePlan applied at route level.
+ */
+export async function voidOrderItem(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { orderId, itemId } = req.params;
+    const { password, reason, reasonNote } = req.body || {};
+
+    // 1. Load order, assert it belongs to this restaurant
+    const order = await Order.findOne({ _id: orderId, restaurantId });
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+
+    // 2. Find the item subdoc
+    const item = order.items.id(itemId);
+    if (!item) {
+      return res.status(404).json({ error: 'Item not found' });
+    }
+
+    // 3. Guard: order already cancelled
+    if (order.status === 'cancelled') {
+      return res.status(409).json({ error: 'Cannot void item on a cancelled order' });
+    }
+
+    // 4. Guard: item already voided
+    if (item.billAdjustment?.voided) {
+      return res.status(409).json({ error: 'Item already voided' });
+    }
+
+    // 5. Determine if settled (mirrors cancelOrder)
+    let isSettled = order.payment?.status === 'paid';
+    if (!isSettled && order.sessionId) {
+      const session = await TableSession.findById(order.sessionId).select('payment').lean();
+      if (session?.payment?.status === 'paid') {
+        isSettled = true;
+      }
+    }
+
+    // 6. Settled orders require a password
+    if (isSettled) {
+      if (!password || typeof password !== 'string' || !password.trim()) {
+        return res.status(403).json({ error: 'Password required to cancel an item on a settled order' });
+      }
+
+      // Look up the acting user's passwordHash: owner → Restaurant.owner.passwordHash, staff → Staff.passwordHash
+      let passwordHash;
+      if (req.user.role === 'owner') {
+        const restaurant = await Restaurant.findById(req.user.restaurantId).select('owner.passwordHash').lean();
+        passwordHash = restaurant?.owner?.passwordHash;
+      } else {
+        const staffDoc = await Staff.findById(req.user.id).select('passwordHash').lean();
+        passwordHash = staffDoc?.passwordHash;
+      }
+
+      if (!passwordHash) {
+        return res.status(403).json({ error: 'Unable to verify password' });
+      }
+
+      const valid = await comparePassword(password.trim(), passwordHash);
+      if (!valid) {
+        return res.status(401).json({ error: 'Incorrect password' });
+      }
+    }
+
+    // 7. Apply the void
+    const validatedReason = isItemAdjustmentReason(reason) ? reason : 'cancelled';
+    const trimmedNote = reasonNote ? String(reasonNote).trim().slice(0, 200) : undefined;
+
+    item.billAdjustment = {
+      voided: true,
+      reason: validatedReason,
+      reasonNote: trimmedNote,
+      originalQty: item.quantity,
+      originalPrice: item.price,
+      adjustedBy: req.user.id,
+      adjustedAt: new Date(),
+    };
+
+    // 8. Restore recipe stock (best-effort)
+    try {
+      await restoreRecipeStock([item], restaurantId, {
+        orderId: order._id,
+        performedBy: req.user.id,
+      });
+    } catch (stockErr) {
+      // Non-fatal: log but do not block the void
+      console.warn('[voidOrderItem] restoreRecipeStock failed (non-fatal):', stockErr?.message);
+    }
+
+    // 9. Recompute subtotal + total via computeSessionBill
+    //    Build a session-like proxy for manualDiscount (same pattern as settleCounterOrder).
+    const restaurantDoc = await Restaurant.findById(restaurantId).select('settings').lean();
+    const gstRate = restaurantDoc?.settings?.gstRatePercent;
+    const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
+    const bill = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
+
+    order.subtotal = bill.rawSubtotal;
+    order.total = bill.grandTotal;
+
+    order.markModified('items');
+    await order.save();
+
+    // 10. Emit socket update (safe — io may be null in tests)
+    const io = req.app.get('io');
+    if (io) {
+      await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
+    }
+
+    return res.status(200).json({ ok: true, order });
   } catch (err) {
     next(err);
   }

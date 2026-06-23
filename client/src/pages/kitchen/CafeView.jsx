@@ -62,9 +62,30 @@ export default function CafeView({
   const batchMatchesFilter = (b) =>
     orderTypeFilter === 'all' || (b.entries || []).some((e) => orderMap.get(e.orderId)?.orderType === orderTypeFilter);
 
-  const filteredBatches = (batches || []).filter(batchMatchesFilter);
-  const filteredSingles = filterByOrderType(singles || [], (s) => s.order);
-  const filteredQueued = filterByOrderType(queued || [], (q) => q.order);
+  // Guard: exclude any single/batch whose order has already transitioned to
+  // a terminal status (served, delivered, cancelled, rejected) — these can
+  // linger in cafeMakeNext during the race-condition window between the server
+  // status flip and the next fetch completing.
+  const ACTIVE_STATUSES = new Set(['received', 'preparing', 'ready', 'out_for_delivery', 'pending_approval']);
+  const filteredBatches = (batches || []).filter((b) => {
+    // A batch is active if at least one of its source orders is still active
+    const hasActiveOrder = (b.entries || []).some((e) => {
+      const order = orderMap.get(e.orderId) ?? orderMap.get(String(e.orderId));
+      return !order || ACTIVE_STATUSES.has(order.status);
+    });
+    return hasActiveOrder && batchMatchesFilter(b);
+  });
+  const filteredSingles = filterByOrderType(
+    (singles || []).filter((s) => !s.order || ACTIVE_STATUSES.has(s.order.status)),
+    (s) => s.order
+  );
+  const filteredQueued = filterByOrderType(
+    (queued || []).filter((q) => !q.order || ACTIVE_STATUSES.has(q.order.status)),
+    (q) => q.order
+  );
+
+  // Guard: exclude served/terminal orders from the Ready lane
+  const readyOrders = orders.filter((o) => o.status === 'ready');
 
   // Station filtering (client-side by courseOrder)
   const activeStationCourses = activeStation === 'All'
@@ -87,7 +108,6 @@ export default function CafeView({
       }))
     : filteredSingles;
 
-  const readyOrders = orders.filter((o) => o.status === 'ready');
   const makeNowCount = stationFilteredBatches.length + stationFilteredSingles.length;
 
   return (

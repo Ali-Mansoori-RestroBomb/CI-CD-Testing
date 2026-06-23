@@ -16,7 +16,7 @@ const IngredientSchema = new Schema(
     expiryDate: { type: Date, default: null },
     category: {
       type: String,
-      enum: ['Dairy', 'Produce', 'Dry Goods', 'Beverages', 'Meat', 'Spices', 'Oils', 'Bakery', 'Other'],
+      enum: ['Dairy', 'Produce', 'Vegetable', 'Dry Goods', 'Beverages', 'Meat', 'Spices', 'Oils', 'Bakery', 'Other'],
       default: 'Other',
     },
     categoryId: { type: Schema.Types.ObjectId, ref: 'IngredientCategory', default: null },

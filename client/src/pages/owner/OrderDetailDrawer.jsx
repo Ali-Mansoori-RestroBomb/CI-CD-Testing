@@ -1,4 +1,7 @@
+import { useState } from 'react';
 import Badge from '../../components/ui/Badge.jsx';
+import { voidOrderItem } from '../../api/orders.js';
+import { useAuthStore } from '../../store/authStore.js';
 
 const STATUS_COLORS = {
   pending_approval: 'warning',
@@ -12,6 +15,15 @@ const STATUS_COLORS = {
   delivered: 'success',
   cancelled: 'danger',
 };
+
+// Reason options for voiding a line item.
+const VOID_REASONS = [
+  { value: 'cancelled',           label: 'Cancelled' },
+  { value: 'wrong_qty',           label: 'Wrong quantity' },
+  { value: 'wrong_price',         label: 'Wrong price' },
+  { value: 'customer_complaint',  label: 'Customer complaint' },
+  { value: 'other',               label: 'Other' },
+];
 
 function Timeline({ order }) {
   const events = [
@@ -27,7 +39,11 @@ function Timeline({ order }) {
           <div className={`h-2 w-2 rounded-full ${e.time ? 'bg-emerald-500' : 'bg-gray-200'}`} />
           <span className="text-gray-500">{e.label}</span>
           <span className="text-gray-400">
-            {e.time ? new Date(e.time).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'}
+            {e.time
+              ? new Date(e.time).toLocaleString('en-IN', {
+                  day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+                })
+              : '—'}
           </span>
         </div>
       ))}
@@ -35,8 +51,161 @@ function Timeline({ order }) {
   );
 }
 
-export default function OrderDetailDrawer({ order, onClose, onStatusUpdate, onAssignRider, riders, printerActions }) {
+/**
+ * VoidItemForm — inline reason + optional note + optional password (settled orders).
+ * Renders inside the line-item row after the Cancel button is clicked.
+ */
+function VoidItemForm({ item, isSettled, restaurantId, orderId, onSuccess, onCancel }) {
+  const [reason, setReason]             = useState('cancelled');
+  const [note,   setNote]               = useState('');
+  const [password, setPassword]         = useState('');
+  const [loading,  setLoading]          = useState(false);
+  const [error,    setError]            = useState('');
+  // needsPassword starts true for proactively-known settled orders;
+  // flips true reactively when server responds 403 (session-settled case).
+  const [needsPassword, setNeedsPassword] = useState(isSettled);
+
+  async function handleConfirm() {
+    setError('');
+    if (needsPassword && !password.trim()) {
+      setError('Password is required for settled orders.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const result = await voidOrderItem(restaurantId, orderId, item._id, {
+        reason,
+        reasonNote: note.trim() || undefined,
+        password:   needsPassword ? password : undefined,
+      });
+      onSuccess(result);
+    } catch (err) {
+      const status  = err?.response?.status;
+      const message = err?.response?.data?.error || '';
+      if (status === 403) {
+        // Server says password required (order is session-settled).
+        // Reveal the password field and prompt the user to re-submit.
+        setNeedsPassword(true);
+        setError('This order is settled — enter your password to cancel the item.');
+      } else if (status === 401 && needsPassword) {
+        // Wrong password — keep field visible, show server message.
+        setError(message || 'Incorrect password. Please try again.');
+      } else {
+        setError(message || 'Failed to cancel item. Try again.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="mt-2 space-y-2 rounded-xl bg-red-50 px-3 py-3">
+      {/* Reason select */}
+      <div>
+        <label
+          htmlFor={`void-reason-${item._id}`}
+          className="mb-1 block text-[11px] font-medium text-gray-500"
+        >
+          Reason
+        </label>
+        <select
+          id={`void-reason-${item._id}`}
+          aria-label="Reason"
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          className="w-full rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-[13px] text-gray-700 focus:outline-none focus:ring-2 focus:ring-red-300"
+        >
+          {VOID_REASONS.map((r) => (
+            <option key={r.value} value={r.value}>{r.label}</option>
+          ))}
+        </select>
+      </div>
+
+      {/* Optional note */}
+      <input
+        type="text"
+        aria-label="Cancellation note"
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        placeholder="Note (optional)"
+        className="w-full rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-[13px] text-gray-700 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-red-300"
+      />
+
+      {/* Password — shown proactively for order-paid orders, or revealed reactively on 403 */}
+      {needsPassword && (
+        <div>
+          <label
+            htmlFor={`void-pw-${item._id}`}
+            className="mb-1 block text-[11px] font-medium text-gray-500"
+          >
+            Password
+          </label>
+          <input
+            id={`void-pw-${item._id}`}
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Your account password"
+            className="w-full rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-[13px] text-gray-700 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-red-300"
+          />
+        </div>
+      )}
+
+      {error && (
+        <p className="text-[12px] text-red-600">{error}</p>
+      )}
+
+      <div className="flex gap-2">
+        <button
+          onClick={handleConfirm}
+          disabled={loading}
+          className="flex-1 rounded-full bg-red-600 px-4 py-1.5 text-[13px] font-medium text-white transition hover:bg-red-700 disabled:opacity-50"
+        >
+          {loading ? 'Cancelling…' : 'Confirm cancel'}
+        </button>
+        <button
+          onClick={onCancel}
+          disabled={loading}
+          className="rounded-full bg-black/[0.05] px-4 py-1.5 text-[13px] text-gray-600 transition hover:bg-black/[0.09]"
+        >
+          Keep
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export default function OrderDetailDrawer({
+  order: initialOrder,
+  onClose,
+  onStatusUpdate,
+  onAssignRider,
+  riders,
+  printerActions,
+}) {
+  const [order,         setOrder]         = useState(initialOrder);
+  const [voidingItemId, setVoidingItemId] = useState(null); // which item is open for voiding
+
+  const restaurantId = useAuthStore((s) => s.user?.restaurantId);
+  // An order is considered proactively settled if its own payment OR the table
+  // session payment is 'paid'. The server also enforces this check and returns
+  // 403 for session-settled orders — VoidItemForm handles the reactive case too.
+  const isSettled    = order?.payment?.status === 'paid' ||
+                       order?.session?.payment?.status === 'paid';
+
+  // Keep local order in sync if the parent passes a new one (e.g. after socket update)
+  // We only sync when the parent order reference changes and no void-form is open.
+  if (order !== initialOrder && voidingItemId === null) {
+    setOrder(initialOrder);
+  }
+
   if (!order) return null;
+
+  function handleVoidSuccess(result) {
+    // Server returns { order: <updated> } — refresh local copy
+    if (result?.order) setOrder(result.order);
+    setVoidingItemId(null);
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end" onClick={onClose}>
@@ -78,7 +247,11 @@ export default function OrderDetailDrawer({ order, onClose, onStatusUpdate, onAs
           {/* Customer & context info */}
           <div className="rounded-2xl bg-black/[0.02] p-4">
             <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-gray-400">
-              {order.orderType === 'delivery' ? 'Delivery Details' : order.tableType === 'room' ? 'Room Details' : 'Table Details'}
+              {order.orderType === 'delivery'
+                ? 'Delivery Details'
+                : order.tableType === 'room'
+                  ? 'Room Details'
+                  : 'Table Details'}
             </p>
             <div className="grid grid-cols-2 gap-2 text-sm">
               {order.customerName && (
@@ -111,23 +284,84 @@ export default function OrderDetailDrawer({ order, onClose, onStatusUpdate, onAs
           <div>
             <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-gray-400">Items</p>
             <div className="rounded-2xl bg-black/[0.02] divide-y divide-gray-100">
-              {order.items?.map((item, i) => (
-                <div key={i} className="flex items-start justify-between px-4 py-3">
-                  <div className="flex-1">
-                    <p className="text-sm font-medium text-gray-900">{item.quantity}x {item.name}</p>
-                    {item.variant && <p className="text-[12px] text-gray-400">{item.variant}</p>}
-                    {item.modifiers?.length > 0 && (
-                      <p className="text-[12px] text-gray-400">
-                        {item.modifiers.map((m) => m.name || m).join(', ')}
-                      </p>
-                    )}
-                    {item.specialInstructions && (
-                      <p className="text-[12px] italic text-amber-600">"{item.specialInstructions}"</p>
+              {order.items?.map((item, i) => {
+                const voided       = item.billAdjustment?.voided === true;
+                const isOpen       = voidingItemId === item._id;
+
+                return (
+                  <div key={item._id || i} className="px-4 py-3">
+                    <div className="flex items-start justify-between gap-2">
+                      {/* Item details */}
+                      <div className={`flex-1 ${voided ? 'opacity-50' : ''}`}>
+                        <p className={`text-sm font-medium ${voided ? 'text-gray-400 line-through' : 'text-gray-900'}`}>
+                          {item.quantity}x {item.name}
+                        </p>
+                        {item.variant && (
+                          <p className="text-[12px] text-gray-400">{item.variant}</p>
+                        )}
+                        {item.modifiers?.length > 0 && (
+                          <p className="text-[12px] text-gray-400">
+                            {item.modifiers.map((m) => m.name || m).join(', ')}
+                          </p>
+                        )}
+                        {item.specialInstructions && (
+                          <p className="text-[12px] italic text-amber-600">"{item.specialInstructions}"</p>
+                        )}
+                      </div>
+
+                      {/* Price + action column */}
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        <span className={`text-sm font-medium ${voided ? 'text-gray-400 line-through' : 'text-gray-700'}`}>
+                          ₹{item.price * item.quantity}
+                        </span>
+
+                        {voided ? (
+                          /* Voided badge — text + colour, not colour alone */
+                          <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-medium text-red-600">
+                            {/* X icon — inline SVG, no emoji */}
+                            <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="2">
+                              <path strokeLinecap="round" d="M1 9 9 1M1 1l8 8" />
+                            </svg>
+                            Voided
+                          </span>
+                        ) : (
+                          /* Cancel control — 44×44 hit area via p-2.5 (10px padding around 24px icon) */
+                          <button
+                            aria-label="Cancel item"
+                            onClick={() => setVoidingItemId(isOpen ? null : item._id)}
+                            className="flex items-center justify-center rounded-full p-2.5 text-gray-400 transition hover:bg-red-50 hover:text-red-500"
+                            title="Cancel this item"
+                          >
+                            <svg
+                              width="14"
+                              height="14"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              viewBox="0 0 24 24"
+                              aria-hidden="true"
+                            >
+                              <path strokeLinecap="round" d="M6 18 18 6M6 6l12 12" />
+                            </svg>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Inline void form — appears below the row */}
+                    {isOpen && !voided && (
+                      <VoidItemForm
+                        item={item}
+                        isSettled={isSettled}
+                        restaurantId={restaurantId}
+                        orderId={order._id}
+                        onSuccess={handleVoidSuccess}
+                        onCancel={() => setVoidingItemId(null)}
+                      />
                     )}
                   </div>
-                  <span className="text-sm font-medium text-gray-700">₹{item.price * item.quantity}</span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 

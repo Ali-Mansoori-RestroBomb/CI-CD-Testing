@@ -118,11 +118,22 @@ const RestaurantSchema = new Schema(
         ],
         default: undefined,
       },
+      operatingHours: {
+        type: [{
+          dayOfWeek: { type: Number, min: 0, max: 6, required: true },
+          opens: { type: String, required: true },
+          closes: { type: String, required: true },
+          closed: { type: Boolean, default: false },
+        }],
+        default: undefined,
+      },
+      businessDayStart: { type: String, default: '00:00' },
       whatsappOrderAlerts: { type: Boolean, default: false },
       kitchen: {
         railModeEnabled: { type: Boolean, default: false },
         cafeMode: { type: Boolean, default: false },
         autoFireBufferMinutes: { type: Number, default: 3 },
+        mode: { type: String, enum: ['kds', 'kot_only'], default: 'kds' },
         stations: {
           type: [{
             name: { type: String, required: true },
@@ -134,6 +145,7 @@ const RestaurantSchema = new Schema(
       },
       kot: {
         enabled: { type: Boolean, default: true },
+        printForTakeaway: { type: Boolean, default: true },
       },
       orderingFlow: {
         mode: { type: String, enum: ['direct', 'guided'], default: 'direct' },
@@ -182,6 +194,7 @@ const RestaurantSchema = new Schema(
         captureCustomer: { type: Boolean, default: true },
         showImages: { type: Boolean, default: false },
       },
+      fastOrderMode: { type: String, enum: ['both', 'dine_in', 'takeaway'], default: 'both' },
       frequentItemIds: { type: [Schema.Types.ObjectId], default: undefined },
       /** Short notice on customer menu (e.g. Ask Your Restaurant broadcast). Max 500 chars. */
       customerAnnouncement: { type: String, maxlength: 500, default: '' },
@@ -192,6 +205,12 @@ const RestaurantSchema = new Schema(
       },
       expenses: {
         approvalThreshold: { type: Number, default: 2000 },
+      },
+      loyalty: {
+        enabled:             { type: Boolean, default: false },
+        earnPointsPer100:    { type: Number, default: 0 },
+        redeemValuePerPoint: { type: Number, default: 0 },
+        minRedeemPoints:     { type: Number, default: 0 },
       },
       charges: {
         type: [{
@@ -211,6 +230,22 @@ const RestaurantSchema = new Schema(
         showCharges: { type: Boolean, default: true },
         showRoundOff: { type: Boolean, default: true },
         customFooter: { type: String, default: '' },
+        businessName: { type: String, default: '' },
+        addressLine: { type: String, default: '' },
+        showUpiQr: { type: Boolean, default: true },
+      },
+      categoryColors: { type: Map, of: String, default: undefined },
+      fastKeys: { type: Map, of: String, default: undefined },
+      discounts: {
+        type: [{
+          _id: false,
+          name: { type: String, required: true },
+          type: { type: String, enum: ['flat', 'percent'], default: 'flat' },
+          value: { type: Number, required: true },
+          maxAmount: { type: Number },
+          enabled: { type: Boolean, default: true },
+        }],
+        default: [],
       },
     },
     onboarding: {
@@ -277,6 +312,8 @@ const RestaurantSchema = new Schema(
         mid: { type: String },
         merchantKeyEncrypted: { type: String },
       },
+      upiId: { type: String, default: '' },
+      upiQrImageUrl: { type: String, default: '' },
     },
     lastInvoiceNumber: { type: Number, default: 0 },
     banners: {

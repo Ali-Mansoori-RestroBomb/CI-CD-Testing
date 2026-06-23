@@ -14,9 +14,16 @@ import {
   recomputeOrderMoneyFields,
   isManualDiscountReason,
   isItemAdjustmentReason,
+  ordersRawSubtotal,
 } from '../services/sessionBill.service.js';
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
 import { isValidGstin } from '../utils/gstin.js';
+import {
+  resolveCustomer as loyaltyResolveCustomer,
+  creditLoyaltyPoints,
+  previewRedeem,
+  commitRedeem,
+} from '../services/loyalty.service.js';
 
 const SESSION_ORDER_TYPES = ['dine_in', 'counter'];
 const SPLIT_PAYMENT_METHODS = ['cash', 'upi', 'card', 'online', 'manual'];
@@ -606,9 +613,26 @@ export async function getTableBill(req, res, next) {
     const subtotalSum = orders.reduce((sum, o) => sum + (o.subtotal ?? 0), 0);
     const totalSum = orders.reduce((sum, o) => sum + (o.total ?? 0), 0);
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.gstRatePercent settings.loyalty plan').lean();
     const gstRate = restaurant?.settings?.gstRatePercent;
     const billBreakdown = computeSessionBill(openSession, orders, gstRate);
+
+    // Loyalty block — only when plan feature enabled + restaurant setting on + session has phone
+    let loyaltyPayload = { enabled: false };
+    const loyaltyEnabled =
+      restaurant?.settings?.loyalty?.enabled === true &&
+      hasPlanFeature(restaurant, 'loyaltyProgram');
+    if (loyaltyEnabled && openSession.customerPhone) {
+      const customer = await loyaltyResolveCustomer(restaurantId, {
+        phone: openSession.customerPhone,
+      });
+      loyaltyPayload = {
+        enabled: true,
+        balance: customer?.loyaltyPoints ?? 0,
+        redeemValuePerPoint: restaurant.settings.loyalty.redeemValuePerPoint ?? 1,
+        minRedeemPoints: restaurant.settings.loyalty.minRedeemPoints ?? 0,
+      };
+    }
 
     const payload = {
       tableId: table._id,
@@ -638,6 +662,7 @@ export async function getTableBill(req, res, next) {
         totalTax: billBreakdown.totalTax,
         grandTotal: billBreakdown.grandTotal,
       },
+      loyalty: loyaltyPayload,
     };
 
     res.json(payload);
@@ -869,8 +894,46 @@ export async function markBillDone(req, res, next) {
       .select('items appliedOffer')
       .lean();
 
-    const restaurantRow = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
+    const restaurantRow = await Restaurant.findById(restaurantId).select('settings plan').lean();
     const gstRate = restaurantRow?.settings?.gstRatePercent;
+
+    // ---------- Loyalty redeem (before bill compute) ----------
+    const loyaltyEnabledBill =
+      restaurantRow?.settings?.loyalty?.enabled === true &&
+      hasPlanFeature(restaurantRow, 'loyaltyProgram');
+    const loyaltyRedeemPointsBill = req.body?.loyaltyRedeemPoints != null
+      ? Math.floor(Number(req.body.loyaltyRedeemPoints))
+      : 0;
+    let loyaltyCustomerBill = null;
+    let loyaltyPreviewBill = null;
+    const performedByBill = { userId: req.user?.id, name: req.user?.name, role: req.user?.role };
+
+    if (loyaltyRedeemPointsBill > 0 && loyaltyEnabledBill) {
+      loyaltyCustomerBill = await loyaltyResolveCustomer(restaurantId, {
+        phone: sessionDoc.customerPhone,
+      });
+      if (loyaltyCustomerBill) {
+        const billRawSubtotal = ordersRawSubtotal(orders);
+        try {
+          loyaltyPreviewBill = previewRedeem(restaurantRow, loyaltyCustomerBill, loyaltyRedeemPointsBill, billRawSubtotal);
+        } catch (previewErr) {
+          if (previewErr.status === 400) {
+            return res.status(400).json({ error: previewErr.message });
+          }
+          throw previewErr;
+        }
+        // Inject loyalty discount onto the session so computeSessionBill reduces grandTotal.
+        sessionDoc.manualDiscount = {
+          name: 'Loyalty redemption',
+          discountType: 'fixed',
+          type: 'fixed',
+          value: loyaltyPreviewBill.redeemAmount,
+          amount: loyaltyPreviewBill.redeemAmount,
+        };
+      }
+    }
+    // ---------- End loyalty redeem setup ----------
+
     const { grandTotal } = computeSessionBill(sessionDoc.toObject ? sessionDoc.toObject() : sessionDoc, orders, gstRate);
 
     let splits;
@@ -916,6 +979,41 @@ export async function markBillDone(req, res, next) {
     sessionDoc.closedBy = closedBy;
     await sessionDoc.save();
 
+    // ---------- Loyalty post-save: commit redeem then earn ----------
+    if (loyaltyEnabledBill) {
+      if (loyaltyPreviewBill && loyaltyCustomerBill) {
+        try {
+          await commitRedeem({
+            restaurant: restaurantRow,
+            customer: loyaltyCustomerBill,
+            points: loyaltyPreviewBill.points,
+            sessionId: sessionDoc._id,
+            performedBy: performedByBill,
+          });
+        } catch (_redeemErr) {
+          // best-effort: if commit fails after session is closed, log but do not 500
+          console.error('[markBillDone] loyalty commitRedeem failed (session already closed):', _redeemErr.message);
+        }
+      }
+      if (!loyaltyCustomerBill && sessionDoc.customerPhone) {
+        loyaltyCustomerBill = await loyaltyResolveCustomer(restaurantId, {
+          phone: sessionDoc.customerPhone,
+        }).catch(() => null);
+      }
+      try {
+        await creditLoyaltyPoints({
+          restaurant: restaurantRow,
+          customer: loyaltyCustomerBill,
+          amount: grandTotal,
+          sessionId: sessionDoc._id,
+          performedBy: performedByBill,
+        });
+      } catch (_earnErr) {
+        // best-effort: earn failure must not block the settle response
+      }
+    }
+    // ---------- End loyalty ----------
+
     // Stamp the B2B billing payload on every order in this closed session so
     // the GST report and any reissued invoice carry the buyer GSTIN/legalName.
     if (billingPayload) {
@@ -931,13 +1029,83 @@ export async function markBillDone(req, res, next) {
       );
     }
 
+    // Stamp payment split onto every order in this session so invoices and the
+    // GST report can surface per-order payment breakdown.
+    if (splits.length > 0) {
+      await Order.updateMany(
+        {
+          restaurantId,
+          tableId: table._id,
+          sessionId: sessionDoc._id,
+          orderType: { $in: SESSION_ORDER_TYPES },
+          status: { $ne: 'cancelled' },
+        },
+        { $set: { 'payment.split': splits } }
+      );
+    }
+
     const restaurant = await Restaurant.findById(restaurantId).select('name').lean();
     const restaurantName = restaurant?.name ?? '';
     const io = req.app.get('io');
     if (io) {
       io.of('/customer').to(`table:${restaurantId}:${table._id}`).emit('session:closed', { restaurantName });
     }
+
+    // Auto-print bill on settle. Guard in try/catch so a print failure never
+    // breaks the HTTP response — settle has already committed at this point.
+    try {
+      const printResult = await buildInvoiceBuffer(restaurantId, String(table._id), null, String(sessionDoc._id), {});
+      if (printResult) {
+        const printSettings = printResult.restaurant?.settings || {};
+        if (printSettings.printerType && printSettings.printerType !== 'none') {
+          const escBuf = buildEscPosSessionInvoice({
+            restaurant: printResult.restaurant,
+            table: printResult.table,
+            orders: printResult.orders,
+            gstBreakdown: printResult.gstBreakdown,
+            invoiceNumber: printResult.invoiceNumber,
+            paymentInfo: printResult.paymentInfo,
+            billSummary: printResult.billSummary,
+          });
+          await queuePrintJob(restaurantId, escBuf, {
+            type: 'invoice',
+            printerKey: 'bill',
+            label: `Invoice #${printResult.invoiceNumber} (settle)`,
+          });
+        }
+      }
+    } catch (printErr) {
+      console.error('[markBillDone] auto-print failed (settle already committed):', printErr.message);
+    }
+
     res.json({ success: true, session: sessionDoc, message: 'Bill marked paid; table is free.' });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function remove(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { tableId } = req.params;
+
+    const table = await Table.findOne({ _id: tableId, restaurantId });
+    if (!table) return res.status(404).json({ error: 'Spot not found' });
+
+    // Guard: never delete a spot with an active (open) session — settle/close it first.
+    const openSession = await TableSession.findOne({
+      restaurantId,
+      tableId: table._id,
+      endedAt: null,
+    }).lean();
+    if (openSession) {
+      return res.status(409).json({
+        error: 'This spot has an active order. Settle or close it before deleting.',
+      });
+    }
+
+    await Table.deleteOne({ _id: table._id, restaurantId });
+    res.json({ success: true });
   } catch (err) {
     next(err);
   }
@@ -1073,6 +1241,97 @@ export async function postManualDiscount(req, res, next) {
       success: true,
       manualDiscount: session.manualDiscount,
       billBreakdown: computeSessionBill(session.toObject(), orders, gstRate),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /:restaurantId/tables/:tableId/discount
+ * Apply a discount preset from Fast POS settings. Accepts:
+ *   { name, type: 'flat'|'percent', value, maxAmount? }
+ * Maps flat→fixed, percent→percentage. If maxAmount is set, the computed
+ * discount is capped and stored as a fixed amount so computeSessionBill
+ * applies it correctly without re-computing percentage vs cap logic.
+ */
+export async function applyDiscountPreset(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { tableId } = req.params;
+    const body = req.body || {};
+    const presetName = body.name != null ? String(body.name).trim() : '';
+    const rawType = body.type;
+    const value = Number(body.value);
+    const maxAmount = body.maxAmount != null ? Number(body.maxAmount) : null;
+
+    // Normalise aliases: 'flat' → 'fixed', 'percent' → 'percentage'
+    let discountType;
+    if (rawType === 'flat' || rawType === 'fixed') discountType = 'fixed';
+    else if (rawType === 'percent' || rawType === 'percentage') discountType = 'percentage';
+
+    if (!discountType) {
+      return res.status(400).json({ error: "type must be 'flat', 'fixed', 'percent', or 'percentage'" });
+    }
+    if (!Number.isFinite(value) || value < 0) {
+      return res.status(400).json({ error: 'value must be a non-negative number' });
+    }
+    if (discountType === 'percentage' && value > 100) {
+      return res.status(400).json({ error: 'Percentage value cannot exceed 100' });
+    }
+    if (maxAmount != null && (!Number.isFinite(maxAmount) || maxAmount < 0)) {
+      return res.status(400).json({ error: 'maxAmount must be a non-negative number' });
+    }
+
+    const table = await Table.findOne({ _id: tableId, restaurantId }).lean();
+    if (!table) return res.status(404).json({ error: 'Table not found' });
+
+    const session = await TableSession.findOne({ restaurantId, tableId: table._id, endedAt: null });
+    if (!session) return res.status(404).json({ error: 'No open session for this table' });
+
+    let storedDiscountType = discountType;
+    let storedValue = value;
+
+    // If maxAmount is given, compute the uncapped discount and cap it,
+    // then store as a fixed amount so computeSessionBill applies it exactly.
+    if (maxAmount != null && discountType === 'percentage') {
+      const orders = await Order.find({
+        restaurantId,
+        tableId: table._id,
+        sessionId: session._id,
+        orderType: { $in: SESSION_ORDER_TYPES },
+        status: { $ne: 'cancelled' },
+      })
+        .select('items')
+        .lean();
+      const rawSubtotal = orders.reduce((sum, o) => {
+        return sum + (o.items || []).reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.quantity) || 0), 0);
+      }, 0);
+      const v = Math.min(100, Math.max(0, value));
+      const uncapped = Math.round((rawSubtotal * v) / 100);
+      storedDiscountType = 'fixed';
+      storedValue = Math.min(uncapped, maxAmount);
+    }
+
+    session.manualDiscount = {
+      discountType: storedDiscountType,
+      value: storedValue,
+      presetName: presetName || undefined,
+      appliedBy: req.user?.id || req.user?._id,
+      appliedAt: new Date(),
+    };
+    await session.save();
+
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
+    const gstRate = restaurant?.settings?.gstRatePercent;
+
+    const io = req.app.get('io');
+    emitSessionBillUpdated(io, restaurantId, table._id);
+
+    // Clients should call GET .../bill for the live breakdown; we don't return a computed billBreakdown here.
+    res.json({
+      ok: true,
+      manualDiscount: session.manualDiscount,
     });
   } catch (err) {
     next(err);

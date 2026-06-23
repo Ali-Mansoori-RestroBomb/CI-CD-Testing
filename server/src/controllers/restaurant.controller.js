@@ -11,6 +11,8 @@ import { validateTreeNodes } from '../utils/validateTreeNodes.js';
 import { buildEscPosOrderReceipt, queuePrintJob } from '../services/printer.service.js';
 import { buildEscPosKOTSample } from '../services/kot.service.js';
 
+const CATEGORY_COLOR_PALETTE = ['#ef4444','#3b82f6','#22c55e','#f59e0b','#8b5cf6','#ec4899','#14b8a6','#94a3b8'];
+
 export async function getMe(req, res, next) {
   try {
     const restaurantId = req.user.restaurantId;
@@ -91,7 +93,7 @@ export async function patchMe(req, res, next) {
     if (!restaurantId) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
-    const current = await Restaurant.findById(restaurantId).select('segment settings plan.tier').lean();
+    const current = await Restaurant.findById(restaurantId).select('segment settings plan.tier paymentConfig').lean();
     if (!current) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
@@ -148,13 +150,54 @@ export async function patchMe(req, res, next) {
             enabled: c.enabled !== false,
           }));
       }
+      if (Array.isArray(incoming.discounts)) {
+        incoming.discounts = incoming.discounts
+          .filter((d) => d && typeof d.name === 'string' && d.name.trim()
+            && ['flat', 'percent'].includes(d.type) && Number.isFinite(Number(d.value)))
+          .map((d) => ({
+            name: d.name.trim(), type: d.type, value: Number(d.value),
+            ...(Number.isFinite(Number(d.maxAmount)) && { maxAmount: Number(d.maxAmount) }),
+            enabled: d.enabled !== false,
+          }));
+      }
       if (incoming.billLayout && typeof incoming.billLayout === 'object') {
         const bl = incoming.billLayout; const out = {};
         for (const k of ['showLogo', 'showGSTIN', 'showCustomerInfo', 'showCharges', 'showRoundOff']) {
           if (typeof bl[k] === 'boolean') out[k] = bl[k];
         }
         if (typeof bl.customFooter === 'string') out.customFooter = bl.customFooter.slice(0, 200);
+        if (typeof bl.businessName === 'string') out.businessName = bl.businessName.slice(0, 120);
+        if (typeof bl.addressLine === 'string') out.addressLine = bl.addressLine.slice(0, 120);
+        if (typeof bl.showUpiQr === 'boolean') out.showUpiQr = bl.showUpiQr;
         incoming.billLayout = { ...(current?.settings?.billLayout || {}), ...out };
+      }
+      if (incoming.categoryColors && typeof incoming.categoryColors === 'object') {
+        const cc = incoming.categoryColors;
+        const filtered = {};
+        for (const [key, val] of Object.entries(cc)) {
+          if (typeof val === 'string' && CATEGORY_COLOR_PALETTE.includes(val)) {
+            filtered[key] = val;
+          }
+        }
+        incoming.categoryColors = Object.keys(filtered).length > 0 ? filtered : undefined;
+      }
+      if (incoming.fastKeys && typeof incoming.fastKeys === 'object') {
+        const fk = incoming.fastKeys;
+        const filtered = {};
+        for (const [id, key] of Object.entries(fk)) {
+          if (typeof id === 'string' && /^[0-9a-f]{24}$/.test(id) && typeof key === 'string' && key.length === 1 && /^[0-9a-zA-Z]$/.test(key)) {
+            filtered[id] = key;
+          }
+        }
+        incoming.fastKeys = Object.keys(filtered).length > 0 ? filtered : undefined;
+      }
+      if (incoming.fastOrderMode && !['both', 'dine_in', 'takeaway'].includes(incoming.fastOrderMode)) {
+        delete incoming.fastOrderMode;
+      }
+      if (incoming.kitchen && typeof incoming.kitchen === 'object') {
+        const validKitchen = {};
+        if (['kds', 'kot_only'].includes(incoming.kitchen.mode)) validKitchen.mode = incoming.kitchen.mode;
+        incoming.kitchen = { ...(current?.settings?.kitchen || {}), ...validKitchen };
       }
       updates.settings = { ...(current?.settings || {}), ...incoming };
       if (updates.settings.deliveryEnabled === true && !hasPlanFeature(current, 'delivery')) {
@@ -199,6 +242,18 @@ export async function patchMe(req, res, next) {
     }
     if (updates.segment === 'cloud_kitchen' && !updates.settings) {
       updates.settings = { ...(current?.settings || {}), deliveryEnabled: true };
+    }
+    if (req.body.paymentConfig && typeof req.body.paymentConfig === 'object') {
+      const incomingPaymentConfig = {};
+      if (typeof req.body.paymentConfig.upiId === 'string') {
+        incomingPaymentConfig.upiId = req.body.paymentConfig.upiId.trim();
+      }
+      if (typeof req.body.paymentConfig.upiQrImageUrl === 'string') {
+        incomingPaymentConfig.upiQrImageUrl = req.body.paymentConfig.upiQrImageUrl.trim();
+      }
+      if (Object.keys(incomingPaymentConfig).length > 0) {
+        updates.paymentConfig = { ...(current?.paymentConfig || {}), ...incomingPaymentConfig };
+      }
     }
     const restaurant = await Restaurant.findByIdAndUpdate(
       restaurantId,

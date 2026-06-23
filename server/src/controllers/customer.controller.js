@@ -1,5 +1,7 @@
 import Customer from '../models/Customer.js';
 import Order from '../models/Order.js';
+import LoyaltyTransaction from '../models/LoyaltyTransaction.js';
+import { adjustLoyaltyPoints } from '../services/loyalty.service.js';
 
 function computeSegment(customer) {
   if (!customer.lastSeenAt || (Date.now() - new Date(customer.lastSeenAt).getTime()) > 60 * 24 * 60 * 60 * 1000) return 'churned';
@@ -184,6 +186,58 @@ export async function exportCustomers(req, res, next) {
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', 'attachment; filename=customers.csv');
     res.send(header + rows);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getCustomerLoyalty(req, res, next) {
+  try {
+    const { restaurantId, customerId } = req.params;
+
+    const customer = await Customer.findOne({ _id: customerId, restaurantId }).lean();
+    if (!customer) return res.status(404).json({ error: 'Customer not found' });
+
+    const transactions = await LoyaltyTransaction.find({ restaurantId, customerId })
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .lean();
+
+    return res.json({ balance: customer.loyaltyPoints, transactions });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function adjustCustomerLoyalty(req, res, next) {
+  try {
+    const { restaurantId, customerId } = req.params;
+    const { points, note } = req.body;
+
+    const customer = await Customer.findOne({ _id: customerId, restaurantId }).lean();
+    if (!customer) return res.status(404).json({ error: 'Customer not found' });
+
+    let balance;
+    try {
+      balance = await adjustLoyaltyPoints({
+        restaurantId,
+        customer,
+        points,
+        note,
+        performedBy: {
+          userId: req.user.id,
+          name: req.user.name,
+          role: req.user.role,
+        },
+      });
+    } catch (serviceErr) {
+      if (serviceErr.status === 400) {
+        return res.status(400).json({ error: serviceErr.message });
+      }
+      return next(serviceErr);
+    }
+
+    return res.json({ balance });
   } catch (err) {
     next(err);
   }

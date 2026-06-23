@@ -5,6 +5,7 @@ import * as restaurantController from '../controllers/restaurant.controller.js';
 import { exportData } from '../controllers/dataExport.controller.js';
 import { auditMiddleware } from '../middleware/audit.middleware.js';
 import sessionsRouter from './sessions.routes.js';
+import { cancelOrder, voidOrderItem } from '../controllers/order.controller.js';
 
 const router = express.Router();
 
@@ -56,5 +57,9 @@ router.use('/sessions', sessionsRouter);
 // ── Data export (DPDPA §12 — 30-day export window) ──
 router.get('/me/data/export', requireOwner, auditMiddleware('export.full'), exportData);
 router.delete('/me/data', requireOwner, (_req, res) => res.status(501).json({ error: 'Not implemented yet', code: 'NOT_IMPLEMENTED' }));
+
+// ── Order cancellation ──
+router.post('/:restaurantId/orders/:orderId/cancel', requireOwnerOrManager, requireActivePlan, cancelOrder);
+router.post('/:restaurantId/orders/:orderId/items/:itemId/cancel', requireOwnerOrManager, requireActivePlan, voidOrderItem);
 
 export default router;

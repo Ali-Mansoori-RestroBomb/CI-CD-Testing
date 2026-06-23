@@ -55,6 +55,20 @@ const OrderItemSchema = new Schema({
   },
 });
 
+const ManualDiscountSchema = new Schema(
+  {
+    /** Human-readable preset label (e.g. "10% off", "Staff discount"). */
+    name: { type: String },
+    /** "percentage" | "fixed" — may arrive as `type` from the client and normalised by the controller. */
+    discountType: { type: String, enum: ['percentage', 'fixed'] },
+    value: { type: Number },
+    /** Pre-computed flat discount amount written by the controller after billing. */
+    amount: { type: Number },
+    maxAmount: { type: Number },
+  },
+  { _id: false }
+);
+
 const OrderSchema = new Schema(
   {
     restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
@@ -140,6 +154,15 @@ const OrderSchema = new Schema(
       failedAt: { type: Date },
       failureReason: { type: String },
       attempts: { type: Number, default: 0 },
+      /** Split-tender lines copied from the session settle. Mirrors TableSession.payment.split. */
+      split: {
+        type: [{
+          _id: false,
+          method: { type: String, enum: ['cash', 'upi', 'card', 'online', 'manual'] },
+          amount: { type: Number },
+        }],
+        default: undefined,
+      },
     },
     isTakeaway: { type: Boolean, default: false },
     estimatedTime: { type: Number },
@@ -226,6 +249,15 @@ const OrderSchema = new Schema(
       importId: { type: Schema.Types.ObjectId, ref: 'ConnectImport', index: true },
       importedAt: { type: Date },
     },
+    cancelReason: { type: String },
+    cancelledBy: { type: String },
+    cancelledAt: { type: Date },
+    /**
+     * Discount applied at counter-order settle time (FastPOS / OrdersPage Settle sheet).
+     * Mirrors the semantics of TableSession.manualDiscount but lives on the Order itself
+     * because counter orders are not wrapped in a session.
+     */
+    manualDiscount: { type: ManualDiscountSchema, default: undefined },
   },
   { timestamps: true }
 );

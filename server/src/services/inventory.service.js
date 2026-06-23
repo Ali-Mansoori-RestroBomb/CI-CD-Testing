@@ -121,6 +121,127 @@ export async function deductRecipeStock(orderItems, restaurantId, options = {}) 
 }
 
 /**
+ * Reverse a previous recipe deduction when an order is cancelled.
+ * Mirrors deductRecipeStock exactly but applies positive deltas (stock returned).
+ * All writes go through updateIngredientStock — never direct $inc/$set on currentStock.
+ *
+ * @param {Array} orderItems - same shape as passed to deductRecipeStock
+ * @param {string|ObjectId} restaurantId
+ * @param {{ orderId?: string|ObjectId, performedBy?: string|ObjectId }} options
+ */
+export async function restoreRecipeStock(orderItems, restaurantId, options = {}) {
+  try {
+    const { orderId, performedBy } = options;
+    const recipeInc = new Map();
+    const prepInc = new Map();
+    const collectIds = (oi) => {
+      const ids = [];
+      if (oi.menuItemId) ids.push(oi.menuItemId.toString());
+      for (const s of oi.comboSelections || []) {
+        if (s.menuItemId) ids.push(s.menuItemId.toString());
+      }
+      return ids;
+    };
+    const menuItemIds = [...new Set(orderItems.flatMap(collectIds))];
+    if (!menuItemIds.length) return;
+
+    const recipes = await Recipe.find({ restaurantId, menuItemId: { $in: menuItemIds } }).lean();
+    const recipeMap = {};
+    for (const r of recipes) {
+      recipeMap[r.menuItemId.toString()] = r;
+    }
+
+    for (const orderItem of orderItems) {
+      const qty = orderItem.quantity || 1;
+      const componentIds = collectIds(orderItem);
+      for (const mid of componentIds) {
+        const recipe = recipeMap[mid];
+        if (!recipe?.ingredients?.length) continue;
+        const yieldVal = recipe.yield || 1;
+        for (const ri of recipe.ingredients) {
+          const restoration = (ri.quantity * qty) / yieldVal;
+          const id = ri.ingredientId.toString();
+          recipeInc.set(id, (recipeInc.get(id) || 0) + restoration);
+        }
+      }
+    }
+
+    const hasMods = orderItems.some((oi) => Array.isArray(oi.selectedModifiers) && oi.selectedModifiers.length > 0);
+    if (hasMods) {
+      const menuItems = await MenuItem.find({ _id: { $in: menuItemIds }, restaurantId }).lean();
+      const menuMap = {};
+      for (const m of menuItems) {
+        menuMap[m._id.toString()] = m;
+      }
+
+      const prepIdSet = new Set();
+      const orderItemsWithMenuId = orderItems.filter((oi) => oi.menuItemId);
+      for (const oi of orderItemsWithMenuId) {
+        const mi = menuMap[oi.menuItemId?.toString?.() || String(oi.menuItemId)];
+        if (!mi?.modifierGroups?.length || !oi.selectedModifiers?.length) continue;
+        for (const sm of oi.selectedModifiers) {
+          const grp = mi.modifierGroups.find((g) => g.id === sm.modifierGroupId);
+          const opt = grp?.options?.find((o) => o.id === sm.optionId);
+          if (opt?.preparationId) prepIdSet.add(String(opt.preparationId));
+        }
+      }
+
+      const prepDocs = prepIdSet.size
+        ? await Preparation.find({ _id: { $in: [...prepIdSet] }, restaurantId, isActive: true }).lean()
+        : [];
+      const prepMap = Object.fromEntries(prepDocs.map((p) => [p._id.toString(), p]));
+
+      for (const orderItem of orderItems) {
+        const mi = menuMap[orderItem.menuItemId?.toString?.() || String(orderItem.menuItemId)];
+        if (!mi?.modifierGroups?.length || !orderItem.selectedModifiers?.length) continue;
+        const qty = orderItem.quantity || 1;
+        for (const sm of orderItem.selectedModifiers) {
+          const grp = mi.modifierGroups.find((g) => g.id === sm.modifierGroupId);
+          const opt = grp?.options?.find((o) => o.id === sm.optionId);
+          if (!opt?.preparationId) continue;
+          const prep = prepMap[String(opt.preparationId)];
+          if (!prep?.ingredients?.length) continue;
+          const y = prep.yield || 1;
+          for (const ri of prep.ingredients) {
+            const restoration = (ri.quantity * qty) / y;
+            const id = ri.ingredientId.toString();
+            prepInc.set(id, (prepInc.get(id) || 0) + restoration);
+          }
+        }
+      }
+    }
+
+    if (recipeInc.size === 0 && prepInc.size === 0) return;
+
+    const recipeUpdates = [...recipeInc.entries()]
+      .filter(([, v]) => v > 0)
+      .map(([id, v]) => ({ ingredientId: id, delta: +v }));
+    const prepUpdates = [...prepInc.entries()]
+      .filter(([, v]) => v > 0)
+      .map(([id, v]) => ({ ingredientId: id, delta: +v }));
+
+    if (recipeUpdates.length) {
+      await updateIngredientStock(restaurantId, recipeUpdates, {
+        source: 'manual',
+        referenceType: 'order_cancel',
+        referenceId: orderId,
+        performedBy,
+      });
+    }
+    if (prepUpdates.length) {
+      await updateIngredientStock(restaurantId, prepUpdates, {
+        source: 'manual',
+        referenceType: 'order_cancel',
+        referenceId: orderId,
+        performedBy,
+      });
+    }
+  } catch (err) {
+    console.error('[inventory] restoreRecipeStock error:', err.message);
+  }
+}
+
+/**
  * Recalculate recipe cost based on current ingredient costPerUnit values.
  */
 export async function recalcRecipeCost(recipeId, restaurantId) {

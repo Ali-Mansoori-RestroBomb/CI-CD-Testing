@@ -49,6 +49,12 @@ router.patch(
   requireActivePlan,
   tableController.update
 );
+router.delete(
+  '/:restaurantId/tables/:tableId',
+  requireOwnerOrManager,
+  requireActivePlan,
+  tableController.remove
+);
 router.get(
   '/:restaurantId/tables/qr-pdf',
   requireOwnerOrManager,
@@ -126,6 +132,13 @@ router.post(
   requireBilling,
   requireActivePlan,
   tableController.markBillDone
+);
+router.post(
+  '/:restaurantId/tables/:tableId/discount',
+  requireOwnerOrManager,
+  requireBilling,
+  requireActivePlan,
+  tableController.applyDiscountPreset
 );
 router.post(
   '/:restaurantId/tables/:tableId/manual-discount',

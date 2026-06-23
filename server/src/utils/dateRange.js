@@ -5,10 +5,11 @@
  * @param {string} raw   - 'YYYY-MM-DD' (daily), 'YYYY-MM' (monthly), 'YYYY' (yearly)
  * @param {string} timeZone - IANA timezone string, e.g. 'Asia/Kolkata', 'America/New_York'
  * @param {'monthly'|'yearly'} [period] - omit or pass undefined for daily
+ * @param {number} [startOffsetMinutes=0] - shift both bounds forward by this many minutes (0 = no change)
  * @returns {{ start: Date, end: Date }}
  * @throws {RangeError} if `raw` is malformed or `timeZone` is not a valid IANA timezone
  */
-export function dateRangeInTZ(raw, timeZone, period) {
+export function dateRangeInTZ(raw, timeZone, period, startOffsetMinutes = 0) {
   const fmt = new Intl.DateTimeFormat('en-US', {
     timeZone,
     hourCycle: 'h23',
@@ -23,23 +24,31 @@ export function dateRangeInTZ(raw, timeZone, period) {
     return new Date(guess - (seenUtc - guess));
   };
 
+  let start, end;
+
   if (period === 'monthly') {
     const [y, m] = raw.split('-').map(Number);
-    const start = ymdToUtc(y, m, 1);
+    start = ymdToUtc(y, m, 1);
     const nm = m === 12 ? 1 : m + 1;
     const ny = m === 12 ? y + 1 : y;
-    return { start, end: ymdToUtc(ny, nm, 1) };
-  }
-  if (period === 'yearly') {
+    end = ymdToUtc(ny, nm, 1);
+  } else if (period === 'yearly') {
     const y = parseInt(raw.slice(0, 4), 10);
-    return { start: ymdToUtc(y, 1, 1), end: ymdToUtc(y + 1, 1, 1) };
+    start = ymdToUtc(y, 1, 1);
+    end = ymdToUtc(y + 1, 1, 1);
+  } else {
+    // daily
+    const [y, m, d] = raw.split('-').map(Number);
+    start = ymdToUtc(y, m, d);
+    const next = new Date(start.getTime() + 26 * 60 * 60 * 1000);
+    const np = fmt.formatToParts(next);
+    const g = (t) => +np.find((p) => p.type === t).value;
+    end = ymdToUtc(g('year'), g('month'), g('day'));
   }
-  // daily
-  const [y, m, d] = raw.split('-').map(Number);
-  const start = ymdToUtc(y, m, d);
-  const next = new Date(start.getTime() + 26 * 60 * 60 * 1000);
-  const np = fmt.formatToParts(next);
-  const g = (t) => +np.find((p) => p.type === t).value;
-  const end = ymdToUtc(g('year'), g('month'), g('day'));
+
+  if (startOffsetMinutes) {
+    const off = startOffsetMinutes * 60000;
+    return { start: new Date(start.getTime() + off), end: new Date(end.getTime() + off) };
+  }
   return { start, end };
 }

@@ -1,15 +1,101 @@
-import { render, screen, fireEvent } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+// Mock axiosInstance so cancelOrder API calls are intercepted
+vi.mock('../../../../api/axiosInstance.js', () => ({
+  default: {
+    post: vi.fn(() => Promise.resolve({ data: { ok: true } })),
+    get: vi.fn(() => Promise.resolve({ data: [] })),
+  },
+}));
+
+import axios from '../../../../api/axiosInstance.js';
 import RunningOrderSheet from '../RunningOrderSheet.jsx';
 
-const table = { tableId: 't2', tableNumber: 2, status: 'preparing', runningTotal: 420, customerName: 'Ravi' };
+const unsettledTable = {
+  tableId: 't2',
+  tableNumber: 2,
+  status: 'preparing',
+  runningTotal: 420,
+  customerName: 'Ravi',
+  orderId: 'order-abc',
+  sessionPaymentStatus: 'unpaid',
+  items: [
+    { name: 'Lemonade', quantity: 2, price: 70, lineTotal: 140 },
+    { name: 'Cold Coffee', quantity: 1, price: 120, lineTotal: 120 },
+  ],
+};
+
+const settledTable = {
+  ...unsettledTable,
+  tableId: 't3',
+  tableNumber: 3,
+  sessionPaymentStatus: 'paid',
+  orderId: 'order-def',
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
 
 describe('RunningOrderSheet', () => {
   it('shows running total and Add items, fires onAddItems', () => {
     const onAddItems = vi.fn();
-    render(<RunningOrderSheet table={table} onAddItems={onAddItems} onBill={() => {}} onClose={() => {}} />);
+    render(<RunningOrderSheet table={unsettledTable} restaurantId="r1" onAddItems={onAddItems} onBill={() => {}} onClose={() => {}} />);
     expect(screen.getByText(/₹420/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /add items/i }));
     expect(onAddItems).toHaveBeenCalled();
+  });
+
+  it('renders each item name and the grand total', () => {
+    render(<RunningOrderSheet table={unsettledTable} restaurantId="r1" onAddItems={() => {}} onBill={() => {}} onClose={() => {}} />);
+    expect(screen.getByText(/Lemonade/)).toBeInTheDocument();
+    expect(screen.getByText(/Cold Coffee/)).toBeInTheDocument();
+    // Grand total should appear (420)
+    expect(screen.getByText(/Total/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/₹420/).length).toBeGreaterThan(0);
+  });
+
+  it('clicking Bill calls onBill', () => {
+    const onBill = vi.fn();
+    render(<RunningOrderSheet table={unsettledTable} restaurantId="r1" onAddItems={() => {}} onBill={onBill} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: /bill/i }));
+    expect(onBill).toHaveBeenCalled();
+  });
+
+  it('Cancel order on unsettled order calls cancelOrder without password prompt', async () => {
+    render(<RunningOrderSheet table={unsettledTable} restaurantId="r1" onAddItems={() => {}} onBill={() => {}} onClose={() => {}} />);
+    const cancelBtn = screen.getByRole('button', { name: /cancel order/i });
+    fireEvent.click(cancelBtn);
+    // Should see a confirmation (reason input or confirm button) but NO password field
+    await waitFor(() => expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument());
+    // Confirm the cancel
+    const confirmBtn = await screen.findByRole('button', { name: /confirm cancel/i });
+    fireEvent.click(confirmBtn);
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        '/restaurants/r1/orders/order-abc/cancel',
+        expect.objectContaining({ reason: expect.any(String) })
+      )
+    );
+  });
+
+  it('Cancel order on a settled order shows a password prompt before calling cancelOrder', async () => {
+    render(<RunningOrderSheet table={settledTable} restaurantId="r1" onAddItems={() => {}} onBill={() => {}} onClose={() => {}} />);
+    const cancelBtn = screen.getByRole('button', { name: /cancel order/i });
+    fireEvent.click(cancelBtn);
+    // Password field should appear for settled orders
+    const pwdField = await screen.findByLabelText(/password/i);
+    expect(pwdField).toBeInTheDocument();
+    // Fill password and confirm
+    fireEvent.change(pwdField, { target: { value: 'secret123' } });
+    const confirmBtn = screen.getByRole('button', { name: /confirm cancel/i });
+    fireEvent.click(confirmBtn);
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        '/restaurants/r1/orders/order-def/cancel',
+        expect.objectContaining({ password: 'secret123', reason: expect.any(String) })
+      )
+    );
   });
 });
