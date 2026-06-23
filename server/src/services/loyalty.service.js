@@ -135,12 +135,23 @@ export async function commitRedeem({
   sessionId,
   performedBy,
 }) {
+  if (!enabled(restaurant)) {
+    const e = new Error('Loyalty not enabled');
+    e.status = 400;
+    throw e;
+  }
+
   const p = Math.floor(Number(points) || 0);
-  const updated = await Customer.findByIdAndUpdate(
-    customer._id,
+  const updated = await Customer.findOneAndUpdate(
+    { _id: customer._id, loyaltyPoints: { $gte: p } },
     { $inc: { loyaltyPoints: -p } },
     { new: true }
   );
+  if (!updated) {
+    const e = new Error('Not enough points');
+    e.status = 400;
+    throw e;
+  }
   await LoyaltyTransaction.create({
     restaurantId: restaurant._id,
     customerId: customer._id,
@@ -176,17 +187,17 @@ export async function adjustLoyaltyPoints({
     throw e;
   }
 
-  if (delta < 0 && (customer.loyaltyPoints || 0) + delta < 0) {
+  const filter = { _id: customer._id, ...(delta < 0 ? { loyaltyPoints: { $gte: -delta } } : {}) };
+  const updated = await Customer.findOneAndUpdate(
+    filter,
+    { $inc: { loyaltyPoints: delta } },
+    { new: true }
+  );
+  if (!updated) {
     const e = new Error('Cannot reduce balance below 0');
     e.status = 400;
     throw e;
   }
-
-  const updated = await Customer.findByIdAndUpdate(
-    customer._id,
-    { $inc: { loyaltyPoints: delta } },
-    { new: true }
-  );
 
   await LoyaltyTransaction.create({
     restaurantId,

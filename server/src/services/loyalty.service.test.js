@@ -178,6 +178,53 @@ describe('loyalty.service', () => {
       assert.equal(txns[0].points, -100);
       assert.equal(txns[0].balanceAfter, 0);
     });
+
+    it('throws status 400 and leaves balance unchanged when loyalty is disabled', async () => {
+      const { commitRedeem } = await import('./loyalty.service.js');
+      const restaurant = await seedRestaurant({ loyaltyEnabled: false });
+      const customer = await seedCustomer(restaurant._id, { loyaltyPoints: 100 });
+
+      await assert.rejects(
+        () => commitRedeem({ restaurant, customer, points: 50, orderId: new mongoose.Types.ObjectId() }),
+        (err) => {
+          assert.equal(err.status, 400);
+          return true;
+        },
+        'should throw 400 when loyalty disabled'
+      );
+
+      const Customer = mongoose.model('Customer');
+      const fresh = await Customer.findById(customer._id);
+      assert.equal(fresh.loyaltyPoints, 100, 'balance must be unchanged');
+
+      const LoyaltyTransaction = mongoose.model('LoyaltyTransaction');
+      const txns = await LoyaltyTransaction.find({ customerId: customer._id });
+      assert.equal(txns.length, 0, 'no txn should be created');
+    });
+
+    it('throws status 400 and does not go negative when points exceed balance', async () => {
+      const { commitRedeem } = await import('./loyalty.service.js');
+      const restaurant = await seedRestaurant();
+      const customer = await seedCustomer(restaurant._id, { loyaltyPoints: 30 });
+
+      await assert.rejects(
+        () => commitRedeem({ restaurant, customer, points: 100, orderId: new mongoose.Types.ObjectId() }),
+        (err) => {
+          assert.equal(err.status, 400);
+          return true;
+        },
+        'should throw 400 when points exceed balance'
+      );
+
+      const Customer = mongoose.model('Customer');
+      const fresh = await Customer.findById(customer._id);
+      assert.ok(fresh.loyaltyPoints >= 0, 'balance must not be negative');
+      assert.equal(fresh.loyaltyPoints, 30, 'balance must be unchanged');
+
+      const LoyaltyTransaction = mongoose.model('LoyaltyTransaction');
+      const txns = await LoyaltyTransaction.find({ customerId: customer._id });
+      assert.equal(txns.length, 0, 'no txn should be created');
+    });
   });
 
   describe('adjustLoyaltyPoints', () => {
@@ -222,6 +269,38 @@ describe('loyalty.service', () => {
         },
         'should throw 400 for below-zero adjustment'
       );
+    });
+
+    it('throws status 400 atomically — stale in-memory balance does not bypass the guard', async () => {
+      const { adjustLoyaltyPoints } = await import('./loyalty.service.js');
+      const restaurant = await seedRestaurant();
+      // Seed with 5 points but pass a stale customer object that claims 100 points.
+      const dbCustomer = await seedCustomer(restaurant._id, { loyaltyPoints: 5 });
+      const staleCustomer = { ...dbCustomer.toObject(), loyaltyPoints: 100 };
+
+      await assert.rejects(
+        () => adjustLoyaltyPoints({
+          restaurantId: restaurant._id,
+          customer: staleCustomer,
+          points: -50,
+          note: 'stale-bypass attempt',
+          performedBy: { name: 'Admin', role: 'owner' },
+        }),
+        (err) => {
+          assert.equal(err.status, 400);
+          return true;
+        },
+        'should throw 400 even with stale in-memory balance suggesting enough points'
+      );
+
+      const Customer = mongoose.model('Customer');
+      const fresh = await Customer.findById(dbCustomer._id);
+      assert.ok(fresh.loyaltyPoints >= 0, 'balance must not be negative');
+      assert.equal(fresh.loyaltyPoints, 5, 'balance must be unchanged');
+
+      const LoyaltyTransaction = mongoose.model('LoyaltyTransaction');
+      const txns = await LoyaltyTransaction.find({ customerId: dbCustomer._id });
+      assert.equal(txns.length, 0, 'no txn should be created');
     });
   });
 
