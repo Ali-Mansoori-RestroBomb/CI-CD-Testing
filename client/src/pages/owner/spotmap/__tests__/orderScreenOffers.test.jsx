@@ -144,6 +144,26 @@ describe('OrderScreen — Offers', () => {
     expect(sidebar.textContent).not.toContain('15% off');
   });
 
+  it('re-tapping a selected combo card de-selects WITHOUT re-adding its items', async () => {
+    const comboOffer = [
+      {
+        _id: 'oc', label: 'Combo deal', type: 'combo',
+        comboItems: [{ itemId: 'm1', qty: 1, name: 'Espresso' }],
+        comboPrice: 100, isActive: true, startAt: pastDate, endAt: futureDate,
+      },
+    ];
+    renderOS({ offers: comboOffer });
+    fireEvent.click(screen.getByText('Offers'));
+    const card = () => screen.getByText('Combo deal').closest('button');
+    fireEvent.click(card()); // select → adds Espresso ×1
+    fireEvent.click(card()); // de-select → must NOT add Espresso a second time
+    fireEvent.click(screen.getByRole('button', { name: /punch order/i }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const payload = axios.post.mock.calls[axios.post.mock.calls.length - 1][1];
+    const line = payload.items.find((i) => i.menuItemId === 'm1');
+    expect(line.quantity).toBe(1); // would be 2 if de-select re-added the combo items
+  });
+
   it('ineligible offer card is dimmed and shows reason', () => {
     const expiredOffer = [
       {

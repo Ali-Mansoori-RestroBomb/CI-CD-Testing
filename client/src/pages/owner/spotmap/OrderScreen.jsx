@@ -401,7 +401,9 @@ export default function OrderScreen({
         if (paymentFields.paymentSplits) payload.paymentSplits = paymentFields.paymentSplits;
         if (manualDiscount) payload.manualDiscount = manualDiscount;
       }
-      // Offer selection (both spot + counter): XOR with manualDiscount
+      // Offer selection (both spot + counter). OrderScreen has no manual-discount
+      // UI, so this punch only carries offerId; the SettleSheet enforces XOR with
+      // manual discount + loyalty, and the server rejects offer+discount together.
       if (selectedOfferId) payload.offerId = selectedOfferId;
       if (captureCustomer && customerName.trim())
         payload.customerName = customerName.trim();
@@ -582,8 +584,9 @@ export default function OrderScreen({
                     key={row.offerId}
                     onClick={() => {
                       if (!row.eligible) return;
-                      if (isCombo) {
-                        // Combo: add each comboItem × qty, then select
+                      if (isCombo && !isSelected) {
+                        // Combo: add each comboItem × qty, then select (only when
+                        // selecting — re-tapping to de-select must NOT re-add items)
                         const offerDef = (offers || []).find((o) => o._id === row.offerId);
                         if (offerDef?.comboItems?.length) {
                           offerDef.comboItems.forEach((ci) => {
