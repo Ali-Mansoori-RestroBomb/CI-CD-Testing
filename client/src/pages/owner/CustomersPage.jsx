@@ -139,6 +139,7 @@ export default function CustomersPage() {
                   <th className="px-4 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">Phone</th>
                   <th className="px-4 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">Orders</th>
                   <th className="px-4 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">Total Spend</th>
+                  <th className="px-4 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400" scope="col">Points</th>
                   <th className="px-4 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">Last Visit</th>
                   <th className="px-4 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">Segment</th>
                   <th className="px-4 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">Tags</th>
@@ -152,6 +153,20 @@ export default function CustomersPage() {
                     <td className="px-4 py-3 text-sm text-gray-500">{c.phone}</td>
                     <td className="px-4 py-3 text-sm font-semibold text-gray-900">{c.orderCount}</td>
                     <td className="px-4 py-3 text-sm font-semibold text-gray-900">₹{(c.totalSpend || 0).toLocaleString('en-IN')}</td>
+                    <td className="px-4 py-3">
+                      {c.loyaltyPoints ? (
+                        <span className="inline-flex items-center gap-1 font-mono text-sm font-semibold text-amber-700">
+                          {/* coin icon */}
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <circle cx="12" cy="12" r="9" />
+                            <path d="M12 7v10M9.5 9.5C9.5 8.5 10.3 8 12 8s2.5.7 2.5 1.5c0 1.6-5 1.6-5 3.5S10.5 15 12 15s2.5-.6 2.5-1.5" />
+                          </svg>
+                          {c.loyaltyPoints.toLocaleString('en-IN')}
+                        </span>
+                      ) : (
+                        <span className="text-sm text-gray-300">—</span>
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-[12px] text-gray-400">
                       {c.lastSeenAt ? new Date(c.lastSeenAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '—'}
                     </td>

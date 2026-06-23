@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import axios from '../../api/axiosInstance.js';
+import { getCustomerLoyalty, adjustCustomerLoyalty } from '../../api/customers.js';
 import { useAuthStore } from '../../store/authStore.js';
 import Badge from '../../components/ui/Badge.jsx';
 
@@ -17,6 +18,152 @@ function elapsed(d) {
   if (hours < 1) return `${Math.max(1, Math.floor(ms / 60000))}m ago`;
   if (hours < 24) return `${hours}h ago`;
   return `${Math.floor(hours / 24)}d ago`;
+}
+
+// Loyalty transaction type metadata
+const TX_META = {
+  earn:   { label: 'Earn',   colorClass: 'bg-emerald-500/10 text-emerald-700' },
+  redeem: { label: 'Redeem', colorClass: 'bg-red-500/10 text-red-600' },
+  adjust: { label: 'Adjust', colorClass: 'bg-amber-500/10 text-amber-700' },
+};
+
+function LoyaltySection({ restaurantId, customerId }) {
+  const [loyalty, setLoyalty] = useState(null);
+  const [loyaltyLoading, setLoyaltyLoading] = useState(true);
+  const [adjustPoints, setAdjustPoints] = useState('');
+  const [adjustNote, setAdjustNote] = useState('');
+  const [adjusting, setAdjusting] = useState(false);
+  const [adjustError, setAdjustError] = useState('');
+
+  const fetchLoyalty = () => {
+    setLoyaltyLoading(true);
+    getCustomerLoyalty(restaurantId, customerId)
+      .then(({ data }) => setLoyalty(data))
+      .catch(() => {})
+      .finally(() => setLoyaltyLoading(false));
+  };
+
+  useEffect(() => { fetchLoyalty(); }, [customerId]);
+
+  const handleAdjust = async () => {
+    const pts = parseInt(adjustPoints, 10);
+    if (!adjustPoints || isNaN(pts)) return;
+    setAdjusting(true);
+    setAdjustError('');
+    try {
+      await adjustCustomerLoyalty(restaurantId, customerId, { points: pts, note: adjustNote.trim() || undefined });
+      setAdjustPoints('');
+      setAdjustNote('');
+      fetchLoyalty();
+    } catch (err) {
+      setAdjustError(err?.response?.data?.error || 'Adjustment failed');
+    } finally {
+      setAdjusting(false);
+    }
+  };
+
+  if (loyaltyLoading) {
+    return (
+      <div className="py-4">
+        <div className="h-4 w-20 animate-pulse rounded bg-gray-100" />
+      </div>
+    );
+  }
+
+  if (!loyalty) return null;
+
+  const { balance, transactions = [] } = loyalty;
+
+  return (
+    <div>
+      <p className="mb-3 text-[11px] font-medium uppercase tracking-wider text-gray-400">Loyalty Points</p>
+
+      {/* Balance card */}
+      <div className="mb-4 flex items-center gap-3 rounded-2xl bg-amber-50 px-4 py-3">
+        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-amber-500/15">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#b45309" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 7v10M9.5 9.5C9.5 8.5 10.3 8 12 8s2.5.7 2.5 1.5c0 1.6-5 1.6-5 3.5S10.5 15 12 15s2.5-.6 2.5-1.5" />
+          </svg>
+        </div>
+        <div>
+          <p className="text-[11px] font-medium text-amber-700/70">Balance</p>
+          <p
+            data-testid="loyalty-balance"
+            className="font-mono text-xl font-bold tabular-nums text-amber-800"
+          >
+            {balance.toLocaleString('en-IN')}
+          </p>
+        </div>
+      </div>
+
+      {/* Transaction history */}
+      {transactions.length > 0 && (
+        <div className="mb-4 space-y-1.5">
+          {transactions.map((tx, i) => {
+            const meta = TX_META[tx.type] || { label: tx.type, colorClass: 'bg-gray-100 text-gray-600' };
+            const signed = tx.points > 0 ? `+${tx.points}` : `${tx.points}`;
+            return (
+              <div key={i} className="flex items-center justify-between rounded-xl bg-black/[0.02] px-3 py-2">
+                <div className="flex items-center gap-2">
+                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium capitalize ${meta.colorClass}`}>
+                    {meta.label}
+                  </span>
+                  <span className="text-[11px] text-gray-400">
+                    {new Date(tx.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+                  </span>
+                </div>
+                <span className={`font-mono text-sm font-semibold tabular-nums ${tx.points >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                  {signed}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Adjust control */}
+      <div className="rounded-xl border border-dashed border-gray-200 p-3">
+        <p className="mb-2 text-[11px] font-medium text-gray-500">Adjust Points</p>
+        <div className="flex flex-col gap-2">
+          <div>
+            <label htmlFor={`adj-pts-${customerId}`} className="sr-only">Adjust points</label>
+            <input
+              id={`adj-pts-${customerId}`}
+              aria-label="Adjust points"
+              type="number"
+              placeholder="e.g. 20 or -10"
+              value={adjustPoints}
+              onChange={(e) => setAdjustPoints(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleAdjust()}
+              className="h-9 w-full rounded-lg bg-black/[0.04] px-3 text-sm tabular-nums text-gray-700 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+            />
+          </div>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              placeholder="Optional note…"
+              value={adjustNote}
+              onChange={(e) => setAdjustNote(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleAdjust()}
+              className="h-9 flex-1 rounded-lg bg-black/[0.04] px-3 text-sm text-gray-700 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+            />
+            <button
+              onClick={handleAdjust}
+              disabled={adjusting || !adjustPoints}
+              aria-label="Apply"
+              className="h-9 rounded-lg bg-gray-900 px-4 text-[13px] font-medium text-white transition hover:bg-gray-800 disabled:opacity-40"
+            >
+              Apply
+            </button>
+          </div>
+          {adjustError && (
+            <p className="text-[11px] text-red-600" role="alert">{adjustError}</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export default function CustomerDetailDrawer({ customerId, restaurantId, onClose }) {
@@ -169,6 +316,9 @@ export default function CustomerDetailDrawer({ customerId, restaurantId, onClose
                 </div>
               </div>
             )}
+
+            {/* Loyalty */}
+            <LoyaltySection restaurantId={restaurantId} customerId={customerId} />
 
             {/* Order history */}
             <div>
