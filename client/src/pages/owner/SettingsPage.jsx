@@ -24,6 +24,7 @@ import ReceiptDesigner from '../../components/owner/ReceiptDesigner.jsx';
 import FastKeysSettings from '../../components/owner/FastKeysSettings.jsx';
 import OperatingHoursSettings from '../../components/owner/OperatingHoursSettings.jsx';
 import KotSettings from '../../components/owner/KotSettings.jsx';
+import LoyaltySettings from '../../components/owner/LoyaltySettings.jsx';
 
 function ActiveSessions() {
   const [sessions, setSessions] = useState([]);
@@ -1020,6 +1021,30 @@ export default function SettingsPage() {
           Devices currently logged into your restaurant dashboard. Remove any device you don't recognise.
         </p>
         <ActiveSessions />
+      </Card>
+
+      <Card className="mb-6">
+        <h2 className="mb-1 text-lg font-semibold text-gray-900">Loyalty program</h2>
+        <p className="mb-4 text-sm text-gray-500">
+          Reward repeat customers with points they can redeem for discounts.
+        </p>
+        <LoyaltySettings
+          restaurant={restaurant}
+          onSave={async ({ loyalty }) => {
+            setError('');
+            setSaving(true);
+            try {
+              await axios.patch('/restaurants/me', { settings: { loyalty } });
+              setSuccess('Loyalty settings saved');
+              refetch();
+              setTimeout(() => setSuccess(''), 2000);
+            } catch (err) {
+              setError(err.response?.data?.error || 'Failed to save loyalty settings');
+            } finally {
+              setSaving(false);
+            }
+          }}
+        />
       </Card>
 
       <Card>

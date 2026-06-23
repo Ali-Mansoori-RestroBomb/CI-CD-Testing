@@ -55,6 +55,7 @@ const ALL_FALSE = {
   brainExpectedStock: false,
   brainSuggestedPar: false,
   pnl: false,
+  loyaltyProgram: false,
 };
 
 const QSR_STARTER_OVERRIDES = {
