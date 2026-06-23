@@ -12,5 +12,7 @@ router.get('/:restaurantId/customers/export', requireOwnerOrManager, requireActi
 router.get('/:restaurantId/customers/:customerId', requireOwnerOrManager, requireActivePlan, customerController.getCustomerDetail);
 router.patch('/:restaurantId/customers/:customerId', requireOwnerOrManager, requireActivePlan, customerController.updateCustomer);
 router.post('/:restaurantId/customers/:customerId/notes', requireOwnerOrManager, requireActivePlan, customerController.addCustomerNote);
+router.get('/:restaurantId/customers/:customerId/loyalty', requireOwnerOrManager, requireActivePlan, customerController.getCustomerLoyalty);
+router.post('/:restaurantId/customers/:customerId/loyalty/adjust', requireOwnerOrManager, requireActivePlan, customerController.adjustCustomerLoyalty);
 
 export default router;
