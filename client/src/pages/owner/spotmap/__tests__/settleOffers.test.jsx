@@ -179,7 +179,7 @@ describe('SettleSheet — OFFERS block (cart mode)', () => {
     expect(discountBtn).toBeDisabled();
   });
 
-  it('selecting a discount preset clears the selected offer', async () => {
+  it('selecting an offer disables the discount preset (mutual exclusivity); deselecting re-enables it', async () => {
     axios.post.mockResolvedValue({ data: { ok: true, manualDiscount: {} } });
     render(<SettleSheet {...cartProps} />);
 
