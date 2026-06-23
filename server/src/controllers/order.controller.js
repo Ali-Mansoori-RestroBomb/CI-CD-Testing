@@ -26,6 +26,7 @@ import { printOrderKOT, buildEscPosKOT } from '../services/kot.service.js';
 import { sendPushForOrder, getOrderPushContext, sendPushForNewOrder } from '../services/push.service.js';
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
 import { hasPlanFeature } from '../config/plans.js';
+import { resolveAppliedOffer } from '../services/offer.service.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
 import { deductRecipeStock, restoreRecipeStock } from '../services/inventory.service.js';
@@ -406,71 +407,23 @@ export async function createOrder(req, res, next) {
     let discountAmount = 0;
     let appliedOffer = undefined;
     if (offerId || (offerCode && String(offerCode).trim())) {
-      const now = new Date();
-      const offerQuery = { restaurantId, isActive: true, startAt: { $lte: now }, endAt: { $gte: now } };
-      if (offerId) offerQuery._id = offerId;
-      else offerQuery.code = String(offerCode).trim();
-      const offer = await Offer.findOne(offerQuery).lean();
-      if (!offer) {
-        return res.status(400).json({ error: 'Invalid or expired offer code' });
-      }
-      if (offer.maxUses != null && (offer.usageCount || 0) >= offer.maxUses) {
-        return res.status(400).json({ error: 'This offer has reached its usage limit' });
-      }
-      let applicableSubtotal = subtotal;
-      if (Array.isArray(offer.itemIds) && offer.itemIds.length > 0) {
-        const idSet = new Set(offer.itemIds.map((id) => id.toString()));
-        applicableSubtotal = orderItems
-          .filter((i) => i.menuItemId && idSet.has(i.menuItemId.toString()))
-          .reduce((sum, i) => sum + i.price * i.quantity, 0);
-      }
-      const minOrder = Number(offer.minOrderAmount) || 0;
-      if (applicableSubtotal < minOrder) {
-        return res.status(400).json({
-          error: minOrder ? `This offer requires a minimum order of ₹${minOrder}` : 'Offer not applicable to this order',
-        });
-      }
-      if (offer.type === 'combo') {
-        if (!Array.isArray(offer.comboItems) || offer.comboItems.length === 0) {
-          return res.status(400).json({ error: 'Invalid combo offer configuration' });
-        }
-        const missingComboItems = [];
-        for (const ci of offer.comboItems) {
-          const ciIdStr = ci.itemId.toString();
-          const requiredQty = ci.qty || 1;
-          const match = orderItems.find((oi) => oi.menuItemId?.toString() === ciIdStr);
-          if (!match || match.quantity < requiredQty) {
-            missingComboItems.push({
-              name: ci.name || match?.name || 'Required item',
-              requiredQty,
-            });
-          }
-        }
-        if (missingComboItems.length > 0) {
+      try {
+        ({ appliedOffer, discountAmount } = await resolveAppliedOffer({
+          restaurantId,
+          offerId,
+          offerCode,
+          items: orderItems,
+          subtotal,
+        }));
+      } catch (err) {
+        if (err.status === 400) {
           return res.status(400).json({
-            error: 'Combo requires all items in cart with sufficient quantity',
-            missingComboItems,
+            error: err.message,
+            ...(err.missingComboItems && { missingComboItems: err.missingComboItems }),
           });
         }
-        const comboItemTotal = offer.comboItems.reduce((sum, ci) => {
-          const ciIdStr = ci.itemId.toString();
-          const match = orderItems.find((oi) => oi.menuItemId?.toString() === ciIdStr);
-          return sum + (match ? match.price * (ci.qty || 1) : 0);
-        }, 0);
-        discountAmount = Math.max(0, comboItemTotal - (offer.comboPrice || 0));
-        discountAmount = Math.min(discountAmount, subtotal);
-      } else if (offer.type === 'percentage') {
-        discountAmount = Math.round((applicableSubtotal * Math.min(100, Math.max(0, offer.value))) / 100);
-      } else {
-        discountAmount = Math.min(offer.value, applicableSubtotal);
+        throw err;
       }
-      discountAmount = Math.min(discountAmount, subtotal);
-      appliedOffer = {
-        offerId: offer._id,
-        code: offer.code || undefined,
-        label: offer.label,
-        discountAmount,
-      };
     }
 
     const subtotalAfterDiscount = subtotal - discountAmount;
