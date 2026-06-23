@@ -37,6 +37,12 @@ import AggregatorAlert from '../models/AggregatorAlert.js';
 import { setDynoTargetStatus } from '../services/dynoStatusTransition.service.js';
 import { isValidGstin } from '../utils/gstin.js';
 import { isRestaurantOpen } from '../utils/operatingHours.js';
+import {
+  resolveCustomer,
+  creditLoyaltyPoints,
+  previewRedeem,
+  commitRedeem,
+} from '../services/loyalty.service.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -920,9 +926,48 @@ export async function createManualOrder(req, res, next) {
       (Array.isArray(paymentSplitsBody) && paymentSplitsBody.length > 0);
 
     let paid = false;
+    let paidGrandTotal = 0;
     if (hasPayment) {
+      // ---------- Loyalty redeem (before bill compute) ----------
+      const loyaltyEnabledManual =
+        restaurant?.settings?.loyalty?.enabled === true &&
+        hasPlanFeature(restaurant, 'loyaltyProgram');
+      const loyaltyRedeemPointsManual = req.body?.loyaltyRedeemPoints != null
+        ? Math.floor(Number(req.body.loyaltyRedeemPoints))
+        : 0;
+      let loyaltyCustomerManual = null;
+      let loyaltyPreviewManual = null;
+      const performedByManual = { userId: req.user?.id, name: req.user?.name, role: req.user?.role };
+
+      if (loyaltyRedeemPointsManual > 0 && loyaltyEnabledManual) {
+        loyaltyCustomerManual = await resolveCustomer(restaurantId, {
+          customerId: order.customerId,
+          phone: order.customerPhone,
+        });
+        if (loyaltyCustomerManual) {
+          try {
+            loyaltyPreviewManual = previewRedeem(restaurant, loyaltyCustomerManual, loyaltyRedeemPointsManual);
+          } catch (previewErr) {
+            if (previewErr.status === 400) {
+              return res.status(400).json({ error: previewErr.message });
+            }
+            throw previewErr;
+          }
+          // Inject loyalty discount so computeSessionBill reduces the grandTotal.
+          order.manualDiscount = {
+            name: 'Loyalty redemption',
+            discountType: 'fixed',
+            type: 'fixed',
+            value: loyaltyPreviewManual.redeemAmount,
+            amount: loyaltyPreviewManual.redeemAmount,
+          };
+        }
+      }
+      // ---------- End loyalty redeem setup ----------
+
       // Apply manual discount to the order before computing the bill total.
-      if (manualDiscountBody) {
+      // (Only when no loyalty discount was set above.)
+      if (manualDiscountBody && !loyaltyPreviewManual) {
         order.manualDiscount = {
           name: manualDiscountBody.name,
           discountType: manualDiscountBody.type || manualDiscountBody.discountType,
@@ -933,7 +978,7 @@ export async function createManualOrder(req, res, next) {
 
       // Build a minimal session-like object so computeSessionBill can resolve
       // the manualDiscount field (it reads session?.manualDiscount).
-      const sessionProxy = manualDiscountBody ? { manualDiscount: order.manualDiscount } : {};
+      const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
       const gstRate = restaurant.settings?.gstRatePercent;
       // computeSessionBill expects an array of orders with .items and .charges.
       const { grandTotal } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
@@ -964,6 +1009,38 @@ export async function createManualOrder(req, res, next) {
       order.markModified('payment');
       await order.save();
       paid = true;
+      paidGrandTotal = grandTotal;
+
+      // ---------- Loyalty post-save: commit redeem then earn ----------
+      if (loyaltyEnabledManual) {
+        if (loyaltyPreviewManual && loyaltyCustomerManual) {
+          await commitRedeem({
+            restaurant,
+            customer: loyaltyCustomerManual,
+            points: loyaltyPreviewManual.points,
+            orderId: order._id,
+            performedBy: performedByManual,
+          });
+        }
+        if (!loyaltyCustomerManual && (order.customerId || order.customerPhone)) {
+          loyaltyCustomerManual = await resolveCustomer(restaurantId, {
+            customerId: order.customerId,
+            phone: order.customerPhone,
+          }).catch(() => null);
+        }
+        try {
+          await creditLoyaltyPoints({
+            restaurant,
+            customer: loyaltyCustomerManual,
+            amount: paidGrandTotal,
+            orderId: order._id,
+            performedBy: performedByManual,
+          });
+        } catch (_earnErr) {
+          // best-effort
+        }
+      }
+      // ---------- End loyalty ----------
     }
 
     // -----------------------------------------------------------------------
@@ -2365,11 +2442,52 @@ export async function settleCounterOrder(req, res, next) {
     const paymentMethodBody = req.body?.paymentMethod || null;
     const paymentSplitsBody = req.body?.paymentSplits || null;
     const manualDiscountBody = req.body?.manualDiscount || null;
+    const loyaltyRedeemPointsBody = req.body?.loyaltyRedeemPoints != null
+      ? Math.floor(Number(req.body.loyaltyRedeemPoints))
+      : 0;
 
     const SPLIT_METHODS = ['cash', 'upi', 'card', 'online', 'manual'];
 
-    // Apply manual discount before computing the bill total.
-    if (manualDiscountBody) {
+    // ---------- Loyalty redeem (before bill compute) ----------
+    let loyaltyCustomer = null;
+    let loyaltyPreview = null;
+    const performedBy = { userId: req.user.id, name: req.user.name, role: req.user.role };
+
+    const loyaltyEnabled =
+      restaurant?.settings?.loyalty?.enabled === true &&
+      hasPlanFeature(restaurant, 'loyaltyProgram');
+
+    if (loyaltyRedeemPointsBody > 0 && loyaltyEnabled) {
+      loyaltyCustomer = await resolveCustomer(restaurantId, {
+        customerId: order.customerId,
+        phone: order.customerPhone,
+      });
+      if (loyaltyCustomer) {
+        // previewRedeem throws with .status 400 on insufficient balance.
+        // Return 400 BEFORE committing the order paid.
+        try {
+          loyaltyPreview = previewRedeem(restaurant, loyaltyCustomer, loyaltyRedeemPointsBody);
+        } catch (previewErr) {
+          if (previewErr.status === 400) {
+            return res.status(400).json({ error: previewErr.message });
+          }
+          throw previewErr;
+        }
+        // Inject loyalty discount so computeSessionBill reduces the grandTotal.
+        order.manualDiscount = {
+          name: 'Loyalty redemption',
+          discountType: 'fixed',
+          type: 'fixed',
+          value: loyaltyPreview.redeemAmount,
+          amount: loyaltyPreview.redeemAmount,
+        };
+      }
+    }
+    // ---------- End loyalty redeem setup ----------
+
+    // Apply any extra manual discount passed in the request body (only when no
+    // loyalty discount was applied, so the two don't stack at this endpoint).
+    if (manualDiscountBody && !loyaltyPreview) {
       order.manualDiscount = {
         name: manualDiscountBody.name,
         discountType: manualDiscountBody.type || manualDiscountBody.discountType,
@@ -2380,7 +2498,7 @@ export async function settleCounterOrder(req, res, next) {
 
     // Build a minimal session-like object so computeSessionBill can resolve
     // the manualDiscount field (it reads session?.manualDiscount).
-    const sessionProxy = manualDiscountBody ? { manualDiscount: order.manualDiscount } : {};
+    const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
     const gstRate = restaurant.settings?.gstRatePercent;
     const { grandTotal } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
 
@@ -2408,6 +2526,38 @@ export async function settleCounterOrder(req, res, next) {
     order.paymentMethod = primaryMethod;
     order.markModified('payment');
     await order.save();
+
+    // ---------- Loyalty post-save: commit redeem then earn ----------
+    if (loyaltyPreview && loyaltyCustomer) {
+      await commitRedeem({
+        restaurant,
+        customer: loyaltyCustomer,
+        points: loyaltyPreview.points,
+        orderId: order._id,
+        performedBy,
+      });
+    }
+    // Earn on net paid amount (post-redemption grandTotal). Best-effort.
+    if (loyaltyEnabled) {
+      if (!loyaltyCustomer && (order.customerId || order.customerPhone)) {
+        loyaltyCustomer = await resolveCustomer(restaurantId, {
+          customerId: order.customerId,
+          phone: order.customerPhone,
+        }).catch(() => null);
+      }
+      try {
+        await creditLoyaltyPoints({
+          restaurant,
+          customer: loyaltyCustomer,
+          amount: grandTotal,
+          orderId: order._id,
+          performedBy,
+        });
+      } catch (_earnErr) {
+        // best-effort: earn failure must not block the settle response
+      }
+    }
+    // ---------- End loyalty ----------
 
     await printOrderReceipt(order, restaurant);
 

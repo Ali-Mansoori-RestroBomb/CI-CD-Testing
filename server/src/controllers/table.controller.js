@@ -17,6 +17,12 @@ import {
 } from '../services/sessionBill.service.js';
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
 import { isValidGstin } from '../utils/gstin.js';
+import {
+  resolveCustomer as loyaltyResolveCustomer,
+  creditLoyaltyPoints,
+  previewRedeem,
+  commitRedeem,
+} from '../services/loyalty.service.js';
 
 const SESSION_ORDER_TYPES = ['dine_in', 'counter'];
 const SPLIT_PAYMENT_METHODS = ['cash', 'upi', 'card', 'online', 'manual'];
@@ -869,8 +875,45 @@ export async function markBillDone(req, res, next) {
       .select('items appliedOffer')
       .lean();
 
-    const restaurantRow = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
+    const restaurantRow = await Restaurant.findById(restaurantId).select('settings plan').lean();
     const gstRate = restaurantRow?.settings?.gstRatePercent;
+
+    // ---------- Loyalty redeem (before bill compute) ----------
+    const loyaltyEnabledBill =
+      restaurantRow?.settings?.loyalty?.enabled === true &&
+      hasPlanFeature(restaurantRow, 'loyaltyProgram');
+    const loyaltyRedeemPointsBill = req.body?.loyaltyRedeemPoints != null
+      ? Math.floor(Number(req.body.loyaltyRedeemPoints))
+      : 0;
+    let loyaltyCustomerBill = null;
+    let loyaltyPreviewBill = null;
+    const performedByBill = { userId: req.user?.id, name: req.user?.name, role: req.user?.role };
+
+    if (loyaltyRedeemPointsBill > 0 && loyaltyEnabledBill) {
+      loyaltyCustomerBill = await loyaltyResolveCustomer(restaurantId, {
+        phone: sessionDoc.customerPhone,
+      });
+      if (loyaltyCustomerBill) {
+        try {
+          loyaltyPreviewBill = previewRedeem(restaurantRow, loyaltyCustomerBill, loyaltyRedeemPointsBill);
+        } catch (previewErr) {
+          if (previewErr.status === 400) {
+            return res.status(400).json({ error: previewErr.message });
+          }
+          throw previewErr;
+        }
+        // Inject loyalty discount onto the session so computeSessionBill reduces grandTotal.
+        sessionDoc.manualDiscount = {
+          name: 'Loyalty redemption',
+          discountType: 'fixed',
+          type: 'fixed',
+          value: loyaltyPreviewBill.redeemAmount,
+          amount: loyaltyPreviewBill.redeemAmount,
+        };
+      }
+    }
+    // ---------- End loyalty redeem setup ----------
+
     const { grandTotal } = computeSessionBill(sessionDoc.toObject ? sessionDoc.toObject() : sessionDoc, orders, gstRate);
 
     let splits;
@@ -915,6 +958,36 @@ export async function markBillDone(req, res, next) {
     sessionDoc.endedAt = now;
     sessionDoc.closedBy = closedBy;
     await sessionDoc.save();
+
+    // ---------- Loyalty post-save: commit redeem then earn ----------
+    if (loyaltyEnabledBill) {
+      if (loyaltyPreviewBill && loyaltyCustomerBill) {
+        await commitRedeem({
+          restaurant: restaurantRow,
+          customer: loyaltyCustomerBill,
+          points: loyaltyPreviewBill.points,
+          sessionId: sessionDoc._id,
+          performedBy: performedByBill,
+        });
+      }
+      if (!loyaltyCustomerBill && sessionDoc.customerPhone) {
+        loyaltyCustomerBill = await loyaltyResolveCustomer(restaurantId, {
+          phone: sessionDoc.customerPhone,
+        }).catch(() => null);
+      }
+      try {
+        await creditLoyaltyPoints({
+          restaurant: restaurantRow,
+          customer: loyaltyCustomerBill,
+          amount: grandTotal,
+          sessionId: sessionDoc._id,
+          performedBy: performedByBill,
+        });
+      } catch (_earnErr) {
+        // best-effort: earn failure must not block the settle response
+      }
+    }
+    // ---------- End loyalty ----------
 
     // Stamp the B2B billing payload on every order in this closed session so
     // the GST report and any reissued invoice carry the buyer GSTIN/legalName.
