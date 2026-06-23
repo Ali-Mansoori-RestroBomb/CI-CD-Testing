@@ -182,6 +182,11 @@ export default function SettleSheet({
   total: propTotal,
   primaryLabel = 'Settle & print bill',
   onConfirm,
+  // loyalty
+  // { enabled, balance, redeemValuePerPoint, minRedeemPoints }
+  loyalty,
+  // explicit phone for cart/order mode (session mode reads from bill)
+  customerPhone: customerPhoneProp,
 }) {
   const isSession = mode === 'session';
 
@@ -203,10 +208,21 @@ export default function SettleSheet({
   const [custName, setCustName] = useState('');
   const [custPhone, setCustPhone] = useState('');
   const [savingCust, setSavingCust] = useState(false);
+  // Loyalty redeem
+  const [redeemPoints, setRedeemPoints] = useState('');
 
   // Derived totals differ by mode
   const grandTotal = isSession ? (bill?.grandTotal ?? 0) : (propTotal ?? 0);
   const breakdown = isSession ? (bill?.billBreakdown ?? {}) : {};
+
+  // Loyalty redeem: show when enabled + phone present
+  const effectivePhone = isSession ? (bill?.customerPhone || '') : (customerPhoneProp || '');
+  const showLoyaltyRedeem = !!(loyalty?.enabled && effectivePhone);
+  const redeemBalance = loyalty?.balance ?? 0;
+  const redeemValuePerPoint = loyalty?.redeemValuePerPoint ?? 1;
+  const minRedeemPoints = loyalty?.minRedeemPoints ?? 0;
+  const redeemParsed = parseInt(redeemPoints, 10) || 0;
+  const redeemDiscount = redeemParsed > 0 ? redeemParsed * redeemValuePerPoint : 0;
 
   // ── Refetch bill (session-only) ─────────────────────────────────────────────
   const refetchBill = useCallback(async () => {
@@ -231,6 +247,8 @@ export default function SettleSheet({
   async function applyDiscount(preset) {
     setApplyingDiscount(true);
     setError('');
+    // Mutual exclusivity: discount clears redeem points
+    setRedeemPoints('');
     try {
       if (isSession) {
         await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/discount`, {
@@ -308,6 +326,11 @@ export default function SettleSheet({
         };
       } else {
         body = { paymentMethod: payMode };
+      }
+
+      // Include loyalty redeem points if any were entered
+      if (showLoyaltyRedeem && redeemParsed > 0) {
+        body = { ...body, loyaltyRedeemPoints: redeemParsed };
       }
 
       if (isSession) {
@@ -417,6 +440,75 @@ export default function SettleSheet({
 
             {/* Misc charge picker omitted — no session-charge endpoint yet. */}
           </div>
+
+          {/* ── Loyalty Redeem control ────────────────────────────────── */}
+          {showLoyaltyRedeem && (
+            <div className="px-4 pt-2 pb-1">
+              <div className="border border-amber-200 bg-amber-50 rounded-xl p-3">
+                {/* Header row: label + balance badge */}
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-1.5">
+                    {/* Coin/gift SVG icon — no emoji */}
+                    <svg
+                      className="w-3.5 h-3.5 text-amber-600"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <circle cx="12" cy="12" r="10" />
+                      <path d="M12 6v6l4 2" />
+                    </svg>
+                    <span className="text-xs font-black text-amber-800 uppercase tracking-wide">
+                      Redeem Points
+                    </span>
+                  </div>
+                  <span className="text-xs font-bold text-amber-700 bg-amber-100 border border-amber-200 rounded-lg px-2 py-0.5 tabular-nums">
+                    Balance: {redeemBalance} pts
+                  </span>
+                </div>
+
+                {/* Input row */}
+                <div className="flex items-center gap-2">
+                  <input
+                    id="loyalty-redeem-input"
+                    type="number"
+                    aria-label="Redeem points"
+                    min={minRedeemPoints}
+                    max={redeemBalance}
+                    step={1}
+                    value={redeemPoints}
+                    onChange={(e) => {
+                      // Mutual exclusivity: entering redeem clears manual discount
+                      if (manualDiscount) setManualDiscount(null);
+                      setRedeemPoints(e.target.value);
+                    }}
+                    placeholder={`${minRedeemPoints}–${redeemBalance} pts`}
+                    className="flex-1 border border-amber-300 bg-white rounded-lg px-3 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-amber-400 tabular-nums"
+                    style={{ minHeight: 40 }}
+                  />
+                  {/* Live −₹ preview */}
+                  {redeemDiscount > 0 && (
+                    <span
+                      className="text-sm font-black text-green-700 tabular-nums whitespace-nowrap"
+                      aria-label={`Discount: minus rupees ${redeemDiscount}`}
+                    >
+                      −₹{redeemDiscount}
+                    </span>
+                  )}
+                </div>
+
+                {/* Helper text */}
+                <p className="text-xs text-amber-600 mt-1.5">
+                  {minRedeemPoints > 0 && `Min ${minRedeemPoints} pts · `}
+                  1 pt = ₹{redeemValuePerPoint}
+                </p>
+              </div>
+            </div>
+          )}
 
           {/* ── Customer details — collapsible add when none captured (session only) ─── */}
           {isSession && !bill?.customerName && !bill?.customerPhone && (
