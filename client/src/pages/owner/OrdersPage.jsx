@@ -631,9 +631,15 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           primaryLabel="Pay & print bill"
           loyalty={settleSheetLoyalty || undefined}
           customerPhone={settleSheetOrder.customerPhone || undefined}
-          onConfirm={(payment, manualDiscount) =>
-            settleOrder(settleSheetOrder._id, manualDiscount ? { ...payment, manualDiscount } : payment)
-          }
+          offers={restaurant?.offers || []}
+          onConfirm={(payment, manualDiscount, offerPayload) => {
+            const extra = offerPayload?.offerId
+              ? { offerId: offerPayload.offerId, ...(offerPayload.offerCode ? { offerCode: offerPayload.offerCode } : {}) }
+              : manualDiscount
+                ? { manualDiscount }
+                : {};
+            settleOrder(settleSheetOrder._id, { ...payment, ...extra });
+          }}
           onClose={() => { setSettleSheetOrder(null); setSettleSheetLoyalty(null); }}
         />
       )}

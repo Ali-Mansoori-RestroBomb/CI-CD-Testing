@@ -26,6 +26,7 @@ import { printOrderKOT, buildEscPosKOT } from '../services/kot.service.js';
 import { sendPushForOrder, getOrderPushContext, sendPushForNewOrder } from '../services/push.service.js';
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
 import { hasPlanFeature } from '../config/plans.js';
+import { resolveAppliedOffer } from '../services/offer.service.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
 import { deductRecipeStock, restoreRecipeStock } from '../services/inventory.service.js';
@@ -406,71 +407,23 @@ export async function createOrder(req, res, next) {
     let discountAmount = 0;
     let appliedOffer = undefined;
     if (offerId || (offerCode && String(offerCode).trim())) {
-      const now = new Date();
-      const offerQuery = { restaurantId, isActive: true, startAt: { $lte: now }, endAt: { $gte: now } };
-      if (offerId) offerQuery._id = offerId;
-      else offerQuery.code = String(offerCode).trim();
-      const offer = await Offer.findOne(offerQuery).lean();
-      if (!offer) {
-        return res.status(400).json({ error: 'Invalid or expired offer code' });
-      }
-      if (offer.maxUses != null && (offer.usageCount || 0) >= offer.maxUses) {
-        return res.status(400).json({ error: 'This offer has reached its usage limit' });
-      }
-      let applicableSubtotal = subtotal;
-      if (Array.isArray(offer.itemIds) && offer.itemIds.length > 0) {
-        const idSet = new Set(offer.itemIds.map((id) => id.toString()));
-        applicableSubtotal = orderItems
-          .filter((i) => i.menuItemId && idSet.has(i.menuItemId.toString()))
-          .reduce((sum, i) => sum + i.price * i.quantity, 0);
-      }
-      const minOrder = Number(offer.minOrderAmount) || 0;
-      if (applicableSubtotal < minOrder) {
-        return res.status(400).json({
-          error: minOrder ? `This offer requires a minimum order of ₹${minOrder}` : 'Offer not applicable to this order',
-        });
-      }
-      if (offer.type === 'combo') {
-        if (!Array.isArray(offer.comboItems) || offer.comboItems.length === 0) {
-          return res.status(400).json({ error: 'Invalid combo offer configuration' });
-        }
-        const missingComboItems = [];
-        for (const ci of offer.comboItems) {
-          const ciIdStr = ci.itemId.toString();
-          const requiredQty = ci.qty || 1;
-          const match = orderItems.find((oi) => oi.menuItemId?.toString() === ciIdStr);
-          if (!match || match.quantity < requiredQty) {
-            missingComboItems.push({
-              name: ci.name || match?.name || 'Required item',
-              requiredQty,
-            });
-          }
-        }
-        if (missingComboItems.length > 0) {
+      try {
+        ({ appliedOffer, discountAmount } = await resolveAppliedOffer({
+          restaurantId,
+          offerId,
+          offerCode,
+          items: orderItems,
+          subtotal,
+        }));
+      } catch (err) {
+        if (err.status === 400) {
           return res.status(400).json({
-            error: 'Combo requires all items in cart with sufficient quantity',
-            missingComboItems,
+            error: err.message,
+            ...(err.missingComboItems && { missingComboItems: err.missingComboItems }),
           });
         }
-        const comboItemTotal = offer.comboItems.reduce((sum, ci) => {
-          const ciIdStr = ci.itemId.toString();
-          const match = orderItems.find((oi) => oi.menuItemId?.toString() === ciIdStr);
-          return sum + (match ? match.price * (ci.qty || 1) : 0);
-        }, 0);
-        discountAmount = Math.max(0, comboItemTotal - (offer.comboPrice || 0));
-        discountAmount = Math.min(discountAmount, subtotal);
-      } else if (offer.type === 'percentage') {
-        discountAmount = Math.round((applicableSubtotal * Math.min(100, Math.max(0, offer.value))) / 100);
-      } else {
-        discountAmount = Math.min(offer.value, applicableSubtotal);
+        throw err;
       }
-      discountAmount = Math.min(discountAmount, subtotal);
-      appliedOffer = {
-        offerId: offer._id,
-        code: offer.code || undefined,
-        label: offer.label,
-        discountAmount,
-      };
     }
 
     const subtotalAfterDiscount = subtotal - discountAmount;
@@ -678,6 +631,13 @@ export async function createManualOrder(req, res, next) {
     const paymentMethodBody = req.body?.paymentMethod || null;
     const paymentSplitsBody = req.body?.paymentSplits || null;
     const manualDiscountBody = req.body?.manualDiscount || null;
+    const offerIdBody = req.body?.offerId || null;
+    const offerCodeBody = req.body?.offerCode || null;
+
+    // Mutual exclusivity: offer + other discount at the same time is disallowed.
+    if ((offerIdBody || offerCodeBody) && (manualDiscountBody || (req.body?.loyaltyRedeemPoints != null && Number(req.body.loyaltyRedeemPoints) > 0))) {
+      return res.status(400).json({ error: 'Only one discount can be applied' });
+    }
 
     // Optional B2B billing capture. Validate up-front so we never persist a
     // half-formed billing payload onto a freshly created order.
@@ -875,6 +835,30 @@ export async function createManualOrder(req, res, next) {
     const roundedTotal = Math.round(exactTotal);
     const roundOff = Math.round((roundedTotal - exactTotal) * 100) / 100;
 
+    // Offer resolution — BEFORE order is created so 400 aborts cleanly.
+    let manualAppliedOffer = undefined;
+    let offerDiscountAmount = 0;
+    if (offerIdBody || (offerCodeBody && String(offerCodeBody).trim())) {
+      try {
+        ({ appliedOffer: manualAppliedOffer, discountAmount: offerDiscountAmount } = await resolveAppliedOffer({
+          restaurantId,
+          offerId: offerIdBody,
+          offerCode: offerCodeBody,
+          items: orderItems.map((i) => ({ menuItemId: i.menuItemId, price: i.price, quantity: i.quantity })),
+          subtotal,
+        }));
+      } catch (err) {
+        if (err.status === 400) {
+          return res.status(400).json({
+            error: err.message,
+            ...(err.missingComboItems && { missingComboItems: err.missingComboItems }),
+          });
+        }
+        throw err;
+      }
+    }
+    const finalTotal = Math.max(0, roundedTotal - offerDiscountAmount);
+
     const orderData = {
       restaurantId,
       orderType: isCounter ? 'counter' : 'dine_in',
@@ -888,9 +872,10 @@ export async function createManualOrder(req, res, next) {
       items: orderItems,
       subtotal,
       deliveryCharge: 0,
-      total: roundedTotal,
+      total: finalTotal,
       charges: orderCharges,
       roundOff,
+      ...(manualAppliedOffer && { appliedOffer: manualAppliedOffer }),
       status: manualRail ? 'preparing' : 'received',
       preparingAt: manualRail ? new Date() : undefined,
       estimatedTime,
@@ -906,6 +891,11 @@ export async function createManualOrder(req, res, next) {
     }
     const order = new Order(orderData);
     await order.save();
+
+    // Best-effort: bump usageCount after successful save (mirrors createOrder).
+    if (manualAppliedOffer?.offerId) {
+      Offer.updateOne({ _id: manualAppliedOffer.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
+    }
 
     await deductItemStock(orderItems, restaurantId, req.app.get('io'));
     await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
@@ -2480,6 +2470,38 @@ export async function settleCounterOrder(req, res, next) {
     const loyaltyRedeemPointsBody = req.body?.loyaltyRedeemPoints != null
       ? Math.floor(Number(req.body.loyaltyRedeemPoints))
       : 0;
+    const offerIdSettle = req.body?.offerId || null;
+    const offerCodeSettle = req.body?.offerCode || null;
+
+    // Mutual exclusivity: offer + other discount at the same time is disallowed.
+    if ((offerIdSettle || offerCodeSettle) && (manualDiscountBody || loyaltyRedeemPointsBody > 0)) {
+      return res.status(400).json({ error: 'Only one discount can be applied' });
+    }
+
+    // Offer resolution — BEFORE order is settled so 400 aborts cleanly.
+    let settleAppliedOffer = undefined;
+    let settleOfferDiscountAmount = 0;
+    if (offerIdSettle || (offerCodeSettle && String(offerCodeSettle).trim())) {
+      try {
+        ({ appliedOffer: settleAppliedOffer, discountAmount: settleOfferDiscountAmount } = await resolveAppliedOffer({
+          restaurantId,
+          offerId: offerIdSettle,
+          offerCode: offerCodeSettle,
+          items: (order.items || []).map((i) => ({ menuItemId: i.menuItemId, price: i.price, quantity: i.quantity })),
+          subtotal: order.subtotal || 0,
+        }));
+      } catch (err) {
+        if (err.status === 400) {
+          return res.status(400).json({
+            error: err.message,
+            ...(err.missingComboItems && { missingComboItems: err.missingComboItems }),
+          });
+        }
+        throw err;
+      }
+      // Set on order doc so computeSessionBill reads it via cappedOfferDiscountForOrder.
+      order.appliedOffer = settleAppliedOffer;
+    }
 
     const SPLIT_METHODS = ['cash', 'upi', 'card', 'online', 'manual'];
 
@@ -2561,6 +2583,11 @@ export async function settleCounterOrder(req, res, next) {
     order.paymentMethod = primaryMethod;
     order.markModified('payment');
     await order.save();
+
+    // Best-effort: bump usageCount after successful save (mirrors createOrder).
+    if (settleAppliedOffer?.offerId) {
+      Offer.updateOne({ _id: settleAppliedOffer.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
+    }
 
     // ---------- Loyalty post-save: commit redeem then earn ----------
     if (loyaltyPreview && loyaltyCustomer) {

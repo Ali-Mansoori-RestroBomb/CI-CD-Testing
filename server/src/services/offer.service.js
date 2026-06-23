@@ -1,0 +1,83 @@
+import Offer from '../models/Offer.js';
+
+const bad = (m) => {
+  const e = new Error(m);
+  e.status = 400;
+  return e;
+};
+
+/**
+ * Resolve and validate an offer, computing the discount amount.
+ *
+ * @param {{ restaurantId, offerId?, offerCode?, items: Array<{menuItemId, price, quantity}>, subtotal: number }} opts
+ * @returns {{ appliedOffer: { offerId, code?, label, discountAmount }, discountAmount: number }}
+ * @throws {Error} err with err.status=400 on invalid/ineligible offer. Does NOT bump usageCount.
+ */
+export async function resolveAppliedOffer({ restaurantId, offerId, offerCode, items, subtotal }) {
+  const now = new Date();
+  const q = { restaurantId, isActive: true, startAt: { $lte: now }, endAt: { $gte: now } };
+  if (offerId) {
+    q._id = offerId;
+  } else {
+    q.code = String(offerCode).trim();
+  }
+  const offer = await Offer.findOne(q).lean();
+  if (!offer) throw bad('Invalid or expired offer code');
+  if (offer.maxUses != null && (offer.usageCount || 0) >= offer.maxUses)
+    throw bad('This offer has reached its usage limit');
+
+  let applicableSubtotal = subtotal;
+  if (Array.isArray(offer.itemIds) && offer.itemIds.length > 0) {
+    const idSet = new Set(offer.itemIds.map((id) => id.toString()));
+    applicableSubtotal = items
+      .filter((i) => i.menuItemId && idSet.has(i.menuItemId.toString()))
+      .reduce((s, i) => s + i.price * i.quantity, 0);
+  }
+
+  const minOrder = Number(offer.minOrderAmount) || 0;
+  if (applicableSubtotal < minOrder)
+    throw bad(minOrder ? `This offer requires a minimum order of ₹${minOrder}` : 'Offer not applicable to this order');
+
+  let discountAmount = 0;
+
+  if (offer.type === 'combo') {
+    if (!Array.isArray(offer.comboItems) || offer.comboItems.length === 0)
+      throw bad('Invalid combo offer configuration');
+    const missingComboItems = [];
+    for (const ci of offer.comboItems) {
+      const ciIdStr = ci.itemId.toString();
+      const requiredQty = ci.qty || 1;
+      const match = items.find((oi) => oi.menuItemId?.toString() === ciIdStr);
+      if (!match || match.quantity < requiredQty) {
+        missingComboItems.push({ name: ci.name || match?.name || 'Required item', requiredQty });
+      }
+    }
+    if (missingComboItems.length > 0) {
+      const e = bad('Combo requires all items in cart with sufficient quantity');
+      e.missingComboItems = missingComboItems;
+      throw e;
+    }
+    const comboItemTotal = offer.comboItems.reduce((s, ci) => {
+      const match = items.find((oi) => oi.menuItemId?.toString() === ci.itemId.toString());
+      return s + (match ? match.price * (ci.qty || 1) : 0);
+    }, 0);
+    discountAmount = Math.max(0, comboItemTotal - (offer.comboPrice || 0));
+  } else if (offer.type === 'percentage') {
+    discountAmount = Math.round((applicableSubtotal * Math.min(100, Math.max(0, offer.value))) / 100);
+  } else {
+    // fixed
+    discountAmount = Math.min(offer.value, applicableSubtotal);
+  }
+
+  discountAmount = Math.min(discountAmount, subtotal);
+
+  return {
+    appliedOffer: {
+      offerId: offer._id,
+      code: offer.code || undefined,
+      label: offer.label,
+      discountAmount,
+    },
+    discountAmount,
+  };
+}

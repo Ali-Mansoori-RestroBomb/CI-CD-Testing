@@ -153,7 +153,8 @@ describe('SettleSheet — loyalty redeem control', () => {
     await waitFor(() =>
       expect(onConfirm).toHaveBeenCalledWith(
         expect.objectContaining({ loyaltyRedeemPoints: 100 }),
-        null // manualDiscount
+        null, // manualDiscount
+        null  // offerPayload — no offer selected
       )
     );
   });

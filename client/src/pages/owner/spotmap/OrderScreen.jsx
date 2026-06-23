@@ -29,6 +29,7 @@ import {
   StarIcon,
 } from './spotIcons.jsx';
 import SettleSheet from './SettleSheet.jsx';
+import { evaluateOffers } from './offerEligibility.js';
 
 /* ── inline SVG helpers ──────────────────────────────────────────────── */
 function BackIcon({ className = 'w-4 h-4' }) {
@@ -52,6 +53,16 @@ function XIcon({ className = 'w-4 h-4' }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M18 6 6 18M6 6l12 12" />
+    </svg>
+  );
+}
+
+function PercentIcon({ className = 'w-3.5 h-3.5' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <line x1="19" y1="5" x2="5" y2="19" />
+      <circle cx="6.5" cy="6.5" r="2.5" />
+      <circle cx="17.5" cy="17.5" r="2.5" />
     </svg>
   );
 }
@@ -129,6 +140,8 @@ export default function OrderScreen({
   const [showSettleSheet, setShowSettleSheet] = useState(false);
   // E9: controls narrow-viewport slide-up cart sheet
   const [showCartSheet, setShowCartSheet] = useState(false);
+  // Offers: the selected offer _id (sent in punch payload as offerId)
+  const [selectedOfferId, setSelectedOfferId] = useState(null);
 
   /* ── refs ──────────────────────────────────────────────── */
   const searchRef = useRef(null);
@@ -175,9 +188,10 @@ export default function OrderScreen({
     () => [
       'favorites',
       'all',
+      ...(offers?.length ? ['offers'] : []),
       ...Array.from(new Set((menu || []).map((m) => m.category).filter(Boolean))),
     ],
-    [menu]
+    [menu, offers]
   );
 
   const shown = useMemo(() => {
@@ -314,6 +328,24 @@ export default function OrderScreen({
   const chargesTotal = charges.reduce((s, c) => s + (Number(c.amount) || 0), 0);
   const total = itemsTotal + chargesTotal;
 
+  // Evaluated offers for the current cart (pure, no side effects)
+  const evaluatedOffers = useMemo(
+    () =>
+      (offers?.length
+        ? evaluateOffers(
+            offers,
+            cart.map((c) => ({ menuItemId: c.menuItemId, price: c.price, quantity: c.quantity })),
+            itemsTotal
+          )
+        : []),
+    [offers, cart, itemsTotal]
+  );
+
+  // The currently-selected offer row (for cart hint display)
+  const selectedOfferRow = selectedOfferId
+    ? evaluatedOffers.find((r) => r.offerId === selectedOfferId) || null
+    : null;
+
   function addPresetCharge(p) {
     const amount =
       p.type === 'percent' ? Math.round(itemsTotal * p.value) / 100 : p.value;
@@ -342,7 +374,7 @@ export default function OrderScreen({
    *   paymentFields : { paymentMethod } | { paymentSplits } | {}  (pay later → empty)
    *   manualDiscount: discount preset | null
    */
-  async function punchWithPayload({ paymentFields = {}, manualDiscount = null } = {}) {
+  async function punchWithPayload({ paymentFields = {}, manualDiscount = null, overrideOfferId = null } = {}) {
     if (placing || cart.length === 0) return;
     setPlacing(true);
     try {
@@ -354,7 +386,10 @@ export default function OrderScreen({
           ...(c.variantKey ? { variantKey: c.variantKey, variantLabel: c.variantLabel } : {}),
         })),
       };
-      if (target.tableId) {
+      // A Takeaway order is never tied to a spot — even if a spot was tapped, the
+      // "Takeaway" toggle routes it to counter/takeaway (else it saves as dine-in
+      // and shows under Dine-in in the Orders page).
+      if (target.tableId && !isTakeaway) {
         payload.tableId = target.tableId;
       } else {
         payload.orderType = 'counter';
@@ -366,6 +401,13 @@ export default function OrderScreen({
         if (paymentFields.paymentSplits) payload.paymentSplits = paymentFields.paymentSplits;
         if (manualDiscount) payload.manualDiscount = manualDiscount;
       }
+      // Offer selection (both spot + counter). OrderScreen has no manual-discount
+      // UI, so this punch only carries offerId; the SettleSheet enforces XOR with
+      // manual discount + loyalty, and the server rejects offer+discount together.
+      // overrideOfferId: SettleSheet selected an offer (takes precedence over the
+      // OrderScreen-level chip selection since SettleSheet enforces mutual exclusivity).
+      const effectiveOfferId = overrideOfferId || selectedOfferId;
+      if (effectiveOfferId) payload.offerId = effectiveOfferId;
       if (captureCustomer && customerName.trim())
         payload.customerName = customerName.trim();
       if (captureCustomer && customerPhone.trim())
@@ -381,6 +423,7 @@ export default function OrderScreen({
       setCharges([]);
       setCustomerName('');
       setCustomerPhone('');
+      setSelectedOfferId(null);
       setShowSettleSheet(false);
       onPunched?.(data);
     } catch (e) {
@@ -395,9 +438,15 @@ export default function OrderScreen({
     return punchWithPayload();
   }
 
-  /** Called by SettleSheet onConfirm (Pay & punch path) */
-  function payAndPunch(paymentBody, manualDiscount) {
-    return punchWithPayload({ paymentFields: paymentBody, manualDiscount });
+  /** Called by SettleSheet onConfirm (Pay & punch path).
+   *  Third arg is { offerId, offerCode? } from SettleSheet when user picks an offer there.
+   *  Takes precedence over OrderScreen-level selectedOfferId (SettleSheet enforces XOR). */
+  function payAndPunch(paymentBody, manualDiscount, offerPayload) {
+    return punchWithPayload({
+      paymentFields: paymentBody,
+      manualDiscount,
+      overrideOfferId: offerPayload?.offerId ?? null,
+    });
   }
 
   function hold() {
@@ -496,7 +545,12 @@ export default function OrderScreen({
             >
               {categories.map((c) => {
                 const isActive = cat === c && !q.trim();
-                const colour = c === 'favorites' || c === 'all' ? '#0f172a' : catColour(c, categoryColors);
+                const colour =
+                  c === 'favorites' || c === 'all'
+                    ? '#0f172a'
+                    : c === 'offers'
+                    ? '#d97706' /* amber-600 */
+                    : catColour(c, categoryColors);
                 return (
                   <button
                     key={c}
@@ -514,16 +568,97 @@ export default function OrderScreen({
                       ...(isActive ? { boxShadow: `0 0 0 2px #fff, 0 0 0 4px ${colour}` } : {}),
                     }}
                     aria-pressed={isActive}
+                    aria-label={c === 'offers' ? 'Offers' : undefined}
                   >
                     {c === 'favorites' && <StarIcon className="w-3.5 h-3.5" />}
-                    {c === 'favorites' ? 'Faves' : c === 'all' ? 'All' : c}
+                    {c === 'offers' && <PercentIcon className="w-3.5 h-3.5" />}
+                    {c === 'favorites' ? 'Faves' : c === 'all' ? 'All' : c === 'offers' ? 'Offers' : c}
                   </button>
                 );
               })}
             </div>
           </div>
 
+          {/* Offer cards — rendered instead of item grid when cat === 'offers' */}
+          {cat === 'offers' && !q.trim() && (
+            <div className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-2.5">
+              {evaluatedOffers.length === 0 && (
+                <div className="text-sm text-slate-400 py-8 text-center">No offers</div>
+              )}
+              {evaluatedOffers.map((row) => {
+                const isSelected = selectedOfferId === row.offerId;
+                const isCombo = row.type === 'combo';
+                // A combo is tappable whenever it is active (in-window) — tapping ADDS its
+                // items, which is what makes it eligible. Non-combo offers need eligibility.
+                const tappable = isCombo ? row.active : row.eligible;
+                return (
+                  <button
+                    key={row.offerId}
+                    onClick={() => {
+                      if (!tappable) return;
+                      if (isCombo && !isSelected) {
+                        // Combo: add each comboItem × qty, then select (only when
+                        // selecting — re-tapping to de-select must NOT re-add items)
+                        const offerDef = (offers || []).find((o) => o._id === row.offerId);
+                        if (offerDef?.comboItems?.length) {
+                          offerDef.comboItems.forEach((ci) => {
+                            const item = (menu || []).find((m) => String(m._id) === String(ci.itemId));
+                            if (item) {
+                              const qty = ci.qty || 1;
+                              for (let q = 0; q < qty; q++) add(item);
+                            }
+                          });
+                        }
+                      }
+                      setSelectedOfferId(isSelected ? null : row.offerId);
+                    }}
+                    disabled={!tappable}
+                    className={`w-full text-left rounded-xl border px-4 py-3 transition-all ${
+                      !tappable
+                        ? 'opacity-40 border-slate-200 bg-white cursor-default'
+                        : isSelected
+                        ? 'border-amber-500 bg-amber-50 shadow-md ring-2 ring-amber-400 ring-offset-1'
+                        : 'border-amber-200 bg-white hover:border-amber-400 hover:shadow-sm'
+                    }`}
+                    style={{ minHeight: 60 }}
+                    aria-pressed={isSelected}
+                    aria-label={row.label}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[14px] font-extrabold text-slate-900 leading-tight">
+                          {row.label}
+                        </div>
+                        {row.code && (
+                          <div className="text-[12px] text-amber-700 font-mono mt-0.5">{row.code}</div>
+                        )}
+                      </div>
+                      <div className="shrink-0 text-right">
+                        {row.eligible ? (
+                          <span className="inline-flex items-center gap-1 bg-emerald-100 text-emerald-700 rounded-lg px-2.5 py-1 text-[12px] font-black">
+                            {/* Rupee savings badge — inline SVG leaf/checkmark for elegance */}
+                            <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+                              <polyline points="20 6 9 17 4 12" />
+                            </svg>
+                            {row.discountPreview > 0 ? `Saves ₹${row.discountPreview}` : 'Applied'}
+                          </span>
+                        ) : isCombo && row.active ? (
+                          <span className="inline-flex items-center gap-1 bg-amber-100 text-amber-700 rounded-lg px-2.5 py-1 text-[12px] font-black">
+                            Tap to add
+                          </span>
+                        ) : (
+                          <span className="text-[12px] text-slate-400 font-medium">{row.reason}</span>
+                        )}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* Item grid — 2 cols narrow → 3 md → 4 lg → 5 xl (more cols = squarer, denser tiles) */}
+          {(cat !== 'offers' || q.trim()) && (
           <div className="flex-1 min-h-0 overflow-y-auto p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 content-start items-start auto-rows-max">
             {shown.length === 0 && (
               <div className="col-span-2 md:col-span-3 lg:col-span-4 xl:col-span-5 text-sm text-slate-400 py-8 text-center">
@@ -627,6 +762,7 @@ export default function OrderScreen({
               );
             })}
           </div>
+          )}
 
           {/* Shortcut hint bar */}
           <div className="bg-slate-900 text-slate-300 px-3.5 py-1.5 text-[12px] flex gap-4 flex-wrap shrink-0" style={{ fontFamily: 'monospace' }}>
@@ -681,6 +817,26 @@ export default function OrderScreen({
               </div>
             ))}
           </div>
+
+          {/* Offer hint — shows selected offer label + savings, clearable */}
+          {selectedOfferRow && (
+            <div className="mx-3.5 mt-2 flex items-center justify-between gap-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <PercentIcon className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span className="text-[12px] font-black text-amber-800 truncate">
+                  {selectedOfferRow.label}
+                  {selectedOfferRow.discountPreview > 0 && ` −₹${selectedOfferRow.discountPreview}`}
+                </span>
+              </div>
+              <button
+                onClick={() => setSelectedOfferId(null)}
+                className="shrink-0 text-amber-500 hover:text-amber-700 p-1 rounded transition-colors"
+                aria-label="Clear offer"
+              >
+                <XIcon className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           {/* Add charge panel */}
           <div className="px-3.5 pt-2">
@@ -961,6 +1117,26 @@ export default function OrderScreen({
               ))}
             </div>
 
+            {/* Offer hint — mobile sheet */}
+            {selectedOfferRow && (
+              <div className="mx-3.5 mb-0.5 flex items-center justify-between gap-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <PercentIcon className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span className="text-[12px] font-black text-amber-800 truncate">
+                    {selectedOfferRow.label}
+                    {selectedOfferRow.discountPreview > 0 && ` −₹${selectedOfferRow.discountPreview}`}
+                  </span>
+                </div>
+                <button
+                  onClick={() => setSelectedOfferId(null)}
+                  className="shrink-0 text-amber-500 hover:text-amber-700 p-1 rounded transition-colors"
+                  aria-label="Clear offer"
+                >
+                  <XIcon className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             {/* Sheet footer: total + Dine-in/Takeaway + action buttons */}
             <div className="px-3.5 pb-5 pt-2 border-t border-slate-100 shrink-0">
               {showToggle && (
@@ -1075,6 +1251,8 @@ export default function OrderScreen({
           total={total}
           discounts={discounts}
           upiId={upiId}
+          offers={offers}
+          offerId={selectedOfferId}
           primaryLabel="Pay & punch"
           onConfirm={payAndPunch}
           onClose={() => setShowSettleSheet(false)}
