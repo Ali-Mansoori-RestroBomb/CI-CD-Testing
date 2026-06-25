@@ -53,6 +53,13 @@ import AggregatorHubPage from './pages/owner/AggregatorHubPage.jsx';
 import UnifiedInventoryPage from './pages/owner/UnifiedInventoryPage.jsx';
 import InventoryRouteGate from './pages/owner/InventoryRouteGate.jsx';
 import InventoryHome from './pages/owner/inventory/InventoryHome.jsx';
+import StockTakeToday from './pages/owner/inventory/StockTakeToday.jsx';
+import AllStock from './pages/owner/inventory/AllStock.jsx';
+import Restock from './pages/owner/inventory/Restock.jsx';
+import OrderSupplies from './pages/owner/inventory/OrderSupplies.jsx';
+import RecipesMixes from './pages/owner/inventory/RecipesMixes.jsx';
+import InventoryReports from './pages/owner/inventory/InventoryReports.jsx';
+import LogWaste from './pages/owner/inventory/LogWaste.jsx';
 import PrepToday from './pages/owner/PrepToday.jsx';
 import ShiftReportsPage from './pages/owner/ShiftReportsPage.jsx';
 import ExpensesPage from './pages/owner/expenses/ExpensesPage.jsx';
@@ -77,14 +84,6 @@ const SystemHealthPage = lazy(() => import('./pages/superadmin/SystemHealthPage.
 const FinderInsightsPage = lazy(() => import('./pages/superadmin/FinderInsightsPage.jsx'));
 const BrainPage = lazy(() => import('./pages/owner/BrainPage.jsx'));
 
-/** Placeholder rendered by nested inventory routes until Tasks 2–8 ship */
-function InventoryPlaceholder({ title }) {
-  return (
-    <div className="mt-8 rounded-xl border border-dashed border-gray-200 p-8 text-center text-sm text-gray-400">
-      {title} — coming soon
-    </div>
-  );
-}
 
 function App() {
   const [ready, setReady] = useState(false);
@@ -148,14 +147,14 @@ function App() {
               />
             }
           >
-            {/* Direction-D nested job screens (Tasks 2–8 replace these placeholders) */}
-            <Route path="take"    element={<InventoryPlaceholder title="Take today's stock" />} />
-            <Route path="stock"   element={<InventoryPlaceholder title="All stock" />} />
-            <Route path="restock" element={<InventoryPlaceholder title="Restock" />} />
-            <Route path="order"   element={<InventoryPlaceholder title="Order supplies" />} />
-            <Route path="recipes" element={<InventoryPlaceholder title="Recipes & mixes" />} />
-            <Route path="reports" element={<InventoryPlaceholder title="Reports" />} />
-            <Route path="waste"   element={<InventoryPlaceholder title="Log waste" />} />
+            {/* Direction-D nested job screens (Tasks 2–8) */}
+            <Route path="take"    element={<StockTakeToday />} />
+            <Route path="stock"   element={<AllStock />} />
+            <Route path="restock" element={<Restock />} />
+            <Route path="order"   element={<OrderSupplies />} />
+            <Route path="recipes" element={<RecipesMixes />} />
+            <Route path="reports" element={<InventoryReports />} />
+            <Route path="waste"   element={<LogWaste />} />
           </Route>
           <Route path="daily-stock" element={<InventoryRouteGate legacy={<InventoryPage />} next={<UnifiedInventoryPage />} legacyQuery="tab=daily-stock" newQuery="view=register" />} />
           <Route path="prep-today" element={<PrepToday />} />
