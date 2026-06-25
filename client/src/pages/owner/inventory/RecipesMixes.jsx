@@ -873,7 +873,7 @@ export default function RecipesMixes() {
   const rid = restaurant?._id;
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
+    <div className="w-full px-4 py-6 sm:px-6 lg:px-8">
       {/* Back navigation */}
       <button
         type="button"

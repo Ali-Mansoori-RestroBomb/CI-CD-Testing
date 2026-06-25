@@ -153,7 +153,7 @@ export default function InventoryHome() {
     : 'Stock overview';
 
   return (
-    <div className="mx-auto max-w-2xl px-4 py-6 sm:px-6">
+    <div className="w-full px-4 py-6 sm:px-6 lg:px-8">
       <PageHeader
         title="Inventory"
         description={statusLine}
@@ -167,8 +167,8 @@ export default function InventoryHome() {
         >
           Every day
         </h2>
-        <div className="grid grid-cols-2 gap-3 mb-3">
-          {/* Hero tile — full width */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
+          {/* Hero tile — full width on small, half on wide */}
           <InventoryTile
             hero
             title="Take today's stock"
@@ -203,7 +203,7 @@ export default function InventoryHome() {
         >
           Manage
         </h2>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <InventoryTile
             title="All stock"
             subtitle="View & adjust every ingredient"

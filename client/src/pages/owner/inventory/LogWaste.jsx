@@ -354,7 +354,7 @@ export default function LogWaste() {
   /* ── skeleton ── */
   if (loading) {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6">
+      <div className="w-full px-4 py-6 sm:px-6 lg:px-8">
         <div className="mb-6 h-8 w-48 animate-pulse rounded-lg bg-gray-200" />
         <div className="space-y-3">
           {[1, 2, 3].map((n) => (
@@ -366,7 +366,7 @@ export default function LogWaste() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6">
+    <div className="w-full px-4 py-6 sm:px-6 lg:px-8">
       {/* ── back + header ── */}
       <button
         type="button"

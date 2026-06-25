@@ -577,7 +577,7 @@ export default function StockTakeToday() {
     <div className="flex min-h-dvh flex-col bg-gray-50">
       {/* ── Top bar ────────────────────────────────────────────────────── */}
       <header className="sticky top-0 z-20 border-b border-gray-200 bg-white shadow-sm">
-        <div className="mx-auto max-w-2xl px-4 py-3">
+        <div className="w-full px-4 py-3 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between gap-3">
             {/* Back */}
             <button
@@ -617,7 +617,7 @@ export default function StockTakeToday() {
       </header>
 
       {/* ── Body ────────────────────────────────────────────────────────── */}
-      <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-4 pb-28">
+      <main className="w-full flex-1 px-4 py-4 pb-28 sm:px-6 lg:px-8">
         {/* Errors */}
         {error && <Alert variant="error" className="mb-4">{error}</Alert>}
         {saveError && <Alert variant="error" className="mb-4">{saveError}</Alert>}
@@ -696,7 +696,7 @@ export default function StockTakeToday() {
       {/* ── Sticky footer ───────────────────────────────────────────────── */}
       {record && totalCount > 0 && (
         <footer className="fixed inset-x-0 bottom-0 z-20 border-t border-gray-200 bg-white px-4 py-3 shadow-[0_-2px_8px_rgba(0,0,0,0.06)]">
-          <div className="mx-auto flex max-w-2xl items-center justify-between gap-3">
+          <div className="flex w-full items-center justify-between gap-3">
             {/* Progress summary */}
             <div className="min-w-0">
               <p className="text-sm font-semibold text-gray-900">
