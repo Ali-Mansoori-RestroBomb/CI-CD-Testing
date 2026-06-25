@@ -463,7 +463,10 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
   );
 
   return (
-    <div className="flex min-h-screen bg-surface-50">
+    <div
+      className="flex min-h-screen bg-surface-50"
+      style={{ '--rb-content-left': sidebarCollapsed ? '4rem' : '16rem' }}
+    >
       {/* Desktop sidebar */}
       <aside
         className={`fixed inset-y-0 left-0 z-30 hidden flex-col border-r border-gray-200 bg-white shadow-card transition-[width] duration-200 ease-in-out motion-reduce:transition-none md:flex ${

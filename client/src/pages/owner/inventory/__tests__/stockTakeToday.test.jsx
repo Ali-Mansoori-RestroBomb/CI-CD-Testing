@@ -114,14 +114,14 @@ beforeEach(() => {
 /* ─── tests ─────────────────────────────────────────────────────────────── */
 
 describe('StockTakeToday', () => {
-  it('renders items grouped under their category with "should be ≈ <expected>"', async () => {
+  it('renders items grouped under their category with the current ("In stock") amount', async () => {
     setup();
     await waitFor(() => {
       // Category header
       expect(screen.getByText('Vegetables')).toBeDefined();
-      // Expected hints for both items
-      expect(screen.getAllByText(/should be ≈ 8/).length).toBeGreaterThan(0);
-      expect(screen.getAllByText(/should be ≈ 4/).length).toBeGreaterThan(0);
+      // Current-stock hints for both items
+      expect(screen.getAllByText(/In stock: 8/).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/In stock: 4/).length).toBeGreaterThan(0);
     });
   });
 
