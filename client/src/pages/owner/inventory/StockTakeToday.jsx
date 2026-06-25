@@ -617,7 +617,7 @@ export default function StockTakeToday() {
       </header>
 
       {/* ── Body ────────────────────────────────────────────────────────── */}
-      <main className="w-full flex-1 px-4 py-4 pb-28 sm:px-6 lg:px-8">
+      <main className="w-full flex-1 px-4 py-4 sm:px-6 lg:px-8">
         {/* Errors */}
         {error && <Alert variant="error" className="mb-4">{error}</Alert>}
         {saveError && <Alert variant="error" className="mb-4">{saveError}</Alert>}
@@ -695,7 +695,7 @@ export default function StockTakeToday() {
 
       {/* ── Sticky footer ───────────────────────────────────────────────── */}
       {record && totalCount > 0 && (
-        <footer className="fixed inset-x-0 bottom-0 z-20 border-t border-gray-200 bg-white px-4 py-3 shadow-[0_-2px_8px_rgba(0,0,0,0.06)]">
+        <footer className="sticky bottom-0 z-20 border-t border-gray-200 bg-white px-4 py-3 shadow-[0_-2px_8px_rgba(0,0,0,0.06)] sm:px-6 lg:px-8">
           <div className="flex w-full items-center justify-between gap-3">
             {/* Progress summary */}
             <div className="min-w-0">
