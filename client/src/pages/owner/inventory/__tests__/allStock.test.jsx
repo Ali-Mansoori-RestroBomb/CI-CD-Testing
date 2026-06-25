@@ -5,7 +5,7 @@
  *   - react-router-dom: useNavigate
  *   - api/inventory.js: getUnifiedInventory → ingredients (one low, one normal) + one preparation
  *   - api/inventory.js: adjustIngredientStock resolves
- *   - api/axiosInstance.js: POST /inventory/ingredients resolves
+ *   - api/axiosInstance.js: POST /inventory/ingredients, PATCH /inventory/ingredients/:id resolves
  *   - context/RestaurantContext.jsx: useRestaurant returns minimal restaurant
  *   - store/authStore.js: useAuthStore returns owner user
  *
@@ -16,6 +16,9 @@
  *   4. All/Low/Out filter chips narrow the list
  *   5. Inline − / + stepper calls adjustIngredientStock
  *   6. +Add item opens the ingredient form and submitting POSTs ingredient shape
+ *   7. Price cell PATCHes costPerUnit and updates in-place without refetch
+ *   8. Category select includes API categories + defaults; adding new category POSTs
+ *   9. Unit field accepts custom typed value
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -40,12 +43,16 @@ vi.mock('../../../../api/inventory.js', () => ({
 // Axios mock for the direct POST /inventory/ingredients, GET /inventory/suppliers,
 // and GET /inventory/preparations?active=false calls
 const mockAxiosPost = vi.fn(() => Promise.resolve({ data: {} }));
+const mockAxiosPatch = vi.fn(() => Promise.resolve({ data: {} }));
 const mockAxiosGet = vi.fn((url) => {
   if (url.includes('/inventory/suppliers')) {
     return Promise.resolve({ data: [] });
   }
   if (url.includes('/inventory/preparations')) {
     return Promise.resolve({ data: [MOCK_PREPARATION] });
+  }
+  if (url.includes('/inventory/categories')) {
+    return Promise.resolve({ data: [{ _id: 'c1', name: 'Frozen' }] });
   }
   return Promise.resolve({ data: [] });
 });
@@ -54,7 +61,7 @@ vi.mock('../../../../api/axiosInstance.js', () => ({
   default: {
     get: (...args) => mockAxiosGet(...args),
     post: (...args) => mockAxiosPost(...args),
-    patch: vi.fn(() => Promise.resolve({ data: {} })),
+    patch: (...args) => mockAxiosPatch(...args),
     delete: vi.fn(() => Promise.resolve({ data: {} })),
   },
 }));
@@ -128,9 +135,11 @@ beforeEach(() => {
   mockGetUnifiedInventory.mockResolvedValue(MOCK_UNIFIED);
   mockAdjustIngredientStock.mockResolvedValue({ data: {} });
   mockAxiosPost.mockResolvedValue({ data: { _id: 'ing-new' } });
+  mockAxiosPatch.mockResolvedValue({ data: {} });
   mockAxiosGet.mockImplementation((url) => {
     if (url.includes('/inventory/suppliers')) return Promise.resolve({ data: [] });
     if (url.includes('/inventory/preparations')) return Promise.resolve({ data: [MOCK_PREPARATION] });
+    if (url.includes('/inventory/categories')) return Promise.resolve({ data: [{ _id: 'c1', name: 'Frozen' }] });
     return Promise.resolve({ data: [] });
   });
 });
@@ -295,6 +304,161 @@ describe('AllStock', () => {
     expect(typeof payload.currentStock).toBe('number');
     expect(typeof payload.minimumStock).toBe('number');
     expect(typeof payload.costPerUnit).toBe('number');
+  });
+
+  // ── Feature 1: Inline Price Cell ─────────────────────────────────────────
+
+  it('clicking a Price cell opens an input for that ingredient', async () => {
+    render(<AllStock />);
+    await waitFor(() => expect(screen.getByText('Whole Milk')).toBeDefined());
+
+    // Price cell is a button showing ₹60/litre; click it
+    const priceBtn = screen.getByRole('button', { name: /edit price for whole milk/i });
+    fireEvent.click(priceBtn);
+
+    await waitFor(() => {
+      expect(screen.getByRole('spinbutton', { name: /price per unit for whole milk/i })).toBeDefined();
+    });
+  });
+
+  it('blurring the price input PATCHes /inventory/ingredients/:id with { costPerUnit }', async () => {
+    render(<AllStock />);
+    await waitFor(() => expect(screen.getByText('Whole Milk')).toBeDefined());
+
+    // Open price editor
+    const priceBtn = screen.getByRole('button', { name: /edit price for whole milk/i });
+    fireEvent.click(priceBtn);
+
+    const priceInput = await waitFor(() =>
+      screen.getByRole('spinbutton', { name: /price per unit for whole milk/i })
+    );
+
+    fireEvent.change(priceInput, { target: { value: '75' } });
+    fireEvent.blur(priceInput);
+
+    await waitFor(() => {
+      expect(mockAxiosPatch).toHaveBeenCalledWith(
+        expect.stringContaining('/inventory/ingredients/ing-1'),
+        { costPerUnit: 75 }
+      );
+    });
+  });
+
+  it('price edit does NOT call getUnifiedInventory (no refetch)', async () => {
+    render(<AllStock />);
+    await waitFor(() => expect(screen.getByText('Whole Milk')).toBeDefined());
+
+    const callsBefore = mockGetUnifiedInventory.mock.calls.length;
+
+    const priceBtn = screen.getByRole('button', { name: /edit price for whole milk/i });
+    fireEvent.click(priceBtn);
+
+    const priceInput = await waitFor(() =>
+      screen.getByRole('spinbutton', { name: /price per unit for whole milk/i })
+    );
+    fireEvent.change(priceInput, { target: { value: '80' } });
+    fireEvent.blur(priceInput);
+
+    await waitFor(() => {
+      expect(mockAxiosPatch).toHaveBeenCalled();
+    });
+
+    expect(mockGetUnifiedInventory.mock.calls.length).toBe(callsBefore);
+  });
+
+  // ── Feature 3: Categories API + custom + unit combobox ────────────────────
+
+  it('ingredient form category select includes API categories (Frozen) and defaults', async () => {
+    render(<AllStock />);
+    await waitFor(() => expect(screen.getByText('Whole Milk')).toBeDefined());
+
+    fireEvent.click(screen.getByRole('button', { name: /add item/i }));
+    await waitFor(() => screen.getByRole('dialog'));
+
+    // Wait for the category select to load
+    await waitFor(() => {
+      const select = screen.getByLabelText(/category/i);
+      const optionValues = Array.from(select.options).map((o) => o.value);
+      const optionTexts = Array.from(select.options).map((o) => o.text);
+      expect(optionValues).toContain('Frozen'); // from API
+      expect(optionValues).toContain('Dairy'); // from defaults
+      // The "new category" affordance has value __new__ and text "+ New category..."
+      expect(optionValues).toContain('__new__');
+      expect(optionTexts.some((t) => t.includes('New category'))).toBe(true);
+    });
+  });
+
+  it('choosing "+ New category..." then entering a name POSTs /inventory/categories and selects it', async () => {
+    // Mock POST categories to return new category
+    mockAxiosPost.mockImplementation((url, body) => {
+      if (url.includes('/inventory/categories')) {
+        return Promise.resolve({ data: { _id: 'c-new', name: body.name } });
+      }
+      return Promise.resolve({ data: { _id: 'ing-new' } });
+    });
+
+    render(<AllStock />);
+    await waitFor(() => expect(screen.getByText('Whole Milk')).toBeDefined());
+
+    fireEvent.click(screen.getByRole('button', { name: /add item/i }));
+    await waitFor(() => screen.getByRole('dialog'));
+
+    // Wait for categories to load, then pick "+ New category..."
+    const select = await waitFor(() => screen.getByLabelText(/category/i));
+    fireEvent.change(select, { target: { value: '__new__' } });
+
+    // The inline input should appear
+    const newCatInput = await waitFor(() =>
+      screen.getByRole('textbox', { name: /new category name/i })
+    );
+    fireEvent.change(newCatInput, { target: { value: 'Frozen Goods' } });
+
+    // Click Add button
+    const addCatBtn = screen.getAllByRole('button', { name: /^add$/i }).find(
+      (b) => b.closest('[role="dialog"]')
+    );
+    await act(async () => {
+      fireEvent.click(addCatBtn);
+    });
+
+    await waitFor(() => {
+      expect(mockAxiosPost).toHaveBeenCalledWith(
+        expect.stringContaining('/inventory/categories'),
+        { name: 'Frozen Goods' }
+      );
+    });
+  });
+
+  it('unit field accepts a custom typed value and submitting posts unit: "crate"', async () => {
+    render(<AllStock />);
+    await waitFor(() => expect(screen.getByText('Whole Milk')).toBeDefined());
+
+    fireEvent.click(screen.getByRole('button', { name: /add item/i }));
+    await waitFor(() => screen.getByRole('dialog'));
+
+    // Fill name
+    const nameInput = screen.getByLabelText(/name/i);
+    fireEvent.change(nameInput, { target: { value: 'Eggs' } });
+
+    // Set custom unit via the combobox input
+    const unitInput = screen.getByRole('combobox', { name: /unit/i }) ||
+      document.querySelector('#as-unit');
+    // Use label selector
+    const unitField = screen.getByPlaceholderText(/e.g. kg, litre, crate/i);
+    fireEvent.change(unitField, { target: { value: 'crate' } });
+
+    // Submit
+    const submitBtn = screen.getByRole('button', { name: /^add$/i });
+    await act(async () => {
+      fireEvent.click(submitBtn);
+    });
+
+    await waitFor(() => {
+      expect(mockAxiosPost).toHaveBeenCalledWith(
+        expect.stringContaining('/inventory/ingredients'),
+        expect.objectContaining({ unit: 'crate' })
+      );
+    });
   });
 
   it('contains no emoji characters in rendered output', async () => {

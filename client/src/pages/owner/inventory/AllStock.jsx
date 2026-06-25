@@ -149,10 +149,42 @@ function toDateInputValue(iso) {
   return d.toISOString().slice(0, 10);
 }
 
-function IngredientDrawer({ open, onClose, restaurantId, editingItem, suppliers, onSaved }) {
+function IngredientDrawer({ open, onClose, restaurantId, editingItem, suppliers, onSaved, knownUnits = [] }) {
   const [form, setForm] = useState(emptyForm());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  // Category state: API-loaded list + inline "new category" UI
+  const [apiCategories, setApiCategories] = useState([]); // [{ _id, name }]
+  const [categoryLoading, setCategoryLoading] = useState(false);
+  const [showNewCategory, setShowNewCategory] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategorySaving, setNewCategorySaving] = useState(false);
+  const [newCategoryError, setNewCategoryError] = useState('');
+
+  // Fetch API categories on drawer open
+  useEffect(() => {
+    if (!open || !restaurantId) return;
+    setCategoryLoading(true);
+    axios
+      .get(`/restaurants/${restaurantId}/inventory/categories`)
+      .then((res) => {
+        const cats = Array.isArray(res.data) ? res.data : [];
+        setApiCategories(cats);
+      })
+      .catch(() => {})
+      .finally(() => setCategoryLoading(false));
+  }, [open, restaurantId]);
+
+  // Merged category list: default names + API names, deduped, in order
+  const allCategoryOptions = useMemo(() => {
+    const apiNames = apiCategories.map((c) => c.name);
+    const merged = [...INGREDIENT_CATEGORIES];
+    for (const n of apiNames) {
+      if (!merged.includes(n)) merged.push(n);
+    }
+    return merged;
+  }, [apiCategories]);
 
   // Sync form when editing item changes
   useEffect(() => {
@@ -172,21 +204,51 @@ function IngredientDrawer({ open, onClose, restaurantId, editingItem, suppliers,
       setForm(emptyForm());
     }
     setError('');
+    setShowNewCategory(false);
+    setNewCategoryName('');
+    setNewCategoryError('');
   }, [open, editingItem]);
+
+  const handleAddNewCategory = async () => {
+    const trimmed = newCategoryName.trim();
+    if (!trimmed) return;
+    setNewCategorySaving(true);
+    setNewCategoryError('');
+    try {
+      const res = await axios.post(
+        `/restaurants/${restaurantId}/inventory/categories`,
+        { name: trimmed }
+      );
+      const created = res.data;
+      setApiCategories((prev) => [...prev, created]);
+      setForm((p) => ({ ...p, category: trimmed }));
+      setShowNewCategory(false);
+      setNewCategoryName('');
+    } catch (err) {
+      setNewCategoryError(err.response?.data?.error || 'Failed to create category');
+    } finally {
+      setNewCategorySaving(false);
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setSaving(true);
+
+    // Determine categoryId from API categories (if known)
+    const matchedCat = apiCategories.find((c) => c.name === form.category);
+
     const payload = {
       name: form.name,
-      unit: form.unit,
+      unit: form.unit.trim(),
       category: form.category,
       currentStock: Number(form.currentStock) || 0,
       minimumStock: Number(form.minimumStock) || 0,
       costPerUnit: Number(form.costPerUnit) || 0,
       expiryDate: form.expiryDate ? form.expiryDate : null,
     };
+    if (matchedCat?._id) payload.categoryId = matchedCat._id;
     if (form.supplierId) payload.supplierId = form.supplierId;
 
     try {
@@ -213,6 +275,10 @@ function IngredientDrawer({ open, onClose, restaurantId, editingItem, suppliers,
   const set = (field, value) => setForm((p) => ({ ...p, [field]: value }));
 
   if (!open) return null;
+
+  // All units seen in current ingredients (passed via props or from form state)
+  // — datalist is built from UNITS + any custom unit already in form
+  const unitDatalistId = 'as-unit-list';
 
   return (
     <>
@@ -280,7 +346,7 @@ function IngredientDrawer({ open, onClose, restaurantId, editingItem, suppliers,
               />
             </div>
 
-            {/* Unit */}
+            {/* Unit — combobox: datalist with defaults + known custom units */}
             <div>
               <label
                 htmlFor="as-unit"
@@ -288,19 +354,26 @@ function IngredientDrawer({ open, onClose, restaurantId, editingItem, suppliers,
               >
                 Unit *
               </label>
-              <select
+              <input
                 id="as-unit"
+                list={unitDatalistId}
+                required
                 value={form.unit}
                 onChange={(e) => set('unit', e.target.value)}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900"
-              >
-                {UNITS.map((u) => (
-                  <option key={u} value={u}>{u}</option>
+                placeholder="e.g. kg, litre, crate..."
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 shadow-sm transition focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+              />
+              <datalist id={unitDatalistId}>
+                {[...new Set([...UNITS, ...knownUnits])].map((u) => (
+                  <option key={u} value={u} />
                 ))}
-              </select>
+              </datalist>
+              <p className="mt-1 text-xs text-gray-400">
+                Pick from the list or type a custom unit (e.g. crate, tray, sack).
+              </p>
             </div>
 
-            {/* Category */}
+            {/* Category — select from merged list + inline new category */}
             <div>
               <label
                 htmlFor="as-category"
@@ -308,16 +381,64 @@ function IngredientDrawer({ open, onClose, restaurantId, editingItem, suppliers,
               >
                 Category
               </label>
-              <select
-                id="as-category"
-                value={form.category}
-                onChange={(e) => set('category', e.target.value)}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900"
-              >
-                {INGREDIENT_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
+              {categoryLoading ? (
+                <div className="h-9 w-full animate-pulse rounded-lg bg-gray-100" />
+              ) : (
+                <select
+                  id="as-category"
+                  value={showNewCategory ? '__new__' : form.category}
+                  onChange={(e) => {
+                    if (e.target.value === '__new__') {
+                      setShowNewCategory(true);
+                    } else {
+                      setShowNewCategory(false);
+                      set('category', e.target.value);
+                    }
+                  }}
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900"
+                >
+                  {allCategoryOptions.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                  <option value="__new__">+ New category...</option>
+                </select>
+              )}
+
+              {/* Inline new category input */}
+              {showNewCategory && (
+                <div className="mt-2 space-y-1.5">
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      aria-label="New category name"
+                      placeholder="Category name"
+                      value={newCategoryName}
+                      onChange={(e) => setNewCategoryName(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddNewCategory(); } }}
+                      className="flex-1 rounded-lg border border-orange-300 px-3 py-2 text-sm text-gray-900 shadow-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddNewCategory}
+                      disabled={newCategorySaving || !newCategoryName.trim()}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-orange-600 px-3 py-2 text-sm font-medium text-white transition hover:bg-orange-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {newCategorySaving ? 'Saving...' : 'Add'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setShowNewCategory(false); setNewCategoryName(''); setNewCategoryError(''); }}
+                      className="cursor-pointer rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-600 transition hover:bg-gray-50"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                  {newCategoryError && (
+                    <p className="text-xs text-red-600">{newCategoryError}</p>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Supplier (optional) */}
@@ -542,6 +663,100 @@ function StockStatusBadge({ item }) {
     );
   }
   return null;
+}
+
+/* ─── Inline price cell ──────────────────────────────────────────────────── */
+
+/**
+ * PriceCell — mirrors StockCell's pattern for costPerUnit.
+ *
+ * Design:
+ *  - Shows ₹{fmtQty(costPerUnit)}/{unit} when idle.
+ *  - Click or focus → becomes a number input.
+ *  - On blur/Enter → PATCH /inventory/ingredients/:id { costPerUnit }
+ *  - On success → calls onPriceChange(itemId, newCost) (optimistic, no refetch).
+ *  - Preparations: read-only em dash (no editor).
+ */
+function PriceCell({ item, restaurantId, onPriceChange }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(fmtQty(item.costPerUnit));
+  const [saving, setSaving] = useState(false);
+
+  // Keep in sync when parent pushes a new value
+  useEffect(() => {
+    setValue(fmtQty(item.costPerUnit));
+  }, [item.costPerUnit]);
+
+  const commit = useCallback(() => {
+    const num = Number(value);
+    if (!Number.isFinite(num) || num < 0) {
+      setValue(fmtQty(item.costPerUnit)); // revert invalid
+      setEditing(false);
+      return;
+    }
+    if (num === item.costPerUnit) {
+      setEditing(false);
+      return;
+    }
+    setSaving(true);
+    axios
+      .patch(`/restaurants/${restaurantId}/inventory/ingredients/${item._id}`, {
+        costPerUnit: num,
+      })
+      .then(() => {
+        onPriceChange(item._id, num);
+      })
+      .catch(() => {
+        // revert on failure
+        setValue(fmtQty(item.costPerUnit));
+      })
+      .finally(() => {
+        setSaving(false);
+        setEditing(false);
+      });
+  }, [value, item._id, item.costPerUnit, restaurantId, onPriceChange]);
+
+  if (editing) {
+    return (
+      <div className="flex items-center gap-1">
+        <span className="text-xs text-gray-500">&#8377;</span>
+        <input
+          type="number"
+          aria-label={`Price per unit for ${item.name}`}
+          inputMode="decimal"
+          min={0}
+          step="any"
+          autoFocus
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') { e.preventDefault(); commit(); }
+            if (e.key === 'Escape') { setValue(fmtQty(item.costPerUnit)); setEditing(false); }
+          }}
+          disabled={saving}
+          className={`w-20 rounded-md border border-orange-400 px-2 py-1 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-orange-500/20 ${NUM_INPUT_CLASS}`}
+        />
+        <span className="text-xs text-gray-400">/{item.unit}</span>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      aria-label={`Edit price for ${item.name}`}
+      onClick={() => { setValue(fmtQty(item.costPerUnit)); setEditing(true); }}
+      className="cursor-pointer rounded px-1 py-0.5 text-sm text-gray-600 hover:bg-orange-50 hover:text-orange-700 transition-colors"
+      title="Click to edit price"
+    >
+      {item.costPerUnit != null && item.costPerUnit > 0 ? (
+        <span>&#8377;{fmtQty(item.costPerUnit)}/{item.unit}</span>
+      ) : (
+        <span className="text-gray-400">—</span>
+      )}
+    </button>
+  );
 }
 
 /* ─── Filter chip ────────────────────────────────────────────────────────── */
@@ -924,6 +1139,18 @@ export default function AllStock() {
   }, []);
 
   /**
+   * patchPrice — optimistic local state update after inline price edit.
+   * Mirrors patchStock: updates only costPerUnit on the matching ingredient.
+   * Preparations are not price-editable so only ingredients state is patched.
+   * NO setLoading, NO full refetch.
+   */
+  const patchPrice = useCallback((itemId, newCost) => {
+    setIngredients((prev) =>
+      prev.map((i) => i._id === itemId ? { ...i, costPerUnit: newCost } : i)
+    );
+  }, []);
+
+  /**
    * Fix 2 — live lookup map: always has the latest stock values
    * but does NOT control display order (that's frozen in displayOrder).
    */
@@ -1147,14 +1374,16 @@ export default function AllStock() {
                           )}
                         </td>
 
-                        {/* Fix 3 — Price column: ₹<n>/<unit>, rounded via fmtQty */}
+                        {/* Price column — inline editable for ingredients, read-only for preparations */}
                         <td className="px-4 py-3 text-sm text-gray-600">
-                          {item.costPerUnit != null && item.costPerUnit > 0 ? (
-                            <span>
-                              &#8377;{fmtQty(item.costPerUnit)}/{item.unit}
-                            </span>
-                          ) : (
+                          {isPrep ? (
                             <span className="text-gray-400">—</span>
+                          ) : (
+                            <PriceCell
+                              item={item}
+                              restaurantId={restaurantId}
+                              onPriceChange={patchPrice}
+                            />
                           )}
                         </td>
 
@@ -1213,6 +1442,7 @@ export default function AllStock() {
         editingItem={editingItem}
         suppliers={suppliers}
         onSaved={load}
+        knownUnits={[...new Set(ingredients.map((i) => i.unit).filter(Boolean))]}
       />
 
       {/* Quick Add Stock drawer */}
