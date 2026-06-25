@@ -230,11 +230,14 @@ export function groupPrefillBySupplier(prefillItems, ingredients, suppliers) {
         items: [],
       });
     }
+    // Seed unitCost from ingredient's last known price if > 0
+    const lastPrice = ing?.costPerUnit > 0 ? String(ing.costPerUnit) : '';
     groups.get(sidKey).items.push({
       ingredientId: p.ingredientId,
       name: p.name ?? ing?.name ?? p.ingredientId,
       unit: ing?.unit ?? '',
       qty: String(p.qty ?? ''),
+      unitCost: lastPrice,
     });
   }
 
@@ -277,12 +280,12 @@ function BatchDraftPanel({
   onClose,
   setError,
 }) {
-  // Local state: mutable per-group data (editable qty / removed rows)
+  // Local state: mutable per-group data (editable qty / unitCost / removed rows)
   const [groupStates, setGroupStates] = useState(() =>
     initialGroups.map((g) => ({
       ...g,
       notes: '',
-      items: g.items.map((it) => ({ ...it })),
+      items: g.items.map((it) => ({ ...it, unitCost: it.unitCost ?? '' })),
       done: false,
       creating: false,
     }))
@@ -299,6 +302,21 @@ function BatchDraftPanel({
           : {
               ...g,
               items: g.items.map((it, ii) => (ii !== iIdx ? it : { ...it, qty: val })),
+            }
+      );
+      return next;
+    });
+  };
+
+  // Update a row unitCost within a group
+  const setUnitCost = (gIdx, iIdx, val) => {
+    setGroupStates((prev) => {
+      const next = prev.map((g, gi) =>
+        gi !== gIdx
+          ? g
+          : {
+              ...g,
+              items: g.items.map((it, ii) => (ii !== iIdx ? it : { ...it, unitCost: val })),
             }
       );
       return next;
@@ -340,6 +358,7 @@ function BatchDraftPanel({
           ingredientId: it.ingredientId,
           ingredientName: it.name || '',
           orderedQty: Number(it.qty) || 0,
+          unitCost: Number(it.unitCost) || 0,
         })),
     };
     // Only include supplierId if the group has one
@@ -488,6 +507,18 @@ function BatchDraftPanel({
                     className={`w-20 shrink-0 ${NUM_CLS}`}
                     aria-label={`Quantity for ${it.name}`}
                   />
+                  <div className="relative shrink-0">
+                    <Input
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={it.unitCost}
+                      onChange={(e) => setUnitCost(gIdx, iIdx, e.target.value)}
+                      placeholder="Rs/unit"
+                      className={`w-24 ${NUM_CLS}`}
+                      aria-label={`Unit cost for ${it.name}`}
+                    />
+                  </div>
                   <button
                     type="button"
                     onClick={() => removeRow(gIdx, iIdx)}
@@ -712,7 +743,13 @@ function PurchaseOrdersSection({ restaurantId, restaurantName, prefillItems }) {
       updated[idx] = { ...updated[idx], [field]: val };
       if (field === 'ingredientId') {
         const ing = ingredients.find((i) => i._id === val);
-        if (ing) updated[idx].ingredientName = ing.name;
+        if (ing) {
+          updated[idx].ingredientName = ing.name;
+          // Last-price autofill: seed unitCost from costPerUnit only when the field is empty
+          if (!updated[idx].unitCost && ing.costPerUnit > 0) {
+            updated[idx].unitCost = String(ing.costPerUnit);
+          }
+        }
       }
       return { ...p, items: updated };
     });
@@ -887,7 +924,8 @@ function PurchaseOrdersSection({ restaurantId, restaurantName, prefillItems }) {
                             ingredientId: ing._id,
                             ingredientName: ing.name,
                             orderedQty: '',
-                            unitCost: '',
+                            // Seed from last known price if available
+                            unitCost: ing.costPerUnit > 0 ? String(ing.costPerUnit) : '',
                           })),
                         ],
                       }));
@@ -959,16 +997,26 @@ function PurchaseOrdersSection({ restaurantId, restaurantName, prefillItems }) {
                       className={`w-20 ${NUM_CLS}`}
                       aria-label="Ordered quantity"
                     />
-                    <Input
-                      type="number"
-                      min={0}
-                      step="any"
-                      value={row.unitCost}
-                      onChange={(e) => updateItem(idx, 'unitCost', e.target.value)}
-                      placeholder="Rs/unit"
-                      className={`w-24 ${NUM_CLS}`}
-                      aria-label="Unit cost"
-                    />
+                    <div className="flex flex-col gap-0.5">
+                      <Input
+                        type="number"
+                        min={0}
+                        step="any"
+                        value={row.unitCost}
+                        onChange={(e) => updateItem(idx, 'unitCost', e.target.value)}
+                        placeholder="Rs/unit"
+                        className={`w-24 ${NUM_CLS}`}
+                        aria-label="Unit cost"
+                      />
+                      {row.ingredientId && (() => {
+                        const ing = ingredients.find((i) => i._id === row.ingredientId);
+                        return ing?.costPerUnit > 0 ? (
+                          <span className="text-[10px] text-gray-400 tabular-nums">
+                            last: Rs{ing.costPerUnit}
+                          </span>
+                        ) : null;
+                      })()}
+                    </div>
                     <button
                       type="button"
                       onClick={() => removeItem(idx)}

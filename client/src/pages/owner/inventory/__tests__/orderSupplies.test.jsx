@@ -81,8 +81,8 @@ const MOCK_POS = [
 ];
 
 const MOCK_INGREDIENTS = [
-  { _id: 'ing-1', name: 'Flour', unit: 'kg', supplierId: 'sup-1' },
-  { _id: 'ing-2', name: 'Sugar', unit: 'kg', supplierId: null },
+  { _id: 'ing-1', name: 'Flour', unit: 'kg', supplierId: 'sup-1', costPerUnit: 120 },
+  { _id: 'ing-2', name: 'Sugar', unit: 'kg', supplierId: null, costPerUnit: 0 },
 ];
 
 const MOCK_SUPPLIERS = [
@@ -852,6 +852,117 @@ describe('OrderSupplies — batch draft panel (prefill grouped by supplier)', ()
           supplierId: 'sup-a',
           items: expect.arrayContaining([
             expect.objectContaining({ ingredientId: 'ing-a', orderedQty: 99 }),
+          ]),
+        })
+      );
+    });
+  });
+});
+
+/* ─── Last-price autofill — create-PO form ───────────────────────────────── */
+
+describe('OrderSupplies — last-price autofill in create-PO form', () => {
+  it('selecting an ingredient with costPerUnit:120 autofills unit cost to 120', async () => {
+    render(<OrderSupplies />);
+    await waitFor(() => expect(screen.getByText('PO-0001')).toBeDefined());
+
+    // Open the create form
+    fireEvent.click(screen.getByRole('button', { name: /new purchase order/i }));
+
+    // Add an item row
+    fireEvent.click(screen.getByRole('button', { name: /add item/i }));
+
+    // Select Flour (ing-1) which has costPerUnit: 120
+    const ingredientSelects = screen.getAllByRole('combobox');
+    const ingredientSelect = ingredientSelects[ingredientSelects.length - 1];
+    fireEvent.change(ingredientSelect, { target: { value: 'ing-1' } });
+
+    // The unit cost input should now be '120'
+    const unitCostInput = screen.getByLabelText(/unit cost/i);
+    expect(unitCostInput.value).toBe('120');
+  });
+
+  it('does not overwrite a unit cost the user already entered when selecting an ingredient', async () => {
+    render(<OrderSupplies />);
+    await waitFor(() => expect(screen.getByText('PO-0001')).toBeDefined());
+
+    fireEvent.click(screen.getByRole('button', { name: /new purchase order/i }));
+    fireEvent.click(screen.getByRole('button', { name: /add item/i }));
+
+    // Manually type a unit cost first
+    const unitCostInput = screen.getByLabelText(/unit cost/i);
+    fireEvent.change(unitCostInput, { target: { value: '50' } });
+
+    // Now select Flour (ing-1) which has costPerUnit: 120
+    const ingredientSelects = screen.getAllByRole('combobox');
+    const ingredientSelect = ingredientSelects[ingredientSelects.length - 1];
+    fireEvent.change(ingredientSelect, { target: { value: 'ing-1' } });
+
+    // The existing value (50) must NOT be overwritten
+    expect(unitCostInput.value).toBe('50');
+  });
+});
+
+/* ─── Last-price autofill — batch panel (prefill flow) ───────────────────── */
+
+describe('OrderSupplies — last-price autofill in batch panel', () => {
+  function setupBatchWithPricedIngredients() {
+    mockAxiosGet.mockImplementation((url) => {
+      if (url.includes('purchase-orders')) return Promise.resolve({ data: { orders: [] } });
+      if (url.includes('ingredients'))
+        return Promise.resolve({
+          data: [
+            { _id: 'ing-p', name: 'Paneer', unit: 'kg', supplierId: 'sup-p', costPerUnit: 80 },
+          ],
+        });
+      if (url.includes('suppliers'))
+        return Promise.resolve({
+          data: [
+            { _id: 'sup-p', name: 'Dairy Farm', phone: '9100000001', leadTimeDays: 1 },
+          ],
+        });
+      return Promise.resolve({ data: [] });
+    });
+    mockAxiosPost.mockResolvedValue({
+      data: { order: { _id: 'po-batch', poNumber: 'PO-BATCH', status: 'draft', items: [] } },
+    });
+  }
+
+  it('batch panel item shows 80 as unit cost when ingredient.costPerUnit is 80', async () => {
+    setupBatchWithPricedIngredients();
+    mockLocationState = {
+      prefillItems: [{ ingredientId: 'ing-p', name: 'Paneer', qty: 3 }],
+    };
+
+    render(<OrderSupplies />);
+
+    await waitFor(() => expect(screen.getByText('Dairy Farm')).toBeDefined());
+
+    // The unit cost input for Paneer should be pre-filled with 80
+    const unitCostInput = screen.getByLabelText(/Unit cost for Paneer/i);
+    expect(unitCostInput.value).toBe('80');
+  });
+
+  it('creating the batch PO POSTs unitCost:80 for the Paneer item', async () => {
+    setupBatchWithPricedIngredients();
+    mockLocationState = {
+      prefillItems: [{ ingredientId: 'ing-p', name: 'Paneer', qty: 3 }],
+    };
+
+    render(<OrderSupplies />);
+
+    await waitFor(() => expect(screen.getByText('Dairy Farm')).toBeDefined());
+
+    const createPoBtn = screen.getByRole('button', { name: /Create PO for Dairy Farm/i });
+    fireEvent.click(createPoBtn);
+
+    await waitFor(() => {
+      expect(mockAxiosPost).toHaveBeenCalledWith(
+        expect.stringContaining('/inventory/purchase-orders'),
+        expect.objectContaining({
+          supplierId: 'sup-p',
+          items: expect.arrayContaining([
+            expect.objectContaining({ ingredientId: 'ing-p', unitCost: 80 }),
           ]),
         })
       );
