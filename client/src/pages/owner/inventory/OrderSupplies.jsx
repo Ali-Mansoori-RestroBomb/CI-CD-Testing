@@ -1,0 +1,913 @@
+/**
+ * OrderSupplies — Purchase Orders + Suppliers management.
+ *
+ * Design (ui-ux-pro-max: flat/ops dashboard style):
+ *   - Orange primary #ea580c (primary-* tokens), gray neutrals
+ *   - Status badges: draft=neutral, sent=info, partial=warning,
+ *     received=success, cancelled=danger
+ *   - Inline SVG icons, no emoji
+ *   - Two sub-tabs: "Purchase Orders" and "Suppliers"
+ *   - Back-to-home affordance (navigate -1)
+ *
+ * Accepts prefillItems via useLocation().state?.prefillItems
+ *   Shape: [{ ingredientId, name, qty }]
+ *   → auto-opens create-PO form with those rows pre-populated
+ *
+ * Endpoints (exact shapes from InventoryPage.jsx):
+ *   GET  /restaurants/:rid/inventory/purchase-orders     → { orders: [] }
+ *   GET  /restaurants/:rid/inventory/ingredients         → []
+ *   GET  /restaurants/:rid/inventory/suppliers           → []
+ *   POST /restaurants/:rid/inventory/purchase-orders     → create PO
+ *   PATCH /restaurants/:rid/inventory/purchase-orders/:id/status → status transition
+ *   POST /restaurants/:rid/inventory/purchase-orders/:id/receive → stock-up
+ *   POST /restaurants/:rid/inventory/suppliers           → create supplier
+ *   PATCH /restaurants/:rid/inventory/suppliers/:id      → update supplier
+ *   DELETE /restaurants/:rid/inventory/suppliers/:id     → delete supplier
+ */
+
+import { useState, useEffect, useCallback } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
+import axios from '../../../api/axiosInstance.js';
+import { useRestaurant } from '../../../context/RestaurantContext.jsx';
+import Button from '../../../components/ui/Button.jsx';
+import Input from '../../../components/ui/Input.jsx';
+import Card from '../../../components/ui/Card.jsx';
+import Badge from '../../../components/ui/Badge.jsx';
+
+/* ─── helpers ────────────────────────────────────────────────────────────── */
+
+const NUM_CLS =
+  '[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [-moz-appearance:textfield]';
+
+const STATUS_VARIANT = {
+  draft: 'neutral',
+  sent: 'info',
+  partial: 'warning',
+  received: 'success',
+  cancelled: 'danger',
+};
+
+/* ─── Inline SVG icons ───────────────────────────────────────────────────── */
+
+function IconArrowLeft() {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="1.75" strokeLinecap="round"
+      strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
+      <line x1="19" y1="12" x2="5" y2="12" />
+      <polyline points="12 19 5 12 12 5" />
+    </svg>
+  );
+}
+
+function IconPlus() {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="1.75" strokeLinecap="round"
+      strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
+      <line x1="12" y1="5" x2="12" y2="19" />
+      <line x1="5" y1="12" x2="19" y2="12" />
+    </svg>
+  );
+}
+
+function IconX() {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="1.75" strokeLinecap="round"
+      strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </svg>
+  );
+}
+
+function IconShoppingCart() {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="1.75" strokeLinecap="round"
+      strokeLinejoin="round" className="h-5 w-5" aria-hidden="true">
+      <circle cx="9" cy="21" r="1" />
+      <circle cx="20" cy="21" r="1" />
+      <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" />
+    </svg>
+  );
+}
+
+function IconUsers() {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="1.75" strokeLinecap="round"
+      strokeLinejoin="round" className="h-5 w-5" aria-hidden="true">
+      <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </svg>
+  );
+}
+
+function IconTruck() {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="1.75" strokeLinecap="round"
+      strokeLinejoin="round" className="h-5 w-5" aria-hidden="true">
+      <rect x="1" y="3" width="15" height="13" rx="1" />
+      <path d="M16 8h4l3 3v5h-7V8z" />
+      <circle cx="5.5" cy="18.5" r="2.5" />
+      <circle cx="18.5" cy="18.5" r="2.5" />
+    </svg>
+  );
+}
+
+/* ─── PageHeader inline (reuse pattern from other inventory pages) ─────── */
+
+function PageHeader({ title, subtitle, actions }) {
+  return (
+    <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <h1 className="text-xl font-semibold text-gray-900">{title}</h1>
+        {subtitle && <p className="mt-0.5 text-sm text-gray-500">{subtitle}</p>}
+      </div>
+      {actions && <div className="flex items-center gap-2">{actions}</div>}
+    </div>
+  );
+}
+
+/* ─── Sub-tab nav ─────────────────────────────────────────────────────── */
+
+const TABS = [
+  { key: 'pos', label: 'Purchase Orders', Icon: IconShoppingCart },
+  { key: 'suppliers', label: 'Suppliers', Icon: IconUsers },
+];
+
+/* ─── Receive modal ───────────────────────────────────────────────────── */
+
+function ReceiveModal({ po, ingredients, onClose, onConfirm }) {
+  const [items, setItems] = useState(
+    po.items.map((i) => ({
+      ingredientId: i.ingredientId?._id ?? i.ingredientId,
+      receivedQty: String(i.orderedQty ?? ''),
+    }))
+  );
+
+  const handleConfirm = () => {
+    onConfirm(
+      po._id,
+      items.map((ri) => ({
+        ingredientId: ri.ingredientId,
+        receivedQty: Number(ri.receivedQty) || 0,
+      }))
+    );
+  };
+
+  return (
+    <>
+      <div
+        className="fixed inset-0 z-40 bg-black/30"
+        aria-hidden="true"
+        onClick={onClose}
+      />
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className="w-full max-w-md rounded-xl bg-white shadow-xl">
+          <div className="flex items-center justify-between border-b border-gray-200 px-6 py-4">
+            <h2 className="text-base font-semibold text-gray-900">Receive Items — {po.poNumber}</h2>
+            <button
+              onClick={onClose}
+              className="rounded p-1 text-gray-400 hover:text-gray-600 cursor-pointer"
+              aria-label="Close"
+            >
+              <IconX />
+            </button>
+          </div>
+          <div className="space-y-3 px-6 py-4">
+            {items.map((ri, idx) => {
+              const ing = ingredients.find(
+                (i) => i._id === ri.ingredientId || i._id === ri.ingredientId?.toString()
+              );
+              return (
+                <div key={idx} className="flex items-center gap-3 text-sm">
+                  <span className="flex-1 text-gray-700">{ing?.name || ri.ingredientId}</span>
+                  <Input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={ri.receivedQty}
+                    onChange={(e) => {
+                      const updated = [...items];
+                      updated[idx] = { ...updated[idx], receivedQty: e.target.value };
+                      setItems(updated);
+                    }}
+                    className={`w-24 ${NUM_CLS}`}
+                    aria-label={`Received qty for ${ing?.name || 'item'}`}
+                  />
+                  <span className="w-10 text-gray-400 text-xs">{ing?.unit || ''}</span>
+                </div>
+              );
+            })}
+          </div>
+          <div className="flex justify-end gap-2 border-t border-gray-200 px-6 py-4">
+            <Button variant="secondary" onClick={onClose}>Cancel</Button>
+            <Button onClick={handleConfirm}>Confirm Received</Button>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/* ─── Supplier form drawer ────────────────────────────────────────────── */
+
+function SupplierDrawer({ open, onClose, title, children }) {
+  if (!open) return null;
+  return (
+    <>
+      <div className="fixed inset-0 z-40 bg-black/30" aria-hidden="true" onClick={onClose} />
+      <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col bg-white shadow-xl">
+        <div className="flex items-center justify-between border-b border-gray-200 px-6 py-4">
+          <h2 className="text-base font-semibold text-gray-900">{title}</h2>
+          <button
+            onClick={onClose}
+            className="rounded p-1 text-gray-400 hover:text-gray-600 cursor-pointer"
+            aria-label="Close"
+          >
+            <IconX />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto px-6 py-4">{children}</div>
+      </div>
+    </>
+  );
+}
+
+/* ─── Purchase Orders section ─────────────────────────────────────────── */
+
+function PurchaseOrdersSection({ restaurantId, prefillItems }) {
+  const [orders, setOrders] = useState([]);
+  const [ingredients, setIngredients] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState({ supplierId: '', items: [], notes: '' });
+  const [receiveTarget, setReceiveTarget] = useState(null);
+
+  const fetchAll = useCallback(() => {
+    if (!restaurantId) return;
+    setLoading(true);
+    Promise.all([
+      axios.get(`/restaurants/${restaurantId}/inventory/purchase-orders`),
+      axios.get(`/restaurants/${restaurantId}/inventory/ingredients`),
+      axios.get(`/restaurants/${restaurantId}/inventory/suppliers`),
+    ])
+      .then(([o, i, s]) => {
+        setOrders(o.data.orders || []);
+        setIngredients(i.data);
+        setSuppliers(s.data);
+      })
+      .catch(() => setError('Failed to load purchase orders'))
+      .finally(() => setLoading(false));
+  }, [restaurantId]);
+
+  useEffect(() => { fetchAll(); }, [fetchAll]);
+
+  // Prefill from Restock → auto-open create form
+  useEffect(() => {
+    if (prefillItems && prefillItems.length > 0) {
+      setForm({
+        supplierId: '',
+        notes: '',
+        items: prefillItems.map((p) => ({
+          ingredientId: p.ingredientId,
+          ingredientName: p.name,
+          orderedQty: String(p.qty ?? ''),
+          unitCost: '',
+        })),
+      });
+      setShowForm(true);
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const resetForm = () => {
+    setForm({ supplierId: '', items: [], notes: '' });
+    setShowForm(false);
+  };
+
+  const addItem = () =>
+    setForm((p) => ({
+      ...p,
+      items: [...p.items, { ingredientId: '', ingredientName: '', orderedQty: '', unitCost: '' }],
+    }));
+
+  const updateItem = (idx, field, val) =>
+    setForm((p) => {
+      const updated = [...p.items];
+      updated[idx] = { ...updated[idx], [field]: val };
+      if (field === 'ingredientId') {
+        const ing = ingredients.find((i) => i._id === val);
+        if (ing) updated[idx].ingredientName = ing.name;
+      }
+      return { ...p, items: updated };
+    });
+
+  const removeItem = (idx) =>
+    setForm((p) => ({ ...p, items: p.items.filter((_, i) => i !== idx) }));
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    setError('');
+    const payload = {
+      supplierId: form.supplierId || undefined,
+      notes: form.notes,
+      items: form.items
+        .filter((i) => i.ingredientId)
+        .map((i) => ({
+          ingredientId: i.ingredientId,
+          ingredientName: i.ingredientName || '',
+          orderedQty: Number(i.orderedQty) || 0,
+          unitCost: Number(i.unitCost) || 0,
+        })),
+    };
+    axios
+      .post(`/restaurants/${restaurantId}/inventory/purchase-orders`, payload)
+      .then(() => { resetForm(); fetchAll(); })
+      .catch((err) => setError(err.response?.data?.error || 'Failed to create PO'));
+  };
+
+  const markSent = (id) =>
+    axios
+      .patch(`/restaurants/${restaurantId}/inventory/purchase-orders/${id}/status`, { status: 'sent' })
+      .then(fetchAll);
+
+  const cancelPO = (id) => {
+    if (!window.confirm('Cancel this purchase order?')) return;
+    axios
+      .patch(`/restaurants/${restaurantId}/inventory/purchase-orders/${id}/status`, { status: 'cancelled' })
+      .then(fetchAll);
+  };
+
+  const handleReceive = (poId, receivedItems) => {
+    axios
+      .post(`/restaurants/${restaurantId}/inventory/purchase-orders/${poId}/receive`, {
+        items: receivedItems,
+      })
+      .then(() => { setReceiveTarget(null); fetchAll(); })
+      .catch((err) => setError(err.response?.data?.error || 'Receive failed'));
+  };
+
+  if (loading) {
+    return (
+      <div className="space-y-3">
+        {[1, 2].map((n) => (
+          <div key={n} className="h-14 animate-pulse rounded-lg bg-gray-100" />
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          {error}
+        </div>
+      )}
+
+      {/* Prefill notice */}
+      {prefillItems && prefillItems.length > 0 && showForm && (
+        <div className="flex items-center gap-2 rounded-lg border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-800">
+          <IconTruck />
+          <span>
+            <span className="font-medium">{prefillItems.length} item{prefillItems.length !== 1 ? 's' : ''}</span>
+            {' '}pre-filled from Restock. Set the supplier and review quantities below.
+          </span>
+        </div>
+      )}
+
+      <div className="flex items-center justify-end">
+        <Button
+          onClick={() => {
+            if (showForm) resetForm();
+            else setShowForm(true);
+          }}
+        >
+          {showForm ? 'Cancel' : 'New Purchase Order'}
+        </Button>
+      </div>
+
+      {/* Create PO form */}
+      {showForm && (
+        <Card>
+          <div className="mb-4 flex items-center gap-2">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-50 text-primary-600">
+              <IconShoppingCart />
+            </div>
+            <div>
+              <div className="text-sm font-semibold text-gray-900">New Purchase Order</div>
+              <div className="text-xs text-gray-500">Select supplier and add line items</div>
+            </div>
+          </div>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-sm font-medium text-gray-700">Supplier</label>
+                <select
+                  value={form.supplierId}
+                  onChange={(e) => setForm((p) => ({ ...p, supplierId: e.target.value }))}
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
+                >
+                  <option value="">Select supplier...</option>
+                  {suppliers.map((s) => (
+                    <option key={s._id} value={s._id}>{s.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-sm font-medium text-gray-700">Notes</label>
+                <Input
+                  value={form.notes}
+                  onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))}
+                  placeholder="Optional note..."
+                />
+              </div>
+            </div>
+
+            {/* Line items */}
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-sm font-medium text-gray-700">Items</span>
+                <Button variant="secondary" size="sm" onClick={addItem} type="button">
+                  <span className="flex items-center gap-1"><IconPlus /> Add Item</span>
+                </Button>
+              </div>
+
+              {form.items.length === 0 && (
+                <div className="rounded-lg border border-dashed border-gray-300 py-6 text-center text-sm text-gray-400">
+                  No items added yet — click Add Item to begin.
+                </div>
+              )}
+
+              <div className="space-y-2">
+                {form.items.map((row, idx) => (
+                  <div
+                    key={idx}
+                    className="grid items-center gap-2 rounded-lg border border-gray-100 bg-gray-50 p-2"
+                    style={{ gridTemplateColumns: '1fr auto auto auto' }}
+                  >
+                    <select
+                      value={row.ingredientId}
+                      onChange={(e) => updateItem(idx, 'ingredientId', e.target.value)}
+                      className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
+                      aria-label="Select ingredient"
+                    >
+                      <option value="">Ingredient...</option>
+                      {ingredients.map((ing) => (
+                        <option key={ing._id} value={ing._id}>
+                          {ing.name} ({ing.unit})
+                        </option>
+                      ))}
+                    </select>
+                    <Input
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={row.orderedQty}
+                      onChange={(e) => updateItem(idx, 'orderedQty', e.target.value)}
+                      placeholder="Qty"
+                      className={`w-20 ${NUM_CLS}`}
+                      aria-label="Ordered quantity"
+                    />
+                    <Input
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={row.unitCost}
+                      onChange={(e) => updateItem(idx, 'unitCost', e.target.value)}
+                      placeholder="Rs/unit"
+                      className={`w-24 ${NUM_CLS}`}
+                      aria-label="Unit cost"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => removeItem(idx)}
+                      className="rounded p-1 text-gray-400 hover:text-red-600 cursor-pointer"
+                      aria-label="Remove item"
+                    >
+                      <IconX />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-gray-100 pt-3">
+              <Button variant="secondary" onClick={resetForm} type="button">Cancel</Button>
+              <Button type="submit">Create PO</Button>
+            </div>
+          </form>
+        </Card>
+      )}
+
+      {/* Receive modal */}
+      {receiveTarget && (
+        <ReceiveModal
+          po={receiveTarget}
+          ingredients={ingredients}
+          onClose={() => setReceiveTarget(null)}
+          onConfirm={handleReceive}
+        />
+      )}
+
+      {/* PO list */}
+      <Card padding="none">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-gray-200 bg-gray-50">
+                <th className="px-4 py-3 text-left font-medium text-gray-600">PO #</th>
+                <th className="px-4 py-3 text-left font-medium text-gray-600">Supplier</th>
+                <th className="px-4 py-3 text-left font-medium text-gray-600">Items</th>
+                <th className="px-4 py-3 text-left font-medium text-gray-600">Total</th>
+                <th className="px-4 py-3 text-left font-medium text-gray-600">Status</th>
+                <th className="px-4 py-3 text-left font-medium text-gray-600">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {orders.map((po) => (
+                <tr key={po._id} className="border-b border-gray-100 hover:bg-gray-50/50 transition-colors">
+                  <td className="px-4 py-3 font-medium text-gray-900">{po.poNumber}</td>
+                  <td className="px-4 py-3 text-gray-600">{po.supplierId?.name || '—'}</td>
+                  <td className="px-4 py-3 text-gray-600">{po.items?.length || 0}</td>
+                  <td className="px-4 py-3 font-medium tabular-nums">
+                    Rs{(po.totalAmount || 0).toLocaleString('en-IN')}
+                  </td>
+                  <td className="px-4 py-3">
+                    <Badge variant={STATUS_VARIANT[po.status] || 'neutral'}>{po.status}</Badge>
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex gap-1">
+                      {po.status === 'draft' && (
+                        <Button variant="secondary" size="sm" onClick={() => markSent(po._id)}>
+                          Mark Sent
+                        </Button>
+                      )}
+                      {(po.status === 'sent' || po.status === 'partial') && (
+                        <Button size="sm" onClick={() => setReceiveTarget(po)}>
+                          Receive
+                        </Button>
+                      )}
+                      {po.status === 'draft' && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="text-red-600 hover:text-red-700"
+                          onClick={() => cancelPO(po._id)}
+                        >
+                          Cancel
+                        </Button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {orders.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-4 py-10 text-center text-gray-400">
+                    No purchase orders yet — create one above.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+/* ─── Suppliers section ───────────────────────────────────────────────── */
+
+const EMPTY_SUPPLIER = {
+  name: '',
+  contactName: '',
+  phone: '',
+  email: '',
+  paymentTerms: '',
+  leadTimeDays: '1',
+  notes: '',
+};
+
+function SuppliersSection({ restaurantId }) {
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [form, setForm] = useState({ ...EMPTY_SUPPLIER });
+
+  const fetchSuppliers = useCallback(() => {
+    if (!restaurantId) return;
+    setLoading(true);
+    axios
+      .get(`/restaurants/${restaurantId}/inventory/suppliers`)
+      .then(({ data }) => setItems(data))
+      .catch(() => setError('Failed to load suppliers'))
+      .finally(() => setLoading(false));
+  }, [restaurantId]);
+
+  useEffect(() => { fetchSuppliers(); }, [fetchSuppliers]);
+
+  const resetForm = () => {
+    setForm({ ...EMPTY_SUPPLIER });
+    setEditingId(null);
+    setShowForm(false);
+  };
+
+  const openAdd = () => {
+    setForm({ ...EMPTY_SUPPLIER });
+    setEditingId(null);
+    setShowForm(true);
+  };
+
+  const startEdit = (item) => {
+    setForm({
+      name: item.name,
+      contactName: item.contactName || '',
+      phone: item.phone || '',
+      email: item.email || '',
+      paymentTerms: item.paymentTerms || '',
+      leadTimeDays: String(item.leadTimeDays ?? 1),
+      notes: item.notes || '',
+    });
+    setEditingId(item._id);
+    setShowForm(true);
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    setError('');
+    const req = editingId
+      ? axios.patch(`/restaurants/${restaurantId}/inventory/suppliers/${editingId}`, form)
+      : axios.post(`/restaurants/${restaurantId}/inventory/suppliers`, form);
+    req
+      .then(() => { resetForm(); fetchSuppliers(); })
+      .catch((err) => setError(err.response?.data?.error || 'Save failed'));
+  };
+
+  const handleDelete = (id) => {
+    if (!window.confirm('Delete this supplier?')) return;
+    axios
+      .delete(`/restaurants/${restaurantId}/inventory/suppliers/${id}`)
+      .then(fetchSuppliers);
+  };
+
+  if (loading) {
+    return (
+      <div className="space-y-3">
+        {[1, 2].map((n) => (
+          <div key={n} className="h-14 animate-pulse rounded-lg bg-gray-100" />
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          {error}
+        </div>
+      )}
+
+      <div className="flex items-center justify-end">
+        <Button onClick={() => (showForm ? resetForm() : openAdd())}>
+          {showForm ? 'Cancel' : 'Add Supplier'}
+        </Button>
+      </div>
+
+      {/* Supplier form drawer */}
+      <SupplierDrawer
+        open={showForm}
+        onClose={resetForm}
+        title={editingId ? `Edit: ${form.name || 'Supplier'}` : 'Add Supplier'}
+      >
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label htmlFor="sup-name" className="mb-1 block text-sm font-medium text-gray-700">
+              Supplier Name *
+            </label>
+            <Input
+              id="sup-name"
+              value={form.name}
+              onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
+              required
+              aria-required="true"
+            />
+          </div>
+          <div>
+            <label htmlFor="sup-contact" className="mb-1 block text-sm font-medium text-gray-700">
+              Contact Name
+            </label>
+            <Input
+              id="sup-contact"
+              value={form.contactName}
+              onChange={(e) => setForm((p) => ({ ...p, contactName: e.target.value }))}
+            />
+          </div>
+          <div>
+            <label htmlFor="sup-phone" className="mb-1 block text-sm font-medium text-gray-700">
+              Phone
+            </label>
+            <Input
+              id="sup-phone"
+              type="tel"
+              value={form.phone}
+              onChange={(e) => setForm((p) => ({ ...p, phone: e.target.value }))}
+            />
+          </div>
+          <div>
+            <label htmlFor="sup-email" className="mb-1 block text-sm font-medium text-gray-700">
+              Email
+            </label>
+            <Input
+              id="sup-email"
+              type="email"
+              value={form.email}
+              onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))}
+            />
+          </div>
+          <div>
+            <label htmlFor="sup-terms" className="mb-1 block text-sm font-medium text-gray-700">
+              Payment Terms
+            </label>
+            <Input
+              id="sup-terms"
+              value={form.paymentTerms}
+              onChange={(e) => setForm((p) => ({ ...p, paymentTerms: e.target.value }))}
+              placeholder="e.g. Net 30"
+            />
+          </div>
+          <div>
+            <label htmlFor="sup-lead" className="mb-1 block text-sm font-medium text-gray-700">
+              Lead Time (days)
+            </label>
+            <Input
+              id="sup-lead"
+              type="number"
+              min={0}
+              step="any"
+              value={form.leadTimeDays}
+              onChange={(e) => setForm((p) => ({ ...p, leadTimeDays: e.target.value }))}
+              className={NUM_CLS}
+            />
+          </div>
+          <div>
+            <label htmlFor="sup-notes" className="mb-1 block text-sm font-medium text-gray-700">
+              Notes
+            </label>
+            <textarea
+              id="sup-notes"
+              value={form.notes}
+              onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))}
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
+              rows={2}
+            />
+          </div>
+          <div className="flex justify-end gap-2 border-t border-gray-100 pt-3">
+            <Button variant="secondary" type="button" onClick={resetForm}>Cancel</Button>
+            <Button type="submit">{editingId ? 'Update' : 'Add'}</Button>
+          </div>
+        </form>
+      </SupplierDrawer>
+
+      {/* Supplier list */}
+      <Card padding="none">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-gray-200 bg-gray-50">
+                <th className="px-4 py-3 text-left font-medium text-gray-600">Name</th>
+                <th className="px-4 py-3 text-left font-medium text-gray-600">Contact</th>
+                <th className="px-4 py-3 text-left font-medium text-gray-600">Phone</th>
+                <th className="px-4 py-3 text-left font-medium text-gray-600">Lead Time</th>
+                <th className="px-4 py-3 text-left font-medium text-gray-600">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((item) => (
+                <tr
+                  key={item._id}
+                  className={`border-b border-gray-100 hover:bg-gray-50/50 transition-colors ${
+                    editingId === item._id ? 'bg-primary-50/60 ring-2 ring-inset ring-primary-300' : ''
+                  }`}
+                >
+                  <td className="px-4 py-3 font-medium text-gray-900">{item.name}</td>
+                  <td className="px-4 py-3 text-gray-600">{item.contactName || '—'}</td>
+                  <td className="px-4 py-3 text-gray-600">{item.phone || '—'}</td>
+                  <td className="px-4 py-3 text-gray-600">
+                    {item.leadTimeDays} day{item.leadTimeDays !== 1 ? 's' : ''}
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex gap-1">
+                      <Button variant="secondary" size="sm" onClick={() => startEdit(item)}>Edit</Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-red-600 hover:text-red-700"
+                        onClick={() => handleDelete(item._id)}
+                      >
+                        Delete
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {items.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="px-4 py-10 text-center text-gray-400">
+                    No suppliers added yet — click Add Supplier to begin.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+/* ─── Main page ───────────────────────────────────────────────────────── */
+
+export default function OrderSupplies() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const restaurant = useRestaurant();
+  const restaurantId = restaurant?._id;
+
+  // prefillItems arrive via navigate('/inventory/order', { state: { prefillItems: [...] } })
+  const prefillItems = location.state?.prefillItems || null;
+
+  // Default to POs tab; if prefill present start there too
+  const [activeTab, setActiveTab] = useState('pos');
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      {/* ── Top bar ── */}
+      <div className="border-b border-gray-200 bg-white px-4 py-4 sm:px-6">
+        <PageHeader
+          title="Order Supplies"
+          subtitle="Manage purchase orders and suppliers"
+          actions={
+            <button
+              onClick={() => navigate(-1)}
+              className="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm font-medium text-gray-600 shadow-sm hover:bg-gray-50 cursor-pointer transition-colors"
+              aria-label="Back"
+            >
+              <IconArrowLeft />
+              Back
+            </button>
+          }
+        />
+
+        {/* ── Sub-tabs ── */}
+        <div className="mt-4 flex gap-0.5">
+          {TABS.map(({ key, label, Icon }) => (
+            <button
+              key={key}
+              onClick={() => setActiveTab(key)}
+              className={`flex items-center gap-2 rounded-t-lg px-4 py-2 text-sm font-medium transition-colors cursor-pointer
+                ${
+                  activeTab === key
+                    ? 'border-b-2 border-primary-600 text-primary-700 bg-primary-50'
+                    : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'
+                }`}
+              aria-current={activeTab === key ? 'page' : undefined}
+            >
+              <Icon />
+              {label}
+              {key === 'pos' && prefillItems && prefillItems.length > 0 && (
+                <span className="ml-1 flex h-5 w-5 items-center justify-center rounded-full bg-primary-600 text-xs font-semibold text-white">
+                  {prefillItems.length}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* ── Content ── */}
+      <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+        {activeTab === 'pos' && (
+          <PurchaseOrdersSection
+            restaurantId={restaurantId}
+            prefillItems={prefillItems}
+          />
+        )}
+        {activeTab === 'suppliers' && (
+          <SuppliersSection restaurantId={restaurantId} />
+        )}
+      </div>
+    </div>
+  );
+}
