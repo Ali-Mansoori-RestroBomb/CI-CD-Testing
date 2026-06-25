@@ -281,3 +281,95 @@ describe('OrderSupplies — no emoji', () => {
     expect(emojiRe.test(document.body.textContent)).toBe(false);
   });
 });
+
+/* ─── WhatsApp helpers unit tests ────────────────────────────────────────── */
+
+import { normalizeWaPhone, buildPoWhatsAppText } from '../OrderSupplies.jsx';
+
+describe('normalizeWaPhone', () => {
+  it('strips country prefix and spaces from +91 number', () => {
+    expect(normalizeWaPhone('+91 98765 43210')).toBe('919876543210');
+  });
+
+  it('prepends 91 to bare 10-digit Indian number', () => {
+    expect(normalizeWaPhone('9876543210')).toBe('919876543210');
+  });
+
+  it('drops leading 0 and prepends 91 for 0-prefixed 10-digit number', () => {
+    expect(normalizeWaPhone('098765 43210')).toBe('919876543210');
+  });
+
+  it('keeps number as-is when already 11+ digits', () => {
+    expect(normalizeWaPhone('919876543210')).toBe('919876543210');
+  });
+
+  it('returns null for empty string', () => {
+    expect(normalizeWaPhone('')).toBeNull();
+  });
+
+  it('returns null for null/undefined', () => {
+    expect(normalizeWaPhone(null)).toBeNull();
+    expect(normalizeWaPhone(undefined)).toBeNull();
+  });
+
+  it('returns null for fewer than 10 usable digits', () => {
+    expect(normalizeWaPhone('12345')).toBeNull();
+  });
+});
+
+describe('OrderSupplies — WhatsApp link in PO list', () => {
+  it('renders a wa.me anchor for a PO whose supplier has a phone', async () => {
+    render(<OrderSupplies />);
+    await waitFor(() => expect(screen.getByText('PO-0001')).toBeDefined());
+
+    // PO-0001 maps to sup-1 (ABC Supplies, phone: 9999999999)
+    // normalizeWaPhone('9999999999') → '919999999999'
+    const links = document.querySelectorAll('a[href^="https://wa.me/"]');
+    expect(links.length).toBeGreaterThan(0);
+
+    const firstLink = links[0];
+    expect(firstLink.href).toContain('https://wa.me/919999999999');
+    // The encoded text must contain the item name and quantity
+    const decoded = decodeURIComponent(firstLink.href);
+    expect(decoded).toContain('Flour');
+    expect(decoded).toContain('10');
+  });
+
+  it('shows the disabled hint span (no wa.me anchor) when supplier has no phone', async () => {
+    // Override MOCK_SUPPLIERS to have sup-1 with no phone
+    mockAxiosGet.mockImplementation((url) => {
+      if (url.includes('purchase-orders'))
+        return Promise.resolve({
+          data: {
+            orders: [
+              {
+                _id: 'po-nophone',
+                poNumber: 'PO-NOPHONE',
+                status: 'draft',
+                supplierId: { _id: 'sup-nophone', name: 'No Phone Vendor' },
+                items: [{ ingredientId: { _id: 'ing-1', name: 'Flour' }, orderedQty: 3, unitCost: 10 }],
+                totalAmount: 30,
+              },
+            ],
+          },
+        });
+      if (url.includes('ingredients')) return Promise.resolve({ data: MOCK_INGREDIENTS });
+      if (url.includes('suppliers'))
+        return Promise.resolve({
+          data: [{ _id: 'sup-nophone', name: 'No Phone Vendor', contactName: '', phone: '', leadTimeDays: 1 }],
+        });
+      return Promise.resolve({ data: [] });
+    });
+
+    render(<OrderSupplies />);
+    await waitFor(() => expect(screen.getByText('PO-NOPHONE')).toBeDefined());
+
+    // No wa.me anchor should be rendered
+    const links = document.querySelectorAll('a[href^="https://wa.me/"]');
+    expect(links.length).toBe(0);
+
+    // The disabled hint span should be present with the correct title
+    const hint = document.querySelector('[title*="Add a phone number for No Phone Vendor"]');
+    expect(hint).not.toBeNull();
+  });
+});

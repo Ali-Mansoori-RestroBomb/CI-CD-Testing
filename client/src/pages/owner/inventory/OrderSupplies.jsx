@@ -34,6 +34,63 @@ import Input from '../../../components/ui/Input.jsx';
 import Card from '../../../components/ui/Card.jsx';
 import Badge from '../../../components/ui/Badge.jsx';
 
+/* ─── WhatsApp helpers ───────────────────────────────────────────────────── */
+
+/**
+ * Normalise a supplier phone number into the digit-only form wa.me expects.
+ *
+ * Rules (India-first app):
+ *  1. Strip everything that isn't a digit.
+ *  2. Drop a single leading '0' if present.
+ *  3. Exactly 10 digits remaining → prepend '91' (India country code).
+ *  4. 11+ digits → treat as already-international, keep as-is.
+ *  5. < 10 digits → return null (unusable).
+ *
+ * Returns a digit-only string (no '+', spaces, dashes) or null.
+ */
+export function normalizeWaPhone(raw) {
+  if (!raw) return null;
+  let digits = String(raw).replace(/\D/g, '');
+  // Drop a single leading zero (common Indian local format: 0XXXXXXXXXX)
+  if (digits.startsWith('0')) digits = digits.slice(1);
+  if (digits.length < 10) return null;
+  if (digits.length === 10) return '91' + digits;
+  return digits; // 11+ — assume country code present
+}
+
+/**
+ * Build the plain-text WhatsApp message for a purchase order.
+ *
+ * @param {object} po – the PO document from the API
+ * @param {object} supplier – matched supplier object (may be null)
+ * @param {Map}    ingredientsById – Map<_id, ingredient>
+ * @param {string} restaurantName
+ * @returns {string}
+ */
+export function buildPoWhatsAppText(po, supplier, ingredientsById, restaurantName) {
+  const greeting = supplier?.contactName || supplier?.name || 'there';
+  const poRef = po.poNumber ? ` ${po.poNumber}` : '';
+  const from = restaurantName || 'our kitchen';
+
+  const lines = (po.items || [])
+    .map((item) => {
+      const name =
+        item.ingredientName ||
+        ingredientsById.get(String(item.ingredientId?._id ?? item.ingredientId))?.name ||
+        'Item';
+      const unit =
+        ingredientsById.get(String(item.ingredientId?._id ?? item.ingredientId))?.unit || '';
+      return `- ${name} — ${item.orderedQty}${unit ? ' ' + unit : ''}`;
+    })
+    .join('\n');
+
+  const notesPart = po.notes ? `\nNote: ${po.notes}` : '';
+
+  return (
+    `Hello ${greeting},\n\nOrder${poRef} from ${from}:\n${lines}${notesPart}\n\nPlease confirm availability and delivery time. Thank you.`
+  );
+}
+
 /* ─── helpers ────────────────────────────────────────────────────────────── */
 
 const NUM_CLS =
@@ -116,6 +173,21 @@ function IconTruck() {
       <path d="M16 8h4l3 3v5h-7V8z" />
       <circle cx="5.5" cy="18.5" r="2.5" />
       <circle cx="18.5" cy="18.5" r="2.5" />
+    </svg>
+  );
+}
+
+/** Official WhatsApp brand glyph (path from WhatsApp SVG logo, simplified). */
+function IconWhatsApp({ className = 'h-3.5 w-3.5' }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413z" />
     </svg>
   );
 }
@@ -242,7 +314,7 @@ function SupplierDrawer({ open, onClose, title, children }) {
 
 /* ─── Purchase Orders section ─────────────────────────────────────────── */
 
-function PurchaseOrdersSection({ restaurantId, prefillItems }) {
+function PurchaseOrdersSection({ restaurantId, restaurantName, prefillItems }) {
   const [orders, setOrders] = useState([]);
   const [ingredients, setIngredients] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
@@ -521,64 +593,121 @@ function PurchaseOrdersSection({ restaurantId, prefillItems }) {
       {/* PO list */}
       <Card padding="none">
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-gray-200 bg-gray-50">
-                <th className="px-4 py-3 text-left font-medium text-gray-600">PO #</th>
-                <th className="px-4 py-3 text-left font-medium text-gray-600">Supplier</th>
-                <th className="px-4 py-3 text-left font-medium text-gray-600">Items</th>
-                <th className="px-4 py-3 text-left font-medium text-gray-600">Total</th>
-                <th className="px-4 py-3 text-left font-medium text-gray-600">Status</th>
-                <th className="px-4 py-3 text-left font-medium text-gray-600">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {orders.map((po) => (
-                <tr key={po._id} className="border-b border-gray-100 hover:bg-gray-50/50 transition-colors">
-                  <td className="px-4 py-3 font-medium text-gray-900">{po.poNumber}</td>
-                  <td className="px-4 py-3 text-gray-600">{po.supplierId?.name || '—'}</td>
-                  <td className="px-4 py-3 text-gray-600">{po.items?.length || 0}</td>
-                  <td className="px-4 py-3 font-medium tabular-nums">
-                    Rs{(po.totalAmount || 0).toLocaleString('en-IN')}
-                  </td>
-                  <td className="px-4 py-3">
-                    <Badge variant={STATUS_VARIANT[po.status] || 'neutral'}>{po.status}</Badge>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex gap-1">
-                      {po.status === 'draft' && (
-                        <Button variant="secondary" size="sm" onClick={() => markSent(po._id)}>
-                          Mark Sent
-                        </Button>
-                      )}
-                      {(po.status === 'sent' || po.status === 'partial') && (
-                        <Button size="sm" onClick={() => setReceiveTarget(po)}>
-                          Receive
-                        </Button>
-                      )}
-                      {po.status === 'draft' && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="text-red-600 hover:text-red-700"
-                          onClick={() => cancelPO(po._id)}
-                        >
-                          Cancel
-                        </Button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-              {orders.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-gray-400">
-                    No purchase orders yet — create one above.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+          {(() => {
+            // Build lookup maps once per render for WhatsApp link generation
+            const ingredientsById = new Map(ingredients.map((i) => [String(i._id), i]));
+            const suppliersById = new Map(suppliers.map((s) => [String(s._id), s]));
+            return (
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-gray-200 bg-gray-50">
+                    <th className="px-4 py-3 text-left font-medium text-gray-600">PO #</th>
+                    <th className="px-4 py-3 text-left font-medium text-gray-600">Supplier</th>
+                    <th className="px-4 py-3 text-left font-medium text-gray-600">Items</th>
+                    <th className="px-4 py-3 text-left font-medium text-gray-600">Total</th>
+                    <th className="px-4 py-3 text-left font-medium text-gray-600">Status</th>
+                    <th className="px-4 py-3 text-left font-medium text-gray-600">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {orders.map((po) => {
+                    // Resolve supplier: supplierId may be a populated object or a bare id string.
+                    // Always prefer the suppliers list entry so we get the phone field even
+                    // when supplierId is only partially populated (name only, no phone).
+                    const supplierId = po.supplierId?._id
+                      ? String(po.supplierId._id)
+                      : po.supplierId
+                      ? String(po.supplierId)
+                      : null;
+                    const supplierObj = supplierId
+                      ? suppliersById.get(supplierId) || (po.supplierId?.name ? po.supplierId : null)
+                      : null;
+
+                    // WhatsApp link
+                    const waPhone = supplierObj ? normalizeWaPhone(supplierObj.phone) : null;
+                    let waLink = null;
+                    let waDisabledReason = null;
+                    if (!supplierObj) {
+                      waDisabledReason = 'No supplier on this PO.';
+                    } else if (!waPhone) {
+                      waDisabledReason = `Add a phone number for ${supplierObj.name} to send on WhatsApp.`;
+                    } else {
+                      const text = buildPoWhatsAppText(po, supplierObj, ingredientsById, restaurantName);
+                      waLink = `https://wa.me/${waPhone}?text=${encodeURIComponent(text)}`;
+                    }
+
+                    return (
+                      <tr key={po._id} className="border-b border-gray-100 hover:bg-gray-50/50 transition-colors">
+                        <td className="px-4 py-3 font-medium text-gray-900">{po.poNumber}</td>
+                        <td className="px-4 py-3 text-gray-600">{po.supplierId?.name || '—'}</td>
+                        <td className="px-4 py-3 text-gray-600">{po.items?.length || 0}</td>
+                        <td className="px-4 py-3 font-medium tabular-nums">
+                          Rs{(po.totalAmount || 0).toLocaleString('en-IN')}
+                        </td>
+                        <td className="px-4 py-3">
+                          <Badge variant={STATUS_VARIANT[po.status] || 'neutral'}>{po.status}</Badge>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap gap-1">
+                            {po.status === 'draft' && (
+                              <Button variant="secondary" size="sm" onClick={() => markSent(po._id)}>
+                                Mark Sent
+                              </Button>
+                            )}
+                            {(po.status === 'sent' || po.status === 'partial') && (
+                              <Button size="sm" onClick={() => setReceiveTarget(po)}>
+                                Receive
+                              </Button>
+                            )}
+                            {po.status === 'draft' && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="text-red-600 hover:text-red-700"
+                                onClick={() => cancelPO(po._id)}
+                              >
+                                Cancel
+                              </Button>
+                            )}
+
+                            {/* WhatsApp send */}
+                            {waLink ? (
+                              <a
+                                href={waLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                aria-label={`Send PO ${po.poNumber} on WhatsApp`}
+                                className="inline-flex items-center gap-1.5 rounded-md border border-green-200 bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700 transition-colors hover:bg-green-100 hover:border-green-300 cursor-pointer focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-1"
+                              >
+                                <IconWhatsApp />
+                                Send on WhatsApp
+                              </a>
+                            ) : waDisabledReason ? (
+                              <span
+                                title={waDisabledReason}
+                                aria-label={waDisabledReason}
+                                className="inline-flex items-center gap-1.5 rounded-md border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs font-medium text-gray-400 opacity-50 cursor-not-allowed select-none"
+                              >
+                                <IconWhatsApp />
+                                Send on WhatsApp
+                              </span>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {orders.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-10 text-center text-gray-400">
+                        No purchase orders yet — create one above.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            );
+          })()}
         </div>
       </Card>
     </div>
@@ -901,6 +1030,7 @@ export default function OrderSupplies() {
         {activeTab === 'pos' && (
           <PurchaseOrdersSection
             restaurantId={restaurantId}
+            restaurantName={restaurant?.name}
             prefillItems={prefillItems}
           />
         )}
