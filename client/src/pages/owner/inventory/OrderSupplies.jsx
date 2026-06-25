@@ -860,7 +860,7 @@ export default function OrderSupplies() {
           subtitle="Manage purchase orders and suppliers"
           actions={
             <button
-              onClick={() => navigate(-1)}
+              onClick={() => navigate('/inventory')}
               className="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm font-medium text-gray-600 shadow-sm hover:bg-gray-50 cursor-pointer transition-colors"
               aria-label="Back"
             >

@@ -12,7 +12,7 @@
  *   keyboard Tab/Enter navigation, visible focus rings, sticky footer.
  */
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
@@ -362,7 +362,7 @@ export default function StockTakeToday() {
   const [submitError, setSubmitError] = useState('');
   const [brainMap, setBrainMap] = useState({});
 
-  const date = todayISO();
+  const [date] = useState(todayISO);
 
   // Use restaurantId from params, fall back to restaurant context
   const rid = restaurantId || restaurant?._id;

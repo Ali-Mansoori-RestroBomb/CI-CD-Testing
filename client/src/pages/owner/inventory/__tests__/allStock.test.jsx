@@ -37,11 +37,15 @@ vi.mock('../../../../api/inventory.js', () => ({
   adjustIngredientStock: (...args) => mockAdjustIngredientStock(...args),
 }));
 
-// Axios mock for the direct POST /inventory/ingredients and GET /inventory/suppliers calls
+// Axios mock for the direct POST /inventory/ingredients, GET /inventory/suppliers,
+// and GET /inventory/preparations?active=false calls
 const mockAxiosPost = vi.fn(() => Promise.resolve({ data: {} }));
 const mockAxiosGet = vi.fn((url) => {
   if (url.includes('/inventory/suppliers')) {
     return Promise.resolve({ data: [] });
+  }
+  if (url.includes('/inventory/preparations')) {
+    return Promise.resolve({ data: [MOCK_PREPARATION] });
   }
   return Promise.resolve({ data: [] });
 });
@@ -104,11 +108,12 @@ const MOCK_PREPARATION = {
 };
 
 /* ─── unified payload shape ──────────────────────────────────────────────── */
+/* Note: /inventory/unified does NOT return preparations; those come from a
+   separate GET /inventory/preparations?active=false call. */
 
 const MOCK_UNIFIED = {
   data: {
     ingredients: MOCK_INGREDIENTS,
-    preparations: [MOCK_PREPARATION],
   },
 };
 
@@ -125,6 +130,7 @@ beforeEach(() => {
   mockAxiosPost.mockResolvedValue({ data: { _id: 'ing-new' } });
   mockAxiosGet.mockImplementation((url) => {
     if (url.includes('/inventory/suppliers')) return Promise.resolve({ data: [] });
+    if (url.includes('/inventory/preparations')) return Promise.resolve({ data: [MOCK_PREPARATION] });
     return Promise.resolve({ data: [] });
   });
 });

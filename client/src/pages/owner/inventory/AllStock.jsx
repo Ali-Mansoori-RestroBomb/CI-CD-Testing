@@ -565,11 +565,12 @@ export default function AllStock() {
     Promise.all([
       getUnifiedInventory(restaurantId),
       axios.get(`/restaurants/${restaurantId}/inventory/suppliers`),
+      axios.get(`/restaurants/${restaurantId}/inventory/preparations?active=false`),
     ])
-      .then(([unifiedRes, supRes]) => {
+      .then(([unifiedRes, supRes, prepRes]) => {
         const data = unifiedRes?.data ?? {};
         setIngredients(Array.isArray(data.ingredients) ? data.ingredients : []);
-        setPreparations(Array.isArray(data.preparations) ? data.preparations : []);
+        setPreparations(Array.isArray(prepRes?.data) ? prepRes.data : []);
         setSuppliers(Array.isArray(supRes?.data) ? supRes.data : []);
       })
       .catch(() => setError('Failed to load inventory'))
