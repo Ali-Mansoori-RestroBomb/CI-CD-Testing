@@ -46,7 +46,11 @@ function fmtSigned(n, unit) {
 
 function downloadCsv(filename, rows, headers) {
   const esc = (v) => {
-    const s = v == null ? '' : String(v);
+    let s = v == null ? '' : String(v);
+    // CSV formula-injection guard (CWE-1236): a cell a spreadsheet would execute
+    // as a formula gets a leading single-quote. Skip genuine numbers (e.g. -5)
+    // so numeric columns stay numeric.
+    if (/^[=+@\t\r]/.test(s) || (s[0] === '-' && Number.isNaN(Number(s)))) s = `'${s}`;
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const body = [

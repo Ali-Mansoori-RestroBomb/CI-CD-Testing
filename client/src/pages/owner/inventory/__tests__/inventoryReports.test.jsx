@@ -191,6 +191,26 @@ describe('InventoryReports', () => {
     expect(() => fireEvent.click(csvBtn)).not.toThrow();
   });
 
+  it('CSV export neutralizes formula-injection in an item name (CWE-1236)', async () => {
+    mockGet.mockResolvedValue({
+      data: { ...MOCK_REPORT, rows: [{ name: '=cmd|"/c calc"!A1', unit: 'kg', opening: 1, purchased: 0, produced: 0, received: 0, consumed: 0, wasted: 0, adjusted: 0, closing: 1, liveStock: 1, variance: 0 }] },
+    });
+    const origBlob = global.Blob;
+    let csvBody = '';
+    global.Blob = vi.fn((parts) => { csvBody = (parts || []).join(''); return new origBlob(parts); });
+    try {
+      render(<InventoryReports />);
+      await waitFor(() => screen.getByText(/=cmd/));
+      fireEvent.click(screen.getByRole('button', { name: /export csv/i }));
+      // The malicious name must be neutralized with a leading quote so a
+      // spreadsheet does not execute it as a formula.
+      expect(csvBody).toMatch(/'=cmd/);
+      expect(csvBody).not.toMatch(/(^|,|")=cmd/);
+    } finally {
+      global.Blob = origBlob;
+    }
+  });
+
   it('shows a stock-value summary line when data is present', async () => {
     render(<InventoryReports />);
     await waitFor(() => screen.getByText('Tomato'));
