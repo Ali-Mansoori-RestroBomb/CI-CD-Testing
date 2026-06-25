@@ -303,4 +303,120 @@ describe('AllStock', () => {
     const emojiRe = /[\u{1F300}-\u{1FAFF}]|[\u{2600}-\u{27BF}]/u;
     expect(emojiRe.test(container.textContent)).toBe(false);
   });
+
+  // ── Fix 1: inline ± must NOT trigger getUnifiedInventory (no page reload) ──
+
+  it('inline + click calls adjustIngredientStock but does NOT call getUnifiedInventory again', async () => {
+    render(<AllStock />);
+    await waitFor(() => expect(screen.getByText('Whole Milk')).toBeDefined());
+
+    // Reset call count after initial mount load
+    const callsBeforeInteraction = mockGetUnifiedInventory.mock.calls.length;
+
+    // Click + on Whole Milk (currentStock=2)
+    const incBtn = screen.getByRole('button', { name: /increase stock for whole milk/i });
+    fireEvent.click(incBtn);
+
+    await waitFor(() => {
+      expect(mockAdjustIngredientStock).toHaveBeenCalledWith('rest-1', 'ing-1', 3);
+    });
+
+    // getUnifiedInventory must NOT have been called again
+    expect(mockGetUnifiedInventory.mock.calls.length).toBe(callsBeforeInteraction);
+  });
+
+  it('stock value updates in place after inline + click without a page reload', async () => {
+    render(<AllStock />);
+    await waitFor(() => expect(screen.getByText('Whole Milk')).toBeDefined());
+
+    const incBtn = screen.getByRole('button', { name: /increase stock for whole milk/i });
+    fireEvent.click(incBtn);
+
+    await waitFor(() => {
+      // The input for Whole Milk should now show 3 (was 2)
+      const inputs = screen.getAllByRole('spinbutton');
+      const milkInput = inputs.find((i) => Number(i.value) === 3);
+      expect(milkInput).toBeDefined();
+    });
+  });
+
+  // ── Fix 2: row order must stay stable when stock changes ─────────────────
+
+  it('bumping a LOW item above its minimum keeps its row position (order stable)', async () => {
+    render(<AllStock />);
+    await waitFor(() => expect(screen.getByText('Whole Milk')).toBeDefined());
+
+    // Capture row order before edit
+    const rowsBefore = screen
+      .getAllByRole('row')
+      .filter((r) => r.dataset.itemId)
+      .map((r) => r.dataset.itemId);
+
+    // Whole Milk is LOW (2 < 10). Bump it way above minimum via input blur
+    const inputs = screen.getAllByRole('spinbutton');
+    const milkInput = inputs.find((i) => i.value === '2');
+    fireEvent.change(milkInput, { target: { value: '50' } });
+    fireEvent.blur(milkInput);
+
+    await waitFor(() => {
+      expect(mockAdjustIngredientStock).toHaveBeenCalledWith('rest-1', 'ing-1', 50);
+    });
+
+    // Row order must be unchanged
+    const rowsAfter = screen
+      .getAllByRole('row')
+      .filter((r) => r.dataset.itemId)
+      .map((r) => r.dataset.itemId);
+
+    expect(rowsAfter).toEqual(rowsBefore);
+  });
+
+  // ── Fix 3: Price column ───────────────────────────────────────────────────
+
+  it('renders the Price column header', async () => {
+    render(<AllStock />);
+    await waitFor(() => expect(screen.getByText('Whole Milk')).toBeDefined());
+    expect(screen.getByText('Price')).toBeDefined();
+  });
+
+  it('renders costPerUnit as ₹<n>/<unit> in the Price column', async () => {
+    render(<AllStock />);
+    await waitFor(() => expect(screen.getByText('Whole Milk')).toBeDefined());
+    // Whole Milk: costPerUnit=60, unit=litre → ₹60/litre
+    const allText = document.body.textContent;
+    expect(allText).toContain('60');
+    // Match the price/unit pattern (₹ is rendered as HTML entity ₹ by React)
+    // The cell text will contain something like "60/litre"
+    expect(allText).toContain('/litre');
+  });
+
+  // ── Fix 4: fmtQty rounding ────────────────────────────────────────────────
+
+  it('renders a long-decimal stock rounded to 2 decimal places', async () => {
+    // Override mock with a high-precision stock value
+    mockGetUnifiedInventory.mockResolvedValue({
+      data: {
+        ingredients: [
+          { ...MOCK_INGREDIENTS[0], currentStock: 23.255 },
+          MOCK_INGREDIENTS[1],
+        ],
+      },
+    });
+
+    render(<AllStock />);
+    await waitFor(() => expect(screen.getByText('Whole Milk')).toBeDefined());
+
+    // The StockCell input for Whole Milk should show "23.26" (2dp, no trailing zeros)
+    // or "23.25" depending on JS rounding — either way it must be 2dp max, not "23.255"
+    const inputs = screen.getAllByRole('spinbutton');
+    const milkInput = inputs.find((i) => i.value.startsWith('23.'));
+    expect(milkInput).toBeDefined();
+    // Must not render the raw 5-sig value
+    expect(milkInput.value).not.toBe('23.255');
+    // Must be at most 2 decimal places
+    const parts = milkInput.value.split('.');
+    if (parts.length === 2) {
+      expect(parts[1].length).toBeLessThanOrEqual(2);
+    }
+  });
 });

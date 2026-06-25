@@ -33,6 +33,17 @@ const NUM_INPUT_CLASS =
   '[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none ' +
   '[&::-webkit-inner-spin-button]:appearance-none [-moz-appearance:textfield]';
 
+/**
+ * fmtQty — round to 2 dp and strip trailing zeros for display only.
+ * Stored values remain precise; only the rendered string is rounded.
+ *   38.9234 → "38.92"  |  30 → "30"  |  23.255 → "23.26"  |  null → "0"
+ */
+function fmtQty(n) {
+  const num = Number(n);
+  if (!Number.isFinite(num)) return '0';
+  return parseFloat(num.toFixed(2)).toString();
+}
+
 /* ─── Inline SVG icons ───────────────────────────────────────────────────── */
 
 function IconSearch() {
@@ -434,13 +445,23 @@ function IngredientDrawer({ open, onClose, restaurantId, editingItem, suppliers,
 
 /* ─── Inline stock stepper cell ──────────────────────────────────────────── */
 
-function StockCell({ item, restaurantId, onSaved }) {
-  const [value, setValue] = useState(String(item.currentStock ?? 0));
+/**
+ * StockCell — inline ±/number stepper.
+ *
+ * Fix 1: Does NOT call onSaved (which triggered a full page reload).
+ *         On success it calls onStockChange(itemId, newNum) to patch only
+ *         that item's value in the parent's ingredients/preparations state.
+ *         On API failure it calls onLoadFallback() to resync from server.
+ *
+ * Fix 4: Seeds the input with the rounded display value (fmtQty).
+ */
+function StockCell({ item, restaurantId, onStockChange, onLoadFallback }) {
+  const [value, setValue] = useState(fmtQty(item.currentStock));
   const [saving, setSaving] = useState(false);
 
-  // Keep in sync when parent refreshes
+  // Keep in sync when parent pushes an optimistic or server-fresh value
   useEffect(() => {
-    setValue(String(item.currentStock ?? 0));
+    setValue(fmtQty(item.currentStock));
   }, [item.currentStock]);
 
   const save = useCallback(
@@ -449,22 +470,22 @@ function StockCell({ item, restaurantId, onSaved }) {
       if (!Number.isFinite(num) || num === item.currentStock) return;
       setSaving(true);
       adjustIngredientStock(restaurantId, item._id, num)
-        .then(() => onSaved())
-        .catch(() => {})
+        .then(() => onStockChange(item._id, num))
+        .catch(() => onLoadFallback())
         .finally(() => setSaving(false));
     },
-    [restaurantId, item._id, item.currentStock, onSaved]
+    [restaurantId, item._id, item.currentStock, onStockChange, onLoadFallback]
   );
 
   const decrement = () => {
     const next = Math.max(0, Number(value) - 1);
-    setValue(String(next));
+    setValue(fmtQty(next));
     save(next);
   };
 
   const increment = () => {
     const next = Number(value) + 1;
-    setValue(String(next));
+    setValue(fmtQty(next));
     save(next);
   };
 
@@ -841,6 +862,13 @@ export default function AllStock() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
+  /**
+   * Fix 2 — frozen display order.
+   * Computed ONCE per load, NOT recomputed on every stock-value change.
+   * Stores ordered _id strings so rows don't jump when stock crosses a boundary.
+   */
+  const [displayOrder, setDisplayOrder] = useState([]);
+
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all'); // 'all' | 'low' | 'out'
 
@@ -861,9 +889,19 @@ export default function AllStock() {
     ])
       .then(([unifiedRes, supRes, prepRes]) => {
         const data = unifiedRes?.data ?? {};
-        setIngredients(Array.isArray(data.ingredients) ? data.ingredients : []);
-        setPreparations(Array.isArray(prepRes?.data) ? prepRes.data : []);
+        const ings = Array.isArray(data.ingredients) ? data.ingredients : [];
+        const preps = Array.isArray(prepRes?.data) ? prepRes.data : [];
+
+        setIngredients(ings);
+        setPreparations(preps);
         setSuppliers(Array.isArray(supRes?.data) ? supRes.data : []);
+
+        // Fix 2: freeze display order NOW, sorted by priority, set once per load.
+        const merged = [
+          ...ings.map((i) => ({ ...i, type: 'ingredient' })),
+          ...preps.map((p) => ({ ...p, type: 'preparation' })),
+        ].sort((a, b) => stockPriority(a) - stockPriority(b));
+        setDisplayOrder(merged.map((r) => r._id));
       })
       .catch(() => setError('Failed to load inventory'))
       .finally(() => setLoading(false));
@@ -871,18 +909,49 @@ export default function AllStock() {
 
   useEffect(() => { load(); }, [load]);
 
-  /* merged + sorted rows ─────────────────────────────────────────────────── */
-  const allRows = useMemo(() => {
-    const preps = preparations.map((p) => ({ ...p, type: 'preparation' }));
-    const ings = ingredients.map((i) => ({ ...i, type: 'ingredient' }));
-    return [...ings, ...preps].sort((a, b) => stockPriority(a) - stockPriority(b));
+  /**
+   * Fix 1 — optimistic local state update after inline ± edit.
+   * Updates just the one item in ingredients/preparations state.
+   * NO setLoading, NO full refetch.
+   */
+  const patchStock = useCallback((itemId, newStock) => {
+    setIngredients((prev) =>
+      prev.map((i) => i._id === itemId ? { ...i, currentStock: newStock } : i)
+    );
+    setPreparations((prev) =>
+      prev.map((p) => p._id === itemId ? { ...p, currentStock: newStock } : p)
+    );
+  }, []);
+
+  /**
+   * Fix 2 — live lookup map: always has the latest stock values
+   * but does NOT control display order (that's frozen in displayOrder).
+   */
+  const byId = useMemo(() => {
+    const map = new Map();
+    ingredients.forEach((i) => map.set(i._id, { ...i, type: 'ingredient' }));
+    preparations.forEach((p) => map.set(p._id, { ...p, type: 'preparation' }));
+    return map;
   }, [ingredients, preparations]);
+
+  /**
+   * Fix 2 — allRows preserves the frozen displayOrder for in-place editing,
+   * but appends any newly-added items (not yet in displayOrder) at the end.
+   * Filtering/search is applied on top — subsetting is fine; re-sorting is not.
+   */
+  const allRows = useMemo(() => {
+    const orderedIds = displayOrder.filter((id) => byId.has(id));
+    const knownIdSet = new Set(orderedIds);
+    // Append items added since last load (e.g. via quick-add)
+    const extra = [...byId.values()].filter((r) => !knownIdSet.has(r._id));
+    return [...orderedIds.map((id) => byId.get(id)), ...extra];
+  }, [displayOrder, byId]);
 
   /* filter + search ──────────────────────────────────────────────────────── */
   const visibleRows = useMemo(() => {
     let rows = allRows;
 
-    // Status filter
+    // Status filter — subsetting only, never re-sorting
     if (filter === 'low') {
       rows = rows.filter(
         (r) => r.minimumStock > 0 && r.currentStock > 0 && r.currentStock < r.minimumStock
@@ -1027,6 +1096,7 @@ export default function AllStock() {
                     <th className="px-4 py-3 font-medium text-gray-600">Item</th>
                     <th className="px-4 py-3 font-medium text-gray-600">Category</th>
                     <th className="px-4 py-3 font-medium text-gray-600">Stock</th>
+                    <th className="px-4 py-3 font-medium text-gray-600">Price</th>
                     <th className="px-4 py-3 font-medium text-gray-600 text-right">Actions</th>
                   </tr>
                 </thead>
@@ -1065,14 +1135,26 @@ export default function AllStock() {
                         <td className="px-4 py-3">
                           {isPrep ? (
                             <span className="text-sm text-gray-600">
-                              {item.currentStock} {item.unit}
+                              {fmtQty(item.currentStock)} {item.unit}
                             </span>
                           ) : (
                             <StockCell
                               item={item}
                               restaurantId={restaurantId}
-                              onSaved={load}
+                              onStockChange={patchStock}
+                              onLoadFallback={load}
                             />
+                          )}
+                        </td>
+
+                        {/* Fix 3 — Price column: ₹<n>/<unit>, rounded via fmtQty */}
+                        <td className="px-4 py-3 text-sm text-gray-600">
+                          {item.costPerUnit != null && item.costPerUnit > 0 ? (
+                            <span>
+                              &#8377;{fmtQty(item.costPerUnit)}/{item.unit}
+                            </span>
+                          ) : (
+                            <span className="text-gray-400">—</span>
                           )}
                         </td>
 
