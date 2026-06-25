@@ -654,3 +654,207 @@ describe('OrderSupplies — Feature C: post-create WhatsApp CTA banner', () => {
     expect(links.length).toBe(0);
   });
 });
+
+/* ─── groupPrefillBySupplier unit tests ──────────────────────────────────── */
+
+import { groupPrefillBySupplier } from '../OrderSupplies.jsx';
+
+describe('groupPrefillBySupplier', () => {
+  const ingredientsForGroup = [
+    { _id: 'ing-a', name: 'Tomatoes', unit: 'kg', supplierId: { _id: 'sup-a', name: 'Supplier A' } },
+    { _id: 'ing-b', name: 'Cheese', unit: 'kg', supplierId: 'sup-b' },
+    { _id: 'ing-c', name: 'Basil', unit: 'g', supplierId: null },
+  ];
+  const suppliersForGroup = [
+    { _id: 'sup-a', name: 'Supplier A' },
+    { _id: 'sup-b', name: 'Supplier B' },
+  ];
+
+  it('groups items into one group per unique supplier + one no-supplier group', () => {
+    const prefill = [
+      { ingredientId: 'ing-a', name: 'Tomatoes', qty: 5 },
+      { ingredientId: 'ing-b', name: 'Cheese', qty: 2 },
+      { ingredientId: 'ing-c', name: 'Basil', qty: 10 },
+    ];
+    const groups = groupPrefillBySupplier(prefill, ingredientsForGroup, suppliersForGroup);
+    expect(groups).toHaveLength(3);
+
+    const supAGroup = groups.find((g) => g.supplierId === 'sup-a');
+    const supBGroup = groups.find((g) => g.supplierId === 'sup-b');
+    const noSupGroup = groups.find((g) => g.supplierId === null);
+
+    expect(supAGroup).toBeDefined();
+    expect(supAGroup.supplierName).toBe('Supplier A');
+    expect(supAGroup.items).toHaveLength(1);
+    expect(supAGroup.items[0].name).toBe('Tomatoes');
+
+    expect(supBGroup).toBeDefined();
+    expect(supBGroup.supplierName).toBe('Supplier B');
+    expect(supBGroup.items).toHaveLength(1);
+    expect(supBGroup.items[0].name).toBe('Cheese');
+
+    expect(noSupGroup).toBeDefined();
+    expect(noSupGroup.supplierName).toBe('No supplier');
+    expect(noSupGroup.items).toHaveLength(1);
+    expect(noSupGroup.items[0].name).toBe('Basil');
+  });
+
+  it('puts items with unrecognised ingredientId into the no-supplier group', () => {
+    const prefill = [{ ingredientId: 'ing-unknown', name: 'Mystery', qty: 1 }];
+    const groups = groupPrefillBySupplier(prefill, ingredientsForGroup, suppliersForGroup);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].supplierId).toBeNull();
+    expect(groups[0].items[0].name).toBe('Mystery');
+  });
+
+  it('returns a single group when all items share one supplier', () => {
+    const prefill = [
+      { ingredientId: 'ing-a', name: 'Tomatoes', qty: 3 },
+    ];
+    const groups = groupPrefillBySupplier(prefill, ingredientsForGroup, suppliersForGroup);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].supplierId).toBe('sup-a');
+  });
+
+  it('places the null (no-supplier) group last', () => {
+    const prefill = [
+      { ingredientId: 'ing-c', name: 'Basil', qty: 1 },
+      { ingredientId: 'ing-a', name: 'Tomatoes', qty: 2 },
+    ];
+    const groups = groupPrefillBySupplier(prefill, ingredientsForGroup, suppliersForGroup);
+    expect(groups[groups.length - 1].supplierId).toBeNull();
+  });
+});
+
+/* ─── Batch draft panel (prefill grouped by supplier) ────────────────────── */
+
+describe('OrderSupplies — batch draft panel (prefill grouped by supplier)', () => {
+  function setupMultiSupplierMocks() {
+    mockAxiosGet.mockImplementation((url) => {
+      if (url.includes('purchase-orders')) return Promise.resolve({ data: { orders: [] } });
+      if (url.includes('ingredients'))
+        return Promise.resolve({
+          data: [
+            { _id: 'ing-a', name: 'Tomatoes', unit: 'kg', supplierId: { _id: 'sup-a', name: 'Supplier A' } },
+            { _id: 'ing-b', name: 'Cheese', unit: 'kg', supplierId: 'sup-b' },
+            { _id: 'ing-c', name: 'Basil', unit: 'g', supplierId: null },
+          ],
+        });
+      if (url.includes('suppliers'))
+        return Promise.resolve({
+          data: [
+            { _id: 'sup-a', name: 'Supplier A', phone: '9111111111', leadTimeDays: 1 },
+            { _id: 'sup-b', name: 'Supplier B', phone: '9222222222', leadTimeDays: 2 },
+          ],
+        });
+      return Promise.resolve({ data: [] });
+    });
+    mockAxiosPost.mockResolvedValue({ data: { order: { _id: 'po-new', poNumber: 'PO-NEW', status: 'draft', items: [] } } });
+  }
+
+  it('renders 3 cards when prefillItems span supplier A, supplier B, and no-supplier', async () => {
+    setupMultiSupplierMocks();
+    mockLocationState = {
+      prefillItems: [
+        { ingredientId: 'ing-a', name: 'Tomatoes', qty: 5 },
+        { ingredientId: 'ing-b', name: 'Cheese', qty: 2 },
+        { ingredientId: 'ing-c', name: 'Basil', qty: 10 },
+      ],
+    };
+
+    render(<OrderSupplies />);
+
+    // Wait for batch panel to appear
+    await waitFor(() => {
+      expect(screen.getByText('Supplier A')).toBeDefined();
+    });
+    expect(screen.getByText('Supplier B')).toBeDefined();
+    // No-supplier card
+    expect(screen.getByText('No supplier')).toBeDefined();
+  });
+
+  it('POSTs 3 purchase orders when "Create all" is clicked; A+B include supplierId, no-supplier does not', async () => {
+    setupMultiSupplierMocks();
+    mockLocationState = {
+      prefillItems: [
+        { ingredientId: 'ing-a', name: 'Tomatoes', qty: 5 },
+        { ingredientId: 'ing-b', name: 'Cheese', qty: 2 },
+        { ingredientId: 'ing-c', name: 'Basil', qty: 10 },
+      ],
+    };
+
+    render(<OrderSupplies />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Supplier A')).toBeDefined();
+    });
+
+    const createAllBtn = screen.getByRole('button', { name: /create all/i });
+    fireEvent.click(createAllBtn);
+
+    await waitFor(() => {
+      expect(mockAxiosPost).toHaveBeenCalledTimes(3);
+    });
+
+    const calls = mockAxiosPost.mock.calls.filter((c) =>
+      c[0].includes('/inventory/purchase-orders')
+    );
+    expect(calls).toHaveLength(3);
+
+    // Supplier A call must have supplierId: 'sup-a' and Tomatoes
+    const callA = calls.find((c) => c[1].supplierId === 'sup-a');
+    expect(callA).toBeDefined();
+    expect(callA[1].items).toEqual(
+      expect.arrayContaining([expect.objectContaining({ ingredientId: 'ing-a' })])
+    );
+
+    // Supplier B call must have supplierId: 'sup-b' and Cheese
+    const callB = calls.find((c) => c[1].supplierId === 'sup-b');
+    expect(callB).toBeDefined();
+    expect(callB[1].items).toEqual(
+      expect.arrayContaining([expect.objectContaining({ ingredientId: 'ing-b' })])
+    );
+
+    // No-supplier call must NOT have supplierId
+    const callNoSup = calls.find((c) => !c[1].supplierId);
+    expect(callNoSup).toBeDefined();
+    expect(callNoSup[1].items).toEqual(
+      expect.arrayContaining([expect.objectContaining({ ingredientId: 'ing-c' })])
+    );
+  });
+
+  it('editing a qty before clicking Create PO is reflected in the POSTed orderedQty', async () => {
+    setupMultiSupplierMocks();
+    mockLocationState = {
+      prefillItems: [
+        { ingredientId: 'ing-a', name: 'Tomatoes', qty: 5 },
+      ],
+    };
+
+    render(<OrderSupplies />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Supplier A')).toBeDefined();
+    });
+
+    // Find the qty input for Tomatoes and change it to 99
+    const qtyInput = screen.getByLabelText(/Quantity for Tomatoes/i);
+    fireEvent.change(qtyInput, { target: { value: '99' } });
+
+    // Click the "Create PO" button for Supplier A's card
+    const createPoBtn = screen.getByRole('button', { name: /Create PO for Supplier A/i });
+    fireEvent.click(createPoBtn);
+
+    await waitFor(() => {
+      expect(mockAxiosPost).toHaveBeenCalledWith(
+        expect.stringContaining('/inventory/purchase-orders'),
+        expect.objectContaining({
+          supplierId: 'sup-a',
+          items: expect.arrayContaining([
+            expect.objectContaining({ ingredientId: 'ing-a', orderedQty: 99 }),
+          ]),
+        })
+      );
+    });
+  });
+});

@@ -25,7 +25,7 @@
  *   DELETE /restaurants/:rid/inventory/suppliers/:id     → delete supplier
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import axios from '../../../api/axiosInstance.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
@@ -192,6 +192,332 @@ function IconWhatsApp({ className = 'h-3.5 w-3.5' }) {
   );
 }
 
+/* ─── groupPrefillBySupplier ─────────────────────────────────────────────
+ *
+ * Given:
+ *   prefillItems  [{ ingredientId, name, qty }]
+ *   ingredients   full list from API (each may have supplierId as populated object or bare string)
+ *   suppliers     full list from API
+ *
+ * Returns an array of group objects — one per unique supplier (plus one for
+ * items with no supplier):
+ *   { supplierId: string|null, supplierName: string, items: [{ ingredientId, name, unit, qty }] }
+ *
+ * Items whose ingredient is not found in the ingredients list are placed in
+ * the null (No supplier) group.
+ * ─────────────────────────────────────────────────────────────────────────── */
+
+export function groupPrefillBySupplier(prefillItems, ingredients, suppliers) {
+  // Build lookup: ingredientId → ingredient record
+  const ingById = new Map(ingredients.map((i) => [String(i._id), i]));
+  // Build lookup: supplierId → supplier record
+  const supById = new Map(suppliers.map((s) => [String(s._id), s]));
+
+  // Map: supplierId-or-null → { supplierId, supplierName, items[] }
+  const groups = new Map();
+
+  for (const p of prefillItems) {
+    const ing = ingById.get(String(p.ingredientId));
+    // Resolve supplierId: prefer populated _id, else bare string, else null
+    const rawSid = ing?.supplierId?._id ?? ing?.supplierId ?? null;
+    const sidKey = rawSid ? String(rawSid) : null;
+    const supplierObj = sidKey ? supById.get(sidKey) ?? null : null;
+
+    if (!groups.has(sidKey)) {
+      groups.set(sidKey, {
+        supplierId: sidKey,
+        supplierName: supplierObj?.name ?? 'No supplier',
+        items: [],
+      });
+    }
+    groups.get(sidKey).items.push({
+      ingredientId: p.ingredientId,
+      name: p.name ?? ing?.name ?? p.ingredientId,
+      unit: ing?.unit ?? '',
+      qty: String(p.qty ?? ''),
+    });
+  }
+
+  // Sort: named suppliers first, null group last
+  const arr = Array.from(groups.values());
+  arr.sort((a, b) => {
+    if (a.supplierId === null) return 1;
+    if (b.supplierId === null) return -1;
+    return a.supplierName.localeCompare(b.supplierName);
+  });
+  return arr;
+}
+
+/* ─── BatchDraftPanel ─────────────────────────────────────────────────────
+ *
+ * Renders one card per supplier group when the user arrives from Restock
+ * via prefillItems. Each card has editable qty + remove-row + Create PO.
+ * A "Create all" button at the top runs each group's POST sequentially.
+ *
+ * Props:
+ *   groups        – initial array from groupPrefillBySupplier (must not change)
+ *   restaurantId  – string
+ *   restaurantName – string (for WhatsApp text)
+ *   ingredients   – full ingredient list (for unit lookup)
+ *   suppliers     – full supplier list (for WhatsApp)
+ *   onAllDone     – called after all groups in a "Create all" are done
+ *   onGroupDone   – called after a single group's PO is created; (createdPo) =>
+ *   onClose       – called when user dismisses (no more groups pending)
+ *   setError      – bubble errors up to parent
+ * ─────────────────────────────────────────────────────────────────────────── */
+
+function BatchDraftPanel({
+  groups: initialGroups,
+  restaurantId,
+  restaurantName,
+  ingredients,
+  suppliers,
+  onGroupDone,
+  onAllDone,
+  onClose,
+  setError,
+}) {
+  // Local state: mutable per-group data (editable qty / removed rows)
+  const [groupStates, setGroupStates] = useState(() =>
+    initialGroups.map((g) => ({
+      ...g,
+      notes: '',
+      items: g.items.map((it) => ({ ...it })),
+      done: false,
+      creating: false,
+    }))
+  );
+
+  const pendingGroups = groupStates.filter((g) => !g.done);
+
+  // Update a row qty within a group
+  const setQty = (gIdx, iIdx, val) => {
+    setGroupStates((prev) => {
+      const next = prev.map((g, gi) =>
+        gi !== gIdx
+          ? g
+          : {
+              ...g,
+              items: g.items.map((it, ii) => (ii !== iIdx ? it : { ...it, qty: val })),
+            }
+      );
+      return next;
+    });
+  };
+
+  // Remove a row from a group
+  const removeRow = (gIdx, iIdx) => {
+    setGroupStates((prev) => {
+      const next = prev.map((g, gi) =>
+        gi !== gIdx
+          ? g
+          : { ...g, items: g.items.filter((_, ii) => ii !== iIdx) }
+      );
+      return next;
+    });
+  };
+
+  const setNotes = (gIdx, val) => {
+    setGroupStates((prev) =>
+      prev.map((g, gi) => (gi !== gIdx ? g : { ...g, notes: val }))
+    );
+  };
+
+  // Create a single group's PO
+  const createGroup = async (gIdx) => {
+    const g = groupStates[gIdx];
+    if (g.creating || g.done) return;
+
+    setGroupStates((prev) =>
+      prev.map((x, i) => (i === gIdx ? { ...x, creating: true } : x))
+    );
+
+    const payload = {
+      notes: g.notes,
+      items: g.items
+        .filter((it) => it.ingredientId)
+        .map((it) => ({
+          ingredientId: it.ingredientId,
+          ingredientName: it.name || '',
+          orderedQty: Number(it.qty) || 0,
+        })),
+    };
+    // Only include supplierId if the group has one
+    if (g.supplierId) payload.supplierId = g.supplierId;
+
+    try {
+      const res = await axios.post(
+        `/restaurants/${restaurantId}/inventory/purchase-orders`,
+        payload
+      );
+      const createdPo = res.data?.order || res.data;
+      setGroupStates((prev) =>
+        prev.map((x, i) => (i === gIdx ? { ...x, done: true, creating: false } : x))
+      );
+      if (onGroupDone) onGroupDone(createdPo, g.supplierId);
+    } catch (err) {
+      setGroupStates((prev) =>
+        prev.map((x, i) => (i === gIdx ? { ...x, creating: false } : x))
+      );
+      if (setError) setError(err.response?.data?.error || 'Failed to create purchase order');
+    }
+  };
+
+  // Create all remaining groups sequentially
+  const createAll = async () => {
+    for (let i = 0; i < groupStates.length; i++) {
+      if (!groupStates[i].done) await createGroup(i);
+    }
+    if (onAllDone) onAllDone();
+  };
+
+  const allDone = groupStates.every((g) => g.done);
+
+  // If all done, auto-dismiss panel
+  useEffect(() => {
+    if (allDone && groupStates.length > 0) {
+      onClose?.();
+    }
+  }, [allDone]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (pendingGroups.length === 0) return null;
+
+  return (
+    <div className="space-y-4">
+      {/* Panel header */}
+      <div className="flex items-center justify-between rounded-lg border border-orange-200 bg-orange-50 px-4 py-3">
+        <div className="flex items-center gap-2 text-sm text-orange-800">
+          <IconTruck />
+          <span>
+            <span className="font-semibold">
+              Create {pendingGroups.length} purchase order{pendingGroups.length !== 1 ? 's' : ''}
+            </span>
+            {' '}— grouped by supplier from Restock
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          {pendingGroups.length > 1 && (
+            <button
+              type="button"
+              onClick={createAll}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-orange-300 bg-white px-3 py-1.5 text-xs font-medium text-orange-700 shadow-sm transition-colors hover:bg-orange-100 cursor-pointer focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-offset-1"
+            >
+              Create all
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded p-1 text-orange-600 hover:text-orange-800 cursor-pointer"
+            aria-label="Dismiss batch panel"
+          >
+            <IconX />
+          </button>
+        </div>
+      </div>
+
+      {/* One card per group */}
+      {groupStates.map((g, gIdx) => {
+        if (g.done) return null;
+        const isNoSupplier = g.supplierId === null;
+        return (
+          <Card key={g.supplierId ?? '__no_supplier__'}>
+            {/* Card header */}
+            <div className="mb-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div
+                  className={`flex h-7 w-7 items-center justify-center rounded-md ${
+                    isNoSupplier
+                      ? 'bg-gray-100 text-gray-400'
+                      : 'bg-primary-50 text-primary-600'
+                  }`}
+                >
+                  <IconUsers />
+                </div>
+                <div>
+                  <div className="text-sm font-semibold text-gray-900">
+                    {isNoSupplier ? (
+                      <span className="italic text-gray-500">No supplier</span>
+                    ) : (
+                      g.supplierName
+                    )}
+                  </div>
+                  <div className="text-xs text-gray-400">
+                    {g.items.length} item{g.items.length !== 1 ? 's' : ''}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={g.creating}
+                onClick={() => createGroup(gIdx)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-1
+                  ${g.creating
+                    ? 'border-gray-200 bg-gray-50 text-gray-400 cursor-not-allowed opacity-60'
+                    : 'border-primary-300 bg-primary-50 text-primary-700 hover:bg-primary-100 cursor-pointer'
+                  }`}
+                aria-label={`Create PO for ${g.supplierName}`}
+              >
+                {g.creating ? 'Creating…' : 'Create PO'}
+              </button>
+            </div>
+
+            {/* Editable item rows */}
+            <div className="space-y-1.5 mb-3">
+              {g.items.length === 0 && (
+                <div className="rounded-md border border-dashed border-gray-200 py-3 text-center text-xs text-gray-400">
+                  All items removed — this PO will be empty.
+                </div>
+              )}
+              {g.items.map((it, iIdx) => (
+                <div
+                  key={`${gIdx}-${iIdx}`}
+                  className="flex items-center gap-2 rounded-md border border-gray-100 bg-gray-50 px-2.5 py-1.5"
+                >
+                  <span className="flex-1 text-sm text-gray-700">{it.name}</span>
+                  {it.unit && (
+                    <span className="w-10 shrink-0 text-right text-xs text-gray-400">{it.unit}</span>
+                  )}
+                  <Input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={it.qty}
+                    onChange={(e) => setQty(gIdx, iIdx, e.target.value)}
+                    placeholder="Qty"
+                    className={`w-20 shrink-0 ${NUM_CLS}`}
+                    aria-label={`Quantity for ${it.name}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeRow(gIdx, iIdx)}
+                    className="shrink-0 rounded p-0.5 text-gray-400 hover:text-red-600 cursor-pointer"
+                    aria-label={`Remove ${it.name}`}
+                  >
+                    <IconX />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {/* Notes field */}
+            <div>
+              <label className="mb-1 block text-xs font-medium text-gray-500">
+                Note (optional)
+              </label>
+              <Input
+                value={g.notes}
+                onChange={(e) => setNotes(gIdx, e.target.value)}
+                placeholder="e.g. urgent, deliver by Friday"
+              />
+            </div>
+          </Card>
+        );
+      })}
+    </div>
+  );
+}
+
 /* ─── PageHeader inline (reuse pattern from other inventory pages) ─────── */
 
 function PageHeader({ title, subtitle, actions }) {
@@ -324,6 +650,10 @@ function PurchaseOrdersSection({ restaurantId, restaurantName, prefillItems }) {
   const [form, setForm] = useState({ supplierId: '', items: [], notes: '' });
   const [receiveTarget, setReceiveTarget] = useState(null);
 
+  // Batch panel state — computed once after ingredients+suppliers load when prefillItems is present
+  const [batchGroups, setBatchGroups] = useState(null); // null = not active, [] = dismissed
+  const batchInitialised = useRef(false);
+
   const fetchAll = useCallback(() => {
     if (!restaurantId) return;
     setLoading(true);
@@ -343,22 +673,27 @@ function PurchaseOrdersSection({ restaurantId, restaurantName, prefillItems }) {
 
   useEffect(() => { fetchAll(); }, [fetchAll]);
 
-  // Prefill from Restock → auto-open create form
+  // Prefill from Restock → grouped batch panel (runs once after first load)
   useEffect(() => {
-    if (prefillItems && prefillItems.length > 0) {
-      setForm({
-        supplierId: '',
-        notes: '',
-        items: prefillItems.map((p) => ({
-          ingredientId: p.ingredientId,
-          ingredientName: p.name,
-          orderedQty: String(p.qty ?? ''),
-          unitCost: '',
-        })),
-      });
-      setShowForm(true);
+    if (
+      !batchInitialised.current &&
+      prefillItems &&
+      prefillItems.length > 0 &&
+      !loading &&
+      ingredients.length >= 0 // data is loaded (may be 0 ingredients)
+    ) {
+      batchInitialised.current = true;
+      const groups = groupPrefillBySupplier(prefillItems, ingredients, suppliers);
+      if (groups.length > 0) {
+        setBatchGroups(groups);
+        // Clear navigation state so a page refresh doesn't re-trigger
+        window.history.replaceState(
+          { ...window.history.state, usr: { ...window.history.state?.usr, prefillItems: undefined } },
+          ''
+        );
+      }
     }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [loading, ingredients, suppliers]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const resetForm = () => {
     setForm({ supplierId: '', items: [], notes: '' });
@@ -457,15 +792,24 @@ function PurchaseOrdersSection({ restaurantId, restaurantName, prefillItems }) {
         </div>
       )}
 
-      {/* Prefill notice */}
-      {prefillItems && prefillItems.length > 0 && showForm && (
-        <div className="flex items-center gap-2 rounded-lg border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-800">
-          <IconTruck />
-          <span>
-            <span className="font-medium">{prefillItems.length} item{prefillItems.length !== 1 ? 's' : ''}</span>
-            {' '}pre-filled from Restock. Set the supplier and review quantities below.
-          </span>
-        </div>
+      {/* Batch panel — prefill from Restock, grouped by supplier */}
+      {batchGroups && batchGroups.length > 0 && (
+        <BatchDraftPanel
+          groups={batchGroups}
+          restaurantId={restaurantId}
+          restaurantName={restaurantName}
+          ingredients={ingredients}
+          suppliers={suppliers}
+          onGroupDone={(createdPo, supplierId) => {
+            fetchAll();
+            if (createdPo && (createdPo._id || createdPo.poNumber)) {
+              setJustCreatedPo({ ...createdPo, supplierId: createdPo.supplierId ?? supplierId });
+            }
+          }}
+          onAllDone={fetchAll}
+          onClose={() => setBatchGroups(null)}
+          setError={setError}
+        />
       )}
 
       <div className="flex items-center justify-end">
