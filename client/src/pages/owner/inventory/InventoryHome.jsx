@@ -10,7 +10,7 @@
  * totalStockValue).  Each tile navigates to /inventory/<slug>.
  */
 import { useEffect, useState } from 'react';
-import { useNavigate, Outlet } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
 import InventoryTile from './InventoryTile.jsx';
@@ -230,9 +230,6 @@ export default function InventoryHome() {
           />
         </div>
       </section>
-
-      {/* Outlet for nested job screens (Task 2–8 land here) */}
-      <Outlet />
     </div>
   );
 }

@@ -143,19 +143,18 @@ function App() {
               <InventoryRouteGate
                 legacy={<InventoryPage />}
                 next={<UnifiedInventoryPage />}
-                home={<InventoryHome />}
+                home={<div className="inv-fade"><InventoryHome /></div>}
               />
             }
-          >
-            {/* Direction-D nested job screens (Tasks 2–8) */}
-            <Route path="take"    element={<StockTakeToday />} />
-            <Route path="stock"   element={<AllStock />} />
-            <Route path="restock" element={<Restock />} />
-            <Route path="order"   element={<OrderSupplies />} />
-            <Route path="recipes" element={<RecipesMixes />} />
-            <Route path="reports" element={<InventoryReports />} />
-            <Route path="waste"   element={<LogWaste />} />
-          </Route>
+          />
+          {/* Direction-D job screens — full-screen replacements (not nested under the home) */}
+          <Route path="inventory/take"    element={<div className="inv-fade"><StockTakeToday /></div>} />
+          <Route path="inventory/stock"   element={<div className="inv-fade"><AllStock /></div>} />
+          <Route path="inventory/restock" element={<div className="inv-fade"><Restock /></div>} />
+          <Route path="inventory/order"   element={<div className="inv-fade"><OrderSupplies /></div>} />
+          <Route path="inventory/recipes" element={<div className="inv-fade"><RecipesMixes /></div>} />
+          <Route path="inventory/reports" element={<div className="inv-fade"><InventoryReports /></div>} />
+          <Route path="inventory/waste"   element={<div className="inv-fade"><LogWaste /></div>} />
           <Route path="daily-stock" element={<InventoryRouteGate legacy={<InventoryPage />} next={<UnifiedInventoryPage />} legacyQuery="tab=daily-stock" newQuery="view=register" />} />
           <Route path="prep-today" element={<PrepToday />} />
           <Route path="shift-reports" element={<Navigate to="/reports/shifts" replace />} />
