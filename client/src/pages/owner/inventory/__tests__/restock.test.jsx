@@ -222,4 +222,70 @@ describe('Restock', () => {
     const emojiRe = /[\u{1F300}-\u{1FAFF}]|[\u{2600}-\u{27BF}]/u;
     expect(emojiRe.test(container.textContent)).toBe(false);
   });
+
+  // ── NEW: suggested order quantity tests ────────────────────────────────────
+
+  it('item with suggestedMinimumStock shows AI-tagged suggested order quantity', async () => {
+    render(<Restock />);
+    await waitFor(() => screen.getByText('Chicken Breast'));
+    // ITEM_LOW_WITH_SUGGESTION: suggestedMinimumStock=8, currentStock=2 → order qty = ceil(8-2) = 6
+    const bodyText = document.body.textContent;
+    expect(bodyText).toContain('Suggested order:');
+    expect(bodyText).toContain('6');
+    // AI indicator tooltip: check via title attribute on the span
+    const aiSpan = document.querySelector('[title="AI reorder level from your usage pattern"]');
+    expect(aiSpan).not.toBeNull();
+  });
+
+  it('item with only minimumStock shows suggested order quantity WITHOUT AI tag', async () => {
+    render(<Restock />);
+    await waitFor(() => screen.getByText('Rock Salt'));
+    // ITEM_LOW_NO_SUGGESTION: minimumStock=500, currentStock=100 → qty = 400, no AI
+    const bodyText = document.body.textContent;
+    expect(bodyText).toContain('400');
+    // No AI tooltip for this item
+    const aiSpans = document.querySelectorAll('[title="AI reorder level from your usage pattern"]');
+    // Only one AI-tagged item (Chicken Breast), not Rock Salt
+    expect(aiSpans.length).toBe(1);
+  });
+
+  it('item with no par at all shows "Set a reorder level" hint, not a fabricated qty', async () => {
+    // Item is OUT (currentStock=0 → qualifies) but has NO minimumStock and NO suggestedMinimumStock
+    const ITEM_NO_PAR = {
+      _id: 'ing-4',
+      name: 'Basil Leaves',
+      unit: 'g',
+      currentStock: 0,
+      minimumStock: 0,
+      suggestedMinimumStock: null,
+    };
+    mockGetUnifiedInventory.mockResolvedValueOnce({
+      data: {
+        ingredients: [ITEM_NO_PAR],
+        preparations: [],
+        summary: { belowPar: 1, expiring: 0 },
+      },
+    });
+    render(<Restock />);
+    await waitFor(() => screen.getByText('Basil Leaves'));
+    const bodyText = document.body.textContent;
+    // Should show the hint, not a concrete number
+    expect(bodyText).toContain('Set a reorder level');
+    // No "Suggested order:" with a number should appear
+    expect(bodyText).not.toContain('Suggested order:');
+  });
+
+  it('Start order prefills suggestedOrderQty (not deficit) for a brain-suggested item', async () => {
+    render(<Restock />);
+    await waitFor(() => screen.getByText('Chicken Breast'));
+
+    fireEvent.click(screen.getByRole('button', { name: /start order/i }));
+
+    const call = mockNavigate.mock.calls[0];
+    const prefillItems = call[1].state.prefillItems;
+
+    // ITEM_LOW_WITH_SUGGESTION: suggestedMinimumStock=8, currentStock=2 → qty=6
+    const chickenItem = prefillItems.find((i) => i.ingredientId === 'ing-2');
+    expect(chickenItem.qty).toBe(6);
+  });
 });

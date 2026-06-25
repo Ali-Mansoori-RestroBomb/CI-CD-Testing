@@ -117,6 +117,15 @@ function IconSpark() {
   );
 }
 
+function IconBrain() {
+  return (
+    <svg className="h-3.5 w-3.5 text-violet-400" fill="none" viewBox="0 0 24 24"
+      stroke="currentColor" strokeWidth={1.8} aria-hidden>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
+    </svg>
+  );
+}
+
 /* ─── Helpers ────────────────────────────────────────────────────────────── */
 
 function daysUntilExpiry(dateStr) {
@@ -145,6 +154,26 @@ function deficit(item) {
   return Math.max(par - item.currentStock, 1);
 }
 
+/**
+ * Compute suggested order quantity.
+ * target = brain's learned reorder LEVEL (suggestedMinimumStock) when present,
+ *          else the owner's manual par (minimumStock).
+ * Suggested order qty = how much to buy to restore stock up to that level.
+ * Returns { suggestedOrderQty, fromBrain, hasTarget }.
+ */
+function suggestedOrder(item) {
+  const hasBrain = item.suggestedMinimumStock != null && item.suggestedMinimumStock > 0;
+  const hasManualPar = item.minimumStock > 0;
+  const target = hasBrain
+    ? item.suggestedMinimumStock
+    : (item.minimumStock || 0);
+  const hasTarget = target > 0;
+  const suggestedOrderQty = hasTarget
+    ? Math.max(0, Math.ceil(target - (item.currentStock || 0)))
+    : 0;
+  return { suggestedOrderQty, fromBrain: hasBrain, hasTarget };
+}
+
 /* ─── Sub-components ─────────────────────────────────────────────────────── */
 
 function BelowParRow({ item, onAcceptPar, acceptingId }) {
@@ -152,6 +181,7 @@ function BelowParRow({ item, onAcceptPar, acceptingId }) {
   const def = deficit(item);
   const hasSuggestion = !!item.suggestedMinimumStock;
   const isAccepting = acceptingId === item._id;
+  const { suggestedOrderQty, fromBrain, hasTarget } = suggestedOrder(item);
 
   return (
     <div
@@ -191,6 +221,45 @@ function BelowParRow({ item, onAcceptPar, acceptingId }) {
             {def} {item.unit}
           </span>
         </div>
+      </div>
+
+      {/* Suggested order quantity */}
+      <div className="flex flex-col items-start leading-tight min-w-0">
+        {hasTarget && suggestedOrderQty > 0 ? (
+          fromBrain ? (
+            /* AI-derived: violet brain icon + tooltip */
+            <span
+              className="inline-flex items-center gap-1 text-xs text-violet-500"
+              title="AI reorder level from your usage pattern"
+              data-testid={`suggested-order-${item._id}`}
+            >
+              <IconBrain />
+              <span>
+                Suggested order:{' '}
+                <strong className="tabular-nums">
+                  {suggestedOrderQty} {item.unit}
+                </strong>
+              </span>
+            </span>
+          ) : (
+            /* Manual par: plain, no AI tag */
+            <span
+              className="text-xs text-gray-500"
+              data-testid={`suggested-order-${item._id}`}
+            >
+              Suggested order:{' '}
+              <strong className="tabular-nums text-gray-700">
+                {suggestedOrderQty} {item.unit}
+              </strong>{' '}
+              <span className="text-gray-400">(to par)</span>
+            </span>
+          )
+        ) : !hasTarget ? (
+          /* No target at all: soft hint */
+          <span className="text-xs text-gray-400 italic" data-testid={`suggested-order-${item._id}`}>
+            Set a reorder level to get order suggestions
+          </span>
+        ) : null}
       </div>
 
       {/* Accept par action */}
@@ -307,11 +376,12 @@ export default function Restock() {
   };
 
   const handleStartOrder = () => {
-    const prefillItems = belowParItems.map((item) => ({
-      ingredientId: item._id,
-      name: item.name,
-      qty: deficit(item),
-    }));
+    const prefillItems = belowParItems.map((item) => {
+      const { suggestedOrderQty } = suggestedOrder(item);
+      // Use suggested order qty; fall back to deficit when suggestedOrderQty is 0
+      const qty = suggestedOrderQty > 0 ? suggestedOrderQty : deficit(item);
+      return { ingredientId: item._id, name: item.name, qty };
+    });
     navigate('/inventory/order', { state: { prefillItems } });
   };
 
