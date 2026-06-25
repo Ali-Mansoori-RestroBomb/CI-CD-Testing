@@ -11,7 +11,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
-import { getUnifiedInventory, adjustIngredientStock } from '../../../api/inventory.js';
+import { getUnifiedInventory, adjustIngredientStock, quickPurchaseStock } from '../../../api/inventory.js';
 import axios from '../../../api/axiosInstance.js';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
 import Button from '../../../components/ui/Button.jsx';
@@ -99,6 +99,19 @@ function IconClose() {
       strokeLinejoin="round" className="h-5 w-5" aria-hidden>
       <line x1="18" y1="6" x2="6" y2="18" />
       <line x1="6" y1="6" x2="18" y2="18" />
+    </svg>
+  );
+}
+
+function IconPackage() {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="1.75" strokeLinecap="round"
+      strokeLinejoin="round" className="h-4 w-4" aria-hidden>
+      <line x1="16.5" y1="9.4" x2="7.5" y2="4.21" />
+      <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+      <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
+      <line x1="12" y1="22.08" x2="12" y2="12" />
     </svg>
   );
 }
@@ -537,6 +550,283 @@ function stockPriority(item) {
   return 2; // OK last
 }
 
+/* ─── Quick Add Stock drawer ─────────────────────────────────────────────── */
+
+/**
+ * QuickAddStockDrawer — records a PURCHASE delta on an existing ingredient.
+ *
+ * Design intent (ui-ux-pro-max data-dense / flat / orange primary):
+ *  - Compact single-column form; no decoration.
+ *  - Helper text explicitly distinguishes this from the inline ± stepper
+ *    (which is a manual adjustment) so owners don't confuse the two.
+ *  - All fields except ingredientId + quantity are optional.
+ *  - On success: parent refetches list, drawer closes, brief success banner.
+ *
+ * Accessibility: role=dialog, aria-modal, aria-labelledby, focus-trapped via
+ * natural tab order; Escape / backdrop click → cancel.
+ */
+function emptyQP() {
+  return { ingredientId: '', quantity: '', unitCost: '', note: '' };
+}
+
+function QuickAddStockDrawer({ open, onClose, restaurantId, ingredients, preselectedId, onSaved }) {
+  const [form, setForm] = useState(emptyQP());
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  // Reset & pre-select whenever the drawer opens
+  useEffect(() => {
+    if (!open) return;
+    setForm({ ...emptyQP(), ingredientId: preselectedId || '' });
+    setError('');
+    setSuccess('');
+  }, [open, preselectedId]);
+
+  // Escape key closes
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [open, onClose]);
+
+  const set = (field, value) => setForm((p) => ({ ...p, [field]: value }));
+
+  const qtyNum = Number(form.quantity);
+  const qtyValid = Number.isFinite(qtyNum) && qtyNum > 0;
+  const submitDisabled = saving || !form.ingredientId || !qtyValid;
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (submitDisabled) return;
+    setError('');
+    setSuccess('');
+    setSaving(true);
+    const body = {
+      ingredientId: form.ingredientId,
+      quantity: qtyNum,
+    };
+    const unitCostNum = Number(form.unitCost);
+    if (form.unitCost !== '' && Number.isFinite(unitCostNum) && unitCostNum > 0) {
+      body.unitCost = unitCostNum;
+    }
+    if (form.note.trim()) body.note = form.note.trim();
+
+    try {
+      await quickPurchaseStock(restaurantId, body);
+      setSuccess('Stock added successfully.');
+      onSaved();
+      // Brief success flash then close
+      setTimeout(() => onClose(), 900);
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to add stock');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Selected ingredient (for unit display)
+  const selectedIng = ingredients.find((i) => i._id === form.ingredientId);
+
+  if (!open) return null;
+
+  return (
+    <>
+      {/* Backdrop — 40% black per ui-ux-pro-max scrim guidance */}
+      <div
+        className="fixed inset-0 z-40 bg-black/40"
+        aria-hidden
+        onClick={onClose}
+      />
+      {/* Drawer panel */}
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="qas-drawer-title"
+        className="fixed inset-y-0 right-0 z-50 flex w-full max-w-sm flex-col border-l border-gray-200 bg-white shadow-xl"
+      >
+        {/* Header */}
+        <div className="flex shrink-0 items-start justify-between gap-2 border-b border-gray-200 px-4 py-3">
+          <div className="min-w-0 pr-2">
+            <h2
+              id="qas-drawer-title"
+              className="text-base font-semibold text-gray-900"
+            >
+              Add stock
+            </h2>
+            <p className="mt-0.5 text-xs text-gray-500">
+              Records a purchase — adds to current stock and updates cost history.
+              To adjust without logging a purchase, use the &plusmn; stepper in the table.
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label="Close add stock drawer"
+            className="shrink-0 cursor-pointer rounded-lg p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700 transition-colors"
+            onClick={onClose}
+          >
+            <IconClose />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-4">
+          {error && (
+            <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              {error}
+            </div>
+          )}
+          {success && (
+            <div role="status" className="mb-4 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
+              {success}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {/* Ingredient select — required */}
+            <div>
+              <label
+                htmlFor="qas-ingredient"
+                className="mb-1 block text-sm font-medium text-gray-700"
+              >
+                Ingredient *
+              </label>
+              <select
+                id="qas-ingredient"
+                required
+                value={form.ingredientId}
+                onChange={(e) => set('ingredientId', e.target.value)}
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+              >
+                <option value="">Select an ingredient…</option>
+                {ingredients.map((ing) => (
+                  <option key={ing._id} value={ing._id}>
+                    {ing.name} ({ing.unit})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Quantity — required, >0 */}
+            <div>
+              <label
+                htmlFor="qas-quantity"
+                className="mb-1 block text-sm font-medium text-gray-700"
+              >
+                Quantity to add *
+                {selectedIng && (
+                  <span className="ml-1 font-normal text-gray-400">
+                    ({selectedIng.unit})
+                  </span>
+                )}
+              </label>
+              <input
+                id="qas-quantity"
+                type="number"
+                min="0.001"
+                step="any"
+                required
+                placeholder="e.g. 5"
+                value={form.quantity}
+                onChange={(e) => set('quantity', e.target.value)}
+                className={`w-full rounded-lg border px-3 py-2 text-sm text-gray-900 shadow-sm transition focus:outline-none focus:ring-2 ${
+                  form.quantity !== '' && !qtyValid
+                    ? 'border-red-400 focus:border-red-400 focus:ring-red-400/20'
+                    : 'border-gray-300 focus:border-orange-500 focus:ring-orange-500/20'
+                } ${NUM_INPUT_CLASS}`}
+                aria-describedby="qas-quantity-help"
+              />
+              {form.quantity !== '' && !qtyValid && (
+                <p id="qas-quantity-help" className="mt-1 text-xs text-red-600">
+                  Enter a quantity greater than 0.
+                </p>
+              )}
+            </div>
+
+            {/* Unit cost — optional, updates ingredient's costPerUnit */}
+            <div>
+              <label
+                htmlFor="qas-unit-cost"
+                className="mb-1 block text-sm font-medium text-gray-700"
+              >
+                Unit cost &#8377;/unit
+                <span className="ml-1 font-normal text-gray-400">(optional)</span>
+              </label>
+              <input
+                id="qas-unit-cost"
+                type="number"
+                min="0"
+                step="any"
+                placeholder="e.g. 60"
+                value={form.unitCost}
+                onChange={(e) => set('unitCost', e.target.value)}
+                className={`w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 shadow-sm transition focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20 ${NUM_INPUT_CLASS}`}
+                aria-describedby="qas-cost-help"
+              />
+              <p id="qas-cost-help" className="mt-1 text-xs text-gray-400">
+                If provided, updates the ingredient&apos;s cost per unit going forward.
+              </p>
+            </div>
+
+            {/* Note — optional */}
+            <div>
+              <label
+                htmlFor="qas-note"
+                className="mb-1 block text-sm font-medium text-gray-700"
+              >
+                Note
+                <span className="ml-1 font-normal text-gray-400">(optional)</span>
+              </label>
+              <input
+                id="qas-note"
+                type="text"
+                maxLength={500}
+                placeholder="e.g. Weekly milk delivery"
+                value={form.note}
+                onChange={(e) => set('note', e.target.value)}
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 shadow-sm transition focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+              />
+            </div>
+
+            {/* Footer */}
+            <div className="flex justify-end gap-2 border-t border-gray-100 pt-4">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={saving}
+                className="cursor-pointer rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submitDisabled}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-orange-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-orange-700 focus:outline-none focus:ring-2 focus:ring-orange-500/40 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {saving ? (
+                  <>
+                    <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden>
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                    </svg>
+                    Adding…
+                  </>
+                ) : (
+                  <>
+                    <IconPackage />
+                    Add stock
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </>
+  );
+}
+
 /* ─── Main component ─────────────────────────────────────────────────────── */
 
 export default function AllStock() {
@@ -556,6 +846,8 @@ export default function AllStock() {
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
+
+  const [quickStockOpen, setQuickStockOpen] = useState(false);
 
   /* fetch unified data ───────────────────────────────────────────────────── */
   const load = useCallback(() => {
@@ -670,6 +962,15 @@ export default function AllStock() {
             )}
           </p>
         </div>
+        <button
+          type="button"
+          onClick={() => setQuickStockOpen(true)}
+          aria-label="Add stock"
+          className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-orange-300 bg-orange-50 px-3 py-2 text-sm font-medium text-orange-700 transition hover:bg-orange-100 focus:outline-none focus:ring-2 focus:ring-orange-500/30"
+        >
+          <IconPackage />
+          Add stock
+        </button>
         <Button
           onClick={openAdd}
           className="shrink-0 bg-orange-600 hover:bg-orange-700 focus:ring-orange-500 gap-1"
@@ -822,13 +1123,22 @@ export default function AllStock() {
         </Card>
       )}
 
-      {/* Add/edit drawer */}
+      {/* Add/edit ingredient drawer */}
       <IngredientDrawer
         open={drawerOpen}
         onClose={closeDrawer}
         restaurantId={restaurantId}
         editingItem={editingItem}
         suppliers={suppliers}
+        onSaved={load}
+      />
+
+      {/* Quick Add Stock drawer */}
+      <QuickAddStockDrawer
+        open={quickStockOpen}
+        onClose={() => setQuickStockOpen(false)}
+        restaurantId={restaurantId}
+        ingredients={ingredients}
         onSaved={load}
       />
     </div>

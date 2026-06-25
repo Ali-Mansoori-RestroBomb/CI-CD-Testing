@@ -80,6 +80,9 @@ router.post('/:restaurantId/inventory/purchase-orders', requireOwnerOrManager, r
 router.post('/:restaurantId/inventory/purchase-orders/:poId/receive', requireOwnerOrManager, requireActivePlan, requireInventory, inv.receivePurchaseOrder);
 router.patch('/:restaurantId/inventory/purchase-orders/:poId/status', requireOwnerOrManager, requireActivePlan, requireInventory, inv.updatePOStatus);
 
+// Quick Purchase (add stock directly as a purchase, no PO)
+router.post('/:restaurantId/inventory/quick-purchase', requireOwnerOrManager, requireActivePlan, requireInventory, inv.quickPurchase);
+
 // Waste Logs
 router.get('/:restaurantId/inventory/waste', requireOwnerOrManager, requireActivePlan, requireInventory, inv.listWasteLogs);
 router.post('/:restaurantId/inventory/waste', requireOwnerOrManager, requireActivePlan, requireInventory, inv.createWasteLog);

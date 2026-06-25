@@ -571,6 +571,37 @@ export async function updatePOStatus(req, res, next) {
   }
 }
 
+export async function quickPurchase(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { ingredientId, quantity, unitCost, supplierId, note } = req.body;
+    const qty = Number(quantity);
+    if (!ingredientId) return res.status(400).json({ error: 'ingredientId is required' });
+    if (!Number.isFinite(qty) || qty <= 0) return res.status(400).json({ error: 'Quantity must be greater than 0' });
+    const ing = await Ingredient.findOne({ _id: ingredientId, restaurantId });
+    if (!ing) return res.status(404).json({ error: 'Ingredient not found' });
+
+    const set = {};
+    if (unitCost != null && Number.isFinite(Number(unitCost)) && Number(unitCost) > 0) set.costPerUnit = Number(unitCost);
+    if (supplierId) set.supplierId = supplierId;
+    if (Object.keys(set).length) await Ingredient.updateOne({ _id: ingredientId, restaurantId }, { $set: set });
+
+    await updateIngredientStock(
+      restaurantId,
+      [{ ingredientId, delta: qty }],
+      {
+        source: 'purchase_order',
+        referenceType: 'purchase_order',
+        performedBy: req.user?.id,
+        note: note ? String(note).slice(0, 500) : 'Quick stock add',
+      }
+    );
+
+    const updated = await Ingredient.findOne({ _id: ingredientId, restaurantId });
+    res.json(updated);
+  } catch (err) { next(err); }
+}
+
 // ---------- Waste Logs ----------
 
 export async function listWasteLogs(req, res, next) {
