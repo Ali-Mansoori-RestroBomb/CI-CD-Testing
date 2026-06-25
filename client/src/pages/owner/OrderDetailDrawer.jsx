@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import Badge from '../../components/ui/Badge.jsx';
-import { voidOrderItem } from '../../api/orders.js';
+import { voidOrderItem, cancelOrder } from '../../api/orders.js';
 import { useAuthStore } from '../../store/authStore.js';
 
 const STATUS_COLORS = {
@@ -175,6 +175,90 @@ function VoidItemForm({ item, isSettled, restaurantId, orderId, onSuccess, onCan
   );
 }
 
+/**
+ * CancelOrderModal — whole-order cancel confirmation.
+ * Unsettled: reason (optional) + Confirm. Settled (or server 403): also a password
+ * field. Mirrors the Fast POS CancelModal + the server settled-password gate.
+ */
+function CancelOrderModal({ needsPassword, busy, error, onConfirm, onDismiss }) {
+  const [reason, setReason] = useState('');
+  const [password, setPassword] = useState('');
+  return (
+    <div
+      className="fixed inset-0 z-[60] flex items-end sm:items-center sm:justify-center bg-black/50"
+      onClick={onDismiss}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="cancel-order-title"
+        className="bg-white w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl p-5 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between mb-3">
+          <div>
+            <div id="cancel-order-title" className="text-base font-black text-gray-900">Cancel this order?</div>
+            <div className="text-xs text-gray-500 mt-0.5">
+              Restores inventory{needsPassword ? ' · Password required (order was settled)' : ''}
+            </div>
+          </div>
+          <button
+            onClick={onDismiss}
+            aria-label="Close"
+            className="ml-3 p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100"
+            style={{ minWidth: 36, minHeight: 36 }}
+          >
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+          </button>
+        </div>
+        <label htmlFor="cancel-order-reason" className="block text-xs font-bold text-gray-700 mb-1">Reason (optional)</label>
+        <textarea
+          id="cancel-order-reason"
+          rows={2}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder="e.g. customer left, wrong order"
+          className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-900 mb-3 resize-none"
+        />
+        {needsPassword && (
+          <div className="mb-3">
+            <label htmlFor="cancel-order-password" className="block text-xs font-bold text-gray-700 mb-1">Password</label>
+            <input
+              id="cancel-order-password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Your account password"
+              autoComplete="current-password"
+              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-900"
+              style={{ minHeight: 44 }}
+            />
+          </div>
+        )}
+        {error && <div className="text-xs font-semibold text-red-600 mb-3">{error}</div>}
+        <div className="flex gap-2">
+          <button
+            onClick={() => onConfirm({ reason: reason.trim(), password: password || undefined })}
+            disabled={busy}
+            className="flex-1 rounded-xl bg-red-600 px-4 py-3 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-60"
+            style={{ minHeight: 44 }}
+          >
+            {busy ? 'Cancelling…' : 'Confirm cancel'}
+          </button>
+          <button
+            onClick={onDismiss}
+            disabled={busy}
+            className="rounded-xl bg-gray-100 px-4 py-3 text-sm font-bold text-gray-700 hover:bg-gray-200"
+            style={{ minHeight: 44 }}
+          >
+            Keep
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function OrderDetailDrawer({
   order: initialOrder,
   onClose,
@@ -205,6 +289,43 @@ export default function OrderDetailDrawer({
     // Server returns { order: <updated> } — refresh local copy
     if (result?.order) setOrder(result.order);
     setVoidingItemId(null);
+  }
+
+  // ── Whole-order cancel (with the settled-password gate) ──────────────
+  const CANCEL_TERMINAL = ['cancelled', 'served', 'delivered'];
+  const canCancelOrder = !CANCEL_TERMINAL.includes(order.status);
+  const [showCancel,    setShowCancel]    = useState(false);
+  const [cancelBusy,    setCancelBusy]    = useState(false);
+  const [cancelError,   setCancelError]   = useState('');
+  // Needs a password when the order is already known-settled; the server also
+  // returns 403 for session-settled orders, which reveals the field reactively.
+  const [cancelNeedsPw, setCancelNeedsPw] = useState(isSettled);
+
+  async function handleConfirmCancel({ reason, password }) {
+    if (cancelNeedsPw && !password) {
+      setCancelError('Enter your account password to cancel a settled order.');
+      return;
+    }
+    setCancelBusy(true);
+    setCancelError('');
+    try {
+      const data = await cancelOrder(restaurantId, order._id, { reason, password });
+      if (data?.order) setOrder(data.order);
+      onStatusUpdate?.(order._id, 'cancelled');
+      setShowCancel(false);
+      onClose();
+    } catch (err) {
+      const status = err?.response?.status;
+      const msg = err?.response?.data?.error || 'Failed to cancel order';
+      if (status === 403) {
+        setCancelNeedsPw(true);
+        setCancelError('This order is settled — enter your password to cancel.');
+      } else {
+        setCancelError(msg); // 401 wrong password / 400 not cancellable / other
+      }
+    } finally {
+      setCancelBusy(false);
+    }
   }
 
   return (
@@ -473,9 +594,27 @@ export default function OrderDetailDrawer({
               </select>
             )}
             {printerActions?.(order)}
+            {canCancelOrder && (
+              <button
+                onClick={() => { setCancelError(''); setCancelNeedsPw(isSettled); setShowCancel(true); }}
+                className="rounded-full border border-red-200 bg-red-50 px-5 py-2 text-[13px] font-medium text-red-700 transition hover:bg-red-100"
+              >
+                Cancel order
+              </button>
+            )}
           </div>
         </div>
       </div>
+
+      {showCancel && (
+        <CancelOrderModal
+          needsPassword={cancelNeedsPw}
+          busy={cancelBusy}
+          error={cancelError}
+          onConfirm={handleConfirmCancel}
+          onDismiss={() => { if (!cancelBusy) setShowCancel(false); }}
+        />
+      )}
     </div>
   );
 }
