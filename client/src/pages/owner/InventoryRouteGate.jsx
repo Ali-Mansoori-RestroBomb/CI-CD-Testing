@@ -19,10 +19,11 @@ export default function InventoryRouteGate({ legacy, next, legacyQuery, newQuery
   const restaurant = useRestaurant();
   const location = useLocation();
 
-  // Direction-D home gate — checked FIRST, before existing logic
+  // Direction-D home gate — highest precedence, but the RETURN happens below,
+  // after every hook has run (returning before useEffect drops a hook and crashes
+  // with "Rendered fewer hooks than expected" once the restaurant loads async).
   const homeOn =
     !!restaurant?.flags?.inventoryHome || params.get('home') === 'true';
-  if (homeOn && home) return home;
 
   const forceNew = params.get('new') === 'true';
   const forceLegacy = params.get('legacy') === 'true';
@@ -37,6 +38,8 @@ export default function InventoryRouteGate({ legacy, next, legacyQuery, newQuery
     }
   }, [useNew, newQuery, params, setParams]);
 
+  // ── Conditional returns (after all hooks) ──
+  if (homeOn && home) return home;
   if (useNew) return next;
 
   // Legacy path — if we were sent here from /daily-stock, ensure the tab is set.
