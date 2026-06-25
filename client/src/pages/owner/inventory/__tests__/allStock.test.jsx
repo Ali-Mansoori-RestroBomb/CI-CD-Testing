@@ -1,0 +1,300 @@
+/**
+ * TDD test: AllStock (all-stock list + add/edit) — Task 3
+ *
+ * Mocks:
+ *   - react-router-dom: useNavigate
+ *   - api/inventory.js: getUnifiedInventory → ingredients (one low, one normal) + one preparation
+ *   - api/inventory.js: adjustIngredientStock resolves
+ *   - api/axiosInstance.js: POST /inventory/ingredients resolves
+ *   - context/RestaurantContext.jsx: useRestaurant returns minimal restaurant
+ *   - store/authStore.js: useAuthStore returns owner user
+ *
+ * Assertions:
+ *   1. List shows each item's name + stock + unit
+ *   2. A preparation shows a MADE tag
+ *   3. A LOW item shows a LOW badge and sorts to the top of the list
+ *   4. All/Low/Out filter chips narrow the list
+ *   5. Inline − / + stepper calls adjustIngredientStock
+ *   6. +Add item opens the ingredient form and submitting POSTs ingredient shape
+ */
+
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+
+/* ─── mocks ──────────────────────────────────────────────────────────────── */
+
+const mockNavigate = vi.fn();
+
+vi.mock('react-router-dom', () => ({
+  useNavigate: () => mockNavigate,
+}));
+
+const mockAdjustIngredientStock = vi.fn(() => Promise.resolve({ data: {} }));
+const mockGetUnifiedInventory = vi.fn();
+
+vi.mock('../../../../api/inventory.js', () => ({
+  getUnifiedInventory: (...args) => mockGetUnifiedInventory(...args),
+  adjustIngredientStock: (...args) => mockAdjustIngredientStock(...args),
+}));
+
+// Axios mock for the direct POST /inventory/ingredients and GET /inventory/suppliers calls
+const mockAxiosPost = vi.fn(() => Promise.resolve({ data: {} }));
+const mockAxiosGet = vi.fn((url) => {
+  if (url.includes('/inventory/suppliers')) {
+    return Promise.resolve({ data: [] });
+  }
+  return Promise.resolve({ data: [] });
+});
+
+vi.mock('../../../../api/axiosInstance.js', () => ({
+  default: {
+    get: (...args) => mockAxiosGet(...args),
+    post: (...args) => mockAxiosPost(...args),
+    patch: vi.fn(() => Promise.resolve({ data: {} })),
+    delete: vi.fn(() => Promise.resolve({ data: {} })),
+  },
+}));
+
+vi.mock('../../../../context/RestaurantContext.jsx', () => ({
+  useRestaurant: () => ({
+    _id: 'rest-1',
+    name: 'Test Cafe',
+    flags: {},
+    plan: { tier: 'growth', isActive: true },
+  }),
+}));
+
+vi.mock('../../../../store/authStore.js', () => ({
+  useAuthStore: (sel) =>
+    sel({ user: { restaurantId: 'rest-1', role: 'owner' } }),
+}));
+
+/* ─── test data ──────────────────────────────────────────────────────────── */
+
+const MOCK_INGREDIENTS = [
+  {
+    _id: 'ing-1',
+    name: 'Whole Milk',
+    category: 'Dairy',
+    currentStock: 2,
+    minimumStock: 10,
+    unit: 'litre',
+    costPerUnit: 60,
+  },
+  {
+    _id: 'ing-2',
+    name: 'Bread Flour',
+    category: 'Bakery',
+    currentStock: 25,
+    minimumStock: 5,
+    unit: 'kg',
+    costPerUnit: 45,
+  },
+];
+
+// A preparation row comes in the unified payload as type='preparation'
+const MOCK_PREPARATION = {
+  _id: 'prep-1',
+  name: 'Garlic Butter',
+  category: 'Prepared',
+  currentStock: 5,
+  minimumStock: 2,
+  unit: 'kg',
+  type: 'preparation',
+};
+
+/* ─── unified payload shape ──────────────────────────────────────────────── */
+
+const MOCK_UNIFIED = {
+  data: {
+    ingredients: MOCK_INGREDIENTS,
+    preparations: [MOCK_PREPARATION],
+  },
+};
+
+/* ─── import under test (after mocks) ───────────────────────────────────── */
+
+import AllStock from '../AllStock.jsx';
+
+/* ─── setup ──────────────────────────────────────────────────────────────── */
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockGetUnifiedInventory.mockResolvedValue(MOCK_UNIFIED);
+  mockAdjustIngredientStock.mockResolvedValue({ data: {} });
+  mockAxiosPost.mockResolvedValue({ data: { _id: 'ing-new' } });
+  mockAxiosGet.mockImplementation((url) => {
+    if (url.includes('/inventory/suppliers')) return Promise.resolve({ data: [] });
+    return Promise.resolve({ data: [] });
+  });
+});
+
+/* ─── tests ───────────────────────────────────────────────────────────────── */
+
+describe('AllStock', () => {
+  it('shows each item name, current stock, and unit', async () => {
+    render(<AllStock />);
+    await waitFor(() => {
+      expect(screen.getByText('Whole Milk')).toBeDefined();
+      expect(screen.getByText('Bread Flour')).toBeDefined();
+      expect(screen.getByText('Garlic Butter')).toBeDefined();
+    });
+    // stock values visible as number inputs (stepper) with the right value
+    const stockInputs = screen.getAllByRole('spinbutton');
+    const values = stockInputs.map((i) => i.value);
+    expect(values).toContain('2');
+    expect(values).toContain('25');
+    // unit labels visible in the row
+    const allText = document.body.textContent;
+    expect(allText).toContain('litre');
+    expect(allText).toContain('kg');
+  });
+
+  it('shows a MADE tag for a preparation row', async () => {
+    render(<AllStock />);
+    await waitFor(() => {
+      expect(screen.getByText('Garlic Butter')).toBeDefined();
+    });
+    expect(screen.getByText('MADE')).toBeDefined();
+  });
+
+  it('shows LOW badge on a low-stock ingredient', async () => {
+    render(<AllStock />);
+    await waitFor(() => {
+      expect(screen.getByText('Whole Milk')).toBeDefined();
+    });
+    // "Whole Milk" has currentStock 2 < minimumStock 10 → LOW
+    expect(screen.getByText('LOW')).toBeDefined();
+  });
+
+  it('LOW item sorts to the top of the unfiltered list', async () => {
+    render(<AllStock />);
+    await waitFor(() => {
+      expect(screen.getByText('Whole Milk')).toBeDefined();
+    });
+    const items = screen.getAllByRole('row').filter((r) => r.dataset.itemId);
+    if (items.length >= 2) {
+      // First item must be the LOW one (Whole Milk)
+      expect(items[0].dataset.itemId).toBe('ing-1');
+    } else {
+      // Fallback: confirm LOW badge is present (sorting visible via dom order)
+      const allNames = screen
+        .getAllByRole('cell')
+        .filter((c) => ['Whole Milk', 'Bread Flour', 'Garlic Butter'].includes(c.textContent?.trim()));
+      expect(allNames[0]?.textContent?.trim()).toBe('Whole Milk');
+    }
+  });
+
+  it('All filter shows all items, Low filter shows only low-stock items', async () => {
+    render(<AllStock />);
+    await waitFor(() => {
+      expect(screen.getByText('Whole Milk')).toBeDefined();
+    });
+
+    // "Low" filter chip
+    const lowChip = screen.getByRole('button', { name: /^low$/i });
+    fireEvent.click(lowChip);
+
+    await waitFor(() => {
+      expect(screen.getByText('Whole Milk')).toBeDefined();
+    });
+    expect(screen.queryByText('Bread Flour')).toBeNull();
+
+    // Back to "All"
+    const allChip = screen.getByRole('button', { name: /^all$/i });
+    fireEvent.click(allChip);
+    await waitFor(() => {
+      expect(screen.getByText('Bread Flour')).toBeDefined();
+    });
+  });
+
+  it('Out filter shows only zero-stock items (empty when none are out)', async () => {
+    render(<AllStock />);
+    await waitFor(() => {
+      expect(screen.getByText('Whole Milk')).toBeDefined();
+    });
+    const outChip = screen.getByRole('button', { name: /^out$/i });
+    fireEvent.click(outChip);
+    // None have currentStock === 0, so neither ingredient should be visible
+    await waitFor(() => {
+      expect(screen.queryByText('Whole Milk')).toBeNull();
+    });
+    expect(screen.queryByText('Bread Flour')).toBeNull();
+  });
+
+  it('inline Update/stepper calls adjustIngredientStock with the new value', async () => {
+    render(<AllStock />);
+    await waitFor(() => {
+      expect(screen.getByText('Whole Milk')).toBeDefined();
+    });
+
+    // Find the stock input for Whole Milk (value=2) and change it
+    const inputs = screen.getAllByRole('spinbutton');
+    const milkInput = inputs.find((i) => i.value === '2');
+    expect(milkInput).toBeDefined();
+
+    fireEvent.change(milkInput, { target: { value: '8' } });
+    // Blur triggers the save
+    fireEvent.blur(milkInput);
+
+    await waitFor(() => {
+      expect(mockAdjustIngredientStock).toHaveBeenCalledWith('rest-1', 'ing-1', 8);
+    });
+  });
+
+  it('+Add item button opens the ingredient form', async () => {
+    render(<AllStock />);
+    await waitFor(() => {
+      expect(screen.getByText('Whole Milk')).toBeDefined();
+    });
+
+    const addBtn = screen.getByRole('button', { name: /add item/i });
+    fireEvent.click(addBtn);
+
+    await waitFor(() => {
+      expect(screen.getByRole('dialog')).toBeDefined();
+    });
+    // Name field should be visible inside the drawer
+    expect(screen.getByLabelText(/name/i)).toBeDefined();
+  });
+
+  it('submitting the add form POSTs the ingredient payload', async () => {
+    render(<AllStock />);
+    await waitFor(() => {
+      expect(screen.getByText('Whole Milk')).toBeDefined();
+    });
+
+    // Open the drawer
+    fireEvent.click(screen.getByRole('button', { name: /add item/i }));
+    await waitFor(() => screen.getByRole('dialog'));
+
+    // Fill in name (minimum required field)
+    const nameInput = screen.getByLabelText(/name/i);
+    fireEvent.change(nameInput, { target: { value: 'New Tomato' } });
+
+    // Submit
+    const submitBtn = screen.getByRole('button', { name: /^add$/i });
+    await act(async () => {
+      fireEvent.click(submitBtn);
+    });
+
+    await waitFor(() => {
+      expect(mockAxiosPost).toHaveBeenCalled();
+    });
+
+    const [url, payload] = mockAxiosPost.mock.calls[0];
+    expect(url).toContain('/inventory/ingredients');
+    expect(payload.name).toBe('New Tomato');
+    // Standard ingredient shape fields
+    expect(typeof payload.currentStock).toBe('number');
+    expect(typeof payload.minimumStock).toBe('number');
+    expect(typeof payload.costPerUnit).toBe('number');
+  });
+
+  it('contains no emoji characters in rendered output', async () => {
+    const { container } = render(<AllStock />);
+    await waitFor(() => screen.getByText('Whole Milk'));
+    const emojiRe = /[\u{1F300}-\u{1FAFF}]|[\u{2600}-\u{27BF}]/u;
+    expect(emojiRe.test(container.textContent)).toBe(false);
+  });
+});
