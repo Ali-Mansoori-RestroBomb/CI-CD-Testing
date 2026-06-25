@@ -5,6 +5,7 @@ import { useRestaurant } from '../../context/RestaurantContext.jsx';
 /**
  * Routes /owner/inventory (and /owner/daily-stock) to either the legacy page or
  * the new UnifiedInventoryPage based on (in order of precedence):
+ *   0. `?home=true` query param OR `restaurant.flags.inventoryHome` → Direction-D home
  *   1. `?new=true` query param   → new page (opt-in tester flag)
  *   2. `?legacy=true` query param → legacy page (escape hatch)
  *   3. `restaurant.flags.unifiedInventoryPage` (superadmin-toggled rollout)
@@ -13,10 +14,15 @@ import { useRestaurant } from '../../context/RestaurantContext.jsx';
  * When the legacy route `/daily-stock` is hit and we route to the new page, we
  * preserve the user's intent by redirecting to `?view=register`.
  */
-export default function InventoryRouteGate({ legacy, next, legacyQuery, newQuery }) {
+export default function InventoryRouteGate({ legacy, next, legacyQuery, newQuery, home }) {
   const [params, setParams] = useSearchParams();
   const restaurant = useRestaurant();
   const location = useLocation();
+
+  // Direction-D home gate — checked FIRST, before existing logic
+  const homeOn =
+    !!restaurant?.flags?.inventoryHome || params.get('home') === 'true';
+  if (homeOn && home) return home;
 
   const forceNew = params.get('new') === 'true';
   const forceLegacy = params.get('legacy') === 'true';
