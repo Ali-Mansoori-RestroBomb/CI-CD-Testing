@@ -385,11 +385,15 @@ function PurchaseOrdersSection({ restaurantId, restaurantName, prefillItems }) {
   const removeItem = (idx) =>
     setForm((p) => ({ ...p, items: p.items.filter((_, i) => i !== idx) }));
 
+  // Feature C: banner shown after a PO is successfully created
+  const [justCreatedPo, setJustCreatedPo] = useState(null);
+
   const handleSubmit = (e) => {
     e.preventDefault();
     setError('');
+    const selectedSupplierId = form.supplierId || undefined;
     const payload = {
-      supplierId: form.supplierId || undefined,
+      supplierId: selectedSupplierId,
       notes: form.notes,
       items: form.items
         .filter((i) => i.ingredientId)
@@ -402,7 +406,15 @@ function PurchaseOrdersSection({ restaurantId, restaurantName, prefillItems }) {
     };
     axios
       .post(`/restaurants/${restaurantId}/inventory/purchase-orders`, payload)
-      .then(() => { resetForm(); fetchAll(); })
+      .then((res) => {
+        const createdPo = res.data?.order || res.data;
+        resetForm();
+        fetchAll();
+        // Feature C: surface the just-created PO so user can one-tap send on WhatsApp
+        if (createdPo && (createdPo._id || createdPo.poNumber)) {
+          setJustCreatedPo({ ...createdPo, supplierId: createdPo.supplierId ?? selectedSupplierId });
+        }
+      })
       .catch((err) => setError(err.response?.data?.error || 'Failed to create PO'));
   };
 
@@ -504,6 +516,60 @@ function PurchaseOrdersSection({ restaurantId, restaurantName, prefillItems }) {
               </div>
             </div>
 
+            {/* Feature B — "Add this supplier's items" autofill */}
+            {(() => {
+              const supplierIngredients = form.supplierId
+                ? ingredients.filter((ing) => {
+                    const sid = ing.supplierId?._id ?? ing.supplierId;
+                    return sid && String(sid) === form.supplierId;
+                  })
+                : [];
+              const alreadyInForm = new Set(form.items.map((r) => r.ingredientId).filter(Boolean));
+              const toAdd = supplierIngredients.filter((ing) => !alreadyInForm.has(ing._id));
+              const hasNone = form.supplierId && supplierIngredients.length === 0;
+              if (!form.supplierId) return null;
+              return (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={toAdd.length === 0}
+                    onClick={() => {
+                      if (toAdd.length === 0) return;
+                      setForm((p) => ({
+                        ...p,
+                        items: [
+                          ...p.items,
+                          ...toAdd.map((ing) => ({
+                            ingredientId: ing._id,
+                            ingredientName: ing.name,
+                            orderedQty: '',
+                            unitCost: '',
+                          })),
+                        ],
+                      }));
+                    }}
+                    aria-label="Add this supplier's items"
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-1
+                      ${toAdd.length > 0
+                        ? 'border-primary-200 bg-primary-50 text-primary-700 hover:bg-primary-100 cursor-pointer'
+                        : 'border-gray-200 bg-gray-50 text-gray-400 cursor-not-allowed opacity-60'
+                      }`}
+                  >
+                    <IconPlus />
+                    Add this supplier&apos;s items
+                  </button>
+                  {hasNone && (
+                    <span className="text-xs text-gray-400">
+                      No ingredients assigned to this supplier yet — set them in Suppliers.
+                    </span>
+                  )}
+                  {!hasNone && toAdd.length === 0 && supplierIngredients.length > 0 && (
+                    <span className="text-xs text-gray-400">All supplier ingredients already in list.</span>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Line items */}
             <div>
               <div className="mb-2 flex items-center justify-between">
@@ -589,6 +655,70 @@ function PurchaseOrdersSection({ restaurantId, restaurantName, prefillItems }) {
           onConfirm={handleReceive}
         />
       )}
+
+      {/* Feature C — post-create WhatsApp CTA banner */}
+      {justCreatedPo && (() => {
+        const ingredientsById = new Map(ingredients.map((i) => [String(i._id), i]));
+        const suppliersById = new Map(suppliers.map((s) => [String(s._id), s]));
+        const supplierId = justCreatedPo.supplierId?._id
+          ? String(justCreatedPo.supplierId._id)
+          : justCreatedPo.supplierId
+          ? String(justCreatedPo.supplierId)
+          : null;
+        const supplierObj = supplierId
+          ? suppliersById.get(supplierId) || (justCreatedPo.supplierId?.name ? justCreatedPo.supplierId : null)
+          : null;
+        const waPhone = supplierObj ? normalizeWaPhone(supplierObj.phone) : null;
+        const waText = waPhone
+          ? buildPoWhatsAppText(justCreatedPo, supplierObj, ingredientsById, restaurantName)
+          : null;
+        const waLink = waPhone && waText
+          ? `https://wa.me/${waPhone}?text=${encodeURIComponent(waText)}`
+          : null;
+        return (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm">
+            <div className="flex items-center gap-2 text-green-800">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" strokeWidth="1.75" strokeLinecap="round"
+                strokeLinejoin="round" className="h-4 w-4 shrink-0" aria-hidden="true">
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+              <span>
+                <span className="font-medium">
+                  {justCreatedPo.poNumber ? `${justCreatedPo.poNumber} created.` : 'Purchase order created.'}
+                </span>
+                {waLink
+                  ? ' Send it to your supplier now.'
+                  : supplierObj
+                  ? ` Add a phone number for ${supplierObj.name} to send on WhatsApp.`
+                  : ' Assign a supplier to send on WhatsApp.'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {waLink ? (
+                <a
+                  href={waLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`Send ${justCreatedPo.poNumber || 'new PO'} on WhatsApp`}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-green-300 bg-white px-2.5 py-1 text-xs font-medium text-green-700 transition-colors hover:bg-green-100 cursor-pointer focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-1"
+                >
+                  <IconWhatsApp />
+                  Send on WhatsApp
+                </a>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setJustCreatedPo(null)}
+                className="rounded p-1 text-green-600 hover:text-green-800 cursor-pointer"
+                aria-label="Dismiss"
+              >
+                <IconX />
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* PO list */}
       <Card padding="none">
@@ -728,33 +858,48 @@ const EMPTY_SUPPLIER = {
 
 function SuppliersSection({ restaurantId }) {
   const [items, setItems] = useState([]);
+  const [allIngredients, setAllIngredients] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState({ ...EMPTY_SUPPLIER });
+  // Feature A: checklist of ingredient ids currently selected for this supplier
+  const [selectedIngredientIds, setSelectedIngredientIds] = useState(new Set());
+  // Tracks which ingredient ids were mapped to this supplier when we opened the edit form,
+  // so we know what to unlink on save.
+  const [originalIngredientIds, setOriginalIngredientIds] = useState(new Set());
 
-  const fetchSuppliers = useCallback(() => {
+  const fetchAll = useCallback(() => {
     if (!restaurantId) return;
     setLoading(true);
-    axios
-      .get(`/restaurants/${restaurantId}/inventory/suppliers`)
-      .then(({ data }) => setItems(data))
+    Promise.all([
+      axios.get(`/restaurants/${restaurantId}/inventory/suppliers`),
+      axios.get(`/restaurants/${restaurantId}/inventory/ingredients`),
+    ])
+      .then(([s, i]) => {
+        setItems(s.data);
+        setAllIngredients(i.data);
+      })
       .catch(() => setError('Failed to load suppliers'))
       .finally(() => setLoading(false));
   }, [restaurantId]);
 
-  useEffect(() => { fetchSuppliers(); }, [fetchSuppliers]);
+  useEffect(() => { fetchAll(); }, [fetchAll]);
 
   const resetForm = () => {
     setForm({ ...EMPTY_SUPPLIER });
     setEditingId(null);
     setShowForm(false);
+    setSelectedIngredientIds(new Set());
+    setOriginalIngredientIds(new Set());
   };
 
   const openAdd = () => {
     setForm({ ...EMPTY_SUPPLIER });
     setEditingId(null);
+    setSelectedIngredientIds(new Set());
+    setOriginalIngredientIds(new Set());
     setShowForm(true);
   };
 
@@ -768,8 +913,28 @@ function SuppliersSection({ restaurantId }) {
       leadTimeDays: String(item.leadTimeDays ?? 1),
       notes: item.notes || '',
     });
+    // Feature A: pre-check ingredients whose supplierId matches this supplier
+    const preChecked = new Set(
+      allIngredients
+        .filter((ing) => {
+          const sid = ing.supplierId?._id ?? ing.supplierId;
+          return sid && String(sid) === String(item._id);
+        })
+        .map((ing) => ing._id)
+    );
+    setSelectedIngredientIds(new Set(preChecked));
+    setOriginalIngredientIds(new Set(preChecked));
     setEditingId(item._id);
     setShowForm(true);
+  };
+
+  const toggleIngredient = (ingId) => {
+    setSelectedIngredientIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(ingId)) next.delete(ingId);
+      else next.add(ingId);
+      return next;
+    });
   };
 
   const handleSubmit = (e) => {
@@ -779,7 +944,35 @@ function SuppliersSection({ restaurantId }) {
       ? axios.patch(`/restaurants/${restaurantId}/inventory/suppliers/${editingId}`, form)
       : axios.post(`/restaurants/${restaurantId}/inventory/suppliers`, form);
     req
-      .then(() => { resetForm(); fetchSuppliers(); })
+      .then((res) => {
+        // Feature A: reconcile ingredient→supplier links
+        const supplierId = editingId || res.data?._id || res.data?.supplier?._id;
+        if (supplierId) {
+          const patches = [];
+          // Newly checked: assign supplierId
+          for (const ingId of selectedIngredientIds) {
+            if (!originalIngredientIds.has(ingId)) {
+              patches.push(
+                axios.patch(`/restaurants/${restaurantId}/inventory/ingredients/${ingId}`, {
+                  supplierId,
+                })
+              );
+            }
+          }
+          // Unchecked (was mapped to this supplier): clear supplierId
+          for (const ingId of originalIngredientIds) {
+            if (!selectedIngredientIds.has(ingId)) {
+              patches.push(
+                axios.patch(`/restaurants/${restaurantId}/inventory/ingredients/${ingId}`, {
+                  supplierId: null,
+                })
+              );
+            }
+          }
+          return Promise.all(patches);
+        }
+      })
+      .then(() => { resetForm(); fetchAll(); })
       .catch((err) => setError(err.response?.data?.error || 'Save failed'));
   };
 
@@ -787,7 +980,7 @@ function SuppliersSection({ restaurantId }) {
     if (!window.confirm('Delete this supplier?')) return;
     axios
       .delete(`/restaurants/${restaurantId}/inventory/suppliers/${id}`)
-      .then(fetchSuppliers);
+      .then(fetchAll);
   };
 
   if (loading) {
@@ -902,6 +1095,53 @@ function SuppliersSection({ restaurantId }) {
               rows={2}
             />
           </div>
+
+          {/* Feature A — Ingredient checklist */}
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <label className="block text-sm font-medium text-gray-700">
+                Ingredients this supplier provides
+              </label>
+              {selectedIngredientIds.size > 0 && (
+                <span className="rounded-full bg-primary-100 px-2 py-0.5 text-xs font-medium text-primary-700">
+                  {selectedIngredientIds.size} selected
+                </span>
+              )}
+            </div>
+            <p className="mb-2 text-xs text-gray-400">
+              Used to auto-fill purchase orders for this supplier.
+            </p>
+            {allIngredients.length === 0 ? (
+              <p className="text-xs text-gray-400">No ingredients found. Add ingredients first.</p>
+            ) : (
+              <div className="max-h-48 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-2">
+                <div className="space-y-1">
+                  {allIngredients.map((ing) => {
+                    const checked = selectedIngredientIds.has(ing._id);
+                    return (
+                      <label
+                        key={ing._id}
+                        className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-white"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleIngredient(ing._id)}
+                          className="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 cursor-pointer"
+                          aria-label={`Assign ${ing.name} to this supplier`}
+                        />
+                        <span className="flex-1 text-gray-700">{ing.name}</span>
+                        {ing.unit && (
+                          <span className="text-xs text-gray-400">{ing.unit}</span>
+                        )}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="flex justify-end gap-2 border-t border-gray-100 pt-3">
             <Button variant="secondary" type="button" onClick={resetForm}>Cancel</Button>
             <Button type="submit">{editingId ? 'Update' : 'Add'}</Button>
