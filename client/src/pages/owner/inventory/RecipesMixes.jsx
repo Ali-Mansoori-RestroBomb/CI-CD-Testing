@@ -203,7 +203,7 @@ function RecipesSection({ restaurantId }) {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [error, setError] = useState('');
-  const [form, setForm] = useState({ menuItemId: '', yield: '1', ingredients: [] });
+  const [form, setForm] = useState({ menuItemId: '', yield: '1', sauceBlendNote: '', ingredients: [] });
 
   const fetchAll = useCallback(() => {
     if (!restaurantId) return;
@@ -225,13 +225,13 @@ function RecipesSection({ restaurantId }) {
   useEffect(() => { fetchAll(); }, [fetchAll]);
 
   const resetForm = () => {
-    setForm({ menuItemId: '', yield: '1', ingredients: [] });
+    setForm({ menuItemId: '', yield: '1', sauceBlendNote: '', ingredients: [] });
     setEditingId(null);
     setShowForm(false);
   };
 
   const openAdd = () => {
-    setForm({ menuItemId: '', yield: '1', ingredients: [] });
+    setForm({ menuItemId: '', yield: '1', sauceBlendNote: '', ingredients: [] });
     setEditingId(null);
     setShowForm(true);
   };
@@ -241,6 +241,7 @@ function RecipesSection({ restaurantId }) {
     setForm({
       menuItemId: mid ? String(mid) : '',
       yield: String(r.yield ?? 1),
+      sauceBlendNote: r.sauceBlendNote || '',
       ingredients: (r.ingredients || []).map((ri) => ({
         ingredientId: ri.ingredientId?._id
           ? String(ri.ingredientId._id)
@@ -277,15 +278,18 @@ function RecipesSection({ restaurantId }) {
         ...(i.unit ? { unit: i.unit } : {}),
       }));
 
+    const noteVal = form.sauceBlendNote.trim();
     const req = editingId
       ? axios.put(`/restaurants/${restaurantId}/inventory/recipes/${editingId}`, {
           yield: Number(form.yield) || 1,
           ingredients: ingredientsPayload,
+          sauceBlendNote: noteVal,
         })
       : axios.post(`/restaurants/${restaurantId}/inventory/recipes`, {
           menuItemId: form.menuItemId,
           yield: Number(form.yield) || 1,
           ingredients: ingredientsPayload,
+          sauceBlendNote: noteVal,
         });
 
     req
@@ -379,7 +383,7 @@ function RecipesSection({ restaurantId }) {
             />
           </div>
 
-          {/* Ingredient rows */}
+          {/* Ingredient rows — all ingredients including Made items and packaging */}
           <div>
             <div className="mb-2 flex items-center justify-between">
               <span className="text-sm font-medium text-gray-700">Ingredients</span>
@@ -387,6 +391,9 @@ function RecipesSection({ restaurantId }) {
                 + Add Row
               </Button>
             </div>
+            <p className="mb-2 text-xs text-gray-400">
+              Includes raw, made sauces [MADE], and packaging [PACK].
+            </p>
             {form.ingredients.length === 0 && (
               <p className="text-sm text-gray-400">
                 No ingredients added. Click &quot;+ Add Row&quot;.
@@ -400,11 +407,18 @@ function RecipesSection({ restaurantId }) {
                   className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm transition focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
                 >
                   <option value="">Select ingredient...</option>
-                  {ingredients.map((ing) => (
-                    <option key={ing._id} value={ing._id}>
-                      {ing.name} ({ing.unit})
-                    </option>
-                  ))}
+                  {ingredients.map((ing) => {
+                    const tag = ing.kind === 'made'
+                      ? ' [MADE]'
+                      : ing.isPackaging
+                        ? ' [PACK]'
+                        : '';
+                    return (
+                      <option key={ing._id} value={ing._id}>
+                        {ing.name}{tag} ({ing.unit})
+                      </option>
+                    );
+                  })}
                 </select>
                 <Input
                   type="number"
@@ -425,6 +439,28 @@ function RecipesSection({ restaurantId }) {
                 </button>
               </div>
             ))}
+          </div>
+
+          {/* Sauce blend notes — display-only documentation, never deducted */}
+          <div>
+            <label
+              htmlFor="rm-recipe-sauce-blend"
+              className="mb-1 block text-sm font-medium text-gray-700"
+            >
+              Sauce blend (notes)
+            </label>
+            <textarea
+              id="rm-recipe-sauce-blend"
+              aria-label="Sauce blend notes"
+              value={form.sauceBlendNote}
+              onChange={(e) => setForm((p) => ({ ...p, sauceBlendNote: e.target.value }))}
+              placeholder="e.g. 3 in-house : 2 chilli-garlic : 1 bbq"
+              rows={2}
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm transition focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 resize-none"
+            />
+            <p className="mt-0.5 text-xs text-gray-400">
+              Documentation only — never deducted from stock.
+            </p>
           </div>
 
           <div className="flex justify-end gap-2 border-t border-gray-100 pt-4">
@@ -511,6 +547,14 @@ function RecipesSection({ restaurantId }) {
                     </li>
                   ))}
                 </ul>
+              )}
+
+              {/* Sauce blend note — display only */}
+              {r.sauceBlendNote && (
+                <div className="mt-2 rounded-md border border-primary-100 bg-primary-50 px-2.5 py-1.5">
+                  <p className="text-xs font-medium text-primary-700 mb-0.5">Sauce blend</p>
+                  <p className="text-xs text-primary-600">{r.sauceBlendNote}</p>
+                </div>
               )}
             </Card>
           );

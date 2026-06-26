@@ -213,7 +213,7 @@ export async function listRecipes(req, res, next) {
 export async function upsertRecipe(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { menuItemId, ingredients, yield: recipeYield } = req.body;
+    const { menuItemId, ingredients, yield: recipeYield, sauceBlendNote } = req.body;
     if (!menuItemId) return res.status(400).json({ error: 'menuItemId is required' });
 
     const menuItem = await MenuItem.findOne({ _id: menuItemId, restaurantId });
@@ -249,6 +249,9 @@ export async function upsertRecipe(req, res, next) {
           yield: yieldVal,
           calculatedCost,
           lastCostCalculatedAt: new Date(),
+          ...(sauceBlendNote !== undefined
+            ? { sauceBlendNote: sauceBlendNote || undefined }
+            : {}),
         },
       },
       { new: true, upsert: true }
@@ -264,7 +267,7 @@ export async function updateRecipe(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const { recipeId } = req.params;
-    const { ingredients, yield: recipeYield } = req.body;
+    const { ingredients, yield: recipeYield, sauceBlendNote } = req.body;
 
     const recipe = await Recipe.findOne({ _id: recipeId, restaurantId });
     if (!recipe) return res.status(404).json({ error: 'Recipe not found' });
@@ -295,6 +298,7 @@ export async function updateRecipe(req, res, next) {
     recipe.yield = yieldVal;
     recipe.calculatedCost = calculatedCost;
     recipe.lastCostCalculatedAt = new Date();
+    if (sauceBlendNote !== undefined) recipe.sauceBlendNote = sauceBlendNote || undefined;
     await recipe.save();
 
     const updated = await Recipe.findById(recipe._id)
