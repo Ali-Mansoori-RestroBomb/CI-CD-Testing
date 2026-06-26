@@ -60,6 +60,7 @@ import OrderSupplies from './pages/owner/inventory/OrderSupplies.jsx';
 import RecipesMixes from './pages/owner/inventory/RecipesMixes.jsx';
 import InventoryReports from './pages/owner/inventory/InventoryReports.jsx';
 import LogWaste from './pages/owner/inventory/LogWaste.jsx';
+import PackagingRules from './pages/owner/inventory/PackagingRules.jsx';
 import PrepToday from './pages/owner/PrepToday.jsx';
 import ShiftReportsPage from './pages/owner/ShiftReportsPage.jsx';
 import ExpensesPage from './pages/owner/expenses/ExpensesPage.jsx';
@@ -154,7 +155,8 @@ function App() {
           <Route path="inventory/order"   element={<div className="inv-fade"><OrderSupplies /></div>} />
           <Route path="inventory/recipes" element={<div className="inv-fade"><RecipesMixes /></div>} />
           <Route path="inventory/reports" element={<div className="inv-fade"><InventoryReports /></div>} />
-          <Route path="inventory/waste"   element={<div className="inv-fade"><LogWaste /></div>} />
+          <Route path="inventory/waste"      element={<div className="inv-fade"><LogWaste /></div>} />
+          <Route path="inventory/packaging" element={<div className="inv-fade"><PackagingRules /></div>} />
           <Route path="daily-stock" element={<InventoryRouteGate legacy={<InventoryPage />} next={<UnifiedInventoryPage />} legacyQuery="tab=daily-stock" newQuery="view=register" />} />
           <Route path="prep-today" element={<PrepToday />} />
           <Route path="shift-reports" element={<Navigate to="/reports/shifts" replace />} />

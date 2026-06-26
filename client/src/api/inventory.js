@@ -37,3 +37,32 @@ export const quickPurchaseStock = (rid, body) =>
  */
 export const produceBatch = (rid, id, body) =>
   axios.post(`/restaurants/${rid}/inventory/items/${id}/produce`, body);
+
+/* ─── Packaging rules ─────────────────────────────────────────────────────── */
+
+/**
+ * GET /restaurants/:rid/inventory/packaging-rules
+ * Returns array of PackagingRule documents.
+ */
+export const listPackagingRules = (rid) =>
+  axios.get(`/restaurants/${rid}/inventory/packaging-rules`);
+
+/**
+ * POST /restaurants/:rid/inventory/packaging-rules
+ * Body: { name, scope, match?, items:[{ ingredientId, quantity }], active? }
+ */
+export const createPackagingRule = (rid, body) =>
+  axios.post(`/restaurants/${rid}/inventory/packaging-rules`, body);
+
+/**
+ * PATCH /restaurants/:rid/inventory/packaging-rules/:id
+ * Partial update — e.g. { active: false }
+ */
+export const updatePackagingRule = (rid, id, body) =>
+  axios.patch(`/restaurants/${rid}/inventory/packaging-rules/${id}`, body);
+
+/**
+ * DELETE /restaurants/:rid/inventory/packaging-rules/:id
+ */
+export const deletePackagingRule = (rid, id) =>
+  axios.delete(`/restaurants/${rid}/inventory/packaging-rules/${id}`);
