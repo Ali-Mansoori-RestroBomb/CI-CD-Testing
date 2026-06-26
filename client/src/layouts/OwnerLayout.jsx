@@ -16,16 +16,6 @@ import { useAuthStore } from '../store/authStore.js';
 import { hasPlanFeature, getSegmentPlanName } from '../config/plans.js';
 import { getLabels } from '../utils/labels.js';
 
-function pathAllowedDuringOnboarding(pathname, phase) {
-  if (phase === 'menu' || phase === 'identity') {
-    return pathname === '/onboarding/menu' || pathname.startsWith('/onboarding/menu/');
-  }
-  // Launchpad is a guide, not a cage — owners/managers can use the full app anytime.
-  if (phase === 'launchpad') {
-    return true;
-  }
-  return true;
-}
 
 const NAV_GROUPS = [
   { section: 'Live', links: [
@@ -134,21 +124,6 @@ export default function OwnerLayout() {
   }, [refetchRestaurant, location.pathname]);
 
   const role = user?.role || 'owner';
-  const onboardingPhase = restaurant?.onboarding?.phase;
-  const restrictOnboardingNav =
-    onboardingPhase &&
-    onboardingPhase !== 'live' &&
-    (role === 'owner' || role === 'manager') &&
-    !pathAllowedDuringOnboarding(location.pathname, onboardingPhase);
-
-  if (restrictOnboardingNav) {
-    if (onboardingPhase === 'menu' || onboardingPhase === 'identity') {
-      return <Navigate to="/onboarding/menu" replace />;
-    }
-    if (onboardingPhase === 'launchpad') {
-      return <Navigate to="/launchpad" replace />;
-    }
-  }
 
   if (role === 'kitchen' && location.pathname !== '/kitchen') {
     return <Navigate to="/kitchen" replace />;

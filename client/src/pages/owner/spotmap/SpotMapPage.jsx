@@ -287,6 +287,8 @@ export default function SpotMapPage() {
           onBill={() => handleBill(sheet)}
           onClose={() => { setSheet(null); setSheetItems(null); refresh(); }}
           onItemsChanged={() => setBillRefetchKey((k) => k + 1)}
+          freeTables={tables.filter((t) => (!t.status || t.status === 'free') && String(t.tableId) !== String(sheet.tableId))}
+          onTransferred={() => refresh()}
         />
       )}
 

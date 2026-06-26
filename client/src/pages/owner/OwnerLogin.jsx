@@ -45,14 +45,7 @@ export default function OwnerLogin() {
       } else if (data.user.role === 'cashier') {
         navigate('/tables', { replace: true });
       } else if (data.user.role === 'owner') {
-        const phase = data.onboardingPhase || 'live';
-        if (phase === 'menu' || phase === 'identity') {
-          navigate('/onboarding/menu', { replace: true });
-        } else if (phase === 'launchpad') {
-          navigate('/launchpad', { replace: true });
-        } else {
-          navigate('/dashboard', { replace: true });
-        }
+        navigate('/dashboard', { replace: true });
       } else {
         navigate('/dashboard', { replace: true });
       }

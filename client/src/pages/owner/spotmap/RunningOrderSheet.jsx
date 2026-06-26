@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { statusColor } from './useSpotMapData.js';
-import { PlusIcon, ReceiptIcon, XIcon } from './spotIcons.jsx';
+import { PlusIcon, ReceiptIcon, XIcon, ArrowRightIcon } from './spotIcons.jsx';
 import { cancelOrder as cancelOrderApi, voidOrderItem } from '../../../api/orders.js';
+import { transferTableSession } from '../../../api/spotmap.js';
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
 
@@ -294,13 +295,17 @@ function CancelModal({ settled, onConfirm, onDismiss, busy }) {
  *   - Settled orders require password.
  *   - On success: calls onClose.
  */
-export default function RunningOrderSheet({ table, restaurantId, onAddItems, onBill, onClose, onItemsChanged }) {
+export default function RunningOrderSheet({ table, restaurantId, onAddItems, onBill, onClose, onItemsChanged, freeTables = [], onTransferred }) {
   const c = statusColor(table.status);
   const [showCancel,  setShowCancel]  = useState(false);
   const [cancelBusy,  setCancelBusy]  = useState(false);
   const [cancelError, setCancelError] = useState('');
   // Which item's VoidItemForm is currently open (by itemId). Only one at a time.
   const [voidingItemId, setVoidingItemId] = useState(null);
+  const [showTransfer, setShowTransfer] = useState(false);
+  const [transferTarget, setTransferTarget] = useState('');
+  const [transferBusy, setTransferBusy] = useState(false);
+  const [transferError, setTransferError] = useState('');
 
   const settled = table.sessionPaymentStatus === 'paid';
   const items   = Array.isArray(table.items) ? table.items : [];
@@ -325,6 +330,28 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
     setVoidingItemId(null);
     // Re-fetch the bill in-place (sheet stays open, voided line renders struck-through).
     onItemsChanged?.();
+  }
+
+  async function handleTransfer() {
+    if (!transferTarget) return;
+    setTransferBusy(true);
+    setTransferError('');
+    try {
+      await transferTableSession(restaurantId, table.tableId, transferTarget);
+      setShowTransfer(false);
+      onTransferred?.();
+      onClose();
+    } catch (err) {
+      const status = err?.response?.status;
+      const msg = err?.response?.data?.error || 'Transfer failed. Try again.';
+      if (status === 409) {
+        setTransferError('That table just got occupied. Choose another.');
+      } else {
+        setTransferError(msg);
+      }
+    } finally {
+      setTransferBusy(false);
+    }
   }
 
   // Determine whether each item has orderId + itemId so Cancel is available.
@@ -431,7 +458,7 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
             </div>
           </div>
 
-          {/* Action buttons: + Add items | Bill */}
+          {/* Action buttons: + Add items | Bill | Transfer */}
           <div className="flex gap-2 px-3 pt-1 pb-1 border-t border-gray-100">
             <button
               onClick={onAddItems}
@@ -449,7 +476,73 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
               <ReceiptIcon className="w-5 h-5" />
               Bill
             </button>
+            {freeTables.length > 0 && (
+              <button
+                onClick={() => { setShowTransfer((v) => !v); setTransferError(''); setTransferTarget(''); }}
+                aria-label="Transfer to another table"
+                aria-expanded={showTransfer}
+                className="flex-1 flex flex-col items-center gap-1 bg-orange-50 text-orange-600 rounded-xl py-3 text-sm font-extrabold border border-orange-200 hover:bg-orange-100 transition-colors"
+                style={{ minHeight: 52 }}
+              >
+                <ArrowRightIcon className="w-5 h-5" />
+                Transfer
+              </button>
+            )}
           </div>
+
+          {/* Transfer picker — inline below action bar */}
+          {showTransfer && (
+            <div className="mx-3 mb-3 rounded-xl border border-orange-200 bg-orange-50 p-3">
+              <div className="mb-2 text-xs font-bold text-orange-700 uppercase tracking-wide">
+                Move to free table
+              </div>
+              <div
+                className="max-h-48 overflow-y-auto space-y-1"
+                role="listbox"
+                aria-label="Free tables"
+              >
+                {freeTables.map((t) => (
+                  <button
+                    key={t.tableId}
+                    role="option"
+                    aria-selected={transferTarget === t.tableId}
+                    onClick={() => setTransferTarget(t.tableId)}
+                    className={`w-full text-left rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${
+                      transferTarget === t.tableId
+                        ? 'bg-orange-500 text-white'
+                        : 'bg-white text-gray-800 hover:bg-orange-100 border border-orange-100'
+                    }`}
+                    style={{ minHeight: 40 }}
+                  >
+                    <span className="font-black">T{t.tableNumber}</span>
+                    {t.label ? ` · ${t.label}` : ''}
+                    {t.capacity ? <span className="ml-2 text-xs font-normal opacity-70">{t.capacity} covers</span> : null}
+                  </button>
+                ))}
+              </div>
+              {transferError && (
+                <p className="mt-2 text-xs text-red-600 font-semibold" role="alert">{transferError}</p>
+              )}
+              <div className="mt-3 flex gap-2">
+                <button
+                  onClick={handleTransfer}
+                  disabled={!transferTarget || transferBusy}
+                  className="flex-1 rounded-xl bg-orange-500 text-white text-sm font-extrabold py-2.5 hover:bg-orange-600 transition-colors disabled:opacity-40"
+                  style={{ minHeight: 40 }}
+                >
+                  {transferBusy ? 'Moving…' : 'Confirm transfer'}
+                </button>
+                <button
+                  onClick={() => { setShowTransfer(false); setTransferError(''); setTransferTarget(''); }}
+                  disabled={transferBusy}
+                  className="rounded-xl bg-white border border-gray-200 text-gray-700 text-sm font-semibold px-4 py-2.5 hover:bg-gray-50 transition-colors disabled:opacity-40"
+                  style={{ minHeight: 40 }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Cancel order link */}
           <div className="px-4 pb-4 pt-1 text-center">

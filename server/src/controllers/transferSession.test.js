@@ -1,0 +1,134 @@
+// Tests for table.controller.transferSession
+import { test, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import Table from '../models/Table.js';
+import TableSession from '../models/TableSession.js';
+import Order from '../models/Order.js';
+import { transferSession } from './table.controller.js';
+
+let mongo;
+before(async () => {
+  mongo = await MongoMemoryServer.create();
+  await mongoose.connect(mongo.getUri());
+});
+after(async () => {
+  await mongoose.disconnect();
+  await mongo.stop();
+});
+beforeEach(async () => {
+  await Table.deleteMany({});
+  await TableSession.deleteMany({});
+  await Order.deleteMany({});
+});
+
+function mockRes() {
+  return {
+    statusCode: 200,
+    body: undefined,
+    status(c) { this.statusCode = c; return this; },
+    json(b) { this.body = b; return this; },
+  };
+}
+
+function reqFor(rid, tableId, body = {}) {
+  return {
+    params: { restaurantId: String(rid), tableId: String(tableId) },
+    user: { restaurantId: String(rid) },
+    body,
+    app: { get: () => null },
+  };
+}
+
+test('transfers session and all orders to free target table', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  const src = await Table.create({ restaurantId: rid, tableNumber: 3, qrToken: `tok_src_${Date.now()}` });
+  const tgt = await Table.create({ restaurantId: rid, tableNumber: 7, qrToken: `tok_tgt_${Date.now()}` });
+  const session = await TableSession.create({ restaurantId: rid, tableId: src._id });
+  await Order.create({ restaurantId: rid, tableId: src._id, sessionId: session._id, tableNumber: 3, items: [], orderType: 'dine_in', status: 'received' });
+  await Order.create({ restaurantId: rid, tableId: src._id, sessionId: session._id, tableNumber: 3, items: [], orderType: 'dine_in', status: 'preparing' });
+
+  const res = mockRes();
+  let nextErr = null;
+  await transferSession(reqFor(rid, src._id, { targetTableId: String(tgt._id) }), res, (e) => { nextErr = e; });
+
+  assert.equal(nextErr, null, 'no error');
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.ok, true);
+  assert.equal(res.body.movedOrders, 2);
+
+  // Source table now free
+  const openOnSrc = await TableSession.findOne({ restaurantId: rid, tableId: src._id, endedAt: null });
+  assert.equal(openOnSrc, null, 'source must be free');
+
+  // Target table occupied
+  const openOnTgt = await TableSession.findOne({ restaurantId: rid, tableId: tgt._id, endedAt: null });
+  assert.ok(openOnTgt, 'target must be occupied');
+  assert.equal(String(openOnTgt.tableId), String(tgt._id));
+
+  // All orders moved
+  const ordersOnSrc = await Order.countDocuments({ sessionId: session._id, tableId: src._id });
+  assert.equal(ordersOnSrc, 0);
+  const ordersOnTgt = await Order.find({ sessionId: session._id, tableId: tgt._id }).lean();
+  assert.equal(ordersOnTgt.length, 2);
+  for (const o of ordersOnTgt) {
+    assert.equal(o.tableNumber, 7);
+  }
+});
+
+test('400 — no open session on source table', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  const src = await Table.create({ restaurantId: rid, tableNumber: 1, qrToken: `tok_no_sess_${Date.now()}` });
+  const tgt = await Table.create({ restaurantId: rid, tableNumber: 2, qrToken: `tok_no_sess_tgt_${Date.now()}` });
+  const res = mockRes();
+  await transferSession(reqFor(rid, src._id, { targetTableId: String(tgt._id) }), res, () => {});
+  assert.equal(res.statusCode, 400);
+  assert.match(res.body.error, /no open order/i);
+});
+
+test('409 — target table is occupied', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  const src = await Table.create({ restaurantId: rid, tableNumber: 4, qrToken: `tok_occ_src_${Date.now()}` });
+  const tgt = await Table.create({ restaurantId: rid, tableNumber: 5, qrToken: `tok_occ_tgt_${Date.now()}` });
+  await TableSession.create({ restaurantId: rid, tableId: src._id });
+  await TableSession.create({ restaurantId: rid, tableId: tgt._id }); // target is occupied
+  const res = mockRes();
+  await transferSession(reqFor(rid, src._id, { targetTableId: String(tgt._id) }), res, () => {});
+  assert.equal(res.statusCode, 409);
+  assert.match(res.body.error, /occupied/i);
+});
+
+test('400 — same table as source', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  const src = await Table.create({ restaurantId: rid, tableNumber: 9, qrToken: `tok_same_${Date.now()}` });
+  const res = mockRes();
+  await transferSession(reqFor(rid, src._id, { targetTableId: String(src._id) }), res, () => {});
+  assert.equal(res.statusCode, 400);
+  assert.match(res.body.error, /different/i);
+});
+
+test('400 — targetTableId is not a valid ObjectId', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  const src = await Table.create({ restaurantId: rid, tableNumber: 6, qrToken: `tok_badid_${Date.now()}` });
+  const res = mockRes();
+  await transferSession(reqFor(rid, src._id, { targetTableId: 'not-an-id' }), res, () => {});
+  assert.equal(res.statusCode, 400);
+  assert.match(res.body.error, /valid id/i);
+});
+
+test('403 — wrong restaurant', async () => {
+  const ridA = new mongoose.Types.ObjectId();
+  const ridB = new mongoose.Types.ObjectId();
+  const src = await Table.create({ restaurantId: ridA, tableNumber: 11, qrToken: `tok_403_${Date.now()}` });
+  const tgt = await Table.create({ restaurantId: ridA, tableNumber: 12, qrToken: `tok_403b_${Date.now()}` });
+  const res = mockRes();
+  let nextErr = null;
+  await transferSession(
+    { params: { restaurantId: String(ridA), tableId: String(src._id) }, user: { restaurantId: String(ridB) }, body: { targetTableId: String(tgt._id) }, app: { get: () => null } },
+    res,
+    (e) => { nextErr = e; }
+  );
+  assert.ok(nextErr);
+  assert.equal(nextErr.status, 403);
+});

@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Table from '../models/Table.js';
 import Restaurant from '../models/Restaurant.js';
 import Order from '../models/Order.js';
@@ -1530,6 +1531,73 @@ export async function acknowledgeBillRequest(req, res, next) {
       });
     }
     res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function transferSession(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { tableId } = req.params;
+    const { targetTableId } = req.body || {};
+
+    if (!targetTableId) {
+      return res.status(400).json({ error: 'targetTableId is required' });
+    }
+    if (String(tableId) === String(targetTableId)) {
+      return res.status(400).json({ error: 'Source and target table must be different' });
+    }
+    if (!mongoose.Types.ObjectId.isValid(targetTableId)) {
+      return res.status(400).json({ error: 'targetTableId must be a valid id' });
+    }
+
+    const [sourceTable, targetTable] = await Promise.all([
+      Table.findOne({ _id: tableId, restaurantId }).lean(),
+      Table.findOne({ _id: targetTableId, restaurantId }).lean(),
+    ]);
+    if (!sourceTable) return res.status(404).json({ error: 'Source table not found' });
+    if (!targetTable) return res.status(404).json({ error: 'Target table not found' });
+
+    const session = await TableSession.findOne({ restaurantId, tableId: sourceTable._id, endedAt: null }).lean();
+    if (!session) return res.status(400).json({ error: 'No open order on this table' });
+
+    const targetSession = await TableSession.findOne({ restaurantId, tableId: targetTable._id, endedAt: null }).lean();
+    if (targetSession) return res.status(409).json({ error: 'Target table is occupied' });
+
+    await TableSession.updateOne(
+      { _id: session._id, endedAt: null },
+      { $set: { tableId: targetTable._id } }
+    );
+
+    const updateResult = await Order.updateMany(
+      { restaurantId, sessionId: session._id },
+      { $set: { tableId: targetTable._id, tableNumber: targetTable.tableNumber } }
+    );
+
+    const io = req.app?.get?.('io');
+    if (io) {
+      try {
+        io.to(`restaurant:${restaurantId}`).emit('order:updated', {
+          sessionId: String(session._id),
+          sourceTableId: String(sourceTable._id),
+          targetTableId: String(targetTable._id),
+          targetTableNumber: targetTable.tableNumber,
+          type: 'transfer',
+        });
+        io.of('/customer').to(`table:${restaurantId}:${sourceTable._id}`).emit('session:closed', {
+          transferredTo: targetTable.tableNumber,
+        });
+      } catch (_e) {
+        // non-fatal
+      }
+    }
+
+    return res.json({
+      ok: true,
+      session: { ...session, tableId: targetTable._id },
+      movedOrders: updateResult.modifiedCount,
+    });
   } catch (err) {
     next(err);
   }
