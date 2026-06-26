@@ -14,7 +14,7 @@ import WaitlistEntry from '../models/WaitlistEntry.js';
 import UpsellEvent from '../models/UpsellEvent.js';
 import PushEvent from '../models/PushEvent.js';
 import Customer, { normalizePhoneForLookup } from '../models/Customer.js';
-import { getLearnedAvgDiningMinutes } from './order.controller.js';
+import { getLearnedAvgDiningMinutes, upsertOpenSession } from './order.controller.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining } from '../services/waitlistEngine.js';
 import { emitWaitlistUpdate, emitWaitlistEntryStatus } from '../sockets/order.socket.js';
 import {
@@ -556,22 +556,24 @@ export async function startTableSession(req, res, next) {
     }
     const restaurantId = table.restaurantId._id;
     const tableId = table._id;
-    let session = await TableSession.findOne({
-      restaurantId,
-      tableId,
-      endedAt: null,
-    });
-    if (!session) {
-      const ownerToken = crypto.randomBytes(32).toString('hex');
-      const ownerTokenHash = await bcrypt.hash(ownerToken, 8);
-      const now = new Date();
-      session = await TableSession.create({
-        restaurantId,
-        tableId,
-        startedAt: now,
-        lastActivityAt: now,
-        ownerTokenHash,
-      });
+    // Generate ownerToken+hash before the upsert so we can include it in
+    // $setOnInsert and detect whether we created vs found an existing session.
+    const ownerToken = crypto.randomBytes(32).toString('hex');
+    const ownerTokenHash = await bcrypt.hash(ownerToken, 8);
+    const now = new Date();
+    // new:false returns the document BEFORE the update/insert.
+    // null → we just created it (upsert fired); non-null → session already existed.
+    const existingSession = await TableSession.findOneAndUpdate(
+      { restaurantId, tableId, endedAt: null },
+      {
+        $setOnInsert: { restaurantId, tableId, startedAt: now, ownerTokenHash },
+        $set: { lastActivityAt: now },
+      },
+      { upsert: true, new: false }
+    );
+    if (!existingSession) {
+      // We just created a new session — fetch it to get its _id
+      const session = await TableSession.findOne({ restaurantId, tableId, endedAt: null });
       return res.status(201).json({
         sessionId: session._id,
         tableId,
@@ -580,7 +582,8 @@ export async function startTableSession(req, res, next) {
         ownerToken,
       });
     }
-    await touchSessionActivityById(session._id);
+    // Session already existed — existingSession is the pre-update doc
+    const session = existingSession;
     let isOwner = false;
     const providedToken = req.body?.ownerToken;
     if (providedToken && session.ownerTokenHash) {

@@ -79,6 +79,31 @@ function checkOrderRateLimit(key) {
 
 const COURSE_LABELS = { 1: 'Starters', 2: 'Main Course', 3: 'Rice/Bread', 4: 'Desserts', 5: 'Beverages' };
 
+/**
+ * Atomically find or create an open TableSession for a given table.
+ * Using findOneAndUpdate with upsert:true prevents the find-then-create race
+ * that produced duplicate open sessions when PWA startTableSession and
+ * createOrder fired near-simultaneously.
+ *
+ * $setOnInsert only runs when a new document is created; $set runs always.
+ *
+ * @param {{ restaurantId: ObjectId, tableId: ObjectId, now: Date, ownerTokenHash?: string }} opts
+ * @returns {Promise<mongoose.Document>}
+ */
+export async function upsertOpenSession({ restaurantId, tableId, now = new Date(), ownerTokenHash } = {}) {
+  const setOnInsert = { restaurantId, tableId, startedAt: now };
+  if (ownerTokenHash) setOnInsert.ownerTokenHash = ownerTokenHash;
+  const session = await TableSession.findOneAndUpdate(
+    { restaurantId, tableId, endedAt: null },
+    {
+      $setOnInsert: setOnInsert,
+      $set: { lastActivityAt: now },
+    },
+    { upsert: true, new: true }
+  );
+  return session;
+}
+
 function buildWaveProgress(orderItems, kitchenSettings) {
   const courseSet = new Set();
   for (const item of orderItems) {
@@ -480,25 +505,7 @@ export async function createOrder(req, res, next) {
 
     let sessionId = null;
     if (!isDelivery && table && !isCounter) {
-    let session = null;
-    if (!isCounter) {
-      session = await TableSession.findOne({
-        restaurantId,
-        tableId: table._id,
-        endedAt: null,
-      });
-      const now = new Date();
-      if (!session) {
-        session = await TableSession.create({
-          restaurantId,
-          tableId: table._id,
-          startedAt: now,
-          lastActivityAt: now,
-        });
-      } else {
-        await touchSessionActivityById(session._id);
-      }
-    }
+      const session = await upsertOpenSession({ restaurantId, tableId: table._id, now: new Date() });
       sessionId = session._id;
     }
 
@@ -1726,12 +1733,21 @@ export async function getActiveOrdersByTable(req, res, next) {
       return { ...s, expectedFreeAt: expectedFreeAtMs };
     });
 
-    const sessionByTableId = new Map(openSessionsWithExpectedFreeAt.map((s) => [s.tableId.toString(), s]));
+    // Group sessions by tableId — a table may have >1 open session due to
+    // the prior find-then-create race (now fixed with upsertOpenSession).
+    // We aggregate across ALL of them so the display is correct even if
+    // duplicates exist in production data.
+    const sessionsByTableId = new Map();
+    for (const s of openSessionsWithExpectedFreeAt) {
+      const key = s.tableId.toString();
+      if (!sessionsByTableId.has(key)) sessionsByTableId.set(key, []);
+      sessionsByTableId.get(key).push(s);
+    }
 
     const result = await Promise.all(
       tables.map(async (table) => {
-        const openSession = sessionByTableId.get(table._id.toString());
-        if (!openSession) {
+        const tableSessions = sessionsByTableId.get(table._id.toString());
+        if (!tableSessions || tableSessions.length === 0) {
           const pendingRoomOrder = table.tableType === 'room'
             ? await Order.findOne({
                 restaurantId,
@@ -1754,10 +1770,11 @@ export async function getActiveOrdersByTable(req, res, next) {
             hasOpenSession: false,
           };
         }
+        const sessionIds = tableSessions.map((s) => s._id);
         const activeOrder = await Order.findOne({
           restaurantId,
           tableId: table._id,
-          sessionId: openSession._id,
+          sessionId: { $in: sessionIds },
           status: { $in: ACTIVE_STATUSES },
         })
           .sort({ createdAt: -1 })
@@ -1766,20 +1783,26 @@ export async function getActiveOrdersByTable(req, res, next) {
         const latestOrder = await Order.findOne({
           restaurantId,
           tableId: table._id,
-          sessionId: openSession._id,
+          sessionId: { $in: sessionIds },
         })
           .sort({ createdAt: -1 })
-          .select('_id orderNumber status customerId customerName')
+          .select('_id orderNumber status customerId customerName sessionId')
           .lean();
         const sessionOrders = await Order.find({
           restaurantId,
           tableId: table._id,
-          sessionId: openSession._id,
+          sessionId: { $in: sessionIds },
           status: { $nin: ['cancelled'] },
         }).select('total').lean();
         const runningTotal = sessionOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
         let status = activeOrder ? activeOrder.status : 'pending_bill';
         if (latestOrder?.status === 'pending_approval') status = 'pending_captain';
+        // Primary session: the one containing the most recent order, or the
+        // most recently started if there are no orders (e.g. an empty ghost
+        // session — this case should be rare post-fix).
+        const primarySession = latestOrder?.sessionId
+          ? (tableSessions.find((s) => s._id.toString() === latestOrder.sessionId.toString()) ?? tableSessions[0])
+          : tableSessions.reduce((a, b) => (a.startedAt > b.startedAt ? a : b));
         const isRoom = table.tableType === 'room';
         const base = {
           tableId: table._id,
@@ -1794,18 +1817,18 @@ export async function getActiveOrdersByTable(req, res, next) {
           orderId: latestOrder?._id,
           orderNumber: latestOrder?.orderNumber,
           hasOpenSession: true,
-          billRequested: !!openSession.billRequestedAt,
-          ...(openSession.billRequestedAt && { billRequestedAt: openSession.billRequestedAt }),
-          sessionPaymentStatus: openSession.payment?.status === 'paid' ? 'paid' : 'unpaid',
+          billRequested: !!primarySession.billRequestedAt,
+          ...(primarySession.billRequestedAt && { billRequestedAt: primarySession.billRequestedAt }),
+          sessionPaymentStatus: primarySession.payment?.status === 'paid' ? 'paid' : 'unpaid',
           _customerId: latestOrder?.customerId,
           customerName: latestOrder?.customerName || null,
           runningTotal: Math.round(runningTotal * 100) / 100,
-          hasManualDiscount: !!openSession.manualDiscount,
-          manualDiscountAmount: openSession.manualDiscount?.amount ?? null,
+          hasManualDiscount: !!primarySession.manualDiscount,
+          manualDiscountAmount: primarySession.manualDiscount?.amount ?? null,
         };
         if (!isRoom) {
-          const startedAt = openSession.startedAt;
-          const expectedFreeAtMs = openSession.expectedFreeAt;
+          const startedAt = primarySession.startedAt;
+          const expectedFreeAtMs = primarySession.expectedFreeAt;
           base.sessionStartedAt = startedAt;
           base.expectedFreeAt = new Date(expectedFreeAtMs);
           base.estimatedMinutesUntilFree = Math.max(0, Math.round((expectedFreeAtMs - nowMs) / 60000));
