@@ -397,17 +397,17 @@ export default function SettleSheet({
       }
 
       if (isSession) {
-        // Session mode: apply selected offer as a manual discount via /manual-discount
-        // with replaceOffer:true so the server clears any existing offer-level discounts
-        // and applies the flat preview amount without double-counting.
-        if (offerSelected && selectedOfferRow) {
-          await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/manual-discount`, {
-            type: 'fixed',
-            value: selectedOfferRow.discountPreview,
-            reason: 'manager_discretion',
-            replaceOffer: true,
-          });
-          await refetchBill();
+        // Session mode: when an offer is selected, send offerId/offerCode directly to
+        // bill-done. The server resolves and validates the discount authoritatively via
+        // resolveAppliedOffer and applies it as a session-level manualDiscount
+        // (replacedOffer:true) so it is subtracted ONCE, session-wide, without risk of
+        // double-counting across multiple orders.
+        if (offerSelected) {
+          body = {
+            ...body,
+            ...(selectedOfferId ? { offerId: selectedOfferId } : {}),
+            ...(promoCode && !selectedOfferId ? { offerCode: promoCode } : {}),
+          };
         }
         await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/bill-done`, body);
         onSettled?.();
