@@ -1,5 +1,9 @@
 // client/src/pages/owner/spotmap/__tests__/orderScreenOffers.test.jsx
-// TDD: Offers category chip + offer cards + cart hint + payload offerId
+// TDD: Offers prominent row pills + cart hint + payload offerId
+//
+// Updated for Task 8: the old "Offers" category chip + card view has been
+// replaced by a prominent horizontally-scrollable offers-row above the
+// category bar. Tests now use the pill interaction from offers-row.
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -58,39 +62,49 @@ function renderOS(overrides = {}) {
   );
 }
 
+/** Helper: find the pill button for the given offer label inside offers-row */
+function getOfferPill(label) {
+  const row = document.querySelector('[data-testid="offers-row"]');
+  if (!row) return null;
+  return Array.from(row.querySelectorAll('button')).find((b) =>
+    b.textContent.includes(label)
+  );
+}
+
 describe('OrderScreen — Offers', () => {
   beforeEach(() => {
     axios.post.mockClear();
   });
 
-  it('does NOT render an Offers chip when offers is empty array', () => {
+  it('does NOT render an Offers row when offers is empty array', () => {
     renderOS({ offers: [] });
-    expect(screen.queryByText(/offers/i)).toBeNull();
+    expect(document.querySelector('[data-testid="offers-row"]')).toBeNull();
   });
 
-  it('renders an Offers chip in the category bar when offers has entries', () => {
+  it('renders an offers-row (NOT a category chip) when offers has entries', () => {
     renderOS({ offers: singleOffer });
-    expect(screen.getByRole('listitem', { name: /offers/i }) ||
-      screen.getByText('Offers')).toBeTruthy();
+    // Prominent offers-row should exist
+    expect(document.querySelector('[data-testid="offers-row"]')).toBeTruthy();
+    // No 'Offers' chip in the category list
+    const categoryBar = screen.getByRole('list', { name: /categories/i });
+    expect(categoryBar.textContent).not.toMatch(/^Offers$/);
   });
 
-  it('clicking Offers chip shows the offer card with the label', () => {
+  it('the offers-row shows a pill with the offer label', () => {
     renderOS({ offers: singleOffer });
-    fireEvent.click(screen.getByText('Offers'));
-    expect(screen.getByText('15% off')).toBeTruthy();
+    const row = document.querySelector('[data-testid="offers-row"]');
+    expect(row.textContent).toContain('15% off');
   });
 
-  it('clicking eligible offer card sets selection and shows cart hint in sidebar', () => {
+  it('clicking eligible offer pill sets selection and shows cart hint in sidebar', () => {
     renderOS({ offers: singleOffer });
     // Add item first so there is a subtotal
     fireEvent.click(screen.getByText('Espresso'));
-    // Switch to Offers tab
-    fireEvent.click(screen.getByText('Offers'));
-    // Click the offer card
-    const card = screen.getByText('15% off').closest('button');
-    expect(card).toBeTruthy();
-    fireEvent.click(card);
-    // Cart hint should appear — "15% off" is now selected
+    // Click the offer pill
+    const pill = getOfferPill('15% off');
+    expect(pill).toBeTruthy();
+    fireEvent.click(pill);
+    // Cart hint should appear
     const sidebar = document.querySelector('[data-testid="cart-sidebar"]');
     expect(sidebar.textContent).toContain('15% off');
   });
@@ -102,13 +116,11 @@ describe('OrderScreen — Offers', () => {
     // Add item to cart
     fireEvent.click(screen.getByText('Espresso'));
 
-    // Go to Offers tab, click the offer
-    fireEvent.click(screen.getByText('Offers'));
-    const card = screen.getByText('15% off').closest('button');
-    fireEvent.click(card);
+    // Click the offer pill
+    const pill = getOfferPill('15% off');
+    fireEvent.click(pill);
 
-    // Switch back to see item grid (or just punch from sidebar)
-    // Punch button should be visible in sidebar
+    // Punch from sidebar
     fireEvent.click(screen.getByRole('button', { name: /punch order/i }));
 
     await waitFor(() =>
@@ -127,9 +139,9 @@ describe('OrderScreen — Offers', () => {
     renderOS({ offers: singleOffer });
     // Add item
     fireEvent.click(screen.getByText('Espresso'));
-    // Select offer
-    fireEvent.click(screen.getByText('Offers'));
-    fireEvent.click(screen.getByText('15% off').closest('button'));
+    // Select offer via pill
+    const pill = getOfferPill('15% off');
+    fireEvent.click(pill);
 
     // Hint visible
     const sidebar = document.querySelector('[data-testid="cart-sidebar"]');
@@ -144,7 +156,7 @@ describe('OrderScreen — Offers', () => {
     expect(sidebar.textContent).not.toContain('15% off');
   });
 
-  it('re-tapping a selected combo card de-selects WITHOUT re-adding its items', async () => {
+  it('re-tapping a selected combo pill de-selects WITHOUT re-adding its items', async () => {
     const comboOffer = [
       {
         _id: 'oc', label: 'Combo deal', type: 'combo',
@@ -153,10 +165,9 @@ describe('OrderScreen — Offers', () => {
       },
     ];
     renderOS({ offers: comboOffer });
-    fireEvent.click(screen.getByText('Offers'));
-    const card = () => screen.getByText('Combo deal').closest('button');
-    fireEvent.click(card()); // select → adds Espresso ×1
-    fireEvent.click(card()); // de-select → must NOT add Espresso a second time
+    const pill = () => getOfferPill('Combo deal');
+    fireEvent.click(pill()); // select → adds Espresso ×1
+    fireEvent.click(pill()); // de-select → must NOT add Espresso a second time
     fireEvent.click(screen.getByRole('button', { name: /punch order/i }));
     await waitFor(() => expect(axios.post).toHaveBeenCalled());
     const payload = axios.post.mock.calls[axios.post.mock.calls.length - 1][1];
@@ -164,7 +175,7 @@ describe('OrderScreen — Offers', () => {
     expect(line.quantity).toBe(1); // would be 2 if de-select re-added the combo items
   });
 
-  it('ineligible offer card is dimmed and shows reason', () => {
+  it('ineligible (inactive) offer pill is rendered and disabled', () => {
     const expiredOffer = [
       {
         _id: 'of2',
@@ -177,9 +188,13 @@ describe('OrderScreen — Offers', () => {
       },
     ];
     renderOS({ offers: expiredOffer });
-    fireEvent.click(screen.getByText('Offers'));
-    expect(screen.getByText('Expired deal')).toBeTruthy();
-    // reason should appear
-    expect(screen.getByText(/not active/i)).toBeTruthy();
+    // offers-row still renders (we show all offers, just inactive ones disabled)
+    const row = document.querySelector('[data-testid="offers-row"]');
+    expect(row).toBeTruthy();
+    expect(row.textContent).toContain('Expired deal');
+    // The pill should be disabled
+    const pill = getOfferPill('Expired deal');
+    expect(pill).toBeTruthy();
+    expect(pill.disabled).toBe(true);
   });
 });

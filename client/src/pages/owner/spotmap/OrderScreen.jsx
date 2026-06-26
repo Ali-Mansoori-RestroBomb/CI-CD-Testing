@@ -209,10 +209,9 @@ export default function OrderScreen({
     () => [
       'favorites',
       'all',
-      ...(offers?.length ? ['offers'] : []),
       ...Array.from(new Set((menu || []).map((m) => m.category).filter(Boolean))),
     ],
-    [menu, offers]
+    [menu]
   );
 
   const shown = useMemo(() => {
@@ -538,22 +537,93 @@ export default function OrderScreen({
         </div>
       )}
 
-      {/* ── Offers strip ── */}
-      {offers && offers.length > 0 && (
-        <div className="flex items-center gap-2 px-3.5 py-2 bg-amber-50 border-b border-amber-200 overflow-x-auto whitespace-nowrap shrink-0">
-          <span className="flex items-center gap-1.5 text-amber-700 text-xs font-black shrink-0">
-            <TagIcon className="w-3.5 h-3.5" />
-            Offers:
-          </span>
-          {offers.map((o, i) => (
-            <span
-              key={i}
-              className="flex-none bg-white border border-amber-300 text-amber-900 rounded-full px-3 py-1 text-xs font-black"
-            >
-              {o.name}
-              {o.description ? ` · ${o.description}` : ''}
+      {/* ── Prominent offers row — tappable pills above the category bar ── */}
+      {evaluatedOffers.length > 0 && (
+        <div
+          data-testid="offers-row"
+          className="shrink-0 bg-white border-b border-amber-200 overflow-x-auto"
+        >
+          <div className="flex items-center gap-2 px-3.5 py-2 whitespace-nowrap">
+            {/* Section label */}
+            <span className="flex items-center gap-1.5 text-amber-700 text-xs font-black shrink-0">
+              <TagIcon className="w-3.5 h-3.5" />
             </span>
-          ))}
+            {evaluatedOffers.map((row) => {
+              const isSelected = selectedOfferId === row.offerId;
+              const isCombo = row.type === 'combo';
+              // Eligible → tappable. Combo active (in-window) → tappable (tapping adds items).
+              // Non-combo: tappable only when eligible. Inactive (window closed / limit hit) → disabled.
+              const tappable = isCombo ? row.active : row.eligible;
+              // Show "Add ₹X more" for min-order shortfall; "Tap to build" for combo; "Saves ₹X" for eligible
+              const stateLabel = row.eligible
+                ? row.discountPreview > 0 ? `Saves ₹${row.discountPreview}` : 'Applied'
+                : isCombo && row.active
+                ? 'Tap to build'
+                : row.active
+                ? row.reason // e.g. "Add ₹X more"
+                : null; // inactive → no state label (will be disabled/dimmed)
+
+              return (
+                <button
+                  key={row.offerId}
+                  disabled={!tappable}
+                  aria-pressed={isSelected}
+                  aria-label={row.label}
+                  onClick={() => {
+                    if (!tappable) return;
+                    if (isCombo && !isSelected) {
+                      // Combo: add each comboItem × qty, then select
+                      const offerDef = (offers || []).find((o) => o._id === row.offerId);
+                      if (offerDef?.comboItems?.length) {
+                        offerDef.comboItems.forEach((ci) => {
+                          const item = (menu || []).find((m) => String(m._id) === String(ci.itemId));
+                          if (item) {
+                            const qty = ci.qty || 1;
+                            for (let q = 0; q < qty; q++) add(item);
+                          }
+                        });
+                      }
+                    }
+                    setSelectedOfferId(isSelected ? null : row.offerId);
+                  }}
+                  className={`inline-flex items-center gap-1.5 shrink-0 rounded-full border px-3 py-1.5 text-[12px] font-black transition-all leading-none ${
+                    !tappable
+                      ? 'opacity-40 bg-slate-50 border-slate-200 text-slate-500 cursor-default'
+                      : isSelected
+                      ? 'bg-amber-500 border-amber-500 text-white shadow-md'
+                      : row.eligible
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                      : 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                  }`}
+                  style={{ minHeight: 32 }}
+                >
+                  {/* Offer tag icon */}
+                  <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                    <path d="M20.59 13.41 13.42 20.6a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z" />
+                    <circle cx="7" cy="7" r="1.5" />
+                  </svg>
+                  {/* Label */}
+                  <span>{row.label}</span>
+                  {/* State badge */}
+                  {stateLabel && (
+                    <span className={`ml-1 rounded-md px-1.5 py-0.5 text-[10px] font-black ${
+                      row.eligible
+                        ? isSelected
+                          ? 'bg-white/25 text-white'
+                          : 'bg-emerald-500 text-white'
+                        : 'bg-amber-100 text-amber-700'
+                    }`}>
+                      {stateLabel}
+                    </span>
+                  )}
+                  {/* Deselect indicator when selected */}
+                  {isSelected && (
+                    <XIcon className="w-3 h-3 shrink-0 ml-0.5 opacity-70" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -573,8 +643,6 @@ export default function OrderScreen({
                 const colour =
                   c === 'favorites' || c === 'all'
                     ? '#0f172a'
-                    : c === 'offers'
-                    ? '#d97706' /* amber-600 */
                     : catColour(c, categoryColors);
                 return (
                   <button
@@ -593,97 +661,16 @@ export default function OrderScreen({
                       ...(isActive ? { boxShadow: `0 0 0 2px #fff, 0 0 0 4px ${colour}` } : {}),
                     }}
                     aria-pressed={isActive}
-                    aria-label={c === 'offers' ? 'Offers' : undefined}
                   >
                     {c === 'favorites' && <StarIcon className="w-3.5 h-3.5" />}
-                    {c === 'offers' && <PercentIcon className="w-3.5 h-3.5" />}
-                    {c === 'favorites' ? 'Faves' : c === 'all' ? 'All' : c === 'offers' ? 'Offers' : c}
+                    {c === 'favorites' ? 'Faves' : c === 'all' ? 'All' : c}
                   </button>
                 );
               })}
             </div>
           </div>
 
-          {/* Offer cards — rendered instead of item grid when cat === 'offers' */}
-          {cat === 'offers' && !q.trim() && (
-            <div className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-2.5">
-              {evaluatedOffers.length === 0 && (
-                <div className="text-sm text-slate-400 py-8 text-center">No offers</div>
-              )}
-              {evaluatedOffers.map((row) => {
-                const isSelected = selectedOfferId === row.offerId;
-                const isCombo = row.type === 'combo';
-                // A combo is tappable whenever it is active (in-window) — tapping ADDS its
-                // items, which is what makes it eligible. Non-combo offers need eligibility.
-                const tappable = isCombo ? row.active : row.eligible;
-                return (
-                  <button
-                    key={row.offerId}
-                    onClick={() => {
-                      if (!tappable) return;
-                      if (isCombo && !isSelected) {
-                        // Combo: add each comboItem × qty, then select (only when
-                        // selecting — re-tapping to de-select must NOT re-add items)
-                        const offerDef = (offers || []).find((o) => o._id === row.offerId);
-                        if (offerDef?.comboItems?.length) {
-                          offerDef.comboItems.forEach((ci) => {
-                            const item = (menu || []).find((m) => String(m._id) === String(ci.itemId));
-                            if (item) {
-                              const qty = ci.qty || 1;
-                              for (let q = 0; q < qty; q++) add(item);
-                            }
-                          });
-                        }
-                      }
-                      setSelectedOfferId(isSelected ? null : row.offerId);
-                    }}
-                    disabled={!tappable}
-                    className={`w-full text-left rounded-xl border px-4 py-3 transition-all ${
-                      !tappable
-                        ? 'opacity-40 border-slate-200 bg-white cursor-default'
-                        : isSelected
-                        ? 'border-amber-500 bg-amber-50 shadow-md ring-2 ring-amber-400 ring-offset-1'
-                        : 'border-amber-200 bg-white hover:border-amber-400 hover:shadow-sm'
-                    }`}
-                    style={{ minHeight: 60 }}
-                    aria-pressed={isSelected}
-                    aria-label={row.label}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex-1 min-w-0">
-                        <div className="text-[14px] font-extrabold text-slate-900 leading-tight">
-                          {row.label}
-                        </div>
-                        {row.code && (
-                          <div className="text-[12px] text-amber-700 font-mono mt-0.5">{row.code}</div>
-                        )}
-                      </div>
-                      <div className="shrink-0 text-right">
-                        {row.eligible ? (
-                          <span className="inline-flex items-center gap-1 bg-emerald-100 text-emerald-700 rounded-lg px-2.5 py-1 text-[12px] font-black">
-                            {/* Rupee savings badge — inline SVG leaf/checkmark for elegance */}
-                            <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
-                              <polyline points="20 6 9 17 4 12" />
-                            </svg>
-                            {row.discountPreview > 0 ? `Saves ₹${row.discountPreview}` : 'Applied'}
-                          </span>
-                        ) : isCombo && row.active ? (
-                          <span className="inline-flex items-center gap-1 bg-amber-100 text-amber-700 rounded-lg px-2.5 py-1 text-[12px] font-black">
-                            Tap to add
-                          </span>
-                        ) : (
-                          <span className="text-[12px] text-slate-400 font-medium">{row.reason}</span>
-                        )}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
           {/* Item grid — 2 cols narrow → 3 md → 4 lg → 5 xl (more cols = squarer, denser tiles) */}
-          {(cat !== 'offers' || q.trim()) && (
           <div className="flex-1 min-h-0 overflow-y-auto p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 content-start items-start auto-rows-max">
             {shown.length === 0 && (
               <div className="col-span-2 md:col-span-3 lg:col-span-4 xl:col-span-5 text-sm text-slate-400 py-8 text-center">
@@ -792,7 +779,6 @@ export default function OrderScreen({
               );
             })}
           </div>
-          )}
 
           {/* Shortcut hint bar */}
           <div className="bg-slate-900 text-slate-300 px-3.5 py-1.5 text-[12px] flex gap-4 flex-wrap shrink-0" style={{ fontFamily: 'monospace' }}>
