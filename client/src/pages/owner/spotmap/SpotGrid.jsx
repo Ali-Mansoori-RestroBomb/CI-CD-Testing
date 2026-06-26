@@ -8,6 +8,7 @@
 //   - Inline SVG only — no emoji
 //   - Add-spot: dashed outline; Parked: solid slate border with badge
 //   - Colour key strip: compact, readable
+//   - AC/Non-AC section dividers: only when BOTH groups are non-empty
 
 import { statusColor } from './useSpotMapData.js';
 import { PlusIcon } from './spotIcons.jsx';
@@ -23,6 +24,109 @@ function ParkedBadge({ count }) {
   );
 }
 
+/** Thin orange-tinted section divider with a snowflake/wind SVG for AC, dash for Non-AC */
+function ZoneDivider({ label, isAc }) {
+  return (
+    <div className="flex items-center gap-2 mb-2 mt-1" role="heading" aria-level={3}>
+      {/* Icon */}
+      <span className="flex-shrink-0">
+        {isAc ? (
+          /* Snowflake — universal AC symbol */
+          <svg className="w-3.5 h-3.5 text-sky-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <line x1="12" y1="2" x2="12" y2="22" />
+            <line x1="2" y1="12" x2="22" y2="12" />
+            <line x1="5" y1="5" x2="19" y2="19" />
+            <line x1="19" y1="5" x2="5" y2="19" />
+            <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+          </svg>
+        ) : (
+          /* Sun / warmth mark for Non-AC */
+          <svg className="w-3.5 h-3.5 text-orange-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <line x1="12" y1="2" x2="12" y2="5" />
+            <line x1="12" y1="19" x2="12" y2="22" />
+            <line x1="2" y1="12" x2="5" y2="12" />
+            <line x1="19" y1="12" x2="22" y2="12" />
+            <line x1="4.93" y1="4.93" x2="7.05" y2="7.05" />
+            <line x1="16.95" y1="16.95" x2="19.07" y2="19.07" />
+            <line x1="19.07" y1="4.93" x2="16.95" y2="7.05" />
+            <line x1="7.05" y1="16.95" x2="4.93" y2="19.07" />
+          </svg>
+        )}
+      </span>
+      {/* Label */}
+      <span
+        className="text-[11px] font-black tracking-widest uppercase"
+        style={{ color: isAc ? '#0284c7' : '#ea580c' }}
+      >
+        {label}
+      </span>
+      {/* Rule line */}
+      <span
+        className="flex-1 h-px"
+        style={{ background: isAc ? '#bae6fd' : '#fed7aa' }}
+      />
+    </div>
+  );
+}
+
+/** Renders a grid of spot tiles */
+function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot }) {
+  return (
+    <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
+      {tiles.map((t) => {
+        const c = statusColor(t.status);
+        const occupied = t.status && t.status !== 'free';
+        return (
+          <div key={t.tableId} className="relative">
+            <button
+              onClick={() => onTapSpot(t)}
+              className="w-full text-left rounded-xl bg-white border-2 p-3 min-h-[84px] cursor-pointer transition-opacity active:opacity-80"
+              style={{
+                borderColor: '#e5e7eb',
+                borderTopWidth: 7,
+                borderTopColor: c.border,
+                background: c.tint,
+              }}
+            >
+              <div className="flex items-center gap-1.5">
+                <span className="text-[22px] font-black text-gray-900 leading-none">{t.tableNumber}</span>
+                <span
+                  className={`text-[9px] font-black px-1.5 py-0.5 rounded leading-none ${
+                    t.isAc ? 'bg-sky-100 text-sky-700' : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  {t.isAc ? 'AC' : 'NON-AC'}
+                </span>
+              </div>
+              <div className="text-xs font-bold mt-0.5" style={{ color: c.text }}>{c.label.toUpperCase()}</div>
+              {occupied && t.runningTotal != null && (
+                <div className="text-xs text-gray-600 mt-0.5">&#8377;{Math.round(Number(t.runningTotal) || 0)}</div>
+              )}
+              {occupied && t.customerName && (
+                <div className="text-[11px] text-gray-400 truncate">{t.customerName}</div>
+              )}
+            </button>
+            {/* Delete — only for free spots (occupied spots must be settled first) */}
+            {!occupied && onDeleteSpot && (
+              <button
+                onClick={(e) => { e.stopPropagation(); onDeleteSpot(t); }}
+                aria-label={`Delete spot ${t.tableNumber}`}
+                title="Delete spot"
+                className="absolute top-1 right-1 w-6 h-6 rounded-full bg-white/95 border border-slate-200 text-slate-400 hover:text-red-600 hover:border-red-300 flex items-center justify-center shadow-sm transition-colors"
+              >
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /**
  * Props:
  *   tables        TableRow[]
@@ -30,8 +134,13 @@ function ParkedBadge({ count }) {
  *   onTapSpot     (table) => void
  *   onAddSpot     () => void
  *   onOpenParked  () => void
+ *   onDeleteSpot  (table) => void  (optional)
  */
 export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot, onOpenParked, onDeleteSpot }) {
+  const acTables = tables.filter((t) => t.isAc === true);
+  const nonAcTables = tables.filter((t) => t.isAc !== true);
+  const showSections = acTables.length > 0 && nonAcTables.length > 0;
+
   return (
     <div>
       {/* Colour key */}
@@ -48,57 +157,22 @@ export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot
         })}
       </div>
 
-      {/* Spot tiles grid — E9: 3 cols on narrow, 4 on sm, 6 on md+ (ui-ux-pro-max §5) */}
-      <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2.5 mb-3">
-        {tables.map((t) => {
-          const c = statusColor(t.status);
-          const occupied = t.status && t.status !== 'free';
-          return (
-            <div key={t.tableId} className="relative">
-              <button
-                onClick={() => onTapSpot(t)}
-                className="w-full text-left rounded-xl bg-white border-2 p-3 min-h-[84px] cursor-pointer transition-opacity active:opacity-80"
-                style={{
-                  borderColor: '#e5e7eb',
-                  borderTopWidth: 7,
-                  borderTopColor: c.border,
-                  background: c.tint,
-                }}
-              >
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[22px] font-black text-gray-900 leading-none">{t.tableNumber}</span>
-                  <span
-                    className={`text-[9px] font-black px-1.5 py-0.5 rounded leading-none ${
-                      t.isAc ? 'bg-sky-100 text-sky-700' : 'bg-slate-100 text-slate-500'
-                    }`}
-                  >
-                    {t.isAc ? 'AC' : 'NON-AC'}
-                  </span>
-                </div>
-                <div className="text-xs font-bold mt-0.5" style={{ color: c.text }}>{c.label.toUpperCase()}</div>
-                {occupied && t.runningTotal != null && (
-                  <div className="text-xs text-gray-600 mt-0.5">&#8377;{Math.round(Number(t.runningTotal) || 0)}</div>
-                )}
-                {occupied && t.customerName && (
-                  <div className="text-[11px] text-gray-400 truncate">{t.customerName}</div>
-                )}
-              </button>
-              {/* Delete — only for free spots (occupied spots must be settled first) */}
-              {!occupied && onDeleteSpot && (
-                <button
-                  onClick={(e) => { e.stopPropagation(); onDeleteSpot(t); }}
-                  aria-label={`Delete spot ${t.tableNumber}`}
-                  title="Delete spot"
-                  className="absolute top-1 right-1 w-6 h-6 rounded-full bg-white/95 border border-slate-200 text-slate-400 hover:text-red-600 hover:border-red-300 flex items-center justify-center shadow-sm transition-colors"
-                >
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
-                    <path d="M18 6 6 18M6 6l12 12" />
-                  </svg>
-                </button>
-              )}
+      {/* Spot tiles — E9: 3 cols on narrow, 4 on sm, 6 on md+ (ui-ux-pro-max §5)
+          When both AC and Non-AC spots exist, split into labelled sections.
+          When only one zone is present, render flat (no dividers). */}
+      <div className="mb-3">
+        {showSections ? (
+          <>
+            <ZoneDivider label="AC" isAc={true} />
+            <div className="mb-3">
+              <SpotTileGrid tiles={acTables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} />
             </div>
-          );
-        })}
+            <ZoneDivider label="Non-AC" isAc={false} />
+            <SpotTileGrid tiles={nonAcTables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} />
+          </>
+        ) : (
+          <SpotTileGrid tiles={tables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} />
+        )}
       </div>
 
       {/* Action bar */}
