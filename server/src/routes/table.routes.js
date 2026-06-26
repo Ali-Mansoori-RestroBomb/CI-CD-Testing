@@ -173,5 +173,11 @@ router.patch(
   requireActivePlan,
   tableController.acknowledgeBillRequest
 );
+router.post(
+  '/:restaurantId/tables/:tableId/transfer-session',
+  requireBilling,
+  requireActivePlan,
+  tableController.transferSession
+);
 
 export default router;

@@ -223,4 +223,103 @@ describe('SpotMapHome (E7)', () => {
       expect.stringContaining('/tables/t2/bill')
     );
   });
+
+  it('RunningOrderSheet shows Transfer button for free tables', async () => {
+    const freeTable = { tableId: 'tFree', tableNumber: 2, status: 'free' };
+    const occupiedTable = { tableId: 'tOcc', tableNumber: 7, status: 'open', runningTotal: 250, orderId: 'ord1' };
+    useSpotMapData.mockReturnValue({
+      tables: [freeTable, occupiedTable],
+      menu: [],
+      favorites: [],
+      loading: false,
+      refresh: vi.fn(),
+    });
+
+    axios.get.mockResolvedValueOnce({
+      data: { grandTotal: 250, orders: [] },
+    });
+
+    render(<SpotMapPage />);
+    fireEvent.click(screen.getByText('7')); // tap occupied spot
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /transfer/i })).toBeInTheDocument()
+    );
+  });
+
+  it('Transfer picker lists only free tables (not current)', async () => {
+    const freeTable = { tableId: 'tFree', tableNumber: 2, status: 'free' };
+    const occupiedTable = { tableId: 'tOcc', tableNumber: 7, status: 'open', runningTotal: 250, orderId: 'ord1' };
+    useSpotMapData.mockReturnValue({
+      tables: [freeTable, occupiedTable],
+      menu: [],
+      favorites: [],
+      loading: false,
+      refresh: vi.fn(),
+    });
+
+    axios.get.mockResolvedValueOnce({
+      data: { grandTotal: 250, orders: [] },
+    });
+
+    render(<SpotMapPage />);
+    fireEvent.click(screen.getByText('7'));
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /transfer/i })).toBeInTheDocument()
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /transfer/i }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('listbox', { name: /free tables/i })).toBeInTheDocument()
+    );
+
+    // Free table T2 is listed
+    expect(screen.getByText(/T2/)).toBeInTheDocument();
+    // Occupied table T7 (the current one) is NOT in the picker
+    const listbox = screen.getByRole('listbox', { name: /free tables/i });
+    expect(listbox.textContent).not.toMatch(/T7/);
+  });
+
+  it('Transfer picker POSTs to transfer-session endpoint with targetTableId', async () => {
+    const freeTable = { tableId: 'tFree', tableNumber: 2, status: 'free' };
+    const occupiedTable = { tableId: 'tOcc', tableNumber: 7, status: 'open', runningTotal: 250, orderId: 'ord1' };
+    useSpotMapData.mockReturnValue({
+      tables: [freeTable, occupiedTable],
+      menu: [],
+      favorites: [],
+      loading: false,
+      refresh: vi.fn(),
+    });
+
+    axios.get.mockResolvedValueOnce({ data: { grandTotal: 250, orders: [] } });
+    axios.post.mockResolvedValueOnce({ data: { ok: true, movedOrders: 1 } });
+
+    render(<SpotMapPage />);
+    fireEvent.click(screen.getByText('7'));
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /transfer/i })).toBeInTheDocument()
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /transfer/i }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('listbox', { name: /free tables/i })).toBeInTheDocument()
+    );
+
+    // Select free table
+    fireEvent.click(screen.getByText(/T2/));
+
+    // Confirm
+    fireEvent.click(screen.getByRole('button', { name: /confirm transfer/i }));
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining('/tables/tOcc/transfer-session'),
+        { targetTableId: 'tFree' }
+      )
+    );
+  });
 });
