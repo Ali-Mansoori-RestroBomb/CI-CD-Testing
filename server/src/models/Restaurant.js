@@ -94,6 +94,8 @@ const RestaurantSchema = new Schema(
       /** 0 or unset = disabled. Minutes of no customer activity before auto-closing empty dine-in sessions */
       tableSessionIdleTimeoutMinutes: { type: Number, default: 0, min: 0, max: 1440 },
       roomServiceEnabled: { type: Boolean, default: false },
+      /** When true, dine-in QR orders enter pending_approval status and require owner/manager accept before reaching kitchen */
+      pwaOrderApproval: { type: Boolean, default: false },
       takeawayEnabled: { type: Boolean, default: false },
       avgPrepMinutes: { type: Number, default: 8 },
       upsell: {
