@@ -38,6 +38,36 @@
 
 ---
 
+---
+
+## Part C — Time-of-day window (the "timing" / dead-hours / happy-hour bit)
+Today an offer is live for an absolute `[startAt, endAt]` date range only. A happy-hour price or a dead-hours deal needs to say **which hours** it runs — e.g. "₹150 every day 4–6 PM" — so the offer auto-turns-on/off by time of day, not just date.
+
+### C1. Model (additive, optional — absent = today's behaviour)
+- `Offer.dailyWindow: { start: Number, end: Number }` — minutes-from-midnight **IST** (e.g. 16:00 = 960, 18:00 = 1080). Optional. Handles overnight wrap (`end < start` → spans midnight).
+- `Offer.days: [Number]` — days of week (0=Sun…6=Sat), optional; empty/absent = every day.
+- These layer **on top of** `startAt`/`endAt` (the overall validity range). An offer is "live now" when: `startAt <= now <= endAt` **AND** (no `dailyWindow` OR now's IST time-of-day ∈ window) **AND** (no `days` OR today's IST weekday ∈ days).
+
+### C2. One liveness helper, used everywhere
+- `server/src/services/offerTiming.js`: `isOfferLiveNow(offer, now = new Date())` → boolean, encapsulating the date-range + dailyWindow (IST, with wrap) + days check. Used by **`resolveAppliedOffer`** (replace its inline `startAt<=now<=endAt`), the **`getActivePriceOverrides`** resolver (Part B2), and the `?activeOnly=true` list filter.
+- **Client mirror:** the existing `evaluateOffers` (`offerEligibility.js`) gets the same time check (a small `isLiveNow(offer, now)` mirroring the helper, IST) so the POS preview matches the server (a chip is dimmed/hidden when outside its hours). Keep preview = charge.
+- **Timezone:** Asia/Kolkata (IST) — the platform is India-only; windows are entered/interpreted in IST.
+
+### C3. Form + display
+- The OffersPage offer form (all types incl. price-override) gains an optional **"Active hours"** section: a from/to **time picker** + **day-of-week** toggles ("every day" default). The offer card shows "Daily 4–6 PM" / "Mon–Fri 3–5 PM" when set, and the status badge reflects "Live now" vs "Scheduled (4 PM)" using the helper.
+- The brain dead-hours offer can populate `dailyWindow` from its detected dead hours (nice-to-have; at minimum its `startAt`/`endAt` short window keeps working).
+
+---
+
+## Part D — Fast POS: offers surface directly above the categories
+Today the POS has a faint "Offers:" strip plus a "% Offers" chip buried in the category row — neither reads as a real, tappable surface.
+
+- Make a **prominent offers row sitting directly above the category row** (replacing the faint strip): one **pill per live offer** showing its label + state — eligible → "Saves ₹X" (green), not-yet → "Add ₹Y more" / "Tap to build" (for combos), with the orange offer accent. Tapping a pill **applies** the offer (selects it / adds combo items), tapping again clears.
+- **Remove the redundant `'offers'` category chip** from the category list (it duplicated this surface). The full eligibility reasoning lives on the pill / the existing cart hint. Keep the SettleSheet offer block unchanged.
+- Only render the row when there are live offers; it must not push the item grid in an awkward way (compact, single horizontal-scroll row, no emoji).
+
+---
+
 ## Reuse / constraints
 - **Discounts** (%/fixed/combo/dish-wise) keep flowing through `resolveAppliedOffer` (single authority, one-per-order). **Price-override** is a separate, automatic price layer via `getActivePriceOverrides` — it does NOT touch `resolveAppliedOffer` and is never a "selected offer".
 - ES modules; NO emoji (inline SVG); orange design + shared `ui/`. Public menu endpoint stays unauthenticated/rate-limited. Offers CRUD stays ungated. Backward-compatible: no price_override / no itemIds → every path behaves as today.
@@ -49,12 +79,14 @@
 - **No-regression:** existing %/fixed/combo offers, the POS offer surfaces, and order placement unchanged when no override/itemIds present.
 
 ## Build slices
-1. **Part A** — dish multi-select on the %/fixed offer form (itemIds) + show scoped dishes on the card.
-2. **B1+B2** — Offer `price_override` type + `priceOverrides` + `getActivePriceOverrides` resolver (server, tested).
-3. **B4** — accept the override price in order validation (the money-safety bit).
-4. **B3** — attach `offerPrice` in the POS + public menu responses.
-5. **B3 display** — re-introduce the dish-card strikethrough/offer-price (POS OrderScreen + PWA menu), cart uses offerPrice.
-6. **B5** — the price-change builder in the OffersPage form + card rendering.
+1. **Part C engine** — `offerTiming.isOfferLiveNow` helper (dailyWindow IST + wrap + days) + `Offer.dailyWindow`/`days` model fields; wire it into `resolveAppliedOffer` + the `?activeOnly` filter; mirror in client `evaluateOffers`. *(Foundational — both discounts and overrides use it.)*
+2. **Part A** — dish multi-select on the %/fixed offer form (itemIds) + show scoped dishes on the card.
+3. **B1+B2** — Offer `price_override` type + `priceOverrides` + `getActivePriceOverrides` resolver (uses `isOfferLiveNow`; server, tested).
+4. **B4** — accept the override price in order validation (the money-safety bit).
+5. **B3** — attach `offerPrice` in the POS + public menu responses.
+6. **B3 display** — re-introduce the dish-card strikethrough/offer-price (POS OrderScreen + PWA menu), cart uses offerPrice.
+7. **B5 + C3 form** — the price-change builder + the "Active hours" (time + days) section in the OffersPage form; card rendering for both.
+8. **Part D** — the prominent offers row above the POS categories; remove the redundant `'offers'` category chip.
 
 ## Open decisions (leans)
 - **Overlap (a dish in 2 active overrides):** lowest price wins (deterministic) — lean. Alternative: most-recently-created.
