@@ -45,6 +45,7 @@ import {
   previewRedeem,
   commitRedeem,
 } from '../services/loyalty.service.js';
+import { recordRedemption } from '../services/offerRedemption.service.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -579,6 +580,13 @@ export async function createOrder(req, res, next) {
 
     if (appliedOffer?.offerId) {
       Offer.updateOne({ _id: appliedOffer.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
+      recordRedemption({
+        restaurantId,
+        offer: appliedOffer,
+        orderId: order._id,
+        source: isDelivery ? 'delivery' : 'customer',
+        customerPhone: order.customerPhone,
+      }).catch(() => {});
     }
 
     await deductItemStock(orderItems, restaurantId, req.app.get('io'));
@@ -897,6 +905,13 @@ export async function createManualOrder(req, res, next) {
     // Best-effort: bump usageCount after successful save (mirrors createOrder).
     if (manualAppliedOffer?.offerId) {
       Offer.updateOne({ _id: manualAppliedOffer.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
+      recordRedemption({
+        restaurantId,
+        offer: manualAppliedOffer,
+        orderId: order._id,
+        source: 'counter',
+        customerPhone: order.customerPhone,
+      }).catch(() => {});
     }
 
     await deductItemStock(orderItems, restaurantId, req.app.get('io'));
@@ -2591,6 +2606,13 @@ export async function settleCounterOrder(req, res, next) {
     // Best-effort: bump usageCount after successful save (mirrors createOrder).
     if (settleAppliedOffer?.offerId) {
       Offer.updateOne({ _id: settleAppliedOffer.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
+      recordRedemption({
+        restaurantId,
+        offer: settleAppliedOffer,
+        orderId: order._id,
+        source: 'counter',
+        customerPhone: order.customerPhone,
+      }).catch(() => {});
     }
 
     // ---------- Loyalty post-save: commit redeem then earn ----------
