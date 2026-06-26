@@ -31,7 +31,7 @@ export async function listOffers(req, res, next) {
 export async function createOffer(req, res, next) {
   try {
     const restaurantId = assertRestaurantAccess(req, ['owner', 'manager']);
-    const { label, type, value, minOrderAmount, code, itemIds, startAt, endAt, maxUses, comboItems, comboPrice, priceOverrides } = req.body;
+    const { label, type, value, minOrderAmount, code, itemIds, startAt, endAt, maxUses, comboItems, comboPrice, priceOverrides, dailyWindow, days } = req.body;
 
     if (!label || !type || !startAt || !endAt) {
       return res.status(400).json({ error: 'label, type, startAt, endAt required' });
@@ -52,6 +52,13 @@ export async function createOffer(req, res, next) {
       isActive: true,
       maxUses: maxUses != null ? Math.max(0, Number(maxUses)) : undefined,
     };
+
+    if (dailyWindow && (dailyWindow.start != null || dailyWindow.end != null)) {
+      offerData.dailyWindow = { start: Number(dailyWindow.start), end: Number(dailyWindow.end) };
+    }
+    if (Array.isArray(days) && days.length) {
+      offerData.days = days.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
+    }
 
     if (type === 'price_override') {
       if (!Array.isArray(priceOverrides) || priceOverrides.length === 0) {
@@ -124,7 +131,7 @@ export async function updateOffer(req, res, next) {
     const { offerId } = req.params;
     const offer = await Offer.findOne({ _id: offerId, restaurantId });
     if (!offer) return res.status(404).json({ error: 'Offer not found' });
-    const { label, type, value, minOrderAmount, code, itemIds, startAt, endAt, isActive, maxUses, comboItems, comboPrice, priceOverrides } = req.body;
+    const { label, type, value, minOrderAmount, code, itemIds, startAt, endAt, isActive, maxUses, comboItems, comboPrice, priceOverrides, dailyWindow, days } = req.body;
     if (label !== undefined) offer.label = String(label).trim().slice(0, 200);
     if (type !== undefined) {
       if (!['percentage', 'fixed', 'combo', 'price_override'].includes(type)) {
@@ -200,6 +207,16 @@ export async function updateOffer(req, res, next) {
     if (endAt !== undefined) offer.endAt = new Date(endAt);
     if (isActive !== undefined) offer.isActive = !!isActive;
     if (maxUses !== undefined) offer.maxUses = maxUses != null ? Math.max(0, Number(maxUses)) : undefined;
+    if (dailyWindow !== undefined) {
+      offer.dailyWindow = (dailyWindow && (dailyWindow.start != null || dailyWindow.end != null))
+        ? { start: Number(dailyWindow.start), end: Number(dailyWindow.end) }
+        : undefined;
+    }
+    if (days !== undefined) {
+      offer.days = (Array.isArray(days) && days.length)
+        ? days.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+        : undefined;
+    }
     await offer.save();
     if (offer.type === 'price_override') clearPriceOverrideCache();
     res.json(offer);

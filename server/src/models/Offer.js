@@ -44,8 +44,8 @@ const OfferSchema = new Schema(
      * Overnight supported: { start: 1320, end: 120 } = 22:00–02:00 IST
      */
     dailyWindow: {
-      start: { type: Number, default: undefined },
-      end:   { type: Number, default: undefined },
+      start: { type: Number, default: undefined, min: 0, max: 1439 },
+      end:   { type: Number, default: undefined, min: 0, max: 1439 },
       _id: false,
     },
     /**
