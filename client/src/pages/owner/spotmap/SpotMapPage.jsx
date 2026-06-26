@@ -22,6 +22,7 @@ import RunningOrderSheet from './RunningOrderSheet.jsx';
 import SettleSheet from './SettleSheet.jsx';
 import AddSpotModal from './AddSpotModal.jsx';
 import ParkedTray from './ParkedTray.jsx';
+import PendingApprovalBar from './PendingApprovalBar.jsx';
 
 // Fill the viewport from the wrapper's own top down to the bottom edge.
 // Robust to the AskSpotlight bar, plan banners, and page padding above this page
@@ -262,6 +263,9 @@ export default function SpotMapPage() {
   // ── Home: spot grid ──────────────────────────────────────────────────────
   return (
     <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col p-3">
+      {/* Pending-approval notification bar — renders nothing when empty */}
+      <PendingApprovalBar restaurantId={restaurantId} onChange={refresh} />
+
       <div className="flex-1 min-h-0 overflow-y-auto bg-slate-50 rounded-xl p-3">
         {loading ? (
           <div className="text-sm text-gray-500">Loading...</div>

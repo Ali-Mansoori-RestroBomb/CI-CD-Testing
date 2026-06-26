@@ -67,6 +67,12 @@ vi.mock('../useSpotMapData.js', async (orig) => {
   };
 });
 
+// Stub PendingApprovalBar so it doesn't fire extra axios.get calls that
+// would consume mockResolvedValueOnce slots meant for other endpoints.
+vi.mock('../PendingApprovalBar.jsx', () => ({
+  default: () => null,
+}));
+
 import axios from '../../../../api/axiosInstance.js';
 import SpotMapPage from '../SpotMapPage.jsx';
 import { useSpotMapData } from '../useSpotMapData.js';
