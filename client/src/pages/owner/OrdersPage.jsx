@@ -7,6 +7,7 @@ import { useSocket } from '../../hooks/useSocket.js';
 import { getLabels } from '../../utils/labels.js';
 import { hasPlanFeature } from '../../config/plans.js';
 import { getCustomerLoyalty } from '../../api/customers.js';
+import { approveOrder, rejectOrder } from '../../api/orders.js';
 import Badge from '../../components/ui/Badge.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import PageHeader from '../../components/ui/PageHeader.jsx';
@@ -152,6 +153,9 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   const [sortOrder, setSortOrder] = useState('desc');
   const [settleSheetOrder, setSettleSheetOrder] = useState(null);
   const [settleSheetLoyalty, setSettleSheetLoyalty] = useState(null);
+  // Inline reject state for the pending-approval banner
+  const [bannerRejectOrderId, setBannerRejectOrderId] = useState(null);
+  const [bannerRejectReason,  setBannerRejectReason]  = useState('');
 
   const discounts = restaurant?.settings?.discounts || [];
   const upiId = restaurant?.paymentConfig?.upiId || null;
@@ -222,7 +226,12 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
     const refresh = () => { fetchOrders(); fetchSummary(); };
     socket.on('order:new', refresh);
     socket.on('order:updated', refresh);
-    return () => { socket.off('order:new', refresh); socket.off('order:updated', refresh); };
+    socket.on('order:pending_approval', refresh);
+    return () => {
+      socket.off('order:new', refresh);
+      socket.off('order:updated', refresh);
+      socket.off('order:pending_approval', refresh);
+    };
   }, [socket, restaurantId, fetchOrders, fetchSummary]);
 
   // Reset page when filters change
@@ -268,6 +277,50 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       // best-effort: loyalty unavailable should not block settle
     }
   }, [restaurant, restaurantId]);
+
+  // ── Pending-approval inline actions ──────────────────────────────────────────
+
+  async function approveOrderInline(orderId) {
+    try {
+      await approveOrder(restaurantId, orderId);
+      fetchOrders();
+      fetchSummary();
+    } catch (err) {
+      const status = err?.response?.status;
+      if (status === 409) {
+        setSuccess('');
+        setError('This order was already handled by someone else.');
+        fetchOrders();
+      } else {
+        setError(err?.response?.data?.error || 'Failed to accept order.');
+      }
+    }
+  }
+
+  async function rejectOrderInline(orderId, reason) {
+    if (!reason?.trim()) return;
+    try {
+      await rejectOrder(restaurantId, orderId, reason.trim());
+      setBannerRejectOrderId(null);
+      setBannerRejectReason('');
+      fetchOrders();
+      fetchSummary();
+    } catch (err) {
+      const status = err?.response?.status;
+      if (status === 409) {
+        setError('This order was already handled by someone else.');
+        fetchOrders();
+      } else {
+        setError(err?.response?.data?.error || 'Failed to reject order.');
+      }
+    }
+  }
+
+  // Pending orders derived from the current page (today scope).
+  const pendingApprovalOrders = useMemo(
+    () => orders.filter((o) => o.status === 'pending_approval'),
+    [orders]
+  );
 
   const printerType = restaurant?.settings?.printerType || 'none';
 
@@ -367,6 +420,109 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Pending-approval banner — shown when there are orders awaiting staff decision */}
+      {pendingApprovalOrders.length > 0 && (
+        <div className="mt-4 rounded-2xl border border-orange-200 bg-orange-50 px-4 py-3 space-y-2">
+          {/* Banner header */}
+          <div className="flex items-center gap-2">
+            {/* Bell icon */}
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className="text-orange-500 shrink-0">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+            </svg>
+            <span className="text-[13px] font-bold text-orange-800">
+              Pending approval ({pendingApprovalOrders.length})
+            </span>
+          </div>
+
+          {/* Each pending order as a compact row */}
+          {pendingApprovalOrders.map((order) => (
+            <div key={order._id} className="rounded-xl bg-white border border-orange-100 px-3 py-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="min-w-0">
+                  <span className="font-mono text-sm font-semibold text-gray-900">
+                    #{order.orderNumber}
+                  </span>
+                  {order.customerName && (
+                    <span className="ml-2 text-[12px] text-gray-500">{order.customerName}</span>
+                  )}
+                  {order.tableNumber && (
+                    <span className="ml-2 text-[12px] text-gray-400">· Table {order.tableNumber}</span>
+                  )}
+                  <p className="text-[12px] text-gray-400 mt-0.5 truncate">{truncateItems(order.items)}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
+                  <span className="text-sm font-semibold text-gray-800">₹{order.total}</span>
+                  {/* Inline Accept */}
+                  <button
+                    aria-label="Accept"
+                    onClick={() => approveOrderInline(order._id)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-orange-500 px-3 py-1.5 text-[12px] font-semibold text-white transition hover:bg-orange-600 active:scale-[0.97]"
+                    style={{ minHeight: 32 }}
+                  >
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+                      <path d="M20 6 9 17l-5-5" />
+                    </svg>
+                    Accept
+                  </button>
+                  {/* Inline Reject */}
+                  {bannerRejectOrderId !== order._id ? (
+                    <button
+                      aria-label="Reject"
+                      onClick={() => { setBannerRejectOrderId(order._id); setBannerRejectReason(''); }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-[12px] font-semibold text-red-700 transition hover:bg-red-100 active:scale-[0.97]"
+                      style={{ minHeight: 32 }}
+                    >
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+                        <path d="M18 6 6 18M6 6l12 12" />
+                      </svg>
+                      Reject
+                    </button>
+                  ) : null}
+                  {/* Open drawer */}
+                  <button
+                    aria-label="View details"
+                    onClick={() => setSelectedOrder(order)}
+                    className="rounded-lg bg-black/[0.04] px-3 py-1.5 text-[12px] font-medium text-gray-500 transition hover:bg-black/[0.07]"
+                    style={{ minHeight: 32 }}
+                  >
+                    View
+                  </button>
+                </div>
+              </div>
+              {/* Inline reject reason input */}
+              {bannerRejectOrderId === order._id && (
+                <div className="flex items-center gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
+                  <input
+                    type="text"
+                    value={bannerRejectReason}
+                    onChange={(e) => setBannerRejectReason(e.target.value)}
+                    placeholder="Reason for rejection"
+                    className="flex-1 rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-[12px] text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-red-200"
+                    style={{ minHeight: 32 }}
+                    autoFocus
+                  />
+                  <button
+                    onClick={() => rejectOrderInline(order._id, bannerRejectReason)}
+                    className="rounded-lg bg-red-600 px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-red-700"
+                    style={{ minHeight: 32 }}
+                  >
+                    Confirm reject
+                  </button>
+                  <button
+                    onClick={() => { setBannerRejectOrderId(null); setBannerRejectReason(''); }}
+                    className="rounded-lg bg-gray-100 px-3 py-1.5 text-[12px] font-medium text-gray-600 hover:bg-gray-200"
+                    style={{ minHeight: 32 }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
         </div>
       )}
 

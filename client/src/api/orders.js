@@ -18,6 +18,24 @@ export async function cancelOrder(restaurantId, orderId, { reason = '', password
 }
 
 /**
+ * Approve a pending_approval order. Returns { order }.
+ */
+export async function approveOrder(restaurantId, orderId) {
+  const { data } = await axios.patch(`/restaurants/${restaurantId}/orders/${orderId}/approve`, {});
+  return data;
+}
+
+/**
+ * Reject a pending_approval order.
+ * @param {string} reason - required rejection reason (captainNote)
+ * Returns { order }.
+ */
+export async function rejectOrder(restaurantId, orderId, reason) {
+  const { data } = await axios.patch(`/restaurants/${restaurantId}/orders/${orderId}/reject`, { captainNote: reason });
+  return data;
+}
+
+/**
  * Void a single line item from an order.
  * @param {string} restaurantId
  * @param {string} orderId
