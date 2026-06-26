@@ -2745,8 +2745,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           suggestions={upsellSuggestion.suggestions}
           aggressiveness={menu?.upsell?.aggressiveness ?? 'moderate'}
           moodSelected={moodSelected}
-          isReturningCustomer={(usualHistory?.length ?? 0) > 0}
-          usualHistoryIds={new Set((usualHistory || []).map((h) => h.menuItemId?.toString?.() ?? h.menuItemId))}
+          isReturningCustomer={(usualHistory?.items?.length ?? 0) > 0}
+          usualHistoryIds={new Set((usualHistory?.items || []).map((h) => h.menuItemId?.toString?.() ?? h.menuItemId))}
           vegFilter={vegFilter}
           onAdd={(item) => {
             if (tableInfo?.restaurantId) {
