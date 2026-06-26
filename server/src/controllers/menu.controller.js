@@ -10,6 +10,7 @@ import { validateComboItems, calculateComboSavings, recalculateComboSavingsForIt
 import { checkAndIncrementBudget } from '../services/claudeBudget.js';
 import client, { AI_MODELS } from '../services/claudeClient.js';
 import DynoStockChange from '../models/DynoStockChange.js';
+import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 
 async function enqueueStockSync(restaurant, item) {
   if (!restaurant?.integrations?.dyno?.enabled) return;
@@ -65,8 +66,19 @@ export async function listItems(req, res, next) {
         { description: { $regex: String(search).trim(), $options: 'i' } },
       ];
     }
-    const items = await MenuItem.find(filter).sort({ category: 1, sortOrder: 1 });
-    res.json(items);
+    // Use .lean() so we can attach computed fields without touching stored docs.
+    const items = await MenuItem.find(filter).sort({ category: 1, sortOrder: 1 }).lean();
+
+    // Attach offerPrice (active price_override) — computed per response, never stored.
+    const overrides = await getActivePriceOverrides(restaurantId);
+    const itemsWithOfferPrice = overrides.size === 0
+      ? items
+      : items.map((item) => {
+          const override = overrides.get(String(item._id));
+          return override !== undefined ? { ...item, offerPrice: override } : item;
+        });
+
+    res.json(itemsWithOfferPrice);
   } catch (err) {
     next(err);
   }

@@ -59,6 +59,7 @@ import { validateDeliverability } from '../services/delivery.service.js';
 import { getCounterQueuePosition } from '../services/queuePosition.service.js';
 import { isRestaurantOpen, nextOpenTime } from '../utils/operatingHours.js';
 import { resolveAppliedOffer } from '../services/offer.service.js';
+import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 
 const moodRateLimit = new Map();
 const MOOD_RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -789,9 +790,22 @@ export async function getPublicMenu(req, res, next) {
       ? getPublicPaymentConfig(restaurant)
       : { onlinePaymentsEnabled: false, dineInPaymentMode: 'post_pay', codEnabled: true, gateway: null, gatewayPublicKey: null };
 
+    // Attach offerPrice (active price_override) per item — computed per response, never stored.
+    // Cache approach: getActivePriceOverrides uses its own 60-second in-memory cache keyed by
+    // restaurantId. The public menu has NO response-level cache of its own, so the overlay is
+    // always applied fresh on each request. A newly-activated or expired override will show up
+    // within at most 60 seconds (the override resolver's TTL), which is the spec's requirement.
+    const priceOverrides = await getActivePriceOverrides(restaurantId);
+    const itemsOut = priceOverrides.size === 0
+      ? itemsWithSlotInfo
+      : itemsWithSlotInfo.map((item) => {
+          const override = priceOverrides.get(String(item._id));
+          return override !== undefined ? { ...item, offerPrice: override } : item;
+        });
+
     res.json({
       restaurantName: restaurant.name,
-      items: itemsWithSlotInfo,
+      items: itemsOut,
       banners: activeBanners,
       activeOffers: activeOffersSafe,
       isOpen: isRestaurantOpen(restaurant),
