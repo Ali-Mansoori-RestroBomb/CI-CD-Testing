@@ -25,3 +25,15 @@ export const getDashboard = (rid) =>
  */
 export const quickPurchaseStock = (rid, body) =>
   axios.post(`/restaurants/${rid}/inventory/quick-purchase`, body);
+
+/**
+ * POST /restaurants/:rid/inventory/items/:id/produce
+ * Produce N batches of a Made item, consuming components and incrementing
+ * the made item's stock via stockMutator (StockLog type=production).
+ *
+ * @param {string} rid  - restaurant ID
+ * @param {string} id   - ingredient _id (must be kind:'made')
+ * @param {{ batches: number }} body
+ */
+export const produceBatch = (rid, id, body) =>
+  axios.post(`/restaurants/${rid}/inventory/items/${id}/produce`, body);

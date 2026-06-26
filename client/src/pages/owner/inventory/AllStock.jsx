@@ -11,7 +11,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
-import { getUnifiedInventory, adjustIngredientStock, quickPurchaseStock } from '../../../api/inventory.js';
+import { getUnifiedInventory, adjustIngredientStock, quickPurchaseStock, produceBatch } from '../../../api/inventory.js';
 import axios from '../../../api/axiosInstance.js';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
 import Button from '../../../components/ui/Button.jsx';
@@ -140,6 +140,27 @@ function IconPackage() {
   );
 }
 
+function IconFlask() {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="1.75" strokeLinecap="round"
+      strokeLinejoin="round" className="h-4 w-4" aria-hidden>
+      <path d="M9 3h6v7l3.5 7H5.5L9 10V3z" />
+      <line x1="9" y1="3" x2="15" y2="3" />
+    </svg>
+  );
+}
+
+function IconRemove() {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="2" strokeLinecap="round"
+      strokeLinejoin="round" className="h-3.5 w-3.5" aria-hidden>
+      <line x1="5" y1="12" x2="19" y2="12" />
+    </svg>
+  );
+}
+
 /* ─── Ingredient add/edit drawer ─────────────────────────────────────────── */
 
 function emptyForm() {
@@ -152,7 +173,17 @@ function emptyForm() {
     minimumStock: '',
     costPerUnit: '',
     expiryDate: '',
+    // new fields
+    kind: 'bought',
+    purchase: { unit: '', stockPerUnit: '', packLabel: '' },
+    isPackaging: false,
+    productionRecipe: { components: [], batchYield: '' },
   };
+}
+
+/** Returns a fresh empty component row for the Made recipe builder */
+function emptyComponent() {
+  return { ingredientId: '', quantity: '' };
 }
 
 function toDateInputValue(iso) {
@@ -162,7 +193,7 @@ function toDateInputValue(iso) {
   return d.toISOString().slice(0, 10);
 }
 
-function IngredientDrawer({ open, onClose, restaurantId, editingItem, suppliers, onSaved, knownUnits = [] }) {
+function IngredientDrawer({ open, onClose, restaurantId, editingItem, suppliers, onSaved, knownUnits = [], allIngredients = [] }) {
   const [form, setForm] = useState(emptyForm());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -212,6 +243,21 @@ function IngredientDrawer({ open, onClose, restaurantId, editingItem, suppliers,
         minimumStock: editingItem.minimumStock ?? '',
         costPerUnit: editingItem.costPerUnit ?? '',
         expiryDate: toDateInputValue(editingItem.expiryDate),
+        // new fields
+        kind: editingItem.kind || 'bought',
+        purchase: editingItem.purchase
+          ? { ...editingItem.purchase }
+          : { unit: '', stockPerUnit: '', packLabel: '' },
+        isPackaging: editingItem.isPackaging || false,
+        productionRecipe: editingItem.productionRecipe
+          ? {
+              components: (editingItem.productionRecipe.components || []).map((c) => ({
+                ingredientId: c.ingredientId?._id || c.ingredientId || '',
+                quantity: c.quantity ?? '',
+              })),
+              batchYield: editingItem.productionRecipe.batchYield ?? '',
+            }
+          : { components: [], batchYield: '' },
       });
     } else {
       setForm(emptyForm());
@@ -260,9 +306,38 @@ function IngredientDrawer({ open, onClose, restaurantId, editingItem, suppliers,
       minimumStock: Number(form.minimumStock) || 0,
       costPerUnit: Number(form.costPerUnit) || 0,
       expiryDate: form.expiryDate ? form.expiryDate : null,
+      kind: form.kind,
     };
     if (matchedCat?._id) payload.categoryId = matchedCat._id;
     if (form.supplierId) payload.supplierId = form.supplierId;
+
+    if (form.kind === 'bought') {
+      // Include pack-size if any field is filled
+      const hasPurchase =
+        form.purchase.unit.trim() ||
+        form.purchase.stockPerUnit !== '' ||
+        form.purchase.packLabel.trim();
+      if (hasPurchase) {
+        payload.purchase = {
+          unit: form.purchase.unit.trim(),
+          stockPerUnit: Number(form.purchase.stockPerUnit) || 0,
+          packLabel: form.purchase.packLabel.trim(),
+        };
+      }
+      payload.isPackaging = form.isPackaging;
+    } else {
+      // Made: include production recipe
+      const components = form.productionRecipe.components
+        .filter((c) => c.ingredientId && c.quantity !== '')
+        .map((c) => ({
+          ingredientId: c.ingredientId,
+          quantity: Number(c.quantity),
+        }));
+      payload.productionRecipe = {
+        components,
+        batchYield: Number(form.productionRecipe.batchYield) || 0,
+      };
+    }
 
     try {
       if (editingItem?._id) {
@@ -286,6 +361,41 @@ function IngredientDrawer({ open, onClose, restaurantId, editingItem, suppliers,
   };
 
   const set = (field, value) => setForm((p) => ({ ...p, [field]: value }));
+
+  const setPurchase = (field, value) =>
+    setForm((p) => ({ ...p, purchase: { ...p.purchase, [field]: value } }));
+
+  const setRecipe = (field, value) =>
+    setForm((p) => ({ ...p, productionRecipe: { ...p.productionRecipe, [field]: value } }));
+
+  const addComponent = () =>
+    setForm((p) => ({
+      ...p,
+      productionRecipe: {
+        ...p.productionRecipe,
+        components: [...p.productionRecipe.components, emptyComponent()],
+      },
+    }));
+
+  const removeComponent = (idx) =>
+    setForm((p) => ({
+      ...p,
+      productionRecipe: {
+        ...p.productionRecipe,
+        components: p.productionRecipe.components.filter((_, i) => i !== idx),
+      },
+    }));
+
+  const setComponent = (idx, field, value) =>
+    setForm((p) => ({
+      ...p,
+      productionRecipe: {
+        ...p.productionRecipe,
+        components: p.productionRecipe.components.map((c, i) =>
+          i === idx ? { ...c, [field]: value } : c
+        ),
+      },
+    }));
 
   if (!open) return null;
 
@@ -341,6 +451,43 @@ function IngredientDrawer({ open, onClose, restaurantId, editingItem, suppliers,
             </Alert>
           )}
           <form onSubmit={handleSubmit} className="space-y-4">
+
+            {/* ── Bought / Made toggle ──────────────────────────────────── */}
+            <div>
+              <p className="mb-1.5 text-sm font-medium text-gray-700">Type</p>
+              <div className="flex rounded-lg border border-gray-200 bg-gray-50 p-0.5 gap-0.5">
+                <button
+                  type="button"
+                  aria-pressed={form.kind === 'bought'}
+                  onClick={() => set('kind', 'bought')}
+                  className={`flex-1 cursor-pointer rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+                    form.kind === 'bought'
+                      ? 'bg-white text-orange-700 shadow-sm ring-1 ring-orange-200'
+                      : 'text-gray-500 hover:text-gray-700'
+                  }`}
+                >
+                  Bought
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={form.kind === 'made'}
+                  onClick={() => set('kind', 'made')}
+                  className={`flex-1 cursor-pointer rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+                    form.kind === 'made'
+                      ? 'bg-white text-orange-700 shadow-sm ring-1 ring-orange-200'
+                      : 'text-gray-500 hover:text-gray-700'
+                  }`}
+                >
+                  Made
+                </button>
+              </div>
+              <p className="mt-1 text-xs text-gray-400">
+                {form.kind === 'bought'
+                  ? 'You purchase this item from a supplier.'
+                  : 'You produce this in-house from other ingredients.'}
+              </p>
+            </div>
+
             {/* Name */}
             <div>
               <label
@@ -550,6 +697,221 @@ function IngredientDrawer({ open, onClose, restaurantId, editingItem, suppliers,
                 onChange={(e) => set('expiryDate', e.target.value)}
               />
             </div>
+
+            {/* ── Bought: pack-size + isPackaging ──────────────────────── */}
+            {form.kind === 'bought' && (
+              <div className="rounded-lg border border-orange-100 bg-orange-50/60 p-3 space-y-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-orange-700">
+                  Pack size (optional)
+                </p>
+
+                {/* Purchase unit */}
+                <div>
+                  <label
+                    htmlFor="as-pu-unit"
+                    className="mb-1 block text-sm font-medium text-gray-700"
+                  >
+                    Purchase unit
+                  </label>
+                  <input
+                    id="as-pu-unit"
+                    aria-label="Purchase unit"
+                    type="text"
+                    placeholder='e.g. box, crate, carton'
+                    value={form.purchase.unit}
+                    onChange={(e) => setPurchase('unit', e.target.value)}
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 shadow-sm transition focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                  />
+                  <p className="mt-1 text-xs text-gray-400">
+                    What you order from the supplier (e.g. &ldquo;box&rdquo;).
+                  </p>
+                </div>
+
+                {/* Stock per unit */}
+                <div>
+                  <label
+                    htmlFor="as-pu-spu"
+                    className="mb-1 block text-sm font-medium text-gray-700"
+                  >
+                    Stock per unit
+                  </label>
+                  <input
+                    id="as-pu-spu"
+                    aria-label="Stock per unit"
+                    type="number"
+                    min={0}
+                    step="any"
+                    placeholder="e.g. 9.6"
+                    value={form.purchase.stockPerUnit}
+                    onChange={(e) => setPurchase('stockPerUnit', e.target.value)}
+                    className={`w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 shadow-sm transition focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20 ${NUM_INPUT_CLASS}`}
+                  />
+                  <p className="mt-1 text-xs text-gray-400">
+                    How many {form.unit || 'stock units'} are in one {form.purchase.unit || 'purchase unit'}.
+                  </p>
+                </div>
+
+                {/* Pack label */}
+                <div>
+                  <label
+                    htmlFor="as-pu-label"
+                    className="mb-1 block text-sm font-medium text-gray-700"
+                  >
+                    Pack label
+                  </label>
+                  <input
+                    id="as-pu-label"
+                    aria-label="Pack label"
+                    type="text"
+                    placeholder='e.g. 12 × 800g'
+                    value={form.purchase.packLabel}
+                    onChange={(e) => setPurchase('packLabel', e.target.value)}
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 shadow-sm transition focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                  />
+                  <p className="mt-1 text-xs text-gray-400">
+                    Display-only label shown on purchase orders (e.g. &ldquo;12 × 800g&rdquo;).
+                  </p>
+                </div>
+
+                {/* isPackaging checkbox */}
+                <label className="flex cursor-pointer items-start gap-2.5">
+                  <input
+                    id="as-is-packaging"
+                    aria-label="This is packaging or a consumable"
+                    type="checkbox"
+                    checked={form.isPackaging}
+                    onChange={(e) => set('isPackaging', e.target.checked)}
+                    className="mt-0.5 h-4 w-4 cursor-pointer rounded border-gray-300 accent-orange-600"
+                  />
+                  <div>
+                    <span className="text-sm font-medium text-gray-700">
+                      This is packaging / a consumable
+                    </span>
+                    <p className="text-xs text-gray-400">
+                      Tag packaging materials (cups, lids, bags) so they are kept separate
+                      from food ingredients in pickers.
+                    </p>
+                  </div>
+                </label>
+              </div>
+            )}
+
+            {/* ── Made: production recipe builder ──────────────────────── */}
+            {form.kind === 'made' && (
+              <div className="rounded-lg border border-orange-100 bg-orange-50/60 p-3 space-y-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-orange-700">
+                  Production recipe
+                </p>
+
+                {/* Batch yield */}
+                <div>
+                  <label
+                    htmlFor="as-batch-yield"
+                    className="mb-1 block text-sm font-medium text-gray-700"
+                  >
+                    Batch yield
+                    {form.unit && (
+                      <span className="ml-1 font-normal text-gray-400">({form.unit})</span>
+                    )}
+                  </label>
+                  <input
+                    id="as-batch-yield"
+                    aria-label="Batch yield"
+                    type="number"
+                    min={0.001}
+                    step="any"
+                    placeholder="e.g. 6"
+                    value={form.productionRecipe.batchYield}
+                    onChange={(e) => setRecipe('batchYield', e.target.value)}
+                    className={`w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 shadow-sm transition focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20 ${NUM_INPUT_CLASS}`}
+                  />
+                  <p className="mt-1 text-xs text-gray-400">
+                    How much this item is produced per batch (in its own stock unit).
+                  </p>
+                </div>
+
+                {/* Component rows */}
+                <div>
+                  <p className="mb-2 text-sm font-medium text-gray-700">Components</p>
+                  {form.productionRecipe.components.length === 0 && (
+                    <p className="mb-2 text-xs text-gray-400">
+                      No components yet. Add the ingredients consumed per batch below.
+                    </p>
+                  )}
+                  <div className="space-y-2">
+                    {form.productionRecipe.components.map((comp, idx) => (
+                      <div key={idx} className="flex items-end gap-2">
+                        {/* Ingredient select */}
+                        <div className="flex-1 min-w-0">
+                          <label
+                            htmlFor={`as-comp-ing-${idx}`}
+                            className="mb-1 block text-xs font-medium text-gray-600"
+                          >
+                            Ingredient
+                          </label>
+                          <select
+                            id={`as-comp-ing-${idx}`}
+                            aria-label="Ingredient"
+                            value={comp.ingredientId}
+                            onChange={(e) => setComponent(idx, 'ingredientId', e.target.value)}
+                            className="w-full rounded-lg border border-gray-300 px-2.5 py-2 text-sm text-gray-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                          >
+                            <option value="">Select ingredient…</option>
+                            {allIngredients
+                              .filter((i) => i._id !== editingItem?._id)
+                              .map((i) => (
+                                <option key={i._id} value={i._id}>
+                                  {i.name} ({i.unit})
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+
+                        {/* Quantity */}
+                        <div className="w-24 shrink-0">
+                          <label
+                            htmlFor={`as-comp-qty-${idx}`}
+                            className="mb-1 block text-xs font-medium text-gray-600"
+                          >
+                            Quantity
+                          </label>
+                          <input
+                            id={`as-comp-qty-${idx}`}
+                            aria-label="Quantity"
+                            type="number"
+                            min={0.001}
+                            step="any"
+                            placeholder="0"
+                            value={comp.quantity}
+                            onChange={(e) => setComponent(idx, 'quantity', e.target.value)}
+                            className={`w-full rounded-lg border border-gray-300 px-2.5 py-2 text-sm text-gray-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20 ${NUM_INPUT_CLASS}`}
+                          />
+                        </div>
+
+                        {/* Remove row */}
+                        <button
+                          type="button"
+                          aria-label={`Remove component ${idx + 1}`}
+                          onClick={() => removeComponent(idx)}
+                          className="mb-0 flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-gray-200 text-gray-400 hover:bg-red-50 hover:text-red-600 transition-colors"
+                        >
+                          <IconRemove />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={addComponent}
+                    className="mt-2 inline-flex cursor-pointer items-center gap-1 rounded-lg border border-dashed border-orange-300 px-3 py-1.5 text-sm font-medium text-orange-700 transition hover:bg-orange-50"
+                  >
+                    <IconPlus />
+                    Add component
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Footer actions */}
             <div className="flex justify-end gap-2 border-t border-gray-100 pt-4">
@@ -1076,6 +1438,207 @@ function QuickAddStockDrawer({ open, onClose, restaurantId, ingredients, presele
   );
 }
 
+/* ─── Make Batch modal ───────────────────────────────────────────────────── */
+
+/**
+ * MakeBatchModal — prompts owner for N batches, shows a consume/produce preview,
+ * then calls produceBatch(rid, item._id, { batches: N }) on confirm.
+ *
+ * Design: compact centered modal, orange accents, no emoji, inline SVG.
+ * Accessible: role=dialog, aria-modal, aria-labelledby, Escape closes.
+ */
+function MakeBatchModal({ open, onClose, restaurantId, item, allIngredients, onSuccess }) {
+  const [batches, setBatches] = useState('1');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  // Reset on open
+  useEffect(() => {
+    if (!open) return;
+    setBatches('1');
+    setError('');
+  }, [open]);
+
+  // Escape key
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [open, onClose]);
+
+  if (!open || !item) return null;
+
+  const recipe = item.productionRecipe;
+  const n = Math.max(0, Number(batches) || 0);
+  const produced = (recipe?.batchYield || 0) * n;
+
+  const componentLines = (recipe?.components || []).map((c) => {
+    const ing = allIngredients.find(
+      (i) => i._id === (c.ingredientId?._id || c.ingredientId)
+    );
+    return {
+      name: ing ? ing.name : c.ingredientId,
+      unit: ing ? ing.unit : '',
+      consume: c.quantity * n,
+    };
+  });
+
+  const canConfirm = n > 0 && !saving;
+
+  const handleConfirm = async () => {
+    setSaving(true);
+    setError('');
+    try {
+      await produceBatch(restaurantId, item._id, { batches: n });
+      onSuccess(item._id);
+      onClose();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to produce batch');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      {/* Scrim */}
+      <div
+        className="fixed inset-0 z-50 bg-black/40"
+        aria-hidden
+        onClick={onClose}
+      />
+      {/* Modal */}
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="mkb-title"
+        className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="w-full max-w-sm rounded-xl border border-gray-200 bg-white shadow-2xl">
+          {/* Header */}
+          <div className="flex items-start justify-between gap-2 border-b border-gray-200 px-5 py-4">
+            <div>
+              <h2 id="mkb-title" className="text-base font-semibold text-gray-900">
+                Make batch
+              </h2>
+              <p className="mt-0.5 text-sm text-gray-500">{item.name}</p>
+            </div>
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={onClose}
+              className="shrink-0 cursor-pointer rounded-lg p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700 transition-colors"
+            >
+              <IconClose />
+            </button>
+          </div>
+
+          {/* Body */}
+          <div className="px-5 py-4 space-y-4">
+            {error && (
+              <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                {error}
+              </div>
+            )}
+
+            {/* Number of batches */}
+            <div>
+              <label
+                htmlFor="mkb-batches"
+                className="mb-1 block text-sm font-medium text-gray-700"
+              >
+                Number of batches
+              </label>
+              <input
+                id="mkb-batches"
+                aria-label="Batches"
+                type="number"
+                min={1}
+                step={1}
+                value={batches}
+                onChange={(e) => setBatches(e.target.value)}
+                autoFocus
+                className={`w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 shadow-sm transition focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20 ${NUM_INPUT_CLASS}`}
+              />
+            </div>
+
+            {/* Preview */}
+            {n > 0 && (
+              <div className="rounded-lg border border-gray-100 bg-gray-50 p-3 space-y-2">
+                {/* Consumes */}
+                {componentLines.length > 0 && (
+                  <div>
+                    <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                      Consumes
+                    </p>
+                    <ul className="space-y-1">
+                      {componentLines.map((cl, i) => (
+                        <li key={i} className="flex items-center justify-between text-sm">
+                          <span className="text-gray-700">{cl.name}</span>
+                          <span className="font-medium text-red-600">
+                            -{fmtQty(cl.consume)} {cl.unit}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {/* Produces */}
+                <div className="border-t border-gray-200 pt-2">
+                  <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                    Produces
+                  </p>
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-gray-700">{item.name}</span>
+                    <span className="font-medium text-green-600">
+                      +{fmtQty(produced)} {item.unit}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Footer */}
+          <div className="flex justify-end gap-2 border-t border-gray-100 px-5 py-3">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={saving}
+              className="cursor-pointer rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirm}
+              disabled={!canConfirm}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-orange-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-orange-700 focus:outline-none focus:ring-2 focus:ring-orange-500/40 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {saving ? (
+                <>
+                  <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden>
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                  </svg>
+                  Producing…
+                </>
+              ) : (
+                <>
+                  <IconFlask />
+                  Confirm
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
 /* ─── Main component ─────────────────────────────────────────────────────── */
 
 export default function AllStock() {
@@ -1104,6 +1667,8 @@ export default function AllStock() {
   const [editingItem, setEditingItem] = useState(null);
 
   const [quickStockOpen, setQuickStockOpen] = useState(false);
+
+  const [makeBatchItem, setMakeBatchItem] = useState(null);
 
   /* fetch unified data ───────────────────────────────────────────────────── */
   const load = useCallback(() => {
@@ -1162,6 +1727,14 @@ export default function AllStock() {
       prev.map((i) => i._id === itemId ? { ...i, costPerUnit: newCost } : i)
     );
   }, []);
+
+  /**
+   * After a successful Make batch, reload to get the updated stock.
+   * A full reload is acceptable here (production runs are infrequent).
+   */
+  const handleBatchSuccess = useCallback(() => {
+    load();
+  }, [load]);
 
   /**
    * Fix 2 — live lookup map: always has the latest stock values
@@ -1415,6 +1988,18 @@ export default function AllStock() {
                               </button>
                             ) : (
                               <>
+                                {/* Make batch button for Made ingredients */}
+                                {item.kind === 'made' && item.productionRecipe && (
+                                  <button
+                                    type="button"
+                                    aria-label={`Make batch of ${item.name}`}
+                                    onClick={() => setMakeBatchItem(item)}
+                                    className="cursor-pointer inline-flex items-center gap-1 rounded-md border border-orange-200 bg-orange-50 px-2 py-1 text-xs font-medium text-orange-700 hover:bg-orange-100 transition-colors"
+                                  >
+                                    <IconFlask />
+                                    Make batch
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   aria-label={`Edit ${item.name}`}
@@ -1456,6 +2041,17 @@ export default function AllStock() {
         suppliers={suppliers}
         onSaved={load}
         knownUnits={[...new Set(ingredients.map((i) => i.unit).filter(Boolean))]}
+        allIngredients={ingredients}
+      />
+
+      {/* Make batch modal */}
+      <MakeBatchModal
+        open={!!makeBatchItem}
+        onClose={() => setMakeBatchItem(null)}
+        restaurantId={restaurantId}
+        item={makeBatchItem}
+        allIngredients={ingredients}
+        onSuccess={handleBatchSuccess}
       />
 
       {/* Quick Add Stock drawer */}
