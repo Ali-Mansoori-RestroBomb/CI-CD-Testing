@@ -984,6 +984,7 @@ export async function produce(req, res, next) {
     await updateIngredientStock(restaurantId, componentDeltas, {
       source: 'order',
       referenceType: 'preparation',
+      referenceId: id,
       performedBy: req.user?.id,
       note: `Production batch: ${batches} batch(es) of ${item.name}`,
     });
@@ -996,6 +997,7 @@ export async function produce(req, res, next) {
       {
         source: 'preparation',
         referenceType: 'preparation',
+        referenceId: id,
         performedBy: req.user?.id,
         note: `Production batch: ${batches} batch(es) yielding ${madeQty} units`,
       },
@@ -1006,7 +1008,7 @@ export async function produce(req, res, next) {
     const compDocs = await Ingredient.find({ _id: { $in: compIds }, restaurantId }).lean();
     const costMap = new Map(compDocs.map((d) => [d._id.toString(), d.costPerUnit || 0]));
     const totalCost = components.reduce((sum, c) => sum + c.quantity * (costMap.get(c.ingredientId.toString()) || 0), 0);
-    const newCostPerUnit = batchYield > 0 ? totalCost / batchYield : 0;
+    const newCostPerUnit = totalCost / batchYield;
 
     const updated = await Ingredient.findOneAndUpdate(
       { _id: id, restaurantId },

@@ -188,15 +188,30 @@ describe('produce endpoint', () => {
     const productionLog = await StockLog.findOne({ ingredientId: madeId, type: 'production' }).lean();
     assert.ok(productionLog, 'StockLog with type=production must exist for the made item');
     assert.equal(productionLog.quantity, 12);
+    assert.equal(
+      productionLog.referenceId?.toString(),
+      madeId.toString(),
+      'production StockLog must have referenceId equal to the made item _id',
+    );
 
     // Verify StockLog: consumption logs for components
     const consumptionLogA = await StockLog.findOne({ ingredientId: aId, type: 'consumption' }).lean();
     assert.ok(consumptionLogA, 'StockLog with type=consumption must exist for component A');
     assert.equal(consumptionLogA.quantity, -6);
+    assert.equal(
+      consumptionLogA.referenceId?.toString(),
+      madeId.toString(),
+      'consumption StockLog for component A must have referenceId equal to the made item _id',
+    );
 
     const consumptionLogB = await StockLog.findOne({ ingredientId: bId, type: 'consumption' }).lean();
     assert.ok(consumptionLogB, 'StockLog with type=consumption must exist for component B');
     assert.equal(consumptionLogB.quantity, -4);
+    assert.equal(
+      consumptionLogB.referenceId?.toString(),
+      madeId.toString(),
+      'consumption StockLog for component B must have referenceId equal to the made item _id',
+    );
   });
 
   test('response body contains the updated made item', async () => {
