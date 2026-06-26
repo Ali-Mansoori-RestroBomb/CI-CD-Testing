@@ -152,6 +152,9 @@ export default function OffersPage() {
     maxUses: '',
     comboItems: [],
     comboPrice: '',
+    // dish-scope (Part A): 'all' = all items, 'specific' = itemIds list
+    scopeMode: 'all',
+    itemIds: [],
   });
   const [offerSaving, setOfferSaving] = useState(false);
   const [offerFormError, setOfferFormError] = useState('');
@@ -336,6 +339,8 @@ export default function OffersPage() {
       maxUses: '',
       comboItems: prefillComboItems,
       comboPrice: prefillPrice,
+      scopeMode: 'all',
+      itemIds: [],
     });
     setEditingOfferId(null);
     setShowOfferForm(true);
@@ -343,6 +348,7 @@ export default function OffersPage() {
   };
 
   const openEditOffer = (offer) => {
+    const existingItemIds = Array.isArray(offer.itemIds) && offer.itemIds.length > 0 ? offer.itemIds : [];
     setOfferForm({
       label: offer.label || '',
       type: offer.type || 'percentage',
@@ -356,6 +362,8 @@ export default function OffersPage() {
         itemId: ci.itemId, qty: ci.qty || 1, name: ci.name || '',
       })) : [],
       comboPrice: offer.type === 'combo' ? (offer.comboPrice ?? '') : '',
+      scopeMode: existingItemIds.length > 0 ? 'specific' : 'all',
+      itemIds: existingItemIds,
     });
     setEditingOfferId(offer._id);
     setShowOfferForm(true);
@@ -417,6 +425,10 @@ export default function OffersPage() {
       payload.comboPrice = Number(offerForm.comboPrice);
     } else {
       payload.value = Number(offerForm.value);
+      // dish-scope: include itemIds only when "specific" mode and at least one item selected
+      if (offerForm.scopeMode === 'specific' && offerForm.itemIds.length > 0) {
+        payload.itemIds = offerForm.itemIds;
+      }
     }
     if (editingOfferId) {
       axios
@@ -602,6 +614,28 @@ export default function OffersPage() {
                               {ci.name || ci.itemId}{ci.qty > 1 ? ` ×${ci.qty}` : ''}
                             </span>
                           ))}
+                        </div>
+                      )}
+
+                      {/* Dish-scope chips for %/fixed offers */}
+                      {(o.type === 'percentage' || o.type === 'fixed') && (
+                        <div className="mt-2 flex flex-wrap items-center gap-1">
+                          <span className="text-xs text-gray-400 mr-0.5">Applies to:</span>
+                          {Array.isArray(o.itemIds) && o.itemIds.length > 0 ? (
+                            o.itemIds.map((id) => {
+                              const m = menuItems.find((mi) => (mi._id || mi.id) === id);
+                              return (
+                                <span
+                                  key={id}
+                                  className="inline-flex items-center rounded-full bg-orange-50 border border-orange-200 px-2 py-0.5 text-xs text-orange-700"
+                                >
+                                  {m?.name || id}
+                                </span>
+                              );
+                            })
+                          ) : (
+                            <span className="text-xs text-gray-400">All items</span>
+                          )}
                         </div>
                       )}
                     </div>
@@ -808,6 +842,103 @@ export default function OffersPage() {
                     />
                   )}
                 </div>
+
+                {/* Applies-to: dish-scope control (percentage / fixed only) */}
+                {(offerForm.type === 'percentage' || offerForm.type === 'fixed') && (
+                  <div className="rounded-lg border border-gray-100 bg-gray-50/50 p-4 space-y-3">
+                    <p className="text-sm font-medium text-gray-700">Applies to</p>
+                    <div className="flex items-center gap-6">
+                      <label className="flex items-center gap-2 cursor-pointer text-sm text-gray-700">
+                        <input
+                          type="radio"
+                          name="scope-mode"
+                          value="all"
+                          checked={offerForm.scopeMode === 'all'}
+                          onChange={() => setOfferForm((p) => ({ ...p, scopeMode: 'all', itemIds: [] }))}
+                          className="h-4 w-4 text-primary-600 border-gray-300 focus:ring-primary-500"
+                        />
+                        All items
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer text-sm text-gray-700">
+                        <input
+                          type="radio"
+                          name="scope-mode"
+                          value="specific"
+                          checked={offerForm.scopeMode === 'specific'}
+                          onChange={() => setOfferForm((p) => ({ ...p, scopeMode: 'specific' }))}
+                          className="h-4 w-4 text-primary-600 border-gray-300 focus:ring-primary-500"
+                          aria-label="Specific dishes"
+                        />
+                        Specific dishes
+                      </label>
+                    </div>
+                    {offerForm.scopeMode === 'specific' && (
+                      <div className="space-y-2 pt-1">
+                        {/* Selected items chips */}
+                        {offerForm.itemIds.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {offerForm.itemIds.map((id) => {
+                              const m = menuItems.find((mi) => (mi._id || mi.id) === id);
+                              return (
+                                <span
+                                  key={id}
+                                  className="inline-flex items-center gap-1 rounded-full bg-orange-100 border border-orange-200 px-2.5 py-0.5 text-xs font-medium text-orange-700"
+                                >
+                                  {m?.name || id}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setOfferForm((p) => ({
+                                        ...p,
+                                        itemIds: p.itemIds.filter((i) => i !== id),
+                                      }))
+                                    }
+                                    className="ml-0.5 rounded-full text-orange-500 hover:text-orange-700 cursor-pointer"
+                                    aria-label={`Remove ${m?.name || id}`}
+                                  >
+                                    <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                                      <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                                    </svg>
+                                  </button>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+                        {/* Dish picker dropdown */}
+                        {menuItems.filter((mi) => !offerForm.itemIds.includes(mi._id || mi.id)).length > 0 && (
+                          <div>
+                            <label className="mb-1.5 block text-sm font-medium text-gray-700" htmlFor="dish-scope-add">Add dish</label>
+                            <select
+                              id="dish-scope-add"
+                              value=""
+                              onChange={(e) => {
+                                const id = e.target.value;
+                                if (!id) return;
+                                if (offerForm.itemIds.includes(id)) return;
+                                setOfferForm((p) => ({ ...p, itemIds: [...p.itemIds, id] }));
+                              }}
+                              className={selectCls}
+                              aria-label="Add dish"
+                            >
+                              <option value="">+ Add dish…</option>
+                              {menuItems
+                                .filter((mi) => !offerForm.itemIds.includes(mi._id || mi.id))
+                                .map((mi) => (
+                                  <option key={mi._id || mi.id} value={mi._id || mi.id}>
+                                    {mi.name} — ₹{mi.price}
+                                  </option>
+                                ))}
+                            </select>
+                          </div>
+                        )}
+                        {offerForm.itemIds.length === 0 && (
+                          <p className="text-xs text-gray-400">Select at least one dish to scope this discount.</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {offerForm.type === 'combo' && (
                   <div className="rounded-lg border border-orange-100 bg-orange-50/50 p-4 space-y-3">
