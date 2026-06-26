@@ -521,9 +521,18 @@ export async function createOrder(req, res, next) {
     const useRail = railMode && !isRoomOrder && !needsPrePay && !isCounter;
     const total = subtotalAfterDiscount + deliveryCharge;
 
+    const isPwaApprovalOrder =
+      restaurant.settings?.pwaOrderApproval === true &&
+      !isDelivery &&
+      !isRoomOrder &&
+      !isCounter &&
+      !!table &&
+      !needsPrePay;
+
     let initialStatus;
     if (isRoomOrder) initialStatus = 'pending_approval';
     else if (needsPrePay) initialStatus = 'payment_pending';
+    else if (isPwaApprovalOrder) initialStatus = 'pending_approval';
     else if (useRail) initialStatus = 'preparing';
     else initialStatus = 'received';
 
@@ -614,8 +623,16 @@ export async function createOrder(req, res, next) {
     const io = req.app.get('io');
     if (order.status === 'pending_approval') {
       if (io) {
+        // Always emit the legacy room-pending event (room-service captain queues listen to this)
         io.to(`restaurant:${restaurantId}`).emit('room:order_pending', order.toObject());
+        if (isPwaApprovalOrder) {
+          // Also emit a general event so the Orders page / pending section can react
+          io.to(`restaurant:${restaurantId}`).emit('order:pending_approval', order.toObject());
+        }
       }
+      // Notify owner/staff via push regardless of which pending path triggered this
+      sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
+      // KOT and receipt are HELD — emitted on approve (Task 3)
     } else if (!needsPrePay) {
       if (io) {
         io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
