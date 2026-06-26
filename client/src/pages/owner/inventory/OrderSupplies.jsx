@@ -640,7 +640,7 @@ function ReceiveModal({ po, ingredients, onClose, onConfirm }) {
               const qty = Number(ri.receivedQty);
               const convertedStock =
                 hasPack && ri.unitMode === 'purchase' && qty > 0
-                  ? +(qty * stockPerUnit).toFixed(4).replace(/\.?0+$/, '')
+                  ? parseFloat((qty * stockPerUnit).toFixed(2)).toString()
                   : null;
 
               return (

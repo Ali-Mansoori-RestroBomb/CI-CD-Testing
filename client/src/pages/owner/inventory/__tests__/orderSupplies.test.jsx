@@ -803,6 +803,84 @@ describe('ReceiveModal — purchase-unit toggle', () => {
       expect(item.receivedUnit).toBeUndefined();
     });
   });
+
+  it('receiving 2 in whole-number purchase units (stockPerUnit:10) shows "20" not "2"', async () => {
+    // Ingredient with integer stockPerUnit: 2 boxes × 10 kg/box = 20 kg
+    const poWithIntPack = [
+      {
+        _id: 'po-int',
+        poNumber: 'PO-INT',
+        status: 'sent',
+        supplierId: null,
+        items: [
+          {
+            ingredientId: { _id: 'ing-int', name: 'Rice Bags' },
+            orderedQty: 5,
+            unitCost: 200,
+          },
+        ],
+        totalAmount: 1000,
+      },
+    ];
+    const ingredientWithIntPack = [
+      {
+        _id: 'ing-int',
+        name: 'Rice Bags',
+        unit: 'kg',
+        supplierId: null,
+        costPerUnit: 0,
+        purchase: { unit: 'boxes', stockPerUnit: 10, packLabel: '10 kg/box' },
+      },
+    ];
+
+    mockAxiosGet.mockImplementation((url) => {
+      if (url.includes('purchase-orders'))
+        return Promise.resolve({ data: { orders: poWithIntPack } });
+      if (url.includes('ingredients'))
+        return Promise.resolve({ data: ingredientWithIntPack });
+      if (url.includes('suppliers')) return Promise.resolve({ data: [] });
+      return Promise.resolve({ data: [] });
+    });
+    mockAxiosPost.mockResolvedValue({ data: {} });
+
+    render(<OrderSupplies />);
+    await waitFor(() => expect(screen.getByText('PO-INT')).toBeDefined());
+
+    const receiveBtn = screen.getByRole('button', { name: /receive/i });
+    fireEvent.click(receiveBtn);
+
+    await waitFor(() => screen.getByRole('button', { name: /confirm received/i }));
+
+    // Set received qty to 2
+    const qtyInput = screen.getByLabelText(/Received qty for Rice Bags/i);
+    fireEvent.change(qtyInput, { target: { value: '2' } });
+
+    // Preview must show "20" (2 × 10), not "2"
+    await waitFor(() => {
+      const body = document.body.textContent;
+      expect(body).toContain('20');
+      // Confirm it's not the broken "2 kg" (i.e. the number before the unit is 20, not 2)
+      expect(body).toMatch(/=\s*20\s*kg/);
+    });
+
+    // POST payload must be { ingredientId, receivedQty: 2, receivedUnit: 'purchase' }
+    fireEvent.click(screen.getByRole('button', { name: /confirm received/i }));
+
+    await waitFor(() => {
+      expect(mockAxiosPost).toHaveBeenCalledWith(
+        expect.stringContaining('/purchase-orders/po-int/receive'),
+        expect.objectContaining({
+          items: expect.arrayContaining([
+            expect.objectContaining({
+              ingredientId: 'ing-int',
+              receivedQty: 2,
+              receivedUnit: 'purchase',
+            }),
+          ]),
+        })
+      );
+    });
+  });
 });
 
 /* ─── groupPrefillBySupplier unit tests ──────────────────────────────────── */
