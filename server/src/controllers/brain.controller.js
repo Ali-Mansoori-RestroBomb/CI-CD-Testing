@@ -159,7 +159,7 @@ export async function getOfferSuggestions(req, res, next) {
 export async function activateOfferSuggestion(req, res, next) {
   try {
     const restaurantId = assertOwnerOrManagerAccess(req);
-    const { label, type, value, item_ids, duration_minutes, trigger } = req.body ?? {};
+    const { label, type, value, item_ids, duration_minutes, trigger, whatsapp_teaser } = req.body ?? {};
 
     if (trigger !== 'expiring_stock' && trigger !== 'slow_items' && trigger !== 'dead_hours') {
       return res.status(400).json({ error: 'Invalid trigger' });
@@ -214,7 +214,8 @@ export async function activateOfferSuggestion(req, res, next) {
       autoApproved: false,
     });
 
-    res.json({ offer_id: newOffer._id.toString(), code: newOffer.code });
+    const safeTeaser = typeof whatsapp_teaser === 'string' ? whatsapp_teaser.slice(0, 160) : '';
+    res.json({ offer_id: newOffer._id.toString(), code: newOffer.code, ...(safeTeaser ? { whatsapp_teaser: safeTeaser } : {}) });
   } catch (err) {
     next(err);
   }
