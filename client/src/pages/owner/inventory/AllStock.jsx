@@ -27,7 +27,20 @@ const INGREDIENT_CATEGORIES = [
   'Dairy', 'Produce', 'Vegetable', 'Dry Goods', 'Beverages',
   'Meat', 'Spices', 'Oils', 'Bakery', 'Other',
 ];
-const UNITS = ['kg', 'g', 'litre', 'ml', 'piece', 'dozen', 'bunch', 'pack'];
+// Common restaurant inventory units (free-text combobox — owners can still type any custom one).
+const UNITS = [
+  // weight & volume
+  'kg', 'g', 'litre', 'ml',
+  // count
+  'piece', 'dozen',
+  // packaging / bulk purchasing
+  'pack', 'packet', 'box', 'carton', 'crate', 'bag', 'sack',
+  'bottle', 'can', 'tin', 'jar', 'pouch', 'tray', 'bundle', 'bunch', 'roll',
+  // kitchen / portioning
+  'plate', 'portion', 'cup', 'tbsp', 'tsp', 'scoop', 'glass', 'slice', 'loaf',
+  // bulk weight
+  'quintal',
+];
 
 const NUM_INPUT_CLASS =
   '[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none ' +

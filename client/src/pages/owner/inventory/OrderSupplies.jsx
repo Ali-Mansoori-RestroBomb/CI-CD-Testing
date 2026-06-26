@@ -514,7 +514,7 @@ function BatchDraftPanel({
                       step="any"
                       value={it.unitCost}
                       onChange={(e) => setUnitCost(gIdx, iIdx, e.target.value)}
-                      placeholder="Rs/unit"
+                      placeholder="₹/unit"
                       className={`w-24 ${NUM_CLS}`}
                       aria-label={`Unit cost for ${it.name}`}
                     />
@@ -1004,7 +1004,7 @@ function PurchaseOrdersSection({ restaurantId, restaurantName, prefillItems }) {
                         step="any"
                         value={row.unitCost}
                         onChange={(e) => updateItem(idx, 'unitCost', e.target.value)}
-                        placeholder="Rs/unit"
+                        placeholder="₹/unit"
                         className={`w-24 ${NUM_CLS}`}
                         aria-label="Unit cost"
                       />
@@ -1012,7 +1012,7 @@ function PurchaseOrdersSection({ restaurantId, restaurantName, prefillItems }) {
                         const ing = ingredients.find((i) => i._id === row.ingredientId);
                         return ing?.costPerUnit > 0 ? (
                           <span className="text-[10px] text-gray-400 tabular-nums">
-                            last: Rs{ing.costPerUnit}
+                            last: ₹{ing.costPerUnit}
                           </span>
                         ) : null;
                       })()}
@@ -1164,7 +1164,7 @@ function PurchaseOrdersSection({ restaurantId, restaurantName, prefillItems }) {
                         <td className="px-4 py-3 text-gray-600">{po.supplierId?.name || '—'}</td>
                         <td className="px-4 py-3 text-gray-600">{po.items?.length || 0}</td>
                         <td className="px-4 py-3 font-medium tabular-nums">
-                          Rs{(po.totalAmount || 0).toLocaleString('en-IN')}
+                          ₹{(po.totalAmount || 0).toLocaleString('en-IN')}
                         </td>
                         <td className="px-4 py-3">
                           <Badge variant={STATUS_VARIANT[po.status] || 'neutral'}>{po.status}</Badge>
