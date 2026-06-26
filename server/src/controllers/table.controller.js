@@ -1046,6 +1046,7 @@ export async function markBillDone(req, res, next) {
         restaurantId,
         offer: billAppliedOffer,
         orderId: orders[0]?._id,
+        sessionId: sessionDoc._id,
         source: 'session',
         customerPhone: sessionDoc.customerPhone,
       }).catch(() => {});

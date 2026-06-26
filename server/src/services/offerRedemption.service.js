@@ -6,13 +6,14 @@ import OfferRedemption from '../models/OfferRedemption.js';
  *
  * @param {{ restaurantId, offer: { offerId, code, label, discountAmount }, orderId, source, customerPhone }} param
  */
-export async function recordRedemption({ restaurantId, offer, orderId, source, customerPhone }) {
+export async function recordRedemption({ restaurantId, offer, orderId, sessionId, source, customerPhone }) {
   try {
     if (!offer?.offerId) return;
     await OfferRedemption.create({
       restaurantId,
       offerId: offer.offerId,
       orderId,
+      sessionId,
       code: offer.code,
       label: offer.label,
       discountAmount: offer.discountAmount,

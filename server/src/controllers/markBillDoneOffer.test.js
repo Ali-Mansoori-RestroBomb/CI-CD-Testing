@@ -218,6 +218,30 @@ describe('markBillDone offer path', () => {
     assert.equal(redemptions[0].discountAmount, 60, 'discountAmount should be 60');
   });
 
+  test('OfferRedemption written with sessionId matching the closed session', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, table, session, offer } = await seed();
+
+    await supertest(app)
+      .post(`/test/${restaurant._id}/tables/${table._id}/bill-done`)
+      .send({ paymentMethod: 'cash', offerId: String(offer._id) });
+
+    await new Promise((r) => setTimeout(r, 100));
+
+    const redemption = await OfferRedemption.findOne({
+      restaurantId: restaurant._id,
+      offerId: offer._id,
+    }).lean();
+    assert.ok(redemption, 'OfferRedemption should exist');
+    assert.equal(redemption.source, 'session', 'source should be session');
+    assert.ok(redemption.sessionId, 'sessionId should be set on redemption');
+    assert.equal(
+      String(redemption.sessionId),
+      String(session._id),
+      'sessionId should match the closed session _id'
+    );
+  });
+
   test('offerId + manualDiscount together → 400 (mutual exclusivity)', async () => {
     const { default: supertest } = await import('supertest');
     const { restaurant, table, offer } = await seed();

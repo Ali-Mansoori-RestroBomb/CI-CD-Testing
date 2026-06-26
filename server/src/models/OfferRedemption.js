@@ -19,6 +19,10 @@ const offerRedemptionSchema = new Schema(
       type: Schema.Types.ObjectId,
       ref: 'Order',
     },
+    sessionId: {
+      type: Schema.Types.ObjectId,
+      ref: 'TableSession',
+    },
     code: String,
     label: String,
     discountAmount: Number,
