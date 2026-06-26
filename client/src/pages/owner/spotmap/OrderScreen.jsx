@@ -344,6 +344,10 @@ export default function OrderScreen({
   const selectedOfferRow = selectedOfferId
     ? evaluatedOffers.find((r) => r.offerId === selectedOfferId) || null
     : null;
+  // Net total shown in the cart footer = gross minus the selected offer's discount.
+  // (The gross `total` is still passed to SettleSheet, which re-applies the offer itself.)
+  const offerDiscount = selectedOfferRow?.discountPreview || 0;
+  const netTotal = Math.max(0, total - offerDiscount);
 
   function addPresetCharge(p) {
     const amount =
@@ -939,7 +943,7 @@ export default function OrderScreen({
             {/* Total */}
             <div className="flex justify-between items-baseline mb-2.5">
               <span className="text-[13px] text-slate-500 font-medium">Total</span>
-              <span className="text-[19px] font-black text-slate-900">{rupee(total)}</span>
+              <span className="text-[19px] font-black text-slate-900">{rupee(netTotal)}</span>
             </div>
 
             {!target.tableId ? (
@@ -1028,7 +1032,7 @@ export default function OrderScreen({
       >
         <div className="flex-1 min-w-0">
           <span className="text-[13px] text-slate-500 font-medium">Total</span>
-          <span className="ml-2 text-[17px] font-black text-slate-900">{rupee(total)}</span>
+          <span className="ml-2 text-[17px] font-black text-slate-900">{rupee(netTotal)}</span>
           {cart.length > 0 && (
             <span className="ml-2 text-[12px] text-slate-400">{cart.length} item{cart.length !== 1 ? 's' : ''}</span>
           )}
@@ -1150,7 +1154,7 @@ export default function OrderScreen({
               )}
               <div className="flex justify-between items-baseline mb-2.5">
                 <span className="text-[13px] text-slate-500 font-medium">Total</span>
-                <span className="text-[19px] font-black text-slate-900">{rupee(total)}</span>
+                <span className="text-[19px] font-black text-slate-900">{rupee(netTotal)}</span>
               </div>
               {!target.tableId ? (
                 /* ── Counter footer (sheet) ── */
