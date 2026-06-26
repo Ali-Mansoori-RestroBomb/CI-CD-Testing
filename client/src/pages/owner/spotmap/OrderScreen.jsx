@@ -10,7 +10,6 @@
 //   • Single primary CTA (Punch, blue-600); Hold is visually subordinate (white/border)
 //   • Keycap badges rendered (behaviour wired in E4)
 //   • Veg dot: green-500 circle on card top-right when isVeg
-//   • OFFER badge: amber on card top-right (replaces veg dot when offer)
 //   • Qty badge: blue-600 pill overlaying card top-right when qty > 0
 //   • Shortcut hint bar (dark monospace strip at bottom of item pane)
 // E9 — Responsive pass (ui-ux-pro-max §5 Layout & Responsive):
@@ -669,7 +668,6 @@ export default function OrderScreen({
               const qty = qtyOf(m._id);
               const colour = catColour(m.category, categoryColors);
               const base = effectivePrice(m);
-              const hasOffer = !!(m.offerPrice && m.offerPrice < base);
               return (
                 <button
                   key={m._id}
@@ -680,7 +678,7 @@ export default function OrderScreen({
                       : 'border border-slate-200 hover:border-slate-300'
                   }`}
                   style={{ borderTopColor: colour, borderTopWidth: 4 }}
-                  aria-label={`${m.name} — ${rupee(m.offerPrice || base)}`}
+                  aria-label={`${m.name} — ${rupee(base)}`}
                 >
                   {/* Fast-key keycap (E4 wires the handler; render-only here) */}
                   {idx < 9 && (
@@ -693,14 +691,10 @@ export default function OrderScreen({
                     </span>
                   )}
 
-                  {/* Qty badge OR offer badge OR veg dot — top-right */}
+                  {/* Qty badge OR veg dot — top-right */}
                   {qty > 0 ? (
                     <span className="absolute top-1.5 right-1.5 z-10 bg-blue-600 text-white rounded-full text-[11px] font-black min-w-[20px] h-5 flex items-center justify-center px-1">
                       {qty}
-                    </span>
-                  ) : hasOffer ? (
-                    <span className="absolute top-1.5 right-1.5 z-10 bg-amber-500 text-white rounded-[5px] text-[10px] font-black px-1.5 py-[3px]">
-                      OFFER
                     </span>
                   ) : m.isVeg ? (
                     <span
@@ -748,14 +742,7 @@ export default function OrderScreen({
                       {m.name}
                     </div>
                     <div className="text-[12px] text-slate-500 mt-0.5">
-                      {hasOffer ? (
-                        <>
-                          <s className="text-slate-400">{rupee(base)}</s>{' '}
-                          <span className="font-black text-slate-800">{rupee(m.offerPrice)}</span>
-                        </>
-                      ) : (
-                        <span className="font-black text-slate-800">{rupee(base)}</span>
-                      )}
+                      <span className="font-black text-slate-800">{rupee(base)}</span>
                     </div>
                   </div>
                 </button>
