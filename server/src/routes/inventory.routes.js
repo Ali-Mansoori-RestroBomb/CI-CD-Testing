@@ -84,6 +84,9 @@ router.patch('/:restaurantId/inventory/purchase-orders/:poId/status', requireOwn
 // Quick Purchase (add stock directly as a purchase, no PO)
 router.post('/:restaurantId/inventory/quick-purchase', requireOwnerOrManager, requireActivePlan, requireInventory, inv.quickPurchase);
 
+// Make-a-batch (production) — consume components, produce made ingredient
+router.post('/:restaurantId/inventory/items/:id/produce', requireOwnerOrManager, requireActivePlan, requireInventory, inv.produce);
+
 // Waste Logs
 router.get('/:restaurantId/inventory/waste', requireOwnerOrManager, requireActivePlan, requireInventory, inv.listWasteLogs);
 router.post('/:restaurantId/inventory/waste', requireOwnerOrManager, requireActivePlan, requireInventory, inv.createWasteLog);

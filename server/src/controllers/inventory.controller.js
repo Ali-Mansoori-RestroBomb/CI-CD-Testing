@@ -937,6 +937,89 @@ export async function acceptAllSuggestedPars(req, res, next) {
   }
 }
 
+// ---------- Make-a-batch (production) ----------
+
+/**
+ * POST /restaurants/:restaurantId/inventory/items/:id/produce
+ * Body: { batches: number }
+ *
+ * For a 'made' ingredient with a productionRecipe:
+ *   1. Consume components via updateIngredientStock(source:'order') → StockLog type 'consumption'
+ *   2. Produce the made item via updateIngredientStock(source:'preparation') → StockLog type 'production'
+ *   3. Refresh the made item's costPerUnit (Σ component.qty×component.costPerUnit / batchYield)
+ *
+ * Source choice:
+ *   - 'order'       → sourceToLogType → 'consumption'  (used for component deductions)
+ *   - 'preparation' → sourceToLogType → 'production'   (used for the made-item addition)
+ */
+export async function produce(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { id } = req.params;
+
+    const item = await Ingredient.findOne({ _id: id, restaurantId }).lean();
+    if (!item) return res.status(404).json({ error: 'Ingredient not found' });
+    if (item.kind !== 'made') {
+      return res.status(400).json({ error: 'Item must be of kind "made" to produce batches' });
+    }
+    const components = item.productionRecipe?.components;
+    if (!components?.length) {
+      return res.status(400).json({ error: 'Item has no productionRecipe components' });
+    }
+    const batchYield = Number(item.productionRecipe.batchYield) || 0;
+    if (batchYield <= 0) {
+      return res.status(400).json({ error: 'productionRecipe.batchYield must be > 0' });
+    }
+
+    const batches = Number(req.body.batches);
+    if (!Number.isFinite(batches) || batches <= 0) {
+      return res.status(400).json({ error: 'batches must be a positive number' });
+    }
+
+    // 1. Consume components — source:'order' → StockLog type 'consumption'
+    const componentDeltas = components.map((c) => ({
+      ingredientId: c.ingredientId,
+      delta: -(batches * c.quantity),
+    }));
+    await updateIngredientStock(restaurantId, componentDeltas, {
+      source: 'order',
+      referenceType: 'preparation',
+      performedBy: req.user?.id,
+      note: `Production batch: ${batches} batch(es) of ${item.name}`,
+    });
+
+    // 2. Produce the made item — source:'preparation' → StockLog type 'production'
+    const madeQty = batches * batchYield;
+    await updateIngredientStock(
+      restaurantId,
+      [{ ingredientId: id, delta: madeQty }],
+      {
+        source: 'preparation',
+        referenceType: 'preparation',
+        performedBy: req.user?.id,
+        note: `Production batch: ${batches} batch(es) yielding ${madeQty} units`,
+      },
+    );
+
+    // 3. Refresh costPerUnit — load component ingredients for current costPerUnit values
+    const compIds = components.map((c) => c.ingredientId);
+    const compDocs = await Ingredient.find({ _id: { $in: compIds }, restaurantId }).lean();
+    const costMap = new Map(compDocs.map((d) => [d._id.toString(), d.costPerUnit || 0]));
+    const totalCost = components.reduce((sum, c) => sum + c.quantity * (costMap.get(c.ingredientId.toString()) || 0), 0);
+    const newCostPerUnit = batchYield > 0 ? totalCost / batchYield : 0;
+
+    const updated = await Ingredient.findOneAndUpdate(
+      { _id: id, restaurantId },
+      { $set: { costPerUnit: newCostPerUnit } },
+      { new: true },
+    ).lean();
+
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+}
+
 // ---------- Stock dashboard summary ----------
 
 export async function stockDashboard(req, res, next) {
