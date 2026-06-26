@@ -83,11 +83,21 @@ self.addEventListener('notificationclick', (event) => {
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      // Prefer an exact URL match first, then any same-origin dashboard tab.
+      // When reusing an existing tab, navigate it to the deep-link URL so the
+      // focus param is applied even if the tab is already on /orders.
+      let fallbackClient = null;
       for (let j = 0; j < clientList.length; j += 1) {
         const u = clientList[j].url;
-        if (u === openUrl || u.indexOf(openUrl) === 0 || (openUrl.startsWith(origin) && u.indexOf(origin) === 0)) {
+        if (u === openUrl || u.indexOf(openUrl) === 0) {
           return clientList[j].focus();
         }
+        if (!fallbackClient && openUrl.startsWith(origin) && u.indexOf(origin) === 0) {
+          fallbackClient = clientList[j];
+        }
+      }
+      if (fallbackClient) {
+        return fallbackClient.navigate(openUrl).then((c) => c && c.focus());
       }
       if (self.clients.openWindow) return self.clients.openWindow(openUrl);
       return undefined;

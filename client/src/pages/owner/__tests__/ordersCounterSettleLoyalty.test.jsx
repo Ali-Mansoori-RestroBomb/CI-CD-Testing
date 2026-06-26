@@ -70,6 +70,12 @@ vi.mock('../../../context/RestaurantContext.jsx', () => ({
   useRestaurant: () => mockRestaurant,
 }));
 
+// useSearchParams now used by OrdersPage — stub to avoid needing a Router wrapper.
+vi.mock('react-router-dom', async () => {
+  const actual = await vi.importActual('react-router-dom');
+  return { ...actual, useSearchParams: () => [new URLSearchParams(), vi.fn()] };
+});
+
 vi.mock('../../../hooks/useSocket.js', () => ({
   useSocket: () => null,
 }));

@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
@@ -126,6 +127,10 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   const socket = useSocket();
   const { pendingOrder, secondsRemaining, dismiss } = useAggregatorRing({ screen: 'orders' });
 
+  const [searchParams] = useSearchParams();
+  const focusParam = searchParams.get('focus') || '';
+  const focusConsumedRef = useRef(false);
+
   const [orders, setOrders] = useState([]);
   const [total, setTotal] = useState(0);
   const [riders, setRiders] = useState([]);
@@ -137,7 +142,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   const [datePreset, setDatePreset] = useState('today');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(focusParam);
   const [page, setPage] = useState(0);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [summary, setSummary] = useState(null);
@@ -196,6 +201,21 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   useEffect(() => { fetchOrders(); }, [fetchOrders]);
   useEffect(() => { fetchSummary(); }, [fetchSummary]);
   useEffect(() => { fetchRiders(); }, [fetchRiders]);
+
+  // Deep-link focus: when a push notification carries ?focus=ORD-XXXX, seed search
+  // and auto-open the matching order's detail drawer on first load.
+  useEffect(() => {
+    if (!focusParam || focusConsumedRef.current || loading || orders.length === 0) return;
+    const match = orders.find((o) => o.orderNumber === focusParam);
+    if (match) {
+      focusConsumedRef.current = true;
+      setSelectedOrder(match);
+    } else if (!loading) {
+      // Orders loaded but no exact match (order may be on a different date or page).
+      // Mark consumed so we don't loop; the search filter is already set.
+      focusConsumedRef.current = true;
+    }
+  }, [focusParam, orders, loading]);
 
   useEffect(() => {
     if (!socket || !restaurantId) return;

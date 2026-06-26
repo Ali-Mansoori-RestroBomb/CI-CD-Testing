@@ -253,7 +253,7 @@ export async function sendPushForNewOrder(restaurantId, order) {
   const orderKey = order?._id?.toString?.() || order?.id?.toString?.() || String(orderNumber);
   const title = 'New order received';
   const body = `Order #${orderNumber} — tap to view`;
-  const url = DASHBOARD_BASE_URL ? `${DASHBOARD_BASE_URL}/orders` : '';
+  const url = DASHBOARD_BASE_URL ? `${DASHBOARD_BASE_URL}/orders?focus=${encodeURIComponent(orderNumber)}` : '';
   // Unique tag per order: Android replaces same-tag notifications without re-alert (sound/heads-up).
   const tag = `new-order-${restaurantId}-${orderKey}`;
   const payload = JSON.stringify({ title, body, url, tag });
