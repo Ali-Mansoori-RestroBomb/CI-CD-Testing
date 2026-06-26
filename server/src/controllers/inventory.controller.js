@@ -39,8 +39,25 @@ export async function listIngredients(req, res, next) {
 export async function createIngredient(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { name, unit, currentStock, minimumStock, costPerUnit, category, supplierId, expiryDate } = req.body;
+    const {
+      name, unit, currentStock, minimumStock, costPerUnit, category, supplierId, expiryDate,
+      kind, isPackaging, purchase, productionRecipe,
+    } = req.body;
     if (!name || !unit) return res.status(400).json({ error: 'Name and unit are required' });
+
+    // Validate made-ingredient constraints
+    const resolvedKind = kind || 'bought';
+    if (resolvedKind === 'made') {
+      const components = productionRecipe?.components;
+      if (!Array.isArray(components) || components.length === 0) {
+        return res.status(400).json({ error: 'productionRecipe.components must be non-empty for kind "made"' });
+      }
+      const batchYield = Number(productionRecipe?.batchYield);
+      if (!batchYield || batchYield <= 0) {
+        return res.status(400).json({ error: 'productionRecipe.batchYield must be > 0 for kind "made"' });
+      }
+    }
+
     let expiry = null;
     if (expiryDate != null && expiryDate !== '') {
       const d = new Date(expiryDate);
@@ -48,12 +65,16 @@ export async function createIngredient(req, res, next) {
     }
     const item = await Ingredient.create({
       restaurantId, name, unit,
+      kind: resolvedKind,
+      isPackaging: isPackaging ?? false,
       currentStock: Number(currentStock) || 0,
       minimumStock: Number(minimumStock) || 0,
       costPerUnit: Number(costPerUnit) || 0,
       expiryDate: expiry,
       category: category || 'Other',
       supplierId: supplierId || undefined,
+      ...(purchase ? { purchase } : {}),
+      ...(productionRecipe ? { productionRecipe } : {}),
     });
     res.status(201).json(item);
   } catch (err) {
@@ -65,9 +86,23 @@ export async function updateIngredient(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     // currentStock is routed through the central mutator for logging + availability recompute.
-    const allowed = ['name', 'unit', 'minimumStock', 'costPerUnit', 'category', 'supplierId', 'isActive', 'expiryDate'];
+    const allowed = ['name', 'unit', 'minimumStock', 'costPerUnit', 'category', 'supplierId', 'isActive', 'expiryDate', 'kind', 'isPackaging', 'purchase', 'productionRecipe'];
     const update = {};
     const unset = {};
+
+    // Validate made-ingredient constraints when kind is being set/updated
+    const incomingKind = req.body.kind;
+    if (incomingKind === 'made') {
+      const components = req.body.productionRecipe?.components;
+      if (!Array.isArray(components) || components.length === 0) {
+        return res.status(400).json({ error: 'productionRecipe.components must be non-empty for kind "made"' });
+      }
+      const batchYield = Number(req.body.productionRecipe?.batchYield);
+      if (!batchYield || batchYield <= 0) {
+        return res.status(400).json({ error: 'productionRecipe.batchYield must be > 0 for kind "made"' });
+      }
+    }
+
     for (const key of allowed) {
       if (req.body[key] === undefined) continue;
       if (key === 'supplierId' && (req.body.supplierId === '' || req.body.supplierId === null)) {
@@ -213,7 +248,7 @@ export async function listRecipes(req, res, next) {
 export async function upsertRecipe(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { menuItemId, ingredients, yield: recipeYield } = req.body;
+    const { menuItemId, ingredients, yield: recipeYield, sauceBlendNote } = req.body;
     if (!menuItemId) return res.status(400).json({ error: 'menuItemId is required' });
 
     const menuItem = await MenuItem.findOne({ _id: menuItemId, restaurantId });
@@ -249,6 +284,9 @@ export async function upsertRecipe(req, res, next) {
           yield: yieldVal,
           calculatedCost,
           lastCostCalculatedAt: new Date(),
+          ...(sauceBlendNote !== undefined
+            ? { sauceBlendNote: sauceBlendNote || undefined }
+            : {}),
         },
       },
       { new: true, upsert: true }
@@ -264,7 +302,7 @@ export async function updateRecipe(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const { recipeId } = req.params;
-    const { ingredients, yield: recipeYield } = req.body;
+    const { ingredients, yield: recipeYield, sauceBlendNote } = req.body;
 
     const recipe = await Recipe.findOne({ _id: recipeId, restaurantId });
     if (!recipe) return res.status(404).json({ error: 'Recipe not found' });
@@ -295,6 +333,7 @@ export async function updateRecipe(req, res, next) {
     recipe.yield = yieldVal;
     recipe.calculatedCost = calculatedCost;
     recipe.lastCostCalculatedAt = new Date();
+    if (sauceBlendNote !== undefined) recipe.sauceBlendNote = sauceBlendNote || undefined;
     await recipe.save();
 
     const updated = await Recipe.findById(recipe._id)
@@ -507,6 +546,25 @@ export async function receivePurchaseOrder(req, res, next) {
     }
 
     const receivedItems = req.body.items || [];
+
+    // Pre-fetch ingredients for any line that requests purchase-unit conversion,
+    // so we can read purchase.stockPerUnit without N extra DB round-trips.
+    const purchaseUnitIds = receivedItems
+      .filter((ri) => ri.receivedUnit === 'purchase')
+      .map((ri) => ri.ingredientId);
+    const spu = {}; // ingredientId (string) → stockPerUnit (number)
+    if (purchaseUnitIds.length) {
+      const ingDocs = await Ingredient.find(
+        { _id: { $in: purchaseUnitIds }, restaurantId },
+        { 'purchase.stockPerUnit': 1 }
+      ).lean();
+      for (const doc of ingDocs) {
+        if (doc.purchase?.stockPerUnit > 0) {
+          spu[doc._id.toString()] = doc.purchase.stockPerUnit;
+        }
+      }
+    }
+
     let allReceived = true;
     const stockUpdates = [];
     const costOps = [];
@@ -516,7 +574,13 @@ export async function receivePurchaseOrder(req, res, next) {
       poItem.receivedQty = Number(ri.receivedQty) || 0;
       if (poItem.receivedQty < poItem.orderedQty) allReceived = false;
       if (poItem.receivedQty > 0) {
-        stockUpdates.push({ ingredientId: ri.ingredientId, delta: poItem.receivedQty });
+        // Convert to stock units when the line was expressed in purchase units
+        // and the ingredient has a known pack ratio; otherwise use qty as-is.
+        const stockPerUnit = ri.receivedUnit === 'purchase' ? (spu[ri.ingredientId] ?? null) : null;
+        const delta = stockPerUnit !== null
+          ? poItem.receivedQty * stockPerUnit
+          : poItem.receivedQty;
+        stockUpdates.push({ ingredientId: ri.ingredientId, delta });
       }
       if (poItem.unitCost) {
         costOps.push({
@@ -569,6 +633,37 @@ export async function updatePOStatus(req, res, next) {
   } catch (err) {
     next(err);
   }
+}
+
+export async function quickPurchase(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { ingredientId, quantity, unitCost, supplierId, note } = req.body;
+    const qty = Number(quantity);
+    if (!ingredientId) return res.status(400).json({ error: 'ingredientId is required' });
+    if (!Number.isFinite(qty) || qty <= 0) return res.status(400).json({ error: 'Quantity must be greater than 0' });
+    const ing = await Ingredient.findOne({ _id: ingredientId, restaurantId });
+    if (!ing) return res.status(404).json({ error: 'Ingredient not found' });
+
+    const set = {};
+    if (unitCost != null && Number.isFinite(Number(unitCost)) && Number(unitCost) > 0) set.costPerUnit = Number(unitCost);
+    if (supplierId) set.supplierId = supplierId;
+    if (Object.keys(set).length) await Ingredient.updateOne({ _id: ingredientId, restaurantId }, { $set: set });
+
+    await updateIngredientStock(
+      restaurantId,
+      [{ ingredientId, delta: qty }],
+      {
+        source: 'purchase_order',
+        referenceType: 'purchase_order',
+        performedBy: req.user?.id,
+        note: note ? String(note).slice(0, 500) : 'Quick stock add',
+      }
+    );
+
+    const updated = await Ingredient.findOne({ _id: ingredientId, restaurantId });
+    res.json(updated);
+  } catch (err) { next(err); }
 }
 
 // ---------- Waste Logs ----------
@@ -901,6 +996,91 @@ export async function acceptAllSuggestedPars(req, res, next) {
     const accepted = result?.modifiedCount ?? ops.length;
     emitParAccepted(restaurantId, { bulk: true, accepted });
     res.json({ accepted });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ---------- Make-a-batch (production) ----------
+
+/**
+ * POST /restaurants/:restaurantId/inventory/items/:id/produce
+ * Body: { batches: number }
+ *
+ * For a 'made' ingredient with a productionRecipe:
+ *   1. Consume components via updateIngredientStock(source:'order') → StockLog type 'consumption'
+ *   2. Produce the made item via updateIngredientStock(source:'preparation') → StockLog type 'production'
+ *   3. Refresh the made item's costPerUnit (Σ component.qty×component.costPerUnit / batchYield)
+ *
+ * Source choice:
+ *   - 'order'       → sourceToLogType → 'consumption'  (used for component deductions)
+ *   - 'preparation' → sourceToLogType → 'production'   (used for the made-item addition)
+ */
+export async function produce(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { id } = req.params;
+
+    const item = await Ingredient.findOne({ _id: id, restaurantId }).lean();
+    if (!item) return res.status(404).json({ error: 'Ingredient not found' });
+    if (item.kind !== 'made') {
+      return res.status(400).json({ error: 'Item must be of kind "made" to produce batches' });
+    }
+    const components = item.productionRecipe?.components;
+    if (!components?.length) {
+      return res.status(400).json({ error: 'Item has no productionRecipe components' });
+    }
+    const batchYield = Number(item.productionRecipe.batchYield) || 0;
+    if (batchYield <= 0) {
+      return res.status(400).json({ error: 'productionRecipe.batchYield must be > 0' });
+    }
+
+    const batches = Number(req.body.batches);
+    if (!Number.isFinite(batches) || batches <= 0) {
+      return res.status(400).json({ error: 'batches must be a positive number' });
+    }
+
+    // 1. Consume components — source:'order' → StockLog type 'consumption'
+    const componentDeltas = components.map((c) => ({
+      ingredientId: c.ingredientId,
+      delta: -(batches * c.quantity),
+    }));
+    await updateIngredientStock(restaurantId, componentDeltas, {
+      source: 'order',
+      referenceType: 'preparation',
+      referenceId: id,
+      performedBy: req.user?.id,
+      note: `Production batch: ${batches} batch(es) of ${item.name}`,
+    });
+
+    // 2. Produce the made item — source:'preparation' → StockLog type 'production'
+    const madeQty = batches * batchYield;
+    await updateIngredientStock(
+      restaurantId,
+      [{ ingredientId: id, delta: madeQty }],
+      {
+        source: 'preparation',
+        referenceType: 'preparation',
+        referenceId: id,
+        performedBy: req.user?.id,
+        note: `Production batch: ${batches} batch(es) yielding ${madeQty} units`,
+      },
+    );
+
+    // 3. Refresh costPerUnit — load component ingredients for current costPerUnit values
+    const compIds = components.map((c) => c.ingredientId);
+    const compDocs = await Ingredient.find({ _id: { $in: compIds }, restaurantId }).lean();
+    const costMap = new Map(compDocs.map((d) => [d._id.toString(), d.costPerUnit || 0]));
+    const totalCost = components.reduce((sum, c) => sum + c.quantity * (costMap.get(c.ingredientId.toString()) || 0), 0);
+    const newCostPerUnit = totalCost / batchYield;
+
+    const updated = await Ingredient.findOneAndUpdate(
+      { _id: id, restaurantId },
+      { $set: { costPerUnit: newCostPerUnit } },
+      { new: true },
+    ).lean();
+
+    res.json(updated);
   } catch (err) {
     next(err);
   }

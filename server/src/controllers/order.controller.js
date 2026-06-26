@@ -30,6 +30,7 @@ import { resolveAppliedOffer } from '../services/offer.service.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
 import { deductRecipeStock, restoreRecipeStock } from '../services/inventory.service.js';
+import { deductPackaging, restorePackaging } from '../services/packaging.service.js';
 import { comparePassword } from '../services/auth.service.js';
 import Staff from '../models/Staff.js';
 import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
@@ -582,6 +583,7 @@ export async function createOrder(req, res, next) {
 
     await deductItemStock(orderItems, restaurantId, req.app.get('io'));
     await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
+    await deductPackaging(order, restaurantId, { performedBy: req.user?.id });
 
     if (order.customerId) {
       await Customer.updateOne(
@@ -899,6 +901,7 @@ export async function createManualOrder(req, res, next) {
 
     await deductItemStock(orderItems, restaurantId, req.app.get('io'));
     await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
+    await deductPackaging(order, restaurantId, { performedBy: req.user?.id });
 
     const io = req.app.get('io');
     if (io) {
@@ -2382,6 +2385,7 @@ export async function cancelOrder(req, res, next) {
       orderId: order._id,
       performedBy: req.user.id,
     });
+    await restorePackaging(order, restaurantId, { performedBy: req.user?.id });
 
     // 7. Emit socket update (safe — io may be null in tests)
     const io = req.app.get('io');

@@ -5,6 +5,7 @@ import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as inv from '../controllers/inventory.controller.js';
 import * as dailyStock from '../controllers/dailyStock.controller.js';
 import * as inventoryAlert from '../controllers/inventoryAlert.controller.js';
+import * as packagingRule from '../controllers/packagingRule.controller.js';
 
 const router = express.Router();
 router.use(validateObjectId('restaurantId'));
@@ -80,9 +81,21 @@ router.post('/:restaurantId/inventory/purchase-orders', requireOwnerOrManager, r
 router.post('/:restaurantId/inventory/purchase-orders/:poId/receive', requireOwnerOrManager, requireActivePlan, requireInventory, inv.receivePurchaseOrder);
 router.patch('/:restaurantId/inventory/purchase-orders/:poId/status', requireOwnerOrManager, requireActivePlan, requireInventory, inv.updatePOStatus);
 
+// Quick Purchase (add stock directly as a purchase, no PO)
+router.post('/:restaurantId/inventory/quick-purchase', requireOwnerOrManager, requireActivePlan, requireInventory, inv.quickPurchase);
+
+// Make-a-batch (production) — consume components, produce made ingredient
+router.post('/:restaurantId/inventory/items/:id/produce', requireOwnerOrManager, requireActivePlan, requireInventory, inv.produce);
+
 // Waste Logs
 router.get('/:restaurantId/inventory/waste', requireOwnerOrManager, requireActivePlan, requireInventory, inv.listWasteLogs);
 router.post('/:restaurantId/inventory/waste', requireOwnerOrManager, requireActivePlan, requireInventory, inv.createWasteLog);
+
+// Packaging Rules
+router.get('/:restaurantId/inventory/packaging-rules', requireOwnerOrManager, requireActivePlan, requireInventory, packagingRule.listPackagingRules);
+router.post('/:restaurantId/inventory/packaging-rules', requireOwnerOrManager, requireActivePlan, requireInventory, packagingRule.createPackagingRule);
+router.patch('/:restaurantId/inventory/packaging-rules/:ruleId', requireOwnerOrManager, requireActivePlan, requireInventory, packagingRule.updatePackagingRule);
+router.delete('/:restaurantId/inventory/packaging-rules/:ruleId', requireOwnerOrManager, requireActivePlan, requireInventory, packagingRule.deletePackagingRule);
 
 // Ingredient Categories
 router.get('/:restaurantId/inventory/categories', requireOwnerOrManager, requireActivePlan, requireInventory, dailyStock.listCategories);

@@ -13,3 +13,15 @@
     @apply outline-none ring-2 ring-primary-500 ring-offset-2;
   }
 }
+
+/* Subtle enter animation for the Direction-D inventory screens (home + jobs). */
+@keyframes invFade {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: none; }
+}
+.inv-fade {
+  animation: invFade 0.18s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .inv-fade { animation: none; }
+}

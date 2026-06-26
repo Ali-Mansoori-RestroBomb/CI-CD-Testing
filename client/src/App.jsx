@@ -52,6 +52,15 @@ import InventoryPage from './pages/owner/InventoryPage.jsx';
 import AggregatorHubPage from './pages/owner/AggregatorHubPage.jsx';
 import UnifiedInventoryPage from './pages/owner/UnifiedInventoryPage.jsx';
 import InventoryRouteGate from './pages/owner/InventoryRouteGate.jsx';
+import InventoryHome from './pages/owner/inventory/InventoryHome.jsx';
+import StockTakeToday from './pages/owner/inventory/StockTakeToday.jsx';
+import AllStock from './pages/owner/inventory/AllStock.jsx';
+import Restock from './pages/owner/inventory/Restock.jsx';
+import OrderSupplies from './pages/owner/inventory/OrderSupplies.jsx';
+import RecipesMixes from './pages/owner/inventory/RecipesMixes.jsx';
+import InventoryReports from './pages/owner/inventory/InventoryReports.jsx';
+import LogWaste from './pages/owner/inventory/LogWaste.jsx';
+import PackagingRules from './pages/owner/inventory/PackagingRules.jsx';
 import PrepToday from './pages/owner/PrepToday.jsx';
 import ShiftReportsPage from './pages/owner/ShiftReportsPage.jsx';
 import ExpensesPage from './pages/owner/expenses/ExpensesPage.jsx';
@@ -75,6 +84,7 @@ import DynoHealthPage from './pages/superadmin/DynoHealthPage.jsx';
 const SystemHealthPage = lazy(() => import('./pages/superadmin/SystemHealthPage.jsx'));
 const FinderInsightsPage = lazy(() => import('./pages/superadmin/FinderInsightsPage.jsx'));
 const BrainPage = lazy(() => import('./pages/owner/BrainPage.jsx'));
+
 
 function App() {
   const [ready, setReady] = useState(false);
@@ -128,7 +138,25 @@ function App() {
           <Route path="payments" element={<PaymentSettingsPage />} />
           <Route path="aggregator" element={<AggregatorHubPage />} />
           <Route path="settings/integrations/dyno" element={<Navigate to="/aggregator" replace />} />
-          <Route path="inventory" element={<InventoryRouteGate legacy={<InventoryPage />} next={<UnifiedInventoryPage />} />} />
+          <Route
+            path="inventory"
+            element={
+              <InventoryRouteGate
+                legacy={<InventoryPage />}
+                next={<UnifiedInventoryPage />}
+                home={<div className="inv-fade"><InventoryHome /></div>}
+              />
+            }
+          />
+          {/* Direction-D job screens — full-screen replacements (not nested under the home) */}
+          <Route path="inventory/take"    element={<div className="inv-fade"><StockTakeToday /></div>} />
+          <Route path="inventory/stock"   element={<div className="inv-fade"><AllStock /></div>} />
+          <Route path="inventory/restock" element={<div className="inv-fade"><Restock /></div>} />
+          <Route path="inventory/order"   element={<div className="inv-fade"><OrderSupplies /></div>} />
+          <Route path="inventory/recipes" element={<div className="inv-fade"><RecipesMixes /></div>} />
+          <Route path="inventory/reports" element={<div className="inv-fade"><InventoryReports /></div>} />
+          <Route path="inventory/waste"      element={<div className="inv-fade"><LogWaste /></div>} />
+          <Route path="inventory/packaging" element={<div className="inv-fade"><PackagingRules /></div>} />
           <Route path="daily-stock" element={<InventoryRouteGate legacy={<InventoryPage />} next={<UnifiedInventoryPage />} legacyQuery="tab=daily-stock" newQuery="view=register" />} />
           <Route path="prep-today" element={<PrepToday />} />
           <Route path="shift-reports" element={<Navigate to="/reports/shifts" replace />} />

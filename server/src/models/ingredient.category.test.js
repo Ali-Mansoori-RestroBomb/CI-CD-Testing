@@ -15,7 +15,25 @@ test('Vegetable is an accepted ingredient category', async () => {
   assert.equal(ing.category, 'Vegetable');
 });
 
-test('an off-list category is rejected', async () => {
+test('custom off-list category is accepted (enum removed)', async () => {
   const rid = new mongoose.Types.ObjectId();
-  await assert.rejects(() => Ingredient.create({ restaurantId: rid, name: 'X', unit: 'kg', category: 'NotARealCategory' }));
+  const ing = await Ingredient.create({ restaurantId: rid, name: 'X', unit: 'kg', category: 'NotARealCategory' });
+  assert.equal(ing.category, 'NotARealCategory');
+});
+
+test('custom unit is accepted (enum removed)', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  const ing = await Ingredient.create({ restaurantId: rid, name: 'Eggs', unit: 'crate', category: 'Other' });
+  assert.equal(ing.unit, 'crate');
+});
+
+test('default category is Other when omitted', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  const ing = await Ingredient.create({ restaurantId: rid, name: 'Water', unit: 'litre' });
+  assert.equal(ing.category, 'Other');
+});
+
+test('unit is required', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  await assert.rejects(() => Ingredient.create({ restaurantId: rid, name: 'Missing Unit' }));
 });

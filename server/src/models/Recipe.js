@@ -17,6 +17,7 @@ const RecipeSchema = new Schema(
     menuItemId: { type: Schema.Types.ObjectId, ref: 'MenuItem', required: true },
     ingredients: { type: [RecipeIngredientSchema], default: [] },
     yield: { type: Number, default: 1, min: 0.01 },
+    sauceBlendNote: { type: String, trim: true },
     calculatedCost: { type: Number, default: 0 },
     lastCostCalculatedAt: { type: Date },
   },

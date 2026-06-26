@@ -2,6 +2,7 @@
 const FLAGS = [
   { key: 'spotMapOrdering', label: 'Spot map ordering (cafe/QSR)' },
   { key: 'unifiedInventoryPage', label: 'Unified inventory page' },
+  { key: 'inventoryHome', label: 'Inventory home (Direction D task tiles)' },
 ];
 
 export default function FlagsCard({ restaurant, onToggle }) {
