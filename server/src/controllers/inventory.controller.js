@@ -507,6 +507,25 @@ export async function receivePurchaseOrder(req, res, next) {
     }
 
     const receivedItems = req.body.items || [];
+
+    // Pre-fetch ingredients for any line that requests purchase-unit conversion,
+    // so we can read purchase.stockPerUnit without N extra DB round-trips.
+    const purchaseUnitIds = receivedItems
+      .filter((ri) => ri.receivedUnit === 'purchase')
+      .map((ri) => ri.ingredientId);
+    const spu = {}; // ingredientId (string) → stockPerUnit (number)
+    if (purchaseUnitIds.length) {
+      const ingDocs = await Ingredient.find(
+        { _id: { $in: purchaseUnitIds }, restaurantId },
+        { 'purchase.stockPerUnit': 1 }
+      ).lean();
+      for (const doc of ingDocs) {
+        if (doc.purchase?.stockPerUnit > 0) {
+          spu[doc._id.toString()] = doc.purchase.stockPerUnit;
+        }
+      }
+    }
+
     let allReceived = true;
     const stockUpdates = [];
     const costOps = [];
@@ -516,7 +535,13 @@ export async function receivePurchaseOrder(req, res, next) {
       poItem.receivedQty = Number(ri.receivedQty) || 0;
       if (poItem.receivedQty < poItem.orderedQty) allReceived = false;
       if (poItem.receivedQty > 0) {
-        stockUpdates.push({ ingredientId: ri.ingredientId, delta: poItem.receivedQty });
+        // Convert to stock units when the line was expressed in purchase units
+        // and the ingredient has a known pack ratio; otherwise use qty as-is.
+        const stockPerUnit = ri.receivedUnit === 'purchase' ? (spu[ri.ingredientId] ?? null) : null;
+        const delta = stockPerUnit !== null
+          ? poItem.receivedQty * stockPerUnit
+          : poItem.receivedQty;
+        stockUpdates.push({ ingredientId: ri.ingredientId, delta });
       }
       if (poItem.unitCost) {
         costOps.push({
