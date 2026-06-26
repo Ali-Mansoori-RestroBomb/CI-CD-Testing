@@ -1,0 +1,146 @@
+/**
+ * orderApproval.controller.js
+ *
+ * General Accept / Reject endpoints for ANY pending_approval order
+ * (dine-in or room).  Auth gate: owner / manager / cashier / kitchen / supervisor.
+ *
+ * Approve  → received  + deferred emit/print (mirrors roomService.approveOrder).
+ * Reject   → rejected  + restore stock        (fixes latent room-service gap too).
+ *
+ * The shared helper `restoreOrderStock` is exported so roomService.rejectOrder
+ * can call it without duplicating the import dance.
+ */
+
+import Order from '../models/Order.js';
+import Restaurant from '../models/Restaurant.js';
+import { printOrderReceipt } from '../services/printer.service.js';
+import { printOrderKOT } from '../services/kot.service.js';
+import { sendPushForNewOrder } from '../services/push.service.js';
+import { restoreRecipeStock } from '../services/inventory.service.js';
+import { restorePackaging } from '../services/packaging.service.js';
+
+// ── Shared restore helper ────────────────────────────────────────────────────
+
+/**
+ * Restore ingredient stock for a rejected / cancelled pending order.
+ * Non-fatal: logs errors but does not propagate them so the caller
+ * can still return a success response.
+ *
+ * @param {import('mongoose').Document} order  - hydrated Order doc (has .items)
+ * @param {string|import('mongoose').Types.ObjectId} restaurantId
+ * @param {{ performedBy?: string }} opts
+ */
+export async function restoreOrderStock(order, restaurantId, opts = {}) {
+  try {
+    await restoreRecipeStock(order.items, restaurantId, {
+      orderId: order._id,
+      performedBy: opts.performedBy,
+    });
+  } catch (err) {
+    console.error('[orderApproval] restoreRecipeStock failed (non-fatal):', err.message);
+  }
+  try {
+    await restorePackaging(order, restaurantId, { performedBy: opts.performedBy });
+  } catch (err) {
+    console.error('[orderApproval] restorePackaging failed (non-fatal):', err.message);
+  }
+}
+
+// ── Controller handlers ──────────────────────────────────────────────────────
+
+/**
+ * PATCH /restaurants/:restaurantId/orders/:orderId/approve
+ *
+ * Atomically transitions pending_approval → received (or 409 if already gone).
+ * Replays the deferred kitchen emit + print that was held at createOrder time.
+ */
+export async function approveOrder(req, res, next) {
+  try {
+    const { restaurantId, orderId } = req.params;
+    const staffId = req.user?.id;
+
+    const order = await Order.findOneAndUpdate(
+      { _id: orderId, restaurantId, status: 'pending_approval' },
+      {
+        $set: {
+          status: 'received',
+          captainActedBy: staffId,
+          captainActedAt: new Date(),
+        },
+      },
+      { new: true }
+    );
+
+    if (!order) {
+      return res.status(409).json({ error: 'Order is not pending approval' });
+    }
+
+    // Replay the deferred work (same block as roomService.approveOrder)
+    const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
+    const io = req.app.get('io');
+    if (io) {
+      const payload = order.toObject();
+      io.to(`restaurant:${restaurantId}`).emit('order:new', payload);
+      io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
+    }
+    sendPushForNewOrder(restaurantId, order).catch((err) =>
+      console.error('[push] New-order notification failed:', err.message)
+    );
+    await printOrderReceipt(order, restaurant);
+    await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
+
+    return res.json(order);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * PATCH /restaurants/:restaurantId/orders/:orderId/reject
+ *
+ * Atomically transitions pending_approval → rejected (or 409 if already gone).
+ * Requires a rejection reason in req.body.captainNote or req.body.reason.
+ * Restores reserved ingredient stock (recipe + packaging).
+ */
+export async function rejectOrder(req, res, next) {
+  try {
+    const { restaurantId, orderId } = req.params;
+    const staffId = req.user?.id;
+    const reason = req.body?.captainNote || req.body?.reason;
+
+    if (!reason || !String(reason).trim()) {
+      return res.status(400).json({ error: 'Rejection reason required' });
+    }
+
+    const order = await Order.findOneAndUpdate(
+      { _id: orderId, restaurantId, status: 'pending_approval' },
+      {
+        $set: {
+          status: 'rejected',
+          captainNote: String(reason).trim().slice(0, 500),
+          captainActedBy: staffId,
+          captainActedAt: new Date(),
+        },
+      },
+      { new: true }
+    );
+
+    if (!order) {
+      return res.status(409).json({ error: 'Order is not pending approval' });
+    }
+
+    // Restore stock reserved at order-creation time
+    await restoreOrderStock(order, restaurantId, { performedBy: staffId });
+
+    // Notify customer
+    const io = req.app.get('io');
+    if (io) {
+      const payload = order.toObject();
+      io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
+    }
+
+    return res.json(order);
+  } catch (err) {
+    next(err);
+  }
+}
