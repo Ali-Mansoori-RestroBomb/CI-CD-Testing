@@ -84,9 +84,8 @@ export default function SpotMapPage() {
   // fastKeys arrives as a plain object from the API (Mongoose Map serialised to JSON)
   const fastKeys = restaurant?.settings?.fastKeys || {};
   const upiId = restaurant?.paymentConfig?.upiId || null;
-  const offers = restaurant?.offers || [];
 
-  const { tables, menu, favorites, loading, refresh } = useSpotMapData(restaurantId);
+  const { tables, menu, favorites, offers, loading, refresh } = useSpotMapData(restaurantId);
   const { parked, park, resume, remove } = useParkedCarts(restaurantId);
 
   // Screen state

@@ -18,6 +18,7 @@ export function useSpotMapData(restaurantId) {
   const [tables, setTables] = useState([]);
   const [menu, setMenu] = useState([]);
   const [favorites, setFavorites] = useState([]);
+  const [offers, setOffers] = useState([]);
   const [loading, setLoading] = useState(true);
 
   const refresh = useCallback(() => {
@@ -26,7 +27,8 @@ export function useSpotMapData(restaurantId) {
       axios.get(`/restaurants/${restaurantId}/orders/active-by-table`),
       axios.get(`/restaurants/${restaurantId}/menu/items`),
       axios.get(`/restaurants/me/frequent-items`),
-    ]).then(([t, m, f]) => {
+      axios.get(`/restaurants/${restaurantId}/offers?activeOnly=true`),
+    ]).then(([t, m, f, o]) => {
       const menuItems = m.status === 'fulfilled'
         ? (Array.isArray(m.value.data) ? m.value.data : m.value.data.items || [])
         : [];
@@ -34,10 +36,11 @@ export function useSpotMapData(restaurantId) {
       setMenu(menuItems);
       const fav = f.status === 'fulfilled' && Array.isArray(f.value.data) ? f.value.data : [];
       setFavorites(fav.length ? fav : menuItems);
+      setOffers(o.status === 'fulfilled' && Array.isArray(o.value.data) ? o.value.data : []);
     }).finally(() => setLoading(false));
   }, [restaurantId]);
 
   useEffect(() => { refresh(); }, [refresh]);
 
-  return { tables, menu, favorites, loading, refresh };
+  return { tables, menu, favorites, offers, loading, refresh };
 }

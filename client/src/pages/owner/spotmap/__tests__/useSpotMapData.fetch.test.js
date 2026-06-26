@@ -1,5 +1,5 @@
 // client/src/pages/owner/spotmap/__tests__/useSpotMapData.fetch.test.js
-// E7: counter-orders fetch removed — useSpotMapData now only fetches 3 endpoints.
+// E7: counter-orders fetch removed — useSpotMapData now fetches 4 endpoints (added offers).
 import { renderHook, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -34,12 +34,37 @@ describe('useSpotMapData fetch URLs', () => {
     expect(counterCall).toBeFalsy();
   });
 
-  it('fetches exactly 3 endpoints: active-by-table, menu/items, frequent-items', async () => {
+  it('fetches exactly 4 endpoints: active-by-table, menu/items, frequent-items, offers', async () => {
     renderHook(() => useSpotMapData('r1'));
-    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(4));
     const urls = axios.get.mock.calls.map((c) => c[0]);
     expect(urls).toContain('/restaurants/r1/orders/active-by-table');
     expect(urls).toContain('/restaurants/r1/menu/items');
     expect(urls).toContain('/restaurants/me/frequent-items');
+    expect(urls).toContain('/restaurants/r1/offers?activeOnly=true');
+  });
+
+  it('exposes offers array from the hook (fulfilled result)', async () => {
+    const fakeOffers = [{ _id: 'o1', name: 'Happy Hour', type: 'flat' }];
+    axios.get.mockImplementation((url) => {
+      if (url === '/restaurants/r1/offers?activeOnly=true') {
+        return Promise.resolve({ data: fakeOffers });
+      }
+      return Promise.resolve({ data: [] });
+    });
+    const { result } = renderHook(() => useSpotMapData('r1'));
+    await waitFor(() => expect(result.current.offers).toEqual(fakeOffers));
+  });
+
+  it('exposes offers as [] when the offers fetch fails', async () => {
+    axios.get.mockImplementation((url) => {
+      if (url === '/restaurants/r1/offers?activeOnly=true') {
+        return Promise.reject(new Error('network error'));
+      }
+      return Promise.resolve({ data: [] });
+    });
+    const { result } = renderHook(() => useSpotMapData('r1'));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.offers).toEqual([]);
   });
 });
