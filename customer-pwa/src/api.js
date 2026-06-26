@@ -267,6 +267,25 @@ export function getUpsellCheckoutSuggestions(restaurantId, cartItemIds) {
     .then((r) => r.data);
 }
 
+/**
+ * Validate a promo code pre-submit so the customer sees the discount before placing the order.
+ * Server re-validates on place-order — never trust the client discount number.
+ *
+ * @param {string} restaurantId
+ * @param {{ code: string, items: {menuItemId: string, quantity: number, price: number}[], subtotal: number }} body
+ * @returns {Promise<{ ok: true, label: string, discountAmount: number }>}
+ * @throws axios error with response.data.error on 400
+ */
+export function validateOffer(restaurantId, { code, items, subtotal }) {
+  return api
+    .post(`/public/restaurants/${restaurantId}/offers/validate`, {
+      code: String(code || '').trim(),
+      items: Array.isArray(items) ? items : [],
+      subtotal: Number(subtotal) || 0,
+    })
+    .then((r) => r.data);
+}
+
 export function getComboProgress(restaurantId, cartItemIds) {
   const ids = Array.isArray(cartItemIds) ? cartItemIds : [];
   const cartItemIdsParam = ids.map((id) => (id?.toString?.() ?? id)).filter(Boolean).join(',');

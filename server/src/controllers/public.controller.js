@@ -58,6 +58,7 @@ import { geocodePinCode as geocodePinCodeService } from '../services/pincode.ser
 import { validateDeliverability } from '../services/delivery.service.js';
 import { getCounterQueuePosition } from '../services/queuePosition.service.js';
 import { isRestaurantOpen, nextOpenTime } from '../utils/operatingHours.js';
+import { resolveAppliedOffer } from '../services/offer.service.js';
 
 const moodRateLimit = new Map();
 const MOOD_RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -2846,5 +2847,43 @@ export async function getPublicComboTemplates(req, res, next) {
     res.json(templates);
   } catch (err) {
     next(err);
+  }
+}
+
+/**
+ * Public offer validate endpoint — lets the customer see the discount before placing the order.
+ * POST /public/restaurants/:restaurantId/offers/validate
+ * Body: { code: string, items: [{menuItemId, quantity, price}], subtotal: number }
+ * Response: { ok: true, label, discountAmount } | 400 { error }
+ *
+ * resolveAppliedOffer is the ONLY discount math authority. The actual place-order
+ * call re-validates server-side — never trust the client discount number.
+ */
+export async function validateOffer(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const { code, items, subtotal } = req.body || {};
+
+    if (!code || typeof code !== 'string' || !code.trim()) {
+      return res.status(400).json({ error: 'Offer code is required' });
+    }
+
+    const { appliedOffer } = await resolveAppliedOffer({
+      restaurantId,
+      offerCode: code.trim(),
+      items: Array.isArray(items) ? items : [],
+      subtotal: Number(subtotal) || 0,
+    });
+
+    return res.json({
+      ok: true,
+      label: appliedOffer.label,
+      discountAmount: appliedOffer.discountAmount,
+    });
+  } catch (err) {
+    if (err.status === 400) {
+      return res.status(400).json({ error: err.message });
+    }
+    return next(err);
   }
 }
