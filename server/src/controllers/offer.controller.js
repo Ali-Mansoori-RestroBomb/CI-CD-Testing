@@ -1,6 +1,7 @@
 import Offer from '../models/Offer.js';
 import MenuItem from '../models/MenuItem.js';
 import { assertRestaurantAccess } from '../middleware/auth.middleware.js';
+import { isOfferLiveNow } from '../services/offerTiming.js';
 
 export async function listOffers(req, res, next) {
   try {
@@ -13,7 +14,12 @@ export async function listOffers(req, res, next) {
       query.startAt = { $lte: now };
       query.endAt = { $gte: now };
     }
-    const offers = await Offer.find(query).sort({ startAt: -1 }).lean();
+    let offers = await Offer.find(query).sort({ startAt: -1 }).lean();
+    // If activeOnly, additionally filter out offers whose dailyWindow/days excludes right now
+    if (activeOnly === 'true') {
+      const now = new Date();
+      offers = offers.filter((o) => isOfferLiveNow(o, now));
+    }
     res.json({ offers });
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });

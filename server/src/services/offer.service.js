@@ -1,4 +1,5 @@
 import Offer from '../models/Offer.js';
+import { isOfferLiveNow } from './offerTiming.js';
 
 const bad = (m) => {
   const e = new Error(m);
@@ -23,6 +24,8 @@ export async function resolveAppliedOffer({ restaurantId, offerId, offerCode, it
   }
   const offer = await Offer.findOne(q).lean();
   if (!offer) throw bad('Invalid or expired offer code');
+  // Daily-window / days filter (date query already passed; check IST time-of-day)
+  if (!isOfferLiveNow(offer, now)) throw bad('Invalid or expired offer code');
   if (offer.maxUses != null && (offer.usageCount || 0) >= offer.maxUses)
     throw bad('This offer has reached its usage limit');
 

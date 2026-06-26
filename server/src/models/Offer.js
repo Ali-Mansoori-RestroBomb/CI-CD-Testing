@@ -22,6 +22,21 @@ const OfferSchema = new Schema(
       name: { type: String },
     }],
     comboPrice: { type: Number },
+    /**
+     * Optional recurring time-of-day window (IST, minutes from midnight).
+     * e.g. { start: 960, end: 1080 } = 16:00–18:00 IST
+     * Overnight supported: { start: 1320, end: 120 } = 22:00–02:00 IST
+     */
+    dailyWindow: {
+      start: { type: Number, default: undefined },
+      end:   { type: Number, default: undefined },
+      _id: false,
+    },
+    /**
+     * Days of the week this offer is active (0=Sun, 1=Mon, …, 6=Sat).
+     * Absence or empty array means no day restriction.
+     */
+    days: { type: [Number], default: undefined },
     /** System-generated offers (dead hour, brain suggestions, etc.). */
     autoSource: {
       type: String,

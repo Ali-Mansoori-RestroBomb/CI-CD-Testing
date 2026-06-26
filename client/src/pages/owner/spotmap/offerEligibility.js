@@ -15,6 +15,54 @@
  *   A combo is `active` but not yet `eligible` until its items are in the cart — the
  *   UI uses `active` to keep a combo card tappable (tapping adds its items).
  */
+
+/**
+ * Client mirror of server/src/services/offerTiming.js#isOfferLiveNow.
+ * Checks dailyWindow (IST minutes-of-day) + days (IST weekday 0=Sun..6=Sat).
+ * The date-range check is handled by the caller's step 1.
+ *
+ * @param {object} offer - offer object (may include dailyWindow + days)
+ * @param {number} nowMs - current timestamp in ms (Date.now())
+ * @returns {boolean}
+ */
+function isOfferLiveNow(offer, nowMs) {
+  const date = new Date(nowMs);
+
+  // Daily window gate
+  if (offer.dailyWindow != null) {
+    const { start, end } = offer.dailyWindow;
+    if (Number.isFinite(start) && Number.isFinite(end)) {
+      const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Kolkata',
+        hour12: false,
+        hour: '2-digit',
+        minute: '2-digit',
+      }).formatToParts(date);
+      const h = Number(parts.find((p) => p.type === 'hour')?.value ?? 0);
+      const m = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
+      const mins = h * 60 + m;
+      const inWin =
+        start <= end
+          ? mins >= start && mins < end
+          : mins >= start || mins < end;
+      if (!inWin) return false;
+    }
+  }
+
+  // Days gate
+  if (Array.isArray(offer.days) && offer.days.length > 0) {
+    const dayStr = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Kolkata',
+      weekday: 'short',
+    }).format(date);
+    const dowMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+    const dow = dowMap[dayStr] ?? 0;
+    if (!offer.days.includes(dow)) return false;
+  }
+
+  return true;
+}
+
 export function evaluateOffers(offers, items, subtotal, now = Date.now()) {
   return offers.map((offer) => {
     const base = {
@@ -34,6 +82,11 @@ export function evaluateOffers(offers, items, subtotal, now = Date.now()) {
     const startAt = toMs(offer.startAt);
     const endAt = toMs(offer.endAt);
     if (!offer.isActive || (startAt != null && startAt > now) || (endAt != null && endAt < now)) {
+      return { ...base, active: false, eligible: false, discountPreview: 0, reason: 'Not active now' };
+    }
+
+    // --- 1b. Daily-window + days filter (mirrors: offerTiming.js#isOfferLiveNow) ---
+    if (!isOfferLiveNow(offer, now)) {
       return { ...base, active: false, eligible: false, discountPreview: 0, reason: 'Not active now' };
     }
 
