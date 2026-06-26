@@ -27,6 +27,7 @@ import { sendPushForOrder, getOrderPushContext, sendPushForNewOrder } from '../s
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { resolveAppliedOffer } from '../services/offer.service.js';
+import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
 import { deductRecipeStock, restoreRecipeStock } from '../services/inventory.service.js';
@@ -282,6 +283,10 @@ export async function createOrder(req, res, next) {
       prepTimes.push({ prepTime: result.prepTime });
     }
 
+    // B4 — fetch active price-override offers once per request so the item loop
+    // can accept a happy-hour price without an extra round-trip per line.
+    const priceOverrides = await getActivePriceOverrides(restaurantId);
+
     for (const line of items) {
       if (isBuildYourComboRequestLine(line)) continue;
       const isServiceItem = !line.menuItemId && line.name && String(line.name).trim();
@@ -315,6 +320,9 @@ export async function createOrder(req, res, next) {
         if (menuItem.priceVariants?.length) {
           menuItem.priceVariants.forEach((v) => validPrices.push(v.price));
         }
+        // B4: accept the active happy-hour price override for this dish (if any)
+        const overridePrice = priceOverrides.get(String(menuItem._id));
+        if (overridePrice !== undefined) validPrices.push(overridePrice);
         if (validPrices.includes(sentPrice)) {
           price = sentPrice;
         }
@@ -730,6 +738,10 @@ export async function createManualOrder(req, res, next) {
       prepTimes.push({ prepTime: result.prepTime });
     }
 
+    // B4 — fetch active price-override offers once per request so the item loop
+    // can accept a happy-hour price without an extra round-trip per line.
+    const priceOverrides = await getActivePriceOverrides(restaurantId);
+
     for (const line of items) {
       if (isBuildYourComboRequestLine(line)) continue;
       const menuItem = menuMap.get(line.menuItemId?.toString());
@@ -747,6 +759,9 @@ export async function createManualOrder(req, res, next) {
         if (menuItem.priceVariants?.length) {
           menuItem.priceVariants.forEach((v) => validPrices.push(v.price));
         }
+        // B4: accept the active happy-hour price override for this dish (if any)
+        const overridePrice = priceOverrides.get(String(menuItem._id));
+        if (overridePrice !== undefined) validPrices.push(overridePrice);
         if (validPrices.includes(sentPrice)) {
           price = sentPrice;
         }
