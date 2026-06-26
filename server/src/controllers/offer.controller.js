@@ -30,13 +30,13 @@ export async function listOffers(req, res, next) {
 export async function createOffer(req, res, next) {
   try {
     const restaurantId = assertRestaurantAccess(req, ['owner', 'manager']);
-    const { label, type, value, minOrderAmount, code, itemIds, startAt, endAt, maxUses, comboItems, comboPrice } = req.body;
+    const { label, type, value, minOrderAmount, code, itemIds, startAt, endAt, maxUses, comboItems, comboPrice, priceOverrides } = req.body;
 
     if (!label || !type || !startAt || !endAt) {
       return res.status(400).json({ error: 'label, type, startAt, endAt required' });
     }
-    if (!['percentage', 'fixed', 'combo'].includes(type)) {
-      return res.status(400).json({ error: 'type must be percentage, fixed, or combo' });
+    if (!['percentage', 'fixed', 'combo', 'price_override'].includes(type)) {
+      return res.status(400).json({ error: 'type must be percentage, fixed, combo, or price_override' });
     }
 
     const offerData = {
@@ -52,7 +52,24 @@ export async function createOffer(req, res, next) {
       maxUses: maxUses != null ? Math.max(0, Number(maxUses)) : undefined,
     };
 
-    if (type === 'combo') {
+    if (type === 'price_override') {
+      if (!Array.isArray(priceOverrides) || priceOverrides.length === 0) {
+        return res.status(400).json({ error: 'Price override needs at least one dish with a new price' });
+      }
+      for (const entry of priceOverrides) {
+        if (!entry.itemId) {
+          return res.status(400).json({ error: 'Price override needs at least one dish with a new price' });
+        }
+        const np = Number(entry.newPrice);
+        if (!Number.isFinite(np) || np < 0) {
+          return res.status(400).json({ error: 'Price override needs at least one dish with a new price' });
+        }
+      }
+      offerData.priceOverrides = priceOverrides.map((e) => ({
+        itemId:   e.itemId,
+        newPrice: Number(e.newPrice),
+      }));
+    } else if (type === 'combo') {
       if (!Array.isArray(comboItems) || comboItems.length < 2 || comboItems.length > 6) {
         return res.status(400).json({ error: 'combo requires 2–6 comboItems' });
       }
@@ -105,15 +122,34 @@ export async function updateOffer(req, res, next) {
     const { offerId } = req.params;
     const offer = await Offer.findOne({ _id: offerId, restaurantId });
     if (!offer) return res.status(404).json({ error: 'Offer not found' });
-    const { label, type, value, minOrderAmount, code, itemIds, startAt, endAt, isActive, maxUses, comboItems, comboPrice } = req.body;
+    const { label, type, value, minOrderAmount, code, itemIds, startAt, endAt, isActive, maxUses, comboItems, comboPrice, priceOverrides } = req.body;
     if (label !== undefined) offer.label = String(label).trim().slice(0, 200);
     if (type !== undefined) {
-      if (!['percentage', 'fixed', 'combo'].includes(type)) {
-        return res.status(400).json({ error: 'type must be percentage, fixed, or combo' });
+      if (!['percentage', 'fixed', 'combo', 'price_override'].includes(type)) {
+        return res.status(400).json({ error: 'type must be percentage, fixed, combo, or price_override' });
       }
       offer.type = type;
     }
-    if (offer.type === 'combo') {
+    if (offer.type === 'price_override') {
+      if (priceOverrides !== undefined) {
+        if (!Array.isArray(priceOverrides) || priceOverrides.length === 0) {
+          return res.status(400).json({ error: 'Price override needs at least one dish with a new price' });
+        }
+        for (const entry of priceOverrides) {
+          if (!entry.itemId) {
+            return res.status(400).json({ error: 'Price override needs at least one dish with a new price' });
+          }
+          const np = Number(entry.newPrice);
+          if (!Number.isFinite(np) || np < 0) {
+            return res.status(400).json({ error: 'Price override needs at least one dish with a new price' });
+          }
+        }
+        offer.priceOverrides = priceOverrides.map((e) => ({
+          itemId:   e.itemId,
+          newPrice: Number(e.newPrice),
+        }));
+      }
+    } else if (offer.type === 'combo') {
       if (comboItems !== undefined) {
         if (!Array.isArray(comboItems) || comboItems.length < 2 || comboItems.length > 6) {
           return res.status(400).json({ error: 'combo requires 2–6 comboItems' });

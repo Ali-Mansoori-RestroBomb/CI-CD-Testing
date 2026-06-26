@@ -6,8 +6,8 @@ const OfferSchema = new Schema(
   {
     restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
     label: { type: String, required: true },
-    type: { type: String, enum: ['percentage', 'fixed', 'combo'], required: true },
-    value: { type: Number, required: function () { return this.type !== 'combo'; } },
+    type: { type: String, enum: ['percentage', 'fixed', 'combo', 'price_override'], required: true },
+    value: { type: Number, required: function () { return this.type !== 'combo' && this.type !== 'price_override'; } },
     minOrderAmount: { type: Number, default: undefined },
     code: { type: String, default: undefined },
     itemIds: { type: [Schema.Types.ObjectId], default: undefined },
@@ -22,6 +22,22 @@ const OfferSchema = new Schema(
       name: { type: String },
     }],
     comboPrice: { type: Number },
+    /**
+     * Per-item price overrides for type:'price_override' (happy-hour) offers.
+     * Each entry: { itemId: ObjectId(ref MenuItem), newPrice: Number >= 0 }
+     * The resolver (getActivePriceOverrides) builds a Map<itemIdStr, number>
+     * from all active price_override offers, keeping the lowest price on collision.
+     */
+    priceOverrides: {
+      type: [
+        {
+          itemId:   { type: Schema.Types.ObjectId, ref: 'MenuItem', required: true },
+          newPrice: { type: Number, required: true, min: 0 },
+          _id:      false,
+        },
+      ],
+      default: undefined,
+    },
     /**
      * Optional recurring time-of-day window (IST, minutes from midnight).
      * e.g. { start: 960, end: 1080 } = 16:00–18:00 IST
