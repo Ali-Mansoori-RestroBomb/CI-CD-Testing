@@ -32,6 +32,11 @@ export async function createPackagingRule(req, res, next) {
       return res.status(400).json({ error: `scope must be one of: ${VALID_SCOPES.join(', ')}` });
     }
 
+    // order_type and dish scopes require a non-empty match value
+    if ((scope === 'order_type' || scope === 'dish') && !match) {
+      return res.status(400).json({ error: `match is required for scope "${scope}"` });
+    }
+
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ error: 'items must be a non-empty array' });
     }
@@ -66,6 +71,11 @@ export async function updatePackagingRule(req, res, next) {
         return res.status(400).json({ error: `scope must be one of: ${VALID_SCOPES.join(', ')}` });
       }
       rule.scope = scope;
+    }
+    // Validate match against the effective scope (after any scope update)
+    const effectiveScope = scope !== undefined ? scope : rule.scope;
+    if ((effectiveScope === 'order_type' || effectiveScope === 'dish') && match !== undefined && !match) {
+      return res.status(400).json({ error: `match is required for scope "${effectiveScope}"` });
     }
     if (match !== undefined) rule.match = match;
     if (items !== undefined) {

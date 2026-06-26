@@ -4,12 +4,22 @@
  * Idempotent migration for the Ingredient Items model extension:
  *
  *  1. Backfills kind:'bought' on every Ingredient that lacks a `kind` field.
- *  2. For each Preparation, upserts a Made Ingredient (kind:'made') keyed by
- *     { restaurantId, name }.  Skips if a made ingredient with that name already
- *     exists for the restaurant.  Builds and returns a preparationId→ingredientId
- *     map so downstream tasks can remap references without a second scan.
+ *     This step ALWAYS runs.
  *
- * Export `runMigration(db)` for programmatic use (e.g. tests).
+ *  2. (Opt-in only) For each Preparation, upserts a Made Ingredient (kind:'made')
+ *     keyed by { restaurantId, name }.  Skips if a made ingredient with that name
+ *     already exists for the restaurant.  Builds and returns a
+ *     preparationId→ingredientId map so downstream tasks can remap references
+ *     without a second scan.
+ *
+ *     NOTE: The modifier-option preparationId remap (spec §2d step 3) is NOT yet
+ *     implemented. Folding Preparations without remapping modifier references
+ *     creates a Made copy alongside the still-live Preparation, risking two
+ *     parallel sources of truth for the same item. The fold is therefore
+ *     opt-in (pass { foldPreparations: true }) and should only be enabled once
+ *     the modifier remap is built and tested.
+ *
+ * Export `runMigration(db, opts)` for programmatic use (e.g. tests).
  * The auto-run block at the bottom is guarded so importing this file in a test
  * does NOT trigger a DB connection.
  *
@@ -17,8 +27,9 @@
  *   node -r dotenv/config src/scripts/migrate-inventory-items.js \
  *     --env-file=.env
  *
- * Or simply ensure MONGODB_URI is in the environment:
- *   MONGODB_URI=mongodb://... node src/scripts/migrate-inventory-items.js
+ * Add --fold-preparations to also fold Preparations → Made Ingredients:
+ *   MONGODB_URI=mongodb://... node src/scripts/migrate-inventory-items.js \
+ *     --fold-preparations
  */
 import mongoose from 'mongoose';
 import Ingredient from '../models/Ingredient.js';
@@ -28,12 +39,17 @@ import Preparation from '../models/Preparation.js';
  * @param {import('mongoose').Connection['db']} [db]
  *   Optional: pass `mongoose.connection.db` in tests (connection already open).
  *   Ignored at runtime; mongoose.connection is used directly.
+ * @param {{ foldPreparations?: boolean }} [opts]
+ *   foldPreparations: when true, folds each Preparation into a Made Ingredient.
+ *   Defaults to false — see module header for why.
  *
  * @returns {Promise<Record<string, mongoose.Types.ObjectId>>}
  *   Map of preparationId (string) → ingredientId (ObjectId) for all preps
- *   processed (both newly created and already-existing made ingredients).
+ *   processed.  Empty when foldPreparations is false (the default).
  */
-export async function runMigration(_db) {
+export async function runMigration(_db, opts = {}) {
+  const { foldPreparations = false } = opts;
+
   // ── Step 1: backfill kind:'bought' on ingredients missing the field ────────
   const backfillResult = await Ingredient.updateMany(
     { kind: { $exists: false } },
@@ -42,9 +58,16 @@ export async function runMigration(_db) {
 
   console.log(`[migrate-inventory-items] kind backfill: ${backfillResult.modifiedCount} updated`);
 
-  // ── Step 2: fold each Preparation → Made Ingredient ───────────────────────
+  // ── Step 2 (opt-in): fold each Preparation → Made Ingredient ──────────────
   /** @type {Record<string, mongoose.Types.ObjectId>} */
   const prepToIngMap = {};
+
+  if (!foldPreparations) {
+    console.log(
+      '[migrate-inventory-items] preparation fold SKIPPED (pass --fold-preparations to enable)',
+    );
+    return prepToIngMap;
+  }
 
   const preps = await Preparation.find({}).lean();
 
@@ -125,7 +148,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log('[migrate-inventory-items] Connected to MongoDB');
 
   try {
-    const map = await runMigration(mongoose.connection.db);
+    const foldPreparations = process.argv.includes('--fold-preparations');
+    const map = await runMigration(mongoose.connection.db, { foldPreparations });
     const entries = Object.entries(map);
     console.log(
       `[migrate-inventory-items] Done. Mapped ${entries.length} preparation(s):`,

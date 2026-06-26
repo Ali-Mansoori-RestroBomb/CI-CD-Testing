@@ -108,7 +108,7 @@ describe('runMigration', () => {
       calculatedCost: 15,
     });
 
-    const map = await runMigration(mongoose.connection.db);
+    const map = await runMigration(mongoose.connection.db, { foldPreparations: true });
 
     // Should have an entry for this preparation
     assert.ok(map[prep._id.toString()], 'map should have an entry for the prep');
@@ -129,6 +129,36 @@ describe('runMigration', () => {
     assert.equal(made.costPerUnit, 15, 'costPerUnit should equal calculatedCost');
   });
 
+  it('(e-opt) default runMigration (no foldPreparations) backfills kind but creates NO Made items from Preparations', async () => {
+    const { default: Ingredient } = await import('./Ingredient.js');
+    const { default: Preparation } = await import('./Preparation.js');
+    const { runMigration } = await import('../scripts/migrate-inventory-items.js');
+
+    const rid = await makeRestaurant();
+    const rawIng = await Ingredient.create({ restaurantId: rid, name: 'Oats', unit: 'kg' });
+    await Preparation.create({
+      restaurantId: rid,
+      name: 'Oat Porridge',
+      ingredients: [{ ingredientId: rawIng._id, quantity: 0.1 }],
+      yield: 1,
+      calculatedCost: 5,
+    });
+
+    const beforeCount = await Ingredient.countDocuments({ restaurantId: rid, kind: 'made' });
+
+    // Default call — no opts, no foldPreparations
+    const map = await runMigration(mongoose.connection.db);
+
+    const afterCount = await Ingredient.countDocuments({ restaurantId: rid, kind: 'made' });
+
+    assert.equal(Object.keys(map).length, 0, 'returned map should be empty');
+    assert.equal(afterCount, beforeCount, 'no Made ingredients should be created');
+
+    // kind backfill still ran (rawIng was created without kind, so it should now have kind:'bought')
+    const ing = await Ingredient.findById(rawIng._id).lean();
+    assert.equal(ing.kind, 'bought', 'kind backfill should still run');
+  });
+
   it('(e) migration is idempotent — second run creates nothing new', async () => {
     const { default: Ingredient } = await import('./Ingredient.js');
     const { default: Preparation } = await import('./Preparation.js');
@@ -144,10 +174,10 @@ describe('runMigration', () => {
       calculatedCost: 8,
     });
 
-    const map1 = await runMigration(mongoose.connection.db);
+    const map1 = await runMigration(mongoose.connection.db, { foldPreparations: true });
     const count1 = await Ingredient.countDocuments({ restaurantId: rid, kind: 'made' });
 
-    const map2 = await runMigration(mongoose.connection.db);
+    const map2 = await runMigration(mongoose.connection.db, { foldPreparations: true });
     const count2 = await Ingredient.countDocuments({ restaurantId: rid, kind: 'made' });
 
     assert.equal(count1, count2, 'second migration must not create new made ingredients');

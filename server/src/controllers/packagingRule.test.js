@@ -133,6 +133,37 @@ describe('PackagingRule controller', () => {
     assert.ok(res.body.error);
   });
 
+  it('rejects create order_type scope with missing match → 400', async () => {
+    const req = mockReq({
+      restaurantId: rid,
+      body: {
+        name: 'No match order_type',
+        scope: 'order_type',
+        items: [{ ingredientId: ingId, quantity: 1 }],
+      },
+    });
+    const res = mockRes();
+    await ctrl.createPackagingRule(req, res, (err) => { throw err; });
+    assert.equal(res.statusCode, 400);
+    assert.ok(res.body.error, 'should have an error message');
+  });
+
+  it('accepts create bill scope with no match → 201', async () => {
+    const req = mockReq({
+      restaurantId: rid,
+      body: {
+        name: 'Bill packaging no match',
+        scope: 'bill',
+        items: [{ ingredientId: ingId, quantity: 2 }],
+      },
+    });
+    const res = mockRes();
+    await ctrl.createPackagingRule(req, res, (err) => { throw err; });
+    assert.equal(res.statusCode, 201, `expected 201 but got ${res.statusCode}: ${JSON.stringify(res.body)}`);
+    assert.equal(res.body.scope, 'bill');
+    assert.equal(res.body.match, null);
+  });
+
   // ── list ───────────────────────────────────────────────────────────────
 
   it('list returns rules scoped to the restaurant', async () => {

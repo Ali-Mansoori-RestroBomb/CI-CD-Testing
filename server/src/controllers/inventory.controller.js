@@ -39,8 +39,25 @@ export async function listIngredients(req, res, next) {
 export async function createIngredient(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { name, unit, currentStock, minimumStock, costPerUnit, category, supplierId, expiryDate } = req.body;
+    const {
+      name, unit, currentStock, minimumStock, costPerUnit, category, supplierId, expiryDate,
+      kind, isPackaging, purchase, productionRecipe,
+    } = req.body;
     if (!name || !unit) return res.status(400).json({ error: 'Name and unit are required' });
+
+    // Validate made-ingredient constraints
+    const resolvedKind = kind || 'bought';
+    if (resolvedKind === 'made') {
+      const components = productionRecipe?.components;
+      if (!Array.isArray(components) || components.length === 0) {
+        return res.status(400).json({ error: 'productionRecipe.components must be non-empty for kind "made"' });
+      }
+      const batchYield = Number(productionRecipe?.batchYield);
+      if (!batchYield || batchYield <= 0) {
+        return res.status(400).json({ error: 'productionRecipe.batchYield must be > 0 for kind "made"' });
+      }
+    }
+
     let expiry = null;
     if (expiryDate != null && expiryDate !== '') {
       const d = new Date(expiryDate);
@@ -48,12 +65,16 @@ export async function createIngredient(req, res, next) {
     }
     const item = await Ingredient.create({
       restaurantId, name, unit,
+      kind: resolvedKind,
+      isPackaging: isPackaging ?? false,
       currentStock: Number(currentStock) || 0,
       minimumStock: Number(minimumStock) || 0,
       costPerUnit: Number(costPerUnit) || 0,
       expiryDate: expiry,
       category: category || 'Other',
       supplierId: supplierId || undefined,
+      ...(purchase ? { purchase } : {}),
+      ...(productionRecipe ? { productionRecipe } : {}),
     });
     res.status(201).json(item);
   } catch (err) {
@@ -65,9 +86,23 @@ export async function updateIngredient(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     // currentStock is routed through the central mutator for logging + availability recompute.
-    const allowed = ['name', 'unit', 'minimumStock', 'costPerUnit', 'category', 'supplierId', 'isActive', 'expiryDate'];
+    const allowed = ['name', 'unit', 'minimumStock', 'costPerUnit', 'category', 'supplierId', 'isActive', 'expiryDate', 'kind', 'isPackaging', 'purchase', 'productionRecipe'];
     const update = {};
     const unset = {};
+
+    // Validate made-ingredient constraints when kind is being set/updated
+    const incomingKind = req.body.kind;
+    if (incomingKind === 'made') {
+      const components = req.body.productionRecipe?.components;
+      if (!Array.isArray(components) || components.length === 0) {
+        return res.status(400).json({ error: 'productionRecipe.components must be non-empty for kind "made"' });
+      }
+      const batchYield = Number(req.body.productionRecipe?.batchYield);
+      if (!batchYield || batchYield <= 0) {
+        return res.status(400).json({ error: 'productionRecipe.batchYield must be > 0 for kind "made"' });
+      }
+    }
+
     for (const key of allowed) {
       if (req.body[key] === undefined) continue;
       if (key === 'supplierId' && (req.body.supplierId === '' || req.body.supplierId === null)) {
