@@ -108,6 +108,15 @@ test('400 — same table as source', async () => {
   assert.match(res.body.error, /different/i);
 });
 
+test('400 — targetTableId is not a valid ObjectId', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  const src = await Table.create({ restaurantId: rid, tableNumber: 6, qrToken: `tok_badid_${Date.now()}` });
+  const res = mockRes();
+  await transferSession(reqFor(rid, src._id, { targetTableId: 'not-an-id' }), res, () => {});
+  assert.equal(res.statusCode, 400);
+  assert.match(res.body.error, /valid id/i);
+});
+
 test('403 — wrong restaurant', async () => {
   const ridA = new mongoose.Types.ObjectId();
   const ridB = new mongoose.Types.ObjectId();

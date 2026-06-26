@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Table from '../models/Table.js';
 import Restaurant from '../models/Restaurant.js';
 import Order from '../models/Order.js';
@@ -1546,6 +1547,9 @@ export async function transferSession(req, res, next) {
     }
     if (String(tableId) === String(targetTableId)) {
       return res.status(400).json({ error: 'Source and target table must be different' });
+    }
+    if (!mongoose.Types.ObjectId.isValid(targetTableId)) {
+      return res.status(400).json({ error: 'targetTableId must be a valid id' });
     }
 
     const [sourceTable, targetTable] = await Promise.all([
