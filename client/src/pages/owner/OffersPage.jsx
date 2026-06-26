@@ -125,6 +125,48 @@ function IconImagePlaceholder({ className = 'w-8 h-8' }) {
 
 const selectCls = 'w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20';
 
+// ─── Active-hours helpers ─────────────────────────────────────────────────────
+const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/** Convert HH:MM string to minutes from midnight */
+function timeToMinutes(hhmm) {
+  if (!hhmm) return 0;
+  const [h, m] = hhmm.split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+/** Convert minutes from midnight to HH:MM string */
+function minutesToTime(mins) {
+  if (mins == null) return '';
+  const h = Math.floor(mins / 60) % 24;
+  const m = mins % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+/** Format minutes-from-midnight to e.g. "4:00 PM" */
+function minutesToDisplay(mins) {
+  if (mins == null) return '';
+  const h = Math.floor(mins / 60) % 24;
+  const m = mins % 60;
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 || 12;
+  return m === 0 ? `${h12} ${ampm}` : `${h12}:${String(m).padStart(2, '0')} ${ampm}`;
+}
+
+/** Format a days array [1,2,3,4,5] to "Mon–Fri" or "Daily" etc. */
+function formatDays(days) {
+  if (!days || days.length === 0) return 'Daily';
+  if (days.length === 7) return 'Daily';
+  const sorted = [...days].sort((a, b) => a - b);
+  if (sorted.length === 1) return DAY_LABELS[sorted[0]];
+  // Detect a contiguous run like Mon–Fri
+  const isContiguous = sorted.every((d, i) => i === 0 || d === sorted[i - 1] + 1);
+  if (isContiguous && sorted.length >= 2) {
+    return `${DAY_LABELS[sorted[0]]}–${DAY_LABELS[sorted[sorted.length - 1]]}`;
+  }
+  return sorted.map((d) => DAY_LABELS[d]).join(', ');
+}
+
 export default function OffersPage() {
   const user = useAuthStore((s) => s.user);
   const restaurantId = user?.restaurantId;
@@ -155,6 +197,14 @@ export default function OffersPage() {
     // dish-scope (Part A): 'all' = all items, 'specific' = itemIds list
     scopeMode: 'all',
     itemIds: [],
+    // price-override builder (B5)
+    priceOverrides: [], // [{ itemId, newPrice }]
+    // active hours (C3)
+    activeHoursEnabled: false,
+    activeHoursFrom: '',   // HH:MM
+    activeHoursTo: '',     // HH:MM
+    activeDays: [],        // [0-6], empty = every day
+    activeDaysMode: 'all', // 'all' | 'custom'
   });
   const [offerSaving, setOfferSaving] = useState(false);
   const [offerFormError, setOfferFormError] = useState('');
@@ -341,6 +391,12 @@ export default function OffersPage() {
       comboPrice: prefillPrice,
       scopeMode: 'all',
       itemIds: [],
+      priceOverrides: [],
+      activeHoursEnabled: false,
+      activeHoursFrom: '',
+      activeHoursTo: '',
+      activeDays: [],
+      activeDaysMode: 'all',
     });
     setEditingOfferId(null);
     setShowOfferForm(true);
@@ -349,6 +405,8 @@ export default function OffersPage() {
 
   const openEditOffer = (offer) => {
     const existingItemIds = Array.isArray(offer.itemIds) && offer.itemIds.length > 0 ? offer.itemIds : [];
+    const hasDailyWindow = offer.dailyWindow && (offer.dailyWindow.start != null || offer.dailyWindow.end != null);
+    const existingDays = Array.isArray(offer.days) ? offer.days : [];
     setOfferForm({
       label: offer.label || '',
       type: offer.type || 'percentage',
@@ -364,6 +422,17 @@ export default function OffersPage() {
       comboPrice: offer.type === 'combo' ? (offer.comboPrice ?? '') : '',
       scopeMode: existingItemIds.length > 0 ? 'specific' : 'all',
       itemIds: existingItemIds,
+      // price-override builder
+      priceOverrides: offer.type === 'price_override' ? (offer.priceOverrides || []).map((po) => ({
+        itemId: po.itemId,
+        newPrice: po.newPrice != null ? String(po.newPrice) : '',
+      })) : [],
+      // active hours
+      activeHoursEnabled: hasDailyWindow,
+      activeHoursFrom: hasDailyWindow ? minutesToTime(offer.dailyWindow.start) : '',
+      activeHoursTo: hasDailyWindow ? minutesToTime(offer.dailyWindow.end) : '',
+      activeDays: existingDays,
+      activeDaysMode: existingDays.length > 0 ? 'custom' : 'all',
     });
     setEditingOfferId(offer._id);
     setShowOfferForm(true);
@@ -406,6 +475,8 @@ export default function OffersPage() {
         setOfferFormError('Combo price must be less than sum of individual prices');
         return;
       }
+    } else if (offerForm.type === 'price_override') {
+      // no value required — priceOverrides will be validated below
     } else if (offerForm.value == null || offerForm.value === '') {
       setOfferFormError('Value is required');
       return;
@@ -414,20 +485,39 @@ export default function OffersPage() {
     const payload = {
       label: offerForm.label.trim(),
       type: offerForm.type,
-      minOrderAmount: offerForm.minOrderAmount !== '' ? Number(offerForm.minOrderAmount) : undefined,
-      code: offerForm.code?.trim() || undefined,
       startAt: new Date(offerForm.startAt).toISOString(),
       endAt: new Date(offerForm.endAt).toISOString(),
-      maxUses: offerForm.maxUses !== '' ? Number(offerForm.maxUses) : undefined,
     };
-    if (offerForm.type === 'combo') {
+    if (offerForm.type === 'price_override') {
+      // Drop rows with no itemId or zero/empty newPrice
+      const validOverrides = (offerForm.priceOverrides || [])
+        .filter((r) => r.itemId && Number(r.newPrice) > 0)
+        .map((r) => ({ itemId: r.itemId, newPrice: Number(r.newPrice) }));
+      payload.priceOverrides = validOverrides;
+    } else if (offerForm.type === 'combo') {
       payload.comboItems = offerForm.comboItems.map((ci) => ({ itemId: ci.itemId, qty: ci.qty || 1, name: ci.name }));
       payload.comboPrice = Number(offerForm.comboPrice);
+      payload.minOrderAmount = offerForm.minOrderAmount !== '' ? Number(offerForm.minOrderAmount) : undefined;
+      payload.code = offerForm.code?.trim() || undefined;
+      payload.maxUses = offerForm.maxUses !== '' ? Number(offerForm.maxUses) : undefined;
     } else {
       payload.value = Number(offerForm.value);
+      payload.minOrderAmount = offerForm.minOrderAmount !== '' ? Number(offerForm.minOrderAmount) : undefined;
+      payload.code = offerForm.code?.trim() || undefined;
+      payload.maxUses = offerForm.maxUses !== '' ? Number(offerForm.maxUses) : undefined;
       // dish-scope: include itemIds only when "specific" mode and at least one item selected
       if (offerForm.scopeMode === 'specific' && offerForm.itemIds.length > 0) {
         payload.itemIds = offerForm.itemIds;
+      }
+    }
+    // Active hours: include dailyWindow + days when enabled
+    if (offerForm.activeHoursEnabled && offerForm.activeHoursFrom && offerForm.activeHoursTo) {
+      payload.dailyWindow = {
+        start: timeToMinutes(offerForm.activeHoursFrom),
+        end: timeToMinutes(offerForm.activeHoursTo),
+      };
+      if (offerForm.activeDaysMode === 'custom' && offerForm.activeDays.length > 0) {
+        payload.days = [...offerForm.activeDays].sort((a, b) => a - b);
       }
     }
     if (editingOfferId) {
@@ -567,6 +657,11 @@ export default function OffersPage() {
                           )}
                         </span>
                       )}
+                      {o.type === 'price_override' && (
+                        <span className="bg-amber-100 text-amber-700 border border-amber-200 text-sm font-semibold px-2.5 py-1 rounded-full">
+                          Price change
+                        </span>
+                      )}
                     </div>
 
                     {/* Center info */}
@@ -617,6 +712,25 @@ export default function OffersPage() {
                         </div>
                       )}
 
+                      {/* Price-override rows */}
+                      {o.type === 'price_override' && Array.isArray(o.priceOverrides) && o.priceOverrides.length > 0 && (
+                        <div className="mt-2 space-y-0.5">
+                          {o.priceOverrides.map((po, idx) => {
+                            const m = menuItems.find((mi) => (mi._id || mi.id) === po.itemId);
+                            return (
+                              <div key={idx} className="flex items-center gap-1.5 text-xs">
+                                <span className="text-gray-700 font-medium">{m?.name || po.itemId}</span>
+                                {m?.price != null && (
+                                  <span className="text-gray-400 line-through">₹{m.price}</span>
+                                )}
+                                <span className="text-gray-400">→</span>
+                                <span className="text-amber-700 font-semibold">₹{po.newPrice}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
                       {/* Dish-scope chips for %/fixed offers */}
                       {(o.type === 'percentage' || o.type === 'fixed') && (
                         <div className="mt-2 flex flex-wrap items-center gap-1">
@@ -636,6 +750,18 @@ export default function OffersPage() {
                           ) : (
                             <span className="text-xs text-gray-400">All items</span>
                           )}
+                        </div>
+                      )}
+
+                      {/* Active hours window display */}
+                      {o.dailyWindow && (o.dailyWindow.start != null || o.dailyWindow.end != null) && (
+                        <div className="mt-1.5 flex items-center gap-1.5 text-xs text-gray-500">
+                          <svg className="w-3.5 h-3.5 shrink-0 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6l4 2m-4-10a9 9 0 110 18A9 9 0 0112 2z" />
+                          </svg>
+                          <span>
+                            {formatDays(o.days)} · {minutesToDisplay(o.dailyWindow.start)}–{minutesToDisplay(o.dailyWindow.end)}
+                          </span>
                         </div>
                       )}
                     </div>
@@ -828,9 +954,10 @@ export default function OffersPage() {
                       <option value="percentage">Percentage</option>
                       <option value="fixed">Fixed amount</option>
                       <option value="combo">Combo / Bundle</option>
+                      <option value="price_override">Price change (happy hour)</option>
                     </select>
                   </div>
-                  {offerForm.type !== 'combo' && (
+                  {offerForm.type !== 'combo' && offerForm.type !== 'price_override' && (
                     <Input
                       label={offerForm.type === 'percentage' ? 'Value (%)' : 'Value (₹)'}
                       type="number"
@@ -1024,30 +1151,121 @@ export default function OffersPage() {
                   </div>
                 )}
 
-                <Input
-                  label="Min order amount (₹, optional)"
-                  type="number"
-                  min={0}
-                  value={offerForm.minOrderAmount}
-                  onChange={(e) => setOfferForm((p) => ({ ...p, minOrderAmount: e.target.value }))}
-                  placeholder="e.g. 500"
-                />
-                <div className="grid grid-cols-2 gap-4">
-                  <Input
-                    label="Code (optional)"
-                    value={offerForm.code}
-                    onChange={(e) => setOfferForm((p) => ({ ...p, code: e.target.value }))}
-                    placeholder="e.g. SAVE20"
-                  />
-                  <Input
-                    label="Max uses (optional)"
-                    type="number"
-                    min={0}
-                    value={offerForm.maxUses}
-                    onChange={(e) => setOfferForm((p) => ({ ...p, maxUses: e.target.value }))}
-                    placeholder="Unlimited"
-                  />
-                </div>
+                {/* Price-override builder (B5) */}
+                {offerForm.type === 'price_override' && (
+                  <div className="rounded-lg border border-amber-100 bg-amber-50/50 p-4 space-y-3">
+                    <p className="text-sm font-medium text-gray-700">Price overrides</p>
+                    <p className="text-xs text-gray-500">Set a new (lower) price per dish during this window. Applies automatically — no code needed.</p>
+                    {/* Existing rows */}
+                    {(offerForm.priceOverrides || []).map((row, idx) => {
+                      const m = menuItems.find((mi) => (mi._id || mi.id) === row.itemId);
+                      return (
+                        <div key={idx} className="flex items-center gap-2">
+                          {/* Read-only dish name display */}
+                          <input
+                            type="text"
+                            readOnly
+                            value={m?.name || row.itemId}
+                            aria-label={m?.name || row.itemId}
+                            className="flex-1 rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-sm text-gray-700 cursor-default"
+                          />
+                          {m?.price != null && (
+                            <span className="text-xs text-gray-400 whitespace-nowrap">₹{m.price}</span>
+                          )}
+                          <svg className="w-4 h-4 shrink-0 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M17 8l4 4m0 0l-4 4m4-4H3" />
+                          </svg>
+                          <input
+                            type="number"
+                            min={0}
+                            value={row.newPrice}
+                            aria-label={`new price for ${m?.name || row.itemId}`}
+                            placeholder="₹ new"
+                            onChange={(e) => {
+                              const next = [...offerForm.priceOverrides];
+                              next[idx] = { ...next[idx], newPrice: e.target.value };
+                              setOfferForm((p) => ({ ...p, priceOverrides: next }));
+                            }}
+                            className="w-24 rounded-lg border border-gray-300 px-2 py-1.5 text-sm text-center focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOfferForm((p) => ({
+                                ...p,
+                                priceOverrides: p.priceOverrides.filter((_, i) => i !== idx),
+                              }));
+                            }}
+                            className="text-red-500 text-xs hover:underline cursor-pointer shrink-0"
+                          >Remove</button>
+                        </div>
+                      );
+                    })}
+                    {/* Add dish dropdown */}
+                    {menuItems.filter((mi) => !(offerForm.priceOverrides || []).some((r) => r.itemId === (mi._id || mi.id))).length > 0 && (
+                      <div>
+                        <label className="mb-1.5 block text-sm font-medium text-gray-700" htmlFor="po-add-dish">Add dish to override</label>
+                        <select
+                          id="po-add-dish"
+                          value=""
+                          onChange={(e) => {
+                            const id = e.target.value;
+                            if (!id) return;
+                            if ((offerForm.priceOverrides || []).some((r) => r.itemId === id)) return;
+                            setOfferForm((p) => ({
+                              ...p,
+                              priceOverrides: [...(p.priceOverrides || []), { itemId: id, newPrice: '' }],
+                            }));
+                          }}
+                          aria-label="Add dish to override"
+                          className={selectCls}
+                        >
+                          <option value="">+ Add dish…</option>
+                          {menuItems
+                            .filter((mi) => !(offerForm.priceOverrides || []).some((r) => r.itemId === (mi._id || mi.id)))
+                            .map((mi) => (
+                              <option key={mi._id || mi.id} value={mi._id || mi.id}>
+                                {mi.name} — ₹{mi.price}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                    )}
+                    {(offerForm.priceOverrides || []).length === 0 && (
+                      <p className="text-xs text-gray-400">Add at least one dish to set a happy-hour price.</p>
+                    )}
+                  </div>
+                )}
+
+                {/* Min order / code / max uses (not shown for price_override) */}
+                {offerForm.type !== 'price_override' && (
+                  <>
+                    <Input
+                      label="Min order amount (₹, optional)"
+                      type="number"
+                      min={0}
+                      value={offerForm.minOrderAmount}
+                      onChange={(e) => setOfferForm((p) => ({ ...p, minOrderAmount: e.target.value }))}
+                      placeholder="e.g. 500"
+                    />
+                    <div className="grid grid-cols-2 gap-4">
+                      <Input
+                        label="Code (optional)"
+                        value={offerForm.code}
+                        onChange={(e) => setOfferForm((p) => ({ ...p, code: e.target.value }))}
+                        placeholder="e.g. SAVE20"
+                      />
+                      <Input
+                        label="Max uses (optional)"
+                        type="number"
+                        min={0}
+                        value={offerForm.maxUses}
+                        onChange={(e) => setOfferForm((p) => ({ ...p, maxUses: e.target.value }))}
+                        placeholder="Unlimited"
+                      />
+                    </div>
+                  </>
+                )}
                 <div className="grid grid-cols-2 gap-4">
                   <Input
                     label="Start"
@@ -1063,6 +1281,112 @@ export default function OffersPage() {
                     onChange={(e) => setOfferForm((p) => ({ ...p, endAt: e.target.value }))}
                     required
                   />
+                </div>
+
+                {/* Active hours (C3) — optional, applies to all types */}
+                <div className="rounded-lg border border-gray-100 bg-gray-50/50 p-4 space-y-3">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      id="active-hours-toggle"
+                      checked={offerForm.activeHoursEnabled}
+                      onChange={(e) => setOfferForm((p) => ({ ...p, activeHoursEnabled: e.target.checked }))}
+                      className="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                      aria-label="Set active hours"
+                    />
+                    <label htmlFor="active-hours-toggle" className="text-sm font-medium text-gray-700 cursor-pointer select-none">
+                      Active hours <span className="text-xs text-gray-400 font-normal">(optional — limits to specific time of day)</span>
+                    </label>
+                  </div>
+
+                  {offerForm.activeHoursEnabled && (
+                    <div className="space-y-3 pt-1">
+                      <div className="grid grid-cols-2 gap-4">
+                        <div>
+                          <label className="mb-1.5 block text-sm font-medium text-gray-700" htmlFor="active-hours-from">From</label>
+                          <input
+                            id="active-hours-from"
+                            type="time"
+                            value={offerForm.activeHoursFrom}
+                            onChange={(e) => setOfferForm((p) => ({ ...p, activeHoursFrom: e.target.value }))}
+                            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                            aria-label="From"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1.5 block text-sm font-medium text-gray-700" htmlFor="active-hours-to">To</label>
+                          <input
+                            id="active-hours-to"
+                            type="time"
+                            value={offerForm.activeHoursTo}
+                            onChange={(e) => setOfferForm((p) => ({ ...p, activeHoursTo: e.target.value }))}
+                            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                            aria-label="To"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Day-of-week toggles */}
+                      <div>
+                        <p className="mb-2 text-xs font-medium text-gray-600">Days</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {DAY_LABELS.map((label, idx) => {
+                            const isSelected = offerForm.activeDaysMode === 'custom'
+                              ? offerForm.activeDays.includes(idx)
+                              : false;
+                            const isAllMode = offerForm.activeDaysMode === 'all';
+                            return (
+                              <button
+                                key={idx}
+                                type="button"
+                                aria-pressed={isSelected || isAllMode}
+                                onClick={() => {
+                                  if (offerForm.activeDaysMode === 'all') {
+                                    // Switching to custom — select only this day
+                                    setOfferForm((p) => ({
+                                      ...p,
+                                      activeDaysMode: 'custom',
+                                      activeDays: [idx],
+                                    }));
+                                  } else {
+                                    // Toggle this day in custom mode
+                                    const next = offerForm.activeDays.includes(idx)
+                                      ? offerForm.activeDays.filter((d) => d !== idx)
+                                      : [...offerForm.activeDays, idx];
+                                    if (next.length === 0) {
+                                      // All deselected → back to "all" mode
+                                      setOfferForm((p) => ({ ...p, activeDaysMode: 'all', activeDays: [] }));
+                                    } else {
+                                      setOfferForm((p) => ({ ...p, activeDays: next }));
+                                    }
+                                  }
+                                }}
+                                className={`rounded-full px-3 py-1 text-xs font-medium border transition-colors duration-150 cursor-pointer ${
+                                  isSelected || isAllMode
+                                    ? 'bg-orange-100 text-orange-700 border-orange-200'
+                                    : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            );
+                          })}
+                          {offerForm.activeDaysMode === 'custom' && offerForm.activeDays.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setOfferForm((p) => ({ ...p, activeDaysMode: 'all', activeDays: [] }))}
+                              className="rounded-full px-3 py-1 text-xs font-medium border border-gray-200 bg-white text-gray-400 hover:bg-gray-50 cursor-pointer transition-colors duration-150"
+                            >
+                              Every day
+                            </button>
+                          )}
+                        </div>
+                        {offerForm.activeDaysMode === 'all' && (
+                          <p className="mt-1.5 text-xs text-gray-400">Every day — tap a day to restrict to specific days</p>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Modal footer */}
