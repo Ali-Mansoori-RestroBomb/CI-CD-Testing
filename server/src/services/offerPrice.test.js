@@ -220,6 +220,90 @@ describe('TTL cache', () => {
   });
 });
 
+describe('cache invalidation on offer CRUD (simulating controller behaviour)', () => {
+  test('creating a price_override offer and clearing cache makes it visible immediately', async () => {
+    clearPriceOverrideCache();
+    const ridCrud = new mongoose.Types.ObjectId();
+    const itemX   = new mongoose.Types.ObjectId();
+
+    // Prime the cache with an empty result
+    const mapBefore = await getActivePriceOverrides(ridCrud);
+    assert.equal(mapBefore.size, 0, 'cache primed: no offers yet');
+
+    // Create the offer (controller calls clearPriceOverrideCache() after this)
+    await Offer.create({
+      restaurantId: ridCrud,
+      label: 'CRUD cache test',
+      type: 'price_override',
+      startAt: rel(-100),
+      endAt:   rel(+100),
+      isActive: true,
+      priceOverrides: [{ itemId: itemX, newPrice: 99 }],
+    });
+
+    // Simulate what the controller does after create
+    clearPriceOverrideCache();
+
+    const mapAfter = await getActivePriceOverrides(ridCrud);
+    assert.equal(mapAfter.size, 1, 'new offer should be visible after cache clear');
+    assert.equal(mapAfter.get(itemX.toString()), 99);
+  });
+
+  test('toggling isActive:false and clearing cache removes the override immediately', async () => {
+    clearPriceOverrideCache();
+    const ridToggle = new mongoose.Types.ObjectId();
+    const itemY     = new mongoose.Types.ObjectId();
+
+    const offer = await Offer.create({
+      restaurantId: ridToggle,
+      label: 'Toggle test',
+      type: 'price_override',
+      startAt: rel(-100),
+      endAt:   rel(+100),
+      isActive: true,
+      priceOverrides: [{ itemId: itemY, newPrice: 77 }],
+    });
+
+    const mapActive = await getActivePriceOverrides(ridToggle);
+    assert.equal(mapActive.size, 1, 'offer visible when active');
+
+    // Deactivate (controller calls clearPriceOverrideCache() after save)
+    offer.isActive = false;
+    await offer.save();
+    clearPriceOverrideCache();
+
+    const mapInactive = await getActivePriceOverrides(ridToggle);
+    assert.equal(mapInactive.size, 0, 'offer invisible after deactivation + cache clear');
+  });
+
+  test('deleting a price_override offer and clearing cache removes it immediately', async () => {
+    clearPriceOverrideCache();
+    const ridDel = new mongoose.Types.ObjectId();
+    const itemZ  = new mongoose.Types.ObjectId();
+
+    const offer = await Offer.create({
+      restaurantId: ridDel,
+      label: 'Delete test',
+      type: 'price_override',
+      startAt: rel(-100),
+      endAt:   rel(+100),
+      isActive: true,
+      priceOverrides: [{ itemId: itemZ, newPrice: 55 }],
+    });
+
+    // Prime the cache
+    const mapPre = await getActivePriceOverrides(ridDel);
+    assert.equal(mapPre.size, 1);
+
+    // Delete (controller gets the doc back from findOneAndDelete, then calls clear)
+    await Offer.findOneAndDelete({ _id: offer._id });
+    clearPriceOverrideCache();
+
+    const mapPost = await getActivePriceOverrides(ridDel);
+    assert.equal(mapPost.size, 0, 'offer gone after delete + cache clear');
+  });
+});
+
 describe('Model + controller validation (via Offer model directly)', () => {
 
   test('price_override offer with valid priceOverrides persists correctly', async () => {
