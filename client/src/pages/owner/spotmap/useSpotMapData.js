@@ -36,7 +36,11 @@ export function useSpotMapData(restaurantId) {
       setMenu(menuItems);
       const fav = f.status === 'fulfilled' && Array.isArray(f.value.data) ? f.value.data : [];
       setFavorites(fav.length ? fav : menuItems);
-      setOffers(o.status === 'fulfilled' && Array.isArray(o.value.data) ? o.value.data : []);
+      // GET /offers returns { offers: [...] } (not a bare array)
+      const offerList = o.status === 'fulfilled'
+        ? (Array.isArray(o.value.data?.offers) ? o.value.data.offers : (Array.isArray(o.value.data) ? o.value.data : []))
+        : [];
+      setOffers(offerList);
     }).finally(() => setLoading(false));
   }, [restaurantId]);
 

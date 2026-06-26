@@ -44,11 +44,12 @@ describe('useSpotMapData fetch URLs', () => {
     expect(urls).toContain('/restaurants/r1/offers?activeOnly=true');
   });
 
-  it('exposes offers array from the hook (fulfilled result)', async () => {
-    const fakeOffers = [{ _id: 'o1', name: 'Happy Hour', type: 'flat' }];
+  it('exposes offers array from the hook — unwraps the { offers } response envelope', async () => {
+    const fakeOffers = [{ _id: 'o1', label: 'Happy Hour', type: 'percentage' }];
     axios.get.mockImplementation((url) => {
       if (url === '/restaurants/r1/offers?activeOnly=true') {
-        return Promise.resolve({ data: fakeOffers });
+        // GET /offers returns { offers: [...] } — NOT a bare array
+        return Promise.resolve({ data: { offers: fakeOffers } });
       }
       return Promise.resolve({ data: [] });
     });
