@@ -572,21 +572,38 @@ const TABS = [
 
 /* ─── Receive modal ───────────────────────────────────────────────────── */
 
+/**
+ * Per-row unit state: 'purchase' | 'stock'
+ * Defaults to 'purchase' when the ingredient has purchase.stockPerUnit > 0.
+ */
 function ReceiveModal({ po, ingredients, onClose, onConfirm }) {
-  const [items, setItems] = useState(
-    po.items.map((i) => ({
-      ingredientId: i.ingredientId?._id ?? i.ingredientId,
-      receivedQty: String(i.orderedQty ?? ''),
-    }))
+  const [items, setItems] = useState(() =>
+    po.items.map((i) => {
+      const ingId = i.ingredientId?._id ?? i.ingredientId;
+      const ing = ingredients.find((x) => x._id === ingId || x._id === ingId?.toString());
+      const hasPack = ing?.purchase?.stockPerUnit > 0;
+      return {
+        ingredientId: ingId,
+        receivedQty: String(i.orderedQty ?? ''),
+        // Default to purchase unit when a pack size exists
+        unitMode: hasPack ? 'purchase' : 'stock',
+      };
+    })
   );
 
   const handleConfirm = () => {
     onConfirm(
       po._id,
-      items.map((ri) => ({
-        ingredientId: ri.ingredientId,
-        receivedQty: Number(ri.receivedQty) || 0,
-      }))
+      items.map((ri) => {
+        const base = {
+          ingredientId: ri.ingredientId,
+          receivedQty: Number(ri.receivedQty) || 0,
+        };
+        if (ri.unitMode === 'purchase') {
+          base.receivedUnit = 'purchase';
+        }
+        return base;
+      })
     );
   };
 
@@ -598,7 +615,7 @@ function ReceiveModal({ po, ingredients, onClose, onConfirm }) {
         onClick={onClose}
       />
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-        <div className="w-full max-w-md rounded-xl bg-white shadow-xl">
+        <div className="w-full max-w-lg rounded-xl bg-white shadow-xl">
           <div className="flex items-center justify-between border-b border-gray-200 px-6 py-4">
             <h2 className="text-base font-semibold text-gray-900">Receive Items — {po.poNumber}</h2>
             <button
@@ -614,23 +631,103 @@ function ReceiveModal({ po, ingredients, onClose, onConfirm }) {
               const ing = ingredients.find(
                 (i) => i._id === ri.ingredientId || i._id === ri.ingredientId?.toString()
               );
+              const hasPack = ing?.purchase?.stockPerUnit > 0;
+              const purchaseUnit = ing?.purchase?.unit || 'boxes';
+              const stockUnit = ing?.unit || '';
+              const stockPerUnit = ing?.purchase?.stockPerUnit ?? 0;
+
+              // Live conversion preview: receivedQty × stockPerUnit
+              const qty = Number(ri.receivedQty);
+              const convertedStock =
+                hasPack && ri.unitMode === 'purchase' && qty > 0
+                  ? +(qty * stockPerUnit).toFixed(4).replace(/\.?0+$/, '')
+                  : null;
+
               return (
-                <div key={idx} className="flex items-center gap-3 text-sm">
-                  <span className="flex-1 text-gray-700">{ing?.name || ri.ingredientId}</span>
-                  <Input
-                    type="number"
-                    min={0}
-                    step="any"
-                    value={ri.receivedQty}
-                    onChange={(e) => {
-                      const updated = [...items];
-                      updated[idx] = { ...updated[idx], receivedQty: e.target.value };
-                      setItems(updated);
-                    }}
-                    className={`w-24 ${NUM_CLS}`}
-                    aria-label={`Received qty for ${ing?.name || 'item'}`}
-                  />
-                  <span className="w-10 text-gray-400 text-xs">{ing?.unit || ''}</span>
+                <div key={idx} className="rounded-lg border border-gray-100 bg-gray-50 p-3 text-sm">
+                  {/* Row 1: name + qty input */}
+                  <div className="flex items-center gap-3">
+                    <span className="flex-1 font-medium text-gray-700">{ing?.name || ri.ingredientId}</span>
+                    <Input
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={ri.receivedQty}
+                      onChange={(e) => {
+                        const updated = [...items];
+                        updated[idx] = { ...updated[idx], receivedQty: e.target.value };
+                        setItems(updated);
+                      }}
+                      className={`w-24 ${NUM_CLS}`}
+                      aria-label={`Received qty for ${ing?.name || 'item'}`}
+                    />
+                    {/* Unit display (stock unit shown when no pack; toggle shown when pack) */}
+                    {hasPack ? (
+                      /* Purchase-unit toggle: two pill buttons */
+                      <div className="flex rounded-lg border border-gray-200 bg-white overflow-hidden" role="group" aria-label="Receive unit">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const updated = [...items];
+                            updated[idx] = { ...updated[idx], unitMode: 'purchase' };
+                            setItems(updated);
+                          }}
+                          className={`px-2.5 py-1 text-xs font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-inset cursor-pointer
+                            ${ri.unitMode === 'purchase'
+                              ? 'bg-orange-500 text-white'
+                              : 'text-gray-500 hover:bg-gray-50'
+                            }`}
+                          aria-pressed={ri.unitMode === 'purchase'}
+                        >
+                          {purchaseUnit}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const updated = [...items];
+                            updated[idx] = { ...updated[idx], unitMode: 'stock' };
+                            setItems(updated);
+                          }}
+                          className={`px-2.5 py-1 text-xs font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-inset cursor-pointer border-l border-gray-200
+                            ${ri.unitMode === 'stock'
+                              ? 'bg-orange-500 text-white'
+                              : 'text-gray-500 hover:bg-gray-50'
+                            }`}
+                          aria-pressed={ri.unitMode === 'stock'}
+                        >
+                          {stockUnit}
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="w-10 text-gray-400 text-xs">{stockUnit}</span>
+                    )}
+                  </div>
+
+                  {/* Row 2: live conversion preview (only for purchase-unit mode) */}
+                  {convertedStock !== null && (
+                    <div className="mt-1.5 flex items-center gap-1 pl-1">
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.75"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="h-3 w-3 text-orange-400"
+                        aria-hidden="true"
+                      >
+                        <polyline points="17 1 21 5 17 9" />
+                        <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+                        <polyline points="7 23 3 19 7 15" />
+                        <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+                      </svg>
+                      <span className="text-xs text-orange-600 tabular-nums font-medium">
+                        = {convertedStock} {stockUnit}
+                      </span>
+                      <span className="text-xs text-gray-400">added to stock</span>
+                    </div>
+                  )}
                 </div>
               );
             })}

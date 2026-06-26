@@ -655,6 +655,156 @@ describe('OrderSupplies — Feature C: post-create WhatsApp CTA banner', () => {
   });
 });
 
+/* ─── Task 8 — Receive in purchase units ─────────────────────────────────── */
+
+describe('ReceiveModal — purchase-unit toggle', () => {
+  /**
+   * PO with one item whose ingredient has purchase.stockPerUnit: 9.6
+   * (i.e. 1 box = 9.6 kg).  The modal should:
+   *   - show a purchase-unit toggle ("boxes" / "kg")
+   *   - default to the purchase unit
+   *   - show a live preview "= 19.2 kg" when qty is 2
+   *   - POST { ingredientId, receivedQty: 2, receivedUnit: 'purchase' }
+   */
+  function setupPackSizeMocks() {
+    const poWithPack = [
+      {
+        _id: 'po-pack',
+        poNumber: 'PO-PACK',
+        status: 'sent',
+        supplierId: null,
+        items: [
+          {
+            ingredientId: { _id: 'ing-box', name: 'Milk Powder' },
+            orderedQty: 3,
+            unitCost: 500,
+          },
+        ],
+        totalAmount: 1500,
+      },
+    ];
+    const ingredientWithPack = [
+      {
+        _id: 'ing-box',
+        name: 'Milk Powder',
+        unit: 'kg',
+        supplierId: null,
+        costPerUnit: 0,
+        purchase: { unit: 'boxes', stockPerUnit: 9.6, packLabel: '9.6 kg/box' },
+      },
+    ];
+
+    mockAxiosGet.mockImplementation((url) => {
+      if (url.includes('purchase-orders'))
+        return Promise.resolve({ data: { orders: poWithPack } });
+      if (url.includes('ingredients'))
+        return Promise.resolve({ data: ingredientWithPack });
+      if (url.includes('suppliers')) return Promise.resolve({ data: [] });
+      return Promise.resolve({ data: [] });
+    });
+    mockAxiosPost.mockResolvedValue({ data: {} });
+  }
+
+  it('shows a purchase-unit toggle for an item that has purchase.stockPerUnit', async () => {
+    setupPackSizeMocks();
+    render(<OrderSupplies />);
+
+    await waitFor(() => expect(screen.getByText('PO-PACK')).toBeDefined());
+
+    // Click Receive on the sent PO
+    const receiveBtn = screen.getByRole('button', { name: /receive/i });
+    fireEvent.click(receiveBtn);
+
+    // The modal should show the unit toggle (purchase unit label "boxes")
+    await waitFor(() => {
+      const body = document.body.textContent;
+      expect(body).toContain('boxes');
+    });
+  });
+
+  it('receiving 2 (in purchase units) shows "= 19.2 kg" conversion preview', async () => {
+    setupPackSizeMocks();
+    render(<OrderSupplies />);
+
+    await waitFor(() => expect(screen.getByText('PO-PACK')).toBeDefined());
+
+    const receiveBtn = screen.getByRole('button', { name: /receive/i });
+    fireEvent.click(receiveBtn);
+
+    // Wait for modal
+    await waitFor(() => screen.getByRole('button', { name: /confirm received/i }));
+
+    // Set received qty to 2
+    const qtyInput = screen.getByLabelText(/Received qty for Milk Powder/i);
+    fireEvent.change(qtyInput, { target: { value: '2' } });
+
+    // Preview should show converted amount
+    await waitFor(() => {
+      const body = document.body.textContent;
+      expect(body).toContain('19.2');
+    });
+  });
+
+  it('confirms with receivedUnit: "purchase" in the POST payload', async () => {
+    setupPackSizeMocks();
+    render(<OrderSupplies />);
+
+    await waitFor(() => expect(screen.getByText('PO-PACK')).toBeDefined());
+
+    const receiveBtn = screen.getByRole('button', { name: /receive/i });
+    fireEvent.click(receiveBtn);
+
+    await waitFor(() => screen.getByRole('button', { name: /confirm received/i }));
+
+    // Set qty to 2 (default unit is purchase unit = boxes)
+    const qtyInput = screen.getByLabelText(/Received qty for Milk Powder/i);
+    fireEvent.change(qtyInput, { target: { value: '2' } });
+
+    // Confirm
+    fireEvent.click(screen.getByRole('button', { name: /confirm received/i }));
+
+    await waitFor(() => {
+      expect(mockAxiosPost).toHaveBeenCalledWith(
+        expect.stringContaining('/purchase-orders/po-pack/receive'),
+        expect.objectContaining({
+          items: expect.arrayContaining([
+            expect.objectContaining({
+              ingredientId: 'ing-box',
+              receivedQty: 2,
+              receivedUnit: 'purchase',
+            }),
+          ]),
+        })
+      );
+    });
+  });
+
+  it('posts WITHOUT receivedUnit for a line whose ingredient has no pack size', async () => {
+    // Standard mock (ing-2/Sugar has no purchase field)
+    render(<OrderSupplies />);
+
+    await waitFor(() => expect(screen.getByText('PO-0002')).toBeDefined());
+
+    const receiveBtn = screen.getByRole('button', { name: /receive/i });
+    fireEvent.click(receiveBtn);
+
+    await waitFor(() => screen.getByRole('button', { name: /confirm received/i }));
+
+    fireEvent.click(screen.getByRole('button', { name: /confirm received/i }));
+
+    await waitFor(() => {
+      const call = mockAxiosPost.mock.calls.find((c) =>
+        c[0].includes('/purchase-orders/po-2/receive')
+      );
+      expect(call).toBeDefined();
+      const item = call[1].items[0];
+      expect(item.ingredientId).toBe('ing-2');
+      // Must NOT include receivedUnit
+      expect(item.receivedUnit).toBeUndefined();
+    });
+  });
+});
+
 /* ─── groupPrefillBySupplier unit tests ──────────────────────────────────── */
 
 import { groupPrefillBySupplier } from '../OrderSupplies.jsx';
