@@ -301,6 +301,36 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const getEffectivePrice = (item) => {
     if (!item) return 0;
     const pv = Array.isArray(item.priceVariants) ? item.priceVariants : [];
+    let zonePrice;
+    if (!pv.length) {
+      zonePrice = Number(item.price) || 0;
+    } else {
+      const effectiveZone = tablePriceZone ?? (deliveryOnly && item.variantType === 'zone' ? 'non_ac' : null);
+      if (effectiveZone === 'ac') {
+        const acVariant = pv.find((v) => v?.key === 'ac');
+        zonePrice = acVariant != null && acVariant.price != null ? Number(acVariant.price) : Number(item.price) || 0;
+      } else if (effectiveZone === 'non_ac') {
+        const nonAc = pv.find((v) => v?.key === 'non_ac' || v?.key === 'default');
+        zonePrice = nonAc != null && nonAc.price != null ? Number(nonAc.price) : Number(item.price) || 0;
+      } else {
+        const sel = selectedVariantByItem[item._id?.toString?.() ?? item._id];
+        if (sel && sel.price != null) { zonePrice = Number(sel.price); }
+        else {
+          const first = pv[0];
+          zonePrice = first != null && first.price != null ? Number(first.price) : Number(item.price) || 0;
+        }
+      }
+    }
+    // Apply offerPrice when it is set and strictly below the zone price
+    const op = item.offerPrice != null ? Number(item.offerPrice) : null;
+    if (op != null && op < zonePrice) return op;
+    return zonePrice;
+  };
+
+  /** Zone-resolved price WITHOUT the happy-hour offerPrice overlay — used for strikethrough display. */
+  const getBasePrice = (item) => {
+    if (!item) return 0;
+    const pv = Array.isArray(item.priceVariants) ? item.priceVariants : [];
     if (!pv.length) return Number(item.price) || 0;
     const effectiveZone = tablePriceZone ?? (deliveryOnly && item.variantType === 'zone' ? 'non_ac' : null);
     if (effectiveZone === 'ac') {
@@ -2196,6 +2226,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     usualLoading,
     handleOrderUsual,
     getEffectivePrice,
+    getBasePrice,
     addToCart,
     handlePlaceOrder,
     handleViewBill,

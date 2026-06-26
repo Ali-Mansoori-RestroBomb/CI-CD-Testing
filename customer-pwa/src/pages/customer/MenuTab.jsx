@@ -82,6 +82,7 @@ export default function MenuTab() {
     setCartInstruction,
     handleVariantSelect,
     getEffectivePrice,
+    getBasePrice,
     isGroupOrder,
     isGroupStarter,
     joinCode,
@@ -745,6 +746,7 @@ export default function MenuTab() {
                         key={item._id}
                         item={item}
                         effectivePrice={getEffectivePrice(item)}
+                        basePrice={getBasePrice ? getBasePrice(item) : undefined}
                         cartQty={qty}
                         instructions={instructions[item._id] || ''}
                         showVariantSelector={getShowVariantSelectorForItem ? getShowVariantSelectorForItem(item) : showVariantSelector}
@@ -809,6 +811,7 @@ export default function MenuTab() {
                         key={item._id}
                         item={item}
                         effectivePrice={getEffectivePrice(item)}
+                        basePrice={getBasePrice ? getBasePrice(item) : undefined}
                         cartQty={qty}
                         instructions={instructions[item._id] || ''}
                         showVariantSelector={getShowVariantSelectorForItem ? getShowVariantSelectorForItem(item) : showVariantSelector}

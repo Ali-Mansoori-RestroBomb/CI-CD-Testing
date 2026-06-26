@@ -168,6 +168,28 @@ export default function OrderScreen({
   const effectivePrice = (item) => {
     const m = fullItem(item);
     const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
+    let zonePrice;
+    if (!pv.length) {
+      zonePrice = Number(m?.price) || 0;
+    } else if (priceZone === 'ac') {
+      const v = pv.find((x) => x?.key === 'ac');
+      zonePrice = v?.price != null ? Number(v.price) : Number(m?.price) || 0;
+    } else if (priceZone === 'non_ac') {
+      const v = pv.find((x) => x?.key === 'non_ac' || x?.key === 'default');
+      zonePrice = v?.price != null ? Number(v.price) : Number(m?.price) || 0;
+    } else {
+      zonePrice = Number(m?.price) || 0;
+    }
+    // Apply offerPrice when it is set and strictly below the zone price
+    const op = m?.offerPrice != null ? Number(m.offerPrice) : null;
+    if (op != null && op < zonePrice) return op;
+    return zonePrice;
+  };
+
+  /** Returns the zone/base price BEFORE the happy-hour override — used for strikethrough display. */
+  const baseDisplayPrice = (item) => {
+    const m = fullItem(item);
+    const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
     if (!pv.length) return Number(m?.price) || 0;
     if (priceZone === 'ac') {
       const v = pv.find((x) => x?.key === 'ac');
@@ -671,7 +693,9 @@ export default function OrderScreen({
             {shown.map((m, idx) => {
               const qty = qtyOf(m._id);
               const colour = catColour(m.category, categoryColors);
-              const base = effectivePrice(m);
+              const base = baseDisplayPrice(m);
+              const effective = effectivePrice(m);
+              const hasOffer = effective < base;
               return (
                 <button
                   key={m._id}
@@ -682,7 +706,7 @@ export default function OrderScreen({
                       : 'border border-slate-200 hover:border-slate-300'
                   }`}
                   style={{ borderTopColor: colour, borderTopWidth: 4 }}
-                  aria-label={`${m.name} — ${rupee(base)}`}
+                  aria-label={`${m.name} — ${rupee(effective)}`}
                 >
                   {/* Fast-key keycap (E4 wires the handler; render-only here) */}
                   {idx < 9 && (
@@ -745,8 +769,23 @@ export default function OrderScreen({
                     <div className="text-[13px] font-extrabold text-slate-900 leading-tight line-clamp-1">
                       {m.name}
                     </div>
-                    <div className="text-[12px] text-slate-500 mt-0.5">
-                      <span className="font-black text-slate-800">{rupee(base)}</span>
+                    <div className="text-[12px] text-slate-500 mt-0.5 flex items-center gap-1 flex-wrap">
+                      {hasOffer ? (
+                        <>
+                          <span className="line-through text-slate-400 font-medium">{rupee(base)}</span>
+                          <span className="font-black text-orange-600">{rupee(effective)}</span>
+                          {/* Happy-hour tag — inline SVG tag icon */}
+                          <span className="inline-flex items-center gap-0.5 bg-orange-100 text-orange-700 rounded px-1 py-0.5 text-[10px] font-black leading-none">
+                            <svg className="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                              <path d="M20.59 13.41 13.42 20.6a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z" />
+                              <circle cx="7" cy="7" r="1.5" />
+                            </svg>
+                            offer
+                          </span>
+                        </>
+                      ) : (
+                        <span className="font-black text-slate-800">{rupee(base)}</span>
+                      )}
                     </div>
                   </div>
                 </button>
