@@ -52,8 +52,7 @@ function OrderCard({ order, restaurantId, onRefetch, onChange }) {
 
   const spotLabel =
     order.tableLabel ||
-    (order.tableNumber != null ? `Spot ${order.tableNumber}` : null) ||
-    order.table?.tableNumber != null ? `Spot ${order.table?.tableNumber}` : 'Table';
+    (order.tableNumber != null ? `Spot ${order.tableNumber}` : 'Counter');
 
   const itemsSummary = (order.items || [])
     .map((i) => `${i.quantity}× ${i.name}`)
