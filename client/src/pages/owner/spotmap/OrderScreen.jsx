@@ -30,6 +30,7 @@ import {
 import SettleSheet from './SettleSheet.jsx';
 import ItemPickerSheet from './ItemPickerSheet.jsx';
 import { evaluateOffers } from './offerEligibility.js';
+import { resolveZonePrice } from '../../../utils/zonePrice.js';
 
 /* ── inline SVG helpers ──────────────────────────────────────────────── */
 function BackIcon({ className = 'w-4 h-4' }) {
@@ -155,12 +156,14 @@ export default function OrderScreen({
   const captureCustomer = restaurant?.settings?.fastPos?.captureCustomer !== false;
 
   // ── AC / non-AC zone pricing ─────────────────────────────
-  // Mirror the customer PWA (MenuPage.getEffectivePrice): the selected spot's
-  // isAc picks the matching priceVariant ('ac' / 'non_ac' | 'default'); falls
-  // back to the base price when the item has no variants or no zone applies
-  // (takeaway / counter). The server (createManualOrder) accepts any price that
-  // matches the base or a priceVariant, and records variantKey/variantLabel.
+  // Dual-path: new-model items (have zonePricingMode) use resolveZonePrice;
+  // legacy items (ac/non_ac priceVariant keys) use the existing key lookup.
+  // spotZone is binary ('ac' | null) for the new model.
+  // priceZone keeps 'non_ac' for backward-compat with legacy items.
+  const spotZone = target?.isAc === true ? 'ac' : null;
   const priceZone = target?.isAc === true ? 'ac' : target?.isAc === false ? 'non_ac' : null;
+  const globalZoneCfg = restaurant?.settings?.zonePricing;
+
   const menuById = useMemo(() => {
     const mp = new Map();
     (menu || []).forEach((m) => { if (m?._id != null) mp.set(m._id, m); });
@@ -168,31 +171,24 @@ export default function OrderScreen({
   }, [menu]);
   // Favorites/recents may arrive without priceVariants — resolve to the full menu item.
   const fullItem = (item) => (item?.priceVariants ? item : (item?._id != null && menuById.get(item._id)) || item);
-  const effectivePrice = (item) => {
-    const m = fullItem(item);
-    const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
-    let zonePrice;
-    if (!pv.length) {
-      zonePrice = Number(m?.price) || 0;
-    } else if (priceZone === 'ac') {
-      const v = pv.find((x) => x?.key === 'ac');
-      zonePrice = v?.price != null ? Number(v.price) : Number(m?.price) || 0;
-    } else if (priceZone === 'non_ac') {
-      const v = pv.find((x) => x?.key === 'non_ac' || x?.key === 'default');
-      zonePrice = v?.price != null ? Number(v.price) : Number(m?.price) || 0;
-    } else {
-      zonePrice = Number(m?.price) || 0;
-    }
-    // Apply offerPrice when it is set and strictly below the zone price
-    const op = m?.offerPrice != null ? Number(m.offerPrice) : null;
-    if (op != null && op < zonePrice) return op;
-    return zonePrice;
-  };
 
-  /** Returns the zone/base price BEFORE the happy-hour override — used for strikethrough display. */
-  const baseDisplayPrice = (item) => {
+  /** Resolve zone price for one row (variant or item) using the new model. */
+  const resolveNew = (row, m) =>
+    resolveZonePrice(row, { zone: spotZone, mode: m.zonePricingMode, globalZoneCfg });
+
+  /** Zone-correct base price for an item (no offerPrice overlay). */
+  const _zoneBase = (item) => {
     const m = fullItem(item);
     const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
+
+    if (m?.zonePricingMode !== undefined) {
+      // New model: resolveZonePrice — use first size variant for the card preview
+      const isLegacyKeys = pv.some((v) => v?.key === 'ac' || v?.key === 'non_ac');
+      const row = (pv.length > 0 && !isLegacyKeys) ? pv[0] : m;
+      return resolveNew(row, m);
+    }
+
+    // Legacy key lookup
     if (!pv.length) return Number(m?.price) || 0;
     if (priceZone === 'ac') {
       const v = pv.find((x) => x?.key === 'ac');
@@ -204,6 +200,19 @@ export default function OrderScreen({
     }
     return Number(m?.price) || 0;
   };
+
+  const effectivePrice = (item) => {
+    const m = fullItem(item);
+    const base = _zoneBase(item);
+    // Apply offerPrice when it is set and strictly below the zone price
+    const op = m?.offerPrice != null ? Number(m.offerPrice) : null;
+    if (op != null && op < base) return op;
+    return base;
+  };
+
+  /** Returns the zone/base price BEFORE the happy-hour override — for strikethrough display. */
+  const baseDisplayPrice = (item) => _zoneBase(item);
+
   const zoneVariant = priceZone === 'ac' ? { key: 'ac', label: 'AC' }
     : priceZone === 'non_ac' ? { key: 'non_ac', label: 'Non-AC' }
     : null;
@@ -1376,6 +1385,8 @@ export default function OrderScreen({
           item={pickerItem}
           effectivePrice={effectivePrice(pickerItem)}
           zoneVariant={isZoneMenuItem(pickerItem) ? zoneVariant : null}
+          spotZone={spotZone}
+          globalZoneCfg={globalZoneCfg}
           onAdd={(line) => { addPickedLine(line); setPickerItem(null); }}
           onClose={() => setPickerItem(null)}
         />

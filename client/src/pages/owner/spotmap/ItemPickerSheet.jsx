@@ -12,6 +12,7 @@
 //   • Add button disabled (grey/opacity) until required groups satisfied
 
 import { useState, useMemo } from 'react';
+import { resolveZonePrice } from '../../../utils/zonePrice.js';
 
 /* ── inline SVG helpers ──────────────────────────────────────────────────── */
 function XIcon({ className = 'w-5 h-5' }) {
@@ -69,7 +70,7 @@ function newLineId() {
  *   • selectedModifiers shape: [{ modifierGroupId, optionId }] sent to server
  *   • server adds modifierTotal itself; we never send a modifier-inclusive price
  */
-export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onAdd, onClose }) {
+export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onAdd, onClose, spotZone, globalZoneCfg }) {
   const priceVariants = Array.isArray(item?.priceVariants) ? item.priceVariants : [];
   const modifierGroups = Array.isArray(item?.modifierGroups) ? item.modifierGroups : [];
 
@@ -95,11 +96,22 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
   /* ── quantity ─────────────────────────────────────────────────────────── */
   const [qty, setQty] = useState(1);
 
+  /* ── zone-resolved price for a single variant row ───────────────────── */
+  // For new-model items (item.zonePricingMode defined): uses resolveZonePrice.
+  // For legacy items (no zonePricingMode): falls back to v.price.
+  const priceOfVariant = (v) => {
+    if (item?.zonePricingMode !== undefined) {
+      return resolveZonePrice(v, { zone: spotZone, mode: item.zonePricingMode, globalZoneCfg });
+    }
+    return Number(v?.price) || 0;
+  };
+
   /* ── resolved line base price ─────────────────────────────────────────── */
   const linePrice = useMemo(() => {
-    if (showVariantPicker && selectedVariant) return Number(selectedVariant.price) || 0;
+    if (showVariantPicker && selectedVariant) return priceOfVariant(selectedVariant);
     return Number(effectivePrice) || 0;
-  }, [showVariantPicker, selectedVariant, effectivePrice]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showVariantPicker, selectedVariant, effectivePrice, spotZone, item?.zonePricingMode, globalZoneCfg]);
 
   // The variant key/label to attach to the cart line
   const resolvedVariantKey = showVariantPicker
@@ -245,7 +257,7 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
                     >
                       {v.label}
                       <span className={`ml-2 text-[13px] font-semibold ${isSelected ? 'text-orange-500' : 'text-slate-400'}`}>
-                        {rupee(v.price)}
+                        {rupee(priceOfVariant(v))}
                       </span>
                     </button>
                   );
