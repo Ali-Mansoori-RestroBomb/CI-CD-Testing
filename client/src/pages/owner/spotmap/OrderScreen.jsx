@@ -31,6 +31,8 @@ import SettleSheet from './SettleSheet.jsx';
 import ItemPickerSheet from './ItemPickerSheet.jsx';
 import { evaluateOffers } from './offerEligibility.js';
 import { resolveZonePrice } from '../../../utils/zonePrice.js';
+import { hasPlanFeature } from '../../../config/plans.js';
+import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
 
 /* ── inline SVG helpers ──────────────────────────────────────────────── */
 function BackIcon({ className = 'w-4 h-4' }) {
@@ -64,6 +66,26 @@ function PercentIcon({ className = 'w-3.5 h-3.5' }) {
       <line x1="19" y1="5" x2="5" y2="19" />
       <circle cx="6.5" cy="6.5" r="2.5" />
       <circle cx="17.5" cy="17.5" r="2.5" />
+    </svg>
+  );
+}
+
+/** Sparkle icon for the upsell strip header — no emoji. */
+function SparkleIcon({ className = 'w-3.5 h-3.5' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 17l-6.2 4.3 2.4-7.4L2 9.4h7.6Z" />
+    </svg>
+  );
+}
+
+/** Placeholder image icon for upsell thumbs when no imageUrl. */
+function ImgPlaceholderIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <circle cx="8.5" cy="8.5" r="1.5" />
+      <path d="m21 15-5-5L5 21" />
     </svg>
   );
 }
@@ -154,9 +176,34 @@ export default function OrderScreen({
   // Always holds the latest action callbacks + state the keydown handler needs,
   // so the handler registered once (no stale-closure bug on cart/customerName/etc.)
   const handlersRef = useRef({});
+  /** Tracks last trigger itemId we fetched pairings for — avoids re-fetching when only qty changes. */
+  const upsellTriggerRef = useRef(null);
+  /** Tracks the suggestion set we last tracked impressions for (dedup key). */
+  const impressionKeyRef = useRef('');
+
+  /* ── upsell state ──────────────────────────────────────── */
+  const [rawPairings, setRawPairings] = useState([]);
 
   /* ── derived ───────────────────────────────────────────── */
   const captureCustomer = restaurant?.settings?.fastPos?.captureCustomer !== false;
+
+  /** True when the restaurant plan includes the upsell feature. */
+  const upsellEnabled = hasPlanFeature(restaurant, 'upsell');
+
+  /** menuItemId of the most-recently-added cart item — drives the pairing seed. */
+  const lastCartItemId = cart.length > 0 ? cart[cart.length - 1].menuItemId : null;
+
+  /**
+   * Up to 2 computed suggestions from the last fetch, excluding items already in cart.
+   * Recomputes automatically when rawPairings or cart changes (useMemo).
+   */
+  const upsellSuggestions = useMemo(() => {
+    if (!upsellEnabled || rawPairings.length === 0) return [];
+    const cartIds = new Set(cart.map((c) => String(c.menuItemId)));
+    return rawPairings
+      .filter((s) => !cartIds.has(String(s.menuItemId)))
+      .slice(0, 2);
+  }, [rawPairings, cart, upsellEnabled]);
 
   // ── AC / non-AC zone pricing ─────────────────────────────
   // Dual-path: new-model items (have zonePricingMode) use resolveZonePrice;
@@ -329,6 +376,45 @@ export default function OrderScreen({
     // Intentionally empty deps: handler is stable; ref provides always-fresh values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /* ── upsell fetch effect ──────────────────────────────── */
+  useEffect(() => {
+    if (!upsellEnabled || !restaurantId || !lastCartItemId) {
+      setRawPairings([]);
+      upsellTriggerRef.current = null; // reset so next add always re-fetches
+      return;
+    }
+    // Skip if this item was the last trigger (only qty changed, not item)
+    if (lastCartItemId === upsellTriggerRef.current) return;
+    upsellTriggerRef.current = lastCartItemId;
+
+    let cancelled = false;
+    getUpsellPairings(restaurantId, lastCartItemId)
+      .then((data) => {
+        if (cancelled) return;
+        setRawPairings(Array.isArray(data) ? data : []);
+      })
+      .catch(() => { if (!cancelled) setRawPairings([]); });
+
+    return () => { cancelled = true; };
+  }, [lastCartItemId, upsellEnabled, restaurantId]);
+
+  /* ── upsell impression tracking ────────────────────────── */
+  useEffect(() => {
+    if (!upsellEnabled || !restaurantId || upsellSuggestions.length === 0) return;
+    const key = upsellSuggestions.map((s) => s.menuItemId).join('|');
+    if (key === impressionKeyRef.current) return; // deduplicate
+    impressionKeyRef.current = key;
+    upsellSuggestions.forEach((s) => {
+      trackUpsell(restaurantId, {
+        type: 'impression',
+        triggerItemId: lastCartItemId,
+        suggestedItemId: String(s.menuItemId),
+        source: 'pairing',
+      });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [upsellSuggestions]);
 
   /* ── cart helpers ──────────────────────────────────────── */
   // Aggregate quantity across all cart lines (simple + picker) for the same item
@@ -1246,6 +1332,71 @@ export default function OrderScreen({
             </div>
           )}
 
+          {/* ── Counter upsell strip — just above Dine-in/Takeaway + total ── */}
+          {upsellSuggestions.length > 0 && (
+            <div
+              data-testid="upsell-strip"
+              className="mx-3.5 mb-2 rounded-xl border border-amber-200 bg-amber-50 overflow-hidden"
+            >
+              {/* Strip header */}
+              <div className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-100 border-b border-amber-200">
+                <SparkleIcon className="w-3 h-3 text-amber-600 shrink-0" />
+                <span className="text-[10px] font-black text-amber-800 uppercase tracking-wider leading-none">
+                  Suggest to customer
+                </span>
+              </div>
+              {/* Suggestion rows */}
+              {upsellSuggestions.map((s, idx) => (
+                <div
+                  key={s.menuItemId}
+                  className={`flex items-center gap-2 px-2.5 py-2 ${
+                    idx < upsellSuggestions.length - 1 ? 'border-b border-amber-100' : ''
+                  }`}
+                >
+                  {/* Thumb: image or amber colour block */}
+                  <div className="w-9 h-9 rounded-lg overflow-hidden shrink-0 bg-amber-200 flex items-center justify-center">
+                    {s.imageUrl ? (
+                      <img
+                        src={s.imageUrl}
+                        alt={s.name}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <ImgPlaceholderIcon className="w-4 h-4 text-amber-500" />
+                    )}
+                  </div>
+                  {/* Name + price */}
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[12px] font-bold text-slate-900 truncate leading-tight">
+                      {s.name}
+                    </div>
+                    <div className="text-[11px] font-black text-amber-700 leading-tight">
+                      + ₹{Math.round(Number(s.price) || 0)}
+                    </div>
+                  </div>
+                  {/* Add button */}
+                  <button
+                    aria-label={`Add ${s.name}`}
+                    onClick={() => {
+                      const menuItem = menuById.get(String(s.menuItemId));
+                      add(menuItem || { _id: s.menuItemId, name: s.name, price: s.price });
+                      trackUpsell(restaurantId, {
+                        type: 'conversion',
+                        triggerItemId: lastCartItemId,
+                        suggestedItemId: String(s.menuItemId),
+                        source: 'pairing',
+                      });
+                    }}
+                    className="w-9 h-9 rounded-lg bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-white flex items-center justify-center shrink-0 transition-colors"
+                    style={{ minHeight: 40, minWidth: 36 }}
+                  >
+                    <PlusIcon className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
           {/* Footer: toggle + total + action buttons */}
           <div className="px-3.5 pb-3 pt-2 border-t border-slate-100 shrink-0 mt-2">
             {/* Dine-in / Takeaway toggle */}
@@ -1465,6 +1616,62 @@ export default function OrderScreen({
                 >
                   <XIcon className="w-3.5 h-3.5" />
                 </button>
+              </div>
+            )}
+
+            {/* ── Counter upsell strip (mobile sheet) — same strip, above footer ── */}
+            {upsellSuggestions.length > 0 && (
+              <div
+                data-testid="upsell-strip"
+                className="mx-3.5 mb-2 rounded-xl border border-amber-200 bg-amber-50 overflow-hidden"
+              >
+                <div className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-100 border-b border-amber-200">
+                  <SparkleIcon className="w-3 h-3 text-amber-600 shrink-0" />
+                  <span className="text-[10px] font-black text-amber-800 uppercase tracking-wider leading-none">
+                    Suggest to customer
+                  </span>
+                </div>
+                {upsellSuggestions.map((s, idx) => (
+                  <div
+                    key={s.menuItemId}
+                    className={`flex items-center gap-2 px-2.5 py-2 ${
+                      idx < upsellSuggestions.length - 1 ? 'border-b border-amber-100' : ''
+                    }`}
+                  >
+                    <div className="w-9 h-9 rounded-lg overflow-hidden shrink-0 bg-amber-200 flex items-center justify-center">
+                      {s.imageUrl ? (
+                        <img src={s.imageUrl} alt={s.name} className="w-full h-full object-cover" />
+                      ) : (
+                        <ImgPlaceholderIcon className="w-4 h-4 text-amber-500" />
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[12px] font-bold text-slate-900 truncate leading-tight">
+                        {s.name}
+                      </div>
+                      <div className="text-[11px] font-black text-amber-700 leading-tight">
+                        + ₹{Math.round(Number(s.price) || 0)}
+                      </div>
+                    </div>
+                    <button
+                      aria-label={`Add ${s.name}`}
+                      onClick={() => {
+                        const menuItem = menuById.get(String(s.menuItemId));
+                        add(menuItem || { _id: s.menuItemId, name: s.name, price: s.price });
+                        trackUpsell(restaurantId, {
+                          type: 'conversion',
+                          triggerItemId: lastCartItemId,
+                          suggestedItemId: String(s.menuItemId),
+                          source: 'pairing',
+                        });
+                      }}
+                      className="w-9 h-9 rounded-lg bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-white flex items-center justify-center shrink-0 transition-colors"
+                      style={{ minHeight: 40, minWidth: 36 }}
+                    >
+                      <PlusIcon className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
               </div>
             )}
 
