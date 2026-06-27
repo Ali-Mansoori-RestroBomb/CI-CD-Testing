@@ -2,12 +2,22 @@ import mongoose from 'mongoose';
 
 const { Schema } = mongoose;
 
+const ZonePriceEntrySchema = new Schema(
+  {
+    zone: { type: String, required: true },
+    price: { type: Number, required: true, min: 0 },
+  },
+  { _id: false }
+);
+
 const PriceVariantSchema = new Schema(
   {
     key: { type: String, required: true },
     label: { type: String, required: true },
     price: { type: Number, required: true },
     aggregatorPrice: { type: Number, default: undefined },
+    /** Zone-specific price overlay (e.g. AC vs non-AC). Overrides `price` for the given zone. */
+    zonePrices: { type: [ZonePriceEntrySchema], default: undefined },
   },
   { _id: false }
 );
@@ -46,8 +56,25 @@ const MenuItemSchema = new Schema(
     modifierGroups: { type: [ModifierGroupSchema], default: undefined },
     variantType: {
       type: String,
-      enum: ['portion', 'zone', 'serving', 'piece', 'custom'],
+      enum: ['portion', 'serving', 'piece', 'custom'],
       default: undefined,
+    },
+    /**
+     * Item-level zone price overlay. Used when the whole item has a single price but different
+     * zone rates (no size variants). For items with priceVariants, per-variant zonePrices take
+     * precedence; this field acts as the fallback / flat-item override.
+     */
+    zonePrices: { type: [ZonePriceEntrySchema], default: undefined },
+    /**
+     * Controls how zone pricing is resolved for this item:
+     *   'inherit' — use the restaurant-wide zonePricing markup (default, backward-compatible)
+     *   'explicit' — use this item's own zonePrices / priceVariants[].zonePrices
+     *   'none'    — zone pricing disabled for this item; serve base price regardless of zone
+     */
+    zonePricingMode: {
+      type: String,
+      enum: ['inherit', 'explicit', 'none'],
+      default: 'inherit',
     },
     imageUrl: { type: String },
     isVeg: { type: Boolean, default: true },

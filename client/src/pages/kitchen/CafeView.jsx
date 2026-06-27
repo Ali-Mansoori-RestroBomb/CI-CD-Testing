@@ -66,7 +66,9 @@ export default function CafeView({
   // a terminal status (served, delivered, cancelled, rejected) — these can
   // linger in cafeMakeNext during the race-condition window between the server
   // status flip and the next fetch completing.
-  const ACTIVE_STATUSES = new Set(['received', 'preparing', 'ready', 'out_for_delivery', 'pending_approval']);
+  // pending_approval orders are excluded from the kitchen queue — they haven't
+  // been accepted by staff yet and must not appear to the kitchen.
+  const ACTIVE_STATUSES = new Set(['received', 'preparing', 'ready', 'out_for_delivery']);
   const filteredBatches = (batches || []).filter((b) => {
     // A batch is active if at least one of its source orders is still active
     const hasActiveOrder = (b.entries || []).some((e) => {

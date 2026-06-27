@@ -1,8 +1,15 @@
 import express from 'express';
-import { requireOrdersTableMap, requireKitchen, requireTableMapOrBilling } from '../middleware/auth.middleware.js';
+import {
+  requireOrdersTableMap,
+  requireKitchen,
+  requireTableMapOrBilling,
+  authenticate,
+  requireRestaurantRole,
+} from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as orderController from '../controllers/order.controller.js';
+import { approveOrder, rejectOrder } from '../controllers/orderApproval.controller.js';
 
 const router = express.Router();
 router.use(validateObjectId('restaurantId', 'orderId'));
@@ -105,4 +112,20 @@ router.post(
   requireActivePlan,
   orderController.settleCounterOrder
 );
+
+// General Accept / Reject for any pending_approval order (dine-in or room).
+// Broader role gate than requireCaptain: owner / manager / cashier / kitchen / supervisor.
+router.patch(
+  '/:restaurantId/orders/:orderId/approve',
+  [authenticate, requireRestaurantRole('owner', 'manager', 'cashier', 'kitchen', 'supervisor')],
+  requireActivePlan,
+  approveOrder
+);
+router.patch(
+  '/:restaurantId/orders/:orderId/reject',
+  [authenticate, requireRestaurantRole('owner', 'manager', 'cashier', 'kitchen', 'supervisor')],
+  requireActivePlan,
+  rejectOrder
+);
+
 export default router;

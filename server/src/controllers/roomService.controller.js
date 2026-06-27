@@ -7,6 +7,7 @@ import { printOrderKOT } from '../services/kot.service.js';
 import { sendPushForNewOrder } from '../services/push.service.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { getTableLimit, hasPlanFeature } from '../config/plans.js';
+import { restoreOrderStock } from './orderApproval.controller.js';
 
 async function getRestaurantWithSlug(restaurantId, select = 'name slug') {
   const restaurant = await Restaurant.findById(restaurantId).select(select).lean();
@@ -168,6 +169,8 @@ export async function rejectOrder(req, res, next) {
     if (!order) {
       return res.status(404).json({ error: 'Order not found or already processed' });
     }
+    // Restore stock reserved at order-creation time (fixes latent stock-drop bug)
+    await restoreOrderStock(order, restaurantId, { performedBy: staffId });
     const io = req.app.get('io');
     if (io) {
       const payload = order.toObject();

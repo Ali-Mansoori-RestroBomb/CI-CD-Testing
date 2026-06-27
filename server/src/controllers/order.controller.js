@@ -27,6 +27,7 @@ import { sendPushForOrder, getOrderPushContext, sendPushForNewOrder } from '../s
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { resolveAppliedOffer } from '../services/offer.service.js';
+import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
 import { deductRecipeStock, restoreRecipeStock } from '../services/inventory.service.js';
@@ -45,6 +46,8 @@ import {
   previewRedeem,
   commitRedeem,
 } from '../services/loyalty.service.js';
+import { recordRedemption } from '../services/offerRedemption.service.js';
+import { resolveZonePrice } from '../utils/zonePrice.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -76,6 +79,31 @@ function checkOrderRateLimit(key) {
 }
 
 const COURSE_LABELS = { 1: 'Starters', 2: 'Main Course', 3: 'Rice/Bread', 4: 'Desserts', 5: 'Beverages' };
+
+/**
+ * Atomically find or create an open TableSession for a given table.
+ * Using findOneAndUpdate with upsert:true prevents the find-then-create race
+ * that produced duplicate open sessions when PWA startTableSession and
+ * createOrder fired near-simultaneously.
+ *
+ * $setOnInsert only runs when a new document is created; $set runs always.
+ *
+ * @param {{ restaurantId: ObjectId, tableId: ObjectId, now: Date, ownerTokenHash?: string }} opts
+ * @returns {Promise<mongoose.Document>}
+ */
+export async function upsertOpenSession({ restaurantId, tableId, now = new Date(), ownerTokenHash } = {}) {
+  const setOnInsert = { restaurantId, tableId, startedAt: now };
+  if (ownerTokenHash) setOnInsert.ownerTokenHash = ownerTokenHash;
+  const session = await TableSession.findOneAndUpdate(
+    { restaurantId, tableId, endedAt: null },
+    {
+      $setOnInsert: setOnInsert,
+      $set: { lastActivityAt: now },
+    },
+    { upsert: true, new: true }
+  );
+  return session;
+}
 
 function buildWaveProgress(orderItems, kitchenSettings) {
   const courseSet = new Set();
@@ -248,7 +276,7 @@ export async function createOrder(req, res, next) {
 
     const menuItemIds = items.filter((i) => !isBuildYourComboRequestLine(i)).map((i) => i.menuItemId).filter(Boolean);
     const [restaurantForSlot, menuItems] = await Promise.all([
-      Restaurant.findById(restaurantId).select('settings.timezone settings.serviceSlots').lean(),
+      Restaurant.findById(restaurantId).select('settings.timezone settings.serviceSlots settings.zonePricing').lean(),
       menuItemIds.length
         ? MenuItem.find({
             _id: { $in: menuItemIds },
@@ -281,6 +309,15 @@ export async function createOrder(req, res, next) {
       prepTimes.push({ prepTime: result.prepTime });
     }
 
+    // B4 — fetch active price-override offers once per request so the item loop
+    // can accept a happy-hour price without an extra round-trip per line.
+    const priceOverrides = await getActivePriceOverrides(restaurantId);
+
+    // Zone from the order's table (server-authoritative — no client-driven zone undercharge).
+    // Dine-in AC table → 'ac'; counter/delivery/non-AC → null (base).
+    const orderZone = table?.isAc === true ? 'ac' : null;
+    const globalZoneCfg = restaurantForSlot?.settings?.zonePricing;
+
     for (const line of items) {
       if (isBuildYourComboRequestLine(line)) continue;
       const isServiceItem = !line.menuItemId && line.name && String(line.name).trim();
@@ -307,16 +344,32 @@ export async function createOrder(req, res, next) {
         });
       }
       const qty = Number(line.quantity);
-      let price = menuItem.price;
-      const sentPrice = line.price != null ? Number(line.price) : null;
-      if (sentPrice !== null && !Number.isNaN(sentPrice)) {
-        const validPrices = [menuItem.price];
-        if (menuItem.priceVariants?.length) {
-          menuItem.priceVariants.forEach((v) => validPrices.push(v.price));
-        }
-        if (validPrices.includes(sentPrice)) {
-          price = sentPrice;
-        }
+
+      // Resolve size row: matched priceVariant or item-level.
+      const variantRow = line.variantKey
+        ? (menuItem.priceVariants || []).find((v) => v.key === String(line.variantKey))
+        : null;
+
+      // Dual-path: legacy zone items (ac/non_ac priceVariants, no zonePricingMode) use
+      // the selected variant price directly (no markup) — mirrors the display.
+      const isLegacyZoneItem = menuItem.zonePricingMode == null
+        && (menuItem.priceVariants || []).some((v) => v.key === 'ac' || v.key === 'non_ac');
+      let price;
+      if (isLegacyZoneItem) {
+        // legacy: the client variantKey already selected the zone variant; use its price as-is (no markup)
+        price = variantRow ? Number(variantRow.price) : Number(menuItem.price) || 0;
+      } else {
+        price = resolveZonePrice(variantRow || menuItem, {
+          zone: orderZone,
+          mode: menuItem.zonePricingMode,
+          globalZoneCfg,
+        });
+      }
+
+      // B4: happy-hour override only reduces the price (discount semantics — matches display).
+      const overridePrice = priceOverrides.get(String(menuItem._id));
+      if (overridePrice !== undefined && overridePrice < price) {
+        price = overridePrice;
       }
       let selectedModifiers = [];
       const rawModifiers = Array.isArray(line.selectedModifiers) ? line.selectedModifiers : [];
@@ -471,25 +524,7 @@ export async function createOrder(req, res, next) {
 
     let sessionId = null;
     if (!isDelivery && table && !isCounter) {
-    let session = null;
-    if (!isCounter) {
-      session = await TableSession.findOne({
-        restaurantId,
-        tableId: table._id,
-        endedAt: null,
-      });
-      const now = new Date();
-      if (!session) {
-        session = await TableSession.create({
-          restaurantId,
-          tableId: table._id,
-          startedAt: now,
-          lastActivityAt: now,
-        });
-      } else {
-        await touchSessionActivityById(session._id);
-      }
-    }
+      const session = await upsertOpenSession({ restaurantId, tableId: table._id, now: new Date() });
       sessionId = session._id;
     }
 
@@ -512,9 +547,18 @@ export async function createOrder(req, res, next) {
     const useRail = railMode && !isRoomOrder && !needsPrePay && !isCounter;
     const total = subtotalAfterDiscount + deliveryCharge;
 
+    const isPwaApprovalOrder =
+      restaurant.settings?.pwaOrderApproval === true &&
+      !isDelivery &&
+      !isRoomOrder &&
+      !isCounter &&
+      !!table &&
+      !needsPrePay;
+
     let initialStatus;
     if (isRoomOrder) initialStatus = 'pending_approval';
     else if (needsPrePay) initialStatus = 'payment_pending';
+    else if (isPwaApprovalOrder) initialStatus = 'pending_approval';
     else if (useRail) initialStatus = 'preparing';
     else initialStatus = 'received';
 
@@ -579,6 +623,13 @@ export async function createOrder(req, res, next) {
 
     if (appliedOffer?.offerId) {
       Offer.updateOne({ _id: appliedOffer.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
+      recordRedemption({
+        restaurantId,
+        offer: appliedOffer,
+        orderId: order._id,
+        source: isDelivery ? 'delivery' : 'customer',
+        customerPhone: order.customerPhone,
+      }).catch(() => {});
     }
 
     await deductItemStock(orderItems, restaurantId, req.app.get('io'));
@@ -598,8 +649,16 @@ export async function createOrder(req, res, next) {
     const io = req.app.get('io');
     if (order.status === 'pending_approval') {
       if (io) {
+        // Always emit the legacy room-pending event (room-service captain queues listen to this)
         io.to(`restaurant:${restaurantId}`).emit('room:order_pending', order.toObject());
+        if (isPwaApprovalOrder) {
+          // Also emit a general event so the Orders page / pending section can react
+          io.to(`restaurant:${restaurantId}`).emit('order:pending_approval', order.toObject());
+        }
       }
+      // Notify owner/staff via push regardless of which pending path triggered this
+      sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
+      // KOT and receipt are HELD — emitted on approve (Task 3)
     } else if (!needsPrePay) {
       if (io) {
         io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
@@ -689,7 +748,7 @@ export async function createManualOrder(req, res, next) {
 
     const menuItemIds = items.filter((i) => !isBuildYourComboRequestLine(i)).map((i) => i.menuItemId).filter(Boolean);
     const [restaurantForSlot, menuItems] = await Promise.all([
-      Restaurant.findById(restaurantId).select('settings.timezone settings.serviceSlots').lean(),
+      Restaurant.findById(restaurantId).select('settings.timezone settings.serviceSlots settings.zonePricing').lean(),
       menuItemIds.length
         ? MenuItem.find({
             _id: { $in: menuItemIds },
@@ -722,6 +781,15 @@ export async function createManualOrder(req, res, next) {
       prepTimes.push({ prepTime: result.prepTime });
     }
 
+    // B4 — fetch active price-override offers once per request so the item loop
+    // can accept a happy-hour price without an extra round-trip per line.
+    const priceOverrides = await getActivePriceOverrides(restaurantId);
+
+    // Zone from the order's table (server-authoritative — no client-driven zone undercharge).
+    // Dine-in AC table → 'ac'; counter/delivery/non-AC → null (base).
+    const manualOrderZone = table?.isAc === true ? 'ac' : null;
+    const manualGlobalZoneCfg = restaurantForSlot?.settings?.zonePricing;
+
     for (const line of items) {
       if (isBuildYourComboRequestLine(line)) continue;
       const menuItem = menuMap.get(line.menuItemId?.toString());
@@ -732,17 +800,34 @@ export async function createManualOrder(req, res, next) {
         });
       }
       const qty = Number(line.quantity);
-      let price = menuItem.price;
-      const sentPrice = line.price != null ? Number(line.price) : null;
-      if (sentPrice !== null && !Number.isNaN(sentPrice)) {
-        const validPrices = [menuItem.price];
-        if (menuItem.priceVariants?.length) {
-          menuItem.priceVariants.forEach((v) => validPrices.push(v.price));
-        }
-        if (validPrices.includes(sentPrice)) {
-          price = sentPrice;
-        }
+
+      // Resolve size row: matched priceVariant or item-level.
+      const manualVariantRow = line.variantKey
+        ? (menuItem.priceVariants || []).find((v) => v.key === String(line.variantKey))
+        : null;
+
+      // Dual-path: legacy zone items (ac/non_ac priceVariants, no zonePricingMode) use
+      // the selected variant price directly (no markup) — mirrors the display.
+      const isLegacyZoneItem = menuItem.zonePricingMode == null
+        && (menuItem.priceVariants || []).some((v) => v.key === 'ac' || v.key === 'non_ac');
+      let price;
+      if (isLegacyZoneItem) {
+        // legacy: the client variantKey already selected the zone variant; use its price as-is (no markup)
+        price = manualVariantRow ? Number(manualVariantRow.price) : Number(menuItem.price) || 0;
+      } else {
+        price = resolveZonePrice(manualVariantRow || menuItem, {
+          zone: manualOrderZone,
+          mode: menuItem.zonePricingMode,
+          globalZoneCfg: manualGlobalZoneCfg,
+        });
       }
+
+      // B4: happy-hour override only reduces the price (discount semantics — matches display).
+      const overridePrice = priceOverrides.get(String(menuItem._id));
+      if (overridePrice !== undefined && overridePrice < price) {
+        price = overridePrice;
+      }
+
       let selectedModifiers = [];
       const rawModifiers = Array.isArray(line.selectedModifiers) ? line.selectedModifiers : [];
       const groups = menuItem.modifierGroups || [];
@@ -897,6 +982,13 @@ export async function createManualOrder(req, res, next) {
     // Best-effort: bump usageCount after successful save (mirrors createOrder).
     if (manualAppliedOffer?.offerId) {
       Offer.updateOne({ _id: manualAppliedOffer.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
+      recordRedemption({
+        restaurantId,
+        offer: manualAppliedOffer,
+        orderId: order._id,
+        source: 'counter',
+        customerPhone: order.customerPhone,
+      }).catch(() => {});
     }
 
     await deductItemStock(orderItems, restaurantId, req.app.get('io'));
@@ -1679,12 +1771,21 @@ export async function getActiveOrdersByTable(req, res, next) {
       return { ...s, expectedFreeAt: expectedFreeAtMs };
     });
 
-    const sessionByTableId = new Map(openSessionsWithExpectedFreeAt.map((s) => [s.tableId.toString(), s]));
+    // Group sessions by tableId — a table may have >1 open session due to
+    // the prior find-then-create race (now fixed with upsertOpenSession).
+    // We aggregate across ALL of them so the display is correct even if
+    // duplicates exist in production data.
+    const sessionsByTableId = new Map();
+    for (const s of openSessionsWithExpectedFreeAt) {
+      const key = s.tableId.toString();
+      if (!sessionsByTableId.has(key)) sessionsByTableId.set(key, []);
+      sessionsByTableId.get(key).push(s);
+    }
 
     const result = await Promise.all(
       tables.map(async (table) => {
-        const openSession = sessionByTableId.get(table._id.toString());
-        if (!openSession) {
+        const tableSessions = sessionsByTableId.get(table._id.toString());
+        if (!tableSessions || tableSessions.length === 0) {
           const pendingRoomOrder = table.tableType === 'room'
             ? await Order.findOne({
                 restaurantId,
@@ -1707,10 +1808,11 @@ export async function getActiveOrdersByTable(req, res, next) {
             hasOpenSession: false,
           };
         }
+        const sessionIds = tableSessions.map((s) => s._id);
         const activeOrder = await Order.findOne({
           restaurantId,
           tableId: table._id,
-          sessionId: openSession._id,
+          sessionId: { $in: sessionIds },
           status: { $in: ACTIVE_STATUSES },
         })
           .sort({ createdAt: -1 })
@@ -1719,20 +1821,26 @@ export async function getActiveOrdersByTable(req, res, next) {
         const latestOrder = await Order.findOne({
           restaurantId,
           tableId: table._id,
-          sessionId: openSession._id,
+          sessionId: { $in: sessionIds },
         })
           .sort({ createdAt: -1 })
-          .select('_id orderNumber status customerId customerName')
+          .select('_id orderNumber status customerId customerName sessionId')
           .lean();
         const sessionOrders = await Order.find({
           restaurantId,
           tableId: table._id,
-          sessionId: openSession._id,
+          sessionId: { $in: sessionIds },
           status: { $nin: ['cancelled'] },
         }).select('total').lean();
         const runningTotal = sessionOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
         let status = activeOrder ? activeOrder.status : 'pending_bill';
         if (latestOrder?.status === 'pending_approval') status = 'pending_captain';
+        // Primary session: the one containing the most recent order, or the
+        // most recently started if there are no orders (e.g. an empty ghost
+        // session — this case should be rare post-fix).
+        const primarySession = latestOrder?.sessionId
+          ? (tableSessions.find((s) => s._id.toString() === latestOrder.sessionId.toString()) ?? tableSessions[0])
+          : tableSessions.reduce((a, b) => (a.startedAt > b.startedAt ? a : b));
         const isRoom = table.tableType === 'room';
         const base = {
           tableId: table._id,
@@ -1747,18 +1855,18 @@ export async function getActiveOrdersByTable(req, res, next) {
           orderId: latestOrder?._id,
           orderNumber: latestOrder?.orderNumber,
           hasOpenSession: true,
-          billRequested: !!openSession.billRequestedAt,
-          ...(openSession.billRequestedAt && { billRequestedAt: openSession.billRequestedAt }),
-          sessionPaymentStatus: openSession.payment?.status === 'paid' ? 'paid' : 'unpaid',
+          billRequested: !!primarySession.billRequestedAt,
+          ...(primarySession.billRequestedAt && { billRequestedAt: primarySession.billRequestedAt }),
+          sessionPaymentStatus: primarySession.payment?.status === 'paid' ? 'paid' : 'unpaid',
           _customerId: latestOrder?.customerId,
           customerName: latestOrder?.customerName || null,
           runningTotal: Math.round(runningTotal * 100) / 100,
-          hasManualDiscount: !!openSession.manualDiscount,
-          manualDiscountAmount: openSession.manualDiscount?.amount ?? null,
+          hasManualDiscount: !!primarySession.manualDiscount,
+          manualDiscountAmount: primarySession.manualDiscount?.amount ?? null,
         };
         if (!isRoom) {
-          const startedAt = openSession.startedAt;
-          const expectedFreeAtMs = openSession.expectedFreeAt;
+          const startedAt = primarySession.startedAt;
+          const expectedFreeAtMs = primarySession.expectedFreeAt;
           base.sessionStartedAt = startedAt;
           base.expectedFreeAt = new Date(expectedFreeAtMs);
           base.estimatedMinutesUntilFree = Math.max(0, Math.round((expectedFreeAtMs - nowMs) / 60000));
@@ -2591,6 +2699,13 @@ export async function settleCounterOrder(req, res, next) {
     // Best-effort: bump usageCount after successful save (mirrors createOrder).
     if (settleAppliedOffer?.offerId) {
       Offer.updateOne({ _id: settleAppliedOffer.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
+      recordRedemption({
+        restaurantId,
+        offer: settleAppliedOffer,
+        orderId: order._id,
+        source: 'counter',
+        customerPhone: order.customerPhone,
+      }).catch(() => {});
     }
 
     // ---------- Loyalty post-save: commit redeem then earn ----------

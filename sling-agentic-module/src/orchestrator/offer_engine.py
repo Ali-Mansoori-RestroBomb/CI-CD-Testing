@@ -379,8 +379,8 @@ def _enrich_suggestion(
 ) -> dict:
     """Attach target_items, reason, projected_impact, and stats to a suggestion."""
     discount_pct = params["value"] if params.get("type") == "percentage" else 20
-    # Drop Python-specific fields that should not leak to the API payload
-    params.pop("whatsapp_teaser", None)
+    # whatsapp_teaser is intentionally kept in the payload so the Node proxy
+    # passes it to the dashboard client (Gap #5b).
     target_items = [i.get("name", "") for i in items[:3] if i.get("name")]
     reason = ""
     impact_inr = 0

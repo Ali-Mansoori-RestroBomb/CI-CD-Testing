@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import Badge from '../../components/ui/Badge.jsx';
-import { voidOrderItem, cancelOrder } from '../../api/orders.js';
+import { voidOrderItem, cancelOrder, approveOrder, rejectOrder } from '../../api/orders.js';
 import { useAuthStore } from '../../store/authStore.js';
 
 const STATUS_COLORS = {
@@ -15,6 +15,147 @@ const STATUS_COLORS = {
   delivered: 'success',
   cancelled: 'danger',
 };
+
+/**
+ * ApproveRejectPanel — shown inside the drawer for pending_approval orders.
+ * Accept calls PATCH .../approve immediately; Reject expands a required-reason
+ * input then calls PATCH .../reject. Handles 409 ("already processed by someone
+ * else") gracefully with a friendly message and auto-refresh.
+ */
+function ApproveRejectPanel({ restaurantId, orderId, onSuccess, onAlreadyHandled }) {
+  const [rejectOpen, setRejectOpen]   = useState(false);
+  const [reason,     setReason]       = useState('');
+  const [reasonErr,  setReasonErr]    = useState('');
+  const [busy,       setBusy]         = useState(false);
+  const [apiErr,     setApiErr]       = useState('');
+
+  async function handleApprove() {
+    setBusy(true);
+    setApiErr('');
+    try {
+      const data = await approveOrder(restaurantId, orderId);
+      onSuccess(data?.order);
+    } catch (err) {
+      const status = err?.response?.status;
+      if (status === 409) {
+        onAlreadyHandled();
+      } else {
+        setApiErr(err?.response?.data?.error || 'Failed to accept. Try again.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleReject() {
+    if (!reason.trim()) {
+      setReasonErr('Reason is required to reject this order.');
+      return;
+    }
+    setBusy(true);
+    setApiErr('');
+    setReasonErr('');
+    try {
+      const data = await rejectOrder(restaurantId, orderId, reason.trim());
+      onSuccess(data?.order);
+    } catch (err) {
+      const status = err?.response?.status;
+      if (status === 409) {
+        onAlreadyHandled();
+      } else {
+        setApiErr(err?.response?.data?.error || 'Failed to reject. Try again.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-4 space-y-3">
+      {/* Header label */}
+      <div className="flex items-center gap-2">
+        {/* Clock icon */}
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className="text-amber-500 shrink-0">
+          <circle cx="12" cy="12" r="10" />
+          <path d="M12 6v6l4 2" />
+        </svg>
+        <p className="text-[13px] font-semibold text-amber-800">Awaiting your decision</p>
+      </div>
+
+      {apiErr && (
+        <p className="text-[12px] font-medium text-red-600">{apiErr}</p>
+      )}
+
+      {!rejectOpen ? (
+        <div className="flex gap-2">
+          {/* Accept — primary, orange */}
+          <button
+            aria-label="Accept"
+            onClick={handleApprove}
+            disabled={busy}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-orange-500 px-4 py-2.5 text-[13px] font-semibold text-white shadow-sm transition hover:bg-orange-600 active:scale-[0.98] disabled:opacity-50"
+            style={{ minHeight: 44 }}
+          >
+            {/* Check icon */}
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+              <path d="M20 6 9 17l-5-5" />
+            </svg>
+            {busy ? 'Accepting…' : 'Accept'}
+          </button>
+          {/* Reject — secondary, outlined red-tint */}
+          <button
+            aria-label="Reject"
+            onClick={() => { setRejectOpen(true); setApiErr(''); setReasonErr(''); }}
+            disabled={busy}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-[13px] font-semibold text-red-700 transition hover:bg-red-100 active:scale-[0.98] disabled:opacity-50"
+            style={{ minHeight: 44 }}
+          >
+            {/* X icon */}
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+            Reject
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <label htmlFor="reject-reason" className="block text-[12px] font-semibold text-gray-600">
+            Reason for rejection <span className="text-red-500">*</span>
+          </label>
+          <input
+            id="reject-reason"
+            type="text"
+            value={reason}
+            onChange={(e) => { setReason(e.target.value); setReasonErr(''); }}
+            placeholder="Reason (e.g. out of stock, closed)"
+            className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-[13px] text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-red-300"
+            style={{ minHeight: 44 }}
+            autoFocus
+          />
+          {reasonErr && <p className="text-[12px] text-red-600">{reasonErr}</p>}
+          <div className="flex gap-2">
+            <button
+              onClick={handleReject}
+              disabled={busy}
+              className="flex-1 rounded-xl bg-red-600 px-4 py-2.5 text-[13px] font-semibold text-white transition hover:bg-red-700 disabled:opacity-50"
+              style={{ minHeight: 44 }}
+            >
+              {busy ? 'Rejecting…' : 'Confirm reject'}
+            </button>
+            <button
+              onClick={() => { setRejectOpen(false); setReason(''); setReasonErr(''); }}
+              disabled={busy}
+              className="rounded-xl bg-gray-100 px-4 py-2.5 text-[13px] font-medium text-gray-600 hover:bg-gray-200"
+              style={{ minHeight: 44 }}
+            >
+              Back
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 // Reason options for voiding a line item.
 const VOID_REASONS = [
@@ -267,8 +408,10 @@ export default function OrderDetailDrawer({
   riders,
   printerActions,
 }) {
-  const [order,         setOrder]         = useState(initialOrder);
-  const [voidingItemId, setVoidingItemId] = useState(null); // which item is open for voiding
+  const [order,               setOrder]               = useState(initialOrder);
+  const [voidingItemId,       setVoidingItemId]       = useState(null); // which item is open for voiding
+  const [approvalHandled,     setApprovalHandled]     = useState(false); // 409 friendly message
+  const [approvalHandledMsg,  setApprovalHandledMsg]  = useState('');
 
   const restaurantId = useAuthStore((s) => s.user?.restaurantId);
   // An order is considered proactively settled if its own payment OR the table
@@ -537,6 +680,31 @@ export default function OrderDetailDrawer({
           {order.status === 'rejected' && order.captainNote && (
             <div className="rounded-2xl bg-amber-50 px-4 py-3">
               <p className="text-[13px] font-medium text-amber-700">Rejection reason: {order.captainNote}</p>
+            </div>
+          )}
+
+          {/* Approval panel — shown for pending_approval orders */}
+          {order.status === 'pending_approval' && !approvalHandled && (
+            <ApproveRejectPanel
+              restaurantId={restaurantId}
+              orderId={order._id}
+              onSuccess={(updatedOrder) => {
+                if (updatedOrder) setOrder(updatedOrder);
+                onClose();
+              }}
+              onAlreadyHandled={() => {
+                setApprovalHandled(true);
+                setApprovalHandledMsg('This order was already handled by someone else.');
+                // Refresh after a short pause so the drawer shows correct state
+                setTimeout(() => { onStatusUpdate?.(order._id, 'handled'); onClose(); }, 1500);
+              }}
+            />
+          )}
+
+          {/* 409 friendly message */}
+          {approvalHandled && approvalHandledMsg && (
+            <div className="rounded-2xl bg-blue-50 border border-blue-100 px-4 py-3">
+              <p className="text-[13px] font-medium text-blue-700">{approvalHandledMsg}</p>
             </div>
           )}
 

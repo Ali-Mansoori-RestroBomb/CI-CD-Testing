@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { computeEffectivePrice, computeBasePrice } from '@/utils/effectivePrice.js';
 import { useParams, useNavigate, useSearchParams, useLocation, Outlet } from 'react-router-dom';
 import { api } from '@/api.js';
 import {
@@ -292,6 +293,10 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
 
   const tablePriceZone =
     tableInfo?.isAc === true ? 'ac' : tableInfo?.isAc === false ? 'non_ac' : null;
+  // New-model zone (binary: 'ac' | null — non-AC is null / base)
+  const tableZone = tableInfo?.isAc === true ? 'ac' : null;
+  const globalZoneCfg = menu?.settings?.zonePricing;
+
   const showVariantSelector = tablePriceZone == null;
   const getShowVariantSelectorForItem = (item) => {
     if (deliveryOnly && item?.variantType === 'zone') return false;
@@ -299,22 +304,17 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   };
 
   const getEffectivePrice = (item) => {
-    if (!item) return 0;
-    const pv = Array.isArray(item.priceVariants) ? item.priceVariants : [];
-    if (!pv.length) return Number(item.price) || 0;
-    const effectiveZone = tablePriceZone ?? (deliveryOnly && item.variantType === 'zone' ? 'non_ac' : null);
-    if (effectiveZone === 'ac') {
-      const acVariant = pv.find((v) => v?.key === 'ac');
-      return acVariant != null && acVariant.price != null ? Number(acVariant.price) : Number(item.price) || 0;
-    }
-    if (effectiveZone === 'non_ac') {
-      const nonAc = pv.find((v) => v?.key === 'non_ac' || v?.key === 'default');
-      return nonAc != null && nonAc.price != null ? Number(nonAc.price) : Number(item.price) || 0;
-    }
-    const sel = selectedVariantByItem[item._id?.toString?.() ?? item._id];
-    if (sel && sel.price != null) return Number(sel.price);
-    const first = pv[0];
-    return first != null && first.price != null ? Number(first.price) : Number(item.price) || 0;
+    const sel = selectedVariantByItem[item?._id?.toString?.() ?? item?._id] ?? null;
+    // For legacy items: effectiveZone can be 'non_ac'; pass tablePriceZone for legacy lookup.
+    const legacyZone = tablePriceZone ?? (deliveryOnly && item?.variantType === 'zone' ? 'non_ac' : null);
+    return computeEffectivePrice(item, tableZone, globalZoneCfg, sel, legacyZone);
+  };
+
+  /** Zone-resolved price WITHOUT the happy-hour offerPrice overlay — used for strikethrough display. */
+  const getBasePrice = (item) => {
+    const sel = selectedVariantByItem[item?._id?.toString?.() ?? item?._id] ?? null;
+    const legacyZone = tablePriceZone ?? (deliveryOnly && item?.variantType === 'zone' ? 'non_ac' : null);
+    return computeBasePrice(item, tableZone, globalZoneCfg, sel, legacyZone);
   };
 
   const getEffectiveZoneForItem = (item) =>
@@ -2196,6 +2196,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     usualLoading,
     handleOrderUsual,
     getEffectivePrice,
+    getBasePrice,
     addToCart,
     handlePlaceOrder,
     handleViewBill,
@@ -2714,8 +2715,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           suggestions={upsellSuggestion.suggestions}
           aggressiveness={menu?.upsell?.aggressiveness ?? 'moderate'}
           moodSelected={moodSelected}
-          isReturningCustomer={(usualHistory?.length ?? 0) > 0}
-          usualHistoryIds={new Set((usualHistory || []).map((h) => h.menuItemId?.toString?.() ?? h.menuItemId))}
+          isReturningCustomer={(usualHistory?.items?.length ?? 0) > 0}
+          usualHistoryIds={new Set((usualHistory?.items || []).map((h) => h.menuItemId?.toString?.() ?? h.menuItemId))}
           vegFilter={vegFilter}
           onAdd={(item) => {
             if (tableInfo?.restaurantId) {

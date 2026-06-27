@@ -171,6 +171,18 @@ describe('OrderScreen fast-keys (E4)', () => {
     expect(document.body.textContent).toContain('250');
   });
 
+  it('item card shows a single plain price — no strikethrough, no OFFER badge', () => {
+    // MenuItem has no offerPrice field; card must render one plain price only.
+    renderOS();
+    // No <s> (strikethrough) element should exist in the item grid area
+    const strikethroughs = document.querySelectorAll('s');
+    expect(strikethroughs).toHaveLength(0);
+    // No element with text "OFFER" (the dead amber badge)
+    expect(screen.queryByText('OFFER')).toBeNull();
+    // The plain price "180" (Cappuccino) is present in the grid
+    expect(document.body.textContent).toContain('180');
+  });
+
   it('freshness: Enter punch uses latest cart and customerName after click-add + type (stale-closure regression)', async () => {
     // This test catches the pre-fix bug where the keydown handler closed over a
     // stale `punch` function that saw an empty cart / blank customerName because

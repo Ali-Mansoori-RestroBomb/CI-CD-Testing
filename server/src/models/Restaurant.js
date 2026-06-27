@@ -94,6 +94,8 @@ const RestaurantSchema = new Schema(
       /** 0 or unset = disabled. Minutes of no customer activity before auto-closing empty dine-in sessions */
       tableSessionIdleTimeoutMinutes: { type: Number, default: 0, min: 0, max: 1440 },
       roomServiceEnabled: { type: Boolean, default: false },
+      /** When true, dine-in QR orders enter pending_approval status and require owner/manager accept before reaching kitchen */
+      pwaOrderApproval: { type: Boolean, default: false },
       takeawayEnabled: { type: Boolean, default: false },
       avgPrepMinutes: { type: Number, default: 8 },
       upsell: {
@@ -247,6 +249,17 @@ const RestaurantSchema = new Schema(
         }],
         default: [],
       },
+      /**
+       * Restaurant-wide zone pricing markup table.
+       * Shape: { [zoneName]: { type: 'percent' | 'flat', value: Number } }
+       * Example: { ac: { type: 'percent', value: 10 }, nonac: { type: 'flat', value: 0 } }
+       *
+       * Stored as Schema.Types.Mixed (plain object) so callers can use dot-access:
+       *   restaurant.settings.zonePricing?.ac  →  { type: 'percent', value: 10 }
+       * A Mongoose Map would require .get('ac') everywhere — unnecessary friction for a small
+       * known-key lookup that is read-heavy and write-rare.
+       */
+      zonePricing: { type: Schema.Types.Mixed, default: undefined },
     },
     onboarding: {
       phase: {

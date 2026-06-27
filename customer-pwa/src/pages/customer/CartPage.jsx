@@ -1,7 +1,7 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
-import { getUpsellCheckoutSuggestions, trackUpsell, getComboProgress } from '../../api.js';
+import { getUpsellCheckoutSuggestions, trackUpsell, getComboProgress, validateOffer } from '../../api.js';
 import ComboProgressBanner from '../../components/menu/ComboProgressBanner.jsx';
 import { getItemBadge } from '../../components/menu/UpsellCard.jsx';
 import ServingArrangement from '../../components/cart/ServingArrangement.jsx';
@@ -68,6 +68,9 @@ export default function CartPage() {
     setLastCheckoutSuggestions,
   } = ctx;
   const [offerInput, setOfferInput] = useState('');
+  const [promoValidating, setPromoValidating] = useState(false);
+  const [promoError, setPromoError] = useState('');
+  const [validatedDiscount, setValidatedDiscount] = useState(null); // { label, discountAmount }
   const [customerSectionOpen, setCustomerSectionOpen] = useState(!customerName && !customerPhone);
   const [checkoutSuggestions, setCheckoutSuggestions] = useState([]);
   const [comboProgress, setComboProgress] = useState([]);
@@ -159,6 +162,55 @@ export default function CartPage() {
     setOfferId(best.id);
     setOfferCode('');
   }, [activeOffers, subtotal, appliedOffer]);
+
+  // Clear validated discount preview when the applied offer is cleared externally (e.g. autoApply resets).
+  useEffect(() => {
+    if (!offerCode && !offerId) {
+      setValidatedDiscount(null);
+      setPromoError('');
+    }
+  }, [offerCode, offerId]);
+
+  // Build the items array in the shape resolveAppliedOffer expects (same shape createOrder sends).
+  const promoItems = useMemo(
+    () =>
+      cart
+        .filter((c) => c.menuItemId)
+        .map((c) => ({ menuItemId: c.menuItemId?.toString?.() ?? c.menuItemId, quantity: c.quantity, price: c.price })),
+    [cart]
+  );
+
+  const handleApplyPromo = useCallback(async () => {
+    const code = offerInput.trim();
+    if (!code || !restaurantId) return;
+    setPromoError('');
+    setPromoValidating(true);
+    try {
+      const result = await validateOffer(restaurantId, {
+        code,
+        items: promoItems,
+        subtotal,
+      });
+      // Server validated — apply to context state and store discount preview
+      setOfferCode(code);
+      setOfferId(null);
+      setValidatedDiscount({ label: result.label, discountAmount: result.discountAmount });
+    } catch (err) {
+      const msg = err?.response?.data?.error || err?.message || 'Invalid code';
+      setPromoError(msg);
+      setValidatedDiscount(null);
+    } finally {
+      setPromoValidating(false);
+    }
+  }, [offerInput, restaurantId, promoItems, subtotal, setOfferCode, setOfferId]);
+
+  const handleClearPromo = useCallback(() => {
+    setOfferCode('');
+    setOfferId(null);
+    setOfferInput('');
+    setValidatedDiscount(null);
+    setPromoError('');
+  }, [setOfferCode, setOfferId]);
 
   const updateQty = (line, delta) => {
     const item = {
@@ -379,79 +431,123 @@ export default function CartPage() {
           </div>
         )}
 
-        {(activeOffers?.length > 0 || appliedOffer) && (
-          <div
-            className={`rounded-xl border bg-white p-4 ${appliedOffer ? 'border-dashed border-green-400 bg-green-50/50' : 'border-gray-200'}`}
-          >
-            <p className="mb-2 text-sm font-medium text-gray-700">Offers</p>
-            {appliedOffer ? (
-              <div className="flex items-center justify-between rounded-lg border border-green-200 bg-white px-3 py-2 text-sm text-green-800">
-                <span className="font-medium">🟢 {appliedOffer.label} applied</span>
+        {/* Promo code row — always visible when cart has items */}
+        <div className={`rounded-xl border bg-white p-4 ${appliedOffer ? 'border-dashed border-green-400 bg-green-50/50' : 'border-gray-200'}`}>
+          {appliedOffer ? (
+            <div>
+              <div className="flex items-center justify-between rounded-lg border border-green-200 bg-white px-3 py-2 text-sm">
+                <div className="flex min-w-0 items-center gap-2">
+                  {/* checkmark icon */}
+                  <svg className="h-4 w-4 shrink-0 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                  </svg>
+                  <span className="font-medium text-green-800 truncate">{validatedDiscount?.label ?? appliedOffer.label} applied</span>
+                </div>
                 <button
                   type="button"
-                  onClick={() => { setOfferCode(''); setOfferId(null); }}
-                  className="font-medium text-primary-600 hover:underline"
+                  onClick={handleClearPromo}
+                  aria-label="Remove promo code"
+                  className="ml-3 shrink-0 flex h-6 w-6 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
                 >
-                  Remove
+                  {/* × icon */}
+                  <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
+                  </svg>
                 </button>
               </div>
-            ) : (
+              {validatedDiscount?.discountAmount > 0 && (
+                <p className="mt-1.5 px-1 text-xs text-green-700">
+                  You save ₹{validatedDiscount.discountAmount}
+                </p>
+              )}
+            </div>
+          ) : (
+            <div>
+              <p className="mb-2 text-xs font-medium text-gray-500 uppercase tracking-wide">Have a promo code?</p>
               <div className="flex gap-2">
                 <input
                   type="text"
+                  inputMode="text"
+                  autoComplete="off"
                   placeholder="Enter code"
                   value={offerInput}
-                  onChange={(e) => setOfferInput(e.target.value)}
-                  className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                  onChange={(e) => { setOfferInput(e.target.value); setPromoError(''); }}
+                  onKeyDown={(e) => { if (e.key === 'Enter') handleApplyPromo(); }}
+                  aria-label="Promo code"
+                  className={`flex-1 rounded-lg border px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 ${promoError ? 'border-red-400 bg-red-50' : 'border-gray-300'}`}
                 />
                 <button
                   type="button"
-                  onClick={() => {
-                    const v = offerInput.trim();
-                    if (v) { setOfferCode(v); setOfferId(null); }
-                  }}
-                  className="rounded-lg bg-primary-600 px-3 py-2 text-sm font-medium text-white"
+                  onClick={handleApplyPromo}
+                  disabled={promoValidating || !offerInput.trim()}
+                  className="shrink-0 rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
                 >
-                  Apply
+                  {promoValidating ? (
+                    <svg className="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden>
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+                    </svg>
+                  ) : 'Apply'}
                 </button>
               </div>
-            )}
-            {activeOffers?.length > 0 && !appliedOffer && (
-              <div className="mt-2 space-y-1">
-                <p className="text-xs font-medium text-gray-600">Available offers</p>
-                {activeOffers.map((o) => {
-                  const minAmt = Number(o.minOrderAmount) || 0;
-                  const meetsMin = minAmt <= 0 || subtotal >= minAmt;
-                  const shortfall = minAmt > 0 ? minAmt - subtotal : 0;
-                  return (
-                    <div key={o.id} className="rounded border border-gray-100 bg-gray-50 px-2 py-1.5 text-sm">
-                      <div className="flex items-center justify-between">
-                        <span className="text-gray-700">{o.label}</span>
-                        {meetsMin ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (o.code) { setOfferCode(o.code); setOfferId(null); setOfferInput(o.code); }
-                              else { setOfferId(o.id); setOfferCode(''); setOfferInput(''); }
-                            }}
-                            className="font-medium text-primary-600"
-                          >
-                            Apply
-                          </button>
-                        ) : (
-                          <span className="text-xs font-medium text-gray-400">Min ₹{minAmt}</span>
-                        )}
-                      </div>
-                      {!meetsMin && shortfall > 0 && (
-                        <p className="mt-1 text-xs text-amber-700">Add ₹{Math.ceil(shortfall)} more to unlock</p>
+              {promoError && (
+                <p role="alert" className="mt-1.5 flex items-center gap-1 text-xs text-red-600">
+                  <svg className="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                  {promoError}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Available (no-code) offers */}
+          {activeOffers?.length > 0 && !appliedOffer && (
+            <div className="mt-3 space-y-1 border-t border-gray-100 pt-3">
+              <p className="text-xs font-medium text-gray-500">Available offers</p>
+              {activeOffers.map((o) => {
+                const minAmt = Number(o.minOrderAmount) || 0;
+                const meetsMin = minAmt <= 0 || subtotal >= minAmt;
+                const shortfall = minAmt > 0 ? minAmt - subtotal : 0;
+                return (
+                  <div key={o.id} className="rounded border border-gray-100 bg-gray-50 px-2 py-1.5 text-sm">
+                    <div className="flex items-center justify-between">
+                      <span className="text-gray-700">{o.label}</span>
+                      {meetsMin ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (o.code) {
+                              setOfferInput(o.code);
+                              setOfferCode(o.code);
+                              setOfferId(null);
+                              setValidatedDiscount(null);
+                              setPromoError('');
+                            } else {
+                              setOfferId(o.id);
+                              setOfferCode('');
+                              setOfferInput('');
+                              setValidatedDiscount(null);
+                              setPromoError('');
+                            }
+                          }}
+                          className="font-medium text-primary-600"
+                        >
+                          Apply
+                        </button>
+                      ) : (
+                        <span className="text-xs font-medium text-gray-400">Min ₹{minAmt}</span>
                       )}
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
+                    {!meetsMin && shortfall > 0 && (
+                      <p className="mt-1 text-xs text-amber-700">Add ₹{Math.ceil(shortfall)} more to unlock</p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
 
         {(() => {
           if (appliedOffer || !activeOffers?.length) return null;
@@ -480,8 +576,12 @@ export default function CartPage() {
             </div>
             {appliedOffer && (
               <div className="flex justify-between text-green-600">
-                <span>Offer discount</span>
-                <span>Applied at checkout</span>
+                <span>{validatedDiscount?.label ?? appliedOffer.label}</span>
+                <span>
+                  {validatedDiscount?.discountAmount > 0
+                    ? `- ₹${validatedDiscount.discountAmount}`
+                    : 'Applied at checkout'}
+                </span>
               </div>
             )}
             {orderType === 'delivery' && deliveryCharge > 0 && (
@@ -506,7 +606,11 @@ export default function CartPage() {
             <div className="border-t border-gray-200 pt-3">
               <div className="flex justify-between text-lg font-bold text-gray-900">
                 <span>To pay</span>
-                <span>₹{displayTotal.toFixed(0)}{appliedOffer ? ' (before offer)' : ''}</span>
+                <span>
+                  {validatedDiscount?.discountAmount > 0
+                    ? `₹${Math.max(0, displayTotal - validatedDiscount.discountAmount).toFixed(0)}`
+                    : `₹${displayTotal.toFixed(0)}${appliedOffer && !validatedDiscount ? ' (before offer)' : ''}`}
+                </span>
               </div>
             </div>
           </div>

@@ -266,7 +266,7 @@ describe('SettleSheet — OFFERS block (cart mode)', () => {
 });
 
 describe('SettleSheet — OFFERS block (session mode)', () => {
-  it('session mode: selecting offer and settling POSTs via /tables/:id/manual-discount with replaceOffer', async () => {
+  it('session mode: selecting offer and settling sends offerId directly to /bill-done (server-side resolution)', async () => {
     const onSettled = vi.fn();
     render(<SettleSheet {...sessionProps} onSettled={onSettled} />);
 
@@ -278,11 +278,18 @@ describe('SettleSheet — OFFERS block (session mode)', () => {
     fireEvent.click(screen.getByRole('button', { name: /settle & print bill/i }));
 
     await waitFor(() => {
+      // Should NOT call /manual-discount — offer goes directly to bill-done
       const discountCall = axios.post.mock.calls.find((c) =>
         c[0].includes('/manual-discount')
       );
-      expect(discountCall).toBeTruthy();
-      expect(discountCall[1]).toMatchObject({ replaceOffer: true, type: 'fixed', reason: 'manager_discretion' });
+      expect(discountCall).toBeUndefined();
+
+      // Should call bill-done with offerId in the body
+      const billDoneCall = axios.post.mock.calls.find((c) =>
+        c[0].includes('/bill-done')
+      );
+      expect(billDoneCall).toBeTruthy();
+      expect(billDoneCall[1]).toMatchObject({ offerId: 'of1' });
     });
   });
 

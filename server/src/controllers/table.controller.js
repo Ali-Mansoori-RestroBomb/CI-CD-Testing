@@ -25,6 +25,9 @@ import {
   previewRedeem,
   commitRedeem,
 } from '../services/loyalty.service.js';
+import { resolveAppliedOffer } from '../services/offer.service.js';
+import { recordRedemption } from '../services/offerRedemption.service.js';
+import Offer from '../models/Offer.js';
 
 const SESSION_ORDER_TYPES = ['dine_in', 'counter'];
 const SPLIT_PAYMENT_METHODS = ['cash', 'upi', 'card', 'online', 'manual'];
@@ -898,6 +901,62 @@ export async function markBillDone(req, res, next) {
     const restaurantRow = await Restaurant.findById(restaurantId).select('settings plan').lean();
     const gstRate = restaurantRow?.settings?.gstRatePercent;
 
+    // ---------- Offer on settle (before bill compute) ----------
+    const offerIdBill = req.body?.offerId || null;
+    const offerCodeBill = req.body?.offerCode || null;
+    const manualDiscountBill = req.body?.manualDiscount || null;
+    const loyaltyPointsCheck = req.body?.loyaltyRedeemPoints != null
+      ? Math.floor(Number(req.body.loyaltyRedeemPoints))
+      : 0;
+
+    // Mutual exclusivity: offer + other discount type → 400 (mirrors counter guard).
+    if ((offerIdBill || offerCodeBill) && (manualDiscountBill || loyaltyPointsCheck > 0)) {
+      return res.status(400).json({ error: 'Only one discount can be applied' });
+    }
+
+    let billAppliedOffer = undefined;
+    let billOfferDiscountAmount = 0;
+    if (offerIdBill || (offerCodeBill && String(offerCodeBill).trim())) {
+      // Build item list across all session orders for resolveAppliedOffer.
+      const sessionSubtotal = ordersRawSubtotal(orders);
+      const sessionItems = orders.flatMap((o) =>
+        (o.items || []).map((it) => ({
+          menuItemId: it.menuItemId,
+          price: Number(it.price) || 0,
+          quantity: Number(it.quantity) || 0,
+        }))
+      );
+      try {
+        ({ appliedOffer: billAppliedOffer, discountAmount: billOfferDiscountAmount } = await resolveAppliedOffer({
+          restaurantId,
+          offerId: offerIdBill,
+          offerCode: offerCodeBill,
+          items: sessionItems,
+          subtotal: sessionSubtotal,
+        }));
+      } catch (err) {
+        if (err.status === 400) {
+          return res.status(400).json({
+            error: err.message,
+            ...(err.missingComboItems && { missingComboItems: err.missingComboItems }),
+          });
+        }
+        throw err;
+      }
+      // Apply via the session-level manualDiscount (replacedOffer:true) mechanism.
+      // This makes computeSessionBill subtract it ONCE, session-wide, rather than
+      // per-order via cappedOfferDiscountForOrder (which would multiply with N orders).
+      sessionDoc.manualDiscount = {
+        name: billAppliedOffer.label,
+        type: 'fixed',
+        discountType: 'fixed',
+        value: billOfferDiscountAmount,
+        amount: billOfferDiscountAmount,
+        replacedOffer: true,
+      };
+    }
+    // ---------- End offer on settle ----------
+
     // ---------- Loyalty redeem (before bill compute) ----------
     const loyaltyEnabledBill =
       restaurantRow?.settings?.loyalty?.enabled === true &&
@@ -979,6 +1038,20 @@ export async function markBillDone(req, res, next) {
     sessionDoc.endedAt = now;
     sessionDoc.closedBy = closedBy;
     await sessionDoc.save();
+
+    // ---------- Offer post-save: bump usageCount + record redemption ----------
+    if (billAppliedOffer?.offerId) {
+      Offer.updateOne({ _id: billAppliedOffer.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
+      recordRedemption({
+        restaurantId,
+        offer: billAppliedOffer,
+        orderId: orders[0]?._id,
+        sessionId: sessionDoc._id,
+        source: 'session',
+        customerPhone: sessionDoc.customerPhone,
+      }).catch(() => {});
+    }
+    // ---------- End offer post-save ----------
 
     // ---------- Loyalty post-save: commit redeem then earn ----------
     if (loyaltyEnabledBill) {
@@ -1079,7 +1152,7 @@ export async function markBillDone(req, res, next) {
       console.error('[markBillDone] auto-print failed (settle already committed):', printErr.message);
     }
 
-    res.json({ success: true, session: sessionDoc, message: 'Bill marked paid; table is free.' });
+    res.json({ success: true, session: sessionDoc, grandTotal, message: 'Bill marked paid; table is free.' });
   } catch (err) {
     next(err);
   }

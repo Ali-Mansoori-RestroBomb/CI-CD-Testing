@@ -15,6 +15,7 @@ import EmptyState from '../../components/ui/EmptyState.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import { IconMenu, IconDocument } from '../../components/icons/index.jsx';
 import { getLabels } from '../../utils/labels.js';
+import { resolveZonePrice } from '../../utils/zonePrice.js';
 import ItemMappingWizard from '../../components/aggregator/ItemMappingWizard.jsx';
 import AddonsEditor from '../../components/owner/AddonsEditor.jsx';
 
@@ -105,6 +106,8 @@ export default function MenuManager() {
     dailyStock: '',
     isCombo: false,
     comboItems: [],
+    zonePricingMode: 'inherit',
+    itemZonePriceAc: '',
   });
   const [uploadingImage, setUploadingImage] = useState(false);
   const [categories, setCategories] = useState([]);
@@ -265,6 +268,8 @@ export default function MenuManager() {
       dailyStock: '',
       isCombo: false,
       comboItems: [],
+      zonePricingMode: 'inherit',
+      itemZonePriceAc: '',
     });
     setEditingId(null);
     setShowForm(false);
@@ -278,15 +283,15 @@ export default function MenuManager() {
       ...p,
       variantType: t.variantType,
       priceVariants: t.variants.length
-        ? t.variants.map((v) => ({ key: v.key, label: v.label, price: '' }))
-        : p.priceVariants.length ? p.priceVariants : [{ key: 'default', label: 'Default', price: '' }],
+        ? t.variants.map((v) => ({ key: v.key, label: v.label, price: '', zonePriceAc: '' }))
+        : p.priceVariants.length ? p.priceVariants : [{ key: 'default', label: 'Default', price: '', zonePriceAc: '' }],
     }));
   };
   const addPriceVariant = () => {
     setForm((p) => ({
       ...p,
       variantType: 'portion',
-      priceVariants: [...p.priceVariants, { key: '', label: '', price: '' }],
+      priceVariants: [...p.priceVariants, { key: '', label: '', price: '', zonePriceAc: '' }],
     }));
   };
   const updatePriceVariant = (index, field, value) => {
@@ -376,12 +381,33 @@ export default function MenuManager() {
     setError('');
     let price = Number(form.price) || 0;
     let priceVariants = undefined;
+    const zonePricingMode = form.zonePricingMode || 'inherit';
     if (usePriceVariants && form.priceVariants.length > 0) {
       priceVariants = form.priceVariants
-        .map((v) => ({ key: String(v.key).trim() || 'default', label: String(v.label).trim() || v.key, price: Number(v.price) || 0 }))
+        .map((v) => {
+          const base = {
+            key: String(v.key).trim() || 'default',
+            label: String(v.label).trim() || v.key,
+            price: Number(v.price) || 0,
+          };
+          // Attach per-variant AC zone price when mode is explicit and value is provided
+          if (zonePricingMode === 'explicit' && v.zonePriceAc !== '' && v.zonePriceAc != null) {
+            const acPrice = Number(v.zonePriceAc);
+            if (!isNaN(acPrice)) base.zonePrices = [{ zone: 'ac', price: acPrice }];
+          }
+          return base;
+        })
         .filter((v) => v.key && v.label);
       if (priceVariants.length > 0) price = priceVariants[0].price;
     }
+
+    // Item-level AC zone price (for no-size items, explicit mode)
+    let itemZonePrices = undefined;
+    if (zonePricingMode === 'explicit' && !usePriceVariants && form.itemZonePriceAc !== '' && form.itemZonePriceAc != null) {
+      const acPrice = Number(form.itemZonePriceAc);
+      if (!isNaN(acPrice)) itemZonePrices = [{ zone: 'ac', price: acPrice }];
+    }
+
     const payload = {
       ...form,
       price,
@@ -422,6 +448,10 @@ export default function MenuManager() {
       availableInSlots: Array.isArray(form.availableInSlots) && form.availableInSlots.length > 0 ? form.availableInSlots : undefined,
       stockTrackingEnabled: !!form.stockTrackingEnabled,
       dailyStock: form.stockTrackingEnabled ? (Number(form.dailyStock) || 0) : 0,
+      // Zone pricing fields
+      zonePricingMode,
+      zonePrices: itemZonePrices,
+      itemZonePriceAc: undefined, // strip local form field from API payload
     };
     if (canFixedCombo && form.isCombo) {
       payload.isCombo = true;
@@ -514,8 +544,15 @@ export default function MenuManager() {
       courseOrder: item.courseOrder ?? 3,
       stationName: item.stationName || '',
       priceVariants: Array.isArray(item.priceVariants) && item.priceVariants.length > 0
-        ? item.priceVariants.map((v) => ({ key: v.key, label: v.label, price: v.price }))
+        ? item.priceVariants.map((v) => ({
+            key: v.key,
+            label: v.label,
+            price: v.price,
+            zonePriceAc: v.zonePrices?.find((z) => z.zone === 'ac')?.price ?? '',
+          }))
         : [],
+      zonePricingMode: item.zonePricingMode || 'inherit',
+      itemZonePriceAc: item.zonePrices?.find((z) => z.zone === 'ac')?.price ?? '',
       variantType: item.variantType || '',
       ingredients: item.ingredients || '',
       allergens: Array.isArray(item.allergens) ? item.allergens.join(', ') : (item.allergens || ''),
@@ -576,8 +613,15 @@ export default function MenuManager() {
       courseOrder: item.courseOrder ?? 3,
       stationName: item.stationName || '',
       priceVariants: Array.isArray(item.priceVariants) && item.priceVariants.length > 0
-        ? item.priceVariants.map((v) => ({ key: v.key, label: v.label, price: v.price }))
+        ? item.priceVariants.map((v) => ({
+            key: v.key,
+            label: v.label,
+            price: v.price,
+            zonePriceAc: v.zonePrices?.find((z) => z.zone === 'ac')?.price ?? '',
+          }))
         : [],
+      zonePricingMode: item.zonePricingMode || 'inherit',
+      itemZonePriceAc: item.zonePrices?.find((z) => z.zone === 'ac')?.price ?? '',
       variantType: item.variantType || '',
       ingredients: item.ingredients || '',
       allergens: Array.isArray(item.allergens) ? item.allergens.join(', ') : (item.allergens || ''),
@@ -979,9 +1023,9 @@ export default function MenuManager() {
                       ))}
                   </div>
 
-                  {/* Size rows — label + price only; key is auto-derived */}
+                  {/* Size rows — label + Non-AC price + optional AC column */}
                   {form.priceVariants.map((v, i) => (
-                    <div key={i} className="flex items-center gap-2">
+                    <div key={i} className="flex flex-wrap items-center gap-2">
                       <input
                         type="text"
                         aria-label="Size label"
@@ -994,12 +1038,34 @@ export default function MenuManager() {
                       <input
                         type="number"
                         step="0.01"
-                        aria-label="Size price"
-                        placeholder="Price"
+                        aria-label={form.zonePricingMode === 'explicit' ? 'Non-AC price' : 'Size price'}
+                        placeholder={form.zonePricingMode === 'explicit' ? 'Non-AC' : 'Price'}
                         value={v.price}
                         onChange={(e) => updatePriceVariant(i, 'price', e.target.value)}
                         className="w-20 rounded-lg border border-gray-300 px-2.5 py-1.5 text-sm text-gray-900 focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
                       />
+                      {/* AC price column — explicit mode */}
+                      {form.zonePricingMode === 'explicit' && (
+                        <>
+                          <span className="shrink-0 text-xs font-semibold text-primary-600">AC ₹</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            aria-label={`AC price for ${v.label || `size ${i + 1}`}`}
+                            placeholder="AC price"
+                            value={v.zonePriceAc || ''}
+                            onChange={(e) => updatePriceVariant(i, 'zonePriceAc', e.target.value)}
+                            className="w-20 rounded-lg border border-primary-300 px-2.5 py-1.5 text-sm text-gray-900 focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+                          />
+                        </>
+                      )}
+                      {/* Auto mode computed AC hint */}
+                      {form.zonePricingMode === 'inherit' && restaurant?.settings?.zonePricing?.ac && Number(v.price) > 0 && (
+                        <span className="shrink-0 text-xs text-gray-500">
+                          AC: ₹{resolveZonePrice({ price: Number(v.price) }, { zone: 'ac', mode: 'inherit', globalZoneCfg: restaurant.settings.zonePricing })}
+                        </span>
+                      )}
                       <button
                         type="button"
                         aria-label={`Remove size ${v.label || i + 1}`}
@@ -1026,6 +1092,96 @@ export default function MenuManager() {
                 </div>
               )}
             </div>
+
+            {/* AC Pricing — compact zone pricing mode control */}
+            <div className="rounded-xl border border-gray-200 bg-surface-50 p-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-gray-900">
+                    AC pricing
+                    <span className="ml-1 text-xs font-normal text-gray-400">· dine-in AC tables only</span>
+                  </p>
+                  {form.zonePricingMode === 'inherit' && !restaurant?.settings?.zonePricing?.ac && (
+                    <p className="mt-0.5 text-xs text-gray-400">
+                      Auto applies the global AC markup — set one in Settings to activate.
+                    </p>
+                  )}
+                  {form.zonePricingMode === 'inherit' && restaurant?.settings?.zonePricing?.ac && (
+                    <p className="mt-0.5 text-xs text-gray-500">
+                      Global markup:{' '}
+                      {restaurant.settings.zonePricing.ac.type === 'percent'
+                        ? `+${restaurant.settings.zonePricing.ac.value}%`
+                        : `+₹${restaurant.settings.zonePricing.ac.value}`}
+                    </p>
+                  )}
+                  {form.zonePricingMode === 'explicit' && (
+                    <p className="mt-0.5 text-xs text-gray-500">
+                      Enter an AC price for each size{usePriceVariants ? '' : ' below'}. Non-AC = base price.
+                    </p>
+                  )}
+                  {form.zonePricingMode === 'none' && (
+                    <p className="mt-0.5 text-xs text-gray-400">No AC surcharge — same price in all zones.</p>
+                  )}
+                </div>
+                {/* Segmented mode selector */}
+                <div
+                  className="flex shrink-0 overflow-hidden rounded-lg border border-gray-300 bg-white text-xs font-semibold"
+                  role="group"
+                  aria-label="AC pricing mode"
+                >
+                  {[['inherit', 'Auto'], ['explicit', 'Custom'], ['none', 'None']].map(([mode, label], idx) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-label={`AC pricing ${label}`}
+                      aria-pressed={form.zonePricingMode === mode}
+                      onClick={() => setForm((p) => ({ ...p, zonePricingMode: mode }))}
+                      className={`px-3 py-1.5 transition-colors ${
+                        form.zonePricingMode === mode
+                          ? 'bg-primary-500 text-white'
+                          : 'text-gray-600 hover:bg-primary-50 hover:text-primary-700'
+                      }${idx > 0 ? ' border-l border-gray-300' : ''}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Custom mode + no sizes: item-level AC price field */}
+              {form.zonePricingMode === 'explicit' && !usePriceVariants && (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <label className="shrink-0 text-xs font-medium text-gray-600" htmlFor="item-zone-ac-price">
+                    AC price (₹)
+                  </label>
+                  <input
+                    id="item-zone-ac-price"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    aria-label="AC price for this item"
+                    placeholder="AC price"
+                    value={form.itemZonePriceAc}
+                    onChange={(e) => setForm((p) => ({ ...p, itemZonePriceAc: e.target.value }))}
+                    className="w-28 rounded-lg border border-primary-300 px-2.5 py-1.5 text-sm text-gray-900 focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+                  />
+                  {Number(form.price) > 0 && (
+                    <span className="text-xs text-gray-500">Non-AC = ₹{form.price}</span>
+                  )}
+                </div>
+              )}
+
+              {/* Auto mode + no sizes: computed AC price hint */}
+              {form.zonePricingMode === 'inherit' && !usePriceVariants && restaurant?.settings?.zonePricing?.ac && Number(form.price) > 0 && (
+                <p className="mt-2 text-xs text-gray-600">
+                  AC price for this item:{' '}
+                  <span className="font-semibold text-primary-700">
+                    ₹{resolveZonePrice({ price: Number(form.price) }, { zone: 'ac', mode: 'inherit', globalZoneCfg: restaurant.settings.zonePricing })}
+                  </span>
+                </p>
+              )}
+            </div>
+
             <div>
               <label className="mb-1 block text-sm font-medium text-gray-700">Image</label>
               <div className="flex items-center gap-3">

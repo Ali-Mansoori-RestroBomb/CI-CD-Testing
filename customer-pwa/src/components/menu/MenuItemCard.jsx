@@ -38,6 +38,7 @@ function PencilIcon({ className = 'h-4 w-4' }) {
 export default function MenuItemCard({
   item,
   effectivePrice,
+  basePrice,
   cartQty,
   instructions,
   showVariantSelector,
@@ -268,14 +269,37 @@ export default function MenuItemCard({
             </>
           ) : (
             <>
-              <p className="mt-1 font-semibold text-gray-900">
-                ₹{effectivePrice}
-                {item.priceVariants?.length > 0 && tablePriceZone === 'ac' && <span className="text-xs text-gray-500"> (AC)</span>}
-                {item.priceVariants?.length > 0 && tablePriceZone === 'non_ac' && <span className="text-xs text-gray-500"> (Non-AC)</span>}
-                {item.isCombo && Number(item.comboSavings) > 0 && (
-                  <span className="ml-2 text-xs font-semibold text-green-600">Save ₹{item.comboSavings}</span>
-                )}
-              </p>
+              {/* Price: show base struck-through + offerPrice when active */}
+              {(() => {
+                const hasOffer = basePrice != null && basePrice > effectivePrice;
+                return (
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    {hasOffer ? (
+                      <>
+                        <span className="line-through text-sm text-gray-400 font-medium">₹{basePrice}</span>
+                        <span className="font-bold text-orange-600">₹{effectivePrice}</span>
+                        {/* Happy-hour tag — inline SVG */}
+                        <span className="inline-flex items-center gap-0.5 rounded bg-orange-100 px-1.5 py-0.5 text-xs font-semibold text-orange-700">
+                          <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                            <path d="M20.59 13.41 13.42 20.6a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z" />
+                            <circle cx="7" cy="7" r="1.5" />
+                          </svg>
+                          offer
+                        </span>
+                      </>
+                    ) : (
+                      <span className="font-semibold text-gray-900">
+                        ₹{effectivePrice}
+                        {item.priceVariants?.length > 0 && tablePriceZone === 'ac' && <span className="text-xs text-gray-500"> (AC)</span>}
+                        {item.priceVariants?.length > 0 && tablePriceZone === 'non_ac' && <span className="text-xs text-gray-500"> (Non-AC)</span>}
+                        {item.isCombo && Number(item.comboSavings) > 0 && (
+                          <span className="ml-2 text-xs font-semibold text-green-600">Save ₹{item.comboSavings}</span>
+                        )}
+                      </span>
+                    )}
+                  </div>
+                );
+              })()}
               {item.priceVariants?.length > 0 && showVariantSelector && (
                 <div className="mt-2">
                   <p className="text-xs font-medium text-gray-600">Choose option:</p>

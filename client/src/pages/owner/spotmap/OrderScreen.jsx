@@ -10,7 +10,6 @@
 //   • Single primary CTA (Punch, blue-600); Hold is visually subordinate (white/border)
 //   • Keycap badges rendered (behaviour wired in E4)
 //   • Veg dot: green-500 circle on card top-right when isVeg
-//   • OFFER badge: amber on card top-right (replaces veg dot when offer)
 //   • Qty badge: blue-600 pill overlaying card top-right when qty > 0
 //   • Shortcut hint bar (dark monospace strip at bottom of item pane)
 // E9 — Responsive pass (ui-ux-pro-max §5 Layout & Responsive):
@@ -29,7 +28,9 @@ import {
   StarIcon,
 } from './spotIcons.jsx';
 import SettleSheet from './SettleSheet.jsx';
+import ItemPickerSheet from './ItemPickerSheet.jsx';
 import { evaluateOffers } from './offerEligibility.js';
+import { resolveZonePrice } from '../../../utils/zonePrice.js';
 
 /* ── inline SVG helpers ──────────────────────────────────────────────── */
 function BackIcon({ className = 'w-4 h-4' }) {
@@ -142,6 +143,8 @@ export default function OrderScreen({
   const [showCartSheet, setShowCartSheet] = useState(false);
   // Offers: the selected offer _id (sent in punch payload as offerId)
   const [selectedOfferId, setSelectedOfferId] = useState(null);
+  // Item currently shown in the variant/modifier picker sheet (null = closed)
+  const [pickerItem, setPickerItem] = useState(null);
 
   /* ── refs ──────────────────────────────────────────────── */
   const searchRef = useRef(null);
@@ -153,12 +156,14 @@ export default function OrderScreen({
   const captureCustomer = restaurant?.settings?.fastPos?.captureCustomer !== false;
 
   // ── AC / non-AC zone pricing ─────────────────────────────
-  // Mirror the customer PWA (MenuPage.getEffectivePrice): the selected spot's
-  // isAc picks the matching priceVariant ('ac' / 'non_ac' | 'default'); falls
-  // back to the base price when the item has no variants or no zone applies
-  // (takeaway / counter). The server (createManualOrder) accepts any price that
-  // matches the base or a priceVariant, and records variantKey/variantLabel.
+  // Dual-path: new-model items (have zonePricingMode) use resolveZonePrice;
+  // legacy items (ac/non_ac priceVariant keys) use the existing key lookup.
+  // spotZone is binary ('ac' | null) for the new model.
+  // priceZone keeps 'non_ac' for backward-compat with legacy items.
+  const spotZone = target?.isAc === true ? 'ac' : null;
   const priceZone = target?.isAc === true ? 'ac' : target?.isAc === false ? 'non_ac' : null;
+  const globalZoneCfg = restaurant?.settings?.zonePricing;
+
   const menuById = useMemo(() => {
     const mp = new Map();
     (menu || []).forEach((m) => { if (m?._id != null) mp.set(m._id, m); });
@@ -166,9 +171,24 @@ export default function OrderScreen({
   }, [menu]);
   // Favorites/recents may arrive without priceVariants — resolve to the full menu item.
   const fullItem = (item) => (item?.priceVariants ? item : (item?._id != null && menuById.get(item._id)) || item);
-  const effectivePrice = (item) => {
+
+  /** Resolve zone price for one row (variant or item) using the new model. */
+  const resolveNew = (row, m) =>
+    resolveZonePrice(row, { zone: spotZone, mode: m.zonePricingMode, globalZoneCfg });
+
+  /** Zone-correct base price for an item (no offerPrice overlay). */
+  const _zoneBase = (item) => {
     const m = fullItem(item);
     const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
+
+    if (m?.zonePricingMode !== undefined) {
+      // New model: resolveZonePrice — use first size variant for the card preview
+      const isLegacyKeys = pv.some((v) => v?.key === 'ac' || v?.key === 'non_ac');
+      const row = (pv.length > 0 && !isLegacyKeys) ? pv[0] : m;
+      return resolveNew(row, m);
+    }
+
+    // Legacy key lookup
     if (!pv.length) return Number(m?.price) || 0;
     if (priceZone === 'ac') {
       const v = pv.find((x) => x?.key === 'ac');
@@ -180,6 +200,19 @@ export default function OrderScreen({
     }
     return Number(m?.price) || 0;
   };
+
+  const effectivePrice = (item) => {
+    const m = fullItem(item);
+    const base = _zoneBase(item);
+    // Apply offerPrice when it is set and strictly below the zone price
+    const op = m?.offerPrice != null ? Number(m.offerPrice) : null;
+    if (op != null && op < base) return op;
+    return base;
+  };
+
+  /** Returns the zone/base price BEFORE the happy-hour override — for strikethrough display. */
+  const baseDisplayPrice = (item) => _zoneBase(item);
+
   const zoneVariant = priceZone === 'ac' ? { key: 'ac', label: 'AC' }
     : priceZone === 'non_ac' ? { key: 'non_ac', label: 'Non-AC' }
     : null;
@@ -188,10 +221,9 @@ export default function OrderScreen({
     () => [
       'favorites',
       'all',
-      ...(offers?.length ? ['offers'] : []),
       ...Array.from(new Set((menu || []).map((m) => m.category).filter(Boolean))),
     ],
-    [menu, offers]
+    [menu]
   );
 
   const shown = useMemo(() => {
@@ -290,7 +322,8 @@ export default function OrderScreen({
   }, []);
 
   /* ── cart helpers ──────────────────────────────────────── */
-  const qtyOf = (id) => cart.find((c) => c.menuItemId === id)?.quantity || 0;
+  // Aggregate quantity across all cart lines (simple + picker) for the same item
+  const qtyOf = (id) => cart.filter((c) => c.menuItemId === id).reduce((s, c) => s + c.quantity, 0);
 
   const add = (item) =>
     setCart((c) => {
@@ -323,8 +356,68 @@ export default function OrderScreen({
       )
     );
 
+  /** Increment a picker line by its unique lineId. */
+  const incByLineId = (lineId) =>
+    setCart((c) => c.map((x) => x.lineId === lineId ? { ...x, quantity: x.quantity + 1 } : x));
+
+  /** Decrement/remove a picker line by its unique lineId. */
+  const decByLineId = (lineId) =>
+    setCart((c) =>
+      c.flatMap((x) =>
+        x.lineId === lineId
+          ? x.quantity > 1 ? [{ ...x, quantity: x.quantity - 1 }] : []
+          : [x]
+      )
+    );
+
+  /**
+   * isZoneMenuItem — true when the item's variants are AC/non-AC zone-based.
+   * Handles both items with an explicit `variantType: 'zone'` and legacy items
+   * whose priceVariants use ac/non_ac keys without the field set.
+   * Mirrors the effectivePrice() zone-detection convention.
+   */
+  const isZoneMenuItem = (item) => {
+    const m = fullItem(item);
+    const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
+    return (
+      m?.variantType === 'zone' ||
+      (pv.length > 0 && pv.some((v) => v?.key === 'ac' || v?.key === 'non_ac'))
+    );
+  };
+
+  /**
+   * needsPicker — true when the item requires variant or modifier selection:
+   *   • non-zone priceVariants.length > 1  (portion/serving/custom picker)
+   *   • any modifierGroups present          (add-on picker)
+   * Zone variants (AC/non-AC) are auto-picked from spot.isAc — no picker shown.
+   */
+  const needsPicker = (item) => {
+    const m = fullItem(item);
+    const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
+    const mg = Array.isArray(m?.modifierGroups) ? m.modifierGroups : [];
+    return mg.length > 0 || (pv.length > 1 && !isZoneMenuItem(m));
+  };
+
+  /** Push a picker line (no merge — each Add from picker is its own line). */
+  const addPickedLine = (line) => setCart((c) => [...c, line]);
+
+  /**
+   * Route item tap: open picker when needed, otherwise direct-add (merge by menuItemId).
+   * Zone items with no modifiers bypass the picker and use the existing zone auto-add.
+   * Combo offer items are added via the direct `add()` call (not through here).
+   */
+  const handleItemTap = (item) => {
+    const m = fullItem(item);
+    if (needsPicker(m)) {
+      setPickerItem(m);
+    } else {
+      add(item);
+    }
+  };
+
   /* ── charge helpers ────────────────────────────────────── */
-  const itemsTotal = cart.reduce((s, c) => s + c.price * c.quantity, 0);
+  // Per-unit cost includes modifier add-ons chosen in the picker
+  const itemsTotal = cart.reduce((s, c) => s + (c.price + (c.modifierTotal || 0)) * c.quantity, 0);
   const chargesTotal = charges.reduce((s, c) => s + (Number(c.amount) || 0), 0);
   const total = itemsTotal + chargesTotal;
 
@@ -334,7 +427,10 @@ export default function OrderScreen({
       (offers?.length
         ? evaluateOffers(
             offers,
-            cart.map((c) => ({ menuItemId: c.menuItemId, price: c.price, quantity: c.quantity })),
+            // Include add-on total in the per-unit price so scoped-offer preview
+            // computes applicableSubtotal correctly. PUNCH payload still sends bare
+            // variant price; only this preview map is add-on-inclusive.
+            cart.map((c) => ({ menuItemId: c.menuItemId, price: c.price + (c.modifierTotal || 0), quantity: c.quantity })),
             itemsTotal
           )
         : []),
@@ -345,6 +441,10 @@ export default function OrderScreen({
   const selectedOfferRow = selectedOfferId
     ? evaluatedOffers.find((r) => r.offerId === selectedOfferId) || null
     : null;
+  // Net total shown in the cart footer = gross minus the selected offer's discount.
+  // (The gross `total` is still passed to SettleSheet, which re-applies the offer itself.)
+  const offerDiscount = selectedOfferRow?.discountPreview || 0;
+  const netTotal = Math.max(0, total - offerDiscount);
 
   function addPresetCharge(p) {
     const amount =
@@ -382,8 +482,19 @@ export default function OrderScreen({
         items: cart.map((c) => ({
           menuItemId: c.menuItemId,
           quantity: c.quantity,
+          // Server contract: send variant price ONLY (not modifier-inclusive).
+          // Server re-resolves selectedModifiers and adds modifier total itself.
           price: c.price,
           ...(c.variantKey ? { variantKey: c.variantKey, variantLabel: c.variantLabel } : {}),
+          // Strip display-only fields (label, priceAdjust) — server resolves them
+          ...(c.selectedModifiers?.length
+            ? {
+                selectedModifiers: c.selectedModifiers.map((m) => ({
+                  modifierGroupId: m.modifierGroupId,
+                  optionId: m.optionId,
+                })),
+              }
+            : {}),
         })),
       };
       // A Takeaway order is never tied to a spot — even if a spot was tapped, the
@@ -457,7 +568,8 @@ export default function OrderScreen({
   // latest closures. add()/punch() close over fresh cart/customerName/etc. on
   // every render; by writing them here (after definition) the effect registered
   // once with [] deps will pick them up without a stale-closure bug.
-  handlersRef.current = { shown, add, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites };
+  // Use handleItemTap as `add` so keyboard shortcuts 1-9 open the picker when needed
+  handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites };
 
   /* ── render ────────────────────────────────────────────── */
   const showToggle = fastOrderMode === 'both';
@@ -513,22 +625,93 @@ export default function OrderScreen({
         </div>
       )}
 
-      {/* ── Offers strip ── */}
-      {offers && offers.length > 0 && (
-        <div className="flex items-center gap-2 px-3.5 py-2 bg-amber-50 border-b border-amber-200 overflow-x-auto whitespace-nowrap shrink-0">
-          <span className="flex items-center gap-1.5 text-amber-700 text-xs font-black shrink-0">
-            <TagIcon className="w-3.5 h-3.5" />
-            Offers:
-          </span>
-          {offers.map((o, i) => (
-            <span
-              key={i}
-              className="flex-none bg-white border border-amber-300 text-amber-900 rounded-full px-3 py-1 text-xs font-black"
-            >
-              {o.name}
-              {o.description ? ` · ${o.description}` : ''}
+      {/* ── Prominent offers row — tappable pills above the category bar ── */}
+      {evaluatedOffers.length > 0 && (
+        <div
+          data-testid="offers-row"
+          className="shrink-0 bg-white border-b border-amber-200 overflow-x-auto"
+        >
+          <div className="flex items-center gap-2 px-3.5 py-2 whitespace-nowrap">
+            {/* Section label */}
+            <span className="flex items-center gap-1.5 text-amber-700 text-xs font-black shrink-0">
+              <TagIcon className="w-3.5 h-3.5" />
             </span>
-          ))}
+            {evaluatedOffers.map((row) => {
+              const isSelected = selectedOfferId === row.offerId;
+              const isCombo = row.type === 'combo';
+              // Eligible → tappable. Combo active (in-window) → tappable (tapping adds items).
+              // Non-combo: tappable only when eligible. Inactive (window closed / limit hit) → disabled.
+              const tappable = isCombo ? row.active : row.eligible;
+              // Show "Add ₹X more" for min-order shortfall; "Tap to build" for combo; "Saves ₹X" for eligible
+              const stateLabel = row.eligible
+                ? row.discountPreview > 0 ? `Saves ₹${row.discountPreview}` : 'Applied'
+                : isCombo && row.active
+                ? 'Tap to build'
+                : row.active
+                ? row.reason // e.g. "Add ₹X more"
+                : null; // inactive → no state label (will be disabled/dimmed)
+
+              return (
+                <button
+                  key={row.offerId}
+                  disabled={!tappable}
+                  aria-pressed={isSelected}
+                  aria-label={row.label}
+                  onClick={() => {
+                    if (!tappable) return;
+                    if (isCombo && !isSelected) {
+                      // Combo: add each comboItem × qty, then select
+                      const offerDef = (offers || []).find((o) => o._id === row.offerId);
+                      if (offerDef?.comboItems?.length) {
+                        offerDef.comboItems.forEach((ci) => {
+                          const item = (menu || []).find((m) => String(m._id) === String(ci.itemId));
+                          if (item) {
+                            const qty = ci.qty || 1;
+                            for (let q = 0; q < qty; q++) add(item);
+                          }
+                        });
+                      }
+                    }
+                    setSelectedOfferId(isSelected ? null : row.offerId);
+                  }}
+                  className={`inline-flex items-center gap-1.5 shrink-0 rounded-full border px-3 py-1.5 text-[12px] font-black transition-all leading-none ${
+                    !tappable
+                      ? 'opacity-40 bg-slate-50 border-slate-200 text-slate-500 cursor-default'
+                      : isSelected
+                      ? 'bg-amber-500 border-amber-500 text-white shadow-md'
+                      : row.eligible
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                      : 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                  }`}
+                  style={{ minHeight: 32 }}
+                >
+                  {/* Offer tag icon */}
+                  <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                    <path d="M20.59 13.41 13.42 20.6a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z" />
+                    <circle cx="7" cy="7" r="1.5" />
+                  </svg>
+                  {/* Label */}
+                  <span>{row.label}</span>
+                  {/* State badge */}
+                  {stateLabel && (
+                    <span className={`ml-1 rounded-md px-1.5 py-0.5 text-[10px] font-black ${
+                      row.eligible
+                        ? isSelected
+                          ? 'bg-white/25 text-white'
+                          : 'bg-emerald-500 text-white'
+                        : 'bg-amber-100 text-amber-700'
+                    }`}>
+                      {stateLabel}
+                    </span>
+                  )}
+                  {/* Deselect indicator when selected */}
+                  {isSelected && (
+                    <XIcon className="w-3 h-3 shrink-0 ml-0.5 opacity-70" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -548,8 +731,6 @@ export default function OrderScreen({
                 const colour =
                   c === 'favorites' || c === 'all'
                     ? '#0f172a'
-                    : c === 'offers'
-                    ? '#d97706' /* amber-600 */
                     : catColour(c, categoryColors);
                 return (
                   <button
@@ -568,97 +749,16 @@ export default function OrderScreen({
                       ...(isActive ? { boxShadow: `0 0 0 2px #fff, 0 0 0 4px ${colour}` } : {}),
                     }}
                     aria-pressed={isActive}
-                    aria-label={c === 'offers' ? 'Offers' : undefined}
                   >
                     {c === 'favorites' && <StarIcon className="w-3.5 h-3.5" />}
-                    {c === 'offers' && <PercentIcon className="w-3.5 h-3.5" />}
-                    {c === 'favorites' ? 'Faves' : c === 'all' ? 'All' : c === 'offers' ? 'Offers' : c}
+                    {c === 'favorites' ? 'Faves' : c === 'all' ? 'All' : c}
                   </button>
                 );
               })}
             </div>
           </div>
 
-          {/* Offer cards — rendered instead of item grid when cat === 'offers' */}
-          {cat === 'offers' && !q.trim() && (
-            <div className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-2.5">
-              {evaluatedOffers.length === 0 && (
-                <div className="text-sm text-slate-400 py-8 text-center">No offers</div>
-              )}
-              {evaluatedOffers.map((row) => {
-                const isSelected = selectedOfferId === row.offerId;
-                const isCombo = row.type === 'combo';
-                // A combo is tappable whenever it is active (in-window) — tapping ADDS its
-                // items, which is what makes it eligible. Non-combo offers need eligibility.
-                const tappable = isCombo ? row.active : row.eligible;
-                return (
-                  <button
-                    key={row.offerId}
-                    onClick={() => {
-                      if (!tappable) return;
-                      if (isCombo && !isSelected) {
-                        // Combo: add each comboItem × qty, then select (only when
-                        // selecting — re-tapping to de-select must NOT re-add items)
-                        const offerDef = (offers || []).find((o) => o._id === row.offerId);
-                        if (offerDef?.comboItems?.length) {
-                          offerDef.comboItems.forEach((ci) => {
-                            const item = (menu || []).find((m) => String(m._id) === String(ci.itemId));
-                            if (item) {
-                              const qty = ci.qty || 1;
-                              for (let q = 0; q < qty; q++) add(item);
-                            }
-                          });
-                        }
-                      }
-                      setSelectedOfferId(isSelected ? null : row.offerId);
-                    }}
-                    disabled={!tappable}
-                    className={`w-full text-left rounded-xl border px-4 py-3 transition-all ${
-                      !tappable
-                        ? 'opacity-40 border-slate-200 bg-white cursor-default'
-                        : isSelected
-                        ? 'border-amber-500 bg-amber-50 shadow-md ring-2 ring-amber-400 ring-offset-1'
-                        : 'border-amber-200 bg-white hover:border-amber-400 hover:shadow-sm'
-                    }`}
-                    style={{ minHeight: 60 }}
-                    aria-pressed={isSelected}
-                    aria-label={row.label}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex-1 min-w-0">
-                        <div className="text-[14px] font-extrabold text-slate-900 leading-tight">
-                          {row.label}
-                        </div>
-                        {row.code && (
-                          <div className="text-[12px] text-amber-700 font-mono mt-0.5">{row.code}</div>
-                        )}
-                      </div>
-                      <div className="shrink-0 text-right">
-                        {row.eligible ? (
-                          <span className="inline-flex items-center gap-1 bg-emerald-100 text-emerald-700 rounded-lg px-2.5 py-1 text-[12px] font-black">
-                            {/* Rupee savings badge — inline SVG leaf/checkmark for elegance */}
-                            <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
-                              <polyline points="20 6 9 17 4 12" />
-                            </svg>
-                            {row.discountPreview > 0 ? `Saves ₹${row.discountPreview}` : 'Applied'}
-                          </span>
-                        ) : isCombo && row.active ? (
-                          <span className="inline-flex items-center gap-1 bg-amber-100 text-amber-700 rounded-lg px-2.5 py-1 text-[12px] font-black">
-                            Tap to add
-                          </span>
-                        ) : (
-                          <span className="text-[12px] text-slate-400 font-medium">{row.reason}</span>
-                        )}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
           {/* Item grid — 2 cols narrow → 3 md → 4 lg → 5 xl (more cols = squarer, denser tiles) */}
-          {(cat !== 'offers' || q.trim()) && (
           <div className="flex-1 min-h-0 overflow-y-auto p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 content-start items-start auto-rows-max">
             {shown.length === 0 && (
               <div className="col-span-2 md:col-span-3 lg:col-span-4 xl:col-span-5 text-sm text-slate-400 py-8 text-center">
@@ -668,19 +768,20 @@ export default function OrderScreen({
             {shown.map((m, idx) => {
               const qty = qtyOf(m._id);
               const colour = catColour(m.category, categoryColors);
-              const base = effectivePrice(m);
-              const hasOffer = !!(m.offerPrice && m.offerPrice < base);
+              const base = baseDisplayPrice(m);
+              const effective = effectivePrice(m);
+              const hasOffer = effective < base;
               return (
                 <button
                   key={m._id}
-                  onClick={() => add(m)}
+                  onClick={() => handleItemTap(m)}
                   className={`relative text-left bg-white rounded-xl overflow-hidden transition-all ${
                     qty
                       ? 'border-2 border-blue-600 shadow-md'
                       : 'border border-slate-200 hover:border-slate-300'
                   }`}
                   style={{ borderTopColor: colour, borderTopWidth: 4 }}
-                  aria-label={`${m.name} — ${rupee(m.offerPrice || base)}`}
+                  aria-label={`${m.name} — ${rupee(effective)}`}
                 >
                   {/* Fast-key keycap (E4 wires the handler; render-only here) */}
                   {idx < 9 && (
@@ -693,14 +794,10 @@ export default function OrderScreen({
                     </span>
                   )}
 
-                  {/* Qty badge OR offer badge OR veg dot — top-right */}
+                  {/* Qty badge OR veg dot — top-right */}
                   {qty > 0 ? (
                     <span className="absolute top-1.5 right-1.5 z-10 bg-blue-600 text-white rounded-full text-[11px] font-black min-w-[20px] h-5 flex items-center justify-center px-1">
                       {qty}
-                    </span>
-                  ) : hasOffer ? (
-                    <span className="absolute top-1.5 right-1.5 z-10 bg-amber-500 text-white rounded-[5px] text-[10px] font-black px-1.5 py-[3px]">
-                      OFFER
                     </span>
                   ) : m.isVeg ? (
                     <span
@@ -747,11 +844,19 @@ export default function OrderScreen({
                     <div className="text-[13px] font-extrabold text-slate-900 leading-tight line-clamp-1">
                       {m.name}
                     </div>
-                    <div className="text-[12px] text-slate-500 mt-0.5">
+                    <div className="text-[12px] text-slate-500 mt-0.5 flex items-center gap-1 flex-wrap">
                       {hasOffer ? (
                         <>
-                          <s className="text-slate-400">{rupee(base)}</s>{' '}
-                          <span className="font-black text-slate-800">{rupee(m.offerPrice)}</span>
+                          <span className="line-through text-slate-400 font-medium">{rupee(base)}</span>
+                          <span className="font-black text-orange-600">{rupee(effective)}</span>
+                          {/* Happy-hour tag — inline SVG tag icon */}
+                          <span className="inline-flex items-center gap-0.5 bg-orange-100 text-orange-700 rounded px-1 py-0.5 text-[10px] font-black leading-none">
+                            <svg className="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                              <path d="M20.59 13.41 13.42 20.6a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z" />
+                              <circle cx="7" cy="7" r="1.5" />
+                            </svg>
+                            offer
+                          </span>
                         </>
                       ) : (
                         <span className="font-black text-slate-800">{rupee(base)}</span>
@@ -762,7 +867,6 @@ export default function OrderScreen({
               );
             })}
           </div>
-          )}
 
           {/* Shortcut hint bar */}
           <div className="bg-slate-900 text-slate-300 px-3.5 py-1.5 text-[12px] flex gap-4 flex-wrap shrink-0" style={{ fontFamily: 'monospace' }}>
@@ -790,16 +894,24 @@ export default function OrderScreen({
             )}
             {cart.map((c) => (
               <div
-                key={c.menuItemId}
+                key={c.lineId ?? c.menuItemId}
                 className="flex items-center justify-between py-2 border-b border-slate-100"
               >
-                <div>
-                  <div className="text-[13px] font-bold text-slate-900">{c.name}</div>
-                  <div className="text-[12px] text-slate-400">{rupee(c.price)}</div>
+                <div className="min-w-0 flex-1 pr-2">
+                  <div className="text-[13px] font-bold text-slate-900 leading-snug">{c.name}</div>
+                  {c.variantLabel && (
+                    <div className="text-[11px] text-slate-500 font-medium leading-tight">{c.variantLabel}</div>
+                  )}
+                  {c.selectedModifiers?.length > 0 && (
+                    <div className="text-[11px] text-slate-400 truncate leading-tight">
+                      {c.selectedModifiers.map((m) => m.label).join(', ')}
+                    </div>
+                  )}
+                  <div className="text-[12px] text-slate-400">{rupee(c.price + (c.modifierTotal || 0))} each</div>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
-                    onClick={() => dec(c.menuItemId)}
+                    onClick={() => c.lineId ? decByLineId(c.lineId) : dec(c.menuItemId)}
                     className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center text-slate-700 hover:bg-slate-200"
                     aria-label={`Decrease ${c.name}`}
                   >
@@ -807,7 +919,7 @@ export default function OrderScreen({
                   </button>
                   <span className="text-[13px] font-black text-slate-900 w-4 text-center">{c.quantity}</span>
                   <button
-                    onClick={() => add({ _id: c.menuItemId, name: c.name, price: c.price })}
+                    onClick={() => c.lineId ? incByLineId(c.lineId) : add({ _id: c.menuItemId, name: c.name, price: c.price })}
                     className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center hover:bg-blue-700"
                     aria-label={`Increase ${c.name}`}
                   >
@@ -952,7 +1064,7 @@ export default function OrderScreen({
             {/* Total */}
             <div className="flex justify-between items-baseline mb-2.5">
               <span className="text-[13px] text-slate-500 font-medium">Total</span>
-              <span className="text-[19px] font-black text-slate-900">{rupee(total)}</span>
+              <span className="text-[19px] font-black text-slate-900">{rupee(netTotal)}</span>
             </div>
 
             {!target.tableId ? (
@@ -1041,7 +1153,7 @@ export default function OrderScreen({
       >
         <div className="flex-1 min-w-0">
           <span className="text-[13px] text-slate-500 font-medium">Total</span>
-          <span className="ml-2 text-[17px] font-black text-slate-900">{rupee(total)}</span>
+          <span className="ml-2 text-[17px] font-black text-slate-900">{rupee(netTotal)}</span>
           {cart.length > 0 && (
             <span className="ml-2 text-[12px] text-slate-400">{cart.length} item{cart.length !== 1 ? 's' : ''}</span>
           )}
@@ -1089,16 +1201,24 @@ export default function OrderScreen({
               )}
               {cart.map((c) => (
                 <div
-                  key={c.menuItemId}
+                  key={c.lineId ?? c.menuItemId}
                   className="flex items-center justify-between py-2 border-b border-slate-100"
                 >
-                  <div>
-                    <div className="text-[13px] font-bold text-slate-900">{c.name}</div>
-                    <div className="text-[12px] text-slate-400">{rupee(c.price)}</div>
+                  <div className="min-w-0 flex-1 pr-2">
+                    <div className="text-[13px] font-bold text-slate-900 leading-snug">{c.name}</div>
+                    {c.variantLabel && (
+                      <div className="text-[11px] text-slate-500 font-medium leading-tight">{c.variantLabel}</div>
+                    )}
+                    {c.selectedModifiers?.length > 0 && (
+                      <div className="text-[11px] text-slate-400 truncate leading-tight">
+                        {c.selectedModifiers.map((m) => m.label).join(', ')}
+                      </div>
+                    )}
+                    <div className="text-[12px] text-slate-400">{rupee(c.price + (c.modifierTotal || 0))} each</div>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
-                      onClick={() => dec(c.menuItemId)}
+                      onClick={() => c.lineId ? decByLineId(c.lineId) : dec(c.menuItemId)}
                       className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center text-slate-700 hover:bg-slate-200"
                       aria-label={`Decrease ${c.name}`}
                     >
@@ -1106,7 +1226,7 @@ export default function OrderScreen({
                     </button>
                     <span className="text-[13px] font-black text-slate-900 w-4 text-center">{c.quantity}</span>
                     <button
-                      onClick={() => add({ _id: c.menuItemId, name: c.name, price: c.price })}
+                      onClick={() => c.lineId ? incByLineId(c.lineId) : add({ _id: c.menuItemId, name: c.name, price: c.price })}
                       className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center hover:bg-blue-700"
                       aria-label={`Increase ${c.name}`}
                     >
@@ -1163,7 +1283,7 @@ export default function OrderScreen({
               )}
               <div className="flex justify-between items-baseline mb-2.5">
                 <span className="text-[13px] text-slate-500 font-medium">Total</span>
-                <span className="text-[19px] font-black text-slate-900">{rupee(total)}</span>
+                <span className="text-[19px] font-black text-slate-900">{rupee(netTotal)}</span>
               </div>
               {!target.tableId ? (
                 /* ── Counter footer (sheet) ── */
@@ -1247,7 +1367,7 @@ export default function OrderScreen({
           mode="cart"
           restaurantId={restaurantId}
           table={{ tableId: null, tableNumber: target.label || 'Counter' }}
-          lineItems={cart.map((c) => ({ name: c.name, quantity: c.quantity, price: c.price }))}
+          lineItems={cart.map((c) => ({ name: c.name, quantity: c.quantity, price: c.price + (c.modifierTotal || 0) }))}
           total={total}
           discounts={discounts}
           upiId={upiId}
@@ -1256,6 +1376,19 @@ export default function OrderScreen({
           primaryLabel="Pay & punch"
           onConfirm={payAndPunch}
           onClose={() => setShowSettleSheet(false)}
+        />
+      )}
+
+      {/* ── Variant + add-on picker sheet ── */}
+      {pickerItem && (
+        <ItemPickerSheet
+          item={pickerItem}
+          effectivePrice={effectivePrice(pickerItem)}
+          zoneVariant={isZoneMenuItem(pickerItem) ? zoneVariant : null}
+          spotZone={spotZone}
+          globalZoneCfg={globalZoneCfg}
+          onAdd={(line) => { addPickedLine(line); setPickerItem(null); }}
+          onClose={() => setPickerItem(null)}
         />
       )}
     </div>

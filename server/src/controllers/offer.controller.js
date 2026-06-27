@@ -1,6 +1,8 @@
 import Offer from '../models/Offer.js';
 import MenuItem from '../models/MenuItem.js';
 import { assertRestaurantAccess } from '../middleware/auth.middleware.js';
+import { isOfferLiveNow } from '../services/offerTiming.js';
+import { clearPriceOverrideCache } from '../services/offerPrice.service.js';
 
 export async function listOffers(req, res, next) {
   try {
@@ -13,7 +15,12 @@ export async function listOffers(req, res, next) {
       query.startAt = { $lte: now };
       query.endAt = { $gte: now };
     }
-    const offers = await Offer.find(query).sort({ startAt: -1 }).lean();
+    let offers = await Offer.find(query).sort({ startAt: -1 }).lean();
+    // If activeOnly, additionally filter out offers whose dailyWindow/days excludes right now
+    if (activeOnly === 'true') {
+      const now = new Date();
+      offers = offers.filter((o) => isOfferLiveNow(o, now));
+    }
     res.json({ offers });
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });
@@ -24,13 +31,13 @@ export async function listOffers(req, res, next) {
 export async function createOffer(req, res, next) {
   try {
     const restaurantId = assertRestaurantAccess(req, ['owner', 'manager']);
-    const { label, type, value, minOrderAmount, code, itemIds, startAt, endAt, maxUses, comboItems, comboPrice } = req.body;
+    const { label, type, value, minOrderAmount, code, itemIds, startAt, endAt, maxUses, comboItems, comboPrice, priceOverrides, dailyWindow, days } = req.body;
 
     if (!label || !type || !startAt || !endAt) {
       return res.status(400).json({ error: 'label, type, startAt, endAt required' });
     }
-    if (!['percentage', 'fixed', 'combo'].includes(type)) {
-      return res.status(400).json({ error: 'type must be percentage, fixed, or combo' });
+    if (!['percentage', 'fixed', 'combo', 'price_override'].includes(type)) {
+      return res.status(400).json({ error: 'type must be percentage, fixed, combo, or price_override' });
     }
 
     const offerData = {
@@ -46,7 +53,31 @@ export async function createOffer(req, res, next) {
       maxUses: maxUses != null ? Math.max(0, Number(maxUses)) : undefined,
     };
 
-    if (type === 'combo') {
+    if (dailyWindow && (dailyWindow.start != null || dailyWindow.end != null)) {
+      offerData.dailyWindow = { start: Number(dailyWindow.start), end: Number(dailyWindow.end) };
+    }
+    if (Array.isArray(days) && days.length) {
+      offerData.days = days.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
+    }
+
+    if (type === 'price_override') {
+      if (!Array.isArray(priceOverrides) || priceOverrides.length === 0) {
+        return res.status(400).json({ error: 'Price override needs at least one dish with a new price' });
+      }
+      for (const entry of priceOverrides) {
+        if (!entry.itemId) {
+          return res.status(400).json({ error: 'Price override needs at least one dish with a new price' });
+        }
+        const np = Number(entry.newPrice);
+        if (!Number.isFinite(np) || np < 0) {
+          return res.status(400).json({ error: 'Price override needs at least one dish with a new price' });
+        }
+      }
+      offerData.priceOverrides = priceOverrides.map((e) => ({
+        itemId:   e.itemId,
+        newPrice: Number(e.newPrice),
+      }));
+    } else if (type === 'combo') {
       if (!Array.isArray(comboItems) || comboItems.length < 2 || comboItems.length > 6) {
         return res.status(400).json({ error: 'combo requires 2–6 comboItems' });
       }
@@ -86,6 +117,7 @@ export async function createOffer(req, res, next) {
     }
 
     const offer = await Offer.create(offerData);
+    if (offer.type === 'price_override') clearPriceOverrideCache();
     res.status(201).json(offer);
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });
@@ -99,15 +131,34 @@ export async function updateOffer(req, res, next) {
     const { offerId } = req.params;
     const offer = await Offer.findOne({ _id: offerId, restaurantId });
     if (!offer) return res.status(404).json({ error: 'Offer not found' });
-    const { label, type, value, minOrderAmount, code, itemIds, startAt, endAt, isActive, maxUses, comboItems, comboPrice } = req.body;
+    const { label, type, value, minOrderAmount, code, itemIds, startAt, endAt, isActive, maxUses, comboItems, comboPrice, priceOverrides, dailyWindow, days } = req.body;
     if (label !== undefined) offer.label = String(label).trim().slice(0, 200);
     if (type !== undefined) {
-      if (!['percentage', 'fixed', 'combo'].includes(type)) {
-        return res.status(400).json({ error: 'type must be percentage, fixed, or combo' });
+      if (!['percentage', 'fixed', 'combo', 'price_override'].includes(type)) {
+        return res.status(400).json({ error: 'type must be percentage, fixed, combo, or price_override' });
       }
       offer.type = type;
     }
-    if (offer.type === 'combo') {
+    if (offer.type === 'price_override') {
+      if (priceOverrides !== undefined) {
+        if (!Array.isArray(priceOverrides) || priceOverrides.length === 0) {
+          return res.status(400).json({ error: 'Price override needs at least one dish with a new price' });
+        }
+        for (const entry of priceOverrides) {
+          if (!entry.itemId) {
+            return res.status(400).json({ error: 'Price override needs at least one dish with a new price' });
+          }
+          const np = Number(entry.newPrice);
+          if (!Number.isFinite(np) || np < 0) {
+            return res.status(400).json({ error: 'Price override needs at least one dish with a new price' });
+          }
+        }
+        offer.priceOverrides = priceOverrides.map((e) => ({
+          itemId:   e.itemId,
+          newPrice: Number(e.newPrice),
+        }));
+      }
+    } else if (offer.type === 'combo') {
       if (comboItems !== undefined) {
         if (!Array.isArray(comboItems) || comboItems.length < 2 || comboItems.length > 6) {
           return res.status(400).json({ error: 'combo requires 2–6 comboItems' });
@@ -156,7 +207,18 @@ export async function updateOffer(req, res, next) {
     if (endAt !== undefined) offer.endAt = new Date(endAt);
     if (isActive !== undefined) offer.isActive = !!isActive;
     if (maxUses !== undefined) offer.maxUses = maxUses != null ? Math.max(0, Number(maxUses)) : undefined;
+    if (dailyWindow !== undefined) {
+      offer.dailyWindow = (dailyWindow && (dailyWindow.start != null || dailyWindow.end != null))
+        ? { start: Number(dailyWindow.start), end: Number(dailyWindow.end) }
+        : undefined;
+    }
+    if (days !== undefined) {
+      offer.days = (Array.isArray(days) && days.length)
+        ? days.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+        : undefined;
+    }
     await offer.save();
+    if (offer.type === 'price_override') clearPriceOverrideCache();
     res.json(offer);
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });
@@ -170,6 +232,7 @@ export async function deleteOffer(req, res, next) {
     const { offerId } = req.params;
     const deleted = await Offer.findOneAndDelete({ _id: offerId, restaurantId });
     if (!deleted) return res.status(404).json({ error: 'Offer not found' });
+    if (deleted.type === 'price_override') clearPriceOverrideCache();
     res.status(204).send();
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });

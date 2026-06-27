@@ -289,4 +289,75 @@ describe('evaluateOffers', () => {
       expect(results[1].eligible).toBe(false);
     });
   });
+
+  describe('dailyWindow (IST time-of-day window)', () => {
+    // Happy-hour 16:00–18:00 IST = { start:960, end:1080 }
+    // 17:00 IST = 11:30 UTC: new Date('2026-01-15T11:30:00Z').getTime()
+    // 19:00 IST = 13:30 UTC: new Date('2026-01-15T13:30:00Z').getTime()
+
+    const HAPPY_HOUR_WINDOW = { start: 960, end: 1080 };
+
+    it('is active at 17:00 IST (inside happy-hour window)', () => {
+      const nowAt1700IST = new Date('2026-01-15T11:30:00Z').getTime();
+      const offers = [makeOffer({ dailyWindow: HAPPY_HOUR_WINDOW })];
+      const results = evaluateOffers(offers, ITEMS, SUBTOTAL, nowAt1700IST);
+      expect(results[0].active).toBe(true);
+      expect(results[0].eligible).toBe(true);
+    });
+
+    it('is NOT active at 19:00 IST (outside happy-hour window)', () => {
+      const nowAt1900IST = new Date('2026-01-15T13:30:00Z').getTime();
+      const offers = [makeOffer({ dailyWindow: HAPPY_HOUR_WINDOW })];
+      const results = evaluateOffers(offers, ITEMS, SUBTOTAL, nowAt1900IST);
+      expect(results[0].active).toBe(false);
+      expect(results[0].eligible).toBe(false);
+      expect(results[0].reason).toMatch(/active/i);
+    });
+
+    it('overnight window: is active at 23:00 IST (start:1320, end:120)', () => {
+      // 23:00 IST = 17:30 UTC
+      const nowAt2300IST = new Date('2026-01-15T17:30:00Z').getTime();
+      const offers = [makeOffer({ dailyWindow: { start: 1320, end: 120 } })];
+      const results = evaluateOffers(offers, ITEMS, SUBTOTAL, nowAt2300IST);
+      expect(results[0].active).toBe(true);
+    });
+
+    it('overnight window: is NOT active at 12:00 IST (noon)', () => {
+      // 12:00 IST = 06:30 UTC
+      const nowAt1200IST = new Date('2026-01-15T06:30:00Z').getTime();
+      const offers = [makeOffer({ dailyWindow: { start: 1320, end: 120 } })];
+      const results = evaluateOffers(offers, ITEMS, SUBTOTAL, nowAt1200IST);
+      expect(results[0].active).toBe(false);
+    });
+  });
+
+  describe('days filter (IST weekday)', () => {
+    // 2026-01-15 = Thursday (day=4) in IST; NOW = 2026-01-15T12:00:00Z = Thu 17:30 IST
+    // 2026-01-18 = Sunday (day=0) at 12:00 UTC = 17:30 IST
+    const WEEKDAYS_ONLY = [1, 2, 3, 4, 5];
+
+    it('is active on Thursday (in weekdays list)', () => {
+      // Thu 2026-01-15
+      const nowThu = new Date('2026-01-15T12:00:00Z').getTime();
+      const offers = [makeOffer({ days: WEEKDAYS_ONLY })];
+      const results = evaluateOffers(offers, ITEMS, SUBTOTAL, nowThu);
+      expect(results[0].active).toBe(true);
+    });
+
+    it('is NOT active on Sunday (not in weekdays list)', () => {
+      // Sun 2026-01-18
+      const nowSun = new Date('2026-01-18T12:00:00Z').getTime();
+      const offers = [makeOffer({ days: WEEKDAYS_ONLY })];
+      const results = evaluateOffers(offers, ITEMS, SUBTOTAL, nowSun);
+      expect(results[0].active).toBe(false);
+      expect(results[0].eligible).toBe(false);
+    });
+
+    it('no days restriction when days is empty array', () => {
+      const nowSun = new Date('2026-01-18T12:00:00Z').getTime();
+      const offers = [makeOffer({ days: [] })];
+      const results = evaluateOffers(offers, ITEMS, SUBTOTAL, nowSun);
+      expect(results[0].active).toBe(true);
+    });
+  });
 });

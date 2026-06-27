@@ -14,7 +14,7 @@ import WaitlistEntry from '../models/WaitlistEntry.js';
 import UpsellEvent from '../models/UpsellEvent.js';
 import PushEvent from '../models/PushEvent.js';
 import Customer, { normalizePhoneForLookup } from '../models/Customer.js';
-import { getLearnedAvgDiningMinutes } from './order.controller.js';
+import { getLearnedAvgDiningMinutes, upsertOpenSession } from './order.controller.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining } from '../services/waitlistEngine.js';
 import { emitWaitlistUpdate, emitWaitlistEntryStatus } from '../sockets/order.socket.js';
 import {
@@ -58,6 +58,8 @@ import { geocodePinCode as geocodePinCodeService } from '../services/pincode.ser
 import { validateDeliverability } from '../services/delivery.service.js';
 import { getCounterQueuePosition } from '../services/queuePosition.service.js';
 import { isRestaurantOpen, nextOpenTime } from '../utils/operatingHours.js';
+import { resolveAppliedOffer } from '../services/offer.service.js';
+import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 
 const moodRateLimit = new Map();
 const MOOD_RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -554,22 +556,24 @@ export async function startTableSession(req, res, next) {
     }
     const restaurantId = table.restaurantId._id;
     const tableId = table._id;
-    let session = await TableSession.findOne({
-      restaurantId,
-      tableId,
-      endedAt: null,
-    });
-    if (!session) {
-      const ownerToken = crypto.randomBytes(32).toString('hex');
-      const ownerTokenHash = await bcrypt.hash(ownerToken, 8);
-      const now = new Date();
-      session = await TableSession.create({
-        restaurantId,
-        tableId,
-        startedAt: now,
-        lastActivityAt: now,
-        ownerTokenHash,
-      });
+    // Generate ownerToken+hash before the upsert so we can include it in
+    // $setOnInsert and detect whether we created vs found an existing session.
+    const ownerToken = crypto.randomBytes(32).toString('hex');
+    const ownerTokenHash = await bcrypt.hash(ownerToken, 8);
+    const now = new Date();
+    // new:false returns the document BEFORE the update/insert.
+    // null → we just created it (upsert fired); non-null → session already existed.
+    const existingSession = await TableSession.findOneAndUpdate(
+      { restaurantId, tableId, endedAt: null },
+      {
+        $setOnInsert: { restaurantId, tableId, startedAt: now, ownerTokenHash },
+        $set: { lastActivityAt: now },
+      },
+      { upsert: true, new: false }
+    );
+    if (!existingSession) {
+      // We just created a new session — fetch it to get its _id
+      const session = await TableSession.findOne({ restaurantId, tableId, endedAt: null });
       return res.status(201).json({
         sessionId: session._id,
         tableId,
@@ -578,7 +582,8 @@ export async function startTableSession(req, res, next) {
         ownerToken,
       });
     }
-    await touchSessionActivityById(session._id);
+    // Session already existed — existingSession is the pre-update doc
+    const session = existingSession;
     let isOwner = false;
     const providedToken = req.body?.ownerToken;
     if (providedToken && session.ownerTokenHash) {
@@ -708,7 +713,7 @@ export async function getPublicMenu(req, res, next) {
   try {
     const { restaurantId } = req.params;
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.customerAnnouncement settings.operatingHours banners paymentConfig')
+      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.customerAnnouncement settings.operatingHours settings.zonePricing banners paymentConfig')
       .lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
@@ -788,9 +793,22 @@ export async function getPublicMenu(req, res, next) {
       ? getPublicPaymentConfig(restaurant)
       : { onlinePaymentsEnabled: false, dineInPaymentMode: 'post_pay', codEnabled: true, gateway: null, gatewayPublicKey: null };
 
+    // Attach offerPrice (active price_override) per item — computed per response, never stored.
+    // Cache approach: getActivePriceOverrides uses its own 60-second in-memory cache keyed by
+    // restaurantId. The public menu has NO response-level cache of its own, so the overlay is
+    // always applied fresh on each request. A newly-activated or expired override will show up
+    // within at most 60 seconds (the override resolver's TTL), which is the spec's requirement.
+    const priceOverrides = await getActivePriceOverrides(restaurantId);
+    const itemsOut = priceOverrides.size === 0
+      ? itemsWithSlotInfo
+      : itemsWithSlotInfo.map((item) => {
+          const override = priceOverrides.get(String(item._id));
+          return override !== undefined ? { ...item, offerPrice: override } : item;
+        });
+
     res.json({
       restaurantName: restaurant.name,
-      items: itemsWithSlotInfo,
+      items: itemsOut,
       banners: activeBanners,
       activeOffers: activeOffersSafe,
       isOpen: isRestaurantOpen(restaurant),
@@ -813,6 +831,9 @@ export async function getPublicMenu(req, res, next) {
       } : undefined,
       customerAnnouncement: (restaurant.settings?.customerAnnouncement || '').trim() || undefined,
       repeatCustomer: planFeatures.repeatCustomer === true,
+      settings: {
+        zonePricing: restaurant.settings?.zonePricing ?? undefined,
+      },
     });
   } catch (err) {
     next(err);
@@ -2846,5 +2867,43 @@ export async function getPublicComboTemplates(req, res, next) {
     res.json(templates);
   } catch (err) {
     next(err);
+  }
+}
+
+/**
+ * Public offer validate endpoint — lets the customer see the discount before placing the order.
+ * POST /public/restaurants/:restaurantId/offers/validate
+ * Body: { code: string, items: [{menuItemId, quantity, price}], subtotal: number }
+ * Response: { ok: true, label, discountAmount } | 400 { error }
+ *
+ * resolveAppliedOffer is the ONLY discount math authority. The actual place-order
+ * call re-validates server-side — never trust the client discount number.
+ */
+export async function validateOffer(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const { code, items, subtotal } = req.body || {};
+
+    if (!code || typeof code !== 'string' || !code.trim()) {
+      return res.status(400).json({ error: 'Offer code is required' });
+    }
+
+    const { appliedOffer } = await resolveAppliedOffer({
+      restaurantId,
+      offerCode: code.trim(),
+      items: Array.isArray(items) ? items : [],
+      subtotal: Number(subtotal) || 0,
+    });
+
+    return res.json({
+      ok: true,
+      label: appliedOffer.label,
+      discountAmount: appliedOffer.discountAmount,
+    });
+  } catch (err) {
+    if (err.status === 400) {
+      return res.status(400).json({ error: err.message });
+    }
+    return next(err);
   }
 }
