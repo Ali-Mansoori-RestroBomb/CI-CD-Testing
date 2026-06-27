@@ -142,6 +142,18 @@ export default function SettingsPage() {
   );
   const [pwaOrderApprovalSaving, setPwaOrderApprovalSaving] = useState(false);
 
+  // Zone pricing (AC markup)
+  const [zonePricingAcEnabled, setZonePricingAcEnabled] = useState(
+    !!restaurant?.settings?.zonePricing?.ac
+  );
+  const [zonePricingAcType, setZonePricingAcType] = useState(
+    restaurant?.settings?.zonePricing?.ac?.type || 'percent'
+  );
+  const [zonePricingAcValue, setZonePricingAcValue] = useState(
+    restaurant?.settings?.zonePricing?.ac?.value ?? ''
+  );
+  const [zonePricingSaving, setZonePricingSaving] = useState(false);
+
   useEffect(() => {
     if (hasPlanFeature(restaurant, 'fastPos') && restaurant?._id) {
       axios
@@ -166,6 +178,9 @@ export default function SettingsPage() {
       setFastPosCaptureCustomer(restaurant.settings.fastPos?.captureCustomer ?? true);
       setFastPosShowImages(restaurant.settings.fastPos?.showImages ?? false);
       setPwaOrderApproval(restaurant.settings.pwaOrderApproval ?? false);
+      setZonePricingAcEnabled(!!restaurant.settings.zonePricing?.ac);
+      setZonePricingAcType(restaurant.settings.zonePricing?.ac?.type || 'percent');
+      setZonePricingAcValue(restaurant.settings.zonePricing?.ac?.value ?? '');
     }
   }, [restaurant?.settings]);
 
@@ -1097,6 +1112,104 @@ export default function SettingsPage() {
             }
           }}
         />
+      </Card>
+
+      <Card className="mb-6">
+        <h2 className="mb-1 text-lg font-semibold text-gray-900">Zone pricing (AC markup)</h2>
+        <p className="mb-4 text-sm text-gray-500">
+          Add an AC surcharge on all dine-in AC table orders for items set to{' '}
+          <strong>Auto</strong> AC pricing. Applies on top of the base price.
+        </p>
+
+        <label className="mb-4 flex cursor-pointer items-start gap-3">
+          <input
+            type="checkbox"
+            aria-label="Enable AC markup"
+            checked={zonePricingAcEnabled}
+            onChange={(e) => setZonePricingAcEnabled(e.target.checked)}
+            className="mt-0.5 h-4 w-4 rounded border-gray-300"
+          />
+          <span className="text-sm font-medium text-gray-800">Enable AC markup</span>
+        </label>
+
+        {zonePricingAcEnabled && (
+          <div className="mb-4 flex flex-wrap items-end gap-3">
+            <div>
+              <p className="mb-1 text-xs font-medium text-gray-600">Type</p>
+              <div
+                className="flex overflow-hidden rounded-lg border border-gray-300 bg-white text-sm"
+                role="group"
+                aria-label="AC markup type"
+              >
+                {[['percent', '% Percent'], ['flat', '₹ Flat']].map(([t, tlabel], idx) => (
+                  <button
+                    key={t}
+                    type="button"
+                    aria-label={t === 'percent' ? 'Percent markup' : 'Flat markup'}
+                    aria-pressed={zonePricingAcType === t}
+                    onClick={() => setZonePricingAcType(t)}
+                    className={`px-3 py-2 font-medium transition-colors ${
+                      zonePricingAcType === t
+                        ? 'bg-primary-500 text-white'
+                        : 'text-gray-600 hover:bg-primary-50 hover:text-primary-700'
+                    }${idx > 0 ? ' border-l border-gray-300' : ''}`}
+                  >
+                    {tlabel}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-gray-600" htmlFor="zone-ac-value">
+                {zonePricingAcType === 'percent' ? 'Markup (%)' : 'Extra charge (₹)'}
+              </label>
+              <input
+                id="zone-ac-value"
+                type="number"
+                min="0"
+                step={zonePricingAcType === 'percent' ? '0.5' : '1'}
+                aria-label="AC markup value"
+                value={zonePricingAcValue}
+                onChange={(e) => setZonePricingAcValue(e.target.value)}
+                className="w-24 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+              />
+            </div>
+          </div>
+        )}
+
+        {zonePricingAcEnabled && (
+          <p className="mb-4 text-xs text-gray-500">
+            Example: a ₹200 dish at an AC table →{' '}
+            {zonePricingAcType === 'percent'
+              ? `₹${Math.round(200 * (1 + (Number(zonePricingAcValue) || 0) / 100))}`
+              : `₹${200 + (Number(zonePricingAcValue) || 0)}`}
+          </p>
+        )}
+
+        <Button
+          onClick={() => {
+            setError('');
+            setZonePricingSaving(true);
+            const ac = zonePricingAcEnabled
+              ? { type: zonePricingAcType, value: Number(zonePricingAcValue) || 0 }
+              : null;
+            axios
+              .patch('/restaurants/me', {
+                settings: { zonePricing: { ac } },
+              })
+              .then(() => {
+                setSuccess('AC markup saved');
+                refetch();
+                setTimeout(() => setSuccess(''), 2000);
+              })
+              .catch((err) => setError(err.response?.data?.error || 'Failed to save'))
+              .finally(() => setZonePricingSaving(false));
+          }}
+          disabled={zonePricingSaving}
+          loading={zonePricingSaving}
+        >
+          Save AC markup
+        </Button>
       </Card>
 
       <Card>
