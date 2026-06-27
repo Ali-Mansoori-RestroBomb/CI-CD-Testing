@@ -28,6 +28,7 @@ import {
   StarIcon,
 } from './spotIcons.jsx';
 import SettleSheet from './SettleSheet.jsx';
+import ItemPickerSheet from './ItemPickerSheet.jsx';
 import { evaluateOffers } from './offerEligibility.js';
 
 /* ── inline SVG helpers ──────────────────────────────────────────────── */
@@ -141,6 +142,8 @@ export default function OrderScreen({
   const [showCartSheet, setShowCartSheet] = useState(false);
   // Offers: the selected offer _id (sent in punch payload as offerId)
   const [selectedOfferId, setSelectedOfferId] = useState(null);
+  // Item currently shown in the variant/modifier picker sheet (null = closed)
+  const [pickerItem, setPickerItem] = useState(null);
 
   /* ── refs ──────────────────────────────────────────────── */
   const searchRef = useRef(null);
@@ -310,7 +313,8 @@ export default function OrderScreen({
   }, []);
 
   /* ── cart helpers ──────────────────────────────────────── */
-  const qtyOf = (id) => cart.find((c) => c.menuItemId === id)?.quantity || 0;
+  // Aggregate quantity across all cart lines (simple + picker) for the same item
+  const qtyOf = (id) => cart.filter((c) => c.menuItemId === id).reduce((s, c) => s + c.quantity, 0);
 
   const add = (item) =>
     setCart((c) => {
@@ -343,8 +347,60 @@ export default function OrderScreen({
       )
     );
 
+  /** Increment a picker line by its unique lineId. */
+  const incByLineId = (lineId) =>
+    setCart((c) => c.map((x) => x.lineId === lineId ? { ...x, quantity: x.quantity + 1 } : x));
+
+  /** Decrement/remove a picker line by its unique lineId. */
+  const decByLineId = (lineId) =>
+    setCart((c) =>
+      c.flatMap((x) =>
+        x.lineId === lineId
+          ? x.quantity > 1 ? [{ ...x, quantity: x.quantity - 1 }] : []
+          : [x]
+      )
+    );
+
+  /**
+   * needsPicker — true when the item requires variant or modifier selection:
+   *   • non-zone priceVariants.length > 1  (portion/serving/custom picker)
+   *   • any modifierGroups present          (add-on picker)
+   * Zone variants (AC/non-AC) are auto-picked from spot.isAc — no picker shown.
+   *
+   * Zone detection: `variantType === 'zone'` OR the item has ac/non_ac key variants
+   * (matching the effectivePrice() convention so items without explicit variantType
+   * field still behave correctly).
+   */
+  const needsPicker = (item) => {
+    const m = fullItem(item);
+    const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
+    const mg = Array.isArray(m?.modifierGroups) ? m.modifierGroups : [];
+    const isZoneItem =
+      m?.variantType === 'zone' ||
+      (pv.length > 0 && pv.some((v) => v?.key === 'ac' || v?.key === 'non_ac'));
+    return mg.length > 0 || (pv.length > 1 && !isZoneItem);
+  };
+
+  /** Push a picker line (no merge — each Add from picker is its own line). */
+  const addPickedLine = (line) => setCart((c) => [...c, line]);
+
+  /**
+   * Route item tap: open picker when needed, otherwise direct-add (merge by menuItemId).
+   * Zone items with no modifiers bypass the picker and use the existing zone auto-add.
+   * Combo offer items are added via the direct `add()` call (not through here).
+   */
+  const handleItemTap = (item) => {
+    const m = fullItem(item);
+    if (needsPicker(m)) {
+      setPickerItem(m);
+    } else {
+      add(item);
+    }
+  };
+
   /* ── charge helpers ────────────────────────────────────── */
-  const itemsTotal = cart.reduce((s, c) => s + c.price * c.quantity, 0);
+  // Per-unit cost includes modifier add-ons chosen in the picker
+  const itemsTotal = cart.reduce((s, c) => s + (c.price + (c.modifierTotal || 0)) * c.quantity, 0);
   const chargesTotal = charges.reduce((s, c) => s + (Number(c.amount) || 0), 0);
   const total = itemsTotal + chargesTotal;
 
@@ -406,8 +462,19 @@ export default function OrderScreen({
         items: cart.map((c) => ({
           menuItemId: c.menuItemId,
           quantity: c.quantity,
+          // Server contract: send variant price ONLY (not modifier-inclusive).
+          // Server re-resolves selectedModifiers and adds modifier total itself.
           price: c.price,
           ...(c.variantKey ? { variantKey: c.variantKey, variantLabel: c.variantLabel } : {}),
+          // Strip display-only fields (label, priceAdjust) — server resolves them
+          ...(c.selectedModifiers?.length
+            ? {
+                selectedModifiers: c.selectedModifiers.map((m) => ({
+                  modifierGroupId: m.modifierGroupId,
+                  optionId: m.optionId,
+                })),
+              }
+            : {}),
         })),
       };
       // A Takeaway order is never tied to a spot — even if a spot was tapped, the
@@ -481,7 +548,8 @@ export default function OrderScreen({
   // latest closures. add()/punch() close over fresh cart/customerName/etc. on
   // every render; by writing them here (after definition) the effect registered
   // once with [] deps will pick them up without a stale-closure bug.
-  handlersRef.current = { shown, add, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites };
+  // Use handleItemTap as `add` so keyboard shortcuts 1-9 open the picker when needed
+  handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites };
 
   /* ── render ────────────────────────────────────────────── */
   const showToggle = fastOrderMode === 'both';
@@ -686,7 +754,7 @@ export default function OrderScreen({
               return (
                 <button
                   key={m._id}
-                  onClick={() => add(m)}
+                  onClick={() => handleItemTap(m)}
                   className={`relative text-left bg-white rounded-xl overflow-hidden transition-all ${
                     qty
                       ? 'border-2 border-blue-600 shadow-md'
@@ -806,16 +874,24 @@ export default function OrderScreen({
             )}
             {cart.map((c) => (
               <div
-                key={c.menuItemId}
+                key={c.lineId ?? c.menuItemId}
                 className="flex items-center justify-between py-2 border-b border-slate-100"
               >
-                <div>
-                  <div className="text-[13px] font-bold text-slate-900">{c.name}</div>
-                  <div className="text-[12px] text-slate-400">{rupee(c.price)}</div>
+                <div className="min-w-0 flex-1 pr-2">
+                  <div className="text-[13px] font-bold text-slate-900 leading-snug">{c.name}</div>
+                  {c.variantLabel && (
+                    <div className="text-[11px] text-slate-500 font-medium leading-tight">{c.variantLabel}</div>
+                  )}
+                  {c.selectedModifiers?.length > 0 && (
+                    <div className="text-[11px] text-slate-400 truncate leading-tight">
+                      {c.selectedModifiers.map((m) => m.label).join(', ')}
+                    </div>
+                  )}
+                  <div className="text-[12px] text-slate-400">{rupee(c.price + (c.modifierTotal || 0))} each</div>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
-                    onClick={() => dec(c.menuItemId)}
+                    onClick={() => c.lineId ? decByLineId(c.lineId) : dec(c.menuItemId)}
                     className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center text-slate-700 hover:bg-slate-200"
                     aria-label={`Decrease ${c.name}`}
                   >
@@ -823,7 +899,7 @@ export default function OrderScreen({
                   </button>
                   <span className="text-[13px] font-black text-slate-900 w-4 text-center">{c.quantity}</span>
                   <button
-                    onClick={() => add({ _id: c.menuItemId, name: c.name, price: c.price })}
+                    onClick={() => c.lineId ? incByLineId(c.lineId) : add({ _id: c.menuItemId, name: c.name, price: c.price })}
                     className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center hover:bg-blue-700"
                     aria-label={`Increase ${c.name}`}
                   >
@@ -1105,16 +1181,24 @@ export default function OrderScreen({
               )}
               {cart.map((c) => (
                 <div
-                  key={c.menuItemId}
+                  key={c.lineId ?? c.menuItemId}
                   className="flex items-center justify-between py-2 border-b border-slate-100"
                 >
-                  <div>
-                    <div className="text-[13px] font-bold text-slate-900">{c.name}</div>
-                    <div className="text-[12px] text-slate-400">{rupee(c.price)}</div>
+                  <div className="min-w-0 flex-1 pr-2">
+                    <div className="text-[13px] font-bold text-slate-900 leading-snug">{c.name}</div>
+                    {c.variantLabel && (
+                      <div className="text-[11px] text-slate-500 font-medium leading-tight">{c.variantLabel}</div>
+                    )}
+                    {c.selectedModifiers?.length > 0 && (
+                      <div className="text-[11px] text-slate-400 truncate leading-tight">
+                        {c.selectedModifiers.map((m) => m.label).join(', ')}
+                      </div>
+                    )}
+                    <div className="text-[12px] text-slate-400">{rupee(c.price + (c.modifierTotal || 0))} each</div>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
-                      onClick={() => dec(c.menuItemId)}
+                      onClick={() => c.lineId ? decByLineId(c.lineId) : dec(c.menuItemId)}
                       className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center text-slate-700 hover:bg-slate-200"
                       aria-label={`Decrease ${c.name}`}
                     >
@@ -1122,7 +1206,7 @@ export default function OrderScreen({
                     </button>
                     <span className="text-[13px] font-black text-slate-900 w-4 text-center">{c.quantity}</span>
                     <button
-                      onClick={() => add({ _id: c.menuItemId, name: c.name, price: c.price })}
+                      onClick={() => c.lineId ? incByLineId(c.lineId) : add({ _id: c.menuItemId, name: c.name, price: c.price })}
                       className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center hover:bg-blue-700"
                       aria-label={`Increase ${c.name}`}
                     >
@@ -1263,7 +1347,7 @@ export default function OrderScreen({
           mode="cart"
           restaurantId={restaurantId}
           table={{ tableId: null, tableNumber: target.label || 'Counter' }}
-          lineItems={cart.map((c) => ({ name: c.name, quantity: c.quantity, price: c.price }))}
+          lineItems={cart.map((c) => ({ name: c.name, quantity: c.quantity, price: c.price + (c.modifierTotal || 0) }))}
           total={total}
           discounts={discounts}
           upiId={upiId}
@@ -1272,6 +1356,17 @@ export default function OrderScreen({
           primaryLabel="Pay & punch"
           onConfirm={payAndPunch}
           onClose={() => setShowSettleSheet(false)}
+        />
+      )}
+
+      {/* ── Variant + add-on picker sheet ── */}
+      {pickerItem && (
+        <ItemPickerSheet
+          item={pickerItem}
+          effectivePrice={effectivePrice(pickerItem)}
+          zoneVariant={pickerItem.variantType === 'zone' ? zoneVariant : null}
+          onAdd={(line) => { addPickedLine(line); setPickerItem(null); }}
+          onClose={() => setPickerItem(null)}
         />
       )}
     </div>
