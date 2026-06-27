@@ -1303,13 +1303,13 @@ export default function OrderScreen({
                   ))}
                 <div className="flex gap-1.5 mt-1">
                   <input
-                    className="flex-1 border border-slate-200 rounded-lg px-2 py-1 text-sm text-slate-800 outline-none"
+                    className="flex-1 min-w-0 border border-slate-200 rounded-lg px-2 py-1 text-sm text-slate-800 outline-none"
                     placeholder="Name"
                     value={adHocName}
                     onChange={(e) => setAdHocName(e.target.value)}
                   />
                   <input
-                    className="w-16 border border-slate-200 rounded-lg px-2 py-1 text-sm text-slate-800 outline-none"
+                    className="w-20 min-w-0 shrink-0 border border-slate-200 rounded-lg px-2 py-1 text-sm text-slate-800 outline-none"
                     placeholder="Amt"
                     type="number"
                     value={adHocAmount}
