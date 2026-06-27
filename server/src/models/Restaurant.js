@@ -249,6 +249,17 @@ const RestaurantSchema = new Schema(
         }],
         default: [],
       },
+      /**
+       * Restaurant-wide zone pricing markup table.
+       * Shape: { [zoneName]: { type: 'percent' | 'flat', value: Number } }
+       * Example: { ac: { type: 'percent', value: 10 }, nonac: { type: 'flat', value: 0 } }
+       *
+       * Stored as Schema.Types.Mixed (plain object) so callers can use dot-access:
+       *   restaurant.settings.zonePricing?.ac  →  { type: 'percent', value: 10 }
+       * A Mongoose Map would require .get('ac') everywhere — unnecessary friction for a small
+       * known-key lookup that is read-heavy and write-rare.
+       */
+      zonePricing: { type: Schema.Types.Mixed, default: undefined },
     },
     onboarding: {
       phase: {
