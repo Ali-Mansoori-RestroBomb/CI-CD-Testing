@@ -468,7 +468,7 @@ describe('Offer preview — scoped offer eligibility reflects add-on price', () 
     comboPrice: 0,
   };
 
-  it('offer chip shows eligible ("Saves") once add-on pushes scoped subtotal past minOrderAmount', async () => {
+  it('offer deal card shows "save ₹10" once add-on pushes scoped subtotal past minOrderAmount', async () => {
     renderOS({ target: TARGET_COUNTER, offers: [SCOPED_OFFER] });
     fireEvent.click(screen.getByText('All'));
     // Open Chai picker
@@ -478,9 +478,16 @@ describe('Offer preview — scoped offer eligibility reflects add-on price', () 
     fireEvent.click(within(dialog).getByText('Extra Sugar'));
     fireEvent.click(within(dialog).getByRole('button', { name: /^add/i }));
 
-    // The offer chip should now show "Saves ₹10" (eligible)
-    const offersRow = screen.getByTestId('offers-row');
-    expect(within(offersRow).getByText(/saves\s*₹10/i)).toBeTruthy();
+    // Navigate to the Offers view via the rail entry (Task 2 replaced the old pill row)
+    const rail = document.querySelector('[data-testid="category-rail"]');
+    const railEntry = rail.querySelector('[data-testid="offers-rail-entry"]');
+    expect(railEntry).toBeTruthy();
+    fireEvent.click(railEntry);
+
+    // The deal card should now show "save ₹10" (eligible — add-on included in subtotal)
+    const dealCards = document.querySelector('[data-testid="deal-cards"]');
+    expect(dealCards).toBeTruthy();
+    expect(dealCards.textContent).toMatch(/save\s*₹10/i);
   });
 
   it('PUNCH payload still sends bare variant price (not add-on inclusive)', async () => {

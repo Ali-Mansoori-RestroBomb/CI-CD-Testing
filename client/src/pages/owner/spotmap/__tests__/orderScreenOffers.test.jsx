@@ -1,9 +1,15 @@
 // client/src/pages/owner/spotmap/__tests__/orderScreenOffers.test.jsx
 // TDD: Offers prominent row pills + cart hint + payload offerId
 //
-// Updated for Task 8: the old "Offers" category chip + card view has been
-// replaced by a prominent horizontally-scrollable offers-row above the
-// category bar. Tests now use the pill interaction from offers-row.
+// Task 2 replaced the horizontal amber offers-row strip with:
+//   • Offers entry pinned at the top of the left rail (above Faves/All)
+//   • A deal-cards work area when that entry is selected
+//
+// Tests that relied on `[data-testid="offers-row"]` (the old pill strip) have
+// been adapted to the new deal-card flow or removed where covered by
+// offersRailTop.test.jsx. Core punch-with-offerId + cart-hint-clear coverage
+// is kept here as a focused integration test.
+
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -24,7 +30,6 @@ const menu = [
   { _id: 'm2', name: 'Sandwich', price: 200, category: 'Food', isVeg: true, isAvailable: true },
 ];
 const favorites = [menu[0]];
-// Spot target (dine-in)
 const target = { tableId: 't1', label: 'Spot 5' };
 
 const pastDate = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
@@ -36,6 +41,19 @@ const singleOffer = [
     label: '15% off',
     type: 'percentage',
     value: 15,
+    isActive: true,
+    startAt: pastDate,
+    endAt: futureDate,
+  },
+];
+
+const comboOfferArr = [
+  {
+    _id: 'oc',
+    label: 'Combo deal',
+    type: 'combo',
+    comboItems: [{ itemId: 'm1', qty: 1, name: 'Espresso' }],
+    comboPrice: 100,
     isActive: true,
     startAt: pastDate,
     endAt: futureDate,
@@ -62,13 +80,24 @@ function renderOS(overrides = {}) {
   );
 }
 
-/** Helper: find the pill button for the given offer label inside offers-row */
-function getOfferPill(label) {
-  const row = document.querySelector('[data-testid="offers-row"]');
-  if (!row) return null;
-  return Array.from(row.querySelectorAll('button')).find((b) =>
-    b.textContent.includes(label)
-  );
+/** Select an offer via the new deal-card flow:
+ *  click the Offers rail entry → click the card's Add/Select button */
+function selectOfferViaRail(container, offerLabel) {
+  const rail = container.querySelector('[data-testid="category-rail"]');
+  const railEntry = rail.querySelector('[data-testid="offers-rail-entry"]');
+  if (!railEntry) throw new Error('offers-rail-entry not found — no live offers?');
+  fireEvent.click(railEntry);
+  const addBtn = container.querySelector(`button[aria-label="Add ${offerLabel}"],button[aria-label="Select ${offerLabel}"]`);
+  if (!addBtn) {
+    // Fallback: find button inside deal-cards whose label matches
+    const dealCards = container.querySelector('[data-testid="deal-cards"]');
+    const btn = Array.from(dealCards.querySelectorAll('button')).find(
+      (b) => b.getAttribute('aria-label') && b.getAttribute('aria-label').includes(offerLabel)
+    );
+    if (btn) fireEvent.click(btn);
+    return;
+  }
+  fireEvent.click(addBtn);
 }
 
 describe('OrderScreen — Offers', () => {
@@ -76,125 +105,81 @@ describe('OrderScreen — Offers', () => {
     axios.post.mockClear();
   });
 
-  it('does NOT render an Offers row when offers is empty array', () => {
+  // ── Old strip is gone ─────────────────────────────────────────────────────
+  it('does NOT render an Offers row (old horizontal strip) when offers is empty', () => {
     renderOS({ offers: [] });
     expect(document.querySelector('[data-testid="offers-row"]')).toBeNull();
   });
 
-  it('renders an offers-row (NOT a category chip) when offers has entries', () => {
+  it('does NOT render an Offers row (old horizontal strip) when offers has entries', () => {
     renderOS({ offers: singleOffer });
-    // Prominent offers-row should exist
-    expect(document.querySelector('[data-testid="offers-row"]')).toBeTruthy();
-    // No 'Offers' chip in the category list
-    const categoryBar = screen.getByRole('list', { name: /categories/i });
-    expect(categoryBar.textContent).not.toMatch(/^Offers$/);
+    expect(document.querySelector('[data-testid="offers-row"]')).toBeNull();
   });
 
-  it('the offers-row shows a pill with the offer label', () => {
-    renderOS({ offers: singleOffer });
-    const row = document.querySelector('[data-testid="offers-row"]');
-    expect(row.textContent).toContain('15% off');
-  });
-
-  it('clicking eligible offer pill sets selection and shows cart hint in sidebar', () => {
-    renderOS({ offers: singleOffer });
-    // Add item first so there is a subtotal
-    fireEvent.click(screen.getByText('Espresso'));
-    // Click the offer pill
-    const pill = getOfferPill('15% off');
-    expect(pill).toBeTruthy();
-    fireEvent.click(pill);
-    // Cart hint should appear
-    const sidebar = document.querySelector('[data-testid="cart-sidebar"]');
+  // ── New rail entry + deal card selection ──────────────────────────────────
+  it('selecting a percentage offer via the rail deal card shows cart hint in sidebar', () => {
+    const { container } = renderOS({ offers: singleOffer });
+    selectOfferViaRail(container, '15% off');
+    const sidebar = container.querySelector('[data-testid="cart-sidebar"]');
     expect(sidebar.textContent).toContain('15% off');
   });
 
-  it('after selecting offer, Punch → axios.post payload includes offerId and NOT manualDiscount', async () => {
+  it('after selecting offer via deal card, Punch → payload includes offerId', async () => {
     const onPunched = vi.fn();
-    renderOS({ offers: singleOffer, onPunched });
+    const { container } = renderOS({ offers: singleOffer, onPunched });
 
-    // Add item to cart
+    // Select via deal card (no items needed for percentage offer selection)
+    selectOfferViaRail(container, '15% off');
+
+    // Add an item so there's something to punch
     fireEvent.click(screen.getByText('Espresso'));
-
-    // Click the offer pill
-    const pill = getOfferPill('15% off');
-    fireEvent.click(pill);
 
     // Punch from sidebar
     fireEvent.click(screen.getByRole('button', { name: /punch order/i }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
 
-    await waitFor(() =>
-      expect(axios.post).toHaveBeenCalledWith(
-        `/restaurants/${RESTAURANT_ID}/orders/manual`,
-        expect.objectContaining({ offerId: 'of1' })
-      )
-    );
-    // manualDiscount should NOT be present
     const payload = axios.post.mock.calls[0][1];
+    expect(payload.offerId).toBe('of1');
     expect(payload.manualDiscount).toBeUndefined();
     await waitFor(() => expect(onPunched).toHaveBeenCalled());
   });
 
-  it('clear (x) button removes offer hint from cart', () => {
-    renderOS({ offers: singleOffer });
-    // Add item
-    fireEvent.click(screen.getByText('Espresso'));
-    // Select offer via pill
-    const pill = getOfferPill('15% off');
-    fireEvent.click(pill);
+  it('clear × button in cart hint removes the offer selection', () => {
+    const { container } = renderOS({ offers: singleOffer });
+    selectOfferViaRail(container, '15% off');
 
-    // Hint visible
-    const sidebar = document.querySelector('[data-testid="cart-sidebar"]');
+    const sidebar = container.querySelector('[data-testid="cart-sidebar"]');
     expect(sidebar.textContent).toContain('15% off');
 
-    // Click the clear × in the hint
     const clearBtn = sidebar.querySelector('[aria-label="Clear offer"]');
     expect(clearBtn).toBeTruthy();
     fireEvent.click(clearBtn);
 
-    // Hint gone
     expect(sidebar.textContent).not.toContain('15% off');
   });
 
-  it('re-tapping a selected combo pill de-selects WITHOUT re-adding its items', async () => {
-    const comboOffer = [
-      {
-        _id: 'oc', label: 'Combo deal', type: 'combo',
-        comboItems: [{ itemId: 'm1', qty: 1, name: 'Espresso' }],
-        comboPrice: 100, isActive: true, startAt: pastDate, endAt: futureDate,
-      },
-    ];
-    renderOS({ offers: comboOffer });
-    const pill = () => getOfferPill('Combo deal');
-    fireEvent.click(pill()); // select → adds Espresso ×1
-    fireEvent.click(pill()); // de-select → must NOT add Espresso a second time
+  it('tapping + Add on a combo deal card adds items and sends offerId on punch', async () => {
+    const onPunched = vi.fn();
+    const { container } = renderOS({ offers: comboOfferArr, onPunched });
+
+    // Go to Offers view and click Add on the combo card
+    const rail = container.querySelector('[data-testid="category-rail"]');
+    fireEvent.click(rail.querySelector('[data-testid="offers-rail-entry"]'));
+    fireEvent.click(container.querySelector('button[aria-label="Add Combo deal"]'));
+
+    // Punch
     fireEvent.click(screen.getByRole('button', { name: /punch order/i }));
     await waitFor(() => expect(axios.post).toHaveBeenCalled());
-    const payload = axios.post.mock.calls[axios.post.mock.calls.length - 1][1];
-    const line = payload.items.find((i) => i.menuItemId === 'm1');
-    expect(line.quantity).toBe(1); // would be 2 if de-select re-added the combo items
+
+    const payload = axios.post.mock.calls[0][1];
+    expect(payload.offerId).toBe('oc');
+    expect(payload.items.find((i) => i.menuItemId === 'm1')).toBeTruthy();
+    await waitFor(() => expect(onPunched).toHaveBeenCalled());
   });
 
-  it('ineligible (inactive) offer pill is rendered and disabled', () => {
-    const expiredOffer = [
-      {
-        _id: 'of2',
-        label: 'Expired deal',
-        type: 'fixed',
-        value: 50,
-        isActive: false,
-        startAt: pastDate,
-        endAt: futureDate,
-      },
-    ];
-    renderOS({ offers: expiredOffer });
-    // offers-row still renders (we show all offers, just inactive ones disabled)
-    const row = document.querySelector('[data-testid="offers-row"]');
-    expect(row).toBeTruthy();
-    expect(row.textContent).toContain('Expired deal');
-    // The pill should be disabled
-    const pill = getOfferPill('Expired deal');
-    expect(pill).toBeTruthy();
-    expect(pill.disabled).toBe(true);
+  it('no Offers chip in the narrow category bar', () => {
+    renderOS({ offers: singleOffer });
+    const categoryBar = screen.getByRole('list', { name: /categories/i });
+    expect(categoryBar.textContent).not.toMatch(/^Offers$/);
   });
 });
