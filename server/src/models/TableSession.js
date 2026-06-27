@@ -61,5 +61,15 @@ const TableSessionSchema = new Schema(
 
 TableSessionSchema.index({ restaurantId: 1, tableId: 1, endedAt: 1 });
 TableSessionSchema.index({ endedAt: 1, lastActivityAt: 1 });
+// At most ONE open session per table — bulletproofs the upsert against the
+// find-then-create race that produced duplicate open sessions. Partial filter
+// matches open sessions (endedAt absent/null); closed sessions (endedAt set) are
+// excluded so they can coexist. Created on prod via createIndex; do NOT enable
+// autoIndex against a DB with pre-existing duplicate open sessions (run
+// scripts/cleanup-duplicate-open-sessions.js first).
+TableSessionSchema.index(
+  { restaurantId: 1, tableId: 1 },
+  { unique: true, partialFilterExpression: { endedAt: null }, name: 'uniq_open_session_per_table' }
+);
 
 export default mongoose.model('TableSession', TableSessionSchema);
