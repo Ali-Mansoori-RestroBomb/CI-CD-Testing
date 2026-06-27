@@ -295,8 +295,6 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     tableInfo?.isAc === true ? 'ac' : tableInfo?.isAc === false ? 'non_ac' : null;
   // New-model zone (binary: 'ac' | null — non-AC is null / base)
   const tableZone = tableInfo?.isAc === true ? 'ac' : null;
-  // globalZoneCfg: public menu API doesn't expose settings.zonePricing yet —
-  // menu?.settings?.zonePricing will be undefined; inherit items fall back to base. OK.
   const globalZoneCfg = menu?.settings?.zonePricing;
 
   const showVariantSelector = tablePriceZone == null;

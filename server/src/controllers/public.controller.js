@@ -713,7 +713,7 @@ export async function getPublicMenu(req, res, next) {
   try {
     const { restaurantId } = req.params;
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.customerAnnouncement settings.operatingHours banners paymentConfig')
+      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.customerAnnouncement settings.operatingHours settings.zonePricing banners paymentConfig')
       .lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
@@ -831,6 +831,9 @@ export async function getPublicMenu(req, res, next) {
       } : undefined,
       customerAnnouncement: (restaurant.settings?.customerAnnouncement || '').trim() || undefined,
       repeatCustomer: planFeatures.repeatCustomer === true,
+      settings: {
+        zonePricing: restaurant.settings?.zonePricing ?? undefined,
+      },
     });
   } catch (err) {
     next(err);
