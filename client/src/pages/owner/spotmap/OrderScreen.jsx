@@ -144,6 +144,7 @@ export default function OrderScreen({
   restaurant,
   fastKeys = {},
   initialCart = [],
+  fullscreen = false,
 }) {
   /* ── state ─────────────────────────────────────────────── */
   const [q, setQ] = useState('');
@@ -689,7 +690,7 @@ export default function OrderScreen({
   return (
     <div className="flex flex-col h-full bg-slate-50 overflow-hidden">
       {/* ── Top bar: back + spot label + search + compact customer inputs (md+) ── */}
-      <div className="flex items-center gap-2 px-3.5 py-2 bg-white border-b border-slate-200 shrink-0">
+      <div className={`flex items-center gap-2 px-3.5 py-2 bg-white border-b border-slate-200 shrink-0 ${fullscreen ? 'pr-[150px]' : ''}`}>
         <button
           onClick={onBack}
           aria-label="Back"

@@ -208,6 +208,7 @@ export default function SpotMapPage({ fullscreen = false }) {
       return (
         <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
           <OrderScreen
+            fullscreen={fullscreen}
             restaurantId={restaurantId}
             target={takeawayTarget}
             menu={menu}
@@ -241,6 +242,7 @@ export default function SpotMapPage({ fullscreen = false }) {
     return (
       <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
         <OrderScreen
+          fullscreen={fullscreen}
           restaurantId={restaurantId}
           target={target}
           menu={menu}
