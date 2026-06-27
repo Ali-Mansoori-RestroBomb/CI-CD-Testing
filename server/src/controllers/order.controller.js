@@ -47,6 +47,7 @@ import {
   commitRedeem,
 } from '../services/loyalty.service.js';
 import { recordRedemption } from '../services/offerRedemption.service.js';
+import { resolveZonePrice } from '../utils/zonePrice.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -275,7 +276,7 @@ export async function createOrder(req, res, next) {
 
     const menuItemIds = items.filter((i) => !isBuildYourComboRequestLine(i)).map((i) => i.menuItemId).filter(Boolean);
     const [restaurantForSlot, menuItems] = await Promise.all([
-      Restaurant.findById(restaurantId).select('settings.timezone settings.serviceSlots').lean(),
+      Restaurant.findById(restaurantId).select('settings.timezone settings.serviceSlots settings.zonePricing').lean(),
       menuItemIds.length
         ? MenuItem.find({
             _id: { $in: menuItemIds },
@@ -312,6 +313,11 @@ export async function createOrder(req, res, next) {
     // can accept a happy-hour price without an extra round-trip per line.
     const priceOverrides = await getActivePriceOverrides(restaurantId);
 
+    // Zone from the order's table (server-authoritative — no client-driven zone undercharge).
+    // Dine-in AC table → 'ac'; counter/delivery/non-AC → null (base).
+    const orderZone = table?.isAc === true ? 'ac' : null;
+    const globalZoneCfg = restaurantForSlot?.settings?.zonePricing;
+
     for (const line of items) {
       if (isBuildYourComboRequestLine(line)) continue;
       const isServiceItem = !line.menuItemId && line.name && String(line.name).trim();
@@ -338,19 +344,36 @@ export async function createOrder(req, res, next) {
         });
       }
       const qty = Number(line.quantity);
-      let price = menuItem.price;
+
+      // Resolve size row: matched priceVariant or item-level.
+      const variantRow = line.variantKey
+        ? (menuItem.priceVariants || []).find((v) => v.key === String(line.variantKey))
+        : null;
+      const priceRow = variantRow || menuItem;
+
+      // Authoritative base price: server resolves from the table's zone.
+      // This REPLACES trusting the client-sent price for the zone dimension.
+      let price = resolveZonePrice(priceRow, {
+        zone: orderZone,
+        mode: menuItem.zonePricingMode,
+        globalZoneCfg,
+      });
+
+      // Extend validPrices for robustness / logging, but the resolved price governs.
       const sentPrice = line.price != null ? Number(line.price) : null;
-      if (sentPrice !== null && !Number.isNaN(sentPrice)) {
-        const validPrices = [menuItem.price];
-        if (menuItem.priceVariants?.length) {
-          menuItem.priceVariants.forEach((v) => validPrices.push(v.price));
-        }
-        // B4: accept the active happy-hour price override for this dish (if any)
-        const overridePrice = priceOverrides.get(String(menuItem._id));
-        if (overridePrice !== undefined) validPrices.push(overridePrice);
-        if (validPrices.includes(sentPrice)) {
-          price = sentPrice;
-        }
+      const validPrices = [menuItem.price, price];
+      if (menuItem.priceVariants?.length) {
+        menuItem.priceVariants.forEach((v) => {
+          validPrices.push(v.price);
+          validPrices.push(resolveZonePrice(v, { zone: orderZone, mode: menuItem.zonePricingMode, globalZoneCfg }));
+        });
+      }
+      void sentPrice; void validPrices; // retain for future cross-check/logging
+
+      // B4: happy-hour override takes precedence over zone-resolved base.
+      const overridePrice = priceOverrides.get(String(menuItem._id));
+      if (overridePrice !== undefined) {
+        price = overridePrice;
       }
       let selectedModifiers = [];
       const rawModifiers = Array.isArray(line.selectedModifiers) ? line.selectedModifiers : [];
@@ -729,7 +752,7 @@ export async function createManualOrder(req, res, next) {
 
     const menuItemIds = items.filter((i) => !isBuildYourComboRequestLine(i)).map((i) => i.menuItemId).filter(Boolean);
     const [restaurantForSlot, menuItems] = await Promise.all([
-      Restaurant.findById(restaurantId).select('settings.timezone settings.serviceSlots').lean(),
+      Restaurant.findById(restaurantId).select('settings.timezone settings.serviceSlots settings.zonePricing').lean(),
       menuItemIds.length
         ? MenuItem.find({
             _id: { $in: menuItemIds },
@@ -766,6 +789,11 @@ export async function createManualOrder(req, res, next) {
     // can accept a happy-hour price without an extra round-trip per line.
     const priceOverrides = await getActivePriceOverrides(restaurantId);
 
+    // Zone from the order's table (server-authoritative — no client-driven zone undercharge).
+    // Dine-in AC table → 'ac'; counter/delivery/non-AC → null (base).
+    const manualOrderZone = table?.isAc === true ? 'ac' : null;
+    const manualGlobalZoneCfg = restaurantForSlot?.settings?.zonePricing;
+
     for (const line of items) {
       if (isBuildYourComboRequestLine(line)) continue;
       const menuItem = menuMap.get(line.menuItemId?.toString());
@@ -776,20 +804,27 @@ export async function createManualOrder(req, res, next) {
         });
       }
       const qty = Number(line.quantity);
-      let price = menuItem.price;
-      const sentPrice = line.price != null ? Number(line.price) : null;
-      if (sentPrice !== null && !Number.isNaN(sentPrice)) {
-        const validPrices = [menuItem.price];
-        if (menuItem.priceVariants?.length) {
-          menuItem.priceVariants.forEach((v) => validPrices.push(v.price));
-        }
-        // B4: accept the active happy-hour price override for this dish (if any)
-        const overridePrice = priceOverrides.get(String(menuItem._id));
-        if (overridePrice !== undefined) validPrices.push(overridePrice);
-        if (validPrices.includes(sentPrice)) {
-          price = sentPrice;
-        }
+
+      // Resolve size row: matched priceVariant or item-level.
+      const manualVariantRow = line.variantKey
+        ? (menuItem.priceVariants || []).find((v) => v.key === String(line.variantKey))
+        : null;
+      const manualPriceRow = manualVariantRow || menuItem;
+
+      // Authoritative base price: server resolves from the table's zone.
+      // This REPLACES trusting the client-sent price for the zone dimension.
+      let price = resolveZonePrice(manualPriceRow, {
+        zone: manualOrderZone,
+        mode: menuItem.zonePricingMode,
+        globalZoneCfg: manualGlobalZoneCfg,
+      });
+
+      // B4: happy-hour override takes precedence over zone-resolved base.
+      const overridePrice = priceOverrides.get(String(menuItem._id));
+      if (overridePrice !== undefined) {
+        price = overridePrice;
       }
+
       let selectedModifiers = [];
       const rawModifiers = Array.isArray(line.selectedModifiers) ? line.selectedModifiers : [];
       const groups = menuItem.modifierGroups || [];
