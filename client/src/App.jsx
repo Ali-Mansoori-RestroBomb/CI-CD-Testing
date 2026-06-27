@@ -69,6 +69,7 @@ import SwitchGuidePage from './pages/help/SwitchGuidePage.jsx';
 import QsrPosPage from './pages/owner/QsrPosPage.jsx';
 import SpotMapRouteGate from './pages/owner/SpotMapRouteGate.jsx';
 import SpotMapPage from './pages/owner/spotmap/SpotMapPage.jsx';
+import FullScreenPos from './pages/owner/spotmap/FullScreenPos.jsx';
 import ComboTemplateManager from './pages/owner/ComboTemplateManager.jsx';
 import ConnectConsentPage from './pages/owner/connect/ConnectConsentPage.jsx';
 import ConnectImportPage from './pages/owner/connect/ConnectImportPage.jsx';
@@ -110,6 +111,8 @@ function App() {
         <Route path="/register" element={<QuickIdentity />} />
         <Route path="/superadmin/login" element={<SuperadminLogin />} />
         <Route path="/superadmin/change-password" element={<ChangePasswordPage />} />
+        {/* Chrome-free full-screen POS — outside OwnerLayout, provides its own auth + RestaurantProvider */}
+        <Route path="/pos" element={<FullScreenPos />} />
         <Route path="/" element={<OwnerLayout />}>
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="dashboard" element={<Dashboard />} />
