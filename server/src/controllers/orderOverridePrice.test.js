@@ -210,10 +210,11 @@ describe('Order validation — price_override acceptance', () => {
   });
 
   // -------------------------------------------------------------------------
-  // Test 2: WITH active override, ordering at a genuinely wrong price (137)
-  //         silently falls back to base price 180 (unchanged behavior).
+  // Test 2: WITH active override, the override AUTO-APPLIES regardless of the
+  //         client-sent price. A wrong price (137) is irrelevant — the server
+  //         resolves to the override price (150) unconditionally.
   // -------------------------------------------------------------------------
-  test('WITH active override: ordering at wrong price (137) falls back to base price 180', async () => {
+  test('WITH active override: the override auto-applies (₹150) regardless of the client-sent price', async () => {
     clearPriceOverrideCache();
 
     const restaurant = await seedRestaurant();
@@ -244,18 +245,20 @@ describe('Order validation — price_override acceptance', () => {
     const body = getBody();
     const status = getStatus();
 
-    // Should succeed (we don't 400 on wrong prices — we fall back to base)
+    // Should succeed — server-authoritative pricing never 400s on a wrong client price
     assert.ok(
       status === null || (status >= 200 && status < 300),
       `Expected success but got status ${status}: ${JSON.stringify(body)}`
     );
 
-    // The order line should be at base price 180, NOT 137
+    // With an active override, the override price (150) wins over both the base (180)
+    // and the client-sent price (137). The stored line must be exactly 150.
     const Order = (await import('../models/Order.js')).default;
     const order = await Order.findOne({ restaurantId: rid }).sort({ createdAt: -1 }).lean();
     assert.ok(order, 'Order should have been created');
-    assert.equal(order.items[0].price, 180, 'Order line price should fall back to base 180, not wrong price 137');
-    assert.notEqual(order.items[0].price, 137, 'Wrong price 137 must NOT be accepted');
+    assert.equal(order.items[0].price, 150, 'Active override auto-applies: line must be ₹150, not base 180 or client price 137');
+    assert.notEqual(order.items[0].price, 137, 'Client-sent wrong price 137 must NOT be stored');
+    assert.notEqual(order.items[0].price, 180, 'Base price 180 must be superseded by the active override');
   });
 
   // -------------------------------------------------------------------------

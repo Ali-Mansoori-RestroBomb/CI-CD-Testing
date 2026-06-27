@@ -180,17 +180,18 @@ describe('createManualOrder — variant + modifier pricing', () => {
     assert.equal(line.selectedModifiers[0].priceAdjust, 10);
   });
 
-  test('variant price is NOT modifier-inclusive (server adds modifier total)', async () => {
-    // If caller sent modifier-inclusive price (170 instead of 160), the server
-    // should reject/fall-back: 170 is not in validPrices [80, 120, 160], so
-    // price falls back to base (80) and the modifier still gets added → 90.
+  test('server is authoritative: bogus client price is ignored, variantKey governs (full=160 + Spicy=10 → 170)', async () => {
+    // Server-authoritative pricing: the client-sent price is IGNORED for the
+    // zone/variant dimension. The server resolves the line price from the
+    // matching priceVariant (variantKey:'full' → ₹160) plus the modifier total
+    // (+₹10). A clearly-wrong client price (999) must not influence the stored price.
     const result = await postOrder({
       orderType: 'counter',
       items: [
         {
           menuItemId,
           quantity: 1,
-          price: 170, // WRONG: modifier-inclusive — not a valid priceVariant price
+          price: 999, // deliberately bogus — server must ignore this
           variantKey: 'full',
           selectedModifiers: [
             { modifierGroupId: 'g1', optionId: 'sp3' }, // Spicy +₹10
@@ -202,8 +203,12 @@ describe('createManualOrder — variant + modifier pricing', () => {
     assert.equal(result.statusCode, 201);
     const order = await Order.findById(result.body._id).lean();
     const line = order.items[0];
-    // 170 was not in validPrices, so price fell back to base (80) + modifier (10) = 90
-    assert.equal(line.price, 90, `Expected fallback price 90 (80 base + 10 modifier), got ${line.price}`);
+    // Server resolves: variantKey 'full' → ₹160 + modifier (10) = 170. Client's 999 is discarded.
+    assert.equal(line.price, 170, `Expected server-resolved price 170 (160 variant + 10 modifier), got ${line.price}`);
+    assert.equal(line.variantKey, 'full');
+    assert.equal(line.selectedModifiers?.length, 1);
+    assert.equal(line.selectedModifiers[0].optionId, 'sp3');
+    assert.equal(line.selectedModifiers[0].priceAdjust, 10);
   });
 
   test('multiple modifiers are all added to the price', async () => {

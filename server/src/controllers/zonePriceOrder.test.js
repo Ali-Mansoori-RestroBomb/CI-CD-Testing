@@ -27,8 +27,14 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 
 let mongoServer;
 let publicApp, staffApp;
-let Restaurant, Table, MenuItem, TableSession, Order;
+let Restaurant, Table, MenuItem, TableSession, Order, Offer;
+let clearPriceOverrideCache;
 let rid, acTable, nonAcTable, counterTable, explicitItem, inheritItem;
+
+/** Build a date N seconds relative to now (used by override tests). */
+function rel(seconds) {
+  return new Date(Date.now() + seconds * 1000);
+}
 
 describe('zone×size pricing — server pricing authority', () => {
   before(async () => {
@@ -42,6 +48,8 @@ describe('zone×size pricing — server pricing authority', () => {
     MenuItem    = (await import('../models/MenuItem.js')).default;
     TableSession= (await import('../models/TableSession.js')).default;
     Order       = (await import('../models/Order.js')).default;
+    Offer       = (await import('../models/Offer.js')).default;
+    ({ clearPriceOverrideCache } = await import('../services/offerPrice.service.js'));
     await Order.init();
 
     const { createOrder }       = await import('./order.controller.js');
@@ -77,12 +85,14 @@ describe('zone×size pricing — server pricing authority', () => {
   });
 
   beforeEach(async () => {
+    clearPriceOverrideCache();
     await Promise.all([
       Restaurant.deleteMany({}),
       Table.deleteMany({}),
       MenuItem.deleteMany({}),
       TableSession.deleteMany({}),
       Order.deleteMany({}),
+      Offer.deleteMany({}),
     ]);
 
     // Create restaurant with global AC markup (used by inherit items)
@@ -302,5 +312,66 @@ describe('zone×size pricing — server pricing authority', () => {
     const line = res.body.items[0];
     // 120 (AC zone) + 5 (add-on) = 125
     assert.equal(line.price, 125, `Zone price (120) + add-on (5) should be 125, got ${line.price}`);
+  });
+
+  // ── T3 review minors ──────────────────────────────────────────────────────
+
+  it('override beats zone: active price_override (₹90) wins over explicit AC zone price (₹120)', async () => {
+    // Precedence: zone-resolved base (120 for AC) → override replaces (90) → + modifiers (0).
+    // The stored line must be 90, not the zone price 120 or the item base 100.
+    const { default: supertest } = await import('supertest');
+
+    await Offer.create({
+      restaurantId: rid,
+      label: 'Flash Sale',
+      type: 'price_override',
+      startAt: rel(-3600),
+      endAt:   rel(+3600),
+      isActive: true,
+      priceOverrides: [{ itemId: explicitItem._id, newPrice: 90 }],
+    });
+
+    const res = await supertest(staffApp)
+      .post(`/test/${rid}/orders/manual`)
+      .send({
+        tableId: acTable._id.toString(),
+        orderType: 'dine_in',
+        items: [{ menuItemId: explicitItem._id.toString(), quantity: 1, variantKey: 'small' }],
+      });
+
+    assert.equal(res.status, 201, `Expected 201, got ${res.status}: ${JSON.stringify(res.body)}`);
+    const line = res.body.items[0];
+    // Override (90) supersedes the zone price (120) — override is always the final base before modifiers.
+    assert.equal(line.price, 90, `Override (90) must beat AC zone price (120), got ${line.price}`);
+    assert.notEqual(line.price, 120, 'Zone price 120 must be replaced by the active override');
+    assert.notEqual(line.price, 100, 'Item base 100 must not be returned when override is active');
+  });
+
+  it('invalid variantKey falls back to item-level zone price (no crash, no wrong variant)', async () => {
+    // When the client sends a variantKey that does not exist on the item,
+    // the server falls back to the item-level price row (menuItem itself).
+    // For an explicit-mode item the item-level row has no zonePrices of its own,
+    // so resolveZonePrice returns the item base (100). No error is thrown.
+    const { default: supertest } = await import('supertest');
+
+    const res = await supertest(staffApp)
+      .post(`/test/${rid}/orders/manual`)
+      .send({
+        tableId: acTable._id.toString(),
+        orderType: 'dine_in',
+        items: [
+          {
+            menuItemId: explicitItem._id.toString(),
+            quantity: 1,
+            variantKey: 'nonexistent-variant-xyz', // does not exist on the item
+          },
+        ],
+      });
+
+    // Must succeed (no 4xx / 5xx from an unknown variantKey)
+    assert.equal(res.status, 201, `Expected 201 on invalid variantKey, got ${res.status}: ${JSON.stringify(res.body)}`);
+    const line = res.body.items[0];
+    // Fallback: item-level explicit mode has no top-level zonePrices → resolves to base 100
+    assert.equal(line.price, 100, `Invalid variantKey must fall back to item-level base (100), got ${line.price}`);
   });
 });
