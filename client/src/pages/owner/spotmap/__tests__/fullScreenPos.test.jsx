@@ -126,7 +126,7 @@ describe('FullScreenPos', () => {
     // Exit button from FullScreenPos corner bar visible after restaurant loads
     await waitFor(() =>
       expect(
-        screen.getByRole('button', { name: /exit full screen/i })
+        screen.getByRole('button', { name: /back to fast pos/i })
       ).toBeInTheDocument()
     );
 
