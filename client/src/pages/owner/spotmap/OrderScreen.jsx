@@ -226,6 +226,12 @@ export default function OrderScreen({
     [menu]
   );
 
+  /** Menu categories only (no 'favorites'/'all') — used by the left rail. */
+  const menuCategories = useMemo(
+    () => Array.from(new Set((menu || []).map((m) => m.category).filter(Boolean))),
+    [menu]
+  );
+
   const shown = useMemo(() => {
     // Search overrides category
     if (q.trim()) {
@@ -576,7 +582,7 @@ export default function OrderScreen({
 
   return (
     <div className="flex flex-col h-full bg-slate-50 overflow-hidden">
-      {/* ── Top bar: back + spot label + search ── */}
+      {/* ── Top bar: back + spot label + search + compact customer inputs (md+) ── */}
       <div className="flex items-center gap-2 px-3.5 py-2 bg-white border-b border-slate-200 shrink-0">
         <button
           onClick={onBack}
@@ -600,11 +606,33 @@ export default function OrderScreen({
             aria-label="Search items"
           />
         </div>
+        {/* Compact customer inputs — md+ only, same state as mobile row below */}
+        {captureCustomer && (
+          <div data-testid="header-customer-inputs" className="hidden md:flex items-center gap-2 shrink-0">
+            <input
+              className="h-9 w-32 border border-slate-200 rounded-lg px-2.5 text-sm text-slate-800 placeholder-slate-400 outline-none focus:border-blue-400"
+              placeholder="Name"
+              value={customerName}
+              onChange={(e) => setCustomerName(e.target.value)}
+              autoComplete="off"
+              aria-label="Customer name (header)"
+            />
+            <input
+              className="h-9 w-28 border border-slate-200 rounded-lg px-2.5 text-sm text-slate-800 placeholder-slate-400 outline-none focus:border-blue-400"
+              placeholder="Phone"
+              value={customerPhone}
+              onChange={(e) => setCustomerPhone(e.target.value)}
+              inputMode="tel"
+              autoComplete="off"
+              aria-label="Mobile number (header)"
+            />
+          </div>
+        )}
       </div>
 
-      {/* ── Customer capture row ── */}
+      {/* ── Customer capture row — narrow only (< md) ── */}
       {captureCustomer && (
-        <div className="flex gap-2 px-3.5 py-2 bg-white border-b border-slate-200 shrink-0">
+        <div className="md:hidden flex gap-2 px-3.5 py-2 bg-white border-b border-slate-200 shrink-0">
           <input
             className="flex-1 h-11 border border-slate-200 rounded-lg px-3 text-sm text-slate-800 placeholder-slate-400 outline-none focus:border-blue-400"
             placeholder="Customer name"
@@ -715,12 +743,113 @@ export default function OrderScreen({
         </div>
       )}
 
-      {/* ── Main body: item grid + cart ── */}
+      {/* ── Main body: [rail md+] + item grid + cart ── */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
-        {/* ── Left: category bar + item grid + hint bar ── */}
-        <div data-testid="item-pane" className="flex-[1.7] flex flex-col min-w-0 min-h-0 border-r border-slate-200">
-          {/* Category bar — single horizontal-scroll row, never wraps */}
-          <div className="bg-white border-b border-slate-200 shrink-0">
+
+        {/* ── Left category rail — md+ only (hidden on narrow) ── */}
+        <aside
+          data-testid="category-rail"
+          className="hidden md:flex flex-col w-[200px] shrink-0 bg-white border-r border-slate-200 overflow-y-auto"
+        >
+          {/* Faves + All pill row.
+               IMPORTANT: content is wrapped in child spans (no direct text nodes on the
+               button element itself) so that @testing-library getByText('Faves') and
+               getByText('All') only match the mobile-chip buttons, keeping existing tests green. */}
+          <div className="flex gap-1.5 p-2.5">
+            {/* Faves — always dark, active when cat=favorites */}
+            <button
+              aria-pressed={cat === 'favorites' && !q.trim()}
+              aria-label="Faves"
+              onClick={() => { setCat('favorites'); setQ(''); }}
+              className={`flex-1 flex items-center justify-center rounded-full py-1.5 text-[12px] font-black transition-colors ${
+                cat === 'favorites' && !q.trim()
+                  ? 'bg-slate-900 text-white ring-2 ring-blue-400 ring-offset-1'
+                  : 'bg-slate-900 text-white hover:bg-slate-700'
+              }`}
+              style={{ minHeight: 40 }}
+            >
+              {/* Entire content in a span so button has no direct text node */}
+              <span className="flex items-center gap-1">
+                <StarIcon className="w-3 h-3" />
+                {`Faves ${favorites.length}`}
+              </span>
+            </button>
+            {/* All — outline, active when cat=all */}
+            <button
+              aria-pressed={cat === 'all' && !q.trim()}
+              aria-label="All"
+              onClick={() => { setCat('all'); setQ(''); }}
+              className={`flex-1 flex items-center justify-center rounded-full py-1.5 text-[12px] font-black transition-colors ${
+                cat === 'all' && !q.trim()
+                  ? 'bg-blue-50 border-2 border-blue-500 text-blue-700'
+                  : 'border-2 border-slate-300 text-slate-600 hover:bg-slate-50'
+              }`}
+              style={{ minHeight: 40 }}
+            >
+              {/* Entire content in a span — "All 3" text avoids getByText('All') collision */}
+              <span>{`All ${(menu || []).length}`}</span>
+            </button>
+          </div>
+
+          {/* "Categories" divider label */}
+          <div className="px-3 pt-0.5 pb-1.5 text-[10px] font-black text-slate-400 uppercase tracking-wider">
+            Categories
+          </div>
+
+          {/* One row per menu category */}
+          {menuCategories.map((c) => {
+            const isActive = cat === c && !q.trim();
+            const colour = catColour(c, categoryColors);
+            const count = (menu || []).filter((m) => m.category === c).length;
+            return (
+              <button
+                key={c}
+                aria-pressed={isActive}
+                aria-label={c}
+                onClick={() => { setCat(c); setQ(''); }}
+                className={`relative flex items-center gap-2 w-full px-3 text-left cursor-pointer transition-colors ${
+                  isActive ? 'bg-blue-50' : 'hover:bg-slate-50'
+                }`}
+                style={{ minHeight: 40 }}
+              >
+                {/* Blue inset left bar when active */}
+                {isActive && (
+                  <span
+                    className="absolute left-0 inset-y-0 w-[3px] bg-blue-500 rounded-r"
+                    aria-hidden="true"
+                  />
+                )}
+                {/* Colour square */}
+                <span
+                  className="w-3 h-3 rounded-[3px] shrink-0"
+                  style={{ backgroundColor: colour }}
+                  aria-hidden="true"
+                />
+                {/* Category name */}
+                <span
+                  className={`flex-1 text-[13px] truncate ${
+                    isActive ? 'font-bold text-slate-900' : 'font-medium text-slate-700'
+                  }`}
+                >
+                  {c}
+                </span>
+                {/* Item count */}
+                <span
+                  className={`text-[11px] font-bold shrink-0 ${
+                    isActive ? 'text-blue-600' : 'text-slate-400'
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </aside>
+
+        {/* ── Center: category bar (narrow) + item grid + hint bar ── */}
+        <div data-testid="item-pane" className="flex-1 flex flex-col min-w-0 min-h-0 border-r border-slate-200">
+          {/* Category bar — narrow only (< md); single horizontal-scroll row */}
+          <div className="md:hidden bg-white border-b border-slate-200 shrink-0">
             <div
               className="overflow-x-auto whitespace-nowrap px-3.5 py-2 flex gap-2"
               role="list"
@@ -745,7 +874,6 @@ export default function OrderScreen({
                     style={{
                       backgroundColor: colour,
                       color: '#fff',
-                      // ringColor is not a real CSS property — use boxShadow for coloured ring
                       ...(isActive ? { boxShadow: `0 0 0 2px #fff, 0 0 0 4px ${colour}` } : {}),
                     }}
                     aria-pressed={isActive}
@@ -758,8 +886,8 @@ export default function OrderScreen({
             </div>
           </div>
 
-          {/* Item grid — 2 cols narrow → 3 md → 4 lg → 5 xl (more cols = squarer, denser tiles) */}
-          <div className="flex-1 min-h-0 overflow-y-auto p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 content-start items-start auto-rows-max">
+          {/* Item grid — 2 cols narrow → 4 md+ (rail gives more room for a 4-up dense grid) */}
+          <div className="flex-1 min-h-0 overflow-y-auto p-3 grid grid-cols-2 md:grid-cols-4 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 content-start items-start auto-rows-max">
             {shown.length === 0 && (
               <div className="col-span-2 md:col-span-3 lg:col-span-4 xl:col-span-5 text-sm text-slate-400 py-8 text-center">
                 No items

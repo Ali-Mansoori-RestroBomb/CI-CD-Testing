@@ -36,16 +36,17 @@ function renderOS(overrides = {}) {
 
 /* ── OrderScreen responsive classes ── */
 describe('OrderScreen – responsive layout guards', () => {
-  it('item grid has a responsive grid-cols class (2 cols on narrow, 3 on wider)', () => {
+  it('item grid has a responsive grid-cols class (2 cols on narrow, 4 on md+ with left rail)', () => {
     const { container } = renderOS();
-    // Must carry BOTH grid-cols-2 and md:grid-cols-3 (or lg:grid-cols-3)
-    const grid = container.querySelector('.grid');
+    // Must carry BOTH grid-cols-2 and md:grid-cols-4
+    // (left rail reclaims ~200px so 4-up fits comfortably on md+)
+    const grid = container.querySelector('[data-testid="item-pane"] .grid');
     expect(grid).toBeTruthy();
     const cls = grid.className;
     // narrow: 2 columns
     expect(cls).toMatch(/grid-cols-2/);
-    // wider: 3 columns (md: or lg: prefix)
-    expect(cls).toMatch(/(?:md|lg):grid-cols-3/);
+    // wider: 4 columns (md: prefix)
+    expect(cls).toMatch(/md:grid-cols-4/);
   });
 
   it('cart sidebar is hidden on narrow and visible on wide screens', () => {
