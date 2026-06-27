@@ -20,13 +20,15 @@ export default function FullScreenPos() {
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
   const [restaurant, setRestaurant] = useState(null);
+  const [loadError, setLoadError] = useState(false);
   const [isFs, setIsFs] = useState(() => isFullscreen());
 
   const refetchRestaurant = useCallback(() => {
+    setLoadError(false);
     axios
       .get('/restaurants/me')
       .then(({ data }) => setRestaurant(data))
-      .catch(() => {});
+      .catch(() => setLoadError(true));
   }, []);
 
   useEffect(() => {
@@ -45,8 +47,28 @@ export default function FullScreenPos() {
 
   if (!restaurant) {
     return (
-      <div className="fixed inset-0 bg-white flex items-center justify-center">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" />
+      <div className="fixed inset-0 bg-white flex flex-col items-center justify-center gap-4">
+        {loadError ? (
+          <>
+            <p className="text-sm text-slate-600">Couldn't load the POS. Check your connection.</p>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={refetchRestaurant}
+                className="min-h-[44px] rounded-lg bg-orange-500 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-600 cursor-pointer"
+              >
+                Retry
+              </button>
+              <button
+                onClick={() => navigate('/qsr-pos')}
+                className="min-h-[44px] rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                Back to dashboard
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" />
+        )}
       </div>
     );
   }
@@ -107,7 +129,7 @@ export default function FullScreenPos() {
           {/* Exit → back to dashboard Fast POS */}
           <button
             onClick={() => navigate('/qsr-pos')}
-            aria-label="Exit full screen"
+            aria-label="Back to Fast POS"
             className="flex items-center gap-1.5 min-h-[44px] rounded-lg bg-white/90 border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 shadow-sm hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
           >
             {/* ← left-arrow icon (inline SVG, no emoji) */}
