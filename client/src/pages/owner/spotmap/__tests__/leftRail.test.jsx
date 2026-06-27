@@ -79,10 +79,35 @@ describe('Left category rail — Faves and All pinned buttons', () => {
     const { container } = renderOS();
     const rail = container.querySelector('[data-testid="category-rail"]');
     const buttons = Array.from(rail.querySelectorAll('button'));
-    // All button — text includes "All" and shows total count (3 items)
-    const allBtn = buttons.find((b) => /\bAll\b/.test(b.textContent));
+    // All button — identified by aria-label; count "3" must appear in its text
+    const allBtn = buttons.find((b) => b.getAttribute('aria-label') === 'All');
     expect(allBtn).toBeTruthy();
     expect(allBtn.textContent).toMatch(/3/);
+  });
+
+  it('Faves button count is in a separate child <span>', () => {
+    const { container } = renderOS();
+    const rail = container.querySelector('[data-testid="category-rail"]');
+    const buttons = Array.from(rail.querySelectorAll('button'));
+    const favesBtn = buttons.find((b) => b.textContent.includes('Faves'));
+    // Count must be in a child span, not concatenated directly into the label text node
+    const countSpan = Array.from(favesBtn.querySelectorAll('span')).find(
+      (s) => /^\d+$/.test(s.textContent.trim())
+    );
+    expect(countSpan).toBeTruthy();
+    expect(countSpan.textContent.trim()).toBe('1');
+  });
+
+  it('All button count is in a separate child <span>', () => {
+    const { container } = renderOS();
+    const rail = container.querySelector('[data-testid="category-rail"]');
+    const buttons = Array.from(rail.querySelectorAll('button'));
+    const allBtn = buttons.find((b) => b.getAttribute('aria-label') === 'All');
+    const countSpan = Array.from(allBtn.querySelectorAll('span')).find(
+      (s) => /^\d+$/.test(s.textContent.trim())
+    );
+    expect(countSpan).toBeTruthy();
+    expect(countSpan.textContent.trim()).toBe('3');
   });
 });
 
@@ -166,7 +191,7 @@ describe('Left category rail — tap selects category and filters grid', () => {
     renderOS();
     const rail = document.querySelector('[data-testid="category-rail"]');
     const allBtn = Array.from(rail.querySelectorAll('button')).find((b) =>
-      /\bAll\b/.test(b.textContent)
+      b.getAttribute('aria-label') === 'All'
     );
     fireEvent.click(allBtn);
     expect(screen.getByText('Cappuccino')).toBeTruthy();
@@ -223,11 +248,13 @@ describe('Mobile fallback — horizontal chip row still present in DOM', () => {
     expect(container.querySelector('.overflow-x-auto')).toBeTruthy();
   });
 
-  it('existing getByText("All") still resolves (chip row, not rail)', () => {
+  it('mobile chip All button is accessible via data-testid="chip-all"', () => {
     renderOS();
-    // The chip button for "all" has text content exactly "All"
-    // The rail All button has "All 3" (with count) — different content
-    // getByText('All') with exact match must find exactly 1 element
-    expect(screen.getByText('All')).toBeTruthy();
+    // After the count-split fix the rail All button has an inner <span>All</span>
+    // which would collide with getByText('All'). Tests now use data-testid="chip-all"
+    // to target the mobile chip button unambiguously.
+    const chip = screen.getByTestId('chip-all');
+    expect(chip).toBeTruthy();
+    expect(chip.textContent).toBe('All');
   });
 });

@@ -173,7 +173,7 @@ describe('ItemPickerSheet — opens when needed', () => {
 
   it('tapping an item with portion variants opens the picker sheet (dialog)', () => {
     renderOS();
-    fireEvent.click(screen.getByText('All')); // switch to All category
+    fireEvent.click(screen.getByTestId('chip-all')); // switch to All category
     fireEvent.click(screen.getByText('Omelette'));
     // Picker dialog should appear
     expect(screen.getByRole('dialog', { name: /omelette/i })).toBeTruthy();
@@ -181,7 +181,7 @@ describe('ItemPickerSheet — opens when needed', () => {
 
   it('picker shows the size variant pills', () => {
     renderOS();
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByTestId('chip-all'));
     fireEvent.click(screen.getByText('Omelette'));
     const dialog = screen.getByRole('dialog', { name: /omelette/i });
     expect(within(dialog).getByText('Quarter')).toBeTruthy();
@@ -191,7 +191,7 @@ describe('ItemPickerSheet — opens when needed', () => {
 
   it('picker shows modifier group options', () => {
     renderOS();
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByTestId('chip-all'));
     fireEvent.click(screen.getByText('Omelette'));
     const dialog = screen.getByRole('dialog', { name: /omelette/i });
     expect(within(dialog).getByText('Mild')).toBeTruthy();
@@ -203,7 +203,7 @@ describe('ItemPickerSheet — opens when needed', () => {
 
   it('tapping an item with only modifiers (no variants) opens the picker', () => {
     renderOS();
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByTestId('chip-all'));
     fireEvent.click(screen.getByText('Chai'));
     expect(screen.getByRole('dialog', { name: /chai/i })).toBeTruthy();
     // Should NOT show a "Choose size" section
@@ -212,7 +212,7 @@ describe('ItemPickerSheet — opens when needed', () => {
 
   it('tapping a simple item (no variants, no modifiers) does NOT open picker', () => {
     renderOS();
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByTestId('chip-all'));
     fireEvent.click(screen.getByText('Bread'));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -223,7 +223,7 @@ describe('ItemPickerSheet — opens when needed', () => {
 describe('ItemPickerSheet — required group validation', () => {
   it('Add button is disabled (or shows hint) until required groups are satisfied', () => {
     renderOS();
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByTestId('chip-all'));
     fireEvent.click(screen.getByText('Omelette'));
     const dialog = screen.getByRole('dialog', { name: /omelette/i });
     // Before selecting Spice Level (required group), Add button should be disabled
@@ -233,7 +233,7 @@ describe('ItemPickerSheet — required group validation', () => {
 
   it('Add button enables after selecting required modifier', () => {
     renderOS();
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByTestId('chip-all'));
     fireEvent.click(screen.getByText('Omelette'));
     const dialog = screen.getByRole('dialog', { name: /omelette/i });
     // Select Mild (required group satisfied)
@@ -251,7 +251,7 @@ describe('ItemPickerSheet — cart line shape after Add', () => {
   it('after Add, cart line has variantPrice, selectedModifiers, and modifierTotal', async () => {
     const onPunched = vi.fn();
     renderOS({ onPunched });
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByTestId('chip-all'));
     fireEvent.click(screen.getByText('Omelette'));
     const dialog = screen.getByRole('dialog', { name: /omelette/i });
 
@@ -288,7 +288,7 @@ describe('ItemPickerSheet — cart line shape after Add', () => {
 
   it('cart total includes modifier cost in display', async () => {
     renderOS();
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByTestId('chip-all'));
     fireEvent.click(screen.getByText('Omelette'));
     const dialog = screen.getByRole('dialog', { name: /omelette/i });
 
@@ -310,7 +310,7 @@ describe('ItemPickerSheet — cart line shape after Add', () => {
   it('picker line has unique lineId so two adds of the same item create separate lines', async () => {
     const onPunched = vi.fn();
     renderOS({ onPunched });
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByTestId('chip-all'));
     const itemPane = screen.getByTestId('item-pane');
 
     // First add: Quarter + Mild — click within item pane to avoid cart-row ambiguity
@@ -340,7 +340,7 @@ describe('ItemPickerSheet — cart line shape after Add', () => {
   it('simple item still adds directly without opening picker', async () => {
     const onPunched = vi.fn();
     renderOS({ onPunched });
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByTestId('chip-all'));
     fireEvent.click(screen.getByText('Bread'));
     // No dialog
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -361,7 +361,7 @@ describe('ItemPickerSheet — zone item with modifiers', () => {
 
   it('zone item with modifiers opens picker but does NOT show variant size pills', () => {
     renderOS({ target: TARGET_SPOT }); // isAc: true → zone = 'ac'
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByTestId('chip-all'));
     fireEvent.click(screen.getByText('Coffee'));
     const dialog = screen.getByRole('dialog', { name: /coffee/i });
     // Should NOT show a variant picker (zone auto-picked)
@@ -374,7 +374,7 @@ describe('ItemPickerSheet — zone item with modifiers', () => {
   it('zone item punch uses zone price (AC=120) not base price', async () => {
     const onPunched = vi.fn();
     renderOS({ target: TARGET_SPOT, onPunched }); // AC spot
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByTestId('chip-all'));
     fireEvent.click(screen.getByText('Coffee'));
     const dialog = screen.getByRole('dialog', { name: /coffee/i });
     // Select milk option (required)
@@ -397,7 +397,7 @@ describe('ItemPickerSheet — legacy zone item (ac/non_ac keys, no variantType f
 
   it('opens picker (has modifiers) but does NOT show variant size pills', () => {
     renderOS({ target: TARGET_SPOT }); // isAc: true
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByTestId('chip-all'));
     fireEvent.click(screen.getByText('Masala Chai'));
     const dialog = screen.getByRole('dialog', { name: /masala chai/i });
     // No "Choose size" section — zone auto-picked
@@ -410,7 +410,7 @@ describe('ItemPickerSheet — legacy zone item (ac/non_ac keys, no variantType f
   it('punch uses AC zone price (70) and emits variantKey=ac', async () => {
     const onPunched = vi.fn();
     renderOS({ target: TARGET_SPOT, onPunched }); // AC spot
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByTestId('chip-all'));
     fireEvent.click(screen.getByText('Masala Chai'));
     const dialog = screen.getByRole('dialog', { name: /masala chai/i });
     // Select required modifier
@@ -428,7 +428,7 @@ describe('ItemPickerSheet — legacy zone item (ac/non_ac keys, no variantType f
   it('punch uses non-AC zone price (50) and emits variantKey=non_ac on a non-AC spot', async () => {
     const onPunched = vi.fn();
     renderOS({ target: { tableId: 't2', label: 'Spot 2', isAc: false }, onPunched });
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByTestId('chip-all'));
     fireEvent.click(screen.getByText('Masala Chai'));
     const dialog = screen.getByRole('dialog', { name: /masala chai/i });
     fireEvent.click(within(dialog).getByText('Less'));
@@ -470,7 +470,7 @@ describe('Offer preview — scoped offer eligibility reflects add-on price', () 
 
   it('offer deal card shows "save ₹10" once add-on pushes scoped subtotal past minOrderAmount', async () => {
     renderOS({ target: TARGET_COUNTER, offers: [SCOPED_OFFER] });
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByTestId('chip-all'));
     // Open Chai picker
     fireEvent.click(screen.getByText('Chai'));
     const dialog = screen.getByRole('dialog', { name: /chai/i });
@@ -493,7 +493,7 @@ describe('Offer preview — scoped offer eligibility reflects add-on price', () 
   it('PUNCH payload still sends bare variant price (not add-on inclusive)', async () => {
     const onPunched = vi.fn();
     renderOS({ target: TARGET_COUNTER, offers: [SCOPED_OFFER], onPunched });
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByTestId('chip-all'));
     fireEvent.click(screen.getByText('Chai'));
     const dialog = screen.getByRole('dialog', { name: /chai/i });
     fireEvent.click(within(dialog).getByText('Extra Sugar'));
@@ -543,7 +543,7 @@ describe('Zone pricing still works for plain zone items (no modifiers)', () => {
         onHold={vi.fn()}
       />
     );
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByTestId('chip-all'));
     fireEvent.click(screen.getByText('Latte'));
     // No picker (zone, no modifiers)
     expect(screen.queryByRole('dialog')).toBeNull();

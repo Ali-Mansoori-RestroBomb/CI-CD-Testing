@@ -65,7 +65,7 @@ describe('OrderScreen', () => {
   it('renders both menu items after switching to All', () => {
     renderOS();
     // switch to All category so both items are visible
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByTestId('chip-all'));
     expect(screen.getByText('Cappuccino')).toBeTruthy();
     expect(screen.getByText('Burger')).toBeTruthy();
   });
@@ -399,7 +399,7 @@ describe('OrderScreen — AC/non-AC zone pricing', () => {
 
   it('item without variants uses base price on an AC spot (no variant tag)', async () => {
     renderZone(true);
-    fireEvent.click(screen.getByText('All')); // reveal PlainItem
+    fireEvent.click(screen.getByTestId('chip-all')); // reveal PlainItem
     fireEvent.click(screen.getByText('PlainItem'));
     fireEvent.click(screen.getByRole('button', { name: /punch/i }));
     const items = await punchedItems();

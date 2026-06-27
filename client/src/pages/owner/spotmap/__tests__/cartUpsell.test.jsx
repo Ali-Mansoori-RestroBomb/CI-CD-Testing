@@ -71,8 +71,8 @@ function renderOS(overrides = {}) {
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
-/** Find the first upsell strip in the DOM (both sidebar + sheet are present in JSDOM). */
-const getStrip = () => screen.getAllByTestId('upsell-strip')[0];
+/** Find the desktop upsell strip (sidebar version). Mobile sheet uses upsell-strip-mobile. */
+const getStrip = () => screen.getByTestId('upsell-strip-desktop');
 
 // ── tests ────────────────────────────────────────────────────────────────────
 describe('Cart upsell strip', () => {
@@ -88,7 +88,7 @@ describe('Cart upsell strip', () => {
     fireEvent.click(screen.getByText('Cappuccino'));
 
     await waitFor(() => {
-      expect(screen.getAllByTestId('upsell-strip').length).toBeGreaterThan(0);
+      expect(screen.getByTestId('upsell-strip-desktop')).toBeTruthy();
     });
 
     const strip = getStrip();
@@ -115,7 +115,7 @@ describe('Cart upsell strip', () => {
     fireEvent.click(screen.getByText('Cappuccino'));
 
     await waitFor(() => {
-      expect(screen.getAllByTestId('upsell-strip').length).toBeGreaterThan(0);
+      expect(screen.getByTestId('upsell-strip-desktop')).toBeTruthy();
     });
 
     // Setup: after Croissant is added, new fetch returns only Brownie
@@ -145,7 +145,7 @@ describe('Cart upsell strip', () => {
     fireEvent.click(screen.getByText('Cappuccino')); // adds m1
 
     await waitFor(() => {
-      expect(screen.getAllByTestId('upsell-strip').length).toBeGreaterThan(0);
+      expect(screen.getByTestId('upsell-strip-desktop')).toBeTruthy();
     });
 
     const strip = getStrip();
@@ -159,7 +159,7 @@ describe('Cart upsell strip', () => {
   it('does not render the strip when the cart is empty', () => {
     renderOS();
     // No items added — strip should be absent
-    expect(screen.queryByTestId('upsell-strip')).toBeNull();
+    expect(screen.queryByTestId('upsell-strip-desktop')).toBeNull();
   });
 
   // 6. Strip is hidden when the API returns no suggestions
@@ -181,7 +181,7 @@ describe('Cart upsell strip', () => {
     // Give effects time to potentially fire
     await new Promise((r) => setTimeout(r, 20));
 
-    expect(screen.queryByTestId('upsell-strip')).toBeNull();
+    expect(screen.queryByTestId('upsell-strip-desktop')).toBeNull();
     expect(getUpsellPairings).not.toHaveBeenCalled();
   });
 });

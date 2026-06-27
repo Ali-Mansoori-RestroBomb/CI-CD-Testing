@@ -312,8 +312,10 @@ export default function OrderScreen({
       const h = handlersRef.current;
       const { key } = e;
 
-      // Digit 1–9: check fastKeys override first, else use visible-item index
+      // Digit 1–9: check fastKeys override first, else use visible-item index.
+      // No-op when the deal-cards view is showing (items are not visible).
       if (/^[1-9]$/.test(key)) {
+        if (h.view === 'offers' && !h.q.trim()) return;
         // Check if any fastKeys mapping resolves to this key
         const pinnedId = Object.entries(h.fastKeys).find(([, k]) => k === key)?.[0];
         if (pinnedId) {
@@ -542,6 +544,11 @@ export default function OrderScreen({
   // Count for the rail badge (only non-price_override active offers).
   const liveOfferCount = dealCardOffers.length;
 
+  // Guard: if all offers become inactive while the offers view is open, snap back to items.
+  useEffect(() => {
+    if (liveOfferCount === 0 && view === 'offers') setView('items');
+  }, [liveOfferCount, view]);
+
   // The currently-selected offer row (for cart hint display)
   const selectedOfferRow = selectedOfferId
     ? evaluatedOffers.find((r) => r.offerId === selectedOfferId) || null
@@ -674,7 +681,7 @@ export default function OrderScreen({
   // every render; by writing them here (after definition) the effect registered
   // once with [] deps will pick them up without a stale-closure bug.
   // Use handleItemTap as `add` so keyboard shortcuts 1-9 open the picker when needed
-  handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites };
+  handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites, view, q };
 
   /* ── render ────────────────────────────────────────────── */
   const showToggle = fastOrderMode === 'both';
@@ -808,10 +815,12 @@ export default function OrderScreen({
               }`}
               style={{ minHeight: 40 }}
             >
-              {/* Entire content in a span so button has no direct text node */}
+              {/* Label + count in child spans (NO direct text nodes on outer span)
+                   so getByText('Faves') only matches the mobile chip button */}
               <span className="flex items-center gap-1">
                 <StarIcon className="w-3 h-3" />
-                {`Faves ${favorites.length}`}
+                <span>Faves</span>
+                <span className="text-[10px] font-black leading-none opacity-80">{favorites.length}</span>
               </span>
             </button>
             {/* All — outline, active when cat=all */}
@@ -826,8 +835,12 @@ export default function OrderScreen({
               }`}
               style={{ minHeight: 40 }}
             >
-              {/* Entire content in a span — "All 3" text avoids getByText('All') collision */}
-              <span>{`All ${(menu || []).length}`}</span>
+              {/* Label + count in child spans (NO direct text nodes on outer span)
+                   so getByText('All') only matches the mobile chip button */}
+              <span className="flex items-center gap-1">
+                <span>All</span>
+                <span className="text-[10px] font-black leading-none opacity-80">{(menu || []).length}</span>
+              </span>
             </button>
           </div>
 
@@ -905,7 +918,8 @@ export default function OrderScreen({
                   <button
                     key={c}
                     role="listitem"
-                    onClick={() => { setCat(c); setQ(''); }}
+                    data-testid={c === 'favorites' ? 'chip-faves' : c === 'all' ? 'chip-all' : undefined}
+                    onClick={() => { setCat(c); setQ(''); setView('items'); }}
                     className={`inline-flex items-center gap-1.5 shrink-0 rounded-full px-3 py-1.5 text-[13px] font-black transition-all ${
                       isActive
                         ? 'ring-2 ring-offset-1 shadow-sm'
@@ -955,12 +969,9 @@ export default function OrderScreen({
                       saving = Math.max(0, comboTotal - offerDef.comboPrice);
                     }
 
-                    // Display price: comboPrice for combo, value for fixed, or none for percentage.
-                    const displayPrice = isCombo
-                      ? offerDef?.comboPrice
-                      : row.type === 'fixed'
-                      ? offerDef?.value
-                      : null;
+                    // Display price: comboPrice for combo; fixed shows "₹X off" label; percentage shows "X% off".
+                    const displayPrice = isCombo ? offerDef?.comboPrice : null;
+                    const fixedDiscount = !isCombo && row.type === 'fixed' ? offerDef?.value : null;
 
                     return (
                       <div
@@ -1011,6 +1022,10 @@ export default function OrderScreen({
                             {displayPrice != null ? (
                               <span className="text-[18px] font-black text-slate-900">
                                 {rupee(displayPrice)}
+                              </span>
+                            ) : fixedDiscount != null ? (
+                              <span className="text-[15px] font-black text-orange-600">
+                                {rupee(fixedDiscount)} off
                               </span>
                             ) : row.type === 'percentage' ? (
                               <span className="text-[15px] font-black text-orange-600">
@@ -1335,7 +1350,7 @@ export default function OrderScreen({
           {/* ── Counter upsell strip — just above Dine-in/Takeaway + total ── */}
           {upsellSuggestions.length > 0 && (
             <div
-              data-testid="upsell-strip"
+              data-testid="upsell-strip-desktop"
               className="mx-3.5 mb-2 rounded-xl border border-amber-200 bg-amber-50 overflow-hidden"
             >
               {/* Strip header */}
@@ -1622,7 +1637,7 @@ export default function OrderScreen({
             {/* ── Counter upsell strip (mobile sheet) — same strip, above footer ── */}
             {upsellSuggestions.length > 0 && (
               <div
-                data-testid="upsell-strip"
+                data-testid="upsell-strip-mobile"
                 className="mx-3.5 mb-2 rounded-xl border border-amber-200 bg-amber-50 overflow-hidden"
               >
                 <div className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-100 border-b border-amber-200">
