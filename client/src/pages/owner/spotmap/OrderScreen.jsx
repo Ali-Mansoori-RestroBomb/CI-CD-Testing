@@ -1194,7 +1194,7 @@ export default function OrderScreen({
         {/* ── Right: cart sidebar — hidden on narrow, flex col on md+ (E9) ── */}
         <div
           data-testid="cart-sidebar"
-          className="hidden md:flex w-[270px] shrink-0 bg-white flex-col min-h-0"
+          className="hidden md:flex w-[340px] shrink-0 bg-white flex-col min-h-0"
         >
           <div className="px-3.5 py-2.5 border-b border-slate-100 text-[14px] font-black text-slate-900 shrink-0">
             Order · {target.label || (target.tableId ? 'Spot' : 'Counter')}
