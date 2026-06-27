@@ -115,7 +115,35 @@ const ITEM_ZONE_WITH_MODS = {
   ],
 };
 
-const MENU = [ITEM_VARIANTS, ITEM_MODS_ONLY, ITEM_SIMPLE, ITEM_ZONE_WITH_MODS];
+// Legacy zone item: ac/non_ac keys but NO explicit variantType field, WITH modifiers.
+// This exercises the key-heuristic path in isZoneMenuItem / isZoneItem.
+const ITEM_LEGACY_ZONE_WITH_MODS = {
+  _id: 'ilz1',
+  name: 'Masala Chai',
+  price: 50,
+  category: 'Beverages',
+  isVeg: true,
+  // variantType intentionally absent — legacy data shape
+  priceVariants: [
+    { key: 'ac',     label: 'AC',     price: 70 },
+    { key: 'non_ac', label: 'Non-AC', price: 50 },
+  ],
+  modifierGroups: [
+    {
+      id: 'lg1',
+      name: 'Sweetness',
+      required: true,
+      min: 1,
+      max: 1,
+      options: [
+        { id: 'ls1', label: 'Less',  priceAdjust: 0 },
+        { id: 'ls2', label: 'Extra', priceAdjust: 15 },
+      ],
+    },
+  ],
+};
+
+const MENU = [ITEM_VARIANTS, ITEM_MODS_ONLY, ITEM_SIMPLE, ITEM_ZONE_WITH_MODS, ITEM_LEGACY_ZONE_WITH_MODS];
 const TARGET_SPOT = { tableId: 't1', label: 'Spot 1', isAc: true }; // AC spot
 const TARGET_COUNTER = { label: 'Counter' };
 
@@ -359,6 +387,117 @@ describe('ItemPickerSheet — zone item with modifiers', () => {
     // AC zone price = 120 (NOT base 100), variantKey = 'ac'
     expect(line.price).toBe(120);
     expect(line.variantKey).toBe('ac');
+  });
+});
+
+// ─── Legacy zone item (no explicit variantType) ───────────────────────────────
+
+describe('ItemPickerSheet — legacy zone item (ac/non_ac keys, no variantType field)', () => {
+  beforeEach(() => axios.post.mockClear());
+
+  it('opens picker (has modifiers) but does NOT show variant size pills', () => {
+    renderOS({ target: TARGET_SPOT }); // isAc: true
+    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByText('Masala Chai'));
+    const dialog = screen.getByRole('dialog', { name: /masala chai/i });
+    // No "Choose size" section — zone auto-picked
+    expect(within(dialog).queryByText(/choose size/i)).toBeNull();
+    // Modifier group IS shown
+    expect(within(dialog).getByText('Less')).toBeTruthy();
+    expect(within(dialog).getByText('Extra')).toBeTruthy();
+  });
+
+  it('punch uses AC zone price (70) and emits variantKey=ac', async () => {
+    const onPunched = vi.fn();
+    renderOS({ target: TARGET_SPOT, onPunched }); // AC spot
+    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByText('Masala Chai'));
+    const dialog = screen.getByRole('dialog', { name: /masala chai/i });
+    // Select required modifier
+    fireEvent.click(within(dialog).getByText('Less'));
+    fireEvent.click(within(dialog).getByRole('button', { name: /^add/i }));
+    fireEvent.click(screen.getByRole('button', { name: /punch/i }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const payload = axios.post.mock.calls[axios.post.mock.calls.length - 1][1];
+    const line = payload.items.find((i) => i.menuItemId === 'ilz1');
+    // Zone price = AC (70); bare variant price in punch payload
+    expect(line.price).toBe(70);
+    expect(line.variantKey).toBe('ac');
+  });
+
+  it('punch uses non-AC zone price (50) and emits variantKey=non_ac on a non-AC spot', async () => {
+    const onPunched = vi.fn();
+    renderOS({ target: { tableId: 't2', label: 'Spot 2', isAc: false }, onPunched });
+    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByText('Masala Chai'));
+    const dialog = screen.getByRole('dialog', { name: /masala chai/i });
+    fireEvent.click(within(dialog).getByText('Less'));
+    fireEvent.click(within(dialog).getByRole('button', { name: /^add/i }));
+    fireEvent.click(screen.getByRole('button', { name: /punch/i }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const payload = axios.post.mock.calls[axios.post.mock.calls.length - 1][1];
+    const line = payload.items.find((i) => i.menuItemId === 'ilz1');
+    expect(line.price).toBe(50);
+    expect(line.variantKey).toBe('non_ac');
+  });
+});
+
+// ─── Offer preview includes add-on total (Fix 1) ──────────────────────────────
+
+describe('Offer preview — scoped offer eligibility reflects add-on price', () => {
+  beforeEach(() => axios.post.mockClear());
+
+  // Chai (im1) base price = 30. Modifier "Extra Sugar" = +5 → effective unit = 35.
+  // Scoped offer: itemIds: ['im1'], minOrderAmount: 33.
+  // Without fix: applicableSubtotal = 30*1 = 30 → "Add ₹3 more".
+  // With fix:    applicableSubtotal = 35*1 = 35 → eligible ("Saves ₹10").
+  const SCOPED_OFFER = {
+    _id: 'sc1',
+    label: 'Chai Deal',
+    code: 'CHAI10',
+    type: 'fixed',
+    value: 10,
+    isActive: true,
+    startAt: new Date('2020-01-01').getTime(),
+    endAt: new Date('2030-01-01').getTime(),
+    minOrderAmount: 33,
+    maxUses: null,
+    usageCount: 0,
+    itemIds: ['im1'],
+    comboItems: [],
+    comboPrice: 0,
+  };
+
+  it('offer chip shows eligible ("Saves") once add-on pushes scoped subtotal past minOrderAmount', async () => {
+    renderOS({ target: TARGET_COUNTER, offers: [SCOPED_OFFER] });
+    fireEvent.click(screen.getByText('All'));
+    // Open Chai picker
+    fireEvent.click(screen.getByText('Chai'));
+    const dialog = screen.getByRole('dialog', { name: /chai/i });
+    // Select "Extra Sugar" (+5) — this makes per-unit = 35 > minOrderAmount 33
+    fireEvent.click(within(dialog).getByText('Extra Sugar'));
+    fireEvent.click(within(dialog).getByRole('button', { name: /^add/i }));
+
+    // The offer chip should now show "Saves ₹10" (eligible)
+    const offersRow = screen.getByTestId('offers-row');
+    expect(within(offersRow).getByText(/saves\s*₹10/i)).toBeTruthy();
+  });
+
+  it('PUNCH payload still sends bare variant price (not add-on inclusive)', async () => {
+    const onPunched = vi.fn();
+    renderOS({ target: TARGET_COUNTER, offers: [SCOPED_OFFER], onPunched });
+    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByText('Chai'));
+    const dialog = screen.getByRole('dialog', { name: /chai/i });
+    fireEvent.click(within(dialog).getByText('Extra Sugar'));
+    fireEvent.click(within(dialog).getByRole('button', { name: /^add/i }));
+    // Counter has two punch buttons; click "Punch (pay later)" — either fires axios
+    fireEvent.click(screen.getByRole('button', { name: /punch \(pay later\)/i }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const payload = axios.post.mock.calls[axios.post.mock.calls.length - 1][1];
+    const line = payload.items.find((i) => i.menuItemId === 'im1');
+    // price must be bare variant/base price (30), NOT 35
+    expect(line.price).toBe(30);
   });
 });
 

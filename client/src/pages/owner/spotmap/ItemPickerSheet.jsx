@@ -73,8 +73,16 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
   const priceVariants = Array.isArray(item?.priceVariants) ? item.priceVariants : [];
   const modifierGroups = Array.isArray(item?.modifierGroups) ? item.modifierGroups : [];
 
-  // Non-zone variant picker: only show when variantType !== 'zone' AND length > 1
-  const showVariantPicker = priceVariants.length > 1 && item?.variantType !== 'zone';
+  // Zone detection mirrors OrderScreen.isZoneMenuItem: covers both explicit
+  // variantType:'zone' and legacy items whose keys are ac/non_ac.
+  // Zone variants are auto-picked by the spot; the picker must NOT show them as
+  // selectable size pills — only modifier groups should be shown.
+  const isZoneItem =
+    item?.variantType === 'zone' ||
+    (priceVariants.length > 0 && priceVariants.some((v) => v?.key === 'ac' || v?.key === 'non_ac'));
+
+  // Non-zone variant picker: only show when it is not a zone item AND length > 1
+  const showVariantPicker = priceVariants.length > 1 && !isZoneItem;
 
   /* ── selected variant ────────────────────────────────────────────────── */
   const [selectedVariant, setSelectedVariant] = useState(

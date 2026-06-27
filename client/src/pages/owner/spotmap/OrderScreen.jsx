@@ -362,23 +362,31 @@ export default function OrderScreen({
     );
 
   /**
+   * isZoneMenuItem — true when the item's variants are AC/non-AC zone-based.
+   * Handles both items with an explicit `variantType: 'zone'` and legacy items
+   * whose priceVariants use ac/non_ac keys without the field set.
+   * Mirrors the effectivePrice() zone-detection convention.
+   */
+  const isZoneMenuItem = (item) => {
+    const m = fullItem(item);
+    const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
+    return (
+      m?.variantType === 'zone' ||
+      (pv.length > 0 && pv.some((v) => v?.key === 'ac' || v?.key === 'non_ac'))
+    );
+  };
+
+  /**
    * needsPicker — true when the item requires variant or modifier selection:
    *   • non-zone priceVariants.length > 1  (portion/serving/custom picker)
    *   • any modifierGroups present          (add-on picker)
    * Zone variants (AC/non-AC) are auto-picked from spot.isAc — no picker shown.
-   *
-   * Zone detection: `variantType === 'zone'` OR the item has ac/non_ac key variants
-   * (matching the effectivePrice() convention so items without explicit variantType
-   * field still behave correctly).
    */
   const needsPicker = (item) => {
     const m = fullItem(item);
     const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
     const mg = Array.isArray(m?.modifierGroups) ? m.modifierGroups : [];
-    const isZoneItem =
-      m?.variantType === 'zone' ||
-      (pv.length > 0 && pv.some((v) => v?.key === 'ac' || v?.key === 'non_ac'));
-    return mg.length > 0 || (pv.length > 1 && !isZoneItem);
+    return mg.length > 0 || (pv.length > 1 && !isZoneMenuItem(m));
   };
 
   /** Push a picker line (no merge — each Add from picker is its own line). */
@@ -410,7 +418,10 @@ export default function OrderScreen({
       (offers?.length
         ? evaluateOffers(
             offers,
-            cart.map((c) => ({ menuItemId: c.menuItemId, price: c.price, quantity: c.quantity })),
+            // Include add-on total in the per-unit price so scoped-offer preview
+            // computes applicableSubtotal correctly. PUNCH payload still sends bare
+            // variant price; only this preview map is add-on-inclusive.
+            cart.map((c) => ({ menuItemId: c.menuItemId, price: c.price + (c.modifierTotal || 0), quantity: c.quantity })),
             itemsTotal
           )
         : []),
@@ -1364,7 +1375,7 @@ export default function OrderScreen({
         <ItemPickerSheet
           item={pickerItem}
           effectivePrice={effectivePrice(pickerItem)}
-          zoneVariant={pickerItem.variantType === 'zone' ? zoneVariant : null}
+          zoneVariant={isZoneMenuItem(pickerItem) ? zoneVariant : null}
           onAdd={(line) => { addPickedLine(line); setPickerItem(null); }}
           onClose={() => setPickerItem(null)}
         />
