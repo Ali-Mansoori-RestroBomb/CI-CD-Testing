@@ -21,10 +21,12 @@ import MenuItem from '../models/MenuItem.js';
  * Uses raw collection operations to bypass Mongoose schema enum validation on the
  * legacy `variantType:'zone'` value that is no longer in the schema enum.
  */
-export async function runZoneMigration() {
+export async function runZoneMigration(extraFilter = {}) {
   // Only items that still look legacy: have variantType:'zone' OR have ac/non_ac priceVariant keys.
   // Already-migrated items have neither, so this query is the idempotency guard.
+  // extraFilter (e.g. { restaurantId }) scopes the migration to a subset of restaurants.
   const cursor = MenuItem.collection.find({
+    ...extraFilter,
     $or: [
       { variantType: 'zone' },
       { 'priceVariants.key': { $in: ['ac', 'non_ac'] } },
