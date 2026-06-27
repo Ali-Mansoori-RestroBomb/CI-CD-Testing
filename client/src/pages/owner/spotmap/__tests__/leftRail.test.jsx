@@ -230,14 +230,14 @@ describe('Customer inputs in header (md+)', () => {
   });
 });
 
-/* ── Grid 4-up on md+ ── */
-describe('Item grid has 4 columns on md+', () => {
-  it('item grid has grid-cols-2 for narrow and md:grid-cols-4 for wide', () => {
+/* ── Grid auto-fills columns to the available width (never crops) ── */
+describe('Item grid auto-fills columns', () => {
+  it('item grid uses an auto-fill minmax grid (adapts column count, no overflow)', () => {
     const { container } = renderOS();
     const grid = container.querySelector('[data-testid="item-pane"] .grid');
     expect(grid).toBeTruthy();
-    expect(grid.className).toMatch(/grid-cols-2/);
-    expect(grid.className).toMatch(/md:grid-cols-4/);
+    expect(grid.className).toMatch(/auto-fill/);
+    expect(grid.className).toMatch(/minmax\(140px/);
   });
 });
 
