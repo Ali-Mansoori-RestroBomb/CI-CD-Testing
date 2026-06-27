@@ -168,6 +168,21 @@ export async function getUpsellIntelligence(req, res, next) {
   }
 }
 
+function normalizeZonePrices(arr) {
+  if (!Array.isArray(arr)) return undefined;
+  const out = [];
+  const seen = new Set();
+  for (const z of arr) {
+    const zone = String(z?.zone ?? '').trim();
+    const price = Number(z?.price);
+    if (!zone || Number.isNaN(price) || price < 0) continue;
+    if (seen.has(zone)) continue;
+    seen.add(zone);
+    out.push({ zone, price });
+  }
+  return out.length ? out : undefined;
+}
+
 function normalizePriceVariants(arr) {
   if (!Array.isArray(arr)) return undefined;
   const out = [];
@@ -179,7 +194,10 @@ function normalizePriceVariants(arr) {
     if (!key || !label || Number.isNaN(price)) continue;
     if (keys.has(key)) continue;
     keys.add(key);
-    out.push({ key, label, price });
+    const entry = { key, label, price };
+    const vzp = normalizeZonePrices(v?.zonePrices);
+    if (vzp) entry.zonePrices = vzp;
+    out.push(entry);
   }
   return out.length ? out : undefined;
 }
@@ -271,6 +289,8 @@ export async function createItem(req, res, next) {
       isLimitedTime: req.body.isLimitedTime === true,
       limitedUntil: req.body.limitedUntil ? new Date(req.body.limitedUntil) : undefined,
       availableInSlots: Array.isArray(req.body.availableInSlots) && req.body.availableInSlots.length > 0 ? req.body.availableInSlots : undefined,
+      zonePricingMode: ['inherit', 'explicit', 'none'].includes(req.body.zonePricingMode) ? req.body.zonePricingMode : 'inherit',
+      zonePrices: normalizeZonePrices(req.body.zonePrices),
     });
     if (req.body.isCombo === true && Array.isArray(req.body.comboItems)) {
       const result = await validateComboItems(restaurantId, req.body.comboItems);
@@ -328,6 +348,8 @@ export async function updateItem(req, res, next) {
       'isCombo',
       'comboItems',
       'comboSavings',
+      'zonePricingMode',
+      'zonePrices',
     ];
     const filtered = {};
     for (const k of allowed) {
@@ -339,6 +361,12 @@ export async function updateItem(req, res, next) {
     if (filtered.priceVariants !== undefined) {
       const normalized = normalizePriceVariants(filtered.priceVariants);
       filtered.priceVariants = Array.isArray(normalized) && normalized.length > 0 ? normalized : [];
+    }
+    if (filtered.zonePricingMode !== undefined && !['inherit', 'explicit', 'none'].includes(filtered.zonePricingMode)) {
+      filtered.zonePricingMode = 'inherit';
+    }
+    if (filtered.zonePrices !== undefined) {
+      filtered.zonePrices = normalizeZonePrices(filtered.zonePrices) ?? [];
     }
     const item = await MenuItem.findOneAndUpdate(
       { _id: itemId, restaurantId },
