@@ -54,6 +54,14 @@ export async function runZoneMigration() {
 
     // Non-AC price is the item's base price (delivery, no-zone, Non-AC tables).
     const nonAcPrice = nonAcVariant != null ? nonAcVariant.price : doc.price;
+
+    // Guard: ac-only items with no doc.price would produce price:undefined → skip.
+    if (nonAcPrice == null) {
+      console.warn(`[zone-migration] Skipping item ${doc._id} (${doc.name}): cannot determine base price (no non_ac variant and no doc.price). Add a base price and re-run.`);
+      skipped++;
+      continue;
+    }
+
     // AC price — null means we cannot set a zone override.
     const acPrice = acVariant != null ? acVariant.price : null;
 

@@ -347,6 +347,139 @@ describe('zone×size pricing — server pricing authority', () => {
     assert.notEqual(line.price, 100, 'Item base 100 must not be returned when override is active');
   });
 
+  // ── Fix-1 lock: override must only ever REDUCE the price ──────────────────
+
+  it('Fix-1: override between zones — Non-AC table: override(120) > base(100) → not applied, charged 100', async () => {
+    // Item: explicit mode; Non-AC base=100, AC explicit=132. Override=120.
+    // At Non-AC table: price=100; 120 is NOT < 100 → override must NOT apply → charged 100.
+    const { default: supertest } = await import('supertest');
+
+    const betweenItem = await MenuItem.create({
+      restaurantId: rid,
+      name: 'Between-zones Tea',
+      price: 100,
+      isAvailable: true,
+      category: 'Beverages',
+      zonePricingMode: 'explicit',
+      priceVariants: [
+        {
+          key: 'reg',
+          label: 'Regular',
+          price: 100,
+          zonePrices: [{ zone: 'ac', price: 132 }],
+        },
+      ],
+    });
+
+    await Offer.create({
+      restaurantId: rid,
+      label: 'Between-zone flash',
+      type: 'price_override',
+      startAt: rel(-3600),
+      endAt:   rel(+3600),
+      isActive: true,
+      priceOverrides: [{ itemId: betweenItem._id, newPrice: 120 }],
+    });
+
+    const res = await supertest(staffApp)
+      .post(`/test/${rid}/orders/manual`)
+      .send({
+        tableId: nonAcTable._id.toString(),
+        orderType: 'dine_in',
+        items: [{ menuItemId: betweenItem._id.toString(), quantity: 1, variantKey: 'reg' }],
+      });
+
+    assert.equal(res.status, 201, `Expected 201, got ${res.status}: ${JSON.stringify(res.body)}`);
+    const line = res.body.items[0];
+    // Override 120 is NOT < Non-AC base 100 → must NOT be applied → 100
+    assert.equal(line.price, 100, `Override(120) > base(100) → must not apply at Non-AC; got ${line.price}`);
+  });
+
+  it('Fix-1: override between zones — AC table: override(120) < AC(132) → applied, charged 120', async () => {
+    // Same item + override as above; AC table: price=132; 120 < 132 → override wins → 120.
+    const { default: supertest } = await import('supertest');
+
+    const betweenItem = await MenuItem.create({
+      restaurantId: rid,
+      name: 'Between-zones Tea AC',
+      price: 100,
+      isAvailable: true,
+      category: 'Beverages',
+      zonePricingMode: 'explicit',
+      priceVariants: [
+        {
+          key: 'reg',
+          label: 'Regular',
+          price: 100,
+          zonePrices: [{ zone: 'ac', price: 132 }],
+        },
+      ],
+    });
+
+    await Offer.create({
+      restaurantId: rid,
+      label: 'Between-zone flash AC',
+      type: 'price_override',
+      startAt: rel(-3600),
+      endAt:   rel(+3600),
+      isActive: true,
+      priceOverrides: [{ itemId: betweenItem._id, newPrice: 120 }],
+    });
+
+    const res = await supertest(staffApp)
+      .post(`/test/${rid}/orders/manual`)
+      .send({
+        tableId: acTable._id.toString(),
+        orderType: 'dine_in',
+        items: [{ menuItemId: betweenItem._id.toString(), quantity: 1, variantKey: 'reg' }],
+      });
+
+    assert.equal(res.status, 201, `Expected 201, got ${res.status}: ${JSON.stringify(res.body)}`);
+    const line = res.body.items[0];
+    // Override 120 < AC price 132 → override wins
+    assert.equal(line.price, 120, `Override(120) < AC(132) → must apply at AC table; got ${line.price}`);
+  });
+
+  // ── Fix-2 lock: server legacy dual-path (no global markup on ac/non_ac variants) ──
+
+  it('Fix-2: legacy item (ac/non_ac variants, no zonePricingMode) + global 10% markup: AC order charged variant price 120, NOT 132', async () => {
+    // A legacy (un-migrated) item inserted directly, bypassing Mongoose schema defaults.
+    // It has priceVariants with ac/non_ac keys and NO zonePricingMode in the DB.
+    // The display uses the selected variant price (120) with no markup.
+    // The server must mirror that — not apply the global 10% markup (which would give 132).
+    const { default: supertest } = await import('supertest');
+
+    const legacyId = new mongoose.Types.ObjectId();
+    await MenuItem.collection.insertOne({
+      _id: legacyId,
+      restaurantId: new (await import('mongoose')).default.Types.ObjectId(rid),
+      name: 'Legacy Chai',
+      category: 'Beverages',
+      price: 100,
+      isAvailable: true,
+      variantType: 'zone',
+      priceVariants: [
+        { key: 'ac',     label: 'AC',     price: 120 },
+        { key: 'non_ac', label: 'Non-AC', price: 100 },
+      ],
+      // intentionally NO zonePricingMode — simulates pre-migration document
+    });
+
+    const res = await supertest(staffApp)
+      .post(`/test/${rid}/orders/manual`)
+      .send({
+        tableId: acTable._id.toString(),
+        orderType: 'dine_in',
+        items: [{ menuItemId: legacyId.toString(), quantity: 1, variantKey: 'ac' }],
+      });
+
+    assert.equal(res.status, 201, `Expected 201, got ${res.status}: ${JSON.stringify(res.body)}`);
+    const line = res.body.items[0];
+    // Legacy dual-path: use variantRow.price=120 directly, no 10% global markup (132 would be wrong)
+    assert.equal(line.price, 120, `Legacy AC variant must be 120 (no markup), not 132; got ${line.price}`);
+    assert.notEqual(line.price, 132, 'Global markup must NOT be applied to legacy ac/non_ac variant items');
+  });
+
   it('invalid variantKey falls back to item-level zone price (no crash, no wrong variant)', async () => {
     // When the client sends a variantKey that does not exist on the item,
     // the server falls back to the item-level price row (menuItem itself).

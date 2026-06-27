@@ -349,30 +349,26 @@ export async function createOrder(req, res, next) {
       const variantRow = line.variantKey
         ? (menuItem.priceVariants || []).find((v) => v.key === String(line.variantKey))
         : null;
-      const priceRow = variantRow || menuItem;
 
-      // Authoritative base price: server resolves from the table's zone.
-      // This REPLACES trusting the client-sent price for the zone dimension.
-      let price = resolveZonePrice(priceRow, {
-        zone: orderZone,
-        mode: menuItem.zonePricingMode,
-        globalZoneCfg,
-      });
-
-      // Extend validPrices for robustness / logging, but the resolved price governs.
-      const sentPrice = line.price != null ? Number(line.price) : null;
-      const validPrices = [menuItem.price, price];
-      if (menuItem.priceVariants?.length) {
-        menuItem.priceVariants.forEach((v) => {
-          validPrices.push(v.price);
-          validPrices.push(resolveZonePrice(v, { zone: orderZone, mode: menuItem.zonePricingMode, globalZoneCfg }));
+      // Dual-path: legacy zone items (ac/non_ac priceVariants, no zonePricingMode) use
+      // the selected variant price directly (no markup) — mirrors the display.
+      const isLegacyZoneItem = menuItem.zonePricingMode == null
+        && (menuItem.priceVariants || []).some((v) => v.key === 'ac' || v.key === 'non_ac');
+      let price;
+      if (isLegacyZoneItem) {
+        // legacy: the client variantKey already selected the zone variant; use its price as-is (no markup)
+        price = variantRow ? Number(variantRow.price) : Number(menuItem.price) || 0;
+      } else {
+        price = resolveZonePrice(variantRow || menuItem, {
+          zone: orderZone,
+          mode: menuItem.zonePricingMode,
+          globalZoneCfg,
         });
       }
-      void sentPrice; void validPrices; // retain for future cross-check/logging
 
-      // B4: happy-hour override takes precedence over zone-resolved base.
+      // B4: happy-hour override only reduces the price (discount semantics — matches display).
       const overridePrice = priceOverrides.get(String(menuItem._id));
-      if (overridePrice !== undefined) {
+      if (overridePrice !== undefined && overridePrice < price) {
         price = overridePrice;
       }
       let selectedModifiers = [];
@@ -809,19 +805,26 @@ export async function createManualOrder(req, res, next) {
       const manualVariantRow = line.variantKey
         ? (menuItem.priceVariants || []).find((v) => v.key === String(line.variantKey))
         : null;
-      const manualPriceRow = manualVariantRow || menuItem;
 
-      // Authoritative base price: server resolves from the table's zone.
-      // This REPLACES trusting the client-sent price for the zone dimension.
-      let price = resolveZonePrice(manualPriceRow, {
-        zone: manualOrderZone,
-        mode: menuItem.zonePricingMode,
-        globalZoneCfg: manualGlobalZoneCfg,
-      });
+      // Dual-path: legacy zone items (ac/non_ac priceVariants, no zonePricingMode) use
+      // the selected variant price directly (no markup) — mirrors the display.
+      const isLegacyZoneItem = menuItem.zonePricingMode == null
+        && (menuItem.priceVariants || []).some((v) => v.key === 'ac' || v.key === 'non_ac');
+      let price;
+      if (isLegacyZoneItem) {
+        // legacy: the client variantKey already selected the zone variant; use its price as-is (no markup)
+        price = manualVariantRow ? Number(manualVariantRow.price) : Number(menuItem.price) || 0;
+      } else {
+        price = resolveZonePrice(manualVariantRow || menuItem, {
+          zone: manualOrderZone,
+          mode: menuItem.zonePricingMode,
+          globalZoneCfg: manualGlobalZoneCfg,
+        });
+      }
 
-      // B4: happy-hour override takes precedence over zone-resolved base.
+      // B4: happy-hour override only reduces the price (discount semantics — matches display).
       const overridePrice = priceOverrides.get(String(menuItem._id));
-      if (overridePrice !== undefined) {
+      if (overridePrice !== undefined && overridePrice < price) {
         price = overridePrice;
       }
 
