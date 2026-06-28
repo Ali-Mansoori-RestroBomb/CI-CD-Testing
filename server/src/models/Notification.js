@@ -21,6 +21,15 @@ const NotificationSchema = new mongoose.Schema({
 NotificationSchema.index({ restaurantId: 1, status: 1, createdAt: -1 });
 // 7-day retention
 NotificationSchema.index({ createdAt: 1 }, { expireAfterSeconds: 7 * 24 * 60 * 60 });
+// Race-safe dedupe: one open (non-resolved) notification per {restaurantId, type, refId}.
+// Uses resolvedAt: { $type: 10 } (BSON null) because partialFilterExpression does not
+// support $ne in MongoDB < 8.  resolvedAt is null on unread/read docs and a Date on
+// resolved docs, so this cleanly excludes resolved docs from the unique constraint.
+// Docs with null refId are also excluded (multiple null-refId notifications are allowed).
+NotificationSchema.index(
+  { restaurantId: 1, type: 1, refId: 1 },
+  { unique: true, partialFilterExpression: { refId: { $type: 'objectId' }, resolvedAt: { $type: 10 } } }
+);
 
 export const NOTIFICATION_TYPES = NOTIF_TYPES;
 export default mongoose.models.Notification || mongoose.model('Notification', NotificationSchema);

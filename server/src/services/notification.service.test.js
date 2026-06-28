@@ -8,7 +8,11 @@ let mem;
 before(async () => {
   mem = await MongoMemoryServer.create();
   await mongoose.connect(mem.getUri());
-  await import('../models/Notification.js');
+  const { default: Notification } = await import('../models/Notification.js');
+  // Ensure all schema indexes (including the unique partial index) are in place
+  // before any test runs. Mongoose autoIndex is async; without this the index may
+  // not exist yet when the first test fires.
+  await Notification.createIndexes();
 });
 
 after(async () => {
@@ -100,6 +104,57 @@ describe('notification.service', () => {
     assert.equal(calls.length, 1, 'should emit once');
     assert.equal(calls[0][0], 'notification:updated', 'event should be notification:updated');
     assert.equal(calls[0][1].status, 'resolved');
+  });
+
+  it('createNotification: unique-index blocks duplicate insert; 11000 backstop returns existing open doc', async () => {
+    const { createNotification } = await import('./notification.service.js');
+    const Notification = mongoose.model('Notification');
+
+    // Step 1: insert a notification directly, bypassing createNotification's findOne guard.
+    // This simulates the first writer in a race winning the create.
+    const inserted = await Notification.create({
+      restaurantId: RID,
+      type: 'low_stock',
+      title: 'Milk low (direct insert)',
+      refType: 'ingredient',
+      refId: REF_ID,
+      lastAlertedAt: new Date(),
+    });
+
+    // Step 2: a second direct insert with the same key must throw 11000 — proving the
+    // unique partial index is in place and working.
+    await assert.rejects(
+      () => Notification.create({
+        restaurantId: RID,
+        type: 'low_stock',
+        title: 'Milk low (duplicate)',
+        refType: 'ingredient',
+        refId: REF_ID,
+        lastAlertedAt: new Date(),
+      }),
+      (err) => {
+        assert.equal(err.code, 11000, 'unique index must fire on duplicate {restaurantId, type, refId}');
+        return true;
+      },
+    );
+
+    // Step 3: createNotification for the same key must return the existing doc without
+    // creating a new one (fast-path findOne or 11000 catch, depending on race timing).
+    const { io, calls } = makeFakeIo();
+    const returned = await createNotification(io, {
+      restaurantId: RID,
+      type: 'low_stock',
+      title: 'Milk still low',
+      refType: 'ingredient',
+      refId: REF_ID,
+    });
+
+    const count = await Notification.countDocuments({
+      restaurantId: RID, type: 'low_stock', refId: REF_ID, status: { $ne: 'resolved' },
+    });
+    assert.equal(count, 1, 'only one open doc should exist after index-blocked duplicate');
+    assert.equal(String(returned._id), String(inserted._id), 'createNotification should return the existing doc');
+    assert.equal(calls.length, 0, 'no notification:new emit for a deduplicated call');
   });
 
   it('markAllRead: all unread → read, emits notification:updated with all:true', async () => {
