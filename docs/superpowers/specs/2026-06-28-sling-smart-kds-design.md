@@ -180,20 +180,30 @@ ElevenLabs / Sarvam for TTS, **confirmed by a feasibility spike at the start of 
 - Optional `VoiceCommandLog` (behind a debug flag) for tuning Hinglish recognition —
   **not** in v1 core unless requested.
 
-## 9. Phasing — each phase ships standalone value
+## 9. Phasing — staged releases
 
-- **Phase A — Foundation:** Board Engine (deterministic) + adaptive fulfillment-lane UI
-  in **Normal mode**, `kds:plan` socket contract, settings + gating scaffolding.
-  *Replaces today's KDS; strict upgrade; no AI.*
+Phase A ships **as its own release first**; Smart/voice follows as a clean second
+release. This de-risks the ASR-in-noise unknown (§11) and gets a better KDS into
+kitchens without waiting on the AI work.
+
+**Release 1 — Phase A (Normal KDS rebuild):**
+- Board Engine (deterministic) + adaptive fulfillment-lane UI in **Normal mode**,
+  `kds:plan` socket contract, `settings.kds` + `slingKds` gating scaffolding (capability
+  present but no Smart behavior yet).
+- *Replaces today's KDS; strict upgrade; no AI.* This is a complete, shippable product on
+  its own.
+
+**Release 2 — Phases B + C + D (Sling Smart KDS), built on Release 1:**
 - **Phase B — Smart core:** AI Cook-Next sequencing + predictive ETA + SLA + deterministic
   bottleneck alerts, behind the Smart toggle. *Still no voice, no LLM.*
-- **Phase C — Voice loop (v1 headline):** voice gateway, Hinglish ASR/TTS, command
-  grammar, callouts, `done/next` hands-free loop + push-to-talk fallback. Starts with the
-  ASR feasibility spike.
-- **Phase D — Sling reasoning (fast-follow):** wake-word NL Q&A → brain, narration,
-  pre-prep / rush prediction.
+- **Phase C — Voice loop (headline):** voice gateway, Hinglish ASR/TTS, command grammar,
+  callouts, `done/next` hands-free loop + push-to-talk fallback. Starts with the ASR
+  feasibility spike.
+- **Phase D — Sling reasoning:** wake-word NL Q&A → brain, narration, pre-prep / rush
+  prediction.
 
-**v1 = A + B + C.** D follows.
+The current implementation plan covers **Release 1 (Phase A) only**; Release 2 gets its
+own plan once Release 1 lands.
 
 ## 10. Testing
 
