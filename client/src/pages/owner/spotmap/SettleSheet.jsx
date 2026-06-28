@@ -228,6 +228,9 @@ export default function SettleSheet({
   const [applyingDiscount, setApplyingDiscount] = useState(false);
   // cart/order mode: track manual discount selection for onConfirm
   const [manualDiscount, setManualDiscount] = useState(null);
+  // free-form "custom discount" entry inside the discount picker
+  const [customDiscType, setCustomDiscType] = useState('fixed'); // 'fixed' | 'percentage'
+  const [customDiscValue, setCustomDiscValue] = useState('');
   // Customer-detail capture at settle time (when none was taken at order time)
   const [showCustForm, setShowCustForm] = useState(false);
   const [custName, setCustName] = useState('');
@@ -332,6 +335,15 @@ export default function SettleSheet({
       setApplyingDiscount(false);
       setPicker(null);
     }
+  }
+
+  // Free-form manual discount entered in the picker (₹ or %).
+  function applyCustomDiscount() {
+    const v = Number(customDiscValue);
+    if (!(v > 0)) return;
+    if (customDiscType === 'percentage' && v > 100) return;
+    applyDiscount({ name: 'Discount', type: customDiscType, value: v });
+    setCustomDiscValue('');
   }
 
   // ── Save customer details (open session) ────────────────────────────────────
@@ -631,6 +643,50 @@ export default function SettleSheet({
                     onClick={() => applyDiscount(d)}
                   />
                 ))}
+
+                {/* Custom (manual) discount — always available */}
+                <div className={`px-2 pt-2 ${discounts.length > 0 ? 'mt-1 border-t border-slate-100' : ''}`}>
+                  <div className="text-[11px] font-bold text-gray-400 uppercase tracking-wide mb-1.5">Custom discount</div>
+                  <div className="flex items-center gap-1.5">
+                    <div className="flex bg-slate-100 rounded-lg p-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setCustomDiscType('fixed')}
+                        aria-pressed={customDiscType === 'fixed'}
+                        className={`px-2.5 py-1 rounded-md text-sm font-black ${customDiscType === 'fixed' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
+                      >
+                        ₹
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCustomDiscType('percentage')}
+                        aria-pressed={customDiscType === 'percentage'}
+                        className={`px-2.5 py-1 rounded-md text-sm font-black ${customDiscType === 'percentage' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
+                      >
+                        %
+                      </button>
+                    </div>
+                    <input
+                      type="number"
+                      min="0"
+                      value={customDiscValue}
+                      onChange={(e) => setCustomDiscValue(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') applyCustomDiscount(); }}
+                      placeholder={customDiscType === 'percentage' ? 'Percent' : 'Amount'}
+                      aria-label="Custom discount value"
+                      className="flex-1 min-w-0 border border-slate-200 rounded-lg px-2 py-1.5 text-sm text-slate-800 outline-none focus:border-blue-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={applyCustomDiscount}
+                      aria-label="Apply custom discount"
+                      disabled={applyingDiscount || !(Number(customDiscValue) > 0) || (customDiscType === 'percentage' && Number(customDiscValue) > 100)}
+                      className="shrink-0 bg-blue-600 disabled:opacity-40 text-white rounded-lg px-3 py-1.5 text-sm font-bold"
+                    >
+                      Apply
+                    </button>
+                  </div>
+                </div>
               </PickerPanel>
             )}
 

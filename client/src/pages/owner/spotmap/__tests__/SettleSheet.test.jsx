@@ -95,6 +95,37 @@ describe('SettleSheet', () => {
     expect(screen.getAllByText(/₹260/).length).toBeGreaterThanOrEqual(1);
   });
 
+  it('custom discount: amount + Apply POSTs a fixed manual discount', async () => {
+    axios.get.mockResolvedValueOnce({ data: discountedBill });
+    render(<SettleSheet {...defaultProps} />);
+    fireEvent.click(screen.getByRole('button', { name: /discount/i }));
+    const input = await screen.findByLabelText(/custom discount value/i);
+    fireEvent.change(input, { target: { value: '50' } });
+    fireEvent.click(screen.getByRole('button', { name: /apply custom discount/i }));
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        '/restaurants/r1/tables/tbl1/discount',
+        expect.objectContaining({ name: 'Discount', type: 'fixed', value: 50 })
+      )
+    );
+  });
+
+  it('custom discount: % toggle sends a percentage discount', async () => {
+    axios.get.mockResolvedValueOnce({ data: discountedBill });
+    render(<SettleSheet {...defaultProps} />);
+    fireEvent.click(screen.getByRole('button', { name: /discount/i }));
+    await screen.findByLabelText(/custom discount value/i);
+    fireEvent.click(screen.getByRole('button', { name: '%' }));
+    fireEvent.change(screen.getByLabelText(/custom discount value/i), { target: { value: '15' } });
+    fireEvent.click(screen.getByRole('button', { name: /apply custom discount/i }));
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        '/restaurants/r1/tables/tbl1/discount',
+        expect.objectContaining({ name: 'Discount', type: 'percentage', value: 15 })
+      )
+    );
+  });
+
   it('clicking Discount opens preset picker; picking preset POSTs to /discount then refetches bill', async () => {
     // First GET returns baseBill; after POST refetch returns discountedBill
     axios.get.mockResolvedValueOnce({ data: discountedBill });
