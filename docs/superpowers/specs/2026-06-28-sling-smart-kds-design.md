@@ -329,3 +329,40 @@ Mostly reuse. New/extended:
   deterministic expediter first; the AI brain only sharpens it.
 - Risk: **station→printer routing** interacts with the multi-device print-agent system —
   reuse `printerKey` dispatch, don't fork it.
+
+### 12.9 Voice auto-mark-ready (conversational status)
+Extends the Hinglish voice loop (Phase C) so a spoken confirmation flips status hands-free:
+- **Mark ready** — "Sling, T14 ka main ready hai?" → "haan, ready" flips the course to READY
+  and fires the serve-ready ping. Matched by the command grammar (intent = confirm-ready,
+  resolves the target from the spoken table/course or the currently-fired item).
+- **Mark served** — the same loop marks a course SERVED when the runner or guest confirms
+  pickup ("le liya" / "served").
+- Ambiguity guard: if the target is unclear, Sling asks back ("kaunsa table?") rather than
+  guessing; nothing is flipped without a confident match. Always falls back to tap.
+
+## 13. Feature bifurcation by segment
+
+The smart **brain** is universal; the coursed **pass** is for full-service. This avoids
+forcing a captain/waiter workflow onto a counter cafe or a delivery-only kitchen.
+
+| Feature | Cafe / QSR | Restaurant (full-service) | Cloud kitchen |
+|---|:--:|:--:|:--:|
+| Adaptive board + fulfillment lanes | ✓ | ✓ | ✓ |
+| Predictive ETA & SLA | ✓ | ✓ | ✓ |
+| Cook-Next sequencing | ✓ | ✓ | ✓ |
+| Bottleneck / pre-prep alerts | ✓ | ✓ | ✓ |
+| Hinglish voice loop + auto-ready | ✓ | ✓ | ✓ |
+| Ask Sling (natural language) | ✓ | ✓ | ✓ |
+| Cook station view (multi-station) | ◐ | ✓ | ✓ |
+| Course hold-and-fire + part re-join | — | ✓ | — |
+| Captain table-pass view | — | ✓ | — |
+| Serve-ready floor ping (waiter/captain) | — | ✓ | — |
+| Per-station KOT printers | ◐ | ✓ | ◐ |
+| Aggregator (Swiggy / Zomato) lane | ✓ | ✓ | ✓ |
+
+Legend: **✓** full · **◐** optional / lite · **—** uses its own flow.
+Cafe/QSR keep **counter pickup** (the token board) instead of a waiter run; cloud kitchens
+keep **rider handoff**. Gating: the universal brain rides the existing `slingKds` plan
+feature; the full-service-only pass (expediter / captain / serve-routing) is gated by both
+`slingKds` **and** a full-service segment (`restro` / `bar_restro` / `restro_hotel` /
+`bar_restro_hotel`) or an explicit `settings.kds.expediterEnabled` override.
