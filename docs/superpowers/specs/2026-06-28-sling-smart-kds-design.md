@@ -193,17 +193,34 @@ kitchens without waiting on the AI work.
 - *Replaces today's KDS; strict upgrade; no AI.* This is a complete, shippable product on
   its own.
 
-**Release 2 — Phases B + C + D (Sling Smart KDS), built on Release 1:**
+**Release 2 — Phases B + C + D + the AI Expediter track, built on Release 1:**
 - **Phase B — Smart core:** AI Cook-Next sequencing + predictive ETA + SLA + deterministic
   bottleneck alerts, behind the Smart toggle. *Still no voice, no LLM.*
+- **AI Expediter & Floor Run track** (kitchen-first; full detail in §12) — the AI runs the
+  pass for coursed dine-in:
+  - **Expediter Ph1 — deterministic engine + Cook station view.** Reuses
+    `waveProgress` / `courseOrder` / `stationName`; station lanes, each ticket tagged
+    `table · course`, part-split + re-join at the pass. Ships standalone (a real dine-in KDS).
+  - **Expediter Ph2 — Captain table-pass view.** Separate screen: the room as tables with
+    fire / hold / run controls.
+  - **Expediter Ph3 — AI pass-brain.** LLM beside the engine (gated): fire-timing, finish-
+    together staggering, dynamic re-sequencing, Hinglish NL control. *Depends on Phase B
+    predictive ETAs.*
+  - **Expediter Ph4 — Serve-ready floor notification** (3 configurable routing modes) +
+    optional per-station KOT printers.
 - **Phase C — Voice loop (headline):** voice gateway, Hinglish ASR/TTS, command grammar,
   callouts, `done/next` hands-free loop + push-to-talk fallback. Starts with the ASR
   feasibility spike.
 - **Phase D — Sling reasoning:** wake-word NL Q&A → brain, narration, pre-prep / rush
   prediction.
 
-The current implementation plan covers **Release 1 (Phase A) only**; Release 2 gets its
-own plan once Release 1 lands.
+**Suggested order:** Phase B → Expediter Ph1 → Ph2 → (Ph3 after B's ETAs) → Ph4, with
+Voice (C) and Reasoning (D) sequenced by product priority. Expediter Ph1+Ph2 are
+deterministic and can begin as soon as Phase B's stats groundwork exists. Final ordering is
+a product call.
+
+The current implementation plan covers **Release 1 (Phase A) only**; each Release 2 phase
+(including each Expediter phase) gets its own plan when scheduled.
 
 ## 10. Testing
 
@@ -228,3 +245,87 @@ own plan once Release 1 lands.
 4. **Callout/loop latency budget** — target a responsive feel (~1.5s); confirm in the spike.
 5. **Tablet browser audio** — TTS playback needs a user gesture; confirm autoplay behavior
    on target tablets; PWA considerations.
+
+## 12. AI Expediter & Floor Run
+
+The expediter is the AI acting as the **pass / kitchen handler** for coursed dine-in: it
+reads every KOT, paces courses, tracks which split part belongs to which table, shows it on
+two role-specific screens, and pings the floor when a course is ready to run. It deepens the
+adaptive board into the dine-in workflow Release 1 deliberately left order-level.
+
+### 12.1 Built on data we already capture
+Course intent is **already captured at order time** and must not be re-invented:
+- The customer PWA `ServingArrangement.jsx` lets guests drag items into "what comes first /
+  after" (with a `togetherMode`); the legacy take-order flow has the same. `MenuItem`
+  carries `courseOrder` + `stationName`.
+- `order.controller.js buildWaveProgress` turns item `courseOrder` + `stations[].courseOrders`
+  into `Order.waveProgress[]` (per-course, per-station). The old RailView consumed this.
+- The expediter **consumes** this; the new Fast POS lacking the course-arranger is a known
+  gap, tracked **separately** (not part of this track).
+
+### 12.2 Two screens, one engine
+- **Cook station view** (line cooks): station lanes (Tandoor / Curry / Bar / Pass). Each
+  ticket is dead-simple — **table + course tag** (`T14 · Main`) over the item, plus a per-
+  station "done." Held parts render greyed until fired. Optional: each station prints its own
+  KOT.
+- **Captain table-pass view** (expediter/captain): the room as tables. Each table's courses
+  with **fire / hold / run** controls. Split parts are **re-joined**: T14's main shows once
+  even though Tandoor + Curry each cooked a piece.
+
+### 12.3 Part splitting & re-join (deterministic, the core)
+Every dine-in order is decomposed into **parts** keyed by `(orderId, table, courseOrder,
+stationName)`. The engine:
+- routes each part to its station lane (cook view) from the existing station→course mapping;
+- tracks each part's state (`held → firing → done`);
+- **re-joins** parts per `(table, courseOrder)` so the captain/floor see one course unit, and
+  a course is "ready" only when **all** its parts are done. None of this needs an LLM — it is
+  bookkeeping over data we already have.
+
+### 12.4 Pacing modes (configurable per restaurant)
+`settings.kds.coursing`:
+- **hold-and-fire** — kitchen makes the starter, holds later courses; the expediter (or AI)
+  fires the next course when the prior one is served / the table is ready.
+- **finish-together** — everything fires now, timed so a table's dishes are ready together.
+- Default differs by segment (fine-dine → hold-and-fire; cafe/casual → finish-together).
+
+### 12.5 AI pass-brain (optional, gated, beside the engine)
+Layered on after the deterministic engine + Phase B predictive ETAs. **Never in the cook's
+hot path**; produces accept/dismiss suggestions and NL control:
+- **Fire-timing** — predict cook time under live load + learn table pace → *when* to fire the
+  next course so it lands hot, not early/late. (The hardest human-expediter judgment.)
+- **Finish-together staggering** — offset a split course's station fire times so its parts hit
+  the pass together.
+- **Global sequencing under contention** — order the queue across tables/stations to minimize
+  total lateness (batch identical items, balance stations, respect course deadlines).
+- **Dynamic re-plan** — re-sequence on send-backs, station slowdowns, big drops.
+- **NL control (Hinglish)** — "Sling, rush table 4", "hold everything for T7" → re-plan.
+If the AI is slow or off, the board falls back to the deterministic engine with zero gaps.
+
+### 12.6 Serve-ready floor notification
+When a re-joined course reaches the pass, the floor is pinged (sound + run-list entry),
+routed by `settings.kds.serveRouting`:
+- **assigned-waiter** — table→staff section ownership; pings the owner.
+- **broadcast** — pings all floor staff; first-to-grab clears (Mongo conditional update).
+- **captain-dispatch** — only the captain gets it, then dispatches a waiter (or runs it).
+Builds on the existing **captain role + `CaptainQueue.jsx`** surface and the `staff:call`
+notification pattern; adds an `expediter:ready` socket event to `screen:${rid}:captain`
+(+ optional Web Push). Per-table→waiter assignment is a small new setting/UI.
+
+### 12.7 Data model touchpoints
+Mostly reuse. New/extended:
+- `settings.kds.coursing` (`hold_and_fire | finish_together`), `settings.kds.serveRouting`
+  (`assigned | broadcast | captain`), `settings.kds.stationPrinters` (station→`printerKey`).
+- Table→waiter assignment (on `Table` or a lightweight section map).
+- Expediter part/course state is **derived** from `Order.waveProgress` at request time (same
+  no-derived-client-state principle as Release 1); the AI pass-brain's suggestions are the
+  only LLM-produced, cached artifacts.
+- New socket events: `expediter:plan` (cook + captain screens), `expediter:ready` (floor).
+
+### 12.8 Testing & risks
+- TDD on the part-split / re-join / pacing logic (pure functions over `waveProgress`
+  fixtures); re-join correctness (course ready only when all parts done) is the key invariant.
+- Captain/floor routing tested per mode; first-to-grab race tested.
+- Risk: **AI fire-timing depends on Phase B prep-time history** (cold-start) — ship the
+  deterministic expediter first; the AI brain only sharpens it.
+- Risk: **station→printer routing** interacts with the multi-device print-agent system —
+  reuse `printerKey` dispatch, don't fork it.
