@@ -15,6 +15,9 @@ function requireOwnRestaurant(req, res, next) {
 router.use(requireOwnerOrManager);
 router.use(requireOwnRestaurant);
 router.get('/', ctrl.list);
+// /settings must be registered BEFORE /:id/read so Express doesn't capture "settings" as :id
+router.get('/settings', ctrl.getSettings);
+router.patch('/settings', ctrl.patchSettings);
 router.patch('/:id/read', ctrl.read);
 router.post('/read-all', ctrl.readAll);
 

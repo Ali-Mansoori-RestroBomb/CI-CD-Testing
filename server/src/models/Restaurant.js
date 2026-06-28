@@ -260,6 +260,8 @@ const RestaurantSchema = new Schema(
        * known-key lookup that is read-heavy and write-rare.
        */
       zonePricing: { type: Schema.Types.Mixed, default: undefined },
+      /** Per-type notification prefs (enabled/sound/volume/tone/reAlertMinutes). Defaults applied on read via mergeNotificationSettings(). */
+      notifications: { type: Schema.Types.Mixed, default: {} },
     },
     onboarding: {
       phase: {

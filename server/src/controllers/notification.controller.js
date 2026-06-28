@@ -1,4 +1,6 @@
 import * as svc from '../services/notification.service.js';
+import { mergeNotificationSettings } from '../utils/notificationDefaults.js';
+import Restaurant from '../models/Restaurant.js';
 
 export async function list(req, res, next) {
   try {
@@ -22,5 +24,27 @@ export async function readAll(req, res, next) {
   try {
     await svc.markAllRead(req.app.get('io'), req.params.restaurantId);
     res.json({ ok: true });
+  } catch (e) { next(e); }
+}
+
+export async function getSettings(req, res, next) {
+  try {
+    const r = await Restaurant.findById(req.params.restaurantId).select('settings.notifications').lean();
+    res.json({ settings: mergeNotificationSettings(r?.settings?.notifications) });
+  } catch (e) { next(e); }
+}
+
+export async function patchSettings(req, res, next) {
+  try {
+    const r = await Restaurant.findById(req.params.restaurantId);
+    r.settings = r.settings || {};
+    r.settings.notifications = {
+      ...(r.settings.notifications || {}),
+      ...req.body,
+      types: { ...((r.settings.notifications || {}).types || {}), ...(req.body.types || {}) },
+    };
+    r.markModified('settings.notifications');
+    await r.save();
+    res.json({ settings: mergeNotificationSettings(r.settings.notifications) });
   } catch (e) { next(e); }
 }
