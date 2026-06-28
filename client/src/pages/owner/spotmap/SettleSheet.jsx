@@ -547,7 +547,7 @@ export default function SettleSheet({
                         }}
                         aria-pressed={isSelected}
                         aria-label={`${row.label} offer`}
-                        className={`flex items-center justify-between w-full rounded-lg px-3 py-2.5 text-sm font-black transition-all border ${
+                        className={`flex items-center justify-between w-full rounded-lg px-3 py-2.5 text-sm font-black transition-all border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60 ${
                           isSelected
                             ? 'border-amber-500 bg-amber-100 ring-2 ring-amber-400 ring-offset-1 text-amber-900'
                             : 'border-amber-200 bg-white text-amber-800 hover:border-amber-400 hover:bg-amber-50'
@@ -583,7 +583,7 @@ export default function SettleSheet({
                   <button
                     onClick={applyPromoCode}
                     aria-label="Apply promo code"
-                    className="flex-none bg-amber-500 text-white text-xs font-black rounded-lg px-3 py-2 hover:bg-amber-600 transition-colors"
+                    className="flex-none bg-amber-500 text-white text-xs font-black rounded-lg px-3 py-2 hover:bg-amber-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
                     style={{ minHeight: 40 }}
                   >
                     Apply
@@ -681,7 +681,7 @@ export default function SettleSheet({
                       onClick={applyCustomDiscount}
                       aria-label="Apply custom discount"
                       disabled={applyingDiscount || !(Number(customDiscValue) > 0) || (customDiscType === 'percentage' && Number(customDiscValue) > 100)}
-                      className="shrink-0 bg-blue-600 disabled:opacity-40 text-white rounded-lg px-3 py-1.5 text-sm font-bold"
+                      className="shrink-0 bg-blue-600 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg px-3 py-1.5 text-sm font-bold hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                     >
                       Apply
                     </button>
@@ -936,7 +936,7 @@ export default function SettleSheet({
                   onClick={() => setPayMode(m)}
                   aria-label={METHOD_LABELS[m] || m}
                   aria-pressed={payMode === m}
-                  className={`flex-1 rounded-xl py-2 text-sm font-black transition-colors border
+                  className={`flex-1 rounded-xl py-2 text-sm font-black transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60
                     ${payMode === m
                       ? 'border-blue-600 bg-blue-50 text-blue-700'
                       : 'border-gray-200 bg-white text-gray-900 hover:bg-gray-50'
@@ -980,7 +980,7 @@ export default function SettleSheet({
                     Balanced · ₹0 left
                   </span>
                 ) : (
-                  <span className="text-xs font-bold text-red-600">
+                  <span className="text-xs font-bold tabular-nums text-red-600">
                     ₹{Math.abs(splitRemaining).toFixed(0)} {splitRemaining > 0 ? 'left' : 'over'}
                   </span>
                 )}
@@ -1023,7 +1023,7 @@ export default function SettleSheet({
             onClick={handleSettle}
             disabled={settling || !canSettle}
             aria-label={primaryLabel}
-            className="w-full flex items-center justify-center gap-2 bg-green-600 disabled:opacity-50 text-white rounded-xl py-3.5 text-base font-black transition-colors hover:bg-green-700"
+            className="w-full flex items-center justify-center gap-2 bg-green-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3.5 text-base font-black transition-colors hover:bg-green-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500/60"
             style={{ minHeight: 52 }}
           >
             <PrintIcon className="w-5 h-5" />

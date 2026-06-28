@@ -776,7 +776,7 @@ export default function OrderScreen({
               aria-pressed={view === 'offers' && !q.trim()}
               aria-label="Offers"
               onClick={() => { setView('offers'); setQ(''); }}
-              className={`flex items-center gap-2 w-full px-3 text-left transition-colors border-b ${
+              className={`flex items-center gap-2 w-full px-3 text-left transition-colors border-b focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
                 view === 'offers' && !q.trim()
                   ? 'bg-orange-500 text-white border-orange-400'
                   : 'bg-orange-50 text-orange-700 border-orange-100 hover:bg-orange-100'
@@ -788,7 +788,7 @@ export default function OrderScreen({
               <span className="flex-1 text-[13px] font-black">Offers</span>
               {/* Count badge */}
               <span
-                className={`text-[11px] font-black rounded-full px-1.5 py-0.5 min-w-[20px] text-center leading-none ${
+                className={`text-[11px] font-black tabular-nums rounded-full px-1.5 py-0.5 min-w-[20px] text-center leading-none ${
                   view === 'offers' && !q.trim()
                     ? 'bg-white/30 text-white'
                     : 'bg-orange-500 text-white'
@@ -809,19 +809,19 @@ export default function OrderScreen({
               aria-pressed={cat === 'favorites' && !q.trim() && view !== 'offers'}
               aria-label="Faves"
               onClick={() => { setCat('favorites'); setQ(''); setView('items'); }}
-              className={`flex-1 flex items-center justify-center rounded-full py-1.5 text-[12px] font-black transition-colors ${
+              className={`flex-1 flex items-center justify-center rounded-full py-1.5 text-[12px] font-black transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 ${
                 cat === 'favorites' && !q.trim() && view !== 'offers'
                   ? 'bg-slate-900 text-white ring-2 ring-blue-400 ring-offset-1'
                   : 'bg-slate-900 text-white hover:bg-slate-700'
               }`}
-              style={{ minHeight: 40 }}
+              style={{ minHeight: 44 }}
             >
               {/* Label + count in child spans (NO direct text nodes on outer span)
                    so getByText('Faves') only matches the mobile chip button */}
               <span className="flex items-center gap-1">
                 <StarIcon className="w-3 h-3" />
                 <span>Faves</span>
-                <span className="text-[10px] font-black leading-none opacity-80">{favorites.length}</span>
+                <span className="text-[10px] font-black tabular-nums leading-none opacity-80">{favorites.length}</span>
               </span>
             </button>
             {/* All — outline, active when cat=all */}
@@ -829,18 +829,18 @@ export default function OrderScreen({
               aria-pressed={cat === 'all' && !q.trim() && view !== 'offers'}
               aria-label="All"
               onClick={() => { setCat('all'); setQ(''); setView('items'); }}
-              className={`flex-1 flex items-center justify-center rounded-full py-1.5 text-[12px] font-black transition-colors ${
+              className={`flex-1 flex items-center justify-center rounded-full py-1.5 text-[12px] font-black transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 ${
                 cat === 'all' && !q.trim() && view !== 'offers'
                   ? 'bg-blue-50 border-2 border-blue-500 text-blue-700'
                   : 'border-2 border-slate-300 text-slate-600 hover:bg-slate-50'
               }`}
-              style={{ minHeight: 40 }}
+              style={{ minHeight: 44 }}
             >
               {/* Label + count in child spans (NO direct text nodes on outer span)
                    so getByText('All') only matches the mobile chip button */}
               <span className="flex items-center gap-1">
                 <span>All</span>
-                <span className="text-[10px] font-black leading-none opacity-80">{(menu || []).length}</span>
+                <span className="text-[10px] font-black tabular-nums leading-none opacity-80">{(menu || []).length}</span>
               </span>
             </button>
           </div>
@@ -861,10 +861,10 @@ export default function OrderScreen({
                 aria-pressed={isActive}
                 aria-label={c}
                 onClick={() => { setCat(c); setQ(''); setView('items'); }}
-                className={`relative flex items-center gap-2 w-full px-3 text-left cursor-pointer transition-colors ${
-                  isActive ? 'bg-blue-50' : 'hover:bg-slate-50'
+                className={`relative flex items-center gap-2 w-full px-3 text-left cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
+                  isActive ? 'bg-blue-50' : 'hover:bg-slate-50 active:bg-slate-100'
                 }`}
-                style={{ minHeight: 40 }}
+                style={{ minHeight: 44 }}
               >
                 {/* Blue inset left bar when active */}
                 {isActive && (
@@ -889,7 +889,7 @@ export default function OrderScreen({
                 </span>
                 {/* Item count */}
                 <span
-                  className={`text-[11px] font-bold shrink-0 ${
+                  className={`text-[11px] font-bold tabular-nums shrink-0 ${
                     isActive ? 'text-blue-600' : 'text-slate-400'
                   }`}
                 >
@@ -921,7 +921,7 @@ export default function OrderScreen({
                     role="listitem"
                     data-testid={c === 'favorites' ? 'chip-faves' : c === 'all' ? 'chip-all' : undefined}
                     onClick={() => { setCat(c); setQ(''); setView('items'); }}
-                    className={`inline-flex items-center gap-1.5 shrink-0 rounded-full px-3 py-1.5 text-[13px] font-black transition-all ${
+                    className={`inline-flex items-center gap-1.5 shrink-0 rounded-full px-3 py-1.5 text-[13px] font-black transition-all cursor-pointer active:scale-[0.97] motion-reduce:active:scale-100 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
                       isActive
                         ? 'ring-2 ring-offset-1 shadow-sm'
                         : 'opacity-80 hover:opacity-100'
@@ -986,7 +986,7 @@ export default function OrderScreen({
                             {row.label}
                           </span>
                           {saving > 0 && (
-                            <span className="text-[10px] font-black bg-green-500 text-white rounded-full px-2 py-0.5 shrink-0">
+                            <span className="text-[10px] font-black tabular-nums bg-green-500 text-white rounded-full px-2 py-0.5 shrink-0">
                               save {rupee(saving)}
                             </span>
                           )}
@@ -1021,15 +1021,15 @@ export default function OrderScreen({
                         <div className="flex items-center justify-between gap-2 px-4 py-3 mt-auto">
                           <div className="leading-none">
                             {displayPrice != null ? (
-                              <span className="text-[18px] font-black text-slate-900">
+                              <span className="text-[18px] font-black tabular-nums text-slate-900">
                                 {rupee(displayPrice)}
                               </span>
                             ) : fixedDiscount != null ? (
-                              <span className="text-[15px] font-black text-orange-600">
+                              <span className="text-[15px] font-black tabular-nums text-orange-600">
                                 {rupee(fixedDiscount)} off
                               </span>
                             ) : row.type === 'percentage' ? (
-                              <span className="text-[15px] font-black text-orange-600">
+                              <span className="text-[15px] font-black tabular-nums text-orange-600">
                                 {offerDef?.value}% off
                               </span>
                             ) : null}
@@ -1054,7 +1054,7 @@ export default function OrderScreen({
                               // Return to the item grid so the user sees the cart updating
                               setView('items');
                             }}
-                            className="flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 active:bg-orange-700 text-white text-[13px] font-black rounded-xl px-4 py-2 transition-colors shrink-0"
+                            className="flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 active:bg-orange-700 text-white text-[13px] font-black rounded-xl px-4 py-2 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/60"
                             style={{ minHeight: 40 }}
                           >
                             <PlusIcon className="w-3.5 h-3.5" />
@@ -1085,10 +1085,10 @@ export default function OrderScreen({
                   <button
                     key={m._id}
                     onClick={() => handleItemTap(m)}
-                    className={`relative text-left bg-white rounded-xl overflow-hidden transition-all ${
+                    className={`relative text-left bg-white rounded-xl overflow-hidden transition-all cursor-pointer active:scale-[0.98] motion-reduce:active:scale-100 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
                       qty
                         ? 'border-2 border-blue-600 shadow-md'
-                        : 'border border-slate-200 hover:border-slate-300'
+                        : 'border border-slate-200 hover:border-slate-300 hover:shadow-sm'
                     }`}
                     style={{ borderTopColor: colour, borderTopWidth: 4 }}
                     aria-label={`${m.name} — ${rupee(effective)}`}
@@ -1157,8 +1157,8 @@ export default function OrderScreen({
                       <div className="text-[12px] text-slate-500 mt-0.5 flex items-center gap-1 flex-wrap">
                         {hasOffer ? (
                           <>
-                            <span className="line-through text-slate-400 font-medium">{rupee(base)}</span>
-                            <span className="font-black text-orange-600">{rupee(effective)}</span>
+                            <span className="line-through tabular-nums text-slate-400 font-medium">{rupee(base)}</span>
+                            <span className="font-black tabular-nums text-orange-600">{rupee(effective)}</span>
                             {/* Happy-hour tag — inline SVG tag icon */}
                             <span className="inline-flex items-center gap-0.5 bg-orange-100 text-orange-700 rounded px-1 py-0.5 text-[10px] font-black leading-none">
                               <svg className="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
@@ -1169,7 +1169,7 @@ export default function OrderScreen({
                             </span>
                           </>
                         ) : (
-                          <span className="font-black text-slate-800">{rupee(base)}</span>
+                          <span className="font-black tabular-nums text-slate-800">{rupee(base)}</span>
                         )}
                       </div>
                     </div>
@@ -1220,20 +1220,20 @@ export default function OrderScreen({
                       {c.selectedModifiers.map((m) => m.label).join(', ')}
                     </div>
                   )}
-                  <div className="text-[12px] text-slate-400">{rupee(c.price + (c.modifierTotal || 0))} each</div>
+                  <div className="text-[12px] tabular-nums text-slate-400">{rupee(c.price + (c.modifierTotal || 0))} each</div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     onClick={() => c.lineId ? decByLineId(c.lineId) : dec(c.menuItemId)}
-                    className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center text-slate-700 hover:bg-slate-200"
+                    className="w-9 h-9 rounded-lg bg-slate-100 flex items-center justify-center text-slate-700 hover:bg-slate-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                     aria-label={`Decrease ${c.name}`}
                   >
                     <MinusIcon className="w-4 h-4" />
                   </button>
-                  <span className="text-[13px] font-black text-slate-900 w-4 text-center">{c.quantity}</span>
+                  <span className="text-[13px] font-black tabular-nums text-slate-900 w-4 text-center">{c.quantity}</span>
                   <button
                     onClick={() => c.lineId ? incByLineId(c.lineId) : add({ _id: c.menuItemId, name: c.name, price: c.price })}
-                    className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center hover:bg-blue-700"
+                    className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                     aria-label={`Increase ${c.name}`}
                   >
                     <PlusIcon className="w-4 h-4" />
@@ -1255,7 +1255,7 @@ export default function OrderScreen({
               </div>
               <button
                 onClick={() => setSelectedOfferId(null)}
-                className="shrink-0 text-amber-500 hover:text-amber-700 p-1 rounded transition-colors"
+                className="shrink-0 text-amber-500 hover:text-amber-700 p-1 rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
                 aria-label="Clear offer"
               >
                 <XIcon className="w-3.5 h-3.5" />
@@ -1268,7 +1268,7 @@ export default function OrderScreen({
             {!showChargePanel ? (
               <button
                 onClick={() => setShowChargePanel(true)}
-                className="flex items-center gap-1.5 text-[13px] font-semibold text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 bg-blue-50 w-full justify-center hover:bg-blue-100 transition-colors"
+                className="flex items-center gap-1.5 text-[13px] font-semibold text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 bg-blue-50 w-full justify-center hover:bg-blue-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
               >
                 <PlusIcon className="w-3.5 h-3.5" />
                 Add charge
@@ -1281,7 +1281,7 @@ export default function OrderScreen({
                   </span>
                   <button
                     onClick={() => setShowChargePanel(false)}
-                    className="text-slate-400 hover:text-slate-600"
+                    className="p-1.5 rounded text-slate-400 hover:text-slate-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                     aria-label="Close charge panel"
                   >
                     <XIcon className="w-4 h-4" />
@@ -1317,7 +1317,7 @@ export default function OrderScreen({
                   />
                   <button
                     onClick={addAdHocCharge}
-                    className="bg-blue-600 text-white rounded-lg px-2 py-1"
+                    className="bg-blue-600 text-white rounded-lg px-2 py-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                     aria-label="Add ad-hoc charge"
                   >
                     <PlusIcon className="w-4 h-4" />
@@ -1403,7 +1403,7 @@ export default function OrderScreen({
                         source: 'pairing',
                       });
                     }}
-                    className="w-9 h-9 rounded-lg bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-white flex items-center justify-center shrink-0 transition-colors"
+                    className="w-9 h-9 rounded-lg bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-white flex items-center justify-center shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
                     style={{ minHeight: 40, minWidth: 36 }}
                   >
                     <PlusIcon className="w-4 h-4" />
@@ -1420,7 +1420,7 @@ export default function OrderScreen({
               <div className="flex bg-slate-100 rounded-xl p-[3px] mb-2.5">
                 <button
                   onClick={() => setIsTakeaway(false)}
-                  className={`flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors ${
+                  className={`flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
                     !isTakeaway ? 'bg-slate-900 text-white shadow-sm' : 'bg-transparent text-slate-500'
                   }`}
                   aria-pressed={!isTakeaway}
@@ -1429,7 +1429,7 @@ export default function OrderScreen({
                 </button>
                 <button
                   onClick={() => setIsTakeaway(true)}
-                  className={`flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors ${
+                  className={`flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
                     isTakeaway ? 'bg-slate-900 text-white shadow-sm' : 'bg-transparent text-slate-500'
                   }`}
                   aria-pressed={isTakeaway}
@@ -1442,7 +1442,7 @@ export default function OrderScreen({
             {/* Total */}
             <div className="flex justify-between items-baseline mb-2.5">
               <span className="text-[13px] text-slate-500 font-medium">Total</span>
-              <span className="text-[19px] font-black text-slate-900">{rupee(netTotal)}</span>
+              <span className="text-[19px] font-black tabular-nums text-slate-900">{rupee(netTotal)}</span>
             </div>
 
             {!target.tableId ? (
@@ -1470,7 +1470,7 @@ export default function OrderScreen({
                     setShowSettleSheet(true);
                   }}
                   disabled={placing || cart.length === 0}
-                  className="w-full mb-2 bg-blue-600 disabled:opacity-50 text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors"
+                  className="w-full mb-2 bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                   style={{ minHeight: 48 }}
                   aria-label="Pay & punch"
                 >
@@ -1482,7 +1482,7 @@ export default function OrderScreen({
                 <div className="flex gap-2">
                   <button
                     onClick={hold}
-                    className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-2.5 text-[13px] font-black hover:bg-slate-50 transition-colors"
+                    className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-2.5 text-[13px] font-black hover:bg-slate-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                     style={{ minHeight: 44 }}
                     aria-label="Hold order"
                   >
@@ -1512,7 +1512,7 @@ export default function OrderScreen({
                 <button
                   onClick={punch}
                   disabled={placing || cart.length === 0}
-                  className="flex-1 bg-blue-600 disabled:opacity-50 text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors"
+                  className="flex-1 bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                   aria-label="Punch order"
                 >
                   <CheckIcon className="w-4 h-4" />
@@ -1531,14 +1531,14 @@ export default function OrderScreen({
       >
         <div className="flex-1 min-w-0">
           <span className="text-[13px] text-slate-500 font-medium">Total</span>
-          <span className="ml-2 text-[17px] font-black text-slate-900">{rupee(netTotal)}</span>
+          <span className="ml-2 text-[17px] font-black tabular-nums text-slate-900">{rupee(netTotal)}</span>
           {cart.length > 0 && (
             <span className="ml-2 text-[12px] text-slate-400">{cart.length} item{cart.length !== 1 ? 's' : ''}</span>
           )}
         </div>
         <button
           onClick={() => setShowCartSheet(true)}
-          className="flex-none bg-blue-600 text-white rounded-xl px-4 py-2.5 text-[14px] font-black hover:bg-blue-700 transition-colors"
+          className="flex-none bg-blue-600 text-white rounded-xl px-4 py-2.5 text-[14px] font-black hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
           aria-label="Open cart"
         >
           Cart {cart.length > 0 && `(${cart.length})`}
@@ -1563,7 +1563,7 @@ export default function OrderScreen({
               </span>
               <button
                 onClick={() => setShowCartSheet(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                 aria-label="Close cart"
               >
                 <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
@@ -1592,20 +1592,20 @@ export default function OrderScreen({
                         {c.selectedModifiers.map((m) => m.label).join(', ')}
                       </div>
                     )}
-                    <div className="text-[12px] text-slate-400">{rupee(c.price + (c.modifierTotal || 0))} each</div>
+                    <div className="text-[12px] tabular-nums text-slate-400">{rupee(c.price + (c.modifierTotal || 0))} each</div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       onClick={() => c.lineId ? decByLineId(c.lineId) : dec(c.menuItemId)}
-                      className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center text-slate-700 hover:bg-slate-200"
+                      className="w-9 h-9 rounded-lg bg-slate-100 flex items-center justify-center text-slate-700 hover:bg-slate-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                       aria-label={`Decrease ${c.name}`}
                     >
                       <MinusIcon className="w-4 h-4" />
                     </button>
-                    <span className="text-[13px] font-black text-slate-900 w-4 text-center">{c.quantity}</span>
+                    <span className="text-[13px] font-black tabular-nums text-slate-900 w-4 text-center">{c.quantity}</span>
                     <button
                       onClick={() => c.lineId ? incByLineId(c.lineId) : add({ _id: c.menuItemId, name: c.name, price: c.price })}
-                      className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center hover:bg-blue-700"
+                      className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                       aria-label={`Increase ${c.name}`}
                     >
                       <PlusIcon className="w-4 h-4" />
@@ -1627,7 +1627,7 @@ export default function OrderScreen({
                 </div>
                 <button
                   onClick={() => setSelectedOfferId(null)}
-                  className="shrink-0 text-amber-500 hover:text-amber-700 p-1 rounded transition-colors"
+                  className="shrink-0 text-amber-500 hover:text-amber-700 p-1 rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
                   aria-label="Clear offer"
                 >
                   <XIcon className="w-3.5 h-3.5" />
@@ -1665,7 +1665,7 @@ export default function OrderScreen({
                       <div className="text-[12px] font-bold text-slate-900 truncate leading-tight">
                         {s.name}
                       </div>
-                      <div className="text-[11px] font-black text-amber-700 leading-tight">
+                      <div className="text-[11px] font-black tabular-nums text-amber-700 leading-tight">
                         + ₹{Math.round(Number(s.price) || 0)}
                       </div>
                     </div>
@@ -1681,7 +1681,7 @@ export default function OrderScreen({
                           source: 'pairing',
                         });
                       }}
-                      className="w-9 h-9 rounded-lg bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-white flex items-center justify-center shrink-0 transition-colors"
+                      className="w-9 h-9 rounded-lg bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-white flex items-center justify-center shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
                       style={{ minHeight: 40, minWidth: 36 }}
                     >
                       <PlusIcon className="w-4 h-4" />
@@ -1697,7 +1697,7 @@ export default function OrderScreen({
                 <div className="flex bg-slate-100 rounded-xl p-[3px] mb-2.5">
                   <button
                     onClick={() => setIsTakeaway(false)}
-                    className={`flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors ${
+                    className={`flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
                       !isTakeaway ? 'bg-slate-900 text-white shadow-sm' : 'bg-transparent text-slate-500'
                     }`}
                     aria-pressed={!isTakeaway}
@@ -1706,7 +1706,7 @@ export default function OrderScreen({
                   </button>
                   <button
                     onClick={() => setIsTakeaway(true)}
-                    className={`flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors ${
+                    className={`flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
                       isTakeaway ? 'bg-slate-900 text-white shadow-sm' : 'bg-transparent text-slate-500'
                     }`}
                     aria-pressed={isTakeaway}
@@ -1717,7 +1717,7 @@ export default function OrderScreen({
               )}
               <div className="flex justify-between items-baseline mb-2.5">
                 <span className="text-[13px] text-slate-500 font-medium">Total</span>
-                <span className="text-[19px] font-black text-slate-900">{rupee(netTotal)}</span>
+                <span className="text-[19px] font-black tabular-nums text-slate-900">{rupee(netTotal)}</span>
               </div>
               {!target.tableId ? (
                 /* ── Counter footer (sheet) ── */
@@ -1742,7 +1742,7 @@ export default function OrderScreen({
                       setShowSettleSheet(true);
                     }}
                     disabled={placing || cart.length === 0}
-                    className="w-full mb-2 bg-blue-600 disabled:opacity-50 text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors"
+                    className="w-full mb-2 bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                     style={{ minHeight: 48 }}
                     aria-label="Pay & punch"
                   >
@@ -1752,7 +1752,7 @@ export default function OrderScreen({
                   <div className="flex gap-2">
                     <button
                       onClick={() => { hold(); setShowCartSheet(false); }}
-                      className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-2.5 text-[13px] font-black hover:bg-slate-50 transition-colors"
+                      className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-2.5 text-[13px] font-black hover:bg-slate-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                       style={{ minHeight: 44 }}
                       aria-label="Hold order"
                     >
@@ -1761,7 +1761,7 @@ export default function OrderScreen({
                     <button
                       onClick={() => { punch(); setShowCartSheet(false); }}
                       disabled={placing || cart.length === 0}
-                      className="flex-1 bg-white border border-slate-200 disabled:opacity-50 text-slate-700 rounded-xl py-2.5 text-[13px] font-black hover:bg-slate-50 transition-colors"
+                      className="flex-1 bg-white border border-slate-200 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 rounded-xl py-2.5 text-[13px] font-black hover:bg-slate-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                       style={{ minHeight: 44 }}
                       aria-label="Punch (pay later)"
                     >
@@ -1774,7 +1774,7 @@ export default function OrderScreen({
                 <div className="flex gap-2">
                   <button
                     onClick={() => { hold(); setShowCartSheet(false); }}
-                    className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-3 text-[14px] font-black hover:bg-slate-50 transition-colors"
+                    className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-3 text-[14px] font-black hover:bg-slate-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                     aria-label="Hold order"
                   >
                     Hold
@@ -1782,7 +1782,7 @@ export default function OrderScreen({
                   <button
                     onClick={() => { punch(); setShowCartSheet(false); }}
                     disabled={placing || cart.length === 0}
-                    className="flex-1 bg-blue-600 disabled:opacity-50 text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors"
+                    className="flex-1 bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                     aria-label="Punch order"
                   >
                     <CheckIcon className="w-4 h-4" />

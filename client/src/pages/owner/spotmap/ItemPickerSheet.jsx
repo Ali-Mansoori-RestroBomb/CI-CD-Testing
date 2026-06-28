@@ -224,7 +224,7 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="p-2.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors shrink-0"
+            className="p-2.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
             style={{ minWidth: 44, minHeight: 44 }}
           >
             <XIcon />
@@ -247,7 +247,7 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
                       key={v.key}
                       type="button"
                       onClick={() => setSelectedVariant(v)}
-                      className={`rounded-xl border-2 px-4 py-2.5 text-[14px] font-black transition-all ${
+                      className={`rounded-xl border-2 px-4 py-2.5 text-[14px] font-black transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/60 ${
                         isSelected
                           ? 'border-orange-500 bg-orange-50 text-orange-700 shadow-sm'
                           : 'border-slate-200 bg-white text-slate-700 hover:border-orange-300 hover:bg-orange-50/50'
@@ -256,7 +256,7 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
                       aria-pressed={isSelected}
                     >
                       {v.label}
-                      <span className={`ml-2 text-[13px] font-semibold ${isSelected ? 'text-orange-500' : 'text-slate-400'}`}>
+                      <span className={`ml-2 text-[13px] font-semibold tabular-nums ${isSelected ? 'text-orange-500' : 'text-slate-400'}`}>
                         {rupee(priceOfVariant(v))}
                       </span>
                     </button>
@@ -309,7 +309,7 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
                         key={optId}
                         type="button"
                         onClick={() => toggleOption(grpId, optId, max)}
-                        className={`rounded-xl border-2 px-4 py-2 text-[13px] font-bold transition-all ${
+                        className={`rounded-xl border-2 px-4 py-2 text-[13px] font-bold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/60 ${
                           isSelected
                             ? 'border-orange-500 bg-orange-50 text-orange-700 shadow-sm'
                             : 'border-slate-200 bg-white text-slate-700 hover:border-orange-300 hover:bg-orange-50/50'
@@ -319,7 +319,7 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
                       >
                         {opt?.label ?? 'Option'}
                         {adjPrice > 0 && (
-                          <span className={`ml-1.5 text-[12px] font-semibold ${isSelected ? 'text-orange-500' : 'text-slate-400'}`}>
+                          <span className={`ml-1.5 text-[12px] font-semibold tabular-nums ${isSelected ? 'text-orange-500' : 'text-slate-400'}`}>
                             +{rupee(adjPrice)}
                           </span>
                         )}
@@ -341,7 +341,7 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
                 type="button"
                 onClick={() => setQty((q) => Math.max(1, q - 1))}
                 aria-label="Decrease quantity"
-                className="w-11 h-11 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 hover:bg-slate-200 transition-colors"
+                className="w-11 h-11 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 hover:bg-slate-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
               >
                 <MinusIcon />
               </button>
@@ -352,7 +352,7 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
                 type="button"
                 onClick={() => setQty((q) => q + 1)}
                 aria-label="Increase quantity"
-                className="w-11 h-11 rounded-xl bg-orange-500 text-white flex items-center justify-center hover:bg-orange-600 transition-colors"
+                className="w-11 h-11 rounded-xl bg-orange-500 text-white flex items-center justify-center hover:bg-orange-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/60"
               >
                 <PlusIcon />
               </button>
@@ -363,7 +363,7 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
                   {rupee(unitTotal)} × {qty}
                 </div>
               )}
-              <div className="text-[20px] font-black text-slate-900 leading-none">
+              <div className="text-[20px] font-black tabular-nums text-slate-900 leading-none">
                 {rupee(grandTotal)}
               </div>
             </div>
@@ -375,7 +375,7 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
             onClick={handleAdd}
             disabled={requiredUnsatisfied}
             aria-label={requiredUnsatisfied ? 'Select required options to add' : `Add ${item?.name ?? 'item'}`}
-            className="w-full bg-orange-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl py-4 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-orange-600 transition-colors"
+            className="w-full bg-orange-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl py-4 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-orange-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/60"
             style={{ minHeight: 52 }}
           >
             {requiredUnsatisfied ? 'Select required options' : `Add — ${rupee(grandTotal)}`}
