@@ -1,0 +1,122 @@
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+let mem;
+
+before(async () => {
+  mem = await MongoMemoryServer.create();
+  await mongoose.connect(mem.getUri());
+  await import('../models/Notification.js');
+});
+
+after(async () => {
+  await mongoose.disconnect();
+  await mem.stop();
+});
+
+beforeEach(async () => {
+  for (const coll of Object.values(mongoose.connection.collections)) {
+    await coll.deleteMany({});
+  }
+});
+
+function makeFakeIo() {
+  const calls = [];
+  const io = { to: () => ({ emit: (...a) => calls.push(a) }) };
+  return { io, calls };
+}
+
+const RID = new mongoose.Types.ObjectId();
+const REF_ID = new mongoose.Types.ObjectId();
+
+describe('notification.service', () => {
+  it('createNotification inserts doc and emits notification:new', async () => {
+    const { createNotification } = await import('./notification.service.js');
+    const { io, calls } = makeFakeIo();
+
+    const doc = await createNotification(io, {
+      restaurantId: RID,
+      type: 'low_stock',
+      title: 'Milk running low',
+      severity: 'warning',
+    });
+
+    const Notification = mongoose.model('Notification');
+    const count = await Notification.countDocuments({ restaurantId: RID });
+    assert.equal(count, 1, 'should have 1 doc in DB');
+    assert.equal(doc.type, 'low_stock');
+    assert.equal(calls.length, 1, 'should have emitted once');
+    assert.equal(calls[0][0], 'notification:new', 'event name should be notification:new');
+  });
+
+  it('createNotification dedupes: same {type, refId} open → returns existing, no new doc', async () => {
+    const { createNotification } = await import('./notification.service.js');
+    const { io, calls } = makeFakeIo();
+
+    const first = await createNotification(io, {
+      restaurantId: RID,
+      type: 'low_stock',
+      title: 'Milk low',
+      refType: 'ingredient',
+      refId: REF_ID,
+    });
+
+    const second = await createNotification(io, {
+      restaurantId: RID,
+      type: 'low_stock',
+      title: 'Milk still low',
+      refType: 'ingredient',
+      refId: REF_ID,
+    });
+
+    const Notification = mongoose.model('Notification');
+    const count = await Notification.countDocuments({ restaurantId: RID });
+    assert.equal(count, 1, 'should still be only 1 doc in DB (deduped)');
+    assert.equal(String(second._id), String(first._id), 'should return the same doc');
+    assert.equal(calls.length, 1, 'should only emit once (no emit for dedupe)');
+  });
+
+  it('resolveByRef: sets status to resolved, emits notification:updated, returns count 1', async () => {
+    const { createNotification, resolveByRef } = await import('./notification.service.js');
+    const { io: io1 } = makeFakeIo();
+    const { io: io2, calls } = makeFakeIo();
+
+    await createNotification(io1, {
+      restaurantId: RID,
+      type: 'low_stock',
+      title: 'Milk low',
+      refType: 'ingredient',
+      refId: REF_ID,
+    });
+
+    const count = await resolveByRef(io2, { restaurantId: RID, type: 'low_stock', refId: REF_ID });
+    assert.equal(count, 1, 'resolveByRef should return 1 modified doc');
+
+    const Notification = mongoose.model('Notification');
+    const doc = await Notification.findOne({ restaurantId: RID, refId: REF_ID });
+    assert.equal(doc.status, 'resolved', 'doc status should be resolved');
+    assert.equal(calls.length, 1, 'should emit once');
+    assert.equal(calls[0][0], 'notification:updated', 'event should be notification:updated');
+    assert.equal(calls[0][1].status, 'resolved');
+  });
+
+  it('markAllRead: all unread → read, emits notification:updated with all:true', async () => {
+    const { createNotification, markAllRead, listNotifications } = await import('./notification.service.js');
+    const { io: io1 } = makeFakeIo();
+    const { io: io2, calls } = makeFakeIo();
+
+    await createNotification(io1, { restaurantId: RID, type: 'pwa_order', title: 'Order 1' });
+    await createNotification(io1, { restaurantId: RID, type: 'waiter_call', title: 'Call 1' });
+
+    await markAllRead(io2, RID);
+
+    const docs = await listNotifications({ restaurantId: RID });
+    assert.ok(docs.every(d => d.status === 'read'), 'all docs should be read');
+    assert.equal(calls.length, 1, 'should emit once for markAllRead');
+    assert.equal(calls[0][0], 'notification:updated');
+    assert.equal(calls[0][1].all, true);
+    assert.equal(calls[0][1].status, 'read');
+  });
+});
