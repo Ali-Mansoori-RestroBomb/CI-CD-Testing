@@ -8,7 +8,7 @@
  *   { items, unreadCount, settings, markRead, markAllRead, muted, setMuted }
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNotificationStore } from '../store/notificationStore.js';
 import { playTone, isMuted, setMuted as setSoundMuted } from '../services/notificationSounds.js';
 import * as notifApi from '../api/notifications.js';
@@ -106,6 +106,8 @@ export function useNotifications(restaurantId) {
         if (item.status !== 'unread') continue;
 
         const typeConfig = s?.types?.[item.type];
+        if (typeConfig?.enabled === false) continue;
+        if (typeConfig?.sound === false) continue;
         const reAlertMinutes = typeConfig?.reAlertMinutes;
         if (reAlertMinutes == null) continue;
 
@@ -123,20 +125,22 @@ export function useNotifications(restaurantId) {
   // -----------------------------------------------------------------------
   // Public actions
   // -----------------------------------------------------------------------
-  const markRead = (notifId) => {
+  const markRead = useCallback((notifId) => {
     markReadLocal(notifId);
     notifApi.markRead(restaurantId, notifId).catch(() => {});
-  };
+    delete lastAlertRef.current[notifId];
+  }, [markReadLocal, restaurantId]);
 
-  const markAllRead = () => {
+  const markAllRead = useCallback(() => {
     markAllReadLocal();
     notifApi.markAllRead(restaurantId).catch(() => {});
-  };
+    lastAlertRef.current = {};
+  }, [markAllReadLocal, restaurantId]);
 
-  const handleSetMuted = (bool) => {
+  const handleSetMuted = useCallback((bool) => {
     setSoundMuted(bool);
     setMutedState(bool);
-  };
+  }, []);
 
   return {
     items,

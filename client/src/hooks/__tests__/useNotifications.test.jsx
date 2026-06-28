@@ -102,6 +102,32 @@ const DISABLED_SETTINGS = {
   },
 };
 
+const SOUND_OFF_SETTINGS = {
+  muteAll: false,
+  types: {
+    bill_asked: {
+      enabled:        true,
+      sound:          false,
+      tone:           'rising',
+      volume:         0.7,
+      reAlertMinutes: 2,
+    },
+  },
+};
+
+const MUTE_ALL_SETTINGS = {
+  muteAll: true,
+  types: {
+    bill_asked: {
+      enabled:        true,
+      sound:          true,
+      tone:           'rising',
+      volume:         0.7,
+      reAlertMinutes: 2,
+    },
+  },
+};
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -238,5 +264,68 @@ describe('useNotifications', () => {
     // Re-alert tone should have fired a second time.
     expect(sounds.playTone).toHaveBeenCalledTimes(2);
     expect(sounds.playTone).toHaveBeenLastCalledWith('rising', { volume: 0.7 });
+  });
+
+  // -------------------------------------------------------------------------
+  // Test 5: re-alert does NOT play when type has sound:false
+  // -------------------------------------------------------------------------
+  it('does NOT re-play tone when type has sound:false', async () => {
+    vi.useFakeTimers();
+
+    useNotificationStore.setState({ items: [], settings: SOUND_OFF_SETTINGS, unreadCount: 0 });
+    notifApi.fetchSettings.mockResolvedValue(SOUND_OFF_SETTINGS);
+
+    const { result } = renderHook(() => useNotifications('r1'));
+    await flushAsync();
+    expect(result.current.settings).not.toBeNull();
+
+    const doc = { _id: 'n5', type: 'bill_asked', status: 'unread', refId: 'ord5' };
+
+    act(() => {
+      fakeSocket._emit('notification:new', doc);
+    });
+
+    // The on-arrival play is suppressed by sound:false too (existing gate).
+    // Tone must not have played at all.
+    expect(sounds.playTone).not.toHaveBeenCalled();
+
+    // Advance well past reAlertMinutes to trigger the re-alert interval.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2 * 60_000 + 30_000 + 1);
+    });
+
+    // Re-alert must also be silent because sound:false.
+    expect(sounds.playTone).not.toHaveBeenCalled();
+  });
+
+  // -------------------------------------------------------------------------
+  // Test 6: re-alert does NOT play when muteAll:true
+  // -------------------------------------------------------------------------
+  it('does NOT re-play tone when muteAll is true', async () => {
+    vi.useFakeTimers();
+
+    useNotificationStore.setState({ items: [], settings: MUTE_ALL_SETTINGS, unreadCount: 0 });
+    notifApi.fetchSettings.mockResolvedValue(MUTE_ALL_SETTINGS);
+
+    const { result } = renderHook(() => useNotifications('r1'));
+    await flushAsync();
+    expect(result.current.settings).not.toBeNull();
+
+    const doc = { _id: 'n6', type: 'bill_asked', status: 'unread', refId: 'ord6' };
+
+    act(() => {
+      fakeSocket._emit('notification:new', doc);
+    });
+
+    // On-arrival play suppressed by muteAll.
+    expect(sounds.playTone).not.toHaveBeenCalled();
+
+    // Advance well past reAlertMinutes.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2 * 60_000 + 30_000 + 1);
+    });
+
+    // Re-alert must also be silent because muteAll:true.
+    expect(sounds.playTone).not.toHaveBeenCalled();
   });
 });
