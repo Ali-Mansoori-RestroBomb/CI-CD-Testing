@@ -299,7 +299,58 @@ describe('useNotifications', () => {
   });
 
   // -------------------------------------------------------------------------
-  // Test 6: re-alert does NOT play when muteAll:true
+  // Test 6: hydrate seeds lastAlertRef — no immediate re-alert on first tick
+  // -------------------------------------------------------------------------
+  it('hydrated unread item does NOT re-alert on first tick when lastAlertedAt is recent', async () => {
+    vi.useFakeTimers();
+
+    // Pre-seed settings so the re-alert timer has config immediately
+    useNotificationStore.setState({ items: [], settings: BILL_ASKED_SETTINGS, unreadCount: 0 });
+    notifApi.fetchSettings.mockResolvedValue(BILL_ASKED_SETTINGS);
+
+    // The item was last alerted "now" (fake clock T=0)
+    const nowMs = Date.now();
+    const recentItem = {
+      _id: 'h1',
+      type: 'bill_asked',
+      status: 'unread',
+      refId: 'ord-h1',
+      lastAlertedAt: new Date(nowMs).toISOString(),
+      createdAt: new Date(nowMs).toISOString(),
+    };
+    notifApi.fetchNotifications.mockResolvedValue([recentItem]);
+
+    renderHook(() => useNotifications('r1'));
+
+    // Flush async so hydrate + seed run
+    await flushAsync();
+
+    // Item should be in the store
+    expect(useNotificationStore.getState().items).toHaveLength(1);
+
+    // No tone from on-arrival (item was hydrated, not a notification:new event)
+    expect(sounds.playTone).not.toHaveBeenCalled();
+
+    // Advance 30 s — one re-alert tick fires, but elapsed from lastAlertedAt = 30 s < 2 min
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000 + 1);
+    });
+
+    // Still no tone — reAlertMinutes (2 min) has not elapsed yet
+    expect(sounds.playTone).not.toHaveBeenCalled();
+
+    // Advance past 2 min total (another 90 s + 30 s safety)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(90_000 + 30_000 + 1);
+    });
+
+    // Now re-alert should fire (2 min + some seconds have elapsed since lastAlertedAt)
+    expect(sounds.playTone).toHaveBeenCalledTimes(1);
+    expect(sounds.playTone).toHaveBeenCalledWith('rising', { volume: 0.7 });
+  });
+
+  // -------------------------------------------------------------------------
+  // Test 7: re-alert does NOT play when muteAll:true
   // -------------------------------------------------------------------------
   it('does NOT re-play tone when muteAll is true', async () => {
     vi.useFakeTimers();

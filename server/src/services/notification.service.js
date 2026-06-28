@@ -65,6 +65,12 @@ export async function resolveByRef(io, { restaurantId, type, refId }) {
 
 export async function listNotifications({ restaurantId, status, limit = 50 }) {
   const q = { restaurantId };
-  if (status) q.status = status;
+  if (status) {
+    // Explicit status filter — honour exactly what the caller requested
+    q.status = status;
+  } else {
+    // Default: exclude resolved; return unread + read only
+    q.status = { $ne: 'resolved' };
+  }
   return Notification.find(q).sort({ createdAt: -1 }).limit(Math.min(limit, 200)).lean();
 }

@@ -23,7 +23,8 @@ export const useNotificationStore = create((set) => ({
     set((state) => {
       let items;
       if (all) {
-        items = state.items.map((i) => ({ ...i, status }));
+        // Only transition unread items — leave resolved untouched (mirrors server markAllRead)
+        items = state.items.map((i) => (i.status === 'unread' ? { ...i, status } : i));
       } else if (id) {
         items = state.items.map((i) => (i._id === id ? { ...i, status } : i));
       } else if (type && refId) {
@@ -46,7 +47,8 @@ export const useNotificationStore = create((set) => ({
 
   markAllReadLocal() {
     set((state) => {
-      const items = state.items.map((i) => ({ ...i, status: 'read' }));
+      // Only flip unread → read; leave resolved items untouched
+      const items = state.items.map((i) => (i.status === 'unread' ? { ...i, status: 'read' } : i));
       return { items, unreadCount: 0 };
     });
   },

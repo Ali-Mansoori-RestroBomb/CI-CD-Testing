@@ -22,7 +22,7 @@ const sampleItems = [
     body: 'Tomatoes are running low.',
     severity: 'high',
     createdAt: twoMinAgo,
-    read: false,
+    status: 'unread',
     deepLink: '/inventory',
   },
   {
@@ -31,7 +31,7 @@ const sampleItems = [
     body: 'Table 4 placed an order.',
     severity: 'info',
     createdAt: threeDaysAgo,
-    read: true,
+    status: 'read',
     deepLink: null,
   },
   {
@@ -40,7 +40,7 @@ const sampleItems = [
     body: 'No print agent connected.',
     severity: 'warning',
     createdAt: twoMinAgo,
-    read: false,
+    status: 'unread',
     deepLink: '/settings/printers',
   },
 ];
@@ -136,13 +136,30 @@ describe('NotificationPanel', () => {
     expect(props.onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('applies unread highlight class to unread items', () => {
+  it('applies unread highlight class only to items with status=unread', () => {
     renderPanel();
-    // n1 is unread, n2 is read — check that n1 row has different styling
-    // We can check the container has bg-blue-50 by test-id or role
+    // n1 (status: unread), n2 (status: read), n3 (status: unread)
     const listItems = screen.getAllByRole('listitem');
-    // First and third items are unread
+    // n1 — unread → highlight
     expect(listItems[0].className).toMatch(/bg-blue-50/);
+    // n2 — read → no highlight
     expect(listItems[1].className).not.toMatch(/bg-blue-50/);
+    // n3 — unread → highlight
+    expect(listItems[2].className).toMatch(/bg-blue-50/);
+  });
+
+  it('does NOT apply highlight class to a resolved item', () => {
+    const resolvedItem = {
+      _id: 'r1',
+      title: 'Resolved alert',
+      body: 'Issue resolved.',
+      severity: 'info',
+      createdAt: new Date().toISOString(),
+      status: 'resolved',
+      deepLink: null,
+    };
+    renderPanel({ items: [resolvedItem] });
+    const listItems = screen.getAllByRole('listitem');
+    expect(listItems[0].className).not.toMatch(/bg-blue-50/);
   });
 });

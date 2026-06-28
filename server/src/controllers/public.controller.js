@@ -55,7 +55,7 @@ import { computeSessionBill, sanitizeOrdersForCustomer } from '../services/sessi
 import { getFoodGraphPairings, getFoodGraphCheckoutSuggestions } from '../services/foodGraph.service.js';
 import { getSegmentPrompt } from '../services/segmentPrompt.service.js';
 import { geocodePinCode as geocodePinCodeService } from '../services/pincode.service.js';
-import { createNotification, resolveByRef } from '../services/notification.service.js';
+import { createNotification } from '../services/notification.service.js';
 import { validateDeliverability } from '../services/delivery.service.js';
 import { getCounterQueuePosition } from '../services/queuePosition.service.js';
 import { isRestaurantOpen, nextOpenTime } from '../utils/operatingHours.js';

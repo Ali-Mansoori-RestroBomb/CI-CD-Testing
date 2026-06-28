@@ -32,7 +32,6 @@ vi.mock('../../components/ui/AppLayout.jsx', () => ({
   default: () => <div data-testid="app-layout" />,
 }));
 vi.mock('../../components/BillRequestAlert.jsx', () => ({ default: () => null }));
-vi.mock('../../components/StaffCallListener.jsx', () => ({ default: () => null }));
 vi.mock('../../components/PushNotificationPrompt.jsx', () => ({ default: () => null }));
 vi.mock('../../components/PlanExpiryBanner.jsx', () => ({ default: () => null }));
 vi.mock('../../components/owner/AskSpotlight.jsx', () => ({ default: () => null }));

@@ -659,6 +659,18 @@ export async function createOrder(req, res, next) {
       }
       // Notify owner/staff via push regardless of which pending path triggered this
       sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
+      // Create an in-app notification so the bell shows the pending approval
+      try {
+        await createNotification(io, {
+          restaurantId, type: 'pwa_order',
+          title: 'Order needs approval',
+          body: `${order.orderNumber || ''} — ${order.tableNumber ? 'Table ' + order.tableNumber : order.orderType}`,
+          severity: 'high',
+          refType: 'order', refId: order._id,
+          deepLink: `/orders?focus=${order._id}`,
+          meta: { orderNumber: order.orderNumber, tableNumber: order.tableNumber },
+        });
+      } catch (e) { console.error('[notif] order pending_approval create', e); }
       // KOT and receipt are HELD — emitted on approve (Task 3)
     } else if (!needsPrePay) {
       if (io) {

@@ -4,6 +4,7 @@ import { useNotificationStore } from '../notificationStore.js';
 const notifA = { _id: 'a1', type: 'order_new', refId: 'ord1', status: 'unread' };
 const notifB = { _id: 'b2', type: 'order_ready', refId: 'ord2', status: 'read' };
 const notifC = { _id: 'c3', type: 'order_new', refId: 'ord3', status: 'unread' };
+const notifD = { _id: 'd4', type: 'low_stock', refId: 'ing1', status: 'resolved' };
 
 describe('notificationStore', () => {
   beforeEach(() => {
@@ -56,5 +57,28 @@ describe('notificationStore', () => {
     const state = useNotificationStore.getState();
     expect(state.items.find((i) => i._id === 'a1').status).toBe('resolved');
     expect(state.items.find((i) => i._id === 'b2').status).toBe('read');
+  });
+
+  it('applyUpdate all:true does NOT change resolved items', () => {
+    useNotificationStore.getState().hydrate([notifA, notifC, notifD]);
+    useNotificationStore.getState().applyUpdate({ status: 'read', all: true });
+    const state = useNotificationStore.getState();
+    // unread items become read
+    expect(state.items.find((i) => i._id === 'a1').status).toBe('read');
+    expect(state.items.find((i) => i._id === 'c3').status).toBe('read');
+    // resolved item stays resolved
+    expect(state.items.find((i) => i._id === 'd4').status).toBe('resolved');
+    expect(state.unreadCount).toBe(0);
+  });
+
+  it('markAllReadLocal leaves resolved items untouched', () => {
+    // Mix: one unread, one read, one resolved
+    useNotificationStore.getState().hydrate([notifA, notifB, notifD]);
+    useNotificationStore.getState().markAllReadLocal();
+    const state = useNotificationStore.getState();
+    expect(state.items.find((i) => i._id === 'a1').status).toBe('read');
+    expect(state.items.find((i) => i._id === 'b2').status).toBe('read');
+    expect(state.items.find((i) => i._id === 'd4').status).toBe('resolved');
+    expect(state.unreadCount).toBe(0);
   });
 });

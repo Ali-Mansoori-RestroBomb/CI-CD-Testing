@@ -153,7 +153,7 @@ export default function NotificationPanel({
               key={item._id}
               role="listitem"
               className={`flex cursor-pointer gap-3 px-4 py-3 transition-colors hover:bg-gray-50 ${
-                !item.read ? 'bg-blue-50' : ''
+                item.status === 'unread' ? 'bg-blue-50' : ''
               }`}
               onClick={() => handleItemClick(item)}
               tabIndex={0}

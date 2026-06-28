@@ -45,6 +45,16 @@ export function useNotifications(restaurantId) {
 
     notifApi.fetchNotifications(restaurantId).then((list) => {
       hydrate(list ?? []);
+      // Seed lastAlertRef from each hydrated unread item's lastAlertedAt (or createdAt)
+      // so that the re-alert timer respects elapsed time rather than firing all at once
+      // on the first tick after a page refresh.
+      if (list) {
+        for (const item of list) {
+          if (item.status === 'unread') {
+            lastAlertRef.current[item._id] = new Date(item.lastAlertedAt || item.createdAt).getTime();
+          }
+        }
+      }
     }).catch(() => {});
 
     notifApi.fetchSettings(restaurantId).then((s) => {

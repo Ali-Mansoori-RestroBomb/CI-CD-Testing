@@ -200,7 +200,7 @@ export default function OwnerLayout() {
             planLabel={planLabel}
             agentStatusPill={<AgentStatusPill printerType={restaurant?.settings?.printerType} />}
             headerRight={
-              restaurant && (
+              restaurant && ['owner', 'manager', 'cashier'].includes(role) && (
                 <NotificationBell
                   restaurantId={restaurant._id}
                   items={notifHook.items}
@@ -216,7 +216,7 @@ export default function OwnerLayout() {
               )
             }
             ticker={
-              restaurant && (
+              restaurant && ['owner', 'manager', 'cashier'].includes(role) && (
                 <NotificationTicker
                   items={notifHook.items}
                   onOpen={() => setBellOpen(true)}
