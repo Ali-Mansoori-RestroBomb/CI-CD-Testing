@@ -16,10 +16,18 @@ export function distributeActualToItems(items, actualSec, seedSecFor) {
   const weights = lines.map((it) => Math.max(1, Number(seedSecFor(String(it.menuItemId))) || 0) * it.quantity);
   const total = weights.reduce((a, b) => a + b, 0) || 1;
   const out = new Map();
+  const dupCount = new Map(); // running count per key for a correct incremental mean
   lines.forEach((it, i) => {
     const perUnit = (actualSec * (weights[i] / total)) / it.quantity;
     const key = String(it.menuItemId);
-    out.set(key, out.has(key) ? (out.get(key) + perUnit) / 2 : perUnit);
+    if (out.has(key)) {
+      const n = dupCount.get(key) + 1;
+      out.set(key, (out.get(key) * (n - 1) + perUnit) / n);
+      dupCount.set(key, n);
+    } else {
+      out.set(key, perUnit);
+      dupCount.set(key, 1);
+    }
   });
   return out;
 }

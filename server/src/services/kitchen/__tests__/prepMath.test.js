@@ -32,6 +32,15 @@ describe('distributeActualToItems', () => {
     const out = distributeActualToItems([{ name: 'x', quantity: 1 }, { menuItemId: 'a', quantity: 0 }], 500, seed);
     assert.equal(out.size, 0);
   });
+  it('averages correctly across 3+ duplicate menuItemId lines', () => {
+    // three lines of 'a', equal weight -> equal per-unit; mean must equal that per-unit
+    const out = distributeActualToItems(
+      [{ menuItemId: 'a', quantity: 1 }, { menuItemId: 'a', quantity: 1 }, { menuItemId: 'a', quantity: 1 }],
+      360, seed
+    );
+    assert.equal(out.size, 1);
+    assert.equal(Math.round(out.get('a')), 120); // actual 360 split 3 ways = 120 each
+  });
 });
 
 describe('etaConfidence', () => {
