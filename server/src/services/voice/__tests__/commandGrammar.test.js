@@ -30,6 +30,15 @@ describe('matchCommand (Hinglish kitchen commands)', () => {
   it('returns null for unrecognized speech', () => {
     assert.equal(matchCommand('kya scene hai bhai').intent, null);
   });
+
+  it('does NOT mark done under negation (safety)', () => {
+    assert.equal(matchCommand('not ready').intent, null);
+    assert.equal(matchCommand('ready nahi').intent, null);
+    assert.equal(matchCommand('abhi nahi hua').intent, null);
+  });
+  it('does NOT match complete inside incomplete (word boundary)', () => {
+    assert.equal(matchCommand('order incomplete hai').intent, null);
+  });
   it('returns null for empty/garbage', () => {
     assert.equal(matchCommand('').intent, null);
     assert.equal(matchCommand(null).intent, null);

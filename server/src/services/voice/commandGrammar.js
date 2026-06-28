@@ -12,6 +12,10 @@ const GRAMMAR = [
   { intent: 'skip', phrases: ['skip karo', 'skip', 'chhod do', 'chod do', 'chhodo', 'rehne do'] },
 ];
 
+// Words that negate a "done" claim — guards against "not ready" / "ready nahi" /
+// "incomplete" being mis-heard as a completion command and silently marking an order ready.
+const NEGATIONS = new Set(['nahi', 'nahin', 'nai', 'not', 'mat', 'incomplete']);
+
 function normalize(transcript) {
   return String(transcript || '')
     .toLowerCase()
@@ -20,12 +24,30 @@ function normalize(transcript) {
     .trim();
 }
 
+// Whole-word (token-sequence) match — `complete` must NOT match `incomplete`.
+function phraseInTokens(phraseTokens, toks) {
+  for (let i = 0; i + phraseTokens.length <= toks.length; i++) {
+    let ok = true;
+    for (let j = 0; j < phraseTokens.length; j++) {
+      if (toks[i + j] !== phraseTokens[j]) { ok = false; break; }
+    }
+    if (ok) return true;
+  }
+  return false;
+}
+
 export function matchCommand(transcript) {
   const text = normalize(transcript);
   if (!text) return { intent: null };
+  const toks = text.split(' ');
+  const negated = toks.some((t) => NEGATIONS.has(t));
   for (const { intent, phrases } of GRAMMAR) {
     for (const p of phrases) {
-      if (text === p || text.includes(p)) return { intent, matched: p };
+      if (phraseInTokens(p.split(' '), toks)) {
+        // Never auto-complete an order under negation ("not ready", "ready nahi").
+        if (intent === 'done' && negated) return { intent: null, suppressed: 'negation' };
+        return { intent, matched: p };
+      }
     }
   }
   return { intent: null };
