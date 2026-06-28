@@ -145,6 +145,13 @@ const RestaurantSchema = new Schema(
           default: undefined,
         },
       },
+      kds: {
+        mode: { type: String, enum: ['normal', 'smart'], default: 'normal' },
+        targets: {
+          prepMinutes: { type: Number, default: 15 },
+          amberMin: { type: Number, default: 5 },
+        },
+      },
       kot: {
         enabled: { type: Boolean, default: true },
         printForTakeaway: { type: Boolean, default: true },

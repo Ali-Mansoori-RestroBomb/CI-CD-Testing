@@ -10,6 +10,7 @@ import { requireActivePlan, requirePlanFeature } from '../middleware/planFeature
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as orderController from '../controllers/order.controller.js';
 import { approveOrder, rejectOrder } from '../controllers/orderApproval.controller.js';
+import * as kdsController from '../controllers/kds.controller.js';
 
 const router = express.Router();
 router.use(validateObjectId('restaurantId', 'orderId'));
@@ -126,6 +127,13 @@ router.patch(
   [authenticate, requireRestaurantRole('owner', 'manager', 'cashier', 'kitchen', 'supervisor')],
   requireActivePlan,
   rejectOrder
+);
+
+router.get(
+  '/:restaurantId/kds/plan',
+  requireKitchen,
+  requireActivePlan,
+  kdsController.getKdsPlan
 );
 
 export default router;
