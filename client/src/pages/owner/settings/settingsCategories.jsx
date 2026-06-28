@@ -35,10 +35,10 @@ import QsrCounterSection from './sections/QsrCounterSection.jsx';
 import TableSessionsSection from './sections/TableSessionsSection.jsx';
 import PwaApprovalSection from './sections/PwaApprovalSection.jsx';
 import UpsellSection from './sections/UpsellSection.jsx';
-import FastPosCoreSection from './sections/FastPosCoreSection.jsx';
+import FastPosTogglesSection from './sections/FastPosTogglesSection.jsx';
 import ZonePricingSection from './sections/ZonePricingSection.jsx';
 import PaymentSection from './sections/PaymentSection.jsx';
-import DeliverySection from './sections/DeliverySection.jsx';
+import DeliveryAreaSection from './sections/DeliveryAreaSection.jsx';
 import KitchenAbsorbedSection from './sections/KitchenAbsorbedSection.jsx';
 import BrowserPushSection from './sections/BrowserPushSection.jsx';
 import ActiveSessionsSection from './sections/ActiveSessionsSection.jsx';
@@ -297,9 +297,10 @@ export const SETTINGS_CATEGORIES = [
       {
         id: 'fast-pos-toggles',
         label: 'Fast POS settings',
-        render: ({ restaurant, refetch, notify }) => (
-          <FastPosCoreSection
+        render: ({ restaurant, save, refetch, notify }) => (
+          <FastPosTogglesSection
             restaurant={restaurant}
+            save={save}
             refetch={refetch}
             notify={notify}
           />
@@ -460,7 +461,7 @@ export const SETTINGS_CATEGORIES = [
         id: 'delivery-area',
         label: 'Delivery area, charges & ETA',
         render: ({ restaurant, refetch, notify }) => (
-          <DeliverySection
+          <DeliveryAreaSection
             restaurant={restaurant}
             refetch={refetch}
             notify={notify}
