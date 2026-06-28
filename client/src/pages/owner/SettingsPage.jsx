@@ -25,6 +25,7 @@ import FastKeysSettings from '../../components/owner/FastKeysSettings.jsx';
 import OperatingHoursSettings from '../../components/owner/OperatingHoursSettings.jsx';
 import KotSettings from '../../components/owner/KotSettings.jsx';
 import LoyaltySettings from '../../components/owner/LoyaltySettings.jsx';
+import NotificationSettings from '../../components/owner/NotificationSettings.jsx';
 
 function ActiveSessions() {
   const [sessions, setSessions] = useState([]);
@@ -1080,6 +1081,14 @@ export default function SettingsPage() {
             Push notifications require HTTPS, a supported browser, and VAPID configuration. Contact support if you need help.
           </p>
         )}
+      </Card>
+
+      <Card className="mb-6">
+        <h2 className="mb-1 text-lg font-semibold text-gray-900">Notification sounds</h2>
+        <p className="mb-4 text-sm text-gray-500">
+          Configure which events play a sound, the tone, volume, and optional re-alert interval. Changes take effect immediately in this browser.
+        </p>
+        <NotificationSettings restaurantId={restaurant?._id} />
       </Card>
 
       <Card>
