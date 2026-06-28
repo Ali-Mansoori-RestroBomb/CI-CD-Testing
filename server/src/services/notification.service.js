@@ -32,8 +32,11 @@ export async function createNotification(io, opts) {
   }
 }
 
-export async function markRead(io, id) {
-  const doc = await Notification.findByIdAndUpdate(id, { status: 'read', readAt: new Date() }, { new: true });
+export async function markRead(io, id, restaurantId) {
+  // Scope the update to the owning restaurant (defense in depth against cross-tenant writes).
+  // restaurantId is optional for backward-compat callers that don't have it.
+  const filter = restaurantId ? { _id: id, restaurantId } : { _id: id };
+  const doc = await Notification.findOneAndUpdate(filter, { status: 'read', readAt: new Date() }, { new: true });
   if (doc) emit(io, doc.restaurantId, 'notification:updated', { id: String(doc._id), status: 'read' });
   return doc;
 }

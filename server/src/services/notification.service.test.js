@@ -157,6 +157,38 @@ describe('notification.service', () => {
     assert.equal(calls.length, 0, 'no notification:new emit for a deduplicated call');
   });
 
+  it('markRead: flips status to read and emits notification:updated', async () => {
+    const { createNotification, markRead } = await import('./notification.service.js');
+    const { io: io1 } = makeFakeIo();
+    const { io: io2, calls } = makeFakeIo();
+
+    const doc = await createNotification(io1, { restaurantId: RID, type: 'pwa_order', title: 'New order' });
+    const result = await markRead(io2, doc._id, RID);
+
+    assert.ok(result, 'markRead should return the updated doc');
+    assert.equal(result.status, 'read', 'status should be read');
+    assert.equal(calls.length, 1, 'should emit once');
+    assert.equal(calls[0][0], 'notification:updated');
+    assert.equal(calls[0][1].status, 'read');
+  });
+
+  it('markRead with a wrong restaurantId does NOT flip the notification', async () => {
+    const { createNotification, markRead } = await import('./notification.service.js');
+    const { io: io1 } = makeFakeIo();
+    const { io: io2, calls } = makeFakeIo();
+
+    const doc = await createNotification(io1, { restaurantId: RID, type: 'pwa_order', title: 'New order' });
+    const wrongRid = new mongoose.Types.ObjectId();
+    const result = await markRead(io2, doc._id, wrongRid);
+
+    assert.equal(result, null, 'markRead with wrong restaurantId should return null');
+    assert.equal(calls.length, 0, 'should not emit when no doc matched');
+
+    const Notification = mongoose.model('Notification');
+    const found = await Notification.findById(doc._id).lean();
+    assert.equal(found.status, 'unread', 'notification status must remain unread');
+  });
+
   it('markAllRead: all unread → read, emits notification:updated with all:true', async () => {
     const { createNotification, markAllRead, listNotifications } = await import('./notification.service.js');
     const { io: io1 } = makeFakeIo();

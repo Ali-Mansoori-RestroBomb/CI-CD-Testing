@@ -13,7 +13,7 @@ export async function list(req, res, next) {
 
 export async function read(req, res, next) {
   try {
-    await svc.markRead(req.app.get('io'), req.params.id);
+    await svc.markRead(req.app.get('io'), req.params.id, req.params.restaurantId);
     res.json({ ok: true });
   } catch (e) { next(e); }
 }

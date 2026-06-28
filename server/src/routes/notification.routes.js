@@ -4,8 +4,18 @@ import { requireOwnerOrManager } from '../middleware/auth.middleware.js';
 
 const router = Router({ mergeParams: true });
 
-router.get('/', requireOwnerOrManager, ctrl.list);
-router.patch('/:id/read', requireOwnerOrManager, ctrl.read);
-router.post('/read-all', requireOwnerOrManager, ctrl.readAll);
+/** Ensure the caller's restaurantId matches the route param — prevents cross-tenant reads/writes. */
+function requireOwnRestaurant(req, res, next) {
+  if (String(req.user?.restaurantId) !== String(req.params.restaurantId)) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
+  next();
+}
+
+router.use(requireOwnerOrManager);
+router.use(requireOwnRestaurant);
+router.get('/', ctrl.list);
+router.patch('/:id/read', ctrl.read);
+router.post('/read-all', ctrl.readAll);
 
 export default router;

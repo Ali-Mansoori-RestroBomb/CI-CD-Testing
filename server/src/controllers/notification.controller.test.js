@@ -70,13 +70,67 @@ describe('notification.controller', () => {
 
   it('PATCH /:id/read flips status to read and returns { ok: true }', async () => {
     const updatedDoc = { _id: NID, restaurantId: RID, status: 'read' };
-    const spy = mock.method(Notification, 'findByIdAndUpdate', async () => updatedDoc);
+    const spy = mock.method(Notification, 'findOneAndUpdate', async () => updatedDoc);
     try {
       const res = mockRes();
       await ctrl.read(mockReq({ params: { restaurantId: RID, id: NID } }), res, (e) => { throw e; });
       assert.equal(res.statusCode, 200);
       assert.equal(res.body.ok, true);
     } finally { spy.mock.restore(); }
+  });
+
+  it('PATCH /:id/read — scopes findOneAndUpdate filter to restaurantId (tenant safety)', async () => {
+    let capturedFilter = null;
+    const spy = mock.method(Notification, 'findOneAndUpdate', async (filter) => {
+      capturedFilter = filter;
+      return { _id: NID, restaurantId: RID, status: 'read' };
+    });
+    try {
+      const res = mockRes();
+      await ctrl.read(mockReq({ params: { restaurantId: RID, id: NID } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 200);
+      assert.ok(capturedFilter?.restaurantId != null, 'findOneAndUpdate filter must include restaurantId');
+      assert.equal(String(capturedFilter.restaurantId), RID);
+    } finally { spy.mock.restore(); }
+  });
+
+  it('route guard: mismatched req.params.restaurantId → 403', () => {
+    // Mirror the requireOwnRestaurant guard logic from notification.routes.js.
+    function requireOwnRestaurant(req, res, next) {
+      if (String(req.user?.restaurantId) !== String(req.params.restaurantId)) {
+        return res.status(403).json({ error: 'Forbidden' });
+      }
+      next();
+    }
+    const WRONG_RID = '000000000000000000000000';
+    const res = mockRes();
+    let nextCalled = false;
+    requireOwnRestaurant(
+      { user: { restaurantId: RID }, params: { restaurantId: WRONG_RID } },
+      res,
+      () => { nextCalled = true; },
+    );
+    assert.equal(res.statusCode, 403);
+    assert.equal(res.body?.error, 'Forbidden');
+    assert.equal(nextCalled, false, 'next should not be called on mismatch');
+  });
+
+  it('route guard: matching req.params.restaurantId → calls next()', () => {
+    function requireOwnRestaurant(req, res, next) {
+      if (String(req.user?.restaurantId) !== String(req.params.restaurantId)) {
+        return res.status(403).json({ error: 'Forbidden' });
+      }
+      next();
+    }
+    const res = mockRes();
+    let nextCalled = false;
+    requireOwnRestaurant(
+      { user: { restaurantId: RID }, params: { restaurantId: RID } },
+      res,
+      () => { nextCalled = true; },
+    );
+    assert.equal(nextCalled, true, 'next should be called when restaurantIds match');
+    assert.equal(res.statusCode, 200, 'status should remain 200');
   });
 
   it('POST /read-all clears all unread and returns { ok: true }', async () => {
