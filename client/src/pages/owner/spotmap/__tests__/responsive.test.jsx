@@ -36,16 +36,15 @@ function renderOS(overrides = {}) {
 
 /* ── OrderScreen responsive classes ── */
 describe('OrderScreen – responsive layout guards', () => {
-  it('item grid has a responsive grid-cols class (2 cols on narrow, 3 on wider)', () => {
+  it('item grid auto-fills columns to the available width (never overflows/crops)', () => {
     const { container } = renderOS();
-    // Must carry BOTH grid-cols-2 and md:grid-cols-3 (or lg:grid-cols-3)
-    const grid = container.querySelector('.grid');
+    // Auto-fill minmax adapts the column count to the actual item-pane width
+    // (rail + cart take fixed space), so cards never overflow and clip.
+    const grid = container.querySelector('[data-testid="item-pane"] .grid');
     expect(grid).toBeTruthy();
     const cls = grid.className;
-    // narrow: 2 columns
-    expect(cls).toMatch(/grid-cols-2/);
-    // wider: 3 columns (md: or lg: prefix)
-    expect(cls).toMatch(/(?:md|lg):grid-cols-3/);
+    expect(cls).toMatch(/auto-fill/);
+    expect(cls).toMatch(/minmax\(140px/);
   });
 
   it('cart sidebar is hidden on narrow and visible on wide screens', () => {

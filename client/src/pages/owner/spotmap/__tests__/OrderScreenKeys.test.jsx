@@ -171,6 +171,34 @@ describe('OrderScreen fast-keys (E4)', () => {
     expect(document.body.textContent).toContain('250');
   });
 
+  it('digit key is a no-op when the offers deal-cards view is showing', () => {
+    // Provide a combo offer so liveOfferCount > 0 and the Offers rail entry renders.
+    const past = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const future = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const comboOffer = {
+      _id: 'oc1',
+      label: 'Combo',
+      type: 'combo',
+      comboItems: [{ itemId: 'm1', qty: 1, name: 'Cappuccino' }],
+      comboPrice: 150,
+      isActive: true,
+      startAt: past,
+      endAt: future,
+    };
+    renderOS({ offers: [comboOffer] });
+
+    // Switch to offers view (offers rail entry is in the DOM even when CSS-hidden).
+    const offersEntry = document.querySelector('[data-testid="offers-rail-entry"]');
+    expect(offersEntry).toBeTruthy();
+    fireEvent.click(offersEntry);
+
+    // Pressing "1" in offers view must NOT add an item to the cart.
+    keyDown('1');
+
+    const punchBtn = screen.getByRole('button', { name: /punch \(pay later\)/i });
+    expect(punchBtn).toBeDisabled();
+  });
+
   it('item card shows a single plain price — no strikethrough, no OFFER badge', () => {
     // MenuItem has no offerPrice field; card must render one plain price only.
     renderOS();

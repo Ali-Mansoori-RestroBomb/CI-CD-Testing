@@ -99,7 +99,7 @@ describe('OrderScreen — offerPrice display on item card', () => {
   it('item without offerPrice does NOT show strikethrough for its price', () => {
     const { container } = renderOS();
     // Switch to All to see Burger (no offerPrice)
-    fireEvent.click(screen.getAllByText('All')[0]);
+    fireEvent.click(screen.getByTestId('chip-all'));
     // Burger at 250 — no strikethrough of 250
     const strikethroughs = container.querySelectorAll('[class*="line-through"]');
     // Strikethroughs only for Cappuccino base (180), not for Burger (250)
@@ -125,7 +125,7 @@ describe('OrderScreen — offerPrice display on item card', () => {
     const onPunched = vi.fn();
     renderOS({ onPunched });
     // Switch to All to see Burger
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(screen.getByTestId('chip-all'));
     fireEvent.click(screen.getByText('Burger'));
     fireEvent.click(screen.getByRole('button', { name: /punch/i }));
 

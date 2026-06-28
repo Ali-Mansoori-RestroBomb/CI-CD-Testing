@@ -72,7 +72,7 @@ function TakeawayHome({ onNew }) {
   );
 }
 
-export default function SpotMapPage() {
+export default function SpotMapPage({ fullscreen = false }) {
   const user = useAuthStore((s) => s.user);
   const restaurantId = user?.restaurantId;
   const restaurant = useRestaurant();
@@ -208,6 +208,7 @@ export default function SpotMapPage() {
       return (
         <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
           <OrderScreen
+            fullscreen={fullscreen}
             restaurantId={restaurantId}
             target={takeawayTarget}
             menu={menu}
@@ -241,6 +242,7 @@ export default function SpotMapPage() {
     return (
       <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
         <OrderScreen
+          fullscreen={fullscreen}
           restaurantId={restaurantId}
           target={target}
           menu={menu}
@@ -265,6 +267,37 @@ export default function SpotMapPage() {
     <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col p-3">
       {/* Pending-approval notification bar — renders nothing when empty */}
       <PendingApprovalBar restaurantId={restaurantId} onChange={refresh} />
+
+      {/* Full-screen entry — hidden when already in the chrome-free /pos route */}
+      {!fullscreen && (
+        <div className="flex justify-end pb-1.5">
+          <button
+            onClick={() => { window.location.href = '/pos'; }}
+            aria-label="Full screen"
+            className="flex items-center gap-1.5 min-h-[44px] rounded-lg bg-slate-100 px-3 py-2 text-xs font-medium text-slate-500 hover:bg-slate-200 hover:text-slate-800 transition-colors cursor-pointer"
+          >
+            {/* Expand / maximise icon (inline SVG, no emoji) */}
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="13"
+              height="13"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+              <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
+              <path d="M3 16v3a2 2 0 0 0 2 2h3" />
+              <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+            </svg>
+            Full screen
+          </button>
+        </div>
+      )}
 
       <div className="flex-1 min-h-0 overflow-y-auto bg-slate-50 rounded-xl p-3">
         {loading ? (
