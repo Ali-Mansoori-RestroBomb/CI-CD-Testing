@@ -47,6 +47,23 @@ describe('KdsTicket', () => {
     expect(screen.getByText(/~12m left/)).toBeInTheDocument();
   });
 
+  it('shows MAKE NEXT and a batch tag when the ticket is flagged', () => {
+    render(
+      <KdsTicket
+        ticket={{ ...base, isNext: true, batchLabel: '3× Americano' }}
+        identifier="token"
+        onAdvance={() => {}}
+      />
+    );
+    expect(screen.getByText(/make next/i)).toBeInTheDocument();
+    expect(screen.getByText('3× Americano')).toBeInTheDocument();
+  });
+
+  it('omits cook-next tags when not flagged', () => {
+    render(<KdsTicket ticket={base} identifier="token" onAdvance={() => {}} />);
+    expect(screen.queryByText(/make next/i)).not.toBeInTheDocument();
+  });
+
   it('marks low-confidence predictions as estimates and overdue as due now', () => {
     render(
       <KdsTicket

@@ -31,7 +31,7 @@ function slaState(remainingMin, targets) {
   return 'green';
 }
 
-function toTicket(order, now, targets, predicted, smart) {
+function toTicket(order, now, targets, predicted, smart, cook) {
   const { elapsedMin, remainingMin, etaSource, etaConfidence } = etaInfo(order, now, predicted, smart);
   return {
     id: String(order._id),
@@ -49,6 +49,8 @@ function toTicket(order, now, targets, predicted, smart) {
     sla: slaState(remainingMin, targets),
     etaSource,
     etaConfidence,
+    isNext: smart ? !!(cook && cook.isNext) : false,
+    batchLabel: smart ? (cook && cook.batchLabel) || null : null,
   };
 }
 
@@ -64,7 +66,7 @@ function sortTickets(a, b) {
  * Build the full board plan: orders bucketed into fulfillment lanes, each
  * lane urgency-sorted with time-based SLA state. Pure; no I/O.
  */
-export function buildKdsPlan({ orders = [], restaurant = {}, now = Date.now(), predictedReadyById = {} }) {
+export function buildKdsPlan({ orders = [], restaurant = {}, now = Date.now(), predictedReadyById = {}, cookNextById = {} }) {
   const { lanes: activeLanes, primaryKey } = resolveActiveLanes(restaurant);
   const targets = restaurant?.settings?.kds?.targets || {};
   const smart = restaurant?.settings?.kds?.mode === 'smart';
@@ -74,7 +76,8 @@ export function buildKdsPlan({ orders = [], restaurant = {}, now = Date.now(), p
     const key = laneForOrder(order);
     if (!buckets.has(key)) buckets.set(key, []);
     const predicted = predictedReadyById[String(order._id)] || null;
-    buckets.get(key).push(toTicket(order, now, targets, predicted, smart));
+    const cook = cookNextById[String(order._id)] || null;
+    buckets.get(key).push(toTicket(order, now, targets, predicted, smart, cook));
   }
 
   // Active lanes first (in their resolved order), then any extra lane that has

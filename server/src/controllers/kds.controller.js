@@ -5,6 +5,7 @@ import { buildKdsPlan } from '../services/kitchen/kdsPlan.js';
 import prepStats from '../services/kitchen/prepStats.instance.js';
 import { predictReadyAt, DEFAULT_ITEM_PREP_SEC } from '../services/kitchen/predictEta.js';
 import { etaConfidence } from '../services/kitchen/prepMath.js';
+import { computeCookNext } from '../services/kitchen/cookNext.js';
 
 const ACTIVE_STATUSES = ['received', 'preparing', 'ready', 'out_for_delivery'];
 
@@ -25,6 +26,7 @@ export async function getKdsPlan(req, res, next) {
         .lean(),
     ]);
     let predictedReadyById = {};
+    let cookNextById = {};
     if (restaurant?.settings?.kds?.mode === 'smart') {
       const now = Date.now();
       // Per-item seed from menu prep times (minutes -> seconds), default 600s.
@@ -45,8 +47,9 @@ export async function getKdsPlan(req, res, next) {
           confidence: etaConfidence(Number.isFinite(minSamples) ? minSamples : 0),
         };
       });
+      cookNextById = computeCookNext(orders, { predictedReadyById, now }).byOrderId;
     }
-    const plan = buildKdsPlan({ orders, restaurant: restaurant || {}, now: Date.now(), predictedReadyById });
+    const plan = buildKdsPlan({ orders, restaurant: restaurant || {}, now: Date.now(), predictedReadyById, cookNextById });
     res.json(plan);
   } catch (err) {
     next(err);
