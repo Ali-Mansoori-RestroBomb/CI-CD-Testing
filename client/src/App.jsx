@@ -176,6 +176,7 @@ function App() {
           <Route path="launchpad" element={<Launchpad />} />
           <Route path="staff" element={<StaffPage />} />
           <Route path="settings" element={<SettingsPage />} />
+          <Route path="settings/:category" element={<SettingsPage />} />
           <Route path="kitchen" element={<KitchenDisplay />} />
           <Route path="kitchen/settings" element={<KitchenSettings />} />
           <Route path="captain" element={<CaptainQueue />} />
