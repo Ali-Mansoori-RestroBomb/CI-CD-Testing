@@ -36,7 +36,7 @@ export async function getKdsPlan(req, res, next) {
       // Queue position by created time among the active set.
       const sorted = [...orders].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
       sorted.forEach((order, idx) => {
-        const readyAtMs = predictReadyAt({ order, prepSecFor, queueAhead: idx, now });
+        const readyAtMs = predictReadyAt({ order, prepSecFor, queueAhead: idx, concurrency: restaurant?.settings?.kds?.prepConcurrency, now });
         const minSamples = (order.items || [])
           .filter((it) => it.menuItemId != null)
           .reduce((min, it) => Math.min(min, sampleCountFor(it.menuItemId)), Infinity);
