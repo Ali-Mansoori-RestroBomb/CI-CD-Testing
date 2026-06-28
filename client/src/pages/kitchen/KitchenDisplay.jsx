@@ -1,19 +1,13 @@
 // client/src/pages/kitchen/KitchenDisplay.jsx
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useSocket } from '../../hooks/useSocket.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
-import PageHeader from '../../components/ui/PageHeader.jsx';
-import Alert from '../../components/ui/Alert.jsx';
-import Badge from '../../components/ui/Badge.jsx';
-import Button from '../../components/ui/Button.jsx';
-import useKitchenOrders from './hooks/useKitchenOrders.js';
+import useKdsPlan from './useKdsPlan.js';
 import useKitchenActions from './hooks/useKitchenActions.js';
-import RailView from './RailView.jsx';
-import CafeView from './CafeView.jsx';
+import KdsBoard from './KdsBoard.jsx';
 import { getLabels } from '../../utils/labels.js';
-import { sortByUrgency, getNextStatus, elapsed, statusVariant } from './kitchenUtils.js';
 import useAggregatorRing from '../../hooks/useAggregatorRing.js';
 import AggregatorRingModal from '../../components/aggregator/AggregatorRingModal.jsx';
 import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx';
@@ -23,63 +17,19 @@ export default function KitchenDisplay() {
   const restaurant = useRestaurant();
   const restaurantId = user?.restaurantId;
   const socket = useSocket();
-
-  const kitchenSettings = restaurant?.settings?.kitchen;
-  const railMode = kitchenSettings?.railModeEnabled === true;
-  const counterMode = restaurant?.segment === 'cafe' || restaurant?.segment === 'qsr' || kitchenSettings?.cafeMode === true;
   const labels = getLabels(restaurant?.segment);
-  const stations = kitchenSettings?.stations || [];
 
-  // All useState hooks declared unconditionally (React rules of hooks)
-  const [activeStation, setActiveStation] = useState('All');
-  const [riders, setRiders] = useState([]);
-  const [orderTypeFilter, setOrderTypeFilter] = useState('all');
+  const { plan, loading, error, refetch } = useKdsPlan({ restaurantId, socket });
+  const [actionError, setActionError] = useState('');
+  const { updateStatus } = useKitchenActions({ restaurantId, fetchOrders: refetch, setError: setActionError });
 
-  const chefCount = useMemo(() => {
-    if (activeStation === 'All') {
-      return stations.reduce((sum, s) => sum + (s.chefCount || 2), 0) || 4;
-    }
-    const s = stations.find((st) => st.name === activeStation);
-    return s?.chefCount || 2;
-  }, [activeStation, stations]);
-
-  const { orders, cafeMakeNext, loading, error, setError, tick, stockMap, fetchOrders } =
-    useKitchenOrders({ restaurantId, railMode, activeStation, socket });
-
-  const { updateStatus, markWaveDone, markBatchDone, markCafeItemsDone, assignRider, kitchenReject, bulkStart } =
-    useKitchenActions({ restaurantId, fetchOrders, setError });
+  const onAdvance = useCallback((orderId, nextStatus) => {
+    updateStatus(orderId, nextStatus);
+  }, [updateStatus]);
 
   const { pendingOrder, secondsRemaining, dismiss } = useAggregatorRing({ screen: 'kds' });
-  const ringOverlay = (
-    <>
-      <AudioUnlockBanner />
-      <AggregatorRingModal order={pendingOrder} secondsRemaining={secondsRemaining} onResolved={dismiss} />
-    </>
-  );
 
-  // Fetch riders for non-kitchen roles (owner/manager need rider assignment)
-  const fetchRiders = useCallback(() => {
-    if (!restaurantId) return;
-    axios.get(`/restaurants/${restaurantId}/riders`, { params: { active: 'true' } })
-      .then(({ data }) => setRiders(data))
-      .catch(() => {});
-  }, [restaurantId]);
-  useEffect(() => { if (user?.role !== 'kitchen') fetchRiders(); }, [fetchRiders, user?.role]);
-
-  // Push notification registration
-  useEffect(() => {
-    const KEY = 'rb-kds-push-registered';
-    if (localStorage.getItem(KEY) || !restaurantId) return;
-    import('../../utils/ownerPush.js').then(async ({ subscribeDashboardPush, isPushSupported }) => {
-      if (!isPushSupported()) return;
-      try {
-        const result = await subscribeDashboardPush(axios, user);
-        if (result.ok) localStorage.setItem(KEY, '1');
-      } catch (_) {}
-    });
-  }, [restaurantId, user]);
-
-  // Passive toast for availability flips — kitchen stays focused on orders but sees stock changes.
+  // Passive toast for availability flips — kitchen stays focused but sees stock changes.
   const [availabilityToast, setAvailabilityToast] = useState(null);
   useEffect(() => {
     if (!socket) return;
@@ -95,104 +45,35 @@ export default function KitchenDisplay() {
     return () => { socket.off('menu:availability_changed', handler); };
   }, [socket]);
 
-  const availabilityToastEl = availabilityToast ? (
-    <div className="fixed bottom-6 right-6 z-50 rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white shadow-lg">
-      Menu updated — {availabilityToast.count} item{availabilityToast.count > 1 ? 's' : ''} changed availability
-    </div>
-  ) : null;
-
-  // Rail mode
-  if (railMode) {
-    return (
-      <>
-        <RailView
-          orders={orders} loading={loading} error={error}
-          labels={labels} stations={stations} activeStation={activeStation}
-          setActiveStation={setActiveStation} chefCount={chefCount}
-          counterMode={counterMode} stockMap={stockMap}
-          markWaveDone={markWaveDone} markBatchDone={markBatchDone}
-          updateStatus={updateStatus} kitchenReject={kitchenReject} bulkStart={bulkStart}
-        />
-        {ringOverlay}
-        {availabilityToastEl}
-      </>
-    );
-  }
-
-  // Cafe / QSR mode
-  if (counterMode && cafeMakeNext) {
-    return (
-      <>
-        <CafeView
-          orders={orders} cafeMakeNext={cafeMakeNext} loading={loading} error={error}
-          labels={labels} counterMode={counterMode}
-          stations={stations} activeStation={activeStation} setActiveStation={setActiveStation}
-          markCafeItemsDone={markCafeItemsDone} updateStatus={updateStatus}
-          kitchenReject={kitchenReject} bulkStart={bulkStart}
-          spotServe={!!restaurant?.flags?.spotMapOrdering}
-          restaurantId={restaurantId}
-          fetchOrders={fetchOrders}
-        />
-        {ringOverlay}
-        {availabilityToastEl}
-      </>
-    );
-  }
-
-  // Generic fallback (non-rail, non-cafe) — inline for now
-  const sortedOrders = orders.length && orders[0]?.priorityLabel ? orders : sortByUrgency(orders);
-  const filteredOrders = orderTypeFilter === 'all'
-    ? sortedOrders
-    : sortedOrders.filter((o) => o.orderType === orderTypeFilter);
+  // Push notification registration (unchanged from the previous KDS).
+  useEffect(() => {
+    const KEY = 'rb-kds-push-registered';
+    if (localStorage.getItem(KEY) || !restaurantId) return;
+    import('../../utils/ownerPush.js').then(async ({ subscribeDashboardPush, isPushSupported }) => {
+      if (!isPushSupported()) return;
+      try {
+        const result = await subscribeDashboardPush(axios, user);
+        if (result.ok) localStorage.setItem(KEY, '1');
+      } catch (_) {}
+    });
+  }, [restaurantId, user]);
 
   return (
-    <div className="mx-auto max-w-6xl">
-      <PageHeader title={labels.kitchen} description="Active orders — do #1 first" />
-      {error && <Alert variant="error" className="mb-6">{error}</Alert>}
-      {!loading && orders.length > 0 && (
-        <div className="mb-4 flex flex-wrap gap-2">
-          {['all', 'dine_in', 'counter', 'delivery'].map((f) => (
-            <button
-              key={f}
-              type="button"
-              onClick={() => setOrderTypeFilter(f)}
-              className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${orderTypeFilter === f ? 'border-primary-600 bg-primary-50 text-primary-700' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'}`}
-            >
-              {f === 'all' ? 'All' : f === 'dine_in' ? 'Dine-in' : f === 'counter' ? 'Counter' : 'Delivery'}
-            </button>
-          ))}
+    <>
+      <KdsBoard
+        plan={plan}
+        loading={loading}
+        error={error || actionError}
+        onAdvance={onAdvance}
+        labels={labels}
+      />
+      <AudioUnlockBanner />
+      <AggregatorRingModal order={pendingOrder} secondsRemaining={secondsRemaining} onResolved={dismiss} />
+      {availabilityToast && (
+        <div className="fixed bottom-6 right-6 z-50 rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white shadow-lg">
+          Menu updated — {availabilityToast.count} item{availabilityToast.count > 1 ? 's' : ''} changed availability
         </div>
       )}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {filteredOrders.map((order) => {
-          const nextStatus = getNextStatus(order.status, order.orderType);
-          return (
-            <div key={order._id} className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-              <div className="flex items-center justify-between mb-2">
-                <span className="font-mono text-lg font-bold text-gray-900">{order.orderNumber}</span>
-                <Badge variant={statusVariant(order.status)}>{order.status}</Badge>
-              </div>
-              <p className="text-sm text-gray-500 mb-1">
-                {order.orderType === 'counter' ? 'Counter' : order.orderType === 'delivery' ? 'Delivery' : `Table ${order.tableNumber}`}
-                {' · '}{elapsed(order.createdAt)} ago
-              </p>
-              <ul className="mb-3 text-sm text-gray-700">
-                {(order.items || []).slice(0, 5).map((item, i) => (
-                  <li key={i}>{'\u00d7'}{item.quantity} {item.name}</li>
-                ))}
-                {(order.items || []).length > 5 && <li className="text-xs text-gray-400">+{order.items.length - 5} more</li>}
-              </ul>
-              {nextStatus && (
-                <Button size="sm" className="w-full" onClick={() => updateStatus(order._id, nextStatus)}>
-                  Mark {nextStatus}
-                </Button>
-              )}
-            </div>
-          );
-        })}
-      </div>
-      {ringOverlay}
-      {availabilityToastEl}
-    </div>
+    </>
   );
 }
