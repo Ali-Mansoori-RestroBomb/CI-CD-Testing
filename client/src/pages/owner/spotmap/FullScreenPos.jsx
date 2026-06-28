@@ -83,7 +83,7 @@ export default function FullScreenPos() {
           <button
             onClick={() => (isFs ? exitFullscreen() : enterFullscreen())}
             aria-label={isFs ? 'Exit full screen' : 'Enter full screen'}
-            className="flex items-center justify-center min-h-[44px] min-w-[44px] rounded-lg bg-white/90 border border-slate-200 px-2.5 py-2 shadow-sm hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer text-slate-600"
+            className="flex items-center justify-center min-h-[40px] min-w-[40px] rounded-lg bg-white border border-slate-200 px-2 py-1.5 shadow-sm hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer text-slate-600"
           >
             {isFs ? (
               /* Compress — exit browser fullscreen */
@@ -130,7 +130,7 @@ export default function FullScreenPos() {
           <button
             onClick={() => navigate('/qsr-pos')}
             aria-label="Back to Fast POS"
-            className="flex items-center gap-1.5 min-h-[44px] rounded-lg bg-white/90 border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 shadow-sm hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 min-h-[40px] rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 shadow-sm hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
           >
             {/* ← left-arrow icon (inline SVG, no emoji) */}
             <svg
