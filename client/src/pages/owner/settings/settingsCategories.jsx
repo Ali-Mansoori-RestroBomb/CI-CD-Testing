@@ -250,11 +250,12 @@ export const SETTINGS_CATEGORIES = [
       {
         id: 'table-sessions',
         label: 'Dine-in table sessions',
-        render: ({ restaurant, refetch, notify }) => (
+        render: ({ restaurant, refetch, notify, save }) => (
           <TableSessionsSection
             restaurant={restaurant}
             refetch={refetch}
             notify={notify}
+            save={save}
           />
         ),
       },
