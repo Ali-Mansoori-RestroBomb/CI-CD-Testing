@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import SettingsLayout from '../SettingsLayout.jsx';
 
@@ -115,5 +116,58 @@ describe('SettingsLayout', () => {
     expect(generalLink).toHaveAttribute('aria-current', 'page');
     // And the General section content is visible
     expect(screen.getByText('Business type')).toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Rail search — via SettingsLayout (mock categories: General, Billing)
+// ---------------------------------------------------------------------------
+
+describe('SettingsLayout rail search', () => {
+  it('renders a search input in the rail', () => {
+    renderAt('/settings/general');
+    expect(screen.getByPlaceholderText('Search settings…')).toBeInTheDocument();
+  });
+
+  it('filtering by category label hides non-matching categories', async () => {
+    const user = userEvent.setup();
+    renderAt('/settings/general');
+
+    const input = screen.getByPlaceholderText('Search settings…');
+    await user.type(input, 'billing');
+
+    // Billing link should remain
+    const links = screen.getAllByRole('link');
+    const billingLink = links.find((l) => /billing/i.test(l.textContent));
+    expect(billingLink).toBeDefined();
+
+    // General link should be filtered out
+    const generalLink = links.find((l) => /^general$/i.test(l.textContent));
+    expect(generalLink).toBeUndefined();
+  });
+
+  it('shows "No settings match" when nothing matches', async () => {
+    const user = userEvent.setup();
+    renderAt('/settings/general');
+
+    const input = screen.getByPlaceholderText('Search settings…');
+    await user.type(input, 'xxxxxxxxxxx');
+
+    expect(screen.getByText('No settings match')).toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('restores all categories when query is cleared', async () => {
+    const user = userEvent.setup();
+    renderAt('/settings/general');
+
+    const input = screen.getByPlaceholderText('Search settings…');
+    await user.type(input, 'billing');
+    // Clear
+    await user.clear(input);
+
+    const links = screen.getAllByRole('link');
+    expect(links.find((l) => /^general$/i.test(l.textContent))).toBeDefined();
+    expect(links.find((l) => /billing/i.test(l.textContent))).toBeDefined();
   });
 });
