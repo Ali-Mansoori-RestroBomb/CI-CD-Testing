@@ -28,27 +28,37 @@ and architecture/maintainability (three divergent views + tangled hooks).
 - Native Android KDS app (v1 runs in the existing React web client).
 - Replacing the existing order lifecycle / endpoints (we consume them).
 
-## 2. Two modes, one engine
+## 2. Three operating modes, one engine
 
-The KDS ships in two modes built from the same codebase:
+The kitchen runs in one of three modes — a ladder of increasing capability — all built
+from the same codebase:
 
-**Normal KDS** (baseline, available to everyone)
-- Clean adaptive board, reliable socket-driven state, tap-to-advance flow.
-- Deterministic ordering = FIFO / urgency sort; time-since-order SLA colors.
-- No Sling, no voice, no predictions, no callouts.
-- A strict upgrade over today's KDS on clarity, reliability, throughput, and
-  maintainability — it just does not think for you.
+**Direct KOT** (no screen)
+- No board at all: every punch just prints a Kitchen Order Ticket (the existing
+  `settings.kitchen.mode = 'kot_only'`, with station tags + optional per-station printers).
+- For kitchens that work off paper tickets and want zero screen.
+
+**Simple board** (Normal KDS — baseline)
+- Clean adaptive board, reliable socket-driven state, tap-to-advance.
+- **First-come-first-serve** ordering (FIFO / urgency), time-since-order SLA colours.
+- No Sling, no voice, no predictions, no callouts. A strict upgrade over today's KDS on
+  clarity, reliability, throughput, and maintainability — it just does not think for you.
 
 **Smart KDS (Sling)** (opt-in, layered on top)
-- Adds AI Cook-Next sequencing, predictive ETAs, bottleneck alerts, and the Hinglish
-  voice loop.
-- Everything is additive: turning Smart off falls straight back to Normal with **no
-  behavior gaps**. The UI hides every Sling affordance (mic button, callout banner,
-  "ask Sling") when off.
+- Adds AI Cook-Next sequencing, predictive ETAs, bottleneck alerts, the expediter, and the
+  **always-listening** Hinglish voice loop.
+- Strictly additive: turning Smart off falls straight back to the Simple board with **no
+  behavior gaps**. The UI hides every Sling affordance (mic, callout banner, "ask Sling")
+  when off.
 
-**Mode control:** plan-gated capability (`slingKds`, Growth+) **plus** an owner toggle.
-When entitled, the owner gets a settings toggle to enable/disable Smart per restaurant;
-**voice** is a further sub-toggle. Default mode is **Normal**.
+**Voice exists only in Smart mode.** Without Sling enabled there is no voice — you get the
+Simple board or Direct KOT. When Smart + voice are on, the mic is **always listening**
+(continuous, hands-free), gated by voice-activity detection + the command grammar / wake
+word so only real speech acts; push-to-talk remains a fallback, not the primary path.
+
+**Mode control:** Direct KOT is the existing `settings.kitchen.mode`. Smart KDS is a
+plan-gated capability (`slingKds`, Growth+) **plus** an owner toggle, with **voice** a
+further sub-toggle. Default for a screen kitchen is the **Simple board**.
 
 ## 3. Architecture — three tiers
 
@@ -141,10 +151,12 @@ token, and the callout names the right destination.
 
 ## 7. Hinglish voice loop
 
-Runs only in Smart mode with voice sub-toggle on. Browser-based (kitchen tablet/TV).
+Runs **only in Smart mode** with the voice sub-toggle on — no Sling, no voice. Browser-based
+(kitchen tablet/TV).
 
-1. Cook taps the mic once (browser requires one user gesture) → opens a WS session to
-   `/kds/voice`; stays listening.
+1. Cook taps the mic once at shift start (browser requires one user gesture) → opens a WS
+   session to `/kds/voice` that **stays open and always-listening for the whole shift**
+   (VAD-gated so idle kitchen noise isn't transcribed).
 2. Engine's "next" changes → gateway speaks a **callout** (TTS): e.g. *"Next — do masala
    dosa, table 4."*
 3. Cook says e.g. *"ho gaya"* → ASR → matched against the **command grammar**
