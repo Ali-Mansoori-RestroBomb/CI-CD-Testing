@@ -21,4 +21,19 @@ describe('settings registry', () => {
     const qsr = getVisibleCategories({ ...base, segment: 'qsr' }).find((c) => c.id === 'general');
     expect(qsr.sections.find((s) => s.id === 'qsr-counter')).toBeTruthy();
   });
+
+  it('hides table-sessions and pwa-approval for cloud_kitchen', () => {
+    const ck = { ...base, segment: 'cloud_kitchen' };
+    const ordering = getVisibleCategories(ck).find((c) => c.id === 'ordering');
+    const ids = (ordering?.sections ?? []).map((s) => s.id);
+    expect(ids).not.toContain('table-sessions');
+    expect(ids).not.toContain('pwa-approval');
+  });
+
+  it('shows table-sessions and pwa-approval for restro segment', () => {
+    const ordering = getVisibleCategories(base).find((c) => c.id === 'ordering');
+    const ids = ordering.sections.map((s) => s.id);
+    expect(ids).toContain('table-sessions');
+    expect(ids).toContain('pwa-approval');
+  });
 });

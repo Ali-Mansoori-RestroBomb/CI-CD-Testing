@@ -250,6 +250,7 @@ export const SETTINGS_CATEGORIES = [
       {
         id: 'table-sessions',
         label: 'Dine-in table sessions',
+        gate: (r) => r?.segment !== 'cloud_kitchen',
         render: ({ restaurant, refetch, notify, save }) => (
           <TableSessionsSection
             restaurant={restaurant}
@@ -262,6 +263,7 @@ export const SETTINGS_CATEGORIES = [
       {
         id: 'pwa-approval',
         label: 'PWA order approval',
+        gate: (r) => r?.segment !== 'cloud_kitchen',
         render: ({ restaurant, refetch, notify, save }) => (
           <PwaApprovalSection
             restaurant={restaurant}

@@ -48,7 +48,7 @@ export default function TableSessionsSection({ restaurant, save, refetch, notify
     setSaving(true);
     const clamped = Math.min(1440, Math.max(0, Number(minutes) || 0));
     if (save) {
-      await save({ settings: { tableSessionIdleTimeoutMinutes: clamped } });
+      await save({ settings: { ...restaurant?.settings, tableSessionIdleTimeoutMinutes: clamped } });
     } else {
       // Fallback: direct axios (should not be reached in production shell)
       try {

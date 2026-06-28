@@ -31,22 +31,25 @@ export default function PwaApprovalSection({ restaurant, save, refetch, notify }
     const next = e.target.checked;
     setChecked(next); // optimistic
 
-    setSaving(true);
-    if (save) {
-      await save({ settings: { pwaOrderApproval: next } });
-    } else {
-      // Fallback: direct axios (should not be reached in production shell)
-      try {
-        const { default: axios } = await import('../../../../api/axiosInstance.js');
-        await axios.patch('/restaurants/me', { settings: { pwaOrderApproval: next } });
-        refetch?.();
-        notify?.('success', 'Order approval setting saved');
-      } catch (err) {
-        setChecked(!next); // revert on failure
-        notify?.('error', err?.response?.data?.error || 'Failed to save');
+    try {
+      setSaving(true);
+      if (save) {
+        await save({ settings: { pwaOrderApproval: next } });
+      } else {
+        // Fallback: direct axios (should not be reached in production shell)
+        try {
+          const { default: axios } = await import('../../../../api/axiosInstance.js');
+          await axios.patch('/restaurants/me', { settings: { pwaOrderApproval: next } });
+          notify?.('success', 'Order approval setting saved');
+        } catch (err) {
+          setChecked(!next); // revert on failure
+          notify?.('error', err?.response?.data?.error || 'Failed to save');
+        }
       }
+    } finally {
+      refetch?.();
+      setSaving(false);
     }
-    setSaving(false);
   };
 
   return (

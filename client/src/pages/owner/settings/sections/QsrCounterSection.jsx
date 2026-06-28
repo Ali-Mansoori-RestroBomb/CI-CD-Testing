@@ -51,10 +51,8 @@ const IconExternal = (
 
 function getPwaBase() {
   return (
-    (typeof import.meta !== 'undefined' && import.meta.env?.VITE_PWA_URL) ||
-    (typeof import.meta !== 'undefined' && import.meta.env?.DEV
-      ? 'http://localhost:5174'
-      : 'https://order.restrobomb.com')
+    import.meta.env.VITE_PWA_URL ||
+    (import.meta.env.DEV ? 'http://localhost:5174' : 'https://order.restrobomb.com')
   ).replace(/\/$/, '');
 }
 
