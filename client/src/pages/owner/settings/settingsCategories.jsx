@@ -4,7 +4,9 @@
  * Each category:
  *   { id, label, icon, gate?, sections: [{ id, label, gate?, render }] }
  *
- * render({ restaurant, refetch, notify }) → JSX
+ * render({ restaurant, refetch, notify, save }) → JSX
+ *   save(patchBody) — PATCH /restaurants/me with patchBody, then refetch + notify.
+ *   Provided by the shell (Task 2). Components that self-PATCH do NOT use save.
  * gate(restaurant) → boolean  (default () => true)
  *
  * getVisibleCategories(restaurant) filters by:
@@ -31,6 +33,7 @@ import { hasPlanFeature } from '../../../config/plans.js';
 import BusinessTypeSection from './sections/BusinessTypeSection.jsx';
 import QsrCounterSection from './sections/QsrCounterSection.jsx';
 import TableSessionsSection from './sections/TableSessionsSection.jsx';
+import PwaApprovalSection from './sections/PwaApprovalSection.jsx';
 import UpsellSection from './sections/UpsellSection.jsx';
 import FastPosCoreSection from './sections/FastPosCoreSection.jsx';
 import ZonePricingSection from './sections/ZonePricingSection.jsx';
@@ -214,13 +217,12 @@ export const SETTINGS_CATEGORIES = [
       {
         id: 'operating-hours',
         label: 'Operating hours',
-        render: ({ restaurant, refetch, notify }) => (
+        render: ({ restaurant, save }) => (
           <OperatingHoursSettings
             settings={restaurant?.settings}
-            onSave={() => {
-              refetch();
-              notify('success', 'Saved');
-            }}
+            onSave={({ operatingHours, businessDayStart }) =>
+              save({ settings: { operatingHours, businessDayStart } })
+            }
           />
         ),
       },
@@ -257,6 +259,18 @@ export const SETTINGS_CATEGORIES = [
         ),
       },
       {
+        id: 'pwa-approval',
+        label: 'PWA order approval',
+        render: ({ restaurant, refetch, notify, save }) => (
+          <PwaApprovalSection
+            restaurant={restaurant}
+            refetch={refetch}
+            notify={notify}
+            save={save}
+          />
+        ),
+      },
+      {
         id: 'upsell',
         label: 'Upsell',
         render: ({ restaurant, refetch, notify }) => (
@@ -278,7 +292,7 @@ export const SETTINGS_CATEGORIES = [
     gate: (r) => hasPlanFeature(r, 'fastPos'),
     sections: [
       {
-        id: 'fast-pos-core',
+        id: 'fast-pos-toggles',
         label: 'Fast POS settings',
         render: ({ restaurant, refetch, notify }) => (
           <FastPosCoreSection
@@ -289,69 +303,54 @@ export const SETTINGS_CATEGORIES = [
         ),
       },
       {
-        id: 'category-colors',
+        id: 'category-colours',
         label: 'Category colours',
-        render: ({ restaurant, refetch, notify }) => (
+        render: ({ restaurant, save }) => (
           <CategoryColorsSettings
             settings={restaurant?.settings}
-            onSave={() => {
-              refetch();
-              notify('success', 'Saved');
-            }}
+            onSave={({ categoryColors }) => save({ settings: { categoryColors } })}
           />
         ),
       },
       {
         id: 'discount-presets',
         label: 'Discount presets',
-        render: ({ restaurant, refetch, notify }) => (
+        render: ({ restaurant, save }) => (
           <DiscountPresetsSettings
             settings={restaurant?.settings}
-            onSave={() => {
-              refetch();
-              notify('success', 'Saved');
-            }}
+            onSave={({ discounts }) => save({ settings: { discounts } })}
           />
         ),
       },
       {
-        id: 'upi-qr',
+        id: 'upi-pos',
         label: 'UPI payment QR',
-        render: ({ restaurant, refetch, notify }) => (
+        render: ({ restaurant, save }) => (
           <UpiQrSettings
             restaurant={restaurant}
-            onSave={() => {
-              refetch();
-              notify('success', 'Saved');
-            }}
+            onSave={({ paymentConfig }) => save({ paymentConfig })}
           />
         ),
       },
       {
         id: 'receipt-designer',
         label: 'Receipt designer',
-        render: ({ restaurant, refetch, notify }) => (
+        render: ({ restaurant, save }) => (
           <ReceiptDesigner
             settings={restaurant?.settings}
             restaurant={restaurant}
-            onSave={() => {
-              refetch();
-              notify('success', 'Saved');
-            }}
+            onSave={({ settings: billSettings }) => save({ settings: billSettings })}
           />
         ),
       },
       {
-        id: 'fast-keys',
+        id: 'keyboard-shortcuts',
         label: 'Keyboard shortcuts',
-        render: ({ restaurant, refetch, notify }) => (
+        render: ({ restaurant, save }) => (
           <FastKeysSettings
             settings={restaurant?.settings}
-            menuItems={[]}
-            onSave={() => {
-              refetch();
-              notify('success', 'Saved');
-            }}
+            menuItems={[]} // TODO(task-2): thread real menuItems
+            onSave={({ fastKeys }) => save({ settings: { fastKeys } })}
           />
         ),
       },
@@ -391,7 +390,7 @@ export const SETTINGS_CATEGORIES = [
         ),
       },
       {
-        id: 'kitchen-absorbed',
+        id: 'kitchen-extras',
         label: 'Kitchen settings',
         render: ({ restaurant, refetch, notify }) => (
           <KitchenAbsorbedSection
@@ -413,13 +412,12 @@ export const SETTINGS_CATEGORIES = [
       {
         id: 'charges',
         label: 'Charges & bill layout',
-        render: ({ restaurant, refetch, notify }) => (
+        render: ({ restaurant, save }) => (
           <ChargesSettings
             settings={restaurant?.settings}
-            onSave={() => {
-              refetch();
-              notify('success', 'Saved');
-            }}
+            onSave={({ charges, billLayout }) =>
+              save({ settings: { charges, billLayout } })
+            }
           />
         ),
       },
@@ -435,7 +433,7 @@ export const SETTINGS_CATEGORIES = [
         ),
       },
       {
-        id: 'payment',
+        id: 'payment-gateway',
         label: 'Payment & online gateways',
         render: ({ restaurant, refetch, notify }) => (
           <PaymentSection
@@ -476,7 +474,7 @@ export const SETTINGS_CATEGORIES = [
     icon: IconNotifications,
     sections: [
       {
-        id: 'notification-settings',
+        id: 'notification-sounds',
         label: 'Alert types & sounds',
         render: ({ restaurant }) => (
           <NotificationSettings restaurantId={restaurant?._id} />
@@ -517,13 +515,10 @@ export const SETTINGS_CATEGORIES = [
       {
         id: 'loyalty',
         label: 'Loyalty program',
-        render: ({ restaurant, refetch, notify }) => (
+        render: ({ restaurant, save }) => (
           <LoyaltySettings
             restaurant={restaurant}
-            onSave={() => {
-              refetch();
-              notify('success', 'Saved');
-            }}
+            onSave={({ loyalty }) => save({ settings: { loyalty } })}
           />
         ),
       },
