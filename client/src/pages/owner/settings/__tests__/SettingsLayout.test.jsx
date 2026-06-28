@@ -35,12 +35,12 @@ vi.mock('../settingsCategories.jsx', () => ({
     },
     {
       id: 'billing',
-      label: 'Billing &amp; charges',
+      label: 'Billing & charges',
       icon: null,
       sections: [
         {
           id: 'charges',
-          label: 'Charges &amp; bill layout',
+          label: 'Charges & bill layout',
           render: () => <div>ChargesContent</div>,
         },
       ],

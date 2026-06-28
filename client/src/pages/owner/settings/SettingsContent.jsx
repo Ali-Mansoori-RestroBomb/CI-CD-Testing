@@ -39,21 +39,29 @@ export default function SettingsContent({ category, restaurant, refetch }) {
 
   return (
     <div className="relative min-w-0 flex-1">
-      {/* Toast — absolute top-right of the content pane */}
-      {toast && (
-        <div
-          aria-live="polite"
-          role="status"
-          className={[
-            'absolute right-0 top-0 z-10 rounded-lg border px-4 py-2.5 text-sm font-medium shadow-md',
-            toast.type === 'success'
-              ? 'border-green-200 bg-green-50 text-green-800'
-              : 'border-red-200 bg-red-50 text-red-800',
-          ].join(' ')}
-        >
-          {toast.msg}
-        </div>
-      )}
+      {/* Toast — absolute top-right of the content pane.
+          The aria-live container is always mounted so screen readers catch the
+          very first announcement (a conditionally-mounted live region is not
+          registered by AT until it appears, causing the first update to be
+          missed). Only the inner pill toggles. */}
+      <div
+        aria-live="polite"
+        role="status"
+        className="pointer-events-none absolute right-0 top-0 z-10"
+      >
+        {toast && (
+          <span
+            className={[
+              'block rounded-lg border px-4 py-2.5 text-sm font-medium shadow-md',
+              toast.type === 'success'
+                ? 'border-green-200 bg-green-50 text-green-800'
+                : 'border-red-200 bg-red-50 text-red-800',
+            ].join(' ')}
+          >
+            {toast.msg}
+          </span>
+        )}
+      </div>
 
       <div className="space-y-6">
         {category.sections.map((section) => (
