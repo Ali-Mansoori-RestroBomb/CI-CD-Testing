@@ -136,15 +136,15 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot }) {
  *   onOpenParked  () => void
  *   onDeleteSpot  (table) => void  (optional)
  */
-export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot, onOpenParked, onDeleteSpot }) {
+export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot, onOpenParked, onDeleteSpot, fullscreen = false }) {
   const acTables = tables.filter((t) => t.isAc === true);
   const nonAcTables = tables.filter((t) => t.isAc !== true);
   const showSections = acTables.length > 0 && nonAcTables.length > 0;
 
   return (
     <div>
-      {/* Colour key */}
-      <div className="flex gap-3 flex-wrap items-center bg-white border border-gray-200 rounded-lg px-3 py-2 mb-3 text-xs font-bold">
+      {/* Colour key — reserve right space in full-screen so the corner control bar doesn't overlap it */}
+      <div className={`flex gap-3 flex-wrap items-center bg-white border border-gray-200 rounded-lg px-3 py-2 mb-3 text-xs font-bold ${fullscreen ? 'mr-[132px]' : ''}`}>
         <span className="text-gray-500">KEY:</span>
         {KEY_STATUSES.map((s) => {
           const c = statusColor(s);

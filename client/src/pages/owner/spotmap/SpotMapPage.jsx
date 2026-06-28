@@ -304,6 +304,7 @@ export default function SpotMapPage({ fullscreen = false }) {
           <div className="text-sm text-gray-500">Loading...</div>
         ) : (
           <SpotGrid
+            fullscreen={fullscreen}
             tables={tables}
             parkedCount={parked.length}
             onTapSpot={tapSpot}
