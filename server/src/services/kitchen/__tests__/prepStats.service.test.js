@@ -1,0 +1,47 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createPrepStats } from '../prepStats.service.js';
+
+function fakeStore(initial = {}) {
+  const data = new Map(Object.entries(initial)); // rid -> { miid -> {avgPrepSec,sampleCount} }
+  return {
+    persisted: data,
+    load: async (rid) => new Map(Object.entries(data.get(rid) || {})),
+    persist: async (rid, miid, stat) => {
+      if (!data.has(rid)) data.set(rid, {});
+      data.get(rid)[miid] = stat;
+    },
+  };
+}
+
+describe('createPrepStats', () => {
+  it('getPrepSecMap returns learned avg, else fallback', async () => {
+    const store = fakeStore({ r1: { a: { avgPrepSec: 240, sampleCount: 5 } } });
+    const stats = createPrepStats(store);
+    const sec = await stats.getPrepSecMap('r1', () => 600);
+    assert.equal(sec('a'), 240);
+    assert.equal(sec('zzz'), 600); // unknown -> fallback fn
+  });
+
+  it('recordOrderCompletion updates the running avg and persists', async () => {
+    const store = fakeStore();
+    const stats = createPrepStats(store);
+    const order = { items: [{ menuItemId: 'a', quantity: 1 }] };
+    const seed = () => 200;
+    await stats.recordOrderCompletion('r1', order, 200, seed); // first sample -> 200
+    await stats.recordOrderCompletion('r1', order, 400, seed); // avg(200,400) -> 300
+    const sec = await stats.getPrepSecMap('r1', () => 600);
+    assert.equal(Math.round(sec('a')), 300);
+    const counts = await stats.getSampleCounts('r1');
+    assert.equal(counts('a'), 2);
+    assert.equal(store.persisted.get('r1').a.sampleCount, 2);
+  });
+
+  it('ignores non-positive actuals', async () => {
+    const store = fakeStore();
+    const stats = createPrepStats(store);
+    await stats.recordOrderCompletion('r1', { items: [{ menuItemId: 'a', quantity: 1 }] }, 0, () => 200);
+    const counts = await stats.getSampleCounts('r1');
+    assert.equal(counts('a'), 0);
+  });
+});

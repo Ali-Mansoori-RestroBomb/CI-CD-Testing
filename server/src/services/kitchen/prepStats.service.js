@@ -1,0 +1,50 @@
+import { updateRunningAvg, distributeActualToItems } from './prepMath.js';
+
+/**
+ * Injectable rolling prep-time stats with an in-memory per-process cache.
+ * `load`/`persist` are the only I/O — provided real (Mongo) or fake (test).
+ */
+export function createPrepStats({ load, persist }) {
+  const cache = new Map(); // ridStr -> Map<menuItemIdStr, {avgPrepSec, sampleCount}>
+
+  async function ensure(restaurantId) {
+    const rid = String(restaurantId);
+    if (!cache.has(rid)) cache.set(rid, await load(rid));
+    return cache.get(rid);
+  }
+
+  async function getPrepSecMap(restaurantId, fallbackSecFor) {
+    const map = await ensure(restaurantId);
+    return (menuItemId) => {
+      const e = map.get(String(menuItemId));
+      return e ? e.avgPrepSec : fallbackSecFor(menuItemId);
+    };
+  }
+
+  async function getSampleCounts(restaurantId) {
+    const map = await ensure(restaurantId);
+    return (menuItemId) => {
+      const e = map.get(String(menuItemId));
+      return e ? e.sampleCount : 0;
+    };
+  }
+
+  async function recordOrderCompletion(restaurantId, order, actualSec, seedSecFor) {
+    if (!(actualSec > 0)) return;
+    const rid = String(restaurantId);
+    const map = await ensure(rid);
+    const seed = (id) => {
+      const e = map.get(String(id));
+      return e ? e.avgPrepSec : seedSecFor(id);
+    };
+    const samples = distributeActualToItems(order.items, actualSec, seed);
+    for (const [menuItemId, perUnit] of samples) {
+      const prev = map.get(menuItemId) || { avgPrepSec: perUnit, sampleCount: 0 };
+      const next = updateRunningAvg(prev.avgPrepSec, prev.sampleCount, perUnit);
+      map.set(menuItemId, next);
+      await persist(rid, menuItemId, next);
+    }
+  }
+
+  return { getPrepSecMap, getSampleCounts, recordOrderCompletion };
+}
