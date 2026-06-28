@@ -1,0 +1,242 @@
+/**
+ * Tests for useNotifications hook.
+ *
+ * Mocks: useSocket (fake emitter), api/notifications, services/notificationSounds.
+ * Uses the real notificationStore (Zustand) — reset via setState in beforeEach.
+ */
+
+import { renderHook, act, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+// ---------------------------------------------------------------------------
+// Module mocks — must be declared before any imports that use them.
+// ---------------------------------------------------------------------------
+
+vi.mock('../useSocket.js', () => ({
+  useSocket: vi.fn(),
+}));
+
+vi.mock('../../api/notifications.js', () => ({
+  fetchNotifications: vi.fn(),
+  markRead:           vi.fn(),
+  markAllRead:        vi.fn(),
+  fetchSettings:      vi.fn(),
+  saveSettings:       vi.fn(),
+}));
+
+vi.mock('../../services/notificationSounds.js', () => ({
+  playTone:  vi.fn(),
+  isMuted:   vi.fn(() => false),
+  setMuted:  vi.fn(),
+}));
+
+// ---------------------------------------------------------------------------
+// Imports (after mocks are hoisted)
+// ---------------------------------------------------------------------------
+
+import { useSocket }         from '../useSocket.js';
+import * as notifApi         from '../../api/notifications.js';
+import * as sounds           from '../../services/notificationSounds.js';
+import { useNotificationStore } from '../../store/notificationStore.js';
+import { useNotifications }  from '../useNotifications.js';
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/** Creates a minimal fake Socket.IO-like emitter. */
+function makeFakeSocket() {
+  const handlers = {};
+  return {
+    on(event, fn) {
+      handlers[event] = handlers[event] ?? [];
+      handlers[event].push(fn);
+    },
+    off(event, fn) {
+      if (handlers[event]) {
+        handlers[event] = handlers[event].filter((h) => h !== fn);
+      }
+    },
+    /** Test helper — fire an event into all registered listeners. */
+    _emit(event, data) {
+      (handlers[event] ?? []).forEach((fn) => fn(data));
+    },
+  };
+}
+
+/** Flush resolved promises so useEffect async callbacks settle. */
+async function flushAsync() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
+
+const BILL_ASKED_SETTINGS = {
+  muteAll: false,
+  types: {
+    bill_asked: {
+      enabled:        true,
+      sound:          true,
+      tone:           'rising',
+      volume:         0.7,
+      reAlertMinutes: 2,
+    },
+  },
+};
+
+const DISABLED_SETTINGS = {
+  muteAll: false,
+  types: {
+    bill_asked: {
+      enabled:        false,
+      sound:          true,
+      tone:           'rising',
+      volume:         0.7,
+      reAlertMinutes: 2,
+    },
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+describe('useNotifications', () => {
+  let fakeSocket;
+
+  beforeEach(() => {
+    // Reset store to empty state.
+    useNotificationStore.setState({ items: [], settings: null, unreadCount: 0 });
+
+    fakeSocket = makeFakeSocket();
+    useSocket.mockReturnValue(fakeSocket);
+
+    notifApi.fetchNotifications.mockResolvedValue([]);
+    notifApi.fetchSettings.mockResolvedValue(BILL_ASKED_SETTINGS);
+    notifApi.markRead.mockResolvedValue({});
+    notifApi.markAllRead.mockResolvedValue({});
+
+    sounds.playTone.mockClear();
+    sounds.isMuted.mockReturnValue(false);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.clearAllMocks();
+  });
+
+  // -------------------------------------------------------------------------
+  // Test 1: mount hydration
+  // -------------------------------------------------------------------------
+  it('on mount calls fetchNotifications + fetchSettings and hydrates the store', async () => {
+    const items = [
+      { _id: 'n1', type: 'bill_asked', status: 'unread', refId: 'ord1' },
+    ];
+    notifApi.fetchNotifications.mockResolvedValue(items);
+
+    const { result } = renderHook(() => useNotifications('r1'));
+
+    await waitFor(() => {
+      expect(notifApi.fetchNotifications).toHaveBeenCalledWith('r1');
+      expect(notifApi.fetchSettings).toHaveBeenCalledWith('r1');
+    });
+
+    await waitFor(() => {
+      expect(result.current.items).toHaveLength(1);
+      expect(result.current.unreadCount).toBe(1);
+      expect(result.current.settings).not.toBeNull();
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Test 2: notification:new with enabled type — addOne + playTone
+  // -------------------------------------------------------------------------
+  it('notification:new with enabled type adds to store and plays tone', async () => {
+    const { result } = renderHook(() => useNotifications('r1'));
+
+    // Wait for settings to load so the socket handler sees the correct config.
+    await waitFor(() => {
+      expect(result.current.settings).not.toBeNull();
+    });
+
+    const doc = { _id: 'n2', type: 'bill_asked', status: 'unread', refId: 'ord2' };
+
+    act(() => {
+      fakeSocket._emit('notification:new', doc);
+    });
+
+    await waitFor(() => {
+      expect(result.current.items).toHaveLength(1);
+    });
+
+    expect(sounds.playTone).toHaveBeenCalledWith('rising', { volume: 0.7 });
+  });
+
+  // -------------------------------------------------------------------------
+  // Test 3: notification:new with enabled:false — NOT added to store
+  // -------------------------------------------------------------------------
+  it('notification:new with enabled:false does NOT add to store', async () => {
+    notifApi.fetchSettings.mockResolvedValue(DISABLED_SETTINGS);
+
+    const { result } = renderHook(() => useNotifications('r1'));
+
+    await waitFor(() => {
+      expect(result.current.settings).not.toBeNull();
+    });
+
+    const doc = { _id: 'n3', type: 'bill_asked', status: 'unread', refId: 'ord3' };
+
+    act(() => {
+      fakeSocket._emit('notification:new', doc);
+    });
+
+    // Items stay empty; playTone must not be called.
+    expect(result.current.items).toHaveLength(0);
+    expect(sounds.playTone).not.toHaveBeenCalled();
+  });
+
+  // -------------------------------------------------------------------------
+  // Test 4: re-alert timer replays tone after reAlertMinutes elapses
+  // -------------------------------------------------------------------------
+  it('re-plays tone after reAlertMinutes elapses for an unread item', async () => {
+    vi.useFakeTimers();
+
+    // Pre-seed settings in the store so the socket handler sees config
+    // immediately (avoids racing against the async fetchSettings call under
+    // fake timers where Promises still resolve but timers are frozen).
+    useNotificationStore.setState({ items: [], settings: BILL_ASKED_SETTINGS, unreadCount: 0 });
+
+    const { result } = renderHook(() => useNotifications('r1'));
+
+    // Flush the async API calls from mount effects.
+    await flushAsync();
+
+    // Confirm settings is available (either pre-seeded or loaded via mock).
+    expect(result.current.settings).not.toBeNull();
+
+    const doc = { _id: 'n4', type: 'bill_asked', status: 'unread', refId: 'ord4' };
+
+    act(() => {
+      fakeSocket._emit('notification:new', doc);
+    });
+
+    // First alert plays immediately on notification:new.
+    expect(sounds.playTone).toHaveBeenCalledTimes(1);
+
+    // Advance past reAlertMinutes (2 min = 120 000 ms).
+    // The interval fires every 30 s, so we advance 2 min + 30 s to guarantee
+    // at least one interval tick lands after the threshold.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2 * 60_000 + 30_000 + 1);
+    });
+
+    // Re-alert tone should have fired a second time.
+    expect(sounds.playTone).toHaveBeenCalledTimes(2);
+    expect(sounds.playTone).toHaveBeenLastCalledWith('rising', { volume: 0.7 });
+  });
+});
