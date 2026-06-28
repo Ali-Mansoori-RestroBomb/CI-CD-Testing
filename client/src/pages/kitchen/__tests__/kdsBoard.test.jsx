@@ -33,6 +33,17 @@ describe('KdsBoard', () => {
     expect(screen.getByText('T4')).toBeInTheDocument();
   });
 
+  it('renders bottleneck alert banners when present', () => {
+    const withAlerts = { ...plan, alerts: [{ id: 'overload', type: 'overload', severity: 'warn', message: '7 orders in the queue — kitchen is deep' }] };
+    render(<KdsBoard plan={withAlerts} loading={false} error="" onAdvance={() => {}} labels={{ kitchen: 'Kitchen' }} />);
+    expect(screen.getByText(/orders in the queue/i)).toBeInTheDocument();
+  });
+
+  it('renders no banner when there are no alerts', () => {
+    render(<KdsBoard plan={plan} loading={false} error="" onAdvance={() => {}} labels={{ kitchen: 'Kitchen' }} />);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
   it('shows a loading state before the first plan', () => {
     render(<KdsBoard plan={null} loading error="" onAdvance={() => {}} labels={{ kitchen: 'Kitchen' }} />);
     expect(screen.getByText(/loading/i)).toBeInTheDocument();

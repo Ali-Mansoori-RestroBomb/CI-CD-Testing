@@ -66,7 +66,7 @@ function sortTickets(a, b) {
  * Build the full board plan: orders bucketed into fulfillment lanes, each
  * lane urgency-sorted with time-based SLA state. Pure; no I/O.
  */
-export function buildKdsPlan({ orders = [], restaurant = {}, now = Date.now(), predictedReadyById = {}, cookNextById = {} }) {
+export function buildKdsPlan({ orders = [], restaurant = {}, now = Date.now(), predictedReadyById = {}, cookNextById = {}, alerts = [] }) {
   const { lanes: activeLanes, primaryKey } = resolveActiveLanes(restaurant);
   const targets = restaurant?.settings?.kds?.targets || {};
   const smart = restaurant?.settings?.kds?.mode === 'smart';
@@ -93,5 +93,5 @@ export function buildKdsPlan({ orders = [], restaurant = {}, now = Date.now(), p
     return { ...meta, isPrimary: key === primaryKey, count: tickets.length, tickets };
   });
 
-  return { lanes, primaryKey, generatedAt: now };
+  return { lanes, primaryKey, generatedAt: now, alerts };
 }

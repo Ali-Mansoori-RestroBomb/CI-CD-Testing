@@ -24,6 +24,28 @@ export default function KdsBoard({ plan, loading, error, onAdvance, labels }) {
         </div>
       </div>
 
+      {Array.isArray(plan.alerts) && plan.alerts.length > 0 && (
+        <div className="mb-4 space-y-2">
+          {plan.alerts.map((a) => (
+            <div
+              key={a.id}
+              role="status"
+              className={`flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium ${
+                a.severity === 'urgent'
+                  ? 'border-red-200 bg-red-50 text-red-700'
+                  : 'border-amber-200 bg-amber-50 text-amber-800'
+              }`}
+            >
+              <svg viewBox="0 0 24 24" className="h-4 w-4 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M12 3 2 20h20z" />
+                <path d="M12 9v5M12 17.5v.5" />
+              </svg>
+              {a.message}
+            </div>
+          ))}
+        </div>
+      )}
+
       {totalTickets === 0 ? (
         <p className="py-20 text-center text-gray-400">All caught up — no active orders.</p>
       ) : (
