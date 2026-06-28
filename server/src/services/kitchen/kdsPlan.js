@@ -2,13 +2,25 @@ import { laneForOrder, laneMeta, resolveActiveLanes } from './kdsLanes.js';
 
 export const DEFAULT_PREP_MINUTES = 15;
 
-function etaInfo(order, now) {
+function etaInfo(order, now, predicted, smart) {
   const created = new Date(order.createdAt).getTime();
-  const prepMin = order.estimatedTime != null ? Number(order.estimatedTime) : DEFAULT_PREP_MINUTES;
-  const dueAt = created + prepMin * 60000;
+  let dueAt;
+  let etaSource;
+  let etaConfidence = null;
+  if (smart && predicted && predicted.readyAtMs != null) {
+    dueAt = predicted.readyAtMs;
+    etaSource = 'predicted';
+    etaConfidence = predicted.confidence || 'low';
+  } else {
+    const prepMin = order.estimatedTime != null ? Number(order.estimatedTime) : DEFAULT_PREP_MINUTES;
+    dueAt = created + prepMin * 60000;
+    etaSource = 'static';
+  }
   return {
     elapsedMin: Math.floor((now - created) / 60000),
     remainingMin: Math.floor((dueAt - now) / 60000),
+    etaSource,
+    etaConfidence,
   };
 }
 
@@ -19,8 +31,8 @@ function slaState(remainingMin, targets) {
   return 'green';
 }
 
-function toTicket(order, now, targets) {
-  const { elapsedMin, remainingMin } = etaInfo(order, now);
+function toTicket(order, now, targets, predicted, smart) {
+  const { elapsedMin, remainingMin, etaSource, etaConfidence } = etaInfo(order, now, predicted, smart);
   return {
     id: String(order._id),
     orderNumber: order.orderNumber ?? null,
@@ -35,6 +47,8 @@ function toTicket(order, now, targets) {
     elapsedMin,
     remainingMin,
     sla: slaState(remainingMin, targets),
+    etaSource,
+    etaConfidence,
   };
 }
 
@@ -50,15 +64,17 @@ function sortTickets(a, b) {
  * Build the full board plan: orders bucketed into fulfillment lanes, each
  * lane urgency-sorted with time-based SLA state. Pure; no I/O.
  */
-export function buildKdsPlan({ orders = [], restaurant = {}, now = Date.now() }) {
+export function buildKdsPlan({ orders = [], restaurant = {}, now = Date.now(), predictedReadyById = {} }) {
   const { lanes: activeLanes, primaryKey } = resolveActiveLanes(restaurant);
   const targets = restaurant?.settings?.kds?.targets || {};
+  const smart = restaurant?.settings?.kds?.mode === 'smart';
 
   const buckets = new Map();
   for (const order of orders) {
     const key = laneForOrder(order);
     if (!buckets.has(key)) buckets.set(key, []);
-    buckets.get(key).push(toTicket(order, now, targets));
+    const predicted = predictedReadyById[String(order._id)] || null;
+    buckets.get(key).push(toTicket(order, now, targets, predicted, smart));
   }
 
   // Active lanes first (in their resolved order), then any extra lane that has
