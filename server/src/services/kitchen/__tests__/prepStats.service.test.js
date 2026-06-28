@@ -58,4 +58,16 @@ describe('createPrepStats', () => {
     ]);
     assert.equal(loadCalls, 1);
   });
+
+  it('evicts the cache on load rejection so the next call retries', async () => {
+    let calls = 0;
+    const stats = createPrepStats({
+      load: async () => { calls++; if (calls === 1) throw new Error('boom'); return new Map(); },
+      persist: async () => {},
+    });
+    await assert.rejects(() => stats.getSampleCounts('r1'));
+    const counts = await stats.getSampleCounts('r1'); // must retry load, not return the poisoned promise
+    assert.equal(calls, 2);
+    assert.equal(counts('x'), 0);
+  });
 });

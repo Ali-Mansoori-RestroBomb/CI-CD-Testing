@@ -9,7 +9,11 @@ export function createPrepStats({ load, persist }) {
 
   function ensure(restaurantId) {
     const rid = String(restaurantId);
-    if (!cache.has(rid)) cache.set(rid, load(rid)); // cache the in-flight Promise -> single load per rid
+    if (!cache.has(rid)) {
+      const p = load(rid);
+      p.catch(() => cache.delete(rid)); // evict on failure so a transient error doesn't poison the slot
+      cache.set(rid, p);
+    }
     return cache.get(rid);
   }
 
