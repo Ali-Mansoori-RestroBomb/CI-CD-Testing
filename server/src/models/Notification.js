@@ -1,0 +1,26 @@
+import mongoose from 'mongoose';
+
+const NOTIF_TYPES = ['pwa_order', 'order_punched', 'bill_asked', 'waiter_call', 'low_stock', 'expiring_stock'];
+
+const NotificationSchema = new mongoose.Schema({
+  restaurantId: { type: mongoose.Schema.Types.ObjectId, ref: 'Restaurant', required: true, index: true },
+  type: { type: String, enum: NOTIF_TYPES, required: true },
+  title: { type: String, required: true },
+  body: { type: String, default: '' },
+  severity: { type: String, enum: ['info', 'warning', 'high'], default: 'info' },
+  refType: { type: String, enum: ['order', 'session', 'ingredient', 'table', null], default: null },
+  refId: { type: mongoose.Schema.Types.ObjectId, default: null },
+  deepLink: { type: String, default: null },
+  status: { type: String, enum: ['unread', 'read', 'resolved'], default: 'unread', index: true },
+  readAt: { type: Date, default: null },
+  resolvedAt: { type: Date, default: null },
+  lastAlertedAt: { type: Date, default: null },
+  meta: { type: mongoose.Schema.Types.Mixed, default: {} },
+}, { timestamps: { createdAt: true, updatedAt: false } });
+
+NotificationSchema.index({ restaurantId: 1, status: 1, createdAt: -1 });
+// 7-day retention
+NotificationSchema.index({ createdAt: 1 }, { expireAfterSeconds: 7 * 24 * 60 * 60 });
+
+export const NOTIFICATION_TYPES = NOTIF_TYPES;
+export default mongoose.models.Notification || mongoose.model('Notification', NotificationSchema);
