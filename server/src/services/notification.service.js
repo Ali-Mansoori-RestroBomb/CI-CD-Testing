@@ -1,5 +1,13 @@
 import Notification from '../models/Notification.js';
 
+const STAFF_SOURCES = ['manual', 'counter', 'upsell', 'checkout_upsell', 'reorder', 'mood', 'waiter'];
+
+export function orderNotificationType(order) {
+  const src = order?.source || order?.createdVia || '';
+  if (order?.orderType === 'counter' || STAFF_SOURCES.includes(src)) return 'order_punched';
+  return 'pwa_order';
+}
+
 function emit(io, restaurantId, event, payload) {
   try { io?.to?.(`restaurant:${restaurantId}`)?.emit?.(event, payload); } catch { /* best-effort */ }
 }

@@ -55,6 +55,7 @@ import { computeSessionBill, sanitizeOrdersForCustomer } from '../services/sessi
 import { getFoodGraphPairings, getFoodGraphCheckoutSuggestions } from '../services/foodGraph.service.js';
 import { getSegmentPrompt } from '../services/segmentPrompt.service.js';
 import { geocodePinCode as geocodePinCodeService } from '../services/pincode.service.js';
+import { createNotification, resolveByRef } from '../services/notification.service.js';
 import { validateDeliverability } from '../services/delivery.service.js';
 import { getCounterQueuePosition } from '../services/queuePosition.service.js';
 import { isRestaurantOpen, nextOpenTime } from '../utils/operatingHours.js';
@@ -1475,6 +1476,16 @@ export async function requestBill(req, res, next) {
         requestedAt: session.billRequestedAt,
       });
     }
+    try {
+      await createNotification(io, {
+        restaurantId, type: 'bill_asked',
+        title: `Bill requested — ${table.label || 'Table ' + table.tableNumber}`,
+        severity: 'high',
+        refType: 'session', refId: session._id,
+        deepLink: '/table-map',
+        meta: { tableNumber: table.tableNumber },
+      });
+    } catch (e) { console.error('[notif] bill:requested', e); }
     return res.json({ ok: true, requestedAt: session.billRequestedAt });
   } catch (err) {
     next(err);
@@ -2718,6 +2729,16 @@ export async function callStaff(req, res, next) {
     if (io) {
       io.to(`restaurant:${restaurantId}`).emit('staff:call', payload);
     }
+    try {
+      await createNotification(io, {
+        restaurantId, type: 'waiter_call',
+        title: `${payload.callType === 'assistance' ? 'Assistance' : 'Waiter'} call — Table ${payload.tableNumber}`,
+        severity: 'high',
+        refType: 'session', refId: payload.tableSessionId,
+        deepLink: '/table-map',
+        meta: { ...payload },
+      });
+    } catch (e) { console.error('[notif] staff:call', e); }
     const baseUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
     const url = `${baseUrl}/orders`;
     if (type === 'waiter') {

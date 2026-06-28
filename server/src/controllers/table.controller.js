@@ -28,6 +28,7 @@ import {
 import { resolveAppliedOffer } from '../services/offer.service.js';
 import { recordRedemption } from '../services/offerRedemption.service.js';
 import Offer from '../models/Offer.js';
+import { resolveByRef } from '../services/notification.service.js';
 
 const SESSION_ORDER_TYPES = ['dine_in', 'counter'];
 const SPLIT_PAYMENT_METHODS = ['cash', 'upi', 'card', 'online', 'manual'];
@@ -1603,6 +1604,9 @@ export async function acknowledgeBillRequest(req, res, next) {
         tableNumber: session.tableId?.tableNumber ?? null,
       });
     }
+    try {
+      await resolveByRef(io, { restaurantId, type: 'bill_asked', refId: session._id });
+    } catch (e) { console.error('[notif] bill:acknowledged', e); }
     res.json({ ok: true });
   } catch (err) {
     next(err);
