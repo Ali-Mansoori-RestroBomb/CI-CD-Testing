@@ -247,6 +247,27 @@ describe('ZonePricingSection', () => {
     );
     expect(screen.getByRole('button', { name: /save ac markup/i })).toBeInTheDocument();
   });
+
+  it('clicking Save AC markup calls save with the AC payload', async () => {
+    const r = {
+      ...baseRestaurant,
+      settings: { ...baseRestaurant.settings, zonePricing: { ac: { type: 'percent', value: 10 } } },
+    };
+    render(
+      <ZonePricingSection restaurant={r} save={save} notify={notify} refetch={refetch} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /save ac markup/i }));
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        settings: expect.objectContaining({
+          zonePricing: expect.objectContaining({
+            ac: expect.objectContaining({ type: 'percent', value: 10 }),
+          }),
+        }),
+      }),
+    );
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -20,7 +20,7 @@
  */
 import { useState, useEffect } from 'react';
 
-export default function FastPosTogglesSection({ restaurant, save }) {
+export default function FastPosTogglesSection({ restaurant, save, refetch }) {
   const [captureCustomer, setCaptureCustomer] = useState(
     restaurant?.settings?.fastPos?.captureCustomer ?? true,
   );
@@ -57,6 +57,7 @@ export default function FastPosTogglesSection({ restaurant, save }) {
         });
       }
     } finally {
+      refetch?.();
       setSaving(false);
     }
   };

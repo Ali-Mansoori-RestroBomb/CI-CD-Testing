@@ -21,13 +21,10 @@ export default function CurrentPlanSection({ restaurant }) {
   return (
     <div>
       <p className="text-sm text-slate-700">
-        <span className="font-medium">{planName}</span>
+        {planName}
         {isInactive && (
           <span className="ml-1 text-slate-400">(inactive)</span>
         )}
-      </p>
-      <p className="mt-1 text-xs text-slate-500">
-        Contact support to upgrade, downgrade, or change your plan.
       </p>
     </div>
   );

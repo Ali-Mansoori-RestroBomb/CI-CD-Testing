@@ -428,9 +428,10 @@ export const SETTINGS_CATEGORIES = [
       {
         id: 'zone-pricing',
         label: 'Zone pricing',
-        render: ({ restaurant, refetch, notify }) => (
+        render: ({ restaurant, save, refetch, notify }) => (
           <ZonePricingSection
             restaurant={restaurant}
+            save={save}
             refetch={refetch}
             notify={notify}
           />
