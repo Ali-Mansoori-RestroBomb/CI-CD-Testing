@@ -63,9 +63,8 @@ const NAV_GROUPS = [
     { to: '/combo-templates', label: 'Combo templates', feature: 'buildYourCombo', roles: ['owner', 'manager'] },
   ]},
   { section: 'Settings', links: [
-    { to: '/settings', label: 'General', roles: ['owner', 'manager'] },
+    { to: '/settings', label: 'Settings', roles: ['owner', 'manager'] },
     { to: '/launchpad', label: 'Setup Guide', roles: ['owner', 'manager'] },
-    { to: '/kitchen/settings', label: 'Kitchen settings', cafeLabel: 'Board settings', roles: ['owner', 'manager'] },
     { to: '/captain', label: 'Room service', feature: 'roomService', roles: ['owner', 'manager', 'captain'], hideForCafe: true, hideForCloudKitchen: true },
     { to: '/rooms', label: 'Rooms', feature: 'roomService', roles: ['owner', 'manager'], hideForCafe: true, hideForCloudKitchen: true },
     { to: '/room-orders', label: 'Room orders', feature: 'roomService', roles: ['owner', 'manager'], hideForCafe: true, hideForCloudKitchen: true },
