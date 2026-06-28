@@ -1,6 +1,10 @@
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
+import MenuItem from '../models/MenuItem.js';
 import { buildKdsPlan } from '../services/kitchen/kdsPlan.js';
+import prepStats from '../services/kitchen/prepStats.instance.js';
+import { predictReadyAt, DEFAULT_ITEM_PREP_SEC } from '../services/kitchen/predictEta.js';
+import { etaConfidence } from '../services/kitchen/prepMath.js';
 
 const ACTIVE_STATUSES = ['received', 'preparing', 'ready', 'out_for_delivery'];
 
@@ -20,7 +24,29 @@ export async function getKdsPlan(req, res, next) {
         .select('segment settings.kds settings.deliveryEnabled settings.takeawayEnabled settings.roomServiceEnabled')
         .lean(),
     ]);
-    const plan = buildKdsPlan({ orders, restaurant: restaurant || {}, now: Date.now() });
+    let predictedReadyById = {};
+    if (restaurant?.settings?.kds?.mode === 'smart') {
+      const now = Date.now();
+      // Per-item seed from menu prep times (minutes -> seconds), default 600s.
+      const menuRows = await MenuItem.find({ restaurantId }).select('prepTime').lean();
+      const seedMap = new Map(menuRows.map((m) => [String(m._id), (m.prepTime != null ? m.prepTime : 10) * 60]));
+      const seedSecFor = (id) => seedMap.get(String(id)) ?? DEFAULT_ITEM_PREP_SEC;
+      const prepSecFor = await prepStats.getPrepSecMap(restaurantId, seedSecFor);
+      const sampleCountFor = await prepStats.getSampleCounts(restaurantId);
+      // Queue position by created time among the active set.
+      const sorted = [...orders].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+      sorted.forEach((order, idx) => {
+        const readyAtMs = predictReadyAt({ order, prepSecFor, queueAhead: idx, now });
+        const minSamples = (order.items || [])
+          .filter((it) => it.menuItemId != null)
+          .reduce((min, it) => Math.min(min, sampleCountFor(it.menuItemId)), Infinity);
+        predictedReadyById[String(order._id)] = {
+          readyAtMs,
+          confidence: etaConfidence(Number.isFinite(minSamples) ? minSamples : 0),
+        };
+      });
+    }
+    const plan = buildKdsPlan({ orders, restaurant: restaurant || {}, now: Date.now(), predictedReadyById });
     res.json(plan);
   } catch (err) {
     next(err);

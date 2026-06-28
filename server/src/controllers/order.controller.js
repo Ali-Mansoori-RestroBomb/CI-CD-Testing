@@ -48,6 +48,7 @@ import {
 } from '../services/loyalty.service.js';
 import { recordRedemption } from '../services/offerRedemption.service.js';
 import { resolveZonePrice } from '../utils/zonePrice.js';
+import prepStats from '../services/kitchen/prepStats.instance.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -2044,6 +2045,17 @@ export async function updateOrderStatus(req, res, next) {
       }
     }
     if (order.status === 'ready') {
+      // Predictive-ETA learning: record actual prep time for this order's items.
+      if (order.preparingAt && order.readyAt) {
+        const actualSec = (new Date(order.readyAt).getTime() - new Date(order.preparingAt).getTime()) / 1000;
+        const seedSecFor = (id) => {
+          const line = (order.items || []).find((it) => String(it.menuItemId) === String(id));
+          return line && line.prepTime != null ? line.prepTime * 60 : 600;
+        };
+        prepStats
+          .recordOrderCompletion(restaurantId, order, actualSec, seedSecFor)
+          .catch((e) => console.error('[kds] prep-stats record failed:', e.message));
+      }
       const pushCtxReady = await getOrderPushContext(order);
       const readyTitle = order.tokenNumber ? `Token #${order.tokenNumber} ready!` : 'Order ready';
       const readyBody = order.orderType === 'counter'
