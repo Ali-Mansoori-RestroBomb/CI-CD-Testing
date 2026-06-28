@@ -7,6 +7,7 @@
 import { describe, it, mock, before } from 'node:test';
 import assert from 'node:assert/strict';
 import Notification from '../models/Notification.js';
+import Restaurant from '../models/Restaurant.js';
 
 const RID = '507f1f77bcf86cd799439011';
 const NID = '507f1f77bcf86cd799439022';
@@ -151,5 +152,43 @@ describe('notification.controller', () => {
       assert.equal(res.statusCode, 200);
       assert.equal(res.body.ok, true);
     } finally { spy.mock.restore(); }
+  });
+
+  it('PATCH settings merges per-type fields without wiping prior keys', async () => {
+    // Simulates two sequential PATCHes: first disables bill_asked.enabled,
+    // second mutes bill_asked.sound — both fields must survive together.
+    let persisted = {};
+
+    const spy = mock.method(Restaurant, 'findById', async () => ({
+      settings: { notifications: JSON.parse(JSON.stringify(persisted)) },
+      markModified() {},
+      async save() { persisted = JSON.parse(JSON.stringify(this.settings.notifications)); },
+    }));
+
+    try {
+      // First PATCH: set bill_asked.enabled = false
+      const res1 = mockRes();
+      await ctrl.patchSettings(
+        { params: { restaurantId: RID }, body: { types: { bill_asked: { enabled: false } } } },
+        res1,
+        (e) => { throw e; },
+      );
+      assert.equal(res1.statusCode, 200);
+
+      // Second PATCH: set bill_asked.sound = false — must NOT wipe enabled:false
+      const res2 = mockRes();
+      await ctrl.patchSettings(
+        { params: { restaurantId: RID }, body: { types: { bill_asked: { sound: false } } } },
+        res2,
+        (e) => { throw e; },
+      );
+      assert.equal(res2.statusCode, 200);
+
+      const t = res2.body.settings.types.bill_asked;
+      assert.equal(t.enabled, false, 'enabled:false from first PATCH must survive second PATCH');
+      assert.equal(t.sound, false, 'sound:false from second PATCH must be applied');
+    } finally {
+      spy.mock.restore();
+    }
   });
 });

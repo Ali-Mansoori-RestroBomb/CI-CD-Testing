@@ -37,12 +37,16 @@ export async function getSettings(req, res, next) {
 export async function patchSettings(req, res, next) {
   try {
     const r = await Restaurant.findById(req.params.restaurantId);
-    r.settings = r.settings || {};
-    r.settings.notifications = {
-      ...(r.settings.notifications || {}),
-      ...req.body,
-      types: { ...((r.settings.notifications || {}).types || {}), ...(req.body.types || {}) },
-    };
+    const current = r.settings.notifications || {};
+    const existingTypes = current.types || {};
+    const patchTypes = req.body.types || {};
+    const mergedTypes = { ...existingTypes };
+    for (const [k, v] of Object.entries(patchTypes)) {
+      mergedTypes[k] = { ...(existingTypes[k] || {}), ...(v || {}) };
+    }
+    const nextSettings = { ...current, types: mergedTypes };
+    if (typeof req.body.muteAll === 'boolean') nextSettings.muteAll = req.body.muteAll;
+    r.settings.notifications = nextSettings;
     r.markModified('settings.notifications');
     await r.save();
     res.json({ settings: mergeNotificationSettings(r.settings.notifications) });
