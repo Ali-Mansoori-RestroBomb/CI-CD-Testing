@@ -28,7 +28,6 @@ export default function UpsellSection({ restaurant, refetch, notify }) {
     upsell.maxSuggestionsPerOrder ?? 2,
   );
   const [menuItems, setMenuItems] = useState([]);
-  const [priorityIds, setPriorityIds] = useState([]);
   const [excludedIds, setExcludedIds] = useState([]);
   const [customPairings, setCustomPairings] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -49,11 +48,6 @@ export default function UpsellSection({ restaurant, refetch, notify }) {
     setEnabled(u.enabled ?? false);
     setAggressiveness(u.aggressiveness ?? 'moderate');
     setMaxSuggestionsPerOrder(u.maxSuggestionsPerOrder ?? 2);
-    setPriorityIds(
-      Array.isArray(u.priorityItemIds)
-        ? u.priorityItemIds.map((id) => id?.toString?.() ?? id)
-        : [],
-    );
     setExcludedIds(
       Array.isArray(u.excludedItemIds)
         ? u.excludedItemIds.map((id) => id?.toString?.() ?? id)

@@ -114,7 +114,6 @@ export default function PaymentSection({ restaurant, refetch, notify }) {
       .catch((err) => {
         const msg = err.response?.data?.error || err.message || 'Failed to save';
         notify('error', msg);
-        setMessage({ type: 'error', text: msg });
       })
       .finally(() => setSaving(false));
   };
