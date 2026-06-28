@@ -7,9 +7,9 @@ import { updateRunningAvg, distributeActualToItems } from './prepMath.js';
 export function createPrepStats({ load, persist }) {
   const cache = new Map(); // ridStr -> Map<menuItemIdStr, {avgPrepSec, sampleCount}>
 
-  async function ensure(restaurantId) {
+  function ensure(restaurantId) {
     const rid = String(restaurantId);
-    if (!cache.has(rid)) cache.set(rid, await load(rid));
+    if (!cache.has(rid)) cache.set(rid, load(rid)); // cache the in-flight Promise -> single load per rid
     return cache.get(rid);
   }
 

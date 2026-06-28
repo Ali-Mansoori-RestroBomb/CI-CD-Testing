@@ -44,4 +44,18 @@ describe('createPrepStats', () => {
     const counts = await stats.getSampleCounts('r1');
     assert.equal(counts('a'), 0);
   });
+
+  it('loads each restaurant only once under concurrent first access', async () => {
+    let loadCalls = 0;
+    const stats = createPrepStats({
+      load: async () => { loadCalls++; return new Map(); },
+      persist: async () => {},
+    });
+    // two first-access calls fired before awaiting either -> must share one load
+    await Promise.all([
+      stats.getPrepSecMap('r1', () => 600),
+      stats.getSampleCounts('r1'),
+    ]);
+    assert.equal(loadCalls, 1);
+  });
 });
