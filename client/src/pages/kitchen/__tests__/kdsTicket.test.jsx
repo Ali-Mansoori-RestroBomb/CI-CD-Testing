@@ -33,4 +33,29 @@ describe('KdsTicket', () => {
     const { container } = render(<KdsTicket ticket={{ ...base, sla: 'red' }} identifier="token" onAdvance={() => {}} />);
     expect(container.querySelector('.border-red-500')).toBeTruthy();
   });
+
+  it('shows the predicted ETA badge only when etaSource is predicted', () => {
+    const { rerender } = render(<KdsTicket ticket={base} identifier="token" onAdvance={() => {}} />);
+    expect(screen.queryByText(/left/)).not.toBeInTheDocument(); // static -> no predicted badge
+    rerender(
+      <KdsTicket
+        ticket={{ ...base, etaSource: 'predicted', remainingMin: 12, sla: 'amber', etaConfidence: 'medium' }}
+        identifier="token"
+        onAdvance={() => {}}
+      />
+    );
+    expect(screen.getByText(/~12m left/)).toBeInTheDocument();
+  });
+
+  it('marks low-confidence predictions as estimates and overdue as due now', () => {
+    render(
+      <KdsTicket
+        ticket={{ ...base, etaSource: 'predicted', remainingMin: 0, sla: 'red', etaConfidence: 'insufficient_data' }}
+        identifier="token"
+        onAdvance={() => {}}
+      />
+    );
+    expect(screen.getByText(/due now/)).toBeInTheDocument();
+    expect(screen.getByText(/est/)).toBeInTheDocument();
+  });
 });
