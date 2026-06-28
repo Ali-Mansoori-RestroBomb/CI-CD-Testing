@@ -8,14 +8,48 @@ import NotificationPanel from './NotificationPanel.jsx';
  * Renders a header bell button with an unread-count badge.
  * Clicking toggles the NotificationPanel dropdown.
  *
- * Props:
- *   restaurantId {string} — passed to useNotifications
+ * Props (standalone mode):
+ *   restaurantId {string} — passed to useNotifications; the hook is called internally.
+ *
+ * Props (controlled/layout mode — single hook instance):
+ *   When the caller already owns a useNotifications instance (e.g. OwnerLayout),
+ *   pass the hook slice as props and the internal hook becomes a no-op:
+ *   items, unreadCount, settings, markRead, markAllRead, muted, setMuted
+ *
+ *   To let a parent open the panel (e.g. from NotificationTicker), also pass:
+ *   open {boolean}, onOpenChange {(bool) => void}
  */
-export default function NotificationBell({ restaurantId }) {
-  const { items, unreadCount, settings, markRead, markAllRead, muted, setMuted } =
-    useNotifications(restaurantId);
+export default function NotificationBell({
+  restaurantId,
+  // Optional hook-slice overrides (parent owns the single hook instance)
+  items: pItems,
+  unreadCount: pUnreadCount,
+  settings: pSettings,
+  markRead: pMarkRead,
+  markAllRead: pMarkAllRead,
+  muted: pMuted,
+  setMuted: pSetMuted,
+  // Optional controlled open state (lets ticker/parent open the panel)
+  open: pOpen,
+  onOpenChange: pOnOpenChange,
+}) {
+  const controlled = pItems !== undefined;
 
-  const [open, setOpen] = useState(false);
+  // Always call the hook (rules of hooks). When controlled from outside,
+  // pass null so all effects return early — no duplicate socket/timer setup.
+  const hook = useNotifications(controlled ? null : restaurantId);
+
+  const items       = controlled ? pItems       : hook.items;
+  const unreadCount = controlled ? pUnreadCount : hook.unreadCount;
+  const settings    = controlled ? pSettings    : hook.settings;
+  const markRead    = controlled ? pMarkRead    : hook.markRead;
+  const markAllRead = controlled ? pMarkAllRead : hook.markAllRead;
+  const muted       = controlled ? pMuted       : hook.muted;
+  const setMuted    = controlled ? pSetMuted    : hook.setMuted;
+
+  const [openLocal, setOpenLocal] = useState(false);
+  const open    = pOpen !== undefined ? pOpen    : openLocal;
+  const setOpen = pOpen !== undefined ? pOnOpenChange : setOpenLocal;
 
   // Cap the displayed count at 99+.
   const badgeLabel = unreadCount > 99 ? '99+' : String(unreadCount);

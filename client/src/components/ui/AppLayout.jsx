@@ -204,7 +204,7 @@ function IconExpandRight() {
   );
 }
 
-export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'RestroBomb', userEmail, planLabel, agentStatusPill }) {
+export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'RestroBomb', userEmail, planLabel, agentStatusPill, headerRight, ticker }) {
   const logout = useAuthStore((s) => s.logout);
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -331,7 +331,8 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
   const mobileSidebarContent = (
     <>
       <div className="flex h-16 items-center border-b border-gray-100 px-4">
-        <span className="text-lg font-bold text-gray-900 truncate">{brandName}</span>
+        <span className="flex-1 text-lg font-bold text-gray-900 truncate">{brandName}</span>
+        {headerRight && <div className="ml-2 shrink-0">{headerRight}</div>}
       </div>
       <nav className="flex-1 overflow-y-auto px-3 py-2">
         {sidebarGroups ? (
@@ -402,10 +403,13 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
   /** Desktop sidebar: full vs rail */
   const desktopSidebarContent = (
     <>
-      {/* Header row: brand + collapse toggle */}
+      {/* Header row: brand + notification bell + collapse toggle */}
       <div className={`flex h-16 items-center border-b border-gray-100 ${sidebarCollapsed ? 'flex-col justify-center gap-1 px-2 py-2' : 'px-4'}`}>
         {!sidebarCollapsed && (
           <span className="flex-1 text-lg font-bold text-gray-900 truncate">{brandName}</span>
+        )}
+        {!sidebarCollapsed && headerRight && (
+          <div className="mr-2 shrink-0">{headerRight}</div>
         )}
         <button
           type="button"
@@ -496,6 +500,8 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
 
       {/* Main content */}
       <main className={`flex-1 overflow-auto transition-[padding] duration-200 ease-in-out motion-reduce:transition-none ${sidebarCollapsed ? 'md:pl-16' : 'md:pl-64'}`}>
+        {/* Urgent notification strip — full-width, rendered above page content */}
+        {ticker}
         <div className="p-6 md:p-8">
           <button
             type="button"
