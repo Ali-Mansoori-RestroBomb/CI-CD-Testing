@@ -55,6 +55,7 @@ import AllStock from './pages/owner/inventory/AllStock.jsx';
 import Restock from './pages/owner/inventory/Restock.jsx';
 import OrderSupplies from './pages/owner/inventory/OrderSupplies.jsx';
 import RecipesMixes from './pages/owner/inventory/RecipesMixes.jsx';
+import StockLinkPage from './pages/owner/inventory/StockLinkPage.jsx';
 import InventoryReports from './pages/owner/inventory/InventoryReports.jsx';
 import LogWaste from './pages/owner/inventory/LogWaste.jsx';
 import PackagingRules from './pages/owner/inventory/PackagingRules.jsx';
@@ -154,6 +155,7 @@ function App() {
           <Route path="inventory/restock" element={<div className="inv-fade"><Restock /></div>} />
           <Route path="inventory/order"   element={<div className="inv-fade"><OrderSupplies /></div>} />
           <Route path="inventory/recipes" element={<div className="inv-fade"><RecipesMixes /></div>} />
+          <Route path="inventory/stock-links" element={<div className="inv-fade"><StockLinkPage /></div>} />
           <Route path="inventory/reports" element={<div className="inv-fade"><InventoryReports /></div>} />
           <Route path="inventory/waste"      element={<div className="inv-fade"><LogWaste /></div>} />
           <Route path="inventory/packaging" element={<div className="inv-fade"><PackagingRules /></div>} />
