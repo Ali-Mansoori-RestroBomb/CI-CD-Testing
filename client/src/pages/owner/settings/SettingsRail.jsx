@@ -81,15 +81,7 @@ export default function SettingsRail({ categories, activeId }) {
         {filtered.map(({ category: c, matchedSections }) => {
           const isActive = c.id === activeId;
 
-          // Show section hints when the match was section-level, not category-label level.
-          // A category-label match includes ALL sections; a section-level match is a subset.
-          const isSectionOnlyMatch =
-            trimmedQuery.length > 0 &&
-            !c.label.toLowerCase().includes(trimmedQuery) &&
-            matchedSections.length < c.sections.length;
-
-          // Also show hints when category has section-level matches even if it's a full
-          // subset coincidence — detect by checking category label didn't match.
+          // Show section hints when category label didn't match but sections did.
           const showHints =
             trimmedQuery.length > 0 && !c.label.toLowerCase().includes(trimmedQuery);
 

@@ -59,6 +59,7 @@ import DeliveryAreaSection from '../sections/DeliveryAreaSection.jsx';
 import BrowserPushSection from '../sections/BrowserPushSection.jsx';
 import ActiveSessionsSection from '../sections/ActiveSessionsSection.jsx';
 import CurrentPlanSection from '../sections/CurrentPlanSection.jsx';
+import FastKeysSection from '../sections/FastKeysSection.jsx';
 
 // ---------------------------------------------------------------------------
 // Shared fixtures
@@ -401,5 +402,88 @@ describe('CurrentPlanSection', () => {
   it('handles missing restaurant gracefully', () => {
     render(<CurrentPlanSection restaurant={null} />);
     expect(screen.getByText(/unknown/i)).toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// FastKeysSection
+// ---------------------------------------------------------------------------
+
+describe('FastKeysSection', () => {
+  let save;
+
+  beforeEach(() => {
+    save = vi.fn().mockResolvedValue(undefined);
+    // axios.get mock is set globally as vi.fn().mockResolvedValue({ data: [] })
+    // Override it per test where we need menu items.
+  });
+
+  it('does NOT show "No menu items found" when menu items are returned', async () => {
+    const axios = (await import('../../../../api/axiosInstance.js')).default;
+    axios.get.mockResolvedValueOnce({
+      data: [
+        { _id: 'item1', name: 'Espresso' },
+        { _id: 'item2', name: 'Latte' },
+      ],
+    });
+
+    render(
+      <FastKeysSection
+        save={save}
+        restaurant={{ _id: 'r1', settings: { fastKeys: {} } }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByText(/no menu items found/i)).not.toBeInTheDocument();
+    });
+  });
+
+  it('renders a key-assignment row for each fetched menu item', async () => {
+    const axios = (await import('../../../../api/axiosInstance.js')).default;
+    axios.get.mockResolvedValueOnce({
+      data: [
+        { _id: 'item1', name: 'Espresso' },
+        { _id: 'item2', name: 'Latte' },
+      ],
+    });
+
+    render(
+      <FastKeysSection
+        save={save}
+        restaurant={{ _id: 'r1', settings: { fastKeys: {} } }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Espresso')).toBeInTheDocument();
+      expect(screen.getByText('Latte')).toBeInTheDocument();
+    });
+
+    // FastKeysSettings renders one textbox per item for the key assignment
+    const inputs = screen.getAllByRole('textbox', { name: /keyboard shortcut/i });
+    expect(inputs).toHaveLength(2);
+  });
+
+  it('fetches from the correct endpoint using restaurantId', async () => {
+    const axios = (await import('../../../../api/axiosInstance.js')).default;
+    axios.get.mockResolvedValueOnce({
+      data: [{ _id: 'item1', name: 'Cappuccino' }],
+    });
+
+    render(
+      <FastKeysSection
+        save={save}
+        restaurant={{ _id: 'rest-42', settings: {} }}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText('Cappuccino')).toBeInTheDocument(),
+    );
+
+    expect(axios.get).toHaveBeenCalledWith(
+      expect.stringContaining('/restaurants/rest-42/menu/items'),
+    );
   });
 });

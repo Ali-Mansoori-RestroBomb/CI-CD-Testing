@@ -59,7 +59,6 @@ export const ICON_MAP = {
   '/complaints': IconComplaints,
   '/onboarding': IconSetup,
   '/kitchen': IconKitchen,
-  '/kitchen/settings': IconSetup,
   '/captain': IconRoomService,
   '/rooms': IconRoom,
   '/room-orders': IconClipboardList,

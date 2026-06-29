@@ -24,8 +24,8 @@ import CategoryColorsSettings from '../../../components/owner/CategoryColorsSett
 import DiscountPresetsSettings from '../../../components/owner/DiscountPresetsSettings.jsx';
 import UpiQrSettings from '../../../components/owner/UpiQrSettings.jsx';
 import ReceiptDesigner from '../../../components/owner/ReceiptDesigner.jsx';
-import FastKeysSettings from '../../../components/owner/FastKeysSettings.jsx';
 import PrinterModeSelector from '../../../components/owner/PrinterModeSelector.jsx';
+import FastKeysSection from './sections/FastKeysSection.jsx';
 
 import { hasPlanFeature } from '../../../config/plans.js';
 
@@ -351,11 +351,7 @@ export const SETTINGS_CATEGORIES = [
         id: 'keyboard-shortcuts',
         label: 'Keyboard shortcuts',
         render: ({ restaurant, save }) => (
-          <FastKeysSettings
-            settings={restaurant?.settings}
-            menuItems={[]} // TODO(task-2): thread real menuItems
-            onSave={({ fastKeys }) => save({ settings: { fastKeys } })}
-          />
+          <FastKeysSection save={save} restaurant={restaurant} />
         ),
       },
     ],
