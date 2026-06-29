@@ -86,6 +86,24 @@ const IconOrdering = (
   </svg>
 );
 
+const IconUpsell = (
+  <svg
+    viewBox="0 0 20 20"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    width="20"
+    height="20"
+    aria-hidden="true"
+  >
+    {/* Sparkles — suggested add-ons */}
+    <path d="M8 3 l1.4 3.6 L13 8 l-3.6 1.4 L8 13 l-1.4-3.6 L3 8 l3.6-1.4 z" />
+    <path d="M15 12 l.7 1.8 1.8.7 -1.8.7 -.7 1.8 -.7-1.8 -1.8-.7 1.8-.7 z" />
+  </svg>
+);
+
 const IconFastPos = (
   <svg
     viewBox="0 0 20 20"
@@ -287,9 +305,19 @@ export const SETTINGS_CATEGORIES = [
           />
         ),
       },
+    ],
+  },
+
+  // ── Upsell ────────────────────────────────────────────────────────────────
+  {
+    id: 'upsell',
+    label: 'Upsell',
+    icon: IconUpsell,
+    gate: (r) => hasPlanFeature(r, 'upsell'),
+    sections: [
       {
         id: 'upsell',
-        label: 'Upsell',
+        label: 'Upsell suggestions',
         render: ({ restaurant, refetch, notify }) => (
           <UpsellSection
             restaurant={restaurant}

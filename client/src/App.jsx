@@ -119,7 +119,7 @@ function App() {
           <Route path="menu" element={<MenuManager />} />
           <Route path="menu/upsell" element={<UpsellConfig />} />
           <Route path="menu/intelligence" element={<MenuIntelligencePage />} />
-          <Route path="upsell-settings" element={<Navigate to="/settings/ordering" replace />} />
+          <Route path="upsell-settings" element={<Navigate to="/settings/upsell" replace />} />
           <Route path="menu/service-slots" element={<ServiceSlotsPage />} />
           <Route path="offers" element={<OffersPage />} />
           <Route path="orders" element={<OrdersPage />} />

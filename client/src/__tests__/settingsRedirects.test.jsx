@@ -51,9 +51,9 @@ describe('settings route redirects', () => {
     expect(screen.getByTestId('loc')).toHaveTextContent('/settings/kitchen');
   });
 
-  it('/upsell-settings redirects to /settings/ordering', () => {
-    renderRedirectTree('/upsell-settings', '/upsell-settings', '/settings/ordering');
-    expect(screen.getByTestId('loc')).toHaveTextContent('/settings/ordering');
+  it('/upsell-settings redirects to /settings/upsell', () => {
+    renderRedirectTree('/upsell-settings', '/upsell-settings', '/settings/upsell');
+    expect(screen.getByTestId('loc')).toHaveTextContent('/settings/upsell');
   });
 
   it('/payments (payment-settings) redirects to /settings/billing', () => {
