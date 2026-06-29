@@ -46,15 +46,20 @@ function severityDotClass(severity) {
  */
 export function routeForNotification(item, { spotMapOrdering = false } = {}) {
   if (!item) return null;
-  // Flag-aware routing for bill/waiter — runs before deepLink check so the
-  // flag governs even when a stored deepLink says '/table-map'.
-  if (item.type === 'bill_asked' || item.type === 'waiter_call') {
+  // Flag-aware routing — runs before the deepLink check so the spotMapOrdering
+  // flag governs even when a notification's stored deepLink says '/table-map'
+  // or '/orders?focus='. Spot-map cafes operate from the Fast POS spot map, so
+  // bill/waiter AND spot orders open it (highlighting the spot when known).
+  const isBillWaiter = item.type === 'bill_asked' || item.type === 'waiter_call';
+  const isOrder = item.type === 'pwa_order' || item.type === 'order_punched';
+  if (spotMapOrdering && (isBillWaiter || isOrder)) {
     const tn = item.meta?.tableNumber;
-    if (spotMapOrdering) {
-      return tn != null ? `/qsr-pos?highlight=${encodeURIComponent(tn)}` : '/qsr-pos';
-    }
-    return '/table-map';
+    if (tn != null) return `/qsr-pos?highlight=${encodeURIComponent(tn)}`;
+    // No spot: bill/waiter still belong on the spot map; a spot-less order
+    // (e.g. a delivery order) falls through to the orders list below.
+    if (isBillWaiter) return '/qsr-pos';
   }
+  if (isBillWaiter) return '/table-map';
   if (item.deepLink) return item.deepLink;
   switch (item.refType) {
     case 'order':

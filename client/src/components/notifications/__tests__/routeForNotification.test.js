@@ -46,6 +46,40 @@ describe('routeForNotification', () => {
     expect(routeForNotification({ type: 'waiter_call', meta: {} }, { spotMapOrdering: true })).toBe('/qsr-pos');
   });
 
+  it('routes spot ORDER notifications to /qsr-pos?highlight=N on spot-map cafes', () => {
+    // A counter/spot order on a spot-map cafe → spot map + highlight, NOT /orders
+    expect(
+      routeForNotification(
+        { type: 'pwa_order', refId: 'o9', deepLink: '/orders?focus=o9', meta: { tableNumber: 8 } },
+        { spotMapOrdering: true },
+      ),
+    ).toBe('/qsr-pos?highlight=8');
+    expect(
+      routeForNotification(
+        { type: 'order_punched', refId: 'o9', deepLink: '/orders?focus=o9', meta: { tableNumber: 3 } },
+        { spotMapOrdering: true },
+      ),
+    ).toBe('/qsr-pos?highlight=3');
+  });
+
+  it('a spot-less order (e.g. delivery) on a spot-map cafe still goes to the orders list', () => {
+    expect(
+      routeForNotification(
+        { type: 'pwa_order', refId: 'o9', deepLink: '/orders?focus=o9', meta: { orderNumber: 'ORD-1' } },
+        { spotMapOrdering: true },
+      ),
+    ).toBe('/orders?focus=o9');
+  });
+
+  it('order notifications keep /orders?focus on non-spot-map restaurants', () => {
+    expect(
+      routeForNotification(
+        { type: 'pwa_order', refId: 'o9', deepLink: '/orders?focus=o9', meta: { tableNumber: 8 } },
+        { spotMapOrdering: false },
+      ),
+    ).toBe('/orders?focus=o9');
+  });
+
   it('bill/waiter type check fires before deepLink (flag governs even for stored notifications)', () => {
     // Even when a stored deepLink says '/table-map', the flag routes to /qsr-pos
     expect(
