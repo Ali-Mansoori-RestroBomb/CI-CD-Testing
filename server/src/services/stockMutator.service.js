@@ -185,13 +185,26 @@ export async function recomputeAvailability(restaurantId, ingredientIds) {
     );
     let maxServable;
     if (hasVariants) {
-      const variantKeys = [...new Set(
-        r.ingredients.flatMap((ri) => (ri.variantQuantities || []).map((vq) => vq.variantKey).filter(Boolean)),
-      )];
-      const anyServable = variantKeys.some(
-        (vk) => computeMaxServable(r.ingredients, ingMap, { variantKey: vk }) > 0,
-      );
-      maxServable = anyServable ? 1 : 0;
+      // Collect unique variant descriptors (key OR label) across all recipe lines.
+      // The old code only collected variantKey and dropped label-only entries, causing
+      // dishes whose variants have only variantLabel (no variantKey) to be permanently
+      // unavailable. Build full descriptors so resolveLineQuantity can match by key OR label.
+      const seen = new Set();
+      const variants = [];
+      for (const ri of r.ingredients) {
+        for (const vq of (ri.variantQuantities || [])) {
+          const id = `${vq.variantKey || ''}|${(vq.variantLabel || '').toLowerCase()}`;
+          if (seen.has(id)) continue;
+          seen.add(id);
+          variants.push({ variantKey: vq.variantKey, variantLabel: vq.variantLabel });
+        }
+      }
+      if (variants.length === 0) {
+        // No resolvable descriptors → treat as a non-variant recipe (fallback).
+        maxServable = computeMaxServable(r.ingredients, ingMap);
+      } else {
+        maxServable = variants.some((v) => computeMaxServable(r.ingredients, ingMap, v) > 0) ? 1 : 0;
+      }
     } else {
       maxServable = computeMaxServable(r.ingredients, ingMap);
     }
