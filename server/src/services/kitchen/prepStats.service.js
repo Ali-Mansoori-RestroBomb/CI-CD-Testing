@@ -1,4 +1,4 @@
-import { updateRunningAvg, distributeActualToItems } from './prepMath.js';
+import { updateRunningAvg, distributeActualToItems, clampPerUnitSec, MAX_ORDER_PREP_SEC } from './prepMath.js';
 
 /**
  * Injectable rolling prep-time stats with an in-memory per-process cache.
@@ -34,7 +34,8 @@ export function createPrepStats({ load, persist }) {
   }
 
   async function recordOrderCompletion(restaurantId, order, actualSec, seedSecFor) {
-    if (!(actualSec > 0)) return;
+    // Skip non-positive and stale/abandoned orders (>2h preparing→ready is not real prep).
+    if (!(actualSec > 0) || actualSec > MAX_ORDER_PREP_SEC) return;
     const rid = String(restaurantId);
     const map = await ensure(rid);
     const seed = (id) => {
@@ -43,8 +44,10 @@ export function createPrepStats({ load, persist }) {
     };
     const samples = distributeActualToItems(order.items, actualSec, seed);
     for (const [menuItemId, perUnit] of samples) {
-      const prev = map.get(menuItemId) || { avgPrepSec: perUnit, sampleCount: 0 };
-      const next = updateRunningAvg(prev.avgPrepSec, prev.sampleCount, perUnit);
+      const clamped = clampPerUnitSec(perUnit);
+      if (!(clamped > 0)) continue;
+      const prev = map.get(menuItemId) || { avgPrepSec: clamped, sampleCount: 0 };
+      const next = updateRunningAvg(prev.avgPrepSec, prev.sampleCount, clamped);
       map.set(menuItemId, next);
       await persist(rid, menuItemId, next);
     }

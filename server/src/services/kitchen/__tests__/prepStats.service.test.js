@@ -45,6 +45,22 @@ describe('createPrepStats', () => {
     assert.equal(counts('a'), 0);
   });
 
+  it('skips stale/abandoned orders (>2h preparing→ready)', async () => {
+    const store = fakeStore();
+    const stats = createPrepStats(store);
+    await stats.recordOrderCompletion('r1', { items: [{ menuItemId: 'a', quantity: 1 }] }, 9000, () => 200); // >7200
+    const counts = await stats.getSampleCounts('r1');
+    assert.equal(counts('a'), 0);
+  });
+
+  it('clamps a per-unit sample to <=30 min', async () => {
+    const store = fakeStore();
+    const stats = createPrepStats(store);
+    await stats.recordOrderCompletion('r1', { items: [{ menuItemId: 'a', quantity: 1 }] }, 3000, () => 200); // per-unit 3000 -> clamp 1800
+    const sec = await stats.getPrepSecMap('r1', () => 600);
+    assert.equal(sec('a'), 1800);
+  });
+
   it('loads each restaurant only once under concurrent first access', async () => {
     let loadCalls = 0;
     const stats = createPrepStats({

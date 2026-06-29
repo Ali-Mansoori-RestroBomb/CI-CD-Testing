@@ -1,5 +1,16 @@
 /** Pure prep-time math — no I/O. */
 
+// Outlier guards so stale/abandoned historical orders don't poison the learned averages.
+export const MAX_ORDER_PREP_SEC = 7200; // >2h preparing→ready = abandoned, not real prep; skip the sample
+export const PER_UNIT_PREP_CAP = 1800;  // clamp any single-unit learned sample to <=30 min
+
+/** Clamp a per-unit prep sample into a sane range (0, PER_UNIT_PREP_CAP]. */
+export function clampPerUnitSec(sec) {
+  const n = Number(sec);
+  if (!(n > 0)) return 0;
+  return Math.min(n, PER_UNIT_PREP_CAP);
+}
+
 export function updateRunningAvg(prevAvg, prevCount, sampleSec) {
   const n = prevCount + 1;
   return { avgPrepSec: (Number(prevAvg) * prevCount + Number(sampleSec)) / n, sampleCount: n };
