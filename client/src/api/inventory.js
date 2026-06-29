@@ -66,3 +66,19 @@ export const updatePackagingRule = (rid, id, body) =>
  */
 export const deletePackagingRule = (rid, id) =>
   axios.delete(`/restaurants/${rid}/inventory/packaging-rules/${id}`);
+
+// ── Auto stock-link (base menu items) ─────────────────────────────────────────
+export const getStockLinkSuggestions = (rid) =>
+  axios.get(`/restaurants/${rid}/inventory/stock-link-suggestions`);
+export const saveStockLinks = (rid, links) =>
+  axios.post(`/restaurants/${rid}/inventory/stock-links`, { links });
+export const removeStockLink = (rid, menuItemId) =>
+  axios.delete(`/restaurants/${rid}/inventory/stock-links/${menuItemId}`);
+
+// ── Auto stock-link (add-ons / modifier options) ──────────────────────────────
+export const getAddonLinkSuggestions = (rid) =>
+  axios.get(`/restaurants/${rid}/inventory/addon-link-suggestions`);
+export const saveAddonLinks = (rid, links) =>
+  axios.post(`/restaurants/${rid}/inventory/addon-links`, { links });
+export const removeAddonLink = (rid, label) =>
+  axios.delete(`/restaurants/${rid}/inventory/addon-links/${encodeURIComponent(label)}`);

@@ -5,6 +5,7 @@ import Ingredient from '../models/Ingredient.js';
 import { updateIngredientStock } from './stockMutator.service.js';
 import { toBaseQuantity } from '../utils/unitConvert.js';
 import { resolveLineQuantity } from '../utils/resolveLineQuantity.js';
+import { resolveStockLinkPieces } from '../utils/resolveStockLinkPieces.js';
 
 /**
  * Deduct ingredient stock from recipes and from preparation-linked modifier options when an order is placed.
@@ -85,18 +86,9 @@ export async function deductRecipeStock(orderItems, restaurantId, options = {}) 
             if (!sl?.ingredientId) continue;
             const slIngId = sl.ingredientId.toString();
             const ingUnit = linkedIngUnitById[slIngId];
-            // Treat stockLink like a one-line recipe: resolve variant quantity then convert units.
-            const slLine = {
-              quantity: sl.quantityPerSale ?? 1,
-              unit: sl.unit,
-              variantQuantities: sl.variantQuantities,
-            };
-            const rawQty = resolveLineQuantity(slLine, orderVariant);
-            const baseQty = toBaseQuantity(rawQty, sl.unit, ingUnit);
-            const deduction = baseQty * qty;
-            if (deduction > 0) {
-              recipeInc.set(slIngId, (recipeInc.get(slIngId) || 0) + deduction);
-            }
+            const perSale = resolveStockLinkPieces(sl, ingUnit, orderVariant);
+            const deduction = perSale * qty;
+            if (deduction > 0) recipeInc.set(slIngId, (recipeInc.get(slIngId) || 0) + deduction);
           }
         }
       }
@@ -111,6 +103,7 @@ export async function deductRecipeStock(orderItems, restaurantId, options = {}) 
       }
 
       const prepIdSet = new Set();
+      const addonIngIdSet = new Set();
       const orderItemsWithMenuId = orderItems.filter((oi) => oi.menuItemId);
       for (const oi of orderItemsWithMenuId) {
         const mi = menuMap[oi.menuItemId?.toString?.() || String(oi.menuItemId)];
@@ -119,6 +112,7 @@ export async function deductRecipeStock(orderItems, restaurantId, options = {}) 
           const grp = mi.modifierGroups.find((g) => g.id === sm.modifierGroupId);
           const opt = grp?.options?.find((o) => o.id === sm.optionId);
           if (opt?.preparationId) prepIdSet.add(String(opt.preparationId));
+          if (opt?.ingredientLink?.ingredientId) addonIngIdSet.add(String(opt.ingredientLink.ingredientId));
         }
       }
 
@@ -128,9 +122,10 @@ export async function deductRecipeStock(orderItems, restaurantId, options = {}) 
       const prepMap = Object.fromEntries(prepDocs.map((p) => [p._id.toString(), p]));
 
       // Build prep ingredient unit map for unit conversion.
-      const allPrepIngIds = [...new Set(
-        Object.values(prepMap).flatMap((p) => (p.ingredients || []).map((ri) => ri.ingredientId.toString())),
-      )];
+      const allPrepIngIds = [...new Set([
+        ...Object.values(prepMap).flatMap((p) => (p.ingredients || []).map((ri) => ri.ingredientId.toString())),
+        ...addonIngIdSet,
+      ])];
       const prepIngUnitDocs = allPrepIngIds.length
         ? await Ingredient.find({ _id: { $in: allPrepIngIds }, restaurantId }).select('_id unit').lean()
         : [];
@@ -143,16 +138,24 @@ export async function deductRecipeStock(orderItems, restaurantId, options = {}) 
         for (const sm of orderItem.selectedModifiers) {
           const grp = mi.modifierGroups.find((g) => g.id === sm.modifierGroupId);
           const opt = grp?.options?.find((o) => o.id === sm.optionId);
-          if (!opt?.preparationId) continue;
-          const prep = prepMap[String(opt.preparationId)];
-          if (!prep?.ingredients?.length) continue;
-          const y = prep.yield || 1;
-          for (const ri of prep.ingredients) {
-            const id = ri.ingredientId.toString();
-            const rawQty = resolveLineQuantity(ri, {});
-            const baseQty = toBaseQuantity(rawQty, ri.unit, prepIngUnitById[id]);
-            const deduction = (baseQty * qty) / y;
-            prepInc.set(id, (prepInc.get(id) || 0) + deduction);
+          if (!opt) continue;
+          // Preparation-linked add-on (a made sub-recipe with its own BOM).
+          const prep = opt.preparationId ? prepMap[String(opt.preparationId)] : null;
+          if (prep?.ingredients?.length) {
+            const y = prep.yield || 1;
+            for (const ri of prep.ingredients) {
+              const id = ri.ingredientId.toString();
+              const rawQty = resolveLineQuantity(ri, {});
+              const baseQty = toBaseQuantity(rawQty, ri.unit, prepIngUnitById[id]);
+              prepInc.set(id, (prepInc.get(id) || 0) + (baseQty * qty) / y);
+            }
+          }
+          // Direct ingredient-linked add-on (Extra Cheese -> 30g Cheese), independent of the recipe.
+          if (opt.ingredientLink?.ingredientId) {
+            const id = String(opt.ingredientLink.ingredientId);
+            const baseQty = toBaseQuantity(opt.ingredientLink.quantity, opt.ingredientLink.unit, prepIngUnitById[id]);
+            const d = baseQty * qty;
+            if (d > 0) prepInc.set(id, (prepInc.get(id) || 0) + d);
           }
         }
       }
@@ -270,17 +273,9 @@ export async function restoreRecipeStock(orderItems, restaurantId, options = {})
             if (!sl?.ingredientId) continue;
             const slIngId = sl.ingredientId.toString();
             const ingUnit = linkedIngUnitById[slIngId];
-            const slLine = {
-              quantity: sl.quantityPerSale ?? 1,
-              unit: sl.unit,
-              variantQuantities: sl.variantQuantities,
-            };
-            const rawQty = resolveLineQuantity(slLine, orderVariant);
-            const baseQty = toBaseQuantity(rawQty, sl.unit, ingUnit);
-            const restoration = baseQty * qty;
-            if (restoration > 0) {
-              recipeInc.set(slIngId, (recipeInc.get(slIngId) || 0) + restoration);
-            }
+            const perSale = resolveStockLinkPieces(sl, ingUnit, orderVariant);
+            const restoration = perSale * qty;
+            if (restoration > 0) recipeInc.set(slIngId, (recipeInc.get(slIngId) || 0) + restoration);
           }
         }
       }
@@ -295,6 +290,7 @@ export async function restoreRecipeStock(orderItems, restaurantId, options = {})
       }
 
       const prepIdSet = new Set();
+      const addonIngIdSet = new Set();
       const orderItemsWithMenuId = orderItems.filter((oi) => oi.menuItemId);
       for (const oi of orderItemsWithMenuId) {
         const mi = menuMap[oi.menuItemId?.toString?.() || String(oi.menuItemId)];
@@ -303,6 +299,7 @@ export async function restoreRecipeStock(orderItems, restaurantId, options = {})
           const grp = mi.modifierGroups.find((g) => g.id === sm.modifierGroupId);
           const opt = grp?.options?.find((o) => o.id === sm.optionId);
           if (opt?.preparationId) prepIdSet.add(String(opt.preparationId));
+          if (opt?.ingredientLink?.ingredientId) addonIngIdSet.add(String(opt.ingredientLink.ingredientId));
         }
       }
 
@@ -312,9 +309,10 @@ export async function restoreRecipeStock(orderItems, restaurantId, options = {})
       const prepMap = Object.fromEntries(prepDocs.map((p) => [p._id.toString(), p]));
 
       // Build prep ingredient unit map for unit conversion.
-      const allPrepIngIds = [...new Set(
-        Object.values(prepMap).flatMap((p) => (p.ingredients || []).map((ri) => ri.ingredientId.toString())),
-      )];
+      const allPrepIngIds = [...new Set([
+        ...Object.values(prepMap).flatMap((p) => (p.ingredients || []).map((ri) => ri.ingredientId.toString())),
+        ...addonIngIdSet,
+      ])];
       const prepIngUnitDocs = allPrepIngIds.length
         ? await Ingredient.find({ _id: { $in: allPrepIngIds }, restaurantId }).select('_id unit').lean()
         : [];
@@ -327,16 +325,22 @@ export async function restoreRecipeStock(orderItems, restaurantId, options = {})
         for (const sm of orderItem.selectedModifiers) {
           const grp = mi.modifierGroups.find((g) => g.id === sm.modifierGroupId);
           const opt = grp?.options?.find((o) => o.id === sm.optionId);
-          if (!opt?.preparationId) continue;
-          const prep = prepMap[String(opt.preparationId)];
-          if (!prep?.ingredients?.length) continue;
-          const y = prep.yield || 1;
-          for (const ri of prep.ingredients) {
-            const id = ri.ingredientId.toString();
-            const rawQty = resolveLineQuantity(ri, {});
-            const baseQty = toBaseQuantity(rawQty, ri.unit, prepIngUnitById[id]);
-            const restoration = (baseQty * qty) / y;
-            prepInc.set(id, (prepInc.get(id) || 0) + restoration);
+          if (!opt) continue;
+          const prep = opt.preparationId ? prepMap[String(opt.preparationId)] : null;
+          if (prep?.ingredients?.length) {
+            const y = prep.yield || 1;
+            for (const ri of prep.ingredients) {
+              const id = ri.ingredientId.toString();
+              const rawQty = resolveLineQuantity(ri, {});
+              const baseQty = toBaseQuantity(rawQty, ri.unit, prepIngUnitById[id]);
+              prepInc.set(id, (prepInc.get(id) || 0) + (baseQty * qty) / y);
+            }
+          }
+          if (opt.ingredientLink?.ingredientId) {
+            const id = String(opt.ingredientLink.ingredientId);
+            const baseQty = toBaseQuantity(opt.ingredientLink.quantity, opt.ingredientLink.unit, prepIngUnitById[id]);
+            const r = baseQty * qty;
+            if (r > 0) prepInc.set(id, (prepInc.get(id) || 0) + r);
           }
         }
       }

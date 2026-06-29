@@ -157,26 +157,23 @@ describe('RecipesMixes — unit editor', () => {
     expect(payload.ingredients[0].unit).toBe('g');
   });
 
-  it('shows per-variant qty inputs inside ingredient rows when menu item has priceVariants', async () => {
+  it('is BOM-only: no per-variant inputs and no "Draws from stock" picker', async () => {
     render(<RecipesMixes />);
     await waitFor(() => screen.getByRole('button', { name: /add recipe/i }));
 
     fireEvent.click(screen.getByRole('button', { name: /add recipe/i }));
     await waitFor(() => screen.getByRole('combobox', { name: /menu item/i }));
 
-    // select menu item WITH priceVariants
+    // select a menu item WITH priceVariants
     fireEvent.change(screen.getByRole('combobox', { name: /menu item/i }), {
       target: { value: 'mi-variants' },
     });
-
-    // add an ingredient row — variant qty inputs appear per-line
     fireEvent.click(screen.getByRole('button', { name: /add row/i }));
 
-    // per-variant qty inputs should appear inside the ingredient row
-    await waitFor(() => {
-      expect(screen.getByRole('spinbutton', { name: /qty for half \(row 0\)/i })).toBeDefined();
-      expect(screen.getByRole('spinbutton', { name: /qty for full \(row 0\)/i })).toBeDefined();
-    });
+    // Per-variant amounts + stock-link moved to the Link-to-stock screen — gone here.
+    expect(screen.queryByRole('spinbutton', { name: /qty for half/i })).toBeNull();
+    expect(screen.queryByText(/draws from stock/i)).toBeNull();
+    expect(screen.queryByText(/qty per variant/i)).toBeNull();
   });
 
   it('editing an existing recipe preserves saved unit:kg in the PUT payload', async () => {
@@ -242,57 +239,31 @@ describe('RecipesMixes — unit editor', () => {
     expect(unitSelect.value).toBe('kg');
   });
 
-  it('saving sends per-ingredient variantQuantities in the correct schema shape', async () => {
+  it('saving sends a BOM-only ingredient payload (ingredientId, quantity, unit)', async () => {
     render(<RecipesMixes />);
     await waitFor(() => screen.getByRole('button', { name: /add recipe/i }));
 
     fireEvent.click(screen.getByRole('button', { name: /add recipe/i }));
     await waitFor(() => screen.getByRole('combobox', { name: /menu item/i }));
-
-    // select menu item with priceVariants
     fireEvent.change(screen.getByRole('combobox', { name: /menu item/i }), {
       target: { value: 'mi-variants' },
     });
 
-    // add ingredient row
     fireEvent.click(screen.getByRole('button', { name: /add row/i }));
     await waitFor(() => screen.getAllByRole('combobox').length > 1);
-
-    // select the kg ingredient
     const combos = screen.getAllByRole('combobox');
     fireEvent.change(combos[combos.length - 1], { target: { value: 'ing-kg' } });
-
-    // set base qty
     await waitFor(() => screen.getAllByPlaceholderText(/qty/i));
     fireEvent.change(screen.getAllByPlaceholderText(/qty/i)[0], { target: { value: '100' } });
 
-    // fill per-variant quantities inside the ingredient row
-    await waitFor(() => screen.getByRole('spinbutton', { name: /qty for half \(row 0\)/i }));
-    fireEvent.change(screen.getByRole('spinbutton', { name: /qty for half \(row 0\)/i }), {
-      target: { value: '50' },
-    });
-    fireEvent.change(screen.getByRole('spinbutton', { name: /qty for full \(row 0\)/i }), {
-      target: { value: '100' },
-    });
-
-    // submit
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /save recipe/i }));
     });
 
     await waitFor(() => expect(mockAxiosPost).toHaveBeenCalled());
     const [, payload] = mockAxiosPost.mock.calls[0];
-    // variantQuantities are now per ingredient line, not at the recipe level
-    expect(payload.ingredients[0].variantQuantities).toBeDefined();
-    expect(payload.ingredients[0].variantQuantities[0]).toMatchObject({
-      variantKey: 'half',
-      variantLabel: 'Half',
-      quantity: 50,
-    });
-    expect(payload.ingredients[0].variantQuantities[1]).toMatchObject({
-      variantKey: 'full',
-      variantLabel: 'Full',
-      quantity: 100,
-    });
+    expect(payload.ingredients[0]).toMatchObject({ ingredientId: 'ing-kg', quantity: 100 });
+    // No per-variant amounts authored here anymore (moved to Link-to-stock).
+    expect(payload.ingredients[0].variantQuantities).toBeUndefined();
   });
 });

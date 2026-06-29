@@ -47,6 +47,10 @@ let dummyIngId; // sanity-check ingredient for "no deduction" test
 let dualIngId;
 let dualMenuItemId;
 
+// Task 1: piece auto-parse stockLink fixtures (no variantQuantities — relies on label parsing)
+let autoParseIngId;
+let autoParseMenuItemId;
+
 describe('deductRecipeStock — variant + unit conversion', () => {
   before(async () => {
     mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
@@ -213,6 +217,21 @@ describe('deductRecipeStock — variant + unit conversion', () => {
         unit: 'piece',
       }],
     });
+
+    // ── Task 1: piece auto-parse stockLink fixtures ────────────────────────────
+    // Ingredient: DimPack (piece unit, stock 100). No variantQuantities on the stockLink —
+    // piece count must be inferred from the variantLabel via PIECE_LABEL auto-parse.
+    const autoParseIng = await Ingredient.create({
+      restaurantId, name: 'DimPack', unit: 'piece', currentStock: 100,
+    });
+    autoParseIngId = autoParseIng._id;
+
+    const autoParseItem = await MenuItem.create({
+      restaurantId, name: 'DimPack Bao', price: 90, category: 'Beverages',
+      stockLink: { ingredientId: autoParseIngId, quantityPerSale: 1 },
+    });
+    autoParseMenuItemId = autoParseItem._id;
+    // No Recipe for this item; stockLink deduction path applies.
   });
 
   after(async () => {
@@ -358,6 +377,52 @@ describe('deductRecipeStock — variant + unit conversion', () => {
     assert.equal(ing.currentStock, 100, 'restore adds back 3 once (not 6) → 97 + 3 = 100');
   });
 
+  // ── Task 1: piece auto-parse (resolveStockLinkPieces) integration tests ─────
+
+  it('piece auto-parse: "4pc" label deducts 4 pieces per unit sold (×qty)', async () => {
+    // autoParseIng starts at 100; order qty=2 × "4pc" → 2 × 4 = 8 deducted
+    await deductRecipeStock(
+      [{ menuItemId: autoParseMenuItemId, quantity: 2, variantLabel: '4pc' }],
+      restaurantId,
+      {},
+    );
+    const ing = await Ingredient.findById(autoParseIngId);
+    assert.equal(ing.currentStock, 92, '2 × 4pc = 8 deducted → 100 - 8 = 92');
+  });
+
+  it('piece auto-parse: "6pc" label deducts 6 pieces', async () => {
+    // autoParseIng is now 92; order 1 × "6pc" → 6 deducted
+    await deductRecipeStock(
+      [{ menuItemId: autoParseMenuItemId, quantity: 1, variantLabel: '6pc' }],
+      restaurantId,
+      {},
+    );
+    const ing = await Ingredient.findById(autoParseIngId);
+    assert.equal(ing.currentStock, 86, '6 deducted → 92 - 6 = 86');
+  });
+
+  it('piece auto-parse: no variant → quantityPerSale (1)', async () => {
+    // autoParseIng is now 86; order 1 with no variant → quantityPerSale=1
+    await deductRecipeStock(
+      [{ menuItemId: autoParseMenuItemId, quantity: 1 }],
+      restaurantId,
+      {},
+    );
+    const ing = await Ingredient.findById(autoParseIngId);
+    assert.equal(ing.currentStock, 85, 'quantityPerSale=1 deducted → 86 - 1 = 85');
+  });
+
+  it('piece auto-parse: "500ml" label falls back to quantityPerSale (NOT 500)', async () => {
+    // autoParseIng is now 85; order 1 × "500ml" → must NOT auto-parse 500, only deduct quantityPerSale=1
+    await deductRecipeStock(
+      [{ menuItemId: autoParseMenuItemId, quantity: 1, variantLabel: '500ml' }],
+      restaurantId,
+      {},
+    );
+    const ing = await Ingredient.findById(autoParseIngId);
+    assert.equal(ing.currentStock, 84, '500ml must not parse as 500 pieces → only 1 deducted: 85 - 1 = 84');
+  });
+
   it('empty-recipe guard: item with an EMPTY recipe + stockLink still deducts via stockLink', async () => {
     // Regression: a recipe DOC with no ingredient lines must NOT suppress the stockLink.
     // (The old guard skipped the stockLink whenever any recipe doc existed, so a beverage
@@ -374,5 +439,33 @@ describe('deductRecipeStock — variant + unit conversion', () => {
     await deductRecipeStock([{ menuItemId: bevItem._id, quantity: 2 }], restaurantId, {});
     const ing = await Ingredient.findById(bevIng._id);
     assert.equal(ing.currentStock, 48, 'stockLink deducts 2 despite the empty recipe → 50 - 2 = 48');
+  });
+
+  it('add-on ingredientLink deducts directly even when cheese is NOT in the recipe', async () => {
+    const cheese = await Ingredient.create({ restaurantId, name: 'Mod Cheese', unit: 'kg', currentStock: 5 });
+    const burger = await MenuItem.create({
+      restaurantId, name: 'Plain Burger', price: 100, category: 'Main',
+      modifierGroups: [{
+        id: 'g1', name: 'Add-ons', options: [
+          { id: 'o1', label: 'Extra Cheese', ingredientLink: { ingredientId: cheese._id, quantity: 30, unit: 'g' } },
+          { id: 'o2', label: 'No Onion' }, // no link → deducts nothing
+        ],
+      }],
+    });
+    // No recipe for the burger; cheese is only on the add-on.
+    await deductRecipeStock(
+      [{ menuItemId: burger._id, quantity: 2, selectedModifiers: [{ modifierGroupId: 'g1', optionId: 'o1' }] }],
+      restaurantId, {},
+    );
+    const after = await Ingredient.findById(cheese._id);
+    assert.equal(Number(after.currentStock.toFixed(3)), 4.94, '30g × 2 = 60g = 0.06kg → 5 - 0.06 = 4.94');
+
+    // restore puts it back
+    await restoreRecipeStock(
+      [{ menuItemId: burger._id, quantity: 2, selectedModifiers: [{ modifierGroupId: 'g1', optionId: 'o1' }] }],
+      restaurantId, {},
+    );
+    const restored = await Ingredient.findById(cheese._id);
+    assert.equal(Number(restored.currentStock.toFixed(3)), 5, 'restore adds back 0.06 → 5');
   });
 });
