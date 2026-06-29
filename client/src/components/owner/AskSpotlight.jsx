@@ -32,7 +32,7 @@ const DEFAULT_CONTEXT = {
   suggestions: ['Top sellers this week', 'Revenue today', 'Any bad reviews?'],
 };
 
-export default function AskSpotlight({ onAsk }) {
+export default function AskSpotlight({ onAsk, rightSlot }) {
   const [focused, setFocused] = useState(false);
   const [inputValue, setInputValue] = useState('');
   const wrapperRef = useRef(null);
@@ -74,7 +74,8 @@ export default function AskSpotlight({ onAsk }) {
       ref={wrapperRef}
       className="font-chat relative z-20 border-b border-zinc-200/80 bg-white/90 px-4 py-2.5 backdrop-blur-sm"
     >
-      <form onSubmit={handleSubmit}>
+      <div className="flex items-center gap-3">
+      <form onSubmit={handleSubmit} className="min-w-0 flex-1">
         <div className="mx-auto flex max-w-4xl items-center gap-2.5 rounded-2xl border border-zinc-200/90 bg-zinc-50/60 px-3 py-2 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-all focus-within:border-zinc-300 focus-within:bg-white focus-within:shadow-md focus-within:ring-2 focus-within:ring-zinc-900/5">
           <span
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-primary-500 to-primary-600 text-[10px] font-bold text-white shadow-sm"
@@ -102,6 +103,8 @@ export default function AskSpotlight({ onAsk }) {
           )}
         </div>
       </form>
+        {rightSlot && <div className="shrink-0">{rightSlot}</div>}
+      </div>
 
       {focused && filtered.length > 0 && (
         <div className="absolute left-4 right-4 top-full z-30 mx-auto mt-1.5 max-h-48 max-w-4xl overflow-y-auto rounded-2xl border border-zinc-200/90 bg-white py-1 shadow-lg ring-1 ring-black/5">

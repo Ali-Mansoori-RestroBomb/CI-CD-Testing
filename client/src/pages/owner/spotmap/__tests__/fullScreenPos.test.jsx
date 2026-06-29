@@ -4,6 +4,15 @@ import { render, screen, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 
+// SpotMapPage now uses useSearchParams. The FullScreenPos tests wrap with
+// MemoryRouter so they get a real router context; the bare <SpotMapPage />
+// tests at the bottom do not, so we stub useSearchParams here. Spreading the
+// real module keeps MemoryRouter / Routes / Route fully functional.
+vi.mock('react-router-dom', async (orig) => {
+  const actual = await orig();
+  return { ...actual, useSearchParams: () => [new URLSearchParams(), vi.fn()] };
+});
+
 // ── Mutable auth user ──────────────────────────────────────────────────────
 let mockUser = { restaurantId: 'r1', role: 'owner' };
 vi.mock('../../../../store/authStore.js', () => ({

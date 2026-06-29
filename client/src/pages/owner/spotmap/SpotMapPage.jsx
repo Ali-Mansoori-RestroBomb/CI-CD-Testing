@@ -11,6 +11,7 @@
 //   - fastOrderMode threaded from useRestaurant()
 
 import { useState, useEffect, useRef, useLayoutEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
@@ -98,6 +99,27 @@ export default function SpotMapPage({ fullscreen = false }) {
   const [addSpotOpen, setAddSpotOpen] = useState(false);
   const [parkedOpen, setParkedOpen] = useState(false);
   const [resumedCart, setResumedCart] = useState(null); // cart to resume in OrderScreen
+
+  // Highlight a spot from a notification deep-link (?highlight=<tableNumber>).
+  // Consumed once when tables finish loading; param is removed from URL so a
+  // manual refresh doesn't re-highlight.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [highlightTableNumber, setHighlightTableNumber] = useState(null);
+
+  useEffect(() => {
+    const tn = searchParams.get('highlight');
+    if (!tn || loading) return;
+    setHighlightTableNumber(tn);
+    // Remove from URL (replace so the back button doesn't re-highlight)
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('highlight');
+      return next;
+    }, { replace: true });
+    // Transient: clear the highlight after 4 s
+    const timer = setTimeout(() => setHighlightTableNumber(null), 4000);
+    return () => clearTimeout(timer);
+  }, [searchParams, loading, setSearchParams]);
 
   // Fill the viewport (handles the AI bar / banners / page padding above this page)
   const [fillRef, fillH] = useFillHeight();
@@ -311,6 +333,7 @@ export default function SpotMapPage({ fullscreen = false }) {
             onAddSpot={() => setAddSpotOpen(true)}
             onOpenParked={() => setParkedOpen(true)}
             onDeleteSpot={handleDeleteSpot}
+            highlightTableNumber={highlightTableNumber}
           />
         )}
       </div>

@@ -30,17 +30,69 @@ function severityDotClass(severity) {
 }
 
 /**
+ * Resolves where clicking a notification should navigate.
+ *
+ * bill_asked / waiter_call are checked first (before the stored deepLink) so
+ * the spotMapOrdering flag governs the route even for older notifications
+ * whose stored deepLink might still say '/table-map'.
+ *
+ * For all other types: prefers stored deepLink, then refType/refId, then the
+ * notification type — so notifications created before deepLinks existed still
+ * route correctly.
+ *
+ * @param {object} item
+ * @param {{ spotMapOrdering?: boolean }} opts
+ * @returns {string|null} a router path, or null when nothing sensible to open.
+ */
+export function routeForNotification(item, { spotMapOrdering = false } = {}) {
+  if (!item) return null;
+  // Flag-aware routing for bill/waiter — runs before deepLink check so the
+  // flag governs even when a stored deepLink says '/table-map'.
+  if (item.type === 'bill_asked' || item.type === 'waiter_call') {
+    const tn = item.meta?.tableNumber;
+    if (spotMapOrdering) {
+      return tn != null ? `/qsr-pos?highlight=${encodeURIComponent(tn)}` : '/qsr-pos';
+    }
+    return '/table-map';
+  }
+  if (item.deepLink) return item.deepLink;
+  switch (item.refType) {
+    case 'order':
+      return item.refId ? `/orders?focus=${item.refId}` : '/orders';
+    case 'session':
+    case 'table':
+      return '/table-map';
+    case 'ingredient':
+      return '/inventory';
+    default:
+      break;
+  }
+  switch (item.type) {
+    case 'low_stock':
+    case 'expiring_stock':
+      return '/inventory';
+    case 'pwa_order':
+    case 'order_punched':
+      return item.refId ? `/orders?focus=${item.refId}` : '/orders';
+    default:
+      return null;
+  }
+}
+
+/**
  * NotificationPanel
  *
  * Dropdown notification feed. Rendered by NotificationBell when open.
  *
  * Props:
- *   items        {Array}    — notification objects from useNotifications
- *   markRead     {Function} — (id) => void
- *   markAllRead  {Function} — () => void
- *   muted        {boolean}  — current mute state
- *   setMuted     {Function} — (bool) => void
- *   onClose      {Function} — called to close the panel
+ *   items            {Array}    — notification objects from useNotifications
+ *   markRead         {Function} — (id) => void
+ *   markAllRead      {Function} — () => void
+ *   muted            {boolean}  — current mute state
+ *   setMuted         {Function} — (bool) => void
+ *   onClose          {Function} — called to close the panel
+ *   spotMapOrdering  {boolean}  — when true, bill/waiter notifications route to
+ *                                 /qsr-pos?highlight=N instead of /table-map
  */
 export default function NotificationPanel({
   items = [],
@@ -49,6 +101,7 @@ export default function NotificationPanel({
   muted,
   setMuted,
   onClose,
+  spotMapOrdering = false,
 }) {
   const navigate = useNavigate();
   const panelRef = useRef(null);
@@ -66,8 +119,9 @@ export default function NotificationPanel({
 
   function handleItemClick(item) {
     markRead(item._id);
-    if (item.deepLink) {
-      navigate(item.deepLink);
+    const route = routeForNotification(item, { spotMapOrdering });
+    if (route) {
+      navigate(route);
       onClose();
     }
   }
