@@ -10,6 +10,7 @@ import MenuItem from '../models/MenuItem.js';
 import Restaurant from '../models/Restaurant.js';
 import { updateIngredientStock } from '../services/stockMutator.service.js';
 import { getIO } from '../sockets/io.js';
+import { stockLinkMatch } from '../utils/stockLinkMatch.js';
 import { computeRecipeCost } from '../utils/recipeCost.js';
 import { toBaseQuantity } from '../utils/unitConvert.js';
 import { resolveLineQuantity } from '../utils/resolveLineQuantity.js';
@@ -1139,6 +1140,93 @@ export async function stockDashboard(req, res, next) {
       lowStockItems: lowStock.map((i) => ({ _id: i._id, name: i.name, currentStock: i.currentStock, minimumStock: i.minimumStock, unit: i.unit })),
       totalStockValue: Math.round(totalValue * 100) / 100,
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ── Auto stock-link: suggestions + link/unlink (base menu items) ──────────────
+
+/**
+ * GET /restaurants/:restaurantId/inventory/stock-link-suggestions
+ * For single-product menu items (NO recipe with ingredient lines), return the
+ * current link + the best ingredient suggestion by name. Recipe-BOM items are excluded.
+ */
+export async function stockLinkSuggestions(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const [items, ingredients, recipes] = await Promise.all([
+      MenuItem.find({ restaurantId }).select('_id name priceVariants stockLink').lean(),
+      Ingredient.find({ restaurantId, isActive: { $ne: false } }).select('_id name unit').lean(),
+      Recipe.find({ restaurantId }).select('menuItemId ingredients').lean(),
+    ]);
+    // Exclude menu items that have a recipe with >=1 ingredient line (BOM items untouched).
+    const withRecipe = new Set(
+      recipes.filter((r) => (r.ingredients || []).length > 0).map((r) => String(r.menuItemId)),
+    );
+    const ingById = Object.fromEntries(ingredients.map((i) => [String(i._id), i]));
+    const rows = items
+      .filter((m) => !withRecipe.has(String(m._id)))
+      .map((m) => {
+        const linkedId = m.stockLink?.ingredientId ? String(m.stockLink.ingredientId) : null;
+        const suggestion = linkedId ? null : stockLinkMatch(m.name, ingredients);
+        const suggestedId = suggestion ? String(suggestion.ingredientId) : null;
+        return {
+          menuItemId: String(m._id),
+          name: m.name,
+          hasVariants: (m.priceVariants || []).length > 0,
+          linkedIngredientId: linkedId,
+          linkedIngredientName: linkedId ? ingById[linkedId]?.name ?? null : null,
+          suggestedIngredientId: suggestedId,
+          suggestedIngredientName: suggestedId ? ingById[suggestedId]?.name ?? null : null,
+          suggestionConfidence: suggestion?.confidence ?? 'none',
+        };
+      });
+    res.json({ items: rows, ingredients });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /restaurants/:restaurantId/inventory/stock-links
+ * Body: { links: [{ menuItemId, ingredientId, quantityPerSale? }] }
+ */
+export async function saveStockLinks(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const links = Array.isArray(req.body?.links) ? req.body.links : [];
+    const ops = links
+      .filter((l) => l.menuItemId && l.ingredientId)
+      .map((l) => ({
+        updateOne: {
+          filter: { _id: l.menuItemId, restaurantId },
+          update: {
+            $set: {
+              stockLink: {
+                ingredientId: l.ingredientId,
+                quantityPerSale: Number(l.quantityPerSale) || 1,
+              },
+            },
+          },
+        },
+      }));
+    if (ops.length) await MenuItem.bulkWrite(ops);
+    res.json({ updated: ops.length });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * DELETE /restaurants/:restaurantId/inventory/stock-links/:menuItemId
+ */
+export async function removeStockLink(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { menuItemId } = req.params;
+    await MenuItem.updateOne({ _id: menuItemId, restaurantId }, { $unset: { stockLink: 1 } });
+    res.json({ ok: true });
   } catch (err) {
     next(err);
   }
