@@ -30,6 +30,41 @@ function severityDotClass(severity) {
 }
 
 /**
+ * Resolves where clicking a notification should navigate. Prefers the stored
+ * deepLink, then falls back to refType/refId, then the notification type — so
+ * notifications created before deepLinks existed still route correctly.
+ * @returns {string|null} a router path, or null when nothing sensible to open.
+ */
+export function routeForNotification(item) {
+  if (!item) return null;
+  if (item.deepLink) return item.deepLink;
+  switch (item.refType) {
+    case 'order':
+      return item.refId ? `/orders?focus=${item.refId}` : '/orders';
+    case 'session':
+    case 'table':
+      return '/table-map';
+    case 'ingredient':
+      return '/inventory';
+    default:
+      break;
+  }
+  switch (item.type) {
+    case 'low_stock':
+    case 'expiring_stock':
+      return '/inventory';
+    case 'pwa_order':
+    case 'order_punched':
+      return item.refId ? `/orders?focus=${item.refId}` : '/orders';
+    case 'bill_asked':
+    case 'waiter_call':
+      return '/table-map';
+    default:
+      return null;
+  }
+}
+
+/**
  * NotificationPanel
  *
  * Dropdown notification feed. Rendered by NotificationBell when open.
@@ -66,8 +101,9 @@ export default function NotificationPanel({
 
   function handleItemClick(item) {
     markRead(item._id);
-    if (item.deepLink) {
-      navigate(item.deepLink);
+    const route = routeForNotification(item);
+    if (route) {
+      navigate(route);
       onClose();
     }
   }
