@@ -15,6 +15,8 @@ import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
 import InventoryTile from './InventoryTile.jsx';
 import { getDashboard } from '../../../api/inventory.js';
+import InventoryAlertBanner from '../../../components/owner/InventoryAlertBanner.jsx';
+import { InventoryOfferSuggestions } from '../InventoryPage.jsx';
 
 // ---------------------------------------------------------------------------
 // Inline SVG icons (no emoji, no external icon lib)
@@ -137,6 +139,7 @@ function formatCurrency(v) {
 export default function InventoryHome() {
   const restaurant = useRestaurant();
   const navigate = useNavigate();
+  const restaurantId = restaurant?._id;
 
   const [dashboard, setDashboard] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -170,6 +173,9 @@ export default function InventoryHome() {
         title="Inventory"
         description={statusLine}
       />
+
+      <InventoryAlertBanner restaurantId={restaurantId} />
+      <InventoryOfferSuggestions restaurantId={restaurantId} />
 
       {/* Group 1: Every day */}
       <section aria-labelledby="group-everyday">
