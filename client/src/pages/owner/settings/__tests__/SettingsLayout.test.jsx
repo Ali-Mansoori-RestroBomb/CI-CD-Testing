@@ -213,7 +213,9 @@ describe('SettingsLayout rail search', () => {
     await user.type(input, 'xxxxxxxxxxx');
 
     expect(screen.getByText('No settings match')).toBeInTheDocument();
-    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    // No category links remain (the mobile "Back" nav control is not a category link)
+    const categoryLinks = screen.queryAllByRole('link').filter((l) => !/back/i.test(l.textContent));
+    expect(categoryLinks).toHaveLength(0);
   });
 
   it('restores all categories when query is cleared', async () => {
