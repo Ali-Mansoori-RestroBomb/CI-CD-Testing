@@ -262,15 +262,74 @@ const OrderSchema = new Schema(
   { timestamps: true }
 );
 
+/**
+ * Compute the next order number for a restaurant by finding the maximum
+ * existing numeric suffix and adding 1.  This is gap-immune: deleting
+ * orders (e.g. cancelled / test) can never cause a collision because we
+ * never use COUNT(*) — we use MAX(suffix) + 1.
+ */
+async function computeNextOrderNumber(restaurantId) {
+  const result = await mongoose.model('Order').aggregate([
+    { $match: { restaurantId, orderNumber: { $regex: /^ORD-\d+$/ } } },
+    {
+      $project: {
+        num: {
+          $toInt: { $arrayElemAt: [{ $split: ['$orderNumber', '-'] }, 1] },
+        },
+      },
+    },
+    { $group: { _id: null, max: { $max: '$num' } } },
+  ]);
+  const next = (result[0]?.max ?? 0) + 1;
+  return `ORD-${String(next).padStart(4, '0')}`;
+}
+
 OrderSchema.pre('save', async function (next) {
   if (this.isNew && !this.orderNumber) {
-    const count = await mongoose.model('Order').countDocuments({
-      restaurantId: this.restaurantId,
-    });
-    this.orderNumber = `ORD-${String(count + 1).padStart(4, '0')}`;
+    this.orderNumber = await computeNextOrderNumber(this.restaurantId);
   }
   next();
 });
+
+/**
+ * Override Model.create() to add a retry loop for E11000 duplicate-key
+ * errors on the orderNumber unique index.
+ *
+ * Why not a post-save error hook?  Mongoose's error-middleware `next()`
+ * only suppresses the error at the OUTERMOST save layer.  When two
+ * concurrent creates both race to the same max+1 value, the first level
+ * of retry works (one collision, one re-try), but deeper nesting (4+
+ * concurrent creates) causes the inner hook's `next()` to not propagate
+ * resolution back through the chain of `await doc.save()` calls — the
+ * caller still sees E11000 even though the document is in the DB.
+ *
+ * The statics.create override avoids that Mongoose internals tangle: on
+ * each retry we create a FRESH document instance (new _id, fresh
+ * Mongoose state) and run through the full pre-save / insert cycle.  The
+ * pre-save hook recomputes max+1 against the (now-higher) maximum, so
+ * every retry races for the next available slot.  With N concurrent
+ * creates, the worst case is N-1 retries for the last one to land.
+ */
+const _baseCreate = mongoose.Model.create;
+OrderSchema.statics.create = async function (...args) {
+  const MAX_RETRIES = 5;
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    try {
+      return await _baseCreate.apply(this, args);
+    } catch (err) {
+      if (
+        attempt < MAX_RETRIES &&
+        err.code === 11000 &&
+        (err.keyPattern?.orderNumber || String(err.message).includes('orderNumber'))
+      ) {
+        // Another concurrent insert claimed this number; the pre-save hook
+        // will recompute max+1 on the next attempt.
+        continue;
+      }
+      throw err;
+    }
+  }
+};
 
 OrderSchema.index({ restaurantId: 1, orderNumber: 1 }, { unique: true });
 OrderSchema.index({ restaurantId: 1, status: 1 });
@@ -279,9 +338,15 @@ OrderSchema.index({ sessionId: 1 });
 OrderSchema.index({ customerId: 1 });
 OrderSchema.index({ 'payment.gatewayOrderId': 1 }, { sparse: true });
 
+// Use partialFilterExpression (not sparse:true) so the unique constraint
+// only covers aggregator orders that actually carry an externalOrderId.
+// With sparse:true the index includes every document where *any* indexed
+// field is present — because restaurantId is always set, that meant every
+// order was indexed and two regular (non-aggregator) orders for the same
+// restaurant would collide on (rid, null, null).
 OrderSchema.index(
   { restaurantId: 1, externalVendor: 1, externalOrderId: 1 },
-  { unique: true, sparse: true }
+  { unique: true, partialFilterExpression: { externalOrderId: { $type: 'string' } } }
 );
 
 OrderSchema.index(
