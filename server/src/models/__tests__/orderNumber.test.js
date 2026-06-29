@@ -79,6 +79,24 @@ describe('Order number generation', () => {
     );
   });
 
+  it('handles 5 concurrent new Order().save() (controller path) with distinct numbers', async () => {
+    // order.controller.js uses `new Order(data); await order.save()` — not
+    // Order.create() — so the retry must live on the instance save method.
+    const rid = new mongoose.Types.ObjectId();
+    const orders = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        new Order({ restaurantId: rid, orderType: 'dine_in', items: [] }).save()
+      )
+    );
+    const nums = orders.map((o) => o.orderNumber);
+    const unique = new Set(nums);
+    assert.equal(
+      unique.size,
+      5,
+      `Expected 5 distinct order numbers but got: ${nums.sort().join(', ')}`
+    );
+  });
+
   it('numbers two restaurants independently, both starting from ORD-0001', async () => {
     const rid1 = new mongoose.Types.ObjectId();
     const rid2 = new mongoose.Types.ObjectId();

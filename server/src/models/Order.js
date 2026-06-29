@@ -292,23 +292,58 @@ OrderSchema.pre('save', async function (next) {
 });
 
 /**
- * Override Model.create() to add a retry loop for E11000 duplicate-key
- * errors on the orderNumber unique index.
+ * Override the instance `save()` to add a retry loop for E11000
+ * duplicate-key errors on the orderNumber unique index.
  *
- * Why not a post-save error hook?  Mongoose's error-middleware `next()`
- * only suppresses the error at the OUTERMOST save layer.  When two
- * concurrent creates both race to the same max+1 value, the first level
- * of retry works (one collision, one re-try), but deeper nesting (4+
- * concurrent creates) causes the inner hook's `next()` to not propagate
- * resolution back through the chain of `await doc.save()` calls — the
- * caller still sees E11000 even though the document is in the DB.
+ * Why override `save` (the document method) rather than `statics.create`
+ * or a post-save error hook?
+ *   - A `statics.create` override only protects `Order.create(...)`.  The
+ *     primary order paths (`order.controller.js`) use
+ *     `new Order(data); await order.save()`, which would bypass it and
+ *     get no retry.  Overriding `save` covers BOTH idioms because
+ *     `Model.create()` internally calls `doc.save()`.
+ *   - A post-save error hook is unreliable here: Mongoose's
+ *     error-middleware `next()` only suppresses the error at the
+ *     outermost save layer, so 3+ concurrent creates still surface
+ *     E11000 to the caller even though the doc landed in the DB.
  *
- * The statics.create override avoids that Mongoose internals tangle: on
- * each retry we create a FRESH document instance (new _id, fresh
- * Mongoose state) and run through the full pre-save / insert cycle.  The
- * pre-save hook recomputes max+1 against the (now-higher) maximum, so
- * every retry races for the next available slot.  With N concurrent
- * creates, the worst case is N-1 retries for the last one to land.
+ * The retry reuses the SAME document instance (callers keep their
+ * reference for post-save work like socket emits / offer bumps): on
+ * collision we clear `orderNumber` so the pre-save hook recomputes
+ * max+1 against the now-higher maximum, then re-run the underlying save.
+ * The insert failed, so the doc is still `isNew` and the next attempt
+ * races for the next free slot.  With N concurrent creates the worst
+ * case is N-1 retries for the last one to land.
+ */
+const _baseSave = mongoose.Model.prototype.save;
+OrderSchema.methods.save = async function (options) {
+  const MAX_RETRIES = 5;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await _baseSave.call(this, options);
+    } catch (err) {
+      const isOrderNumberDup =
+        err?.code === 11000 &&
+        (err.keyPattern?.orderNumber ||
+          String(err.message).includes('orderNumber'));
+      if (isOrderNumberDup && attempt < MAX_RETRIES && this.isNew) {
+        // Another concurrent insert claimed this number; clear it so the
+        // pre-save hook recomputes max+1 on the next attempt.
+        this.orderNumber = undefined;
+        continue;
+      }
+      throw err;
+    }
+  }
+};
+
+/**
+ * Also override the static `create()`.  Mongoose's `Model.create()` uses
+ * an internal insert path that does NOT route through the overridden
+ * instance `save()` above, so the retry has to be duplicated here for the
+ * `Order.create(...)` idiom (e.g. the aggregator webhook + sync paths).
+ * Each retry builds a FRESH document so the pre-save hook recomputes
+ * max+1 against the now-higher maximum.
  */
 const _baseCreate = mongoose.Model.create;
 OrderSchema.statics.create = async function (...args) {
@@ -319,11 +354,10 @@ OrderSchema.statics.create = async function (...args) {
     } catch (err) {
       if (
         attempt < MAX_RETRIES &&
-        err.code === 11000 &&
-        (err.keyPattern?.orderNumber || String(err.message).includes('orderNumber'))
+        err?.code === 11000 &&
+        (err.keyPattern?.orderNumber ||
+          String(err.message).includes('orderNumber'))
       ) {
-        // Another concurrent insert claimed this number; the pre-save hook
-        // will recompute max+1 on the next attempt.
         continue;
       }
       throw err;
