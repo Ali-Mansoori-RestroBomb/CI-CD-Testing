@@ -5,6 +5,18 @@ unit-tested with **zero external dependencies**; the real-time/provider pieces a
 as gaps because they need API keys + a browser mic + the kitchen-noise ASR feasibility
 spike from the spec (`docs/superpowers/specs/2026-06-28-sling-smart-kds-design.md`).
 
+## Chosen provider stack (validated by listening tests)
+- **STT (Hindi/Hinglish): Sarvam** — `providers/sarvam.js`, model `saaras:v3` + `mode=codemix`.
+  Research showed generic APIs (Deepgram/OpenAI ~23–24% Hindi WER) are poor; Sarvam (~5%) and
+  open AI4Bharat Indic Conformer (8.2%) lead. Key in `server/.env` as `SARVAM_API_KEY`.
+- **TTS (callouts): Sarvam Bulbul** — `providers/sarvamTts.js`, model `bulbul:v3`. Self-hosted
+  Piper Hindi mangles English dish names and the en+hi merge is choppy; Bulbul is genuinely
+  code-mixed (Hinglish) in one pass. **Chosen voices (Mumbai-leaning): `rohan` (male, default),
+  `priya` (female).** Config: `SARVAM_TTS_MODEL`, `SARVAM_TTS_SPEAKER`.
+- **Offline fallback TTS: Piper** — `providers/piper.js` (+ `voices/` git-excluded). Free,
+  CPU, on-server; English voice (`en_US-lessac`) for an offline/English-only mode.
+- Smoke test (TTS→STT→grammar round-trip): `node --env-file=.env src/scripts/voice-roundtrip.js "ho gaya"`.
+
 ## Built + tested (this run)
 - **`voiceProvider.js`** — the swappable ASR/TTS seam (`synthesize`, `transcribeStream`) +
   `createMockVoiceProvider` for keyless dev/test.
