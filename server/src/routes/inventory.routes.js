@@ -122,4 +122,9 @@ router.get('/:restaurantId/inventory/stock-link-suggestions', requireOwnerOrMana
 router.post('/:restaurantId/inventory/stock-links', requireOwnerOrManager, requireActivePlan, requireInventory, inv.saveStockLinks);
 router.delete('/:restaurantId/inventory/stock-links/:menuItemId', requireOwnerOrManager, requireActivePlan, requireInventory, inv.removeStockLink);
 
+// Auto stock-link (add-ons / modifier options): suggestions + label-scoped link/unlink
+router.get('/:restaurantId/inventory/addon-link-suggestions', requireOwnerOrManager, requireActivePlan, requireInventory, inv.addonLinkSuggestions);
+router.post('/:restaurantId/inventory/addon-links', requireOwnerOrManager, requireActivePlan, requireInventory, inv.saveAddonLinks);
+router.delete('/:restaurantId/inventory/addon-links/:label', requireOwnerOrManager, requireActivePlan, requireInventory, inv.removeAddonLink);
+
 export default router;

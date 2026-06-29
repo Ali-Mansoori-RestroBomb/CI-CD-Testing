@@ -14,7 +14,10 @@ import Restaurant from '../../models/Restaurant.js';
 import Ingredient from '../../models/Ingredient.js';
 import MenuItem from '../../models/MenuItem.js';
 import Recipe from '../../models/Recipe.js';
-import { stockLinkSuggestions, saveStockLinks, removeStockLink } from '../inventory.controller.js';
+import {
+  stockLinkSuggestions, saveStockLinks, removeStockLink,
+  addonLinkSuggestions, saveAddonLinks, removeAddonLink,
+} from '../inventory.controller.js';
 
 let mongoServer;
 let rid;
@@ -94,4 +97,48 @@ test('removeStockLink clears it', async () => {
   await removeStockLink(reqFor({ menuItemId: wildId.toString() }), res, next);
   const wild = await MenuItem.findById(wildId).lean();
   assert.ok(!wild.stockLink, 'stockLink unset');
+});
+
+// ── add-on (modifier option) links ────────────────────────────────────────────
+let cheeseIngId, burgerAId, burgerBId;
+test('addon: suggestions return distinct labels with name match', async () => {
+  const cheese = await Ingredient.findOne({ restaurantId: rid, name: 'Cheese' }); // created in setup
+  cheeseIngId = cheese._id;
+  await Ingredient.create({ restaurantId: rid, name: 'Ketchup', unit: 'litre', currentStock: 2 });
+  const mods = (extra) => ([{ id: 'g1', name: 'Add-ons', options: [
+    { id: 'o1', label: 'Extra Cheese' }, ...extra,
+  ] }]);
+  const a = await MenuItem.create({ restaurantId: rid, name: 'Burger A', price: 100, category: 'Main', modifierGroups: mods([{ id: 'o2', label: 'Ketchup' }]) });
+  const b = await MenuItem.create({ restaurantId: rid, name: 'Burger B', price: 110, category: 'Main', modifierGroups: mods([]) });
+  burgerAId = a._id; burgerBId = b._id;
+
+  const res = mockRes();
+  await addonLinkSuggestions(reqFor(), res, next);
+  const rows = res.body.items;
+  const cheeseRow = rows.find((r) => r.label === 'Extra Cheese');
+  assert.equal(cheeseRow.count, 2, 'Extra Cheese appears on 2 items');
+  assert.equal(cheeseRow.suggestedIngredientId, cheeseIngId.toString());
+  const ketchupRow = rows.find((r) => r.label === 'Ketchup');
+  assert.equal(ketchupRow.suggestionConfidence, 'exact');
+});
+
+test('addon: saveAddonLinks sets ingredientLink on ALL options with that label', async () => {
+  const res = mockRes();
+  await saveAddonLinks(reqFor({}, { links: [{ optionLabel: 'Extra Cheese', ingredientId: cheeseIngId.toString(), quantity: 30, unit: 'g' }] }), res, next);
+  const a = await MenuItem.findById(burgerAId).lean();
+  const b = await MenuItem.findById(burgerBId).lean();
+  const optA = a.modifierGroups[0].options.find((o) => o.label === 'Extra Cheese');
+  const optB = b.modifierGroups[0].options.find((o) => o.label === 'Extra Cheese');
+  assert.equal(String(optA.ingredientLink.ingredientId), cheeseIngId.toString());
+  assert.equal(optA.ingredientLink.quantity, 30);
+  assert.equal(optA.ingredientLink.unit, 'g');
+  assert.ok(optB.ingredientLink, 'applied to every option with that label');
+});
+
+test('addon: removeAddonLink clears it on all matching options', async () => {
+  const res = mockRes();
+  await removeAddonLink(reqFor({ label: 'Extra Cheese' }), res, next);
+  const a = await MenuItem.findById(burgerAId).lean();
+  const optA = a.modifierGroups[0].options.find((o) => o.label === 'Extra Cheese');
+  assert.ok(!optA.ingredientLink, 'ingredientLink unset');
 });

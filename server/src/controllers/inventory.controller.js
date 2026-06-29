@@ -1231,3 +1231,96 @@ export async function removeStockLink(req, res, next) {
     next(err);
   }
 }
+
+// ── Auto stock-link: add-on (modifier option) suggestions + link/unlink ───────
+
+/**
+ * GET /restaurants/:restaurantId/inventory/addon-link-suggestions
+ * Distinct modifier-option labels across the menu + current ingredientLink + a
+ * name-based ingredient suggestion. Linking is label-scoped (see saveAddonLinks).
+ */
+export async function addonLinkSuggestions(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const [items, ingredients] = await Promise.all([
+      MenuItem.find({ restaurantId, 'modifierGroups.0': { $exists: true } }).select('modifierGroups').lean(),
+      Ingredient.find({ restaurantId, isActive: { $ne: false } }).select('_id name unit').lean(),
+    ]);
+    const ingById = Object.fromEntries(ingredients.map((i) => [String(i._id), i]));
+    // distinct option label → { count, existing link }
+    const byLabel = new Map();
+    for (const m of items) {
+      for (const g of m.modifierGroups || []) {
+        for (const o of g.options || []) {
+          if (!o.label) continue;
+          const cur = byLabel.get(o.label) || { count: 0, link: null };
+          cur.count += 1;
+          if (!cur.link && o.ingredientLink?.ingredientId) cur.link = o.ingredientLink;
+          byLabel.set(o.label, cur);
+        }
+      }
+    }
+    const rows = [...byLabel.entries()].map(([label, { count, link }]) => {
+      const linkedId = link?.ingredientId ? String(link.ingredientId) : null;
+      const suggestion = linkedId ? null : stockLinkMatch(label, ingredients);
+      const suggestedId = suggestion ? String(suggestion.ingredientId) : null;
+      return {
+        label,
+        count,
+        linkedIngredientId: linkedId,
+        linkedIngredientName: linkedId ? ingById[linkedId]?.name ?? null : null,
+        linkedQuantity: link?.quantity ?? null,
+        linkedUnit: link?.unit ?? null,
+        suggestedIngredientId: suggestedId,
+        suggestedIngredientName: suggestedId ? ingById[suggestedId]?.name ?? null : null,
+        suggestionConfidence: suggestion?.confidence ?? 'none',
+      };
+    });
+    res.json({ items: rows, ingredients });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /restaurants/:restaurantId/inventory/addon-links
+ * Body: { links: [{ optionLabel, ingredientId, quantity, unit }] }
+ * Sets ingredientLink on EVERY option with that label across the menu (link once, applies everywhere).
+ */
+export async function saveAddonLinks(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const links = Array.isArray(req.body?.links) ? req.body.links : [];
+    let updated = 0;
+    for (const l of links) {
+      if (!l.optionLabel || !l.ingredientId) continue;
+      const r = await MenuItem.updateMany(
+        { restaurantId, 'modifierGroups.options.label': l.optionLabel },
+        { $set: { 'modifierGroups.$[].options.$[o].ingredientLink': { ingredientId: l.ingredientId, quantity: Number(l.quantity) || 0, unit: l.unit } } },
+        { arrayFilters: [{ 'o.label': l.optionLabel }] },
+      );
+      updated += r.modifiedCount || 0;
+    }
+    res.json({ updated });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * DELETE /restaurants/:restaurantId/inventory/addon-links/:label
+ */
+export async function removeAddonLink(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const label = req.params.label;
+    await MenuItem.updateMany(
+      { restaurantId, 'modifierGroups.options.label': label },
+      { $unset: { 'modifierGroups.$[].options.$[o].ingredientLink': '' } },
+      { arrayFilters: [{ 'o.label': label }] },
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
