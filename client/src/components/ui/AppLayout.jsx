@@ -203,7 +203,7 @@ function IconExpandRight() {
   );
 }
 
-export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'RestroBomb', userEmail, planLabel, agentStatusPill, headerRight, ticker }) {
+export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'RestroBomb', userEmail, planLabel, agentStatusPill, headerRight, ticker, topBar }) {
   const logout = useAuthStore((s) => s.logout);
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -499,7 +499,9 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
 
       {/* Main content */}
       <main className={`flex-1 overflow-auto transition-[padding] duration-200 ease-in-out motion-reduce:transition-none ${sidebarCollapsed ? 'md:pl-16' : 'md:pl-64'}`}>
-        {/* Urgent notification strip — full-width, rendered above page content */}
+        {/* Top bar (Ask bar) — sticky inside the offset main so it never slides under the sidebar */}
+        {topBar}
+        {/* Urgent notification strip — rendered above page content */}
         {ticker}
         <div className="p-6 md:p-8">
           <button

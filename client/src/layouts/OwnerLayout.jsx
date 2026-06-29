@@ -199,19 +199,14 @@ export default function OwnerLayout() {
         <RestaurantProvider restaurant={restaurant} refetchRestaurant={refetchRestaurant}>
           {restaurant && <PlanExpiryBanner restaurant={restaurant} />}
           {restaurant && <PrinterModeMigrationBanner restaurant={restaurant} />}
-          {restaurant &&
-            (role === 'owner' || role === 'manager') &&
-            hasPlanFeature(restaurant, 'brainAsk') && (
-              <>
-                <AskSpotlight onAsk={handleAskFromSpotlight} rightSlot={bellEl} />
-                <AskPanel
-                  restaurantId={restaurant._id}
-                  isOpen={askOpen}
-                  onClose={closeAskPanel}
-                  initialQuestion={askInitialQuestion}
-                />
-              </>
-            )}
+          {askBarShown && (
+            <AskPanel
+              restaurantId={restaurant._id}
+              isOpen={askOpen}
+              onClose={closeAskPanel}
+              initialQuestion={askInitialQuestion}
+            />
+          )}
           <PushNotificationPrompt />
           <AppLayout
             sidebarGroups={sidebarGroups}
@@ -220,6 +215,7 @@ export default function OwnerLayout() {
             planLabel={planLabel}
             agentStatusPill={<AgentStatusPill printerType={restaurant?.settings?.printerType} />}
             headerRight={askBarShown ? null : bellEl}
+            topBar={askBarShown ? <AskSpotlight onAsk={handleAskFromSpotlight} rightSlot={bellEl} /> : null}
             ticker={
               restaurant && ['owner', 'manager', 'cashier'].includes(role) && (
                 <NotificationTicker
