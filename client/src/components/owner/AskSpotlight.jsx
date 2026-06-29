@@ -72,7 +72,7 @@ export default function AskSpotlight({ onAsk, rightSlot }) {
   return (
     <div
       ref={wrapperRef}
-      className="font-chat relative z-20 border-b border-zinc-200/80 bg-white/90 px-4 py-2.5 backdrop-blur-sm"
+      className="font-chat sticky top-0 z-20 border-b border-zinc-200/80 bg-white/90 px-4 py-2.5 backdrop-blur-sm"
     >
       <div className="flex items-center gap-3">
       <form onSubmit={handleSubmit} className="min-w-0 flex-1">
