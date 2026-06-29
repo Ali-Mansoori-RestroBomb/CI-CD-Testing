@@ -59,8 +59,8 @@ const MOCK_MENU_ITEMS = [
     category: 'Main',
     price: 300,
     priceVariants: [
-      { label: 'Half', price: 180 },
-      { label: 'Full', price: 300 },
+      { key: 'half', label: 'Half', price: 180 },
+      { key: 'full', label: 'Full', price: 300 },
     ],
   },
 ];
@@ -285,12 +285,12 @@ describe('RecipesMixes — unit editor', () => {
     // variantQuantities are now per ingredient line, not at the recipe level
     expect(payload.ingredients[0].variantQuantities).toBeDefined();
     expect(payload.ingredients[0].variantQuantities[0]).toMatchObject({
-      variantKey: 'Half',
+      variantKey: 'half',
       variantLabel: 'Half',
       quantity: 50,
     });
     expect(payload.ingredients[0].variantQuantities[1]).toMatchObject({
-      variantKey: 'Full',
+      variantKey: 'full',
       variantLabel: 'Full',
       quantity: 100,
     });

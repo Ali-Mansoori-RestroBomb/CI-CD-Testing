@@ -334,7 +334,7 @@ function IngRow({ row, idx, ingredients, onUpdate, onRemove, ingSelectClass, pri
         <div className="ml-2 mt-1 space-y-1 border-l-2 border-gray-100 pl-3">
           <span className="text-xs text-gray-400">Qty per variant (blank = use base)</span>
           {priceVariants.map((v) => {
-            const vKey = v.label;
+            const vKey = v.key ?? v.label;
             const vLabel = v.label;
             return (
               <div key={vKey} className="flex items-center gap-2">
