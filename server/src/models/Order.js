@@ -338,12 +338,14 @@ OrderSchema.methods.save = async function (...args) {
 };
 
 /**
- * Also override the static `create()`.  Mongoose's `Model.create()` uses
- * an internal insert path that does NOT route through the overridden
- * instance `save()` above, so the retry has to be duplicated here for the
- * `Order.create(...)` idiom (e.g. the aggregator webhook + sync paths).
- * Each retry builds a FRESH document so the pre-save hook recomputes
- * max+1 against the now-higher maximum.
+ * Belt-and-suspenders override for the static `create()`.  Mongoose's
+ * `Model.create()` internally calls `doc.save()`, so the retry loop above
+ * already fires — these loops therefore NEST (worst case ~36 attempts for
+ * 5+1 retries each).  This wrapper exists so callers using
+ * `Order.create(...)` (e.g. the aggregator webhook + sync paths) get
+ * their own outer retry shell and a FRESH document on each attempt, which
+ * forces the pre-save hook to recompute max+1 against the now-higher
+ * maximum.  Keep the code as-is; the nesting is harmless.
  */
 const _baseCreate = mongoose.Model.create;
 OrderSchema.statics.create = async function (...args) {

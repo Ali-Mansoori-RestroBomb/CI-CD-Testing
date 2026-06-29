@@ -251,8 +251,12 @@ function CollapsibleRow({ label, open, onToggle, children, icon }) {
  * Renders one ingredient row: [ingredient-select] [qty-input] [unit-select?] [remove-btn]
  * Unit select only appears once an ingredient is chosen (so it doesn't disrupt
  * existing tests that rely on combobox ordering before ingredient selection).
+ *
+ * When the parent recipe's menu item has priceVariants, per-variant qty inputs appear
+ * below the row (one per variant). These are stored as `row.variantQuantities` —
+ * an array of `{ variantKey, variantLabel, quantity }` matching the Recipe schema.
  */
-function IngRow({ row, idx, ingredients, onUpdate, onRemove, ingSelectClass }) {
+function IngRow({ row, idx, ingredients, onUpdate, onRemove, ingSelectClass, priceVariants = [], onUpdateVariantQty }) {
   const selectedIng = ingredients.find((i) => i._id === row.ingredientId);
   const unitOpts = selectedIng ? entryUnitOptions(selectedIng.unit) : [];
   // Effective unit: use saved unit; for legacy lines (no stored unit) fall back to
@@ -260,63 +264,96 @@ function IngRow({ row, idx, ingredients, onUpdate, onRemove, ingSelectClass }) {
   // New rows always have row.unit pre-set to the sub-unit by updateIngRow.
   const effectiveUnit = row.unit || (selectedIng?.unit || (unitOpts[0] ?? ''));
 
+  const getVariantQty = (variantKey) => {
+    const found = (row.variantQuantities || []).find((vq) => vq.variantKey === variantKey);
+    return found ? String(found.quantity ?? '') : '';
+  };
+
   return (
-    <div className="mb-2 flex flex-wrap items-center gap-2">
-      {/* Ingredient select */}
-      <select
-        value={row.ingredientId}
-        onChange={(e) => onUpdate(idx, 'ingredientId', e.target.value)}
-        className={ingSelectClass}
-      >
-        <option value="">Select ingredient...</option>
-        {ingredients.map((ing) => {
-          const tag = ing.kind === 'made'
-            ? ' [MADE]'
-            : ing.isPackaging
-              ? ' [PACK]'
-              : '';
-          return (
-            <option key={ing._id} value={ing._id}>
-              {ing.name}{tag} ({ing.unit})
-            </option>
-          );
-        })}
-      </select>
-
-      {/* Qty input */}
-      <Input
-        type="number"
-        min={0}
-        step="any"
-        value={row.quantity}
-        onChange={(e) => onUpdate(idx, 'quantity', e.target.value)}
-        placeholder="Qty"
-        className={`w-20 tabular-nums ${NUM_INPUT_CLASS}`}
-      />
-
-      {/* Unit select — only after ingredient chosen */}
-      {selectedIng && unitOpts.length > 0 && (
+    <div className="mb-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {/* Ingredient select */}
         <select
-          aria-label="Entry unit"
-          value={effectiveUnit}
-          onChange={(e) => onUpdate(idx, 'unit', e.target.value)}
-          className="w-16 rounded-lg border border-gray-300 px-2 py-2 text-sm tabular-nums transition focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
+          value={row.ingredientId}
+          onChange={(e) => onUpdate(idx, 'ingredientId', e.target.value)}
+          className={ingSelectClass}
         >
-          {unitOpts.map((u) => (
-            <option key={u} value={u}>{u}</option>
-          ))}
+          <option value="">Select ingredient...</option>
+          {ingredients.map((ing) => {
+            const tag = ing.kind === 'made'
+              ? ' [MADE]'
+              : ing.isPackaging
+                ? ' [PACK]'
+                : '';
+            return (
+              <option key={ing._id} value={ing._id}>
+                {ing.name}{tag} ({ing.unit})
+              </option>
+            );
+          })}
         </select>
-      )}
 
-      {/* Remove */}
-      <button
-        type="button"
-        aria-label="Remove ingredient row"
-        onClick={() => onRemove(idx)}
-        className="rounded p-1 text-red-500 transition hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-400"
-      >
-        <IconX />
-      </button>
+        {/* Qty input */}
+        <Input
+          type="number"
+          min={0}
+          step="any"
+          value={row.quantity}
+          onChange={(e) => onUpdate(idx, 'quantity', e.target.value)}
+          placeholder="Qty"
+          className={`w-20 tabular-nums ${NUM_INPUT_CLASS}`}
+        />
+
+        {/* Unit select — only after ingredient chosen */}
+        {selectedIng && unitOpts.length > 0 && (
+          <select
+            aria-label="Entry unit"
+            value={effectiveUnit}
+            onChange={(e) => onUpdate(idx, 'unit', e.target.value)}
+            className="w-16 rounded-lg border border-gray-300 px-2 py-2 text-sm tabular-nums transition focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
+          >
+            {unitOpts.map((u) => (
+              <option key={u} value={u}>{u}</option>
+            ))}
+          </select>
+        )}
+
+        {/* Remove */}
+        <button
+          type="button"
+          aria-label="Remove ingredient row"
+          onClick={() => onRemove(idx)}
+          className="rounded p-1 text-red-500 transition hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-400"
+        >
+          <IconX />
+        </button>
+      </div>
+
+      {/* Per-variant quantities — only shown when menu item has priceVariants */}
+      {priceVariants.length > 0 && (
+        <div className="ml-2 mt-1 space-y-1 border-l-2 border-gray-100 pl-3">
+          <span className="text-xs text-gray-400">Qty per variant (blank = use base)</span>
+          {priceVariants.map((v) => {
+            const vKey = v.label;
+            const vLabel = v.label;
+            return (
+              <div key={vKey} className="flex items-center gap-2">
+                <span className="w-14 shrink-0 truncate text-xs text-gray-500">{vLabel}</span>
+                <Input
+                  type="number"
+                  min={0}
+                  step="any"
+                  aria-label={`Qty for ${vLabel} (row ${idx})`}
+                  value={getVariantQty(vKey)}
+                  onChange={(e) => onUpdateVariantQty?.(idx, vKey, vLabel, e.target.value)}
+                  placeholder="Base"
+                  className={`w-20 tabular-nums ${NUM_INPUT_CLASS}`}
+                />
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -330,8 +367,8 @@ const BLANK_RECIPE_FORM = {
   yield: '1',
   sauceBlendNote: '',
   ingredients: [],
-  variantQuantities: {},   // { '0': '50', '1': '100' }
-  showVariants: false,
+  // variantQuantities are now stored per ingredient line as row.variantQuantities[]
+  // (see IngRow and updateIngRowVariantQty)
   stockLink: { ...BLANK_STOCK_LINK },
   showStockLink: false,
 };
@@ -392,13 +429,13 @@ function RecipesSection({ restaurantId }) {
           : String(ri.ingredientId || ''),
         quantity: String(ri.quantity ?? ''),
         unit: ri.unit || '',
+        // Round-trip per-ingredient variantQuantities from the saved recipe.
+        variantQuantities: (ri.variantQuantities || []).map((vq) => ({
+          variantKey: vq.variantKey,
+          variantLabel: vq.variantLabel,
+          quantity: String(vq.quantity ?? ''),
+        })),
       })),
-      variantQuantities: r.variantQuantities
-        ? Object.fromEntries(
-            Object.entries(r.variantQuantities).map(([k, v]) => [k, String(v)])
-          )
-        : {},
-      showVariants: !!(r.variantQuantities && Object.keys(r.variantQuantities).length > 0),
       stockLink: sl
         ? {
             ingredientId: String(sl.ingredientId || ''),
@@ -415,7 +452,7 @@ function RecipesSection({ restaurantId }) {
   const addIngRow = () =>
     setForm((p) => ({
       ...p,
-      ingredients: [...p.ingredients, { ingredientId: '', quantity: '', unit: '' }],
+      ingredients: [...p.ingredients, { ingredientId: '', quantity: '', unit: '', variantQuantities: [] }],
     }));
 
   const updateIngRow = (idx, field, val) =>
@@ -434,11 +471,26 @@ function RecipesSection({ restaurantId }) {
   const removeIngRow = (idx) =>
     setForm((p) => ({ ...p, ingredients: p.ingredients.filter((_, i) => i !== idx) }));
 
-  const updateVariantQty = (idx, val) =>
-    setForm((p) => ({
-      ...p,
-      variantQuantities: { ...p.variantQuantities, [idx]: val },
-    }));
+  /**
+   * Update one per-variant quantity for a specific ingredient row.
+   * Stored per ingredient line as `[{ variantKey, variantLabel, quantity }]`
+   * matching the Recipe.ingredients[].variantQuantities schema.
+   */
+  const updateIngRowVariantQty = (rowIdx, variantKey, variantLabel, qty) =>
+    setForm((p) => {
+      const updated = [...p.ingredients];
+      const row = { ...updated[rowIdx] };
+      const vqs = [...(row.variantQuantities || [])];
+      const existing = vqs.findIndex((vq) => vq.variantKey === variantKey);
+      if (existing >= 0) {
+        vqs[existing] = { ...vqs[existing], quantity: qty };
+      } else {
+        vqs.push({ variantKey, variantLabel, quantity: qty });
+      }
+      row.variantQuantities = vqs;
+      updated[rowIdx] = row;
+      return { ...p, ingredients: updated };
+    });
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -446,23 +498,22 @@ function RecipesSection({ restaurantId }) {
 
     const ingredientsPayload = form.ingredients
       .filter((i) => i.ingredientId && i.quantity)
-      .map((i) => ({
-        ingredientId: i.ingredientId,
-        quantity: Number(i.quantity) || 0,
-        ...(i.unit ? { unit: i.unit } : {}),
-      }));
-
-    // variantQuantities — only include when at least one is filled
-    const hasAnyVariant = Object.values(form.variantQuantities).some(
-      (v) => v !== '' && v != null
-    );
-    const variantQtyPayload = hasAnyVariant
-      ? Object.fromEntries(
-          Object.entries(form.variantQuantities)
-            .filter(([, v]) => v !== '' && v != null)
-            .map(([k, v]) => [k, Number(v)])
-        )
-      : undefined;
+      .map((i) => {
+        // Per-ingredient variantQuantities: include only lines with a non-empty quantity.
+        const vqs = (i.variantQuantities || [])
+          .filter((vq) => vq.quantity !== '' && vq.quantity != null)
+          .map((vq) => ({
+            variantKey: vq.variantKey,
+            variantLabel: vq.variantLabel,
+            quantity: Number(vq.quantity),
+          }));
+        return {
+          ingredientId: i.ingredientId,
+          quantity: Number(i.quantity) || 0,
+          ...(i.unit ? { unit: i.unit } : {}),
+          ...(vqs.length > 0 ? { variantQuantities: vqs } : {}),
+        };
+      });
 
     const noteVal = form.sauceBlendNote.trim();
 
@@ -471,7 +522,6 @@ function RecipesSection({ restaurantId }) {
       yield: Number(form.yield) || 1,
       ingredients: ingredientsPayload,
       sauceBlendNote: noteVal,
-      ...(variantQtyPayload ? { variantQuantities: variantQtyPayload } : {}),
     };
 
     try {
@@ -527,9 +577,8 @@ function RecipesSection({ restaurantId }) {
   const editingMenuName =
     editingId && recipes.find((x) => x._id === editingId)?.menuItemId?.name;
 
-  // Derived: selected menu item for per-variant section
+  // Derived: selected menu item (used to pass priceVariants down to each IngRow)
   const selectedMenuItem = menuItems.find((m) => m._id === form.menuItemId);
-  const hasVariants = (selectedMenuItem?.priceVariants?.length ?? 0) > 0;
 
   if (loading) return <Skeleton className="h-40" />;
 
@@ -638,41 +687,11 @@ function RecipesSection({ restaurantId }) {
                 onUpdate={updateIngRow}
                 onRemove={removeIngRow}
                 ingSelectClass={ING_SELECT_CLASS}
+                priceVariants={selectedMenuItem?.priceVariants || []}
+                onUpdateVariantQty={updateIngRowVariantQty}
               />
             ))}
           </div>
-
-          {/* ── Per-variant amounts (only when menu item has priceVariants) ── */}
-          {hasVariants && (
-            <CollapsibleRow
-              label="Per-variant amounts"
-              open={form.showVariants}
-              onToggle={() => setForm((p) => ({ ...p, showVariants: !p.showVariants }))}
-            >
-              <p className="mb-2 text-xs text-gray-400">
-                Override base qty per variant (blank = use base for all variants).
-              </p>
-              <div className="space-y-2">
-                {selectedMenuItem.priceVariants.map((v, idx) => (
-                  <div key={idx} className="flex items-center gap-3">
-                    <span className="w-16 truncate text-sm text-gray-600">
-                      {v.label || v.name || `V${idx + 1}`}
-                    </span>
-                    <Input
-                      type="number"
-                      min={0}
-                      step="any"
-                      aria-label={`Qty for ${v.label || v.name || idx}`}
-                      value={form.variantQuantities[idx] ?? ''}
-                      onChange={(e) => updateVariantQty(idx, e.target.value)}
-                      placeholder="Base"
-                      className={`w-24 tabular-nums ${NUM_INPUT_CLASS}`}
-                    />
-                  </div>
-                ))}
-              </div>
-            </CollapsibleRow>
-          )}
 
           {/* ── Draws from stock (direct-deduct for beverages / pc items) ── */}
           <CollapsibleRow

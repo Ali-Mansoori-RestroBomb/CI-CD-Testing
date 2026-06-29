@@ -80,6 +80,7 @@ export async function deductRecipeStock(orderItems, restaurantId, options = {}) 
           const orderVariant = { variantKey: orderItem.variantKey, variantLabel: orderItem.variantLabel };
           const componentIds = collectIds(orderItem);
           for (const mid of componentIds) {
+            if (recipeMap[mid]) continue; // stockLink is for recipe-free items only; recipe path already handled this item
             const sl = stockLinkMap.get(mid);
             if (!sl?.ingredientId) continue;
             const slIngId = sl.ingredientId.toString();
@@ -264,6 +265,7 @@ export async function restoreRecipeStock(orderItems, restaurantId, options = {})
           const orderVariant = { variantKey: orderItem.variantKey, variantLabel: orderItem.variantLabel };
           const componentIds = collectIds(orderItem);
           for (const mid of componentIds) {
+            if (recipeMap[mid]) continue; // stockLink is for recipe-free items only; recipe path already handled this item
             const sl = stockLinkMap.get(mid);
             if (!sl?.ingredientId) continue;
             const slIngId = sl.ingredientId.toString();
@@ -393,32 +395,3 @@ export function computeStockLinkCost(stockLink, ingredient, orderVariant = {}) {
   return baseQty * (ingredient.costPerUnit || 0);
 }
 
-/**
- * Recalculate recipe cost based on current ingredient costPerUnit values.
- */
-export async function recalcRecipeCost(recipeId, restaurantId) {
-  try {
-    const recipe = await Recipe.findOne({ _id: recipeId, restaurantId });
-    if (!recipe) return null;
-
-    const ingIds = recipe.ingredients.map((i) => i.ingredientId);
-    const ingredients = await Ingredient.find({ _id: { $in: ingIds }, restaurantId }).lean();
-    const costMap = {};
-    for (const ing of ingredients) {
-      costMap[ing._id.toString()] = ing.costPerUnit || 0;
-    }
-
-    let cost = 0;
-    for (const ri of recipe.ingredients) {
-      cost += (costMap[ri.ingredientId.toString()] || 0) * ri.quantity;
-    }
-
-    recipe.calculatedCost = cost / (recipe.yield || 1);
-    recipe.lastCostCalculatedAt = new Date();
-    await recipe.save();
-    return recipe;
-  } catch (err) {
-    console.error('[inventory] recalcRecipeCost error:', err.message);
-    return null;
-  }
-}

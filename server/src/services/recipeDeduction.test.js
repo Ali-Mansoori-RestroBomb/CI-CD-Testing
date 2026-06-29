@@ -43,6 +43,10 @@ let sodaMenuItemId;
 let noLinkMenuItemId;
 let dummyIngId; // sanity-check ingredient for "no deduction" test
 
+// I1 double-deduction guard fixtures
+let dualIngId;
+let dualMenuItemId;
+
 describe('deductRecipeStock — variant + unit conversion', () => {
   before(async () => {
     mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
@@ -183,6 +187,32 @@ describe('deductRecipeStock — variant + unit conversion', () => {
       restaurantId, name: 'Dummy Pantry Item', unit: 'piece', currentStock: 100,
     });
     dummyIngId = dummyIng._id;
+
+    // ── I1 double-deduction guard fixtures ────────────────────────────────────
+    // Ingredient that appears in BOTH a recipe AND a stockLink for the same MenuItem.
+    const dualIng = await Ingredient.create({
+      restaurantId, name: 'Dual Ingredient', unit: 'piece', currentStock: 100,
+    });
+    dualIngId = dualIng._id;
+
+    // MenuItem: has a recipe (deducts 3 pieces) AND a stockLink (would deduct 3 more).
+    const dualItem = await MenuItem.create({
+      restaurantId, name: 'Dual Item', price: 50, category: 'Test',
+      stockLink: { ingredientId: dualIngId, quantityPerSale: 3 },
+    });
+    dualMenuItemId = dualItem._id;
+
+    // Recipe for the same MenuItem, deducting 3 pieces.
+    await Recipe.create({
+      restaurantId,
+      menuItemId: dualMenuItemId,
+      yield: 1,
+      ingredients: [{
+        ingredientId: dualIngId,
+        quantity: 3,
+        unit: 'piece',
+      }],
+    });
   });
 
   after(async () => {
@@ -300,5 +330,31 @@ describe('deductRecipeStock — variant + unit conversion', () => {
     );
     const ing = await Ingredient.findById(cokeIngId);
     assert.equal(ing.currentStock, 50, 'restore 3 × 1 can should return stock from 47 → 50');
+  });
+
+  // ── I1: double-deduction guard tests ────────────────────────────────────────
+
+  it('I1 guard: item with recipe AND stockLink deducts ingredient ONCE (via recipe only)', async () => {
+    // dualIng starts at 100; recipe deducts 3 pieces per sale.
+    // Without the guard, the stockLink would deduct another 3, giving -6 total.
+    // With the guard, stockLink is skipped because recipeMap has this item → deduct 3 only.
+    await deductRecipeStock(
+      [{ menuItemId: dualMenuItemId, quantity: 1 }],
+      restaurantId,
+      {},
+    );
+    const ing = await Ingredient.findById(dualIngId);
+    assert.equal(ing.currentStock, 97, 'recipe deducts 3; stockLink skipped → 100 - 3 = 97');
+  });
+
+  it('I1 guard restore: restoreRecipeStock restores ONCE when recipe+stockLink coexist', async () => {
+    // dualIng is now at 97. Restore 1 sale → should add back 3 (recipe amount), not 6.
+    await restoreRecipeStock(
+      [{ menuItemId: dualMenuItemId, quantity: 1 }],
+      restaurantId,
+      {},
+    );
+    const ing = await Ingredient.findById(dualIngId);
+    assert.equal(ing.currentStock, 100, 'restore adds back 3 once (not 6) → 97 + 3 = 100');
   });
 });
