@@ -12,6 +12,7 @@ Today, to make a beverage/pc item deduct from stock the owner must open the **re
 - Linking is **near-zero effort**: the system auto-suggests the ingredient by name; the owner confirms once (or bulk "Link all").
 - Universal — works for any restaurant, not hard-coded to K-Town/dimsum.
 - **Recipe (BOM) items are never touched** by this feature.
+- **Add-ons (modifier options) can draw directly from a stock ingredient** (Extra Cheese → Cheese 30 g) without needing a Preparation — deducted independent of the dish's recipe.
 
 ## Non-Goals / Hard Constraints
 - **Items that have a real recipe (≥1 ingredient line) are EXCLUDED end-to-end** — not listed on the link screen, never auto-parsed, never auto-linked. They deduct via their recipe exactly as today. (The empty-recipe-shell guard bug that blocked stockLink was already fixed — commit `3287ccb2`.)
@@ -52,7 +53,15 @@ For an order item whose menu item has a `stockLink` **and no recipe with ingredi
 ### E. Cleanup — recipe editor
 Remove the **"Draws from stock"** collapsible **and** the **"Qty per variant"** expander from `RecipesMixes.jsx`. The recipe editor becomes a pure BOM editor (ingredient + qty + unit only). Existing recipes are unaffected; existing `stockLink`s keep working (managed from the new screen).
 
-### F. Availability (bonus, already built; gated)
+### F. Add-on (modifier option) ingredient links
+Today an add-on deducts only when its modifier option carries a `preparationId` (a made sub-recipe). A single-ingredient add-on (Extra Cheese, Ketchup, Extra Sauce) shouldn't need a whole Preparation. Add an optional **direct ingredient link** on a modifier option.
+- **Model:** `MenuItem.modifierGroups[].options[].ingredientLink = { ingredientId, quantity, unit }` (alongside the existing `preparationId`; an option may use either or both — both deduct, additive).
+- **Deduction:** in the modifier branch of `deductRecipeStock`, for each selected option with an `ingredientLink`, deduct `toBaseQuantity(quantity, unit, ingredientUnit) × orderQty` into the modifier (prep) delta map — **independent of the dish's recipe** (so cheese-not-in-recipe is fine). Symmetric in `restoreRecipeStock`.
+- **Amount is owner-set** (a measured quantity like 30 g / 15 ml) — no auto-parse (add-ons aren't piece-counts). The **ingredient is auto-suggested by the option label** (Extra Cheese → `Cheese`) via the same `stockLinkMatch`.
+- **Setup UX:** the "Link to stock" screen gets a second section, **Add-ons**, listing the menu's **distinct modifier-option labels**; each row = label · suggested-ingredient `<select>` · amount + unit · Link. Linking applies the `ingredientLink` to **every option with that label** across the menu (link once, applies everywhere). Unlink clears them.
+- **Link API:** `POST …/inventory/addon-links` `{ links: [{ optionLabel, ingredientId, quantity, unit }] }` sets `ingredientLink` on all matching options; `DELETE …/inventory/addon-links/:label` clears them.
+
+### G. Availability (bonus, already built; gated)
 `recomputeAvailability` already flips a stockLink item unavailable when its ingredient hits 0 (and the empty-recipe guard fix lets it). It persists only when `Restaurant.flags.unifiedInventory` is on — unchanged here; documented so it can be enabled per restaurant once stock data is trusted.
 
 ---
@@ -77,12 +86,15 @@ Owner creates menu item `Wild Mushroom` (variants 4pc/6pc) + ingredient `Wild Mu
 - No-regression: existing recipe/deduction/availability/menu tests stay green.
 
 ## Build slices
-1. `resolveStockLinkPieces` helper + wire into deduction/restore (server) — the core behavior.
+1. `resolveStockLinkPieces` helper + wire into deduction/restore (server) — base-item piece behavior.
 2. Suggester endpoint + matching (server).
-3. Link/unlink API (server).
-4. `StockLinkPage` + new inventory route/tile (client).
+3. Base-item link/unlink API (server).
+4. `StockLinkPage` (base-items section) + new inventory route/tile (client).
 5. Remove "Draws from stock" + per-variant from recipe editor (client).
-6. Verify + no-regression.
+6. Add-on `ingredientLink` model + deduction/restore in the modifier branch (server).
+7. Add-on suggester (distinct option labels) + addon-link API (server).
+8. Add-ons section on `StockLinkPage` (client).
+9. Verify + no-regression (base items + add-ons).
 
 ## Constraints
 ES modules server; React/Vite/Tailwind client; **no emoji** (inline SVG). Server tests in-memory Mongo (some files use vitest — match the file's runner); client vitest under node 22 x64; `npm run build` clean. `currentStock` only via `stockMutator`. Recipe-BOM items untouched. No data migration (existing `stockLink`s keep working).

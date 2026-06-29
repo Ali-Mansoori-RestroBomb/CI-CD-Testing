@@ -247,16 +247,58 @@ export async function removeStockLink(req, res, next) {
 
 ---
 
-### Task 6: Verify & no-regression
-- [ ] **Step 1:** Server: run the new + neighbouring tests — `resolveStockLinkPieces`, `stockLinkMatch`, the inventory controller test, `recipeDeduction.test.js`, `stockMutator.service.test.js` (correct runner per file). All pass.
+### Task 6: Add-on `ingredientLink` model + deduction/restore
+
+**Files:** Modify `server/src/models/MenuItem.js` (modifier option subschema), `server/src/services/inventory.service.js` (modifier branch in `deductRecipeStock` ~139-158 + the symmetric branch in `restoreRecipeStock`).
+**Interfaces — Consumes:** `toBaseQuantity` (unitConvert). **Produces:** `MenuItem.modifierGroups[].options[].ingredientLink = { ingredientId, quantity, unit }`.
+
+- [ ] **Step 1: Write the failing test** (extend `server/src/services/recipeDeduction.test.js`): a MenuItem whose recipe does NOT contain cheese, with a modifier group whose option "Extra Cheese" has `ingredientLink: { ingredientId: cheeseId, quantity: 30, unit: 'g' }`, cheese ingredient unit `kg` stock 5. Order it ×2 with that modifier selected → cheese deducts `30g × 2 = 60g = 0.06 kg` → 4.94. An option with NO ingredientLink and no preparationId deducts nothing. An option with BOTH a preparationId and an ingredientLink deducts both (additive).
+- [ ] **Step 2: Run** `cd server && MONGOMS_SYSTEM_BINARY=/opt/homebrew/bin/mongod node --test src/services/recipeDeduction.test.js` → FAIL.
+- [ ] **Step 3: Implement.**
+  - `MenuItem.js`: in the modifier option subschema, add `ingredientLink: { type: { ingredientId: { type: Schema.Types.ObjectId, ref: 'Ingredient' }, quantity: Number, unit: String }, default: undefined }`.
+  - `inventory.service.js` modifier branch: alongside collecting `preparationId`s, collect the `ingredientLink.ingredientId`s of selected options; fetch their units (extend the existing ingredient-unit lookup or add one: `Ingredient.find({_id:{$in:[...]}}).select('_id unit')`). In the per-option deduction loop, after the preparation handling, add: `if (opt.ingredientLink?.ingredientId) { const id = String(opt.ingredientLink.ingredientId); const baseQty = toBaseQuantity(opt.ingredientLink.quantity, opt.ingredientLink.unit, addonIngUnitById[id]); const d = baseQty * qty; if (d > 0) prepInc.set(id, (prepInc.get(id) || 0) + d); }`. Apply the identical addition to `restoreRecipeStock`'s modifier branch.
+- [ ] **Step 4: Run** → PASS (incl. the additive both-paths case). Existing tests green.
+- [ ] **Step 5: Commit** — `feat(inventory): add-on options can draw directly from a stock ingredient`
+
+---
+
+### Task 7: Add-on suggester + addon-link API
+
+**Files:** Modify `server/src/controllers/inventory.controller.js` (`addonLinkSuggestions`, `saveAddonLinks`, `removeAddonLink`), `server/src/routes/inventory.routes.js`.
+**Interfaces — Consumes:** `stockLinkMatch` (Task 2). **Produces:** `GET …/inventory/addon-link-suggestions`; `POST …/inventory/addon-links` `{ links: [{ optionLabel, ingredientId, quantity, unit }] }`; `DELETE …/inventory/addon-links/:label`.
+
+- [ ] **Step 1: Write the failing test** (controller test, in-memory Mongo): seed menu items with modifier options "Extra Cheese" (on 2 items) + "Ketchup", and ingredients `Cheese`, `Ketchup`. `GET addon-link-suggestions` returns **distinct** option labels (Extra Cheese once, Ketchup once) each with a suggested ingredient + current link. `POST addon-links` with `{ optionLabel:'Extra Cheese', ingredientId: cheeseId, quantity:30, unit:'g' }` sets `ingredientLink` on **all** options labelled "Extra Cheese" across the menu. `DELETE addon-links/Extra%20Cheese` clears them.
+- [ ] **Step 2: Run** → FAIL.
+- [ ] **Step 3: Implement** in `inventory.controller.js`:
+  - `addonLinkSuggestions`: load all MenuItems' `modifierGroups`; collect DISTINCT option labels with any existing `ingredientLink`; for each label, `stockLinkMatch(label, ingredients)`; return `[{ label, count, linkedIngredientId|null, linkedQuantity, linkedUnit, suggestedIngredientId|null, suggestionConfidence }]` + the ingredient list.
+  - `saveAddonLinks`: for each `{ optionLabel, ingredientId, quantity, unit }`, update every matching option: `MenuItem.updateMany({ restaurantId, 'modifierGroups.options.label': optionLabel }, { $set: { 'modifierGroups.$[].options.$[o].ingredientLink': { ingredientId, quantity: Number(quantity)||0, unit } } }, { arrayFilters: [{ 'o.label': optionLabel }] })`. (Verify the arrayFilters path against the actual option subdoc field name — adjust if options use `name` instead of `label`.)
+  - `removeAddonLink`: `$unset` the ingredientLink on all options with that label (same matcher + arrayFilters).
+- [ ] **Step 4: Routes** in `inventory.routes.js` (all `requireOwnerOrManager, requireActivePlan, requireInventory`): GET `…/inventory/addon-link-suggestions`, POST `…/inventory/addon-links`, DELETE `…/inventory/addon-links/:label`.
+- [ ] **Step 5: Run** → PASS. **Step 6: Commit** — `feat(inventory): add-on link suggester + label-scoped addon-link API`
+
+---
+
+### Task 8: Add-ons section on `StockLinkPage`
+
+**Files:** Modify `client/src/pages/owner/inventory/StockLinkPage.jsx`, `client/src/api/inventory.js`; Test `client/src/pages/owner/inventory/__tests__/stockLinkPage.test.jsx`.
+- [ ] **Step 1: FIRST invoke ui-ux-pro-max**, then extend the test: mock `addon-link-suggestions` to return "Extra Cheese" (suggested → Cheese) + "Ketchup". Assert an **Add-ons** section renders below Menu items; the Extra Cheese row pre-selects `Cheese` and has an **amount input + unit select** (not "auto"); saving posts `{ links:[{ optionLabel:'Extra Cheese', ingredientId, quantity, unit }] }`; Unlink calls DELETE `addon-links/Extra Cheese`.
+- [ ] **Step 2: Run** `cd client && npx vitest run src/pages/owner/inventory/__tests__/stockLinkPage.test.jsx` → FAIL.
+- [ ] **Step 3: Implement:** add api helpers `getAddonLinkSuggestions`, `saveAddonLinks`, `removeAddonLink`; add an **Add-ons** section to `StockLinkPage` — rows = option label · suggested-ingredient `<select>` · **amount number + unit `<select>` (g/ml/piece)** · Link/Linked/Unlink. (Unlike base items, add-ons always show the amount input — no auto-parse.) NO emoji; same orange/slate styling; tabular-nums.
+- [ ] **Step 4: Run** → PASS; `npm run build` clean. **Step 5: Commit** — `feat(inventory): add-ons section on the Link-to-stock screen`
+
+---
+
+### Task 9: Verify & no-regression
+- [ ] **Step 1:** Server: run the new + neighbouring tests — `resolveStockLinkPieces`, `stockLinkMatch`, the inventory controller test(s), `recipeDeduction.test.js`, `stockMutator.service.test.js` (correct runner per file). All pass.
 - [ ] **Step 2:** Client: `cd client && npx vitest run src/pages/owner/inventory/` + `npm run build` clean.
-- [ ] **Step 3:** Spec-coverage spot check (read-only): a recipe item with a same-named ingredient deducts via the recipe only (stockLink ignored); a beverage with a link deducts 1; a dimsum 4pc deducts 4 / 6pc deducts 6; a `500ml` variant deducts quantityPerSale not 500; the suggester excludes recipe items; "Link all" links the suggested set; recipe editor shows no "Draws from stock".
-- [ ] **Step 4: Commit** — `test(inventory): verify auto stock-link end to end + no-regression`
+- [ ] **Step 3:** Spec-coverage spot check (read-only): a recipe item with a same-named ingredient deducts via the recipe only (stockLink ignored); a beverage link deducts 1; dimsum 4pc→4 / 6pc→6; `500ml`→quantityPerSale not 500; the suggester excludes recipe items; "Link all" links the suggested set; recipe editor shows no "Draws from stock"; an add-on "Extra Cheese" (cheese NOT in the recipe) deducts its linked grams; linking by label applies to all matching options.
+- [ ] **Step 4: Commit** — `test(inventory): verify auto stock-link + add-on links end to end`
 
 ---
 
 ## Self-Review (author)
-- **Spec coverage:** A storage (reuse stockLink, T1/T3) · B suggester (T2) · C link screen (T4) · D deduction piece-parse (T1) · E recipe-editor cleanup (T5) · F availability (already built, noted; no task needed) · verify (T6). All mapped.
+- **Spec coverage:** A storage (reuse stockLink, T1/T3) · B suggester (T2) · C link screen (T4) · D deduction piece-parse (T1) · E recipe-editor cleanup (T5) · **F add-on ingredient links** (model+deduction T6 · suggester+API T7 · UI T8) · G availability (already built, noted) · verify (T9). All mapped.
+- **Add-on calc:** measured amount (owner-set grams/ml) × order qty, unit-converted, into the modifier delta map — independent of the dish recipe (cheese-not-in-recipe works). Ingredient auto-suggested by option label; linking is label-scoped (applies to every option with that label).
 - **Recipe-exclusion constraint:** enforced in the deduction guard (already fixed), the suggester candidate filter (T2 `withRecipe`), and verified in T6. No path lets a BOM item be auto-parsed or auto-linked.
 - **Size-safety:** `resolveStockLinkPieces` only parses on piece-unit + `PIECE_LABEL`; `500ml`/`Large`/`Half` tested to fall back. 
 - **Placeholder scan:** none. **Type consistency:** `resolveStockLinkPieces(stockLink, ingredientUnit, orderVariant)`, `stockLinkMatch(menuName, ingredients)→{ingredientId,confidence}|null`, suggestions row shape, link API body all consistent T1→T6.
