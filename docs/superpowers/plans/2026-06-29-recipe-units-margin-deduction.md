@@ -229,10 +229,10 @@ export function resolveLineQuantity(line, orderVariant = {}) {
 ---
 
 ### Task 8: Verification & no-regression
-- [ ] **Step 1:** Server: `cd server && MONGOMS_SYSTEM_BINARY=/opt/homebrew/bin/mongod node --test src/utils/recipeCost.test.js src/utils/unitConvert.test.js src/utils/resolveLineQuantity.test.js src/services/recipeDeduction.test.js` + the existing inventory/stockMutator/availability tests — all pass.
-- [ ] **Step 2:** Client: `cd client && npx vitest run src/utils/__tests__/unitConvert.test.js src/pages/owner/inventory/` + `npm run build` clean.
-- [ ] **Step 3:** Confirm end-to-end on the four spec parts: margin non-zero (A); a g line deducts/costs by 0.001× (B); dimsum 4pc deducts 4 / 6pc deducts 6 (C); a stockLink beverage deducts with no recipe (D); and a legacy base-unit single-quantity recipe + a no-recipe item are unchanged.
-- [ ] **Step 4: Commit** — `test(inventory): verify units/variant/direct-deduct + no-regression`
+- [x] **Step 1:** Server: 74 tests (68 primary + 6 no-regression), 74 pass, 0 fail. (2026-06-29)
+- [x] **Step 2:** Client: 186 tests, 186 pass, 0 fail. `npm run build` clean. (2026-06-29)
+- [x] **Step 3:** A/B/C/D all verified by existing tests — no new tests needed. See `.superpowers/sdd/task-8-report.md`. (2026-06-29)
+- [x] **Step 4: Commit** — `test(inventory): verify units/variant/direct-deduct + no-regression`
 
 ---
 
