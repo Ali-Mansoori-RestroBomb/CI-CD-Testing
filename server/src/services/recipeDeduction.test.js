@@ -440,4 +440,32 @@ describe('deductRecipeStock — variant + unit conversion', () => {
     const ing = await Ingredient.findById(bevIng._id);
     assert.equal(ing.currentStock, 48, 'stockLink deducts 2 despite the empty recipe → 50 - 2 = 48');
   });
+
+  it('add-on ingredientLink deducts directly even when cheese is NOT in the recipe', async () => {
+    const cheese = await Ingredient.create({ restaurantId, name: 'Mod Cheese', unit: 'kg', currentStock: 5 });
+    const burger = await MenuItem.create({
+      restaurantId, name: 'Plain Burger', price: 100, category: 'Main',
+      modifierGroups: [{
+        id: 'g1', name: 'Add-ons', options: [
+          { id: 'o1', label: 'Extra Cheese', ingredientLink: { ingredientId: cheese._id, quantity: 30, unit: 'g' } },
+          { id: 'o2', label: 'No Onion' }, // no link → deducts nothing
+        ],
+      }],
+    });
+    // No recipe for the burger; cheese is only on the add-on.
+    await deductRecipeStock(
+      [{ menuItemId: burger._id, quantity: 2, selectedModifiers: [{ modifierGroupId: 'g1', optionId: 'o1' }] }],
+      restaurantId, {},
+    );
+    const after = await Ingredient.findById(cheese._id);
+    assert.equal(Number(after.currentStock.toFixed(3)), 4.94, '30g × 2 = 60g = 0.06kg → 5 - 0.06 = 4.94');
+
+    // restore puts it back
+    await restoreRecipeStock(
+      [{ menuItemId: burger._id, quantity: 2, selectedModifiers: [{ modifierGroupId: 'g1', optionId: 'o1' }] }],
+      restaurantId, {},
+    );
+    const restored = await Ingredient.findById(cheese._id);
+    assert.equal(Number(restored.currentStock.toFixed(3)), 5, 'restore adds back 0.06 → 5');
+  });
 });

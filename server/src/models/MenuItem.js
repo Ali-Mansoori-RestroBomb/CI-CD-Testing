@@ -28,6 +28,16 @@ const ModifierOptionSchema = new Schema(
     label: { type: String, required: true },
     priceAdjust: { type: Number, default: 0 },
     preparationId: { type: Schema.Types.ObjectId, ref: 'Preparation' },
+    // Direct stock draw for a single-ingredient add-on (Extra Cheese -> Cheese 30g).
+    // Deducts independent of the dish recipe; coexists with preparationId (both apply).
+    ingredientLink: {
+      type: {
+        ingredientId: { type: Schema.Types.ObjectId, ref: 'Ingredient' },
+        quantity: { type: Number },
+        unit: { type: String },
+      },
+      default: undefined,
+    },
   },
   { _id: false }
 );
