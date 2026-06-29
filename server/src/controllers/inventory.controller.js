@@ -291,7 +291,10 @@ export async function upsertRecipe(req, res, next) {
       const ids = recipeIngredients.map((i) => i.ingredientId);
       const ingDocs = await Ingredient.find({ _id: { $in: ids }, restaurantId }).lean();
       const costById = Object.fromEntries(ingDocs.map((d) => [d._id.toString(), d.costPerUnit || 0]));
-      calculatedCost = computeRecipeCost(recipeIngredients, costById, yieldVal);
+      const unitById = Object.fromEntries(ingDocs.map((d) => [d._id.toString(), d.unit]));
+      calculatedCost = computeRecipeCost(recipeIngredients, costById, yieldVal, {
+        resolveQty: (l) => toBaseQuantity(resolveLineQuantity(l, {}), l.unit, unitById[String(l.ingredientId)]),
+      });
     }
 
     const recipe = await Recipe.findOneAndUpdate(
@@ -338,7 +341,10 @@ export async function updateRecipe(req, res, next) {
       const ids = recipeIngredients.map((i) => i.ingredientId);
       const ingDocs = await Ingredient.find({ _id: { $in: ids }, restaurantId }).lean();
       const costById = Object.fromEntries(ingDocs.map((d) => [d._id.toString(), d.costPerUnit || 0]));
-      calculatedCost = computeRecipeCost(recipeIngredients, costById, yieldVal);
+      const unitById = Object.fromEntries(ingDocs.map((d) => [d._id.toString(), d.unit]));
+      calculatedCost = computeRecipeCost(recipeIngredients, costById, yieldVal, {
+        resolveQty: (l) => toBaseQuantity(resolveLineQuantity(l, {}), l.unit, unitById[String(l.ingredientId)]),
+      });
     }
 
     recipe.ingredients = recipeIngredients;
@@ -389,7 +395,10 @@ async function computePreparationCost(restaurantId, ingredients, yieldVal) {
   const ids = ingredients.map((i) => i.ingredientId);
   const ingDocs = await Ingredient.find({ _id: { $in: ids }, restaurantId }).lean();
   const costById = Object.fromEntries(ingDocs.map((d) => [d._id.toString(), d.costPerUnit || 0]));
-  return computeRecipeCost(ingredients, costById, yieldVal);
+  const unitById = Object.fromEntries(ingDocs.map((d) => [d._id.toString(), d.unit]));
+  return computeRecipeCost(ingredients, costById, yieldVal, {
+    resolveQty: (l) => toBaseQuantity(resolveLineQuantity(l, {}), l.unit, unitById[String(l.ingredientId)]),
+  });
 }
 
 export async function listPreparations(req, res, next) {

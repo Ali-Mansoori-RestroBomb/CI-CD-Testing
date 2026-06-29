@@ -40,3 +40,12 @@ test('resolveLineQuantity: empty variantQuantities array → base quantity', () 
 test('resolveLineQuantity: null line → 0', () => {
   assert.equal(resolveLineQuantity(null, {}), 0);
 });
+
+test('resolveLineQuantity: empty-string variantKey falls through to label match', () => {
+  const line = {
+    quantity: 5,
+    variantQuantities: [{ variantLabel: 'Large', quantity: 3 }],
+  };
+  // variantKey='' must NOT be treated as an exact key match (which would fail and skip label)
+  assert.equal(resolveLineQuantity(line, { variantKey: '', variantLabel: 'Large' }), 3);
+});

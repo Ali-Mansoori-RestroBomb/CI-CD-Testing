@@ -13,6 +13,8 @@ import assert from 'node:assert/strict';
 
 import Recipe from '../../models/Recipe.js';
 import Preparation from '../../models/Preparation.js';
+import Ingredient from '../../models/Ingredient.js';
+import MenuItem from '../../models/MenuItem.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -55,9 +57,10 @@ function chainedFind(docs) {
 describe('inventory.controller live cost recompute', () => {
   let listRecipes;
   let listPreparations;
+  let upsertRecipe;
 
   before(async () => {
-    ({ listRecipes, listPreparations } = await import('../inventory.controller.js'));
+    ({ listRecipes, listPreparations, upsertRecipe } = await import('../inventory.controller.js'));
   });
 
   it('listRecipes: stale calculatedCost=0 is overridden by live Σ(qty×costPerUnit)/yield', async () => {
@@ -146,6 +149,47 @@ describe('inventory.controller live cost recompute', () => {
       );
     } finally {
       findSpy.mock.restore();
+    }
+  });
+
+  it('upsertRecipe: stored calculatedCost uses unit-conversion (22g on kg@₹400 → 8.8, not 8800)', async () => {
+    // Simulate: ingredient is measured in kg (costPerUnit = ₹400/kg),
+    // but the recipe line specifies 22g. The stored cost must be 0.022 × 400 = 8.8.
+    const ingId = 'ing-kg-1';
+
+    const menuItemSpy = mock.method(MenuItem, 'findOne', () => Promise.resolve({ _id: 'mi1' }));
+    const ingFindSpy  = mock.method(Ingredient, 'find', () => ({
+      lean: () => Promise.resolve([{ _id: { toString: () => ingId }, unit: 'kg', costPerUnit: 400 }]),
+    }));
+
+    let capturedSet;
+    const recipeSaveSpy = mock.method(Recipe, 'findOneAndUpdate', (_filter, update) => {
+      capturedSet = update.$set;
+      return Promise.resolve({ ...update.$set });
+    });
+
+    try {
+      const req = {
+        params: { restaurantId: 'r1' },
+        user: { role: 'owner', restaurantId: 'r1', id: 'u1' },
+        body: {
+          menuItemId: 'mi1',
+          ingredients: [{ ingredientId: ingId, quantity: 22, unit: 'g' }],
+          yield: 1,
+        },
+      };
+      const res = mockRes();
+      await upsertRecipe(req, res, (e) => { throw e; });
+
+      assert.ok(capturedSet, 'Recipe.findOneAndUpdate must have been called');
+      assert.ok(
+        Math.abs(capturedSet.calculatedCost - 8.8) < 1e-9,
+        `expected stored calculatedCost 8.8, got ${capturedSet.calculatedCost}`,
+      );
+    } finally {
+      menuItemSpy.mock.restore();
+      ingFindSpy.mock.restore();
+      recipeSaveSpy.mock.restore();
     }
   });
 });

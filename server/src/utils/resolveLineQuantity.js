@@ -13,7 +13,7 @@
 export function resolveLineQuantity(line, orderVariant = {}) {
   const vq = line?.variantQuantities;
   if (Array.isArray(vq) && vq.length) {
-    const key = orderVariant?.variantKey;
+    const key = orderVariant?.variantKey || undefined;
     const label = String(orderVariant?.variantLabel || '').trim().toLowerCase();
     let hit = key ? vq.find((v) => v.variantKey === key) : null;
     if (!hit && label) hit = vq.find((v) => String(v.variantLabel || '').trim().toLowerCase() === label);
