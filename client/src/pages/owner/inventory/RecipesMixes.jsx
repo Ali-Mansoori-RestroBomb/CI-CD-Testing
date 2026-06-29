@@ -255,8 +255,10 @@ function CollapsibleRow({ label, open, onToggle, children, icon }) {
 function IngRow({ row, idx, ingredients, onUpdate, onRemove, ingSelectClass }) {
   const selectedIng = ingredients.find((i) => i._id === row.ingredientId);
   const unitOpts = selectedIng ? entryUnitOptions(selectedIng.unit) : [];
-  // Effective unit value: use saved unit, or fall back to first option (sub-unit).
-  const effectiveUnit = row.unit || (unitOpts[0] ?? '');
+  // Effective unit: use saved unit; for legacy lines (no stored unit) fall back to
+  // the ingredient's base unit (NOT the sub-unit) to avoid display-vs-magnitude mismatch.
+  // New rows always have row.unit pre-set to the sub-unit by updateIngRow.
+  const effectiveUnit = row.unit || (selectedIng?.unit || (unitOpts[0] ?? ''));
 
   return (
     <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -727,7 +729,10 @@ function RecipesSection({ restaurantId }) {
                 {form.stockLink.ingredientId && (
                   <select
                     aria-label="Stock link unit"
-                    value={form.stockLink.unit}
+                    value={
+                      form.stockLink.unit ||
+                      (ingredients.find((i) => i._id === form.stockLink.ingredientId)?.unit ?? '')
+                    }
                     onChange={(e) =>
                       setForm((p) => ({
                         ...p,

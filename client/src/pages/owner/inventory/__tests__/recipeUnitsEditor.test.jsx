@@ -175,6 +175,69 @@ describe('RecipesMixes — unit editor', () => {
     });
   });
 
+  it('editing an existing recipe preserves saved unit:kg in the PUT payload', async () => {
+    const RECIPE_WITH_KG = {
+      _id: 'recipe-1',
+      menuItemId: { _id: 'mi-plain', name: 'Masala Chai', category: 'Beverages', price: 80 },
+      yield: 1,
+      sauceBlendNote: '',
+      ingredients: [{ ingredientId: 'ing-kg', quantity: 0.022, unit: 'kg' }],
+    };
+
+    mockAxiosGet.mockImplementation((url) => {
+      if (url.includes('/inventory/recipes'))      return Promise.resolve({ data: [RECIPE_WITH_KG] });
+      if (url.includes('/inventory/preparations')) return Promise.resolve({ data: [] });
+      if (url.includes('/inventory/ingredients'))  return Promise.resolve({ data: MOCK_INGREDIENTS });
+      if (url.includes('/menu/items'))             return Promise.resolve({ data: MOCK_MENU_ITEMS });
+      return Promise.resolve({ data: [] });
+    });
+
+    render(<RecipesMixes />);
+    await waitFor(() => screen.getByRole('button', { name: /add recipe/i }));
+
+    // open edit form
+    fireEvent.click(screen.getByRole('button', { name: /edit masala chai/i }));
+    await waitFor(() => screen.getByRole('button', { name: /update recipe/i }));
+
+    // submit without touching the unit select at all
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /update recipe/i }));
+    });
+
+    await waitFor(() => expect(mockAxiosPut).toHaveBeenCalled());
+    const [, payload] = mockAxiosPut.mock.calls[0];
+    expect(payload.ingredients[0].unit).toBe('kg');
+  });
+
+  it('legacy line with no stored unit displays the base unit kg (not g) in the unit dropdown', async () => {
+    const RECIPE_LEGACY = {
+      _id: 'recipe-legacy',
+      menuItemId: { _id: 'mi-plain', name: 'Masala Chai', category: 'Beverages', price: 80 },
+      yield: 1,
+      sauceBlendNote: '',
+      ingredients: [{ ingredientId: 'ing-kg', quantity: 0.022, unit: '' }],
+    };
+
+    mockAxiosGet.mockImplementation((url) => {
+      if (url.includes('/inventory/recipes'))      return Promise.resolve({ data: [RECIPE_LEGACY] });
+      if (url.includes('/inventory/preparations')) return Promise.resolve({ data: [] });
+      if (url.includes('/inventory/ingredients'))  return Promise.resolve({ data: MOCK_INGREDIENTS });
+      if (url.includes('/menu/items'))             return Promise.resolve({ data: MOCK_MENU_ITEMS });
+      return Promise.resolve({ data: [] });
+    });
+
+    render(<RecipesMixes />);
+    await waitFor(() => screen.getByRole('button', { name: /add recipe/i }));
+
+    // open edit — edit button aria-label includes the menu item name
+    fireEvent.click(screen.getByRole('button', { name: /edit masala chai/i }));
+    await waitFor(() => screen.getByRole('button', { name: /update recipe/i }));
+
+    // unit select must show 'kg' (base unit), not 'g' (sub-unit)
+    const unitSelect = screen.getByRole('combobox', { name: /entry unit/i });
+    expect(unitSelect.value).toBe('kg');
+  });
+
   it('saving includes variantQuantities when per-variant amounts are filled', async () => {
     render(<RecipesMixes />);
     await waitFor(() => screen.getByRole('button', { name: /add recipe/i }));
