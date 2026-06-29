@@ -240,6 +240,7 @@ Spec: `docs/superpowers/specs/2026-05-06-print-agent-unification.md` + `2026-05-
 **Deploy migration scripts (run once each, idempotent):**
 - `cd server && node src/scripts/migrate-printer-types.js` — legacy enums (`lan/usb/local/network/browser`) → new (`agent/browser_print/bluetooth`)
 - `cd server && node src/scripts/migrate-print-agents.js` — populate `printAgents[]` from legacy `printAgentToken`
+- `cd server && node src/scripts/migrate-order-external-index.js` — rebuilds the orders `externalOrderId` compound index from `sparse:true` → `partialFilterExpression`; required for the duplicate-order-number fix to take effect on prod
 
 ## Key Patterns / Gotchas
 

@@ -274,7 +274,7 @@ async function computeNextOrderNumber(restaurantId) {
     {
       $project: {
         num: {
-          $toInt: { $arrayElemAt: [{ $split: ['$orderNumber', '-'] }, 1] },
+          $toLong: { $arrayElemAt: [{ $split: ['$orderNumber', '-'] }, 1] },
         },
       },
     },
@@ -316,11 +316,11 @@ OrderSchema.pre('save', async function (next) {
  * case is N-1 retries for the last one to land.
  */
 const _baseSave = mongoose.Model.prototype.save;
-OrderSchema.methods.save = async function (options) {
+OrderSchema.methods.save = async function (...args) {
   const MAX_RETRIES = 5;
   for (let attempt = 0; ; attempt++) {
     try {
-      return await _baseSave.call(this, options);
+      return await _baseSave.apply(this, args);
     } catch (err) {
       const isOrderNumberDup =
         err?.code === 11000 &&
