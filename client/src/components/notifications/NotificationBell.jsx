@@ -18,6 +18,10 @@ import NotificationPanel from './NotificationPanel.jsx';
  *
  *   To let a parent open the panel (e.g. from NotificationTicker), also pass:
  *   open {boolean}, onOpenChange {(bool) => void}
+ *
+ *   spotMapOrdering {boolean} — when true, bill/waiter notifications route to
+ *                               /qsr-pos?highlight=N; passed from OwnerLayout
+ *                               via restaurant.flags.spotMapOrdering.
  */
 export default function NotificationBell({
   restaurantId,
@@ -32,6 +36,8 @@ export default function NotificationBell({
   // Optional controlled open state (lets ticker/parent open the panel)
   open: pOpen,
   onOpenChange: pOnOpenChange,
+  // Flag-gated routing
+  spotMapOrdering = false,
 }) {
   const controlled = pItems !== undefined;
 
@@ -104,6 +110,7 @@ export default function NotificationBell({
           muted={muted}
           setMuted={setMuted}
           onClose={() => setOpen(false)}
+          spotMapOrdering={spotMapOrdering}
         />
       )}
     </div>

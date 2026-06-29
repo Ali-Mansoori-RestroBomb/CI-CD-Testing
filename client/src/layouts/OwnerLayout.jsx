@@ -171,6 +171,7 @@ export default function OwnerLayout() {
       setMuted={notifHook.setMuted}
       open={bellOpen}
       onOpenChange={setBellOpen}
+      spotMapOrdering={!!restaurant?.flags?.spotMapOrdering}
     />
   ) : null;
 

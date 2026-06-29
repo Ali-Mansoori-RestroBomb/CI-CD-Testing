@@ -1,7 +1,12 @@
 // client/src/pages/owner/spotmap/__tests__/SpotGrid.test.jsx
 import { render, screen, fireEvent } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeAll } from 'vitest';
 import SpotGrid from '../SpotGrid.jsx';
+
+// scrollIntoView is not implemented in jsdom — mock it so highlight tests work.
+beforeAll(() => {
+  Element.prototype.scrollIntoView = vi.fn();
+});
 
 const tables = [
   { tableId: 't1', tableNumber: 1, status: 'free' },
@@ -126,5 +131,86 @@ describe('SpotGrid', () => {
   it('does NOT render a Spot/Counter toggle', () => {
     render(<SpotGrid tables={tables} parkedCount={0} onTapSpot={() => {}} onAddSpot={() => {}} onOpenParked={() => {}} />);
     expect(screen.queryByRole('button', { name: /counter/i })).toBeNull();
+  });
+
+  describe('highlight ring', () => {
+    it('applies ring classes to the tile matching highlightTableNumber', () => {
+      render(
+        <SpotGrid
+          tables={tables}
+          parkedCount={0}
+          onTapSpot={() => {}}
+          onAddSpot={() => {}}
+          onOpenParked={() => {}}
+          highlightTableNumber={1}
+        />,
+      );
+      // Tile 1 (tableNumber=1) should have the ring classes
+      const tile1Button = screen.getByText('1').closest('button');
+      expect(tile1Button.className).toContain('ring-2');
+      expect(tile1Button.className).toContain('ring-blue-500');
+      expect(tile1Button.className).toContain('ring-offset-2');
+    });
+
+    it('does NOT apply ring classes to non-matching tiles', () => {
+      render(
+        <SpotGrid
+          tables={tables}
+          parkedCount={0}
+          onTapSpot={() => {}}
+          onAddSpot={() => {}}
+          onOpenParked={() => {}}
+          highlightTableNumber={1}
+        />,
+      );
+      // Tile 2 (tableNumber=2) should NOT have the ring
+      const tile2Button = screen.getByText('2').closest('button');
+      expect(tile2Button.className).not.toContain('ring-2');
+    });
+
+    it('applies no ring classes when highlightTableNumber is null', () => {
+      render(
+        <SpotGrid
+          tables={tables}
+          parkedCount={0}
+          onTapSpot={() => {}}
+          onAddSpot={() => {}}
+          onOpenParked={() => {}}
+          highlightTableNumber={null}
+        />,
+      );
+      const tile1Button = screen.getByText('1').closest('button');
+      expect(tile1Button.className).not.toContain('ring-2');
+    });
+
+    it('calls scrollIntoView on the highlighted tile', () => {
+      const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView');
+      render(
+        <SpotGrid
+          tables={tables}
+          parkedCount={0}
+          onTapSpot={() => {}}
+          onAddSpot={() => {}}
+          onOpenParked={() => {}}
+          highlightTableNumber={1}
+        />,
+      );
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' });
+    });
+
+    it('works with string highlightTableNumber matching a numeric tableNumber', () => {
+      render(
+        <SpotGrid
+          tables={tables}
+          parkedCount={0}
+          onTapSpot={() => {}}
+          onAddSpot={() => {}}
+          onOpenParked={() => {}}
+          highlightTableNumber="2"
+        />,
+      );
+      const tile2Button = screen.getByText('2').closest('button');
+      expect(tile2Button.className).toContain('ring-2');
+    });
   });
 });

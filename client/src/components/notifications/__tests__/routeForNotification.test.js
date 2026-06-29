@@ -25,8 +25,42 @@ describe('routeForNotification', () => {
     expect(routeForNotification({ type: 'expiring_stock' })).toBe('/inventory');
     expect(routeForNotification({ type: 'pwa_order', refId: 'o2' })).toBe('/orders?focus=o2');
     expect(routeForNotification({ type: 'order_punched' })).toBe('/orders');
+    // Without spotMapOrdering flag (or no opts) → full-service restaurants keep '/table-map'
     expect(routeForNotification({ type: 'bill_asked' })).toBe('/table-map');
     expect(routeForNotification({ type: 'waiter_call' })).toBe('/table-map');
+    expect(routeForNotification({ type: 'bill_asked' }, { spotMapOrdering: false })).toBe('/table-map');
+    expect(routeForNotification({ type: 'waiter_call' }, { spotMapOrdering: false })).toBe('/table-map');
+  });
+
+  it('routes bill_asked / waiter_call to /qsr-pos?highlight=N when spotMapOrdering is true', () => {
+    expect(
+      routeForNotification({ type: 'bill_asked', meta: { tableNumber: 5 } }, { spotMapOrdering: true }),
+    ).toBe('/qsr-pos?highlight=5');
+    expect(
+      routeForNotification({ type: 'waiter_call', meta: { tableNumber: 12 } }, { spotMapOrdering: true }),
+    ).toBe('/qsr-pos?highlight=12');
+  });
+
+  it('routes to /qsr-pos (no highlight param) when spotMapOrdering and no tableNumber', () => {
+    expect(routeForNotification({ type: 'bill_asked' }, { spotMapOrdering: true })).toBe('/qsr-pos');
+    expect(routeForNotification({ type: 'waiter_call', meta: {} }, { spotMapOrdering: true })).toBe('/qsr-pos');
+  });
+
+  it('bill/waiter type check fires before deepLink (flag governs even for stored notifications)', () => {
+    // Even when a stored deepLink says '/table-map', the flag routes to /qsr-pos
+    expect(
+      routeForNotification(
+        { type: 'bill_asked', deepLink: '/table-map', meta: { tableNumber: 3 } },
+        { spotMapOrdering: true },
+      ),
+    ).toBe('/qsr-pos?highlight=3');
+    // Without the flag, even if deepLink says '/qsr-pos', bill_asked falls back to '/table-map'
+    expect(
+      routeForNotification(
+        { type: 'bill_asked', deepLink: '/qsr-pos', meta: { tableNumber: 3 } },
+        { spotMapOrdering: false },
+      ),
+    ).toBe('/table-map');
   });
 
   it('returns null when nothing maps', () => {

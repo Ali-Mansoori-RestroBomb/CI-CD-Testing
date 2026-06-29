@@ -1483,7 +1483,7 @@ export async function requestBill(req, res, next) {
         title: `Bill requested — ${table.label || 'Table ' + table.tableNumber}`,
         severity: 'high',
         refType: 'session', refId: session._id,
-        deepLink: '/table-map',
+        deepLink: `/qsr-pos?highlight=${table.tableNumber}`,
         meta: { tableNumber: table.tableNumber },
       });
     } catch (e) { console.error('[notif] bill:requested', e); }
@@ -2736,7 +2736,7 @@ export async function callStaff(req, res, next) {
         title: `${payload.callType === 'assistance' ? 'Assistance' : 'Waiter'} call — Table ${payload.tableNumber}`,
         severity: 'high',
         refType: 'session', refId: payload.tableSessionId,
-        deepLink: '/table-map',
+        deepLink: `/qsr-pos?highlight=${payload.tableNumber}`,
         meta: { ...payload },
       });
     } catch (e) { console.error('[notif] staff:call', e); }

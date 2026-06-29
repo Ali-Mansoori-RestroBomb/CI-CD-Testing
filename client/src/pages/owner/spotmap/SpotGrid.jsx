@@ -10,6 +10,7 @@
 //   - Colour key strip: compact, readable
 //   - AC/Non-AC section dividers: only when BOTH groups are non-empty
 
+import { useRef, useEffect } from 'react';
 import { statusColor } from './useSpotMapData.js';
 import { PlusIcon } from './spotIcons.jsx';
 
@@ -70,18 +71,39 @@ function ZoneDivider({ label, isAc }) {
   );
 }
 
-/** Renders a grid of spot tiles */
-function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot }) {
+/**
+ * Renders a grid of spot tiles.
+ * When highlightTableNumber matches a tile's tableNumber the tile receives a
+ * blue ring + a brief pulse (motion-safe only) and is scrolled into view.
+ */
+function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber }) {
+  // Ref points to the highlighted tile's button so we can scroll to it.
+  const highlightRef = useRef(null);
+
+  useEffect(() => {
+    if (highlightRef.current) {
+      highlightRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [highlightTableNumber]);
+
   return (
     <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
       {tiles.map((t) => {
         const c = statusColor(t.status);
         const occupied = t.status && t.status !== 'free';
+        const isHighlighted =
+          highlightTableNumber != null &&
+          String(t.tableNumber) === String(highlightTableNumber);
         return (
           <div key={t.tableId} className="relative">
             <button
+              ref={isHighlighted ? highlightRef : null}
               onClick={() => onTapSpot(t)}
-              className="w-full text-left rounded-xl bg-white border-2 p-3 min-h-[84px] cursor-pointer transition-opacity active:opacity-80"
+              className={`w-full text-left rounded-xl bg-white border-2 p-3 min-h-[84px] cursor-pointer transition-opacity active:opacity-80${
+                isHighlighted
+                  ? ' ring-2 ring-blue-500 ring-offset-2 motion-safe:animate-pulse'
+                  : ''
+              }`}
               style={{
                 borderColor: '#e5e7eb',
                 borderTopWidth: 7,
@@ -129,14 +151,16 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot }) {
 
 /**
  * Props:
- *   tables        TableRow[]
- *   parkedCount   number
- *   onTapSpot     (table) => void
- *   onAddSpot     () => void
- *   onOpenParked  () => void
- *   onDeleteSpot  (table) => void  (optional)
+ *   tables               TableRow[]
+ *   parkedCount          number
+ *   onTapSpot            (table) => void
+ *   onAddSpot            () => void
+ *   onOpenParked         () => void
+ *   onDeleteSpot         (table) => void  (optional)
+ *   highlightTableNumber string|number|null — when set, the matching tile gets a
+ *                        blue ring + pulse and is scrolled into view
  */
-export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot, onOpenParked, onDeleteSpot, fullscreen = false }) {
+export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot, onOpenParked, onDeleteSpot, fullscreen = false, highlightTableNumber = null }) {
   const acTables = tables.filter((t) => t.isAc === true);
   const nonAcTables = tables.filter((t) => t.isAc !== true);
   const showSections = acTables.length > 0 && nonAcTables.length > 0;
@@ -165,13 +189,13 @@ export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot
           <>
             <ZoneDivider label="AC" isAc={true} />
             <div className="mb-3">
-              <SpotTileGrid tiles={acTables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} />
+              <SpotTileGrid tiles={acTables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} />
             </div>
             <ZoneDivider label="Non-AC" isAc={false} />
-            <SpotTileGrid tiles={nonAcTables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} />
+            <SpotTileGrid tiles={nonAcTables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} />
           </>
         ) : (
-          <SpotTileGrid tiles={tables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} />
+          <SpotTileGrid tiles={tables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} />
         )}
       </div>
 

@@ -2,6 +2,16 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 
+// SpotMapPage now uses useSearchParams — provide a no-op stub so the component
+// renders without a real Router context in unit tests.
+vi.mock('react-router-dom', async (orig) => {
+  const actual = await orig();
+  return {
+    ...actual,
+    useSearchParams: () => [new URLSearchParams(), vi.fn()],
+  };
+});
+
 vi.mock('../../../../store/authStore.js', () => ({ useAuthStore: (sel) => sel({ user: { restaurantId: 'r1' } }) }));
 vi.mock('../../../../context/RestaurantContext.jsx', () => ({
   useRestaurant: () => ({
