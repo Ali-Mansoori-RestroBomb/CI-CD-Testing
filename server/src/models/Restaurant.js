@@ -197,6 +197,10 @@ const RestaurantSchema = new Schema(
         showImages: { type: Boolean, default: false },
       },
       fastOrderMode: { type: String, enum: ['both', 'dine_in', 'takeaway'], default: 'both' },
+      // Whether the Customer PWA asks for name + mobile while ordering.
+      //   optional  — asks, customer may skip (current behaviour)
+      //   mandatory — must enter name + a valid mobile before the order is placed
+      pwaCustomerCapture: { type: String, enum: ['optional', 'mandatory'], default: 'optional' },
       frequentItemIds: { type: [Schema.Types.ObjectId], default: undefined },
       /** Short notice on customer menu (e.g. Ask Your Restaurant broadcast). Max 500 chars. */
       customerAnnouncement: { type: String, maxlength: 500, default: '' },

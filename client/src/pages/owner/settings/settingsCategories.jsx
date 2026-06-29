@@ -34,6 +34,7 @@ import BusinessTypeSection from './sections/BusinessTypeSection.jsx';
 import QsrCounterSection from './sections/QsrCounterSection.jsx';
 import TableSessionsSection from './sections/TableSessionsSection.jsx';
 import PwaApprovalSection from './sections/PwaApprovalSection.jsx';
+import PwaCustomerCaptureSection from './sections/PwaCustomerCaptureSection.jsx';
 import UpsellSection from './sections/UpsellSection.jsx';
 import FastPosTogglesSection from './sections/FastPosTogglesSection.jsx';
 import ZonePricingSection from './sections/ZonePricingSection.jsx';
@@ -266,6 +267,19 @@ export const SETTINGS_CATEGORIES = [
         gate: (r) => r?.segment !== 'cloud_kitchen',
         render: ({ restaurant, refetch, notify, save }) => (
           <PwaApprovalSection
+            restaurant={restaurant}
+            refetch={refetch}
+            notify={notify}
+            save={save}
+          />
+        ),
+      },
+      {
+        id: 'pwa-customer-capture',
+        label: 'Customer details (PWA)',
+        gate: (r) => r?.segment !== 'cloud_kitchen',
+        render: ({ restaurant, refetch, notify, save }) => (
+          <PwaCustomerCaptureSection
             restaurant={restaurant}
             refetch={refetch}
             notify={notify}

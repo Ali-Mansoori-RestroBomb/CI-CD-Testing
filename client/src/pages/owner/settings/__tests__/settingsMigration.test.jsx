@@ -28,6 +28,7 @@ const CANONICAL_SECTION_IDS = [
   'qsr-counter',
   'table-sessions',
   'pwa-approval',
+  'pwa-customer-capture',
   'upsell',
   'fast-pos-toggles',
   'category-colours',
