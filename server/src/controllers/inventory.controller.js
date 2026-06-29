@@ -10,6 +10,7 @@ import MenuItem from '../models/MenuItem.js';
 import Restaurant from '../models/Restaurant.js';
 import { updateIngredientStock } from '../services/stockMutator.service.js';
 import { getIO } from '../sockets/io.js';
+import { computeRecipeCost } from '../utils/recipeCost.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -239,6 +240,21 @@ export async function listRecipes(req, res, next) {
       .populate('menuItemId', 'name category price')
       .populate('ingredients.ingredientId', 'name unit costPerUnit')
       .lean();
+
+    // Live-recompute cost from current ingredient prices (fixes stale ₹0 bug)
+    for (const doc of recipes) {
+      const costById = {};
+      for (const line of doc.ingredients) {
+        const ing = line.ingredientId;
+        if (ing && ing._id) costById[ing._id.toString()] = ing.costPerUnit || 0;
+      }
+      const lines = doc.ingredients.map((l) => ({
+        ingredientId: l.ingredientId?._id ?? l.ingredientId,
+        quantity: l.quantity,
+      }));
+      doc.calculatedCost = computeRecipeCost(lines, costById, doc.yield);
+    }
+
     res.json(recipes);
   } catch (err) {
     next(err);
@@ -260,21 +276,14 @@ export async function upsertRecipe(req, res, next) {
       unit: i.unit || undefined,
     }));
 
+    const yieldVal = Number(recipeYield) || 1;
     let calculatedCost = 0;
     if (recipeIngredients.length > 0) {
       const ids = recipeIngredients.map((i) => i.ingredientId);
       const ingDocs = await Ingredient.find({ _id: { $in: ids }, restaurantId }).lean();
-      const costMap = {};
-      for (const doc of ingDocs) {
-        costMap[doc._id.toString()] = doc.costPerUnit || 0;
-      }
-      for (const ri of recipeIngredients) {
-        calculatedCost += (costMap[ri.ingredientId.toString()] || 0) * ri.quantity;
-      }
+      const costById = Object.fromEntries(ingDocs.map((d) => [d._id.toString(), d.costPerUnit || 0]));
+      calculatedCost = computeRecipeCost(recipeIngredients, costById, yieldVal);
     }
-
-    const yieldVal = Number(recipeYield) || 1;
-    calculatedCost = calculatedCost / yieldVal;
 
     const recipe = await Recipe.findOneAndUpdate(
       { restaurantId, menuItemId },
@@ -313,21 +322,14 @@ export async function updateRecipe(req, res, next) {
       unit: i.unit || undefined,
     }));
 
+    const yieldVal = Number(recipeYield) || 1;
     let calculatedCost = 0;
     if (recipeIngredients.length > 0) {
       const ids = recipeIngredients.map((i) => i.ingredientId);
       const ingDocs = await Ingredient.find({ _id: { $in: ids }, restaurantId }).lean();
-      const costMap = {};
-      for (const doc of ingDocs) {
-        costMap[doc._id.toString()] = doc.costPerUnit || 0;
-      }
-      for (const ri of recipeIngredients) {
-        calculatedCost += (costMap[ri.ingredientId.toString()] || 0) * ri.quantity;
-      }
+      const costById = Object.fromEntries(ingDocs.map((d) => [d._id.toString(), d.costPerUnit || 0]));
+      calculatedCost = computeRecipeCost(recipeIngredients, costById, yieldVal);
     }
-
-    const yieldVal = Number(recipeYield) || 1;
-    calculatedCost = calculatedCost / yieldVal;
 
     recipe.ingredients = recipeIngredients;
     recipe.yield = yieldVal;
@@ -373,20 +375,11 @@ export async function deleteRecipe(req, res, next) {
 // ---------- Preparations (add-ons: chutneys, sauces; optional charge) ----------
 
 async function computePreparationCost(restaurantId, ingredients, yieldVal) {
-  let calculatedCost = 0;
-  if (ingredients?.length) {
-    const ids = ingredients.map((i) => i.ingredientId);
-    const ingDocs = await Ingredient.find({ _id: { $in: ids }, restaurantId }).lean();
-    const costMap = {};
-    for (const doc of ingDocs) {
-      costMap[doc._id.toString()] = doc.costPerUnit || 0;
-    }
-    for (const ri of ingredients) {
-      calculatedCost += (costMap[ri.ingredientId.toString()] || 0) * ri.quantity;
-    }
-  }
-  const y = Number(yieldVal) || 1;
-  return calculatedCost / y;
+  if (!ingredients?.length) return 0;
+  const ids = ingredients.map((i) => i.ingredientId);
+  const ingDocs = await Ingredient.find({ _id: { $in: ids }, restaurantId }).lean();
+  const costById = Object.fromEntries(ingDocs.map((d) => [d._id.toString(), d.costPerUnit || 0]));
+  return computeRecipeCost(ingredients, costById, yieldVal);
 }
 
 export async function listPreparations(req, res, next) {
@@ -394,7 +387,25 @@ export async function listPreparations(req, res, next) {
     const restaurantId = assertRestaurantMatch(req);
     const filter = { restaurantId };
     if (req.query.active !== 'false') filter.isActive = true;
-    const items = await Preparation.find(filter).sort({ name: 1 }).lean();
+    const items = await Preparation.find(filter)
+      .sort({ name: 1 })
+      .populate('ingredients.ingredientId', 'name unit costPerUnit')
+      .lean();
+
+    // Live-recompute cost from current ingredient prices (fixes stale ₹0 bug)
+    for (const doc of items) {
+      const costById = {};
+      for (const line of doc.ingredients) {
+        const ing = line.ingredientId;
+        if (ing && ing._id) costById[ing._id.toString()] = ing.costPerUnit || 0;
+      }
+      const lines = doc.ingredients.map((l) => ({
+        ingredientId: l.ingredientId?._id ?? l.ingredientId,
+        quantity: l.quantity,
+      }));
+      doc.calculatedCost = computeRecipeCost(lines, costById, doc.yield);
+    }
+
     res.json(items);
   } catch (err) {
     next(err);
@@ -1070,9 +1081,8 @@ export async function produce(req, res, next) {
     // 3. Refresh costPerUnit — load component ingredients for current costPerUnit values
     const compIds = components.map((c) => c.ingredientId);
     const compDocs = await Ingredient.find({ _id: { $in: compIds }, restaurantId }).lean();
-    const costMap = new Map(compDocs.map((d) => [d._id.toString(), d.costPerUnit || 0]));
-    const totalCost = components.reduce((sum, c) => sum + c.quantity * (costMap.get(c.ingredientId.toString()) || 0), 0);
-    const newCostPerUnit = totalCost / batchYield;
+    const costById = Object.fromEntries(compDocs.map((d) => [d._id.toString(), d.costPerUnit || 0]));
+    const newCostPerUnit = computeRecipeCost(components, costById, batchYield);
 
     const updated = await Ingredient.findOneAndUpdate(
       { _id: id, restaurantId },
