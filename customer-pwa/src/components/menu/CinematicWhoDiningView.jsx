@@ -14,8 +14,14 @@ export default function CinematicWhoDiningView({
   sessionBasePath,
   loading,
   error,
+  mandatory = false,
 }) {
   const isReturning = Boolean(customerName || customerPhone);
+  // When the owner makes capture mandatory, require BOTH name + a valid mobile.
+  const phoneOk = (customerPhone || '').replace(/\D/g, '').length >= 10;
+  const canContinue = mandatory
+    ? Boolean(customerName?.trim()) && phoneOk
+    : Boolean(customerPhone?.trim());
   const [showPhone, setShowPhone] = useState(isReturning);
   const [usualHistory, setUsualHistory] = useState(null);
   const [usualLoading, setUsualLoading] = useState(false);
@@ -50,7 +56,7 @@ export default function CinematicWhoDiningView({
   };
 
   const handleKeyDown = (e) => {
-    if (e.key === 'Enter' && customerPhone?.trim()) onContinue();
+    if (e.key === 'Enter' && canContinue) onContinue();
   };
 
   return (
@@ -139,7 +145,7 @@ export default function CinematicWhoDiningView({
             <button
               type="button"
               onClick={onContinue}
-              disabled={loading || !customerPhone?.trim()}
+              disabled={loading || !canContinue}
               className="w-full rounded-2xl bg-primary-600 py-4 text-lg font-bold text-white shadow-md transition-opacity disabled:opacity-40"
             >
               {loading ? '…' : "Let's go →"}
@@ -154,17 +160,24 @@ export default function CinematicWhoDiningView({
         )}
       </div>
 
-      {/* Skip */}
-      <div className="flex justify-center pb-14 pt-2">
-        <button
-          type="button"
-          onClick={onSkip}
-          disabled={loading}
-          className="text-sm text-gray-400 underline underline-offset-2"
-        >
-          Skip for now
-        </button>
-      </div>
+      {/* Skip — hidden when the owner requires name + mobile */}
+      {!mandatory && (
+        <div className="flex justify-center pb-14 pt-2">
+          <button
+            type="button"
+            onClick={onSkip}
+            disabled={loading}
+            className="text-sm text-gray-400 underline underline-offset-2"
+          >
+            Skip for now
+          </button>
+        </div>
+      )}
+      {mandatory && (
+        <p className="px-6 pb-14 pt-2 text-center text-xs text-gray-400">
+          Your name &amp; mobile number are required to order here.
+        </p>
+      )}
     </div>
   );
 }

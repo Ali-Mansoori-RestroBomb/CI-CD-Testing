@@ -4,8 +4,10 @@ import axios from '../api/axiosInstance.js';
 import ProtectedOwner from '../components/ProtectedOwner.jsx';
 import AppLayout from '../components/ui/AppLayout.jsx';
 import BillRequestAlert from '../components/BillRequestAlert.jsx';
-import StaffCallListener from '../components/StaffCallListener.jsx';
 import PushNotificationPrompt from '../components/PushNotificationPrompt.jsx';
+import NotificationBell from '../components/notifications/NotificationBell.jsx';
+import NotificationTicker from '../components/notifications/NotificationTicker.jsx';
+import { useNotifications } from '../hooks/useNotifications.js';
 import PlanExpiryBanner from '../components/PlanExpiryBanner.jsx';
 import AskSpotlight from '../components/owner/AskSpotlight.jsx';
 import AskPanel from '../components/owner/AskPanel.jsx';
@@ -61,9 +63,8 @@ const NAV_GROUPS = [
     { to: '/combo-templates', label: 'Combo templates', feature: 'buildYourCombo', roles: ['owner', 'manager'] },
   ]},
   { section: 'Settings', links: [
-    { to: '/settings', label: 'General', roles: ['owner', 'manager'] },
+    { to: '/settings', label: 'Settings', roles: ['owner', 'manager'] },
     { to: '/launchpad', label: 'Setup Guide', roles: ['owner', 'manager'] },
-    { to: '/kitchen/settings', label: 'Kitchen settings', cafeLabel: 'Board settings', roles: ['owner', 'manager'] },
     { to: '/captain', label: 'Room service', feature: 'roomService', roles: ['owner', 'manager', 'captain'], hideForCafe: true, hideForCloudKitchen: true },
     { to: '/rooms', label: 'Rooms', feature: 'roomService', roles: ['owner', 'manager'], hideForCafe: true, hideForCloudKitchen: true },
     { to: '/room-orders', label: 'Room orders', feature: 'roomService', roles: ['owner', 'manager'], hideForCafe: true, hideForCloudKitchen: true },
@@ -106,6 +107,10 @@ export default function OwnerLayout() {
   const [restaurant, setRestaurant] = useState(null);
   const [askOpen, setAskOpen] = useState(false);
   const [askInitialQuestion, setAskInitialQuestion] = useState('');
+  // Single useNotifications instance — feeds both NotificationBell and NotificationTicker.
+  // Called unconditionally (rules of hooks); effects guard on restaurantId internally.
+  const [bellOpen, setBellOpen] = useState(false);
+  const notifHook = useNotifications(restaurant?._id);
   const refetchRestaurant = useCallback(() => {
     axios.get('/restaurants/me').then(({ data }) => setRestaurant(data)).catch(() => {});
   }, []);
@@ -154,7 +159,6 @@ export default function OwnerLayout() {
         restaurantId={restaurant?._id}
         userRole={role}
       />
-      <StaffCallListener restaurantId={restaurant?._id} />
       {restaurant && isExpired ? (
         <div className="flex min-h-screen flex-col items-center justify-center bg-gray-50 p-4">
           <div className="max-w-md rounded-xl border border-red-200 bg-red-50 p-6 text-center">
@@ -194,6 +198,30 @@ export default function OwnerLayout() {
             userEmail={userEmail}
             planLabel={planLabel}
             agentStatusPill={<AgentStatusPill printerType={restaurant?.settings?.printerType} />}
+            headerRight={
+              restaurant && ['owner', 'manager', 'cashier'].includes(role) && (
+                <NotificationBell
+                  restaurantId={restaurant._id}
+                  items={notifHook.items}
+                  unreadCount={notifHook.unreadCount}
+                  settings={notifHook.settings}
+                  markRead={notifHook.markRead}
+                  markAllRead={notifHook.markAllRead}
+                  muted={notifHook.muted}
+                  setMuted={notifHook.setMuted}
+                  open={bellOpen}
+                  onOpenChange={setBellOpen}
+                />
+              )
+            }
+            ticker={
+              restaurant && ['owner', 'manager', 'cashier'].includes(role) && (
+                <NotificationTicker
+                  items={notifHook.items}
+                  onOpen={() => setBellOpen(true)}
+                />
+              )
+            }
           />
         </RestaurantProvider>
       )}

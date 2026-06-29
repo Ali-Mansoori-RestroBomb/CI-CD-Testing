@@ -1,11 +1,13 @@
-import { describe, it, before, mock } from 'node:test';
+import { describe, it, before, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
 import {
   computeMaxServable,
   sourceToLogType,
   sourceToReferenceType,
   updateIngredientStock,
+  recomputeAvailability,
 } from './stockMutator.service.js';
 import Ingredient from '../models/Ingredient.js';
 import Recipe from '../models/Recipe.js';
@@ -168,6 +170,8 @@ describe('updateIngredientStock', () => {
       return rows;
     });
     const recipeSpy = mock.method(Recipe, 'find', () => lean([])); // no recipes → no availability recompute
+    // stockLinkMIs query also calls MenuItem.find — mock it to return empty so no real DB call fires.
+    const miFindSpy = mock.method(MenuItem, 'find', () => selectLean([]));
 
     try {
       await updateIngredientStock(
@@ -186,6 +190,7 @@ describe('updateIngredientStock', () => {
       ingBulkSpy.mock.restore();
       logSpy.mock.restore();
       recipeSpy.mock.restore();
+      miFindSpy.mock.restore();
     }
   });
 
@@ -201,6 +206,8 @@ describe('updateIngredientStock', () => {
       return rows;
     });
     const recipeSpy = mock.method(Recipe, 'find', () => lean([]));
+    // stockLinkMIs query also calls MenuItem.find — mock it to return empty so no real DB call fires.
+    const miFindSpy = mock.method(MenuItem, 'find', () => selectLean([]));
 
     try {
       await updateIngredientStock(
@@ -216,6 +223,7 @@ describe('updateIngredientStock', () => {
       ingBulkSpy.mock.restore();
       logSpy.mock.restore();
       recipeSpy.mock.restore();
+      miFindSpy.mock.restore();
     }
   });
 
@@ -342,5 +350,235 @@ describe('updateIngredientStock', () => {
       miBulkSpy.mock.restore();
       restSpy.mock.restore();
     }
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+// recomputeAvailability — variant-descriptor fix (MongoMemoryServer)
+//
+// Verifies that:
+//  1. variantKey-only entries: dish is available when stock satisfies any variant
+//  2. variantKey-only entries: dish is unavailable when no variant is servable
+//  3. label-only entries (no variantKey): descriptor is NOT dropped; dish is
+//     available when stock satisfies the label-matched variant quantity
+// ──────────────────────────────────────────────────────────────────────────
+
+describe('recomputeAvailability — variant-descriptor fix', () => {
+  let mongoServer;
+  let restaurantId;
+  // variantKey-based fixture
+  let keyIngId, keyMiId;
+  // label-only fixture
+  let labelIngId, labelMiId;
+
+  before(async () => {
+    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongoServer.getUri());
+
+    const restaurant = await Restaurant.create({
+      name: 'Variant Test Restaurant',
+      slug: 'variant-test-' + Date.now(),
+      owner: {
+        name: 'Owner',
+        email: 'vtest-' + Date.now() + '@test.com',
+        phone: '9999999990',
+        passwordHash: 'hash',
+      },
+      flags: { unifiedInventory: true }, // live mode so MenuItem.bulkWrite is called
+    });
+    restaurantId = restaurant._id;
+
+    // --- variantKey fixture ---
+    // Ingredient: 5 pieces (will be mutated per test)
+    const keyIng = await Ingredient.create({
+      restaurantId, name: 'Momo Pieces', unit: 'piece', currentStock: 5,
+    });
+    keyIngId = keyIng._id;
+
+    const keyMi = await MenuItem.create({
+      restaurantId, name: 'Dimsum Basket', price: 150, category: 'Snacks',
+      isAvailable: false, // start unavailable so first test sees a flip to true
+    });
+    keyMiId = keyMi._id;
+
+    // Recipe: variantQuantities with ONLY variantKey (no variantLabel) — the bug case
+    await Recipe.create({
+      restaurantId,
+      menuItemId: keyMiId,
+      yield: 1,
+      ingredients: [{
+        ingredientId: keyIngId,
+        quantity: 6, // base (used as fallback if no variant matches)
+        unit: 'piece',
+        variantQuantities: [
+          { variantKey: '4pc', quantity: 4 },
+          { variantKey: '6pc', quantity: 6 },
+        ],
+      }],
+    });
+
+    // --- label-only fixture ---
+    const labelIng = await Ingredient.create({
+      restaurantId, name: 'Paneer Cubes', unit: 'piece', currentStock: 5,
+    });
+    labelIngId = labelIng._id;
+
+    const labelMi = await MenuItem.create({
+      restaurantId, name: 'Paneer Tikka', price: 200, category: 'Starters',
+      isAvailable: false, // start unavailable so the test sees a flip to true
+    });
+    labelMiId = labelMi._id;
+
+    // Recipe: variantQuantities with ONLY variantLabel (no variantKey) — the dropped-descriptor case
+    await Recipe.create({
+      restaurantId,
+      menuItemId: labelMiId,
+      yield: 1,
+      ingredients: [{
+        ingredientId: labelIngId,
+        quantity: 6, // base fallback
+        unit: 'piece',
+        variantQuantities: [
+          { variantLabel: 'Large', quantity: 4 }, // no variantKey — was silently dropped by the old code
+        ],
+      }],
+    });
+  });
+
+  after(async () => {
+    await mongoose.disconnect();
+    await mongoServer.stop();
+  });
+
+  it('variantKey entries, stock=5: dish is available (4pc variant: floor(5/4)=1)', async () => {
+    // Ensure ingredient stock is 5 and MenuItem starts unavailable.
+    await Ingredient.updateOne({ _id: keyIngId }, { $set: { currentStock: 5 } });
+    await MenuItem.updateOne({ _id: keyMiId }, { $set: { isAvailable: false } });
+
+    const { changes } = await recomputeAvailability(restaurantId, [String(keyIngId)]);
+
+    // Should report a flip from false → true
+    const change = changes.find((c) => c.menuItemId === String(keyMiId));
+    assert.ok(change, 'expected a change record for the key-variant MenuItem');
+    assert.equal(change.isAvailable, true, '4pc variant is servable: floor(5/4)=1');
+
+    // Persisted in DB too
+    const mi = await MenuItem.findById(keyMiId);
+    assert.equal(mi.isAvailable, true, 'DB must reflect the flip');
+  });
+
+  it('variantKey entries, stock=3: dish is unavailable (no variant servable)', async () => {
+    // Stock 3: floor(3/4)=0 and floor(3/6)=0 → both variants blocked
+    await Ingredient.updateOne({ _id: keyIngId }, { $set: { currentStock: 3 } });
+    await MenuItem.updateOne({ _id: keyMiId }, { $set: { isAvailable: true } });
+
+    const { changes } = await recomputeAvailability(restaurantId, [String(keyIngId)]);
+
+    const change = changes.find((c) => c.menuItemId === String(keyMiId));
+    assert.ok(change, 'expected a change record for the key-variant MenuItem');
+    assert.equal(change.isAvailable, false, 'neither 4pc nor 6pc is servable with stock=3');
+
+    const mi = await MenuItem.findById(keyMiId);
+    assert.equal(mi.isAvailable, false, 'DB must reflect the flip to unavailable');
+  });
+
+  it('label-only variant (no variantKey): descriptor is not dropped; dish available with stock=5', async () => {
+    // With the old code, the label-only entry was silently dropped (filter(Boolean) on variantKey).
+    // variantKeys=[]; anyServable=false → dish permanently unavailable even with stock.
+    // The fix collects full descriptors and passes variantLabel to resolveLineQuantity so label-based
+    // matching succeeds: floor(5/4)=1 → isAvailable=true.
+    await Ingredient.updateOne({ _id: labelIngId }, { $set: { currentStock: 5 } });
+    await MenuItem.updateOne({ _id: labelMiId }, { $set: { isAvailable: false } });
+
+    const { changes } = await recomputeAvailability(restaurantId, [String(labelIngId)]);
+
+    const change = changes.find((c) => c.menuItemId === String(labelMiId));
+    assert.ok(change, 'expected a change record for the label-only MenuItem');
+    assert.equal(change.isAvailable, true, 'label-only variant resolved via variantLabel: floor(5/4)=1');
+
+    const mi = await MenuItem.findById(labelMiId);
+    assert.equal(mi.isAvailable, true, 'DB must reflect the flip to available');
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+// recomputeAvailability — stockLink-only items (no recipe)
+//
+// Verifies the early-return bug fix: a beverage with a stockLink but NO recipe
+// now gets its isAvailable recomputed when its ingredient stock changes.
+// Before the fix, `if (!recipes.length) return` fired before the stockLink
+// block, making auto-flip dead code for the core stockLink use case.
+// ──────────────────────────────────────────────────────────────────────────
+
+describe('recomputeAvailability — stockLink-only items (no recipe)', () => {
+  let mongoServer;
+  let restaurantId;
+  let bevIngId;
+  let bevMiId;
+
+  before(async () => {
+    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongoServer.getUri());
+
+    const restaurant = await Restaurant.create({
+      name: 'Beverage Test Restaurant',
+      slug: 'bev-test-' + Date.now(),
+      owner: {
+        name: 'Owner',
+        email: 'bevtest-' + Date.now() + '@test.com',
+        phone: '9999999991',
+        passwordHash: 'hash',
+      },
+      flags: { unifiedInventory: true }, // live mode — flips must be persisted
+    });
+    restaurantId = restaurant._id;
+
+    // Ingredient: Coke Can (piece), stock = 10
+    const bev = await Ingredient.create({
+      restaurantId, name: 'Coke Can', unit: 'piece', currentStock: 10,
+    });
+    bevIngId = bev._id;
+
+    // MenuItem: "Coke 330ml" — stockLink pointing at bevIngId, quantityPerSale=1, NO Recipe
+    const mi = await MenuItem.create({
+      restaurantId, name: 'Coke 330ml', price: 60, category: 'Beverages',
+      isAvailable: true,
+      stockLink: { ingredientId: bevIngId, quantityPerSale: 1 },
+    });
+    bevMiId = mi._id;
+    // Intentionally create NO Recipe for this MenuItem
+  });
+
+  after(async () => {
+    await mongoose.disconnect();
+    await mongoServer.stop();
+  });
+
+  it('stock=0 (depleted): isAvailable flips to FALSE (was dead code before early-return fix)', async () => {
+    await Ingredient.updateOne({ _id: bevIngId }, { $set: { currentStock: 0 } });
+    await MenuItem.updateOne({ _id: bevMiId }, { $set: { isAvailable: true } });
+
+    const { changes } = await recomputeAvailability(restaurantId, [String(bevIngId)]);
+
+    const change = changes.find((c) => c.menuItemId === String(bevMiId));
+    assert.ok(change, 'expected a change record for the stockLink-only MenuItem');
+    assert.equal(change.isAvailable, false, 'stock=0 → floor(0/1)=0 → isAvailable must be false');
+
+    const mi = await MenuItem.findById(bevMiId);
+    assert.equal(mi.isAvailable, false, 'DB must reflect the flip to unavailable');
+  });
+
+  it('stock above quantityPerSale: isAvailable flips to TRUE', async () => {
+    await Ingredient.updateOne({ _id: bevIngId }, { $set: { currentStock: 5 } });
+    await MenuItem.updateOne({ _id: bevMiId }, { $set: { isAvailable: false } });
+
+    const { changes } = await recomputeAvailability(restaurantId, [String(bevIngId)]);
+
+    const change = changes.find((c) => c.menuItemId === String(bevMiId));
+    assert.ok(change, 'expected a change record for the stockLink-only MenuItem');
+    assert.equal(change.isAvailable, true, 'stock=5, quantityPerSale=1 → floor(5/1)=5 → available');
+
+    const mi = await MenuItem.findById(bevMiId);
+    assert.equal(mi.isAvailable, true, 'DB must reflect the flip to available');
   });
 });

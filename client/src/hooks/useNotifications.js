@@ -1,0 +1,164 @@
+/**
+ * useNotifications(restaurantId)
+ *
+ * Wires together the notification store, socket events, API hydration, and
+ * the re-alert timer into a single hook.
+ *
+ * Returns:
+ *   { items, unreadCount, settings, markRead, markAllRead, muted, setMuted }
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNotificationStore } from '../store/notificationStore.js';
+import { playTone, isMuted, setMuted as setSoundMuted } from '../services/notificationSounds.js';
+import * as notifApi from '../api/notifications.js';
+import { useSocket } from './useSocket.js';
+
+const RE_ALERT_INTERVAL_MS = 30_000;
+
+export function useNotifications(restaurantId) {
+  const socket = useSocket();
+
+  // Store selectors — each selector is stable so the hook re-renders only on change.
+  const items       = useNotificationStore((s) => s.items);
+  const unreadCount = useNotificationStore((s) => s.unreadCount);
+  const settings    = useNotificationStore((s) => s.settings);
+  const hydrate     = useNotificationStore((s) => s.hydrate);
+  const addOne      = useNotificationStore((s) => s.addOne);
+  const applyUpdate = useNotificationStore((s) => s.applyUpdate);
+  const markReadLocal    = useNotificationStore((s) => s.markReadLocal);
+  const markAllReadLocal = useNotificationStore((s) => s.markAllReadLocal);
+  const setSettings      = useNotificationStore((s) => s.setSettings);
+
+  // Local mirror of mute state so the UI re-renders when it changes.
+  const [muted, setMutedState] = useState(() => isMuted());
+
+  // Tracks the last time a tone was played per notification _id.
+  // Seeded when a notification:new event arrives (or when a re-alert fires).
+  const lastAlertRef = useRef({});
+
+  // -----------------------------------------------------------------------
+  // Mount: hydrate items + settings from the API.
+  // -----------------------------------------------------------------------
+  useEffect(() => {
+    if (!restaurantId) return;
+
+    notifApi.fetchNotifications(restaurantId).then((list) => {
+      hydrate(list ?? []);
+      // Seed lastAlertRef from each hydrated unread item's lastAlertedAt (or createdAt)
+      // so that the re-alert timer respects elapsed time rather than firing all at once
+      // on the first tick after a page refresh.
+      if (list) {
+        for (const item of list) {
+          if (item.status === 'unread') {
+            lastAlertRef.current[item._id] = new Date(item.lastAlertedAt || item.createdAt).getTime();
+          }
+        }
+      }
+    }).catch(() => {});
+
+    notifApi.fetchSettings(restaurantId).then((s) => {
+      if (s) setSettings(s);
+    }).catch(() => {});
+  }, [restaurantId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // -----------------------------------------------------------------------
+  // Socket: subscribe to notification:new and notification:updated.
+  // Re-run when socket or settings changes (settings drive the enabled check).
+  // -----------------------------------------------------------------------
+  useEffect(() => {
+    if (!socket || !restaurantId) return;
+
+    const onNew = (doc) => {
+      const typeConfig = settings?.types?.[doc.type];
+
+      // Respect per-type enabled flag (absent = enabled by default).
+      if (typeConfig?.enabled === false) return;
+
+      addOne(doc);
+
+      // Seed last-alert time so the re-alert timer has a baseline.
+      lastAlertRef.current[doc._id] = Date.now();
+
+      // Play tone unless globally muted or the type has sound:false.
+      if (!settings?.muteAll && !isMuted() && typeConfig?.sound !== false) {
+        playTone(typeConfig?.tone ?? 'soft', { volume: typeConfig?.volume ?? 0.7 });
+      }
+    };
+
+    const onUpdated = (payload) => {
+      applyUpdate(payload);
+    };
+
+    socket.on('notification:new', onNew);
+    socket.on('notification:updated', onUpdated);
+
+    return () => {
+      socket.off('notification:new', onNew);
+      socket.off('notification:updated', onUpdated);
+    };
+  }, [socket, restaurantId, settings]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // -----------------------------------------------------------------------
+  // Re-alert timer: every 30s, replay the tone for any unread item that
+  // has a numeric reAlertMinutes and whose last-alert is old enough.
+  // -----------------------------------------------------------------------
+  useEffect(() => {
+    if (!restaurantId) return;
+
+    const id = setInterval(() => {
+      // Read fresh store state inside the callback to avoid stale closures.
+      const { items: current, settings: s } = useNotificationStore.getState();
+      if (s?.muteAll || isMuted()) return;
+
+      const now = Date.now();
+      for (const item of current) {
+        if (item.status !== 'unread') continue;
+
+        const typeConfig = s?.types?.[item.type];
+        if (typeConfig?.enabled === false) continue;
+        if (typeConfig?.sound === false) continue;
+        const reAlertMinutes = typeConfig?.reAlertMinutes;
+        if (reAlertMinutes == null) continue;
+
+        const lastAlert = lastAlertRef.current[item._id] ?? 0;
+        if (now - lastAlert >= reAlertMinutes * 60_000) {
+          lastAlertRef.current[item._id] = now;
+          playTone(typeConfig?.tone ?? 'soft', { volume: typeConfig?.volume ?? 0.7 });
+        }
+      }
+    }, RE_ALERT_INTERVAL_MS);
+
+    return () => clearInterval(id);
+  }, [restaurantId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // -----------------------------------------------------------------------
+  // Public actions
+  // -----------------------------------------------------------------------
+  const markRead = useCallback((notifId) => {
+    markReadLocal(notifId);
+    notifApi.markRead(restaurantId, notifId).catch(() => {});
+    delete lastAlertRef.current[notifId];
+  }, [markReadLocal, restaurantId]);
+
+  const markAllRead = useCallback(() => {
+    markAllReadLocal();
+    notifApi.markAllRead(restaurantId).catch(() => {});
+    lastAlertRef.current = {};
+  }, [markAllReadLocal, restaurantId]);
+
+  const handleSetMuted = useCallback((bool) => {
+    setSoundMuted(bool);
+    setMutedState(bool);
+  }, []);
+
+  return {
+    items,
+    unreadCount,
+    settings,
+    markRead,
+    markAllRead,
+    muted,
+    setMuted: handleSetMuted,
+  };
+}

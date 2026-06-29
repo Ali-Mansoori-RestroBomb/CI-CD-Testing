@@ -48,6 +48,7 @@ import {
 } from '../services/loyalty.service.js';
 import { recordRedemption } from '../services/offerRedemption.service.js';
 import { resolveZonePrice } from '../utils/zonePrice.js';
+import { createNotification, orderNotificationType } from '../services/notification.service.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -658,11 +659,35 @@ export async function createOrder(req, res, next) {
       }
       // Notify owner/staff via push regardless of which pending path triggered this
       sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
+      // Create an in-app notification so the bell shows the pending approval
+      try {
+        await createNotification(io, {
+          restaurantId, type: 'pwa_order',
+          title: 'Order needs approval',
+          body: `${order.orderNumber || ''} — ${order.tableNumber ? 'Table ' + order.tableNumber : order.orderType}`,
+          severity: 'high',
+          refType: 'order', refId: order._id,
+          deepLink: `/orders?focus=${order._id}`,
+          meta: { orderNumber: order.orderNumber, tableNumber: order.tableNumber },
+        });
+      } catch (e) { console.error('[notif] order pending_approval create', e); }
       // KOT and receipt are HELD — emitted on approve (Task 3)
     } else if (!needsPrePay) {
       if (io) {
         io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
       }
+      try {
+        const type = orderNotificationType(order);
+        await createNotification(io, {
+          restaurantId, type,
+          title: type === 'pwa_order' ? 'New PWA order' : 'Order punched',
+          body: `${order.orderNumber || ''} — ${order.tableNumber ? 'Table ' + order.tableNumber : order.orderType}`,
+          severity: type === 'pwa_order' ? 'high' : 'info',
+          refType: 'order', refId: order._id,
+          deepLink: `/orders?focus=${order._id}`,
+          meta: { orderNumber: order.orderNumber, tableNumber: order.tableNumber },
+        });
+      } catch (e) { console.error('[notif] order create', e); }
       sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
       await printOrderReceipt(order, restaurant);
       await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
@@ -999,6 +1024,18 @@ export async function createManualOrder(req, res, next) {
     if (io) {
       io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
     }
+    try {
+      const type = orderNotificationType(order);
+      await createNotification(io, {
+        restaurantId, type,
+        title: type === 'pwa_order' ? 'New PWA order' : 'Order punched',
+        body: `${order.orderNumber || ''} — ${order.tableNumber ? 'Table ' + order.tableNumber : order.orderType}`,
+        severity: type === 'pwa_order' ? 'high' : 'info',
+        refType: 'order', refId: order._id,
+        deepLink: `/orders?focus=${order._id}`,
+        meta: { orderNumber: order.orderNumber, tableNumber: order.tableNumber },
+      });
+    } catch (e) { console.error('[notif] manual order create', e); }
     sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
 
     // -----------------------------------------------------------------------

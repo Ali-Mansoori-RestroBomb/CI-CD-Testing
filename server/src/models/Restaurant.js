@@ -197,6 +197,10 @@ const RestaurantSchema = new Schema(
         showImages: { type: Boolean, default: false },
       },
       fastOrderMode: { type: String, enum: ['both', 'dine_in', 'takeaway'], default: 'both' },
+      // Whether the Customer PWA asks for name + mobile while ordering.
+      //   optional  — asks, customer may skip (current behaviour)
+      //   mandatory — must enter name + a valid mobile before the order is placed
+      pwaCustomerCapture: { type: String, enum: ['optional', 'mandatory'], default: 'optional' },
       frequentItemIds: { type: [Schema.Types.ObjectId], default: undefined },
       /** Short notice on customer menu (e.g. Ask Your Restaurant broadcast). Max 500 chars. */
       customerAnnouncement: { type: String, maxlength: 500, default: '' },
@@ -260,6 +264,8 @@ const RestaurantSchema = new Schema(
        * known-key lookup that is read-heavy and write-rare.
        */
       zonePricing: { type: Schema.Types.Mixed, default: undefined },
+      /** Per-type notification prefs (enabled/sound/volume/tone/reAlertMinutes). Defaults applied on read via mergeNotificationSettings(). */
+      notifications: { type: Schema.Types.Mixed, default: {} },
     },
     onboarding: {
       phase: {
@@ -428,6 +434,7 @@ const RestaurantSchema = new Schema(
       unifiedInventory: { type: Boolean, default: false },
       unifiedInventoryPage: { type: Boolean, default: false },
       spotMapOrdering: { type: Boolean, default: false },
+      inventoryHome: { type: Boolean, default: false },
     },
     connect: {
       enabled: { type: Boolean, default: false },

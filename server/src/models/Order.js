@@ -262,15 +262,110 @@ const OrderSchema = new Schema(
   { timestamps: true }
 );
 
+/**
+ * Compute the next order number for a restaurant by finding the maximum
+ * existing numeric suffix and adding 1.  This is gap-immune: deleting
+ * orders (e.g. cancelled / test) can never cause a collision because we
+ * never use COUNT(*) — we use MAX(suffix) + 1.
+ */
+async function computeNextOrderNumber(restaurantId) {
+  const result = await mongoose.model('Order').aggregate([
+    { $match: { restaurantId, orderNumber: { $regex: /^ORD-\d+$/ } } },
+    {
+      $project: {
+        num: {
+          $toLong: { $arrayElemAt: [{ $split: ['$orderNumber', '-'] }, 1] },
+        },
+      },
+    },
+    { $group: { _id: null, max: { $max: '$num' } } },
+  ]);
+  const next = (result[0]?.max ?? 0) + 1;
+  return `ORD-${String(next).padStart(4, '0')}`;
+}
+
 OrderSchema.pre('save', async function (next) {
   if (this.isNew && !this.orderNumber) {
-    const count = await mongoose.model('Order').countDocuments({
-      restaurantId: this.restaurantId,
-    });
-    this.orderNumber = `ORD-${String(count + 1).padStart(4, '0')}`;
+    this.orderNumber = await computeNextOrderNumber(this.restaurantId);
   }
   next();
 });
+
+/**
+ * Override the instance `save()` to add a retry loop for E11000
+ * duplicate-key errors on the orderNumber unique index.
+ *
+ * Why override `save` (the document method) rather than `statics.create`
+ * or a post-save error hook?
+ *   - A `statics.create` override only protects `Order.create(...)`.  The
+ *     primary order paths (`order.controller.js`) use
+ *     `new Order(data); await order.save()`, which would bypass it and
+ *     get no retry.  Overriding `save` covers BOTH idioms because
+ *     `Model.create()` internally calls `doc.save()`.
+ *   - A post-save error hook is unreliable here: Mongoose's
+ *     error-middleware `next()` only suppresses the error at the
+ *     outermost save layer, so 3+ concurrent creates still surface
+ *     E11000 to the caller even though the doc landed in the DB.
+ *
+ * The retry reuses the SAME document instance (callers keep their
+ * reference for post-save work like socket emits / offer bumps): on
+ * collision we clear `orderNumber` so the pre-save hook recomputes
+ * max+1 against the now-higher maximum, then re-run the underlying save.
+ * The insert failed, so the doc is still `isNew` and the next attempt
+ * races for the next free slot.  With N concurrent creates the worst
+ * case is N-1 retries for the last one to land.
+ */
+const _baseSave = mongoose.Model.prototype.save;
+OrderSchema.methods.save = async function (...args) {
+  const MAX_RETRIES = 5;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await _baseSave.apply(this, args);
+    } catch (err) {
+      const isOrderNumberDup =
+        err?.code === 11000 &&
+        (err.keyPattern?.orderNumber ||
+          String(err.message).includes('orderNumber'));
+      if (isOrderNumberDup && attempt < MAX_RETRIES && this.isNew) {
+        // Another concurrent insert claimed this number; clear it so the
+        // pre-save hook recomputes max+1 on the next attempt.
+        this.orderNumber = undefined;
+        continue;
+      }
+      throw err;
+    }
+  }
+};
+
+/**
+ * Belt-and-suspenders override for the static `create()`.  Mongoose's
+ * `Model.create()` internally calls `doc.save()`, so the retry loop above
+ * already fires — these loops therefore NEST (worst case ~36 attempts for
+ * 5+1 retries each).  This wrapper exists so callers using
+ * `Order.create(...)` (e.g. the aggregator webhook + sync paths) get
+ * their own outer retry shell and a FRESH document on each attempt, which
+ * forces the pre-save hook to recompute max+1 against the now-higher
+ * maximum.  Keep the code as-is; the nesting is harmless.
+ */
+const _baseCreate = mongoose.Model.create;
+OrderSchema.statics.create = async function (...args) {
+  const MAX_RETRIES = 5;
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    try {
+      return await _baseCreate.apply(this, args);
+    } catch (err) {
+      if (
+        attempt < MAX_RETRIES &&
+        err?.code === 11000 &&
+        (err.keyPattern?.orderNumber ||
+          String(err.message).includes('orderNumber'))
+      ) {
+        continue;
+      }
+      throw err;
+    }
+  }
+};
 
 OrderSchema.index({ restaurantId: 1, orderNumber: 1 }, { unique: true });
 OrderSchema.index({ restaurantId: 1, status: 1 });
@@ -279,9 +374,15 @@ OrderSchema.index({ sessionId: 1 });
 OrderSchema.index({ customerId: 1 });
 OrderSchema.index({ 'payment.gatewayOrderId': 1 }, { sparse: true });
 
+// Use partialFilterExpression (not sparse:true) so the unique constraint
+// only covers aggregator orders that actually carry an externalOrderId.
+// With sparse:true the index includes every document where *any* indexed
+// field is present — because restaurantId is always set, that meant every
+// order was indexed and two regular (non-aggregator) orders for the same
+// restaurant would collide on (rid, null, null).
 OrderSchema.index(
   { restaurantId: 1, externalVendor: 1, externalOrderId: 1 },
-  { unique: true, sparse: true }
+  { unique: true, partialFilterExpression: { externalOrderId: { $type: 'string' } } }
 );
 
 OrderSchema.index(

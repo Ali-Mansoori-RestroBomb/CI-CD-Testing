@@ -8,15 +8,21 @@
  *   • Mixes (preparations) — prep cards with calculated cost / yield,
  *     add / edit drawer + deactivate.
  *
- * Lifts logic verbatim from InventoryPage.jsx RecipesTab (~693-898) and
- * PreparationsTab (~902-1097). Backend endpoints, payload shapes, and
- * cost / margin formula are unchanged.
+ * New in Task 6:
+ *   • Unit toggle per ingredient line — `entryUnitOptions(ing.unit)` select, defaults
+ *     to `subUnitFor(ing.unit)` for new rows; saved `line.unit` for existing.
+ *   • Per-variant amounts expander — one qty input per priceVariant; only shown when
+ *     the linked menu item has priceVariants. Included in payload only when set.
+ *   • "Draws from stock" picker — direct-deduct ingredient + qty-per-sale + unit,
+ *     saved as MenuItem.stockLink via PATCH /menu/items/:id.
+ *   • Card BOM shows "quantity unit" as entered (e.g. "22 g", "6 piece").
  */
 
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import axios from '../../../api/axiosInstance.js';
+import { subUnitFor, entryUnitOptions } from '../../../utils/unitConvert.js';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
 import Button from '../../../components/ui/Button.jsx';
 import Input from '../../../components/ui/Input.jsx';
@@ -40,6 +46,16 @@ function IconChevronLeft() {
       stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
       className="h-4 w-4" aria-hidden>
       <polyline points="15 18 9 12 15 6" />
+    </svg>
+  );
+}
+
+function IconChevronDown({ className = 'h-4 w-4' }) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+      className={className} aria-hidden>
+      <polyline points="6 9 12 15 18 9" />
     </svg>
   );
 }
@@ -108,6 +124,17 @@ function IconX() {
       className="h-4 w-4" aria-hidden>
       <line x1="18" y1="6" x2="6" y2="18" />
       <line x1="6" y1="6" x2="18" y2="18" />
+    </svg>
+  );
+}
+
+function IconLink() {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"
+      className="h-4 w-4" aria-hidden>
+      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
     </svg>
   );
 }
@@ -193,7 +220,158 @@ function EmptyCard({ message }) {
   );
 }
 
+/* ─── Collapsible section row ─────────────────────────────────────────────── */
+
+function CollapsibleRow({ label, open, onToggle, children, icon }) {
+  return (
+    <div className="rounded-lg border border-gray-200">
+      <button
+        type="button"
+        aria-label={label}
+        aria-expanded={open}
+        onClick={onToggle}
+        className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-sm font-medium text-gray-700 transition hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-primary-500 rounded-lg"
+      >
+        <span className="flex items-center gap-1.5">
+          {icon}
+          {label}
+        </span>
+        <IconChevronDown
+          className={`h-4 w-4 shrink-0 text-gray-400 transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
+        />
+      </button>
+      {open && <div className="border-t border-gray-100 px-3 py-3">{children}</div>}
+    </div>
+  );
+}
+
+/* ─── Ingredient row (shared render) ─────────────────────────────────────── */
+
+/**
+ * Renders one ingredient row: [ingredient-select] [qty-input] [unit-select?] [remove-btn]
+ * Unit select only appears once an ingredient is chosen (so it doesn't disrupt
+ * existing tests that rely on combobox ordering before ingredient selection).
+ *
+ * When the parent recipe's menu item has priceVariants, per-variant qty inputs appear
+ * below the row (one per variant). These are stored as `row.variantQuantities` —
+ * an array of `{ variantKey, variantLabel, quantity }` matching the Recipe schema.
+ */
+function IngRow({ row, idx, ingredients, onUpdate, onRemove, ingSelectClass, priceVariants = [], onUpdateVariantQty }) {
+  const selectedIng = ingredients.find((i) => i._id === row.ingredientId);
+  const unitOpts = selectedIng ? entryUnitOptions(selectedIng.unit) : [];
+  // Effective unit: use saved unit; for legacy lines (no stored unit) fall back to
+  // the ingredient's base unit (NOT the sub-unit) to avoid display-vs-magnitude mismatch.
+  // New rows always have row.unit pre-set to the sub-unit by updateIngRow.
+  const effectiveUnit = row.unit || (selectedIng?.unit || (unitOpts[0] ?? ''));
+
+  const getVariantQty = (variantKey) => {
+    const found = (row.variantQuantities || []).find((vq) => vq.variantKey === variantKey);
+    return found ? String(found.quantity ?? '') : '';
+  };
+
+  return (
+    <div className="mb-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {/* Ingredient select */}
+        <select
+          value={row.ingredientId}
+          onChange={(e) => onUpdate(idx, 'ingredientId', e.target.value)}
+          className={ingSelectClass}
+        >
+          <option value="">Select ingredient...</option>
+          {ingredients.map((ing) => {
+            const tag = ing.kind === 'made'
+              ? ' [MADE]'
+              : ing.isPackaging
+                ? ' [PACK]'
+                : '';
+            return (
+              <option key={ing._id} value={ing._id}>
+                {ing.name}{tag} ({ing.unit})
+              </option>
+            );
+          })}
+        </select>
+
+        {/* Qty input */}
+        <Input
+          type="number"
+          min={0}
+          step="any"
+          value={row.quantity}
+          onChange={(e) => onUpdate(idx, 'quantity', e.target.value)}
+          placeholder="Qty"
+          className={`w-20 tabular-nums ${NUM_INPUT_CLASS}`}
+        />
+
+        {/* Unit select — only after ingredient chosen */}
+        {selectedIng && unitOpts.length > 0 && (
+          <select
+            aria-label="Entry unit"
+            value={effectiveUnit}
+            onChange={(e) => onUpdate(idx, 'unit', e.target.value)}
+            className="w-16 rounded-lg border border-gray-300 px-2 py-2 text-sm tabular-nums transition focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
+          >
+            {unitOpts.map((u) => (
+              <option key={u} value={u}>{u}</option>
+            ))}
+          </select>
+        )}
+
+        {/* Remove */}
+        <button
+          type="button"
+          aria-label="Remove ingredient row"
+          onClick={() => onRemove(idx)}
+          className="rounded p-1 text-red-500 transition hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-400"
+        >
+          <IconX />
+        </button>
+      </div>
+
+      {/* Per-variant quantities — only shown when menu item has priceVariants */}
+      {priceVariants.length > 0 && (
+        <div className="ml-2 mt-1 space-y-1 border-l-2 border-gray-100 pl-3">
+          <span className="text-xs text-gray-400">Qty per variant (blank = use base)</span>
+          {priceVariants.map((v) => {
+            const vKey = v.key ?? v.label;
+            const vLabel = v.label;
+            return (
+              <div key={vKey} className="flex items-center gap-2">
+                <span className="w-14 shrink-0 truncate text-xs text-gray-500">{vLabel}</span>
+                <Input
+                  type="number"
+                  min={0}
+                  step="any"
+                  aria-label={`Qty for ${vLabel} (row ${idx})`}
+                  value={getVariantQty(vKey)}
+                  onChange={(e) => onUpdateVariantQty?.(idx, vKey, vLabel, e.target.value)}
+                  placeholder="Base"
+                  className={`w-20 tabular-nums ${NUM_INPUT_CLASS}`}
+                />
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ─── RECIPES section ─────────────────────────────────────────────────────── */
+
+const BLANK_STOCK_LINK = { ingredientId: '', quantityPerSale: '', unit: '' };
+
+const BLANK_RECIPE_FORM = {
+  menuItemId: '',
+  yield: '1',
+  sauceBlendNote: '',
+  ingredients: [],
+  // variantQuantities are now stored per ingredient line as row.variantQuantities[]
+  // (see IngRow and updateIngRowVariantQty)
+  stockLink: { ...BLANK_STOCK_LINK },
+  showStockLink: false,
+};
 
 function RecipesSection({ restaurantId }) {
   const [recipes, setRecipes] = useState([]);
@@ -203,7 +381,7 @@ function RecipesSection({ restaurantId }) {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [error, setError] = useState('');
-  const [form, setForm] = useState({ menuItemId: '', yield: '1', sauceBlendNote: '', ingredients: [] });
+  const [form, setForm] = useState(BLANK_RECIPE_FORM);
 
   const fetchAll = useCallback(() => {
     if (!restaurantId) return;
@@ -225,21 +403,24 @@ function RecipesSection({ restaurantId }) {
   useEffect(() => { fetchAll(); }, [fetchAll]);
 
   const resetForm = () => {
-    setForm({ menuItemId: '', yield: '1', sauceBlendNote: '', ingredients: [] });
+    setForm(BLANK_RECIPE_FORM);
     setEditingId(null);
     setShowForm(false);
   };
 
   const openAdd = () => {
-    setForm({ menuItemId: '', yield: '1', sauceBlendNote: '', ingredients: [] });
+    setForm({ ...BLANK_RECIPE_FORM });
     setEditingId(null);
     setShowForm(true);
   };
 
   const startEdit = (r) => {
     const mid = r.menuItemId?._id ?? r.menuItemId;
+    const midStr = mid ? String(mid) : '';
+    const mi = menuItems.find((m) => m._id === midStr);
+    const sl = mi?.stockLink;
     setForm({
-      menuItemId: mid ? String(mid) : '',
+      menuItemId: midStr,
       yield: String(r.yield ?? 1),
       sauceBlendNote: r.sauceBlendNote || '',
       ingredients: (r.ingredients || []).map((ri) => ({
@@ -248,53 +429,144 @@ function RecipesSection({ restaurantId }) {
           : String(ri.ingredientId || ''),
         quantity: String(ri.quantity ?? ''),
         unit: ri.unit || '',
+        // Round-trip per-ingredient variantQuantities from the saved recipe.
+        variantQuantities: (ri.variantQuantities || []).map((vq) => ({
+          variantKey: vq.variantKey,
+          variantLabel: vq.variantLabel,
+          quantity: String(vq.quantity ?? ''),
+        })),
       })),
+      stockLink: sl
+        ? {
+            ingredientId: String(sl.ingredientId || ''),
+            quantityPerSale: String(sl.quantityPerSale || ''),
+            unit: sl.unit || '',
+          }
+        : { ...BLANK_STOCK_LINK },
+      showStockLink: !!(sl?.ingredientId),
     });
     setEditingId(r._id);
     setShowForm(true);
   };
 
   const addIngRow = () =>
-    setForm((p) => ({ ...p, ingredients: [...p.ingredients, { ingredientId: '', quantity: '' }] }));
+    setForm((p) => ({
+      ...p,
+      ingredients: [...p.ingredients, { ingredientId: '', quantity: '', unit: '', variantQuantities: [] }],
+    }));
 
   const updateIngRow = (idx, field, val) =>
     setForm((p) => {
       const updated = [...p.ingredients];
-      updated[idx] = { ...updated[idx], [field]: val };
+      const row = { ...updated[idx], [field]: val };
+      // Auto-set unit to sub-unit when ingredient is first selected on a fresh row.
+      if (field === 'ingredientId' && val && !updated[idx].unit) {
+        const ing = ingredients.find((i) => i._id === val);
+        if (ing) row.unit = subUnitFor(ing.unit);
+      }
+      updated[idx] = row;
       return { ...p, ingredients: updated };
     });
 
   const removeIngRow = (idx) =>
     setForm((p) => ({ ...p, ingredients: p.ingredients.filter((_, i) => i !== idx) }));
 
-  const handleSubmit = (e) => {
+  /**
+   * Update one per-variant quantity for a specific ingredient row.
+   * Stored per ingredient line as `[{ variantKey, variantLabel, quantity }]`
+   * matching the Recipe.ingredients[].variantQuantities schema.
+   */
+  const updateIngRowVariantQty = (rowIdx, variantKey, variantLabel, qty) =>
+    setForm((p) => {
+      const updated = [...p.ingredients];
+      const row = { ...updated[rowIdx] };
+      const vqs = [...(row.variantQuantities || [])];
+      const existing = vqs.findIndex((vq) => vq.variantKey === variantKey);
+      if (existing >= 0) {
+        vqs[existing] = { ...vqs[existing], quantity: qty };
+      } else {
+        vqs.push({ variantKey, variantLabel, quantity: qty });
+      }
+      row.variantQuantities = vqs;
+      updated[rowIdx] = row;
+      return { ...p, ingredients: updated };
+    });
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+
     const ingredientsPayload = form.ingredients
       .filter((i) => i.ingredientId && i.quantity)
-      .map((i) => ({
-        ingredientId: i.ingredientId,
-        quantity: Number(i.quantity) || 0,
-        ...(i.unit ? { unit: i.unit } : {}),
-      }));
+      .map((i) => {
+        // Per-ingredient variantQuantities: include only lines with a non-empty quantity.
+        const vqs = (i.variantQuantities || [])
+          .filter((vq) => vq.quantity !== '' && vq.quantity != null)
+          .map((vq) => ({
+            variantKey: vq.variantKey,
+            variantLabel: vq.variantLabel,
+            quantity: Number(vq.quantity),
+          }));
+        return {
+          ingredientId: i.ingredientId,
+          quantity: Number(i.quantity) || 0,
+          ...(i.unit ? { unit: i.unit } : {}),
+          ...(vqs.length > 0 ? { variantQuantities: vqs } : {}),
+        };
+      });
 
     const noteVal = form.sauceBlendNote.trim();
-    const req = editingId
-      ? axios.put(`/restaurants/${restaurantId}/inventory/recipes/${editingId}`, {
-          yield: Number(form.yield) || 1,
-          ingredients: ingredientsPayload,
-          sauceBlendNote: noteVal,
-        })
-      : axios.post(`/restaurants/${restaurantId}/inventory/recipes`, {
-          menuItemId: form.menuItemId,
-          yield: Number(form.yield) || 1,
-          ingredients: ingredientsPayload,
-          sauceBlendNote: noteVal,
-        });
 
-    req
-      .then(() => { resetForm(); fetchAll(); })
-      .catch((err) => setError(err.response?.data?.error || 'Save failed'));
+    const recipeBody = {
+      ...(editingId ? {} : { menuItemId: form.menuItemId }),
+      yield: Number(form.yield) || 1,
+      ingredients: ingredientsPayload,
+      sauceBlendNote: noteVal,
+    };
+
+    try {
+      if (editingId) {
+        await axios.put(
+          `/restaurants/${restaurantId}/inventory/recipes/${editingId}`,
+          recipeBody
+        );
+      } else {
+        await axios.post(
+          `/restaurants/${restaurantId}/inventory/recipes`,
+          recipeBody
+        );
+      }
+
+      // Optional stock-link: PATCH menu item if configured
+      const menuItemIdToLink = editingId
+        ? (() => {
+            const rec = recipes.find((x) => x._id === editingId);
+            return rec?.menuItemId?._id ?? rec?.menuItemId ?? null;
+          })()
+        : form.menuItemId;
+
+      if (
+        form.stockLink.ingredientId &&
+        form.stockLink.quantityPerSale &&
+        menuItemIdToLink
+      ) {
+        await axios.patch(
+          `/restaurants/${restaurantId}/menu/items/${menuItemIdToLink}`,
+          {
+            stockLink: {
+              ingredientId: form.stockLink.ingredientId,
+              quantityPerSale: Number(form.stockLink.quantityPerSale),
+              ...(form.stockLink.unit ? { unit: form.stockLink.unit } : {}),
+            },
+          }
+        );
+      }
+
+      resetForm();
+      fetchAll();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Save failed');
+    }
   };
 
   const handleDelete = (id) => {
@@ -305,7 +577,13 @@ function RecipesSection({ restaurantId }) {
   const editingMenuName =
     editingId && recipes.find((x) => x._id === editingId)?.menuItemId?.name;
 
+  // Derived: selected menu item (used to pass priceVariants down to each IngRow)
+  const selectedMenuItem = menuItems.find((m) => m._id === form.menuItemId);
+
   if (loading) return <Skeleton className="h-40" />;
+
+  const ING_SELECT_CLASS =
+    'min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm transition focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500';
 
   return (
     <div className="space-y-4">
@@ -377,13 +655,13 @@ function RecipesSection({ restaurantId }) {
               type="number"
               min={0.01}
               step="any"
-              className={NUM_INPUT_CLASS}
+              className={`tabular-nums ${NUM_INPUT_CLASS}`}
               value={form.yield}
               onChange={(e) => setForm((p) => ({ ...p, yield: e.target.value }))}
             />
           </div>
 
-          {/* Ingredient rows — all ingredients including Made items and packaging */}
+          {/* Ingredient rows */}
           <div>
             <div className="mb-2 flex items-center justify-between">
               <span className="text-sm font-medium text-gray-700">Ingredients</span>
@@ -392,7 +670,8 @@ function RecipesSection({ restaurantId }) {
               </Button>
             </div>
             <p className="mb-2 text-xs text-gray-400">
-              Includes raw, made sauces [MADE], and packaging [PACK].
+              Includes raw, made sauces [MADE], and packaging [PACK]. Enter qty in
+              the unit shown (g / ml / piece); amounts are converted on save.
             </p>
             {form.ingredients.length === 0 && (
               <p className="text-sm text-gray-400">
@@ -400,48 +679,104 @@ function RecipesSection({ restaurantId }) {
               </p>
             )}
             {form.ingredients.map((row, idx) => (
-              <div key={idx} className="mb-2 flex flex-wrap items-center gap-2">
-                <select
-                  value={row.ingredientId}
-                  onChange={(e) => updateIngRow(idx, 'ingredientId', e.target.value)}
-                  className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm transition focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
-                >
-                  <option value="">Select ingredient...</option>
-                  {ingredients.map((ing) => {
-                    const tag = ing.kind === 'made'
-                      ? ' [MADE]'
-                      : ing.isPackaging
-                        ? ' [PACK]'
-                        : '';
-                    return (
-                      <option key={ing._id} value={ing._id}>
-                        {ing.name}{tag} ({ing.unit})
-                      </option>
-                    );
-                  })}
-                </select>
+              <IngRow
+                key={idx}
+                row={row}
+                idx={idx}
+                ingredients={ingredients}
+                onUpdate={updateIngRow}
+                onRemove={removeIngRow}
+                ingSelectClass={ING_SELECT_CLASS}
+                priceVariants={selectedMenuItem?.priceVariants || []}
+                onUpdateVariantQty={updateIngRowVariantQty}
+              />
+            ))}
+          </div>
+
+          {/* ── Draws from stock (direct-deduct for beverages / pc items) ── */}
+          <CollapsibleRow
+            label="Draws from stock"
+            open={form.showStockLink}
+            onToggle={() => setForm((p) => ({ ...p, showStockLink: !p.showStockLink }))}
+            icon={<IconLink />}
+          >
+            <p className="mb-2 text-xs text-gray-400">
+              For beverages and piece items: deduct a stock ingredient directly per
+              sale (no recipe BOM needed). Leave blank to skip.
+            </p>
+            <div className="space-y-2">
+              <select
+                aria-label="Stock link ingredient"
+                value={form.stockLink.ingredientId}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const ing = ingredients.find((i) => i._id === val);
+                  setForm((p) => ({
+                    ...p,
+                    stockLink: {
+                      ...p.stockLink,
+                      ingredientId: val,
+                      unit: ing ? subUnitFor(ing.unit) : p.stockLink.unit,
+                    },
+                  }));
+                }}
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm transition focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
+              >
+                <option value="">Select ingredient...</option>
+                {ingredients.map((ing) => (
+                  <option key={ing._id} value={ing._id}>
+                    {ing.name} ({ing.unit})
+                  </option>
+                ))}
+              </select>
+              <div className="flex items-center gap-2">
                 <Input
                   type="number"
                   min={0}
                   step="any"
-                  value={row.quantity}
-                  onChange={(e) => updateIngRow(idx, 'quantity', e.target.value)}
+                  aria-label="Qty per sale"
+                  value={form.stockLink.quantityPerSale}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      stockLink: { ...p.stockLink, quantityPerSale: e.target.value },
+                    }))
+                  }
                   placeholder="Qty"
-                  className={`w-24 ${NUM_INPUT_CLASS}`}
+                  className={`w-24 tabular-nums ${NUM_INPUT_CLASS}`}
                 />
-                <button
-                  type="button"
-                  aria-label="Remove ingredient row"
-                  onClick={() => removeIngRow(idx)}
-                  className="rounded p-1 text-red-500 transition hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-400"
-                >
-                  <IconX />
-                </button>
+                {form.stockLink.ingredientId && (
+                  <select
+                    aria-label="Stock link unit"
+                    value={
+                      form.stockLink.unit ||
+                      (ingredients.find((i) => i._id === form.stockLink.ingredientId)?.unit ?? '')
+                    }
+                    onChange={(e) =>
+                      setForm((p) => ({
+                        ...p,
+                        stockLink: { ...p.stockLink, unit: e.target.value },
+                      }))
+                    }
+                    className="w-20 rounded-lg border border-gray-300 px-2 py-2 text-sm tabular-nums transition focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
+                  >
+                    {(() => {
+                      const ing = ingredients.find(
+                        (i) => i._id === form.stockLink.ingredientId
+                      );
+                      return ing
+                        ? entryUnitOptions(ing.unit).map((u) => (
+                            <option key={u} value={u}>{u}</option>
+                          ))
+                        : null;
+                    })()}
+                  </select>
+                )}
               </div>
-            ))}
-          </div>
+            </div>
+          </CollapsibleRow>
 
-          {/* Sauce blend notes — display-only documentation, never deducted */}
+          {/* Sauce blend notes */}
           <div>
             <label
               htmlFor="rm-recipe-sauce-blend"
@@ -519,7 +854,7 @@ function RecipesSection({ restaurantId }) {
 
               {/* Cost + margin */}
               <div className="mb-2 flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold text-gray-800">
+                <span className="tabular-nums text-sm font-semibold text-gray-800">
                   ₹{cost.toFixed(2)}
                   <span className="ml-1 text-xs font-normal text-gray-500">cost</span>
                 </span>
@@ -532,7 +867,7 @@ function RecipesSection({ restaurantId }) {
                 {r.yield} portion{r.yield !== 1 ? 's' : ''}
               </p>
 
-              {/* BOM */}
+              {/* BOM — shows "quantity unit" as entered */}
               {r.ingredients?.length > 0 && (
                 <ul className="mt-1 space-y-0.5 border-t border-gray-100 pt-2 text-xs text-gray-500">
                   {r.ingredients.map((ri, idx) => (
@@ -540,8 +875,8 @@ function RecipesSection({ restaurantId }) {
                       <span className="h-1 w-1 shrink-0 rounded-full bg-gray-300 mt-1" />
                       <span>
                         {ri.ingredientId?.name || '?'}:{' '}
-                        <span className="font-medium text-gray-700">
-                          {ri.quantity} {ri.ingredientId?.unit || ''}
+                        <span className="tabular-nums font-medium text-gray-700">
+                          {ri.quantity} {ri.unit || ri.ingredientId?.unit || ''}
                         </span>
                       </span>
                     </li>
@@ -625,6 +960,7 @@ function MixesSection({ restaurantId }) {
           ? String(ri.ingredientId._id)
           : String(ri.ingredientId || ''),
         quantity: String(ri.quantity ?? ''),
+        unit: ri.unit || '',
       })),
     });
     setEditingId(p._id);
@@ -632,12 +968,20 @@ function MixesSection({ restaurantId }) {
   };
 
   const addIngRow = () =>
-    setForm((p) => ({ ...p, ingredients: [...p.ingredients, { ingredientId: '', quantity: '' }] }));
+    setForm((p) => ({
+      ...p,
+      ingredients: [...p.ingredients, { ingredientId: '', quantity: '', unit: '' }],
+    }));
 
   const updateIngRow = (idx, field, val) =>
     setForm((p) => {
       const updated = [...p.ingredients];
-      updated[idx] = { ...updated[idx], [field]: val };
+      const row = { ...updated[idx], [field]: val };
+      if (field === 'ingredientId' && val && !updated[idx].unit) {
+        const ing = ingredients.find((i) => i._id === val);
+        if (ing) row.unit = subUnitFor(ing.unit);
+      }
+      updated[idx] = row;
       return { ...p, ingredients: updated };
     });
 
@@ -657,6 +1001,7 @@ function MixesSection({ restaurantId }) {
         .map((i) => ({
           ingredientId: i.ingredientId,
           quantity: Number(i.quantity) || 0,
+          ...(i.unit ? { unit: i.unit } : {}),
         })),
     };
 
@@ -676,6 +1021,9 @@ function MixesSection({ restaurantId }) {
   };
 
   if (loading) return <Skeleton className="h-40" />;
+
+  const ING_SELECT_CLASS =
+    'min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm transition focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500';
 
   return (
     <div className="space-y-4">
@@ -759,7 +1107,7 @@ function MixesSection({ restaurantId }) {
               type="number"
               min={0}
               step="any"
-              className={NUM_INPUT_CLASS}
+              className={`tabular-nums ${NUM_INPUT_CLASS}`}
               value={form.price}
               onChange={(e) => setForm((p) => ({ ...p, price: e.target.value }))}
             />
@@ -780,13 +1128,13 @@ function MixesSection({ restaurantId }) {
               type="number"
               min={0.01}
               step="any"
-              className={NUM_INPUT_CLASS}
+              className={`tabular-nums ${NUM_INPUT_CLASS}`}
               value={form.yield}
               onChange={(e) => setForm((p) => ({ ...p, yield: e.target.value }))}
             />
           </div>
 
-          {/* Ingredient rows */}
+          {/* Ingredient rows with unit toggle */}
           <div>
             <div className="mb-2 flex items-center justify-between">
               <span className="text-sm font-medium text-gray-700">Ingredients</span>
@@ -795,37 +1143,15 @@ function MixesSection({ restaurantId }) {
               </Button>
             </div>
             {form.ingredients.map((row, idx) => (
-              <div key={idx} className="mb-2 flex flex-wrap items-center gap-2">
-                <select
-                  value={row.ingredientId}
-                  onChange={(e) => updateIngRow(idx, 'ingredientId', e.target.value)}
-                  className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm transition focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
-                >
-                  <option value="">Select ingredient...</option>
-                  {ingredients.map((ing) => (
-                    <option key={ing._id} value={ing._id}>
-                      {ing.name} ({ing.unit})
-                    </option>
-                  ))}
-                </select>
-                <Input
-                  type="number"
-                  min={0}
-                  step="any"
-                  value={row.quantity}
-                  onChange={(e) => updateIngRow(idx, 'quantity', e.target.value)}
-                  placeholder="Qty"
-                  className={`w-24 ${NUM_INPUT_CLASS}`}
-                />
-                <button
-                  type="button"
-                  aria-label="Remove ingredient row"
-                  onClick={() => removeIngRow(idx)}
-                  className="rounded p-1 text-red-500 transition hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-400"
-                >
-                  <IconX />
-                </button>
-              </div>
+              <IngRow
+                key={idx}
+                row={row}
+                idx={idx}
+                ingredients={ingredients}
+                onUpdate={updateIngRow}
+                onRemove={removeIngRow}
+                ingSelectClass={ING_SELECT_CLASS}
+              />
             ))}
           </div>
 
@@ -879,11 +1205,11 @@ function MixesSection({ restaurantId }) {
               {/* Price + cost */}
               <div className="mb-2 flex flex-wrap items-center gap-2">
                 {Number(p.price) > 0 ? (
-                  <span className="text-sm font-semibold text-gray-800">₹{p.price}</span>
+                  <span className="tabular-nums text-sm font-semibold text-gray-800">₹{p.price}</span>
                 ) : (
                   <span className="text-sm font-semibold text-green-700">Free</span>
                 )}
-                <span className="text-xs text-gray-500">
+                <span className="tabular-nums text-xs text-gray-500">
                   Cost ₹{(p.calculatedCost || 0).toFixed(2)}
                 </span>
               </div>

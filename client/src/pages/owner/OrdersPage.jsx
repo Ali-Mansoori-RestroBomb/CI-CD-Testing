@@ -17,6 +17,8 @@ import { IconOrders } from '../../components/icons/index.jsx';
 import { dispatchPrint } from '../../services/printDispatcher.js';
 import OrderDetailDrawer from './OrderDetailDrawer.jsx';
 import KotReprintMenu from '../../components/owner/KotReprintMenu.jsx';
+import CancelOrderModal from '../../components/owner/CancelOrderModal.jsx';
+import { useCancelOrder, canCancelOrder } from '../../components/owner/useCancelOrder.js';
 import useAggregatorRing from '../../hooks/useAggregatorRing.js';
 import AggregatorRingModal from '../../components/aggregator/AggregatorRingModal.jsx';
 import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx';
@@ -102,8 +104,8 @@ function getOrderContext(order, labels) {
 }
 
 function getNextAction(order) {
-  if (order.status === 'received') return { label: 'Start prep', next: 'preparing' };
-  if (order.status === 'preparing') return { label: 'Ready ✓', next: 'ready' };
+  // Kitchen-prep transitions (received→preparing, preparing→ready) are owned by the
+  // KDS — intentionally NOT surfaced here. The Orders page keeps front-of-house actions.
   if (order.status === 'ready' && (order.orderType === 'dine_in' || order.orderType === 'counter'))
     return { label: 'Served ✓', next: 'served' };
   if (order.status === 'ready' && order.orderType === 'delivery' && order.delivery?.riderId)
@@ -117,6 +119,39 @@ function isCounterOrder(order) {
 }
 function isCounterPaid(order) {
   return order.payment?.status === 'paid';
+}
+
+/** Per-row overflow (⋮) menu — currently holds Cancel order (when allowed). */
+function OrderRowMenu({ order, onCancel }) {
+  const [open, setOpen] = useState(false);
+  if (!canCancelOrder(order)) return null;
+  return (
+    <div className="relative">
+      <button
+        onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
+        aria-label="More actions"
+        aria-haspopup="menu"
+        className="flex items-center justify-center min-h-[28px] min-w-[28px] rounded-full text-gray-500 hover:bg-gray-100 hover:text-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/50 cursor-pointer"
+      >
+        <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="12" cy="19" r="1.6" /></svg>
+      </button>
+      {open && (
+        <>
+          <div className="fixed inset-0 z-10" onClick={(e) => { e.stopPropagation(); setOpen(false); }} />
+          <div role="menu" className="absolute right-0 z-20 mt-1 w-40 rounded-xl border border-gray-200 bg-white py-1 shadow-lg">
+            <button
+              role="menuitem"
+              onClick={(e) => { e.stopPropagation(); setOpen(false); onCancel(order); }}
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] font-medium text-red-700 hover:bg-red-50 cursor-pointer"
+            >
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+              Cancel order
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 export default function OrdersPage({ tableType, statusOptions, title = 'Orders', description = 'View and manage orders. Assign riders to delivery orders.' }) {
@@ -187,6 +222,9 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       .catch(() => setError('Failed to load orders'))
       .finally(() => setLoading(false));
   }, [restaurantId, statusFilter, isRoomOnlyPage, typeTab, startDate, endDate, search, page, sortOrder]);
+
+  // Whole-order cancel (shared hook — settled-password gate + inventory restore).
+  const cancel = useCancelOrder({ restaurantId, onCancelled: () => fetchOrders() });
 
   const fetchSummary = useCallback(() => {
     if (!restaurantId || isRoomOnlyPage) return;
@@ -676,6 +714,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                               {riders.map((r) => <option key={r._id} value={r._id}>{r.name}</option>)}
                             </select>
                           )}
+                          <OrderRowMenu order={order} onCancel={cancel.open} />
                         </div>
                       </td>
                     </tr>
@@ -734,6 +773,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                           Paid
                         </span>
                       )}
+                      <OrderRowMenu order={order} onCancel={cancel.open} />
                     </div>
                   </div>
                 </div>
@@ -771,6 +811,17 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
             </button>
           </div>
         </div>
+      )}
+
+      {/* Cancel-order modal (row overflow → Cancel) */}
+      {cancel.target && (
+        <CancelOrderModal
+          needsPassword={cancel.needsPassword}
+          busy={cancel.busy}
+          error={cancel.error}
+          onConfirm={cancel.confirm}
+          onDismiss={cancel.close}
+        />
       )}
 
       {/* Order detail drawer */}

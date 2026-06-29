@@ -11,7 +11,6 @@ import Launchpad from './pages/owner/Launchpad.jsx';
 import Dashboard from './pages/owner/Dashboard.jsx';
 import MenuManager from './pages/owner/MenuManager.jsx';
 import UpsellConfig from './pages/owner/UpsellConfig.jsx';
-import UpsellSettingsPage from './pages/owner/UpsellSettingsPage.jsx';
 import MenuIntelligencePage from './pages/owner/MenuIntelligencePage.jsx';
 import OwnerLayout from './layouts/OwnerLayout.jsx';
 import ReportsLayout from './layouts/ReportsLayout.jsx';
@@ -21,7 +20,6 @@ import ExpenseReportPage from './pages/owner/ExpenseReportPage.jsx';
 import SuperadminLayout from './layouts/SuperadminLayout.jsx';
 import SuperadminDashboard from './pages/superadmin/SuperadminDashboard.jsx';
 import KitchenDisplay from './pages/kitchen/KitchenDisplay.jsx';
-import KitchenSettings from './pages/owner/KitchenSettings.jsx';
 import CaptainQueue from './pages/captain/CaptainQueue.jsx';
 import RoomsPage from './pages/owner/RoomsPage.jsx';
 import RoomOrdersPage from './pages/owner/RoomOrdersPage.jsx';
@@ -47,7 +45,6 @@ import StaffPage from './pages/owner/StaffPage.jsx';
 import OffersPage from './pages/owner/OffersPage.jsx';
 import ServiceSlotsPage from './pages/owner/ServiceSlotsPage.jsx';
 import MarketingPage from './pages/owner/MarketingPage.jsx';
-import PaymentSettingsPage from './pages/owner/PaymentSettingsPage.jsx';
 import InventoryPage from './pages/owner/InventoryPage.jsx';
 import AggregatorHubPage from './pages/owner/AggregatorHubPage.jsx';
 import UnifiedInventoryPage from './pages/owner/UnifiedInventoryPage.jsx';
@@ -122,7 +119,7 @@ function App() {
           <Route path="menu" element={<MenuManager />} />
           <Route path="menu/upsell" element={<UpsellConfig />} />
           <Route path="menu/intelligence" element={<MenuIntelligencePage />} />
-          <Route path="upsell-settings" element={<UpsellSettingsPage />} />
+          <Route path="upsell-settings" element={<Navigate to="/settings/ordering" replace />} />
           <Route path="menu/service-slots" element={<ServiceSlotsPage />} />
           <Route path="offers" element={<OffersPage />} />
           <Route path="orders" element={<OrdersPage />} />
@@ -138,7 +135,7 @@ function App() {
           <Route path="support" element={<SupportPage />} />
           <Route path="support/:ticketId" element={<SupportPage />} />
           <Route path="marketing" element={<MarketingPage />} />
-          <Route path="payments" element={<PaymentSettingsPage />} />
+          <Route path="payments" element={<Navigate to="/settings/billing" replace />} />
           <Route path="aggregator" element={<AggregatorHubPage />} />
           <Route path="settings/integrations/dyno" element={<Navigate to="/aggregator" replace />} />
           <Route
@@ -176,8 +173,9 @@ function App() {
           <Route path="launchpad" element={<Launchpad />} />
           <Route path="staff" element={<StaffPage />} />
           <Route path="settings" element={<SettingsPage />} />
+          <Route path="settings/:category" element={<SettingsPage />} />
           <Route path="kitchen" element={<KitchenDisplay />} />
-          <Route path="kitchen/settings" element={<KitchenSettings />} />
+          <Route path="kitchen/settings" element={<Navigate to="/settings/kitchen" replace />} />
           <Route path="captain" element={<CaptainQueue />} />
           <Route path="qsr-pos" element={<SpotMapRouteGate legacy={<QsrPosPage />} spotMap={<SpotMapPage />} />} />
           <Route path="combo-templates" element={<ComboTemplateManager />} />

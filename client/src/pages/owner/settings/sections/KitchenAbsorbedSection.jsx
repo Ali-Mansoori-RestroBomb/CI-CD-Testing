@@ -1,13 +1,20 @@
+/**
+ * KitchenAbsorbedSection — extracted from KitchenSettings.jsx.
+ *
+ * Contains:
+ *   - Enable takeaway toggle
+ *   - Smart KOT Rail toggle + auto-fire delay + station builder
+ *
+ * SKIPPED: Business type card (already in GeneralSection via BusinessTypeSection).
+ *
+ * Props: { restaurant, refetch, notify }
+ *   notify(type, msg) — 'success' | 'error'
+ */
 import { useState, useEffect } from 'react';
-import axios from '../../api/axiosInstance.js';
-import { useAuthStore } from '../../store/authStore.js';
-import { useRestaurant } from '../../context/RestaurantContext.jsx';
-import Card from '../../components/ui/Card.jsx';
-import Button from '../../components/ui/Button.jsx';
-import Input from '../../components/ui/Input.jsx';
-import Alert from '../../components/ui/Alert.jsx';
-import PageHeader from '../../components/ui/PageHeader.jsx';
-import { getBusinessSegmentMeta } from '../../config/businessSegments.js';
+import axios from '../../../../api/axiosInstance.js';
+import Card from '../../../../components/ui/Card.jsx';
+import Button from '../../../../components/ui/Button.jsx';
+import Input from '../../../../components/ui/Input.jsx';
 
 const COURSE_OPTIONS = [
   { value: 1, label: 'Starters' },
@@ -43,18 +50,14 @@ const PRESETS = [
   },
 ];
 
-export default function KitchenSettings() {
-  const user = useAuthStore((s) => s.user);
-  const restaurant = useRestaurant();
-  const restaurantId = user?.restaurantId;
-
-  const [takeawayEnabled, setTakeawayEnabled] = useState(restaurant?.settings?.takeawayEnabled ?? false);
+export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) {
+  const [takeawayEnabled, setTakeawayEnabled] = useState(
+    restaurant?.settings?.takeawayEnabled ?? false,
+  );
   const [railEnabled, setRailEnabled] = useState(false);
   const [autoFireBuffer, setAutoFireBuffer] = useState(3);
   const [stations, setStations] = useState([]);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
 
   const [editIdx, setEditIdx] = useState(null);
   const [editForm, setEditForm] = useState({ name: '', courseOrders: [], chefCount: 2 });
@@ -72,10 +75,8 @@ export default function KitchenSettings() {
 
   const handleSave = async () => {
     setSaving(true);
-    setError('');
-    setSuccess('');
     try {
-      const payload = {
+      await axios.patch('/restaurants/me', {
         settings: {
           takeawayEnabled,
           kitchen: {
@@ -84,12 +85,11 @@ export default function KitchenSettings() {
             stations: stations.length > 0 ? stations : undefined,
           },
         },
-      };
-      await axios.patch(`/restaurants/me`, payload);
-      setSuccess('Kitchen settings saved.');
-      setTimeout(() => setSuccess(''), 3000);
+      });
+      refetch();
+      notify('success', 'Kitchen settings saved.');
     } catch (err) {
-      setError(err.response?.data?.error || 'Save failed');
+      notify('error', err.response?.data?.error || 'Save failed');
     } finally {
       setSaving(false);
     }
@@ -139,72 +139,65 @@ export default function KitchenSettings() {
     }));
   };
 
-  const businessMeta = getBusinessSegmentMeta(restaurant?.segment);
-
   return (
-    <div className="mx-auto max-w-3xl">
-      <PageHeader title="Kitchen Settings" description="Configure Smart KOT Rail for your kitchen" />
-
-      {error && <Alert variant="error" className="mb-4">{error}</Alert>}
-      {success && <Alert variant="success" className="mb-4">{success}</Alert>}
-
-      <Card className="mb-6">
-        <h3 className="text-lg font-semibold text-gray-900 mb-1">Business type</h3>
-        <p className="text-sm text-gray-500 mb-3">
-          Shown for context only. It cannot be changed on this page; contact platform support if you need a different type.
-        </p>
-        <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm">
-          <span className="font-medium text-gray-900">{businessMeta.label}</span>
-          {businessMeta.desc ? <span className="text-gray-600"> — {businessMeta.desc}</span> : null}
-        </div>
-      </Card>
-
-      <Card className="mb-6">
+    <div className="space-y-4">
+      {/* Enable takeaway */}
+      <Card className="mb-0">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-lg font-semibold text-gray-900">Enable takeaway</h3>
+            <h3 className="text-base font-semibold text-gray-900">Enable takeaway</h3>
             <p className="mt-1 text-sm text-gray-500">
-              Let customers choose &quot;Take away&quot; at counter or &quot;Pack some items&quot; at checkout.
+              Let customers choose &quot;Take away&quot; at counter or &quot;Pack some items&quot; at
+              checkout.
             </p>
           </div>
           <button
             type="button"
-            onClick={() => setTakeawayEnabled((v) => !v)}
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out ${takeawayEnabled ? 'bg-primary-600' : 'bg-gray-200'}`}
             role="switch"
             aria-checked={takeawayEnabled}
+            aria-label="Enable takeaway"
+            onClick={() => setTakeawayEnabled((v) => !v)}
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 ${takeawayEnabled ? 'bg-primary-600' : 'bg-gray-200'}`}
           >
-            <span className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${takeawayEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
+            <span
+              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${takeawayEnabled ? 'translate-x-5' : 'translate-x-0'}`}
+            />
           </button>
         </div>
       </Card>
 
-      <Card className="mb-6">
+      {/* Smart KOT Rail */}
+      <Card className="mb-0">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-lg font-semibold text-gray-900">Smart KOT Rail</h3>
+            <h3 className="text-base font-semibold text-gray-900">Smart KOT Rail</h3>
             <p className="mt-1 text-sm text-gray-500">
-              Orders auto-advance to preparing. Items grouped by course. Kitchen does one tap per wave.
+              Orders auto-advance to preparing. Items grouped by course. Kitchen does one tap per
+              wave.
             </p>
           </div>
           <button
             type="button"
-            onClick={() => setRailEnabled((v) => !v)}
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out ${railEnabled ? 'bg-primary-600' : 'bg-gray-200'}`}
             role="switch"
             aria-checked={railEnabled}
+            aria-label="Smart KOT Rail"
+            onClick={() => setRailEnabled((v) => !v)}
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 ${railEnabled ? 'bg-primary-600' : 'bg-gray-200'}`}
           >
-            <span className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${railEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
+            <span
+              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${railEnabled ? 'translate-x-5' : 'translate-x-0'}`}
+            />
           </button>
         </div>
       </Card>
 
+      {/* Auto-fire delay + Stations — only when rail is on */}
       {railEnabled && (
         <>
-          <Card title="Auto-fire delay" className="mb-6">
+          <Card title="Auto-fire delay" className="mb-0">
             <p className="mb-3 text-sm text-gray-500">
-              After kitchen taps "Done" on a wave, how many minutes to wait before firing the next course.
-              This gives runners time to walk food to the table.
+              After kitchen taps &quot;Done&quot; on a wave, how many minutes to wait before firing
+              the next course. This gives runners time to walk food to the table.
             </p>
             <div className="flex items-center gap-3">
               <Input
@@ -219,13 +212,14 @@ export default function KitchenSettings() {
             </div>
           </Card>
 
-          <Card title="Kitchen Stations" className="mb-6">
+          <Card title="Kitchen Stations" className="mb-0">
             <p className="mb-4 text-sm text-gray-500">
-              Define your kitchen stations. Each station handles specific courses and has a set number of active slots (chefs).
+              Define your kitchen stations. Each station handles specific courses and has a set
+              number of active slots (chefs).
             </p>
 
             <div className="mb-4 flex flex-wrap gap-2">
-              <span className="text-xs font-medium text-gray-500 self-center">Presets:</span>
+              <span className="self-center text-xs font-medium text-gray-500">Presets:</span>
               {PRESETS.map((p) => (
                 <Button key={p.id} size="sm" variant="secondary" onClick={() => applyPreset(p)}>
                   {p.label}
@@ -236,19 +230,36 @@ export default function KitchenSettings() {
             {stations.length > 0 && (
               <div className="mb-4 space-y-2">
                 {stations.map((s, idx) => (
-                  <div key={idx} className="flex items-center justify-between rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between rounded-lg border border-gray-200 bg-gray-50 px-4 py-3"
+                  >
                     <div>
                       <span className="font-medium text-gray-900">{s.name}</span>
                       <span className="ml-3 text-sm text-gray-500">
-                        {s.courseOrders.map((c) => COURSE_OPTIONS.find((o) => o.value === c)?.label || c).join(', ')}
+                        {s.courseOrders
+                          .map((c) => COURSE_OPTIONS.find((o) => o.value === c)?.label || c)
+                          .join(', ')}
                       </span>
                       <span className="ml-3 text-sm text-gray-500">
                         {s.chefCount} chef{s.chefCount !== 1 ? 's' : ''}
                       </span>
                     </div>
                     <div className="flex gap-2">
-                      <button type="button" onClick={() => startEditStation(idx)} className="text-sm font-medium text-primary-600 hover:underline">Edit</button>
-                      <button type="button" onClick={() => removeStation(idx)} className="text-sm font-medium text-red-600 hover:underline">Delete</button>
+                      <button
+                        type="button"
+                        onClick={() => startEditStation(idx)}
+                        className="text-sm font-medium text-primary-600 hover:underline focus:outline-none focus-visible:underline"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeStation(idx)}
+                        className="text-sm font-medium text-red-600 hover:underline focus:outline-none focus-visible:underline"
+                      >
+                        Delete
+                      </button>
                     </div>
                   </div>
                 ))}
@@ -266,14 +277,16 @@ export default function KitchenSettings() {
                   />
                 </div>
                 <div className="mb-3">
-                  <label className="mb-1 block text-sm font-medium text-gray-700">Courses handled</label>
+                  <label className="mb-1 block text-sm font-medium text-gray-700">
+                    Courses handled
+                  </label>
                   <div className="flex flex-wrap gap-2">
                     {COURSE_OPTIONS.map((c) => (
                       <button
                         key={c.value}
                         type="button"
                         onClick={() => toggleCourse(c.value)}
-                        className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${
+                        className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
                           editForm.courseOrders.includes(c.value)
                             ? 'border-primary-600 bg-primary-50 text-primary-700'
                             : 'border-gray-300 bg-white text-gray-700'
@@ -298,29 +311,25 @@ export default function KitchenSettings() {
                   <Button size="sm" onClick={saveStation}>
                     {editIdx === -1 ? 'Add' : 'Save'}
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={() => setEditIdx(null)}>Cancel</Button>
+                  <Button size="sm" variant="secondary" onClick={() => setEditIdx(null)}>
+                    Cancel
+                  </Button>
                 </div>
               </div>
             ) : (
-              <Button size="sm" variant="secondary" onClick={addStation}>+ Add Station</Button>
+              <Button size="sm" variant="secondary" onClick={addStation}>
+                + Add Station
+              </Button>
             )}
           </Card>
-
-          <div className="flex justify-end">
-            <Button onClick={handleSave} disabled={saving}>
-              {saving ? 'Saving...' : 'Save Kitchen Settings'}
-            </Button>
-          </div>
         </>
       )}
 
-      {!railEnabled && (
-        <div className="flex justify-end">
-          <Button onClick={handleSave} disabled={saving}>
-            {saving ? 'Saving...' : 'Save'}
-          </Button>
-        </div>
-      )}
+      <div className="flex justify-end pt-2">
+        <Button onClick={handleSave} disabled={saving}>
+          {saving ? 'Saving...' : 'Save kitchen settings'}
+        </Button>
+      </div>
     </div>
   );
 }
