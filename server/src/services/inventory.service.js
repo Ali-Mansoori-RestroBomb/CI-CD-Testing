@@ -80,7 +80,7 @@ export async function deductRecipeStock(orderItems, restaurantId, options = {}) 
           const orderVariant = { variantKey: orderItem.variantKey, variantLabel: orderItem.variantLabel };
           const componentIds = collectIds(orderItem);
           for (const mid of componentIds) {
-            if (recipeMap[mid]) continue; // stockLink is for recipe-free items only; recipe path already handled this item
+            if (recipeMap[mid]?.ingredients?.length) continue; // skip stockLink only when the recipe actually deducts (has ingredient lines)
             const sl = stockLinkMap.get(mid);
             if (!sl?.ingredientId) continue;
             const slIngId = sl.ingredientId.toString();
@@ -265,7 +265,7 @@ export async function restoreRecipeStock(orderItems, restaurantId, options = {})
           const orderVariant = { variantKey: orderItem.variantKey, variantLabel: orderItem.variantLabel };
           const componentIds = collectIds(orderItem);
           for (const mid of componentIds) {
-            if (recipeMap[mid]) continue; // stockLink is for recipe-free items only; recipe path already handled this item
+            if (recipeMap[mid]?.ingredients?.length) continue; // skip stockLink only when the recipe actually deducts (has ingredient lines)
             const sl = stockLinkMap.get(mid);
             if (!sl?.ingredientId) continue;
             const slIngId = sl.ingredientId.toString();

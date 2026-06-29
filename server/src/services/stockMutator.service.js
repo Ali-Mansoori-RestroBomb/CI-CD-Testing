@@ -190,6 +190,11 @@ export async function recomputeAvailability(restaurantId, ingredientIds) {
     const mi = miMap.get(String(r.menuItemId));
     if (!mi) continue;
 
+    // An empty recipe shell (no ingredient lines) deducts nothing and must not
+    // drive availability — skip it so a stockLink on the same item governs instead
+    // (and the dish isn't wrongly flagged unavailable).
+    if (!r.ingredients?.length) continue;
+
     if (mi.availabilityMode === 'manual') {
       const until = mi.manualUnavailableUntil;
       if (!until || new Date(until) > now) continue;

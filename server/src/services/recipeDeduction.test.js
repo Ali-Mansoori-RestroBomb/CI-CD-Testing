@@ -357,4 +357,22 @@ describe('deductRecipeStock — variant + unit conversion', () => {
     const ing = await Ingredient.findById(dualIngId);
     assert.equal(ing.currentStock, 100, 'restore adds back 3 once (not 6) → 97 + 3 = 100');
   });
+
+  it('empty-recipe guard: item with an EMPTY recipe + stockLink still deducts via stockLink', async () => {
+    // Regression: a recipe DOC with no ingredient lines must NOT suppress the stockLink.
+    // (The old guard skipped the stockLink whenever any recipe doc existed, so a beverage
+    //  with an empty recipe shell deducted nothing.)
+    const bevIng = await Ingredient.create({
+      restaurantId, name: 'Bottled Coke', unit: 'piece', currentStock: 50,
+    });
+    const bevItem = await MenuItem.create({
+      restaurantId, name: 'Coke 300ml', price: 40, category: 'Beverages',
+      stockLink: { ingredientId: bevIng._id, quantityPerSale: 1 },
+    });
+    await Recipe.create({ restaurantId, menuItemId: bevItem._id, yield: 1, ingredients: [] });
+
+    await deductRecipeStock([{ menuItemId: bevItem._id, quantity: 2 }], restaurantId, {});
+    const ing = await Ingredient.findById(bevIng._id);
+    assert.equal(ing.currentStock, 48, 'stockLink deducts 2 despite the empty recipe → 50 - 2 = 48');
+  });
 });
