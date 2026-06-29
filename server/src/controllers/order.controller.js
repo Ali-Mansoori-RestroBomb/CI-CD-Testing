@@ -23,7 +23,7 @@ import {
   queuePrintJob,
 } from '../services/printer.service.js';
 import { printOrderKOT, buildEscPosKOT } from '../services/kot.service.js';
-import { sendPushForOrder, getOrderPushContext, sendPushForNewOrder } from '../services/push.service.js';
+import { sendPushForOrder, getOrderPushContext } from '../services/push.service.js';
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { resolveAppliedOffer } from '../services/offer.service.js';
@@ -657,9 +657,8 @@ export async function createOrder(req, res, next) {
           io.to(`restaurant:${restaurantId}`).emit('order:pending_approval', order.toObject());
         }
       }
-      // Notify owner/staff via push regardless of which pending path triggered this
-      sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
       // Create an in-app notification so the bell shows the pending approval
+      // (createNotification also fires web push via the centralized push path)
       try {
         await createNotification(io, {
           restaurantId, type: 'pwa_order',
@@ -688,7 +687,6 @@ export async function createOrder(req, res, next) {
           meta: { orderNumber: order.orderNumber, tableNumber: order.tableNumber },
         });
       } catch (e) { console.error('[notif] order create', e); }
-      sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
       await printOrderReceipt(order, restaurant);
       await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
     }
@@ -1036,7 +1034,6 @@ export async function createManualOrder(req, res, next) {
         meta: { orderNumber: order.orderNumber, tableNumber: order.tableNumber },
       });
     } catch (e) { console.error('[notif] manual order create', e); }
-    sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
 
     // -----------------------------------------------------------------------
     // Pay-&-punch: if a payment method or splits were supplied, record payment

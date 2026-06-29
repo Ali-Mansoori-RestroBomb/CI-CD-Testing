@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { fetchSettings, saveSettings } from '../../api/notifications.js';
 import { playTone } from '../../services/notificationSounds.js';
+import { useNotificationStore } from '../../store/notificationStore.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -266,6 +267,9 @@ export default function NotificationSettings({ restaurantId }) {
             return merged;
           });
         }
+        // Push merged settings into the shared store so the running useNotifications
+        // hook immediately respects muteAll + per-type reAlertMinutes (no reload needed).
+        useNotificationStore.getState().setSettings(result);
       }
       setSavedMsg('Settings saved');
       setTimeout(() => setSavedMsg(''), 2500);
