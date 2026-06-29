@@ -211,7 +211,24 @@ export function resolveLineQuantity(line, orderVariant = {}) {
 
 ---
 
-### Task 7: Verification & no-regression
+### Task 7: Inventory Home — `inventoryHome` schema flag + port the alert/offer banners
+
+**Files:** Modify `server/src/models/Restaurant.js` (`flags.inventoryHome`), `client/src/pages/owner/inventory/InventoryHome.jsx` (render the two banners); Test `client/src/pages/owner/inventory/__tests__/inventoryHomeBanners.test.jsx`.
+**Interfaces — Consumes:** existing `InventoryAlertBanner` (`client/src/components/owner/InventoryAlertBanner.jsx`) + `InventoryOfferSuggestions` (exported from `client/src/pages/owner/InventoryPage.jsx`, also re-used by `UnifiedInventoryPage.jsx:15`).
+**Context:** the tile-grid `InventoryHome` (the "new" home gated by `flags.inventoryHome`) is missing the **critical-alerts** + **AI offer-suggestions** banners that `UnifiedInventoryPage` shows. `inventoryHome` is currently NOT a declared schema flag (it persists only because `res.json` serializes the raw field — fragile); declare it properly.
+
+- [ ] **Step 1: Read** `UnifiedInventoryPage.jsx` lines ~6/15/110-111 (how it imports + renders `<InventoryAlertBanner restaurantId={…}/>` + `<InventoryOfferSuggestions restaurantId={…}/>`), and `InventoryHome.jsx` (its top region, where `restaurantId` comes from).
+- [ ] **Step 2: Write the failing test** (`inventoryHomeBanners.test.jsx`, vitest): render `InventoryHome` with a mocked restaurant + axios mocked so `GET …/brain/inventory-alerts` returns a critical alert and `GET …/brain/offer-suggestions` returns one suggestion; assert the critical-alerts banner text and the "AI Offer Suggestions" heading both render. (Mirror how `UnifiedInventoryPage` is tested, or mock the two banner components to stubs and assert they're mounted with the restaurantId.)
+- [ ] **Step 3: Run** `cd client && npx vitest run src/pages/owner/inventory/__tests__/inventoryHomeBanners.test.jsx` → FAIL.
+- [ ] **Step 4: Implement.**
+  - `Restaurant.js` flags block: add `inventoryHome: { type: Boolean, default: false },` next to `unifiedInventoryPage` (so it's a real, reliably-serialized flag; existing raw values keep working).
+  - `InventoryHome.jsx`: import `InventoryAlertBanner` + `InventoryOfferSuggestions` and render both **above** the tile grid (passing `restaurantId`), matching `UnifiedInventoryPage`'s placement + orange/slate styling. NO emoji.
+- [ ] **Step 5: Run** the banner test + `npm run build` → PASS + clean. (Server: a quick model load check that `flags.inventoryHome` is a defined path.)
+- [ ] **Step 6: Commit** — `feat(inventory): inventoryHome flag + critical-alerts/AI-offer banners on the home`
+
+---
+
+### Task 8: Verification & no-regression
 - [ ] **Step 1:** Server: `cd server && MONGOMS_SYSTEM_BINARY=/opt/homebrew/bin/mongod node --test src/utils/recipeCost.test.js src/utils/unitConvert.test.js src/utils/resolveLineQuantity.test.js src/services/recipeDeduction.test.js` + the existing inventory/stockMutator/availability tests — all pass.
 - [ ] **Step 2:** Client: `cd client && npx vitest run src/utils/__tests__/unitConvert.test.js src/pages/owner/inventory/` + `npm run build` clean.
 - [ ] **Step 3:** Confirm end-to-end on the four spec parts: margin non-zero (A); a g line deducts/costs by 0.001× (B); dimsum 4pc deducts 4 / 6pc deducts 6 (C); a stockLink beverage deducts with no recipe (D); and a legacy base-unit single-quantity recipe + a no-recipe item are unchanged.
