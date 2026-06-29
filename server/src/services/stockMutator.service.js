@@ -5,6 +5,8 @@ import MenuItem from '../models/MenuItem.js';
 import StockLog from '../models/StockLog.js';
 import Restaurant from '../models/Restaurant.js';
 import { getIO } from '../sockets/io.js';
+import { toBaseQuantity } from '../utils/unitConvert.js';
+import { resolveLineQuantity } from '../utils/resolveLineQuantity.js';
 
 /**
  * Single write path for Ingredient.currentStock.
@@ -158,7 +160,7 @@ export async function recomputeAvailability(restaurantId, ingredientIds) {
   // 3. Load every ingredient referenced by these recipes (fresh values post-bulkWrite).
   const allIngIds = [...new Set(liveRecipes.flatMap((r) => r.ingredients.map((i) => String(i.ingredientId))))];
   const ingredients = await Ingredient.find({ _id: { $in: allIngIds }, restaurantId: rid })
-    .select('_id currentStock isActive')
+    .select('_id currentStock isActive unit')
     .lean();
   const ingMap = new Map(ingredients.map((i) => [String(i._id), i]));
 
@@ -176,7 +178,23 @@ export async function recomputeAvailability(restaurantId, ingredientIds) {
       if (!until || new Date(until) > now) continue;
     }
 
-    const maxServable = computeMaxServable(r.ingredients, ingMap);
+    // If any ingredient line has variantQuantities, compute availability per variant
+    // and treat the dish available if ANY variant is servable.
+    const hasVariants = r.ingredients.some(
+      (ri) => Array.isArray(ri.variantQuantities) && ri.variantQuantities.length > 0,
+    );
+    let maxServable;
+    if (hasVariants) {
+      const variantKeys = [...new Set(
+        r.ingredients.flatMap((ri) => (ri.variantQuantities || []).map((vq) => vq.variantKey).filter(Boolean)),
+      )];
+      const anyServable = variantKeys.some(
+        (vk) => computeMaxServable(r.ingredients, ingMap, { variantKey: vk }) > 0,
+      );
+      maxServable = anyServable ? 1 : 0;
+    } else {
+      maxServable = computeMaxServable(r.ingredients, ingMap);
+    }
     computedMaxServable.set(String(mi._id), maxServable);
 
     const newIsAvailable = maxServable > 0;
@@ -253,16 +271,23 @@ export async function recomputeAvailability(restaurantId, ingredientIds) {
  * Pure helper: how many portions can this recipe yield given current ingredient stock?
  * Returns 0 when any ingredient is missing, inactive, or insufficient.
  * Ignores zero/negative perUnit entries (garbage recipe rows should not force sold-out).
- * @param {Array<{ ingredientId: any, quantity: number }>} recipeIngredients
- * @param {Map<string, { currentStock: number, isActive?: boolean }>} ingMap
+ *
+ * Supports variant-aware quantities via resolveLineQuantity and unit conversion via toBaseQuantity.
+ * Back-compat: when orderVariant is omitted or a line has no variantQuantities/unit, falls back to
+ * raw ri.quantity (identical behaviour to before this change).
+ *
+ * @param {Array<{ ingredientId: any, quantity: number, unit?: string, variantQuantities?: Array }>} recipeIngredients
+ * @param {Map<string, { currentStock: number, isActive?: boolean, unit?: string }>} ingMap
+ * @param {{ variantKey?: string, variantLabel?: string }} [orderVariant]
  * @returns {number}
  */
-export function computeMaxServable(recipeIngredients, ingMap) {
+export function computeMaxServable(recipeIngredients, ingMap, orderVariant = {}) {
   let maxServable = Infinity;
   for (const ri of recipeIngredients || []) {
     const ing = ingMap.get(String(ri.ingredientId));
     if (!ing || ing.isActive === false) return 0;
-    const perUnit = Number(ri.quantity) || 0;
+    const rawQty = resolveLineQuantity(ri, orderVariant);
+    const perUnit = toBaseQuantity(rawQty, ri.unit, ing.unit);
     if (perUnit <= 0) continue;
     const capacity = Math.floor((Number(ing.currentStock) || 0) / perUnit);
     if (capacity < maxServable) maxServable = capacity;
