@@ -142,11 +142,23 @@ export async function recomputeAvailability(restaurantId, ingredientIds) {
   }
 
   // 1. Pull recipes touching any changed ingredient.
+  const ingOids = ingredientIds.map((id) => new mongoose.Types.ObjectId(String(id)));
   const recipes = await Recipe.find({
     restaurantId: rid,
-    'ingredients.ingredientId': { $in: ingredientIds.map((id) => new mongoose.Types.ObjectId(String(id))) },
+    'ingredients.ingredientId': { $in: ingOids },
   }).lean();
-  if (!recipes.length) return { affectedMenuItemIds: [], changes: [] };
+
+  // 1b. Pull stockLink items whose linked ingredient changed — queried BEFORE early returns
+  //     so stockLink-only items (no recipe) are not skipped by the guards below.
+  const stockLinkMIs = await MenuItem.find({
+    restaurantId: rid,
+    'stockLink.ingredientId': { $in: ingOids },
+  })
+    .select('_id isAvailable availabilityMode manualUnavailableUntil stockLink')
+    .lean();
+
+  // Combined short-circuit: bail only when BOTH recipe path and stockLink path have nothing to do.
+  if (!recipes.length && !stockLinkMIs.length) return { affectedMenuItemIds: [], changes: [] };
 
   // 2. Load MenuItems referenced by those recipes (drop orphans).
   const menuItemIds = [...new Set(recipes.map((r) => String(r.menuItemId)))];
@@ -155,7 +167,16 @@ export async function recomputeAvailability(restaurantId, ingredientIds) {
     .lean();
   const miMap = new Map(menuItems.map((m) => [String(m._id), m]));
   const liveRecipes = recipes.filter((r) => miMap.has(String(r.menuItemId)));
-  if (!liveRecipes.length) return { affectedMenuItemIds: [], changes: [] };
+
+  // Shared state for both recipe and stockLink paths — declared BEFORE the second guard so
+  // the stockLink path can use them even when liveRecipes is empty.
+  const now = new Date();
+  const menuUpdates = [];
+  const changes = [];
+  const computedMaxServable = new Map(); // menuItemId -> number (for combo resolution)
+
+  // Combined guard for the live-recipe/live-stockLink check.
+  if (!liveRecipes.length && !stockLinkMIs.length) return { affectedMenuItemIds: [], changes: [] };
 
   // 3. Load every ingredient referenced by these recipes (fresh values post-bulkWrite).
   const allIngIds = [...new Set(liveRecipes.flatMap((r) => r.ingredients.map((i) => String(i.ingredientId))))];
@@ -165,10 +186,6 @@ export async function recomputeAvailability(restaurantId, ingredientIds) {
   const ingMap = new Map(ingredients.map((i) => [String(i._id), i]));
 
   // 4. Compute maxServable per leaf MenuItem, honoring manual mode.
-  const now = new Date();
-  const menuUpdates = [];
-  const changes = [];
-  const computedMaxServable = new Map(); // menuItemId -> number (for combo resolution)
   for (const r of liveRecipes) {
     const mi = miMap.get(String(r.menuItemId));
     if (!mi) continue;
@@ -224,16 +241,17 @@ export async function recomputeAvailability(restaurantId, ingredientIds) {
 
   // 4b. Recompute stockLink items whose linked ingredient changed.
   // These are MenuItems with a stockLink (not recipe-driven) — beverages, per-piece items.
-  const stockLinkMIs = await MenuItem.find({
-    restaurantId: rid,
-    'stockLink.ingredientId': { $in: ingredientIds.map((id) => new mongoose.Types.ObjectId(String(id))) },
-  })
-    .select('_id isAvailable availabilityMode manualUnavailableUntil stockLink')
-    .lean();
-
+  // (stockLinkMIs was queried above, before the early-return guards, so stockLink-only items
+  //  whose ingredient depleted are never silently skipped.)
   if (stockLinkMIs.length) {
     // Load linked ingredients (fresh values post-bulkWrite).
-    const slIngIds = [...new Set(stockLinkMIs.map((m) => String(m.stockLink.ingredientId)))];
+    // Filter defensively: the query guarantees stockLink.ingredientId exists, but guard
+    // against mock/malformed data to avoid crashing before the per-item `if (!sl?.ingredientId) continue`.
+    const slIngIds = [...new Set(
+      stockLinkMIs
+        .filter((m) => m.stockLink?.ingredientId)
+        .map((m) => String(m.stockLink.ingredientId)),
+    )];
     const slIngs = await Ingredient.find({ _id: { $in: slIngIds }, restaurantId: rid })
       .select('_id currentStock isActive unit')
       .lean();
@@ -277,6 +295,7 @@ export async function recomputeAvailability(restaurantId, ingredientIds) {
         const perUnit = toBaseQuantity(sl.quantityPerSale ?? 1, sl.unit, ing.unit);
         maxServable = perUnit > 0 ? Math.floor((Number(ing.currentStock) || 0) / perUnit) : 0;
       }
+      computedMaxServable.set(String(mi._id), maxServable);
 
       const newIsAvailable = maxServable > 0;
       if (newIsAvailable !== mi.isAvailable) {

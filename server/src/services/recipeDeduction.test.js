@@ -24,7 +24,7 @@ import Ingredient from '../models/Ingredient.js';
 import MenuItem from '../models/MenuItem.js';
 import Recipe from '../models/Recipe.js';
 
-import { deductRecipeStock } from './inventory.service.js';
+import { deductRecipeStock, restoreRecipeStock } from './inventory.service.js';
 
 let mongoServer;
 let restaurantId;
@@ -288,5 +288,17 @@ describe('deductRecipeStock — variant + unit conversion', () => {
     // Also verify cokeIng is still 47 (unchanged by this call)
     const coke = await Ingredient.findById(cokeIngId);
     assert.equal(coke.currentStock, 47, 'unrelated coke stock must remain 47');
+  });
+
+  it('stockLink restore: restoreRecipeStock returns ingredient stock to pre-deduction value', async () => {
+    // cokeIng is currently at 47 (50 - 3 from the deduct test above).
+    // Restoring 3 units should bring it back to 50.
+    await restoreRecipeStock(
+      [{ menuItemId: cokeMenuItemId, quantity: 3 }],
+      restaurantId,
+      {},
+    );
+    const ing = await Ingredient.findById(cokeIngId);
+    assert.equal(ing.currentStock, 50, 'restore 3 × 1 can should return stock from 47 → 50');
   });
 });

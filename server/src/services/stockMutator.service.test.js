@@ -170,6 +170,8 @@ describe('updateIngredientStock', () => {
       return rows;
     });
     const recipeSpy = mock.method(Recipe, 'find', () => lean([])); // no recipes → no availability recompute
+    // stockLinkMIs query also calls MenuItem.find — mock it to return empty so no real DB call fires.
+    const miFindSpy = mock.method(MenuItem, 'find', () => selectLean([]));
 
     try {
       await updateIngredientStock(
@@ -188,6 +190,7 @@ describe('updateIngredientStock', () => {
       ingBulkSpy.mock.restore();
       logSpy.mock.restore();
       recipeSpy.mock.restore();
+      miFindSpy.mock.restore();
     }
   });
 
@@ -203,6 +206,8 @@ describe('updateIngredientStock', () => {
       return rows;
     });
     const recipeSpy = mock.method(Recipe, 'find', () => lean([]));
+    // stockLinkMIs query also calls MenuItem.find — mock it to return empty so no real DB call fires.
+    const miFindSpy = mock.method(MenuItem, 'find', () => selectLean([]));
 
     try {
       await updateIngredientStock(
@@ -218,6 +223,7 @@ describe('updateIngredientStock', () => {
       ingBulkSpy.mock.restore();
       logSpy.mock.restore();
       recipeSpy.mock.restore();
+      miFindSpy.mock.restore();
     }
   });
 
@@ -491,6 +497,88 @@ describe('recomputeAvailability — variant-descriptor fix', () => {
     assert.equal(change.isAvailable, true, 'label-only variant resolved via variantLabel: floor(5/4)=1');
 
     const mi = await MenuItem.findById(labelMiId);
+    assert.equal(mi.isAvailable, true, 'DB must reflect the flip to available');
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+// recomputeAvailability — stockLink-only items (no recipe)
+//
+// Verifies the early-return bug fix: a beverage with a stockLink but NO recipe
+// now gets its isAvailable recomputed when its ingredient stock changes.
+// Before the fix, `if (!recipes.length) return` fired before the stockLink
+// block, making auto-flip dead code for the core stockLink use case.
+// ──────────────────────────────────────────────────────────────────────────
+
+describe('recomputeAvailability — stockLink-only items (no recipe)', () => {
+  let mongoServer;
+  let restaurantId;
+  let bevIngId;
+  let bevMiId;
+
+  before(async () => {
+    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongoServer.getUri());
+
+    const restaurant = await Restaurant.create({
+      name: 'Beverage Test Restaurant',
+      slug: 'bev-test-' + Date.now(),
+      owner: {
+        name: 'Owner',
+        email: 'bevtest-' + Date.now() + '@test.com',
+        phone: '9999999991',
+        passwordHash: 'hash',
+      },
+      flags: { unifiedInventory: true }, // live mode — flips must be persisted
+    });
+    restaurantId = restaurant._id;
+
+    // Ingredient: Coke Can (piece), stock = 10
+    const bev = await Ingredient.create({
+      restaurantId, name: 'Coke Can', unit: 'piece', currentStock: 10,
+    });
+    bevIngId = bev._id;
+
+    // MenuItem: "Coke 330ml" — stockLink pointing at bevIngId, quantityPerSale=1, NO Recipe
+    const mi = await MenuItem.create({
+      restaurantId, name: 'Coke 330ml', price: 60, category: 'Beverages',
+      isAvailable: true,
+      stockLink: { ingredientId: bevIngId, quantityPerSale: 1 },
+    });
+    bevMiId = mi._id;
+    // Intentionally create NO Recipe for this MenuItem
+  });
+
+  after(async () => {
+    await mongoose.disconnect();
+    await mongoServer.stop();
+  });
+
+  it('stock=0 (depleted): isAvailable flips to FALSE (was dead code before early-return fix)', async () => {
+    await Ingredient.updateOne({ _id: bevIngId }, { $set: { currentStock: 0 } });
+    await MenuItem.updateOne({ _id: bevMiId }, { $set: { isAvailable: true } });
+
+    const { changes } = await recomputeAvailability(restaurantId, [String(bevIngId)]);
+
+    const change = changes.find((c) => c.menuItemId === String(bevMiId));
+    assert.ok(change, 'expected a change record for the stockLink-only MenuItem');
+    assert.equal(change.isAvailable, false, 'stock=0 → floor(0/1)=0 → isAvailable must be false');
+
+    const mi = await MenuItem.findById(bevMiId);
+    assert.equal(mi.isAvailable, false, 'DB must reflect the flip to unavailable');
+  });
+
+  it('stock above quantityPerSale: isAvailable flips to TRUE', async () => {
+    await Ingredient.updateOne({ _id: bevIngId }, { $set: { currentStock: 5 } });
+    await MenuItem.updateOne({ _id: bevMiId }, { $set: { isAvailable: false } });
+
+    const { changes } = await recomputeAvailability(restaurantId, [String(bevIngId)]);
+
+    const change = changes.find((c) => c.menuItemId === String(bevMiId));
+    assert.ok(change, 'expected a change record for the stockLink-only MenuItem');
+    assert.equal(change.isAvailable, true, 'stock=5, quantityPerSale=1 → floor(5/1)=5 → available');
+
+    const mi = await MenuItem.findById(bevMiId);
     assert.equal(mi.isAvailable, true, 'DB must reflect the flip to available');
   });
 });
