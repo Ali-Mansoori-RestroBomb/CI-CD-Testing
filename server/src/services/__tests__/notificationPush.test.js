@@ -105,7 +105,7 @@ describe('createNotification → web push centralization', () => {
     expect(sendPushToStaffByRole).not.toHaveBeenCalled();
   });
 
-  test('bill_asked: fires push to floor + manager roles', async () => {
+  test('bill_asked: fires push to owner + manager + floor roles', async () => {
     await createNotification(null, {
       restaurantId: RID,
       type: 'bill_asked',
@@ -118,8 +118,8 @@ describe('createNotification → web push centralization', () => {
 
     expect(sendPushToStaffByRole).toHaveBeenCalledOnce();
     const [, roles] = sendPushToStaffByRole.mock.calls[0];
-    expect(roles).toEqual(expect.arrayContaining(['captain', 'supervisor', 'cashier', 'manager']));
-    expect(roles).not.toContain('owner'); // bill_asked targets floor+manager, not direct owner
+    expect(roles).toEqual(expect.arrayContaining(['owner', 'manager', 'captain', 'supervisor', 'cashier']));
+    expect(roles).toContain('owner'); // owner must receive bill/waiter alerts too
   });
 
   test('pwa_order: fires push to all-staff roles', async () => {

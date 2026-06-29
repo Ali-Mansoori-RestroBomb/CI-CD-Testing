@@ -16,8 +16,8 @@ const STAFF_SOURCES = ['manual', 'counter', 'upsell', 'checkout_upsell', 'reorde
 const PUSH_ROLES = {
   pwa_order:      ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain'],
   order_punched:  ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain'],
-  bill_asked:     ['captain', 'supervisor', 'cashier', 'manager'],
-  waiter_call:    ['captain', 'supervisor', 'cashier', 'manager'],
+  bill_asked:     ['owner', 'manager', 'captain', 'supervisor', 'cashier'],
+  waiter_call:    ['owner', 'manager', 'captain', 'supervisor', 'cashier'],
   low_stock:      ['owner', 'manager'],
   expiring_stock: ['owner', 'manager'],
 };
