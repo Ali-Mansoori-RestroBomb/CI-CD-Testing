@@ -11,6 +11,8 @@ import Restaurant from '../models/Restaurant.js';
 import { updateIngredientStock } from '../services/stockMutator.service.js';
 import { getIO } from '../sockets/io.js';
 import { computeRecipeCost } from '../utils/recipeCost.js';
+import { toBaseQuantity } from '../utils/unitConvert.js';
+import { resolveLineQuantity } from '../utils/resolveLineQuantity.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -251,8 +253,14 @@ export async function listRecipes(req, res, next) {
       const lines = doc.ingredients.map((l) => ({
         ingredientId: l.ingredientId?._id ?? l.ingredientId,
         quantity: l.quantity,
+        unit: l.unit,
+        variantQuantities: l.variantQuantities,
+        // populated ingredient base unit, used by resolveQty for unit conversion
+        _ingredientUnit: l.ingredientId?.unit,
       }));
-      doc.calculatedCost = computeRecipeCost(lines, costById, doc.yield);
+      doc.calculatedCost = computeRecipeCost(lines, costById, doc.yield, {
+        resolveQty: (l) => toBaseQuantity(resolveLineQuantity(l, {}), l.unit, l._ingredientUnit),
+      });
     }
 
     res.json(recipes);
@@ -274,6 +282,7 @@ export async function upsertRecipe(req, res, next) {
       ingredientId: i.ingredientId,
       quantity: Number(i.quantity) || 0,
       unit: i.unit || undefined,
+      ...(Array.isArray(i.variantQuantities) ? { variantQuantities: i.variantQuantities } : {}),
     }));
 
     const yieldVal = Number(recipeYield) || 1;
@@ -320,6 +329,7 @@ export async function updateRecipe(req, res, next) {
       ingredientId: i.ingredientId,
       quantity: Number(i.quantity) || 0,
       unit: i.unit || undefined,
+      ...(Array.isArray(i.variantQuantities) ? { variantQuantities: i.variantQuantities } : {}),
     }));
 
     const yieldVal = Number(recipeYield) || 1;
@@ -402,8 +412,14 @@ export async function listPreparations(req, res, next) {
       const lines = doc.ingredients.map((l) => ({
         ingredientId: l.ingredientId?._id ?? l.ingredientId,
         quantity: l.quantity,
+        unit: l.unit,
+        variantQuantities: l.variantQuantities,
+        // populated ingredient base unit, used by resolveQty for unit conversion
+        _ingredientUnit: l.ingredientId?.unit,
       }));
-      doc.calculatedCost = computeRecipeCost(lines, costById, doc.yield);
+      doc.calculatedCost = computeRecipeCost(lines, costById, doc.yield, {
+        resolveQty: (l) => toBaseQuantity(resolveLineQuantity(l, {}), l.unit, l._ingredientUnit),
+      });
     }
 
     res.json(items);
@@ -421,6 +437,7 @@ export async function createPreparation(req, res, next) {
       ingredientId: i.ingredientId,
       quantity: Number(i.quantity) || 0,
       unit: i.unit || undefined,
+      ...(Array.isArray(i.variantQuantities) ? { variantQuantities: i.variantQuantities } : {}),
     }));
     const yieldVal = Number(prepYield) || 1;
     const calculatedCost = await computePreparationCost(restaurantId, recipeIngredients, yieldVal);
@@ -458,6 +475,7 @@ export async function updatePreparation(req, res, next) {
         ingredientId: i.ingredientId,
         quantity: Number(i.quantity) || 0,
         unit: i.unit || undefined,
+        ...(Array.isArray(i.variantQuantities) ? { variantQuantities: i.variantQuantities } : {}),
       }));
     }
     if (prepYield != null) prep.yield = Number(prepYield) || 1;

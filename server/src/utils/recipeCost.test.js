@@ -27,3 +27,18 @@ test('ingredientId as object with toString (Mongo ObjectId shape)', () => {
   const id = { toString: () => 'mongo-id-1' };
   assert.equal(computeRecipeCost([{ ingredientId: id, quantity: 5 }], { 'mongo-id-1': 3 }, 1), 15);
 });
+
+// Task-3 extension: g-unit line on a kg-based ingredient costs by 0.001× via resolveQty hook
+test('resolveQty with toBaseQuantity: g line on kg ingredient costs 0.001×', async () => {
+  // Importing here to keep the test self-contained
+  const { toBaseQuantity } = await import('./unitConvert.js');
+  const { resolveLineQuantity } = await import('./resolveLineQuantity.js');
+
+  const cost = { a: 400 }; // ₹ per kg
+  const line = { ingredientId: 'a', quantity: 22, unit: 'g', _ingredientUnit: 'kg' };
+  const resolveQty = (l) => toBaseQuantity(resolveLineQuantity(l, {}), l.unit, l._ingredientUnit);
+
+  // 22g → 0.022 kg → 0.022 × 400 = 8.8
+  const c = computeRecipeCost([line], cost, 1, { resolveQty });
+  assert.ok(Math.abs(c - 8.8) < 1e-9, `expected 8.8 got ${c}`);
+});
