@@ -222,6 +222,75 @@ export async function recomputeAvailability(restaurantId, ingredientIds) {
     }
   }
 
+  // 4b. Recompute stockLink items whose linked ingredient changed.
+  // These are MenuItems with a stockLink (not recipe-driven) — beverages, per-piece items.
+  const stockLinkMIs = await MenuItem.find({
+    restaurantId: rid,
+    'stockLink.ingredientId': { $in: ingredientIds.map((id) => new mongoose.Types.ObjectId(String(id))) },
+  })
+    .select('_id isAvailable availabilityMode manualUnavailableUntil stockLink')
+    .lean();
+
+  if (stockLinkMIs.length) {
+    // Load linked ingredients (fresh values post-bulkWrite).
+    const slIngIds = [...new Set(stockLinkMIs.map((m) => String(m.stockLink.ingredientId)))];
+    const slIngs = await Ingredient.find({ _id: { $in: slIngIds }, restaurantId: rid })
+      .select('_id currentStock isActive unit')
+      .lean();
+    const slIngMap = new Map(slIngs.map((i) => [String(i._id), i]));
+
+    for (const mi of stockLinkMIs) {
+      // Skip if this item was already handled by recipe-based recompute above.
+      if (computedMaxServable.has(String(mi._id))) continue;
+
+      if (mi.availabilityMode === 'manual') {
+        const until = mi.manualUnavailableUntil;
+        if (!until || new Date(until) > now) continue;
+      }
+
+      const sl = mi.stockLink;
+      if (!sl?.ingredientId) continue;
+      const ing = slIngMap.get(String(sl.ingredientId));
+      if (!ing || ing.isActive === false) {
+        // Ingredient inactive or missing → force unavailable.
+        if (mi.isAvailable) {
+          menuUpdates.push({
+            updateOne: {
+              filter: { _id: mi._id, restaurantId: rid },
+              update: { $set: { isAvailable: false } },
+            },
+          });
+          changes.push({ menuItemId: String(mi._id), isAvailable: false, reason: 'stock' });
+        }
+        continue;
+      }
+
+      // Compute maxServable treating stockLink as a 1-line recipe.
+      // If variantQuantities exist, the item is available if ANY variant is servable.
+      let maxServable;
+      if (Array.isArray(sl.variantQuantities) && sl.variantQuantities.length > 0) {
+        maxServable = sl.variantQuantities.some((vq) => {
+          const perUnit = toBaseQuantity(Number(vq.quantity) || 0, sl.unit, ing.unit);
+          return perUnit > 0 && Math.floor((Number(ing.currentStock) || 0) / perUnit) > 0;
+        }) ? 1 : 0;
+      } else {
+        const perUnit = toBaseQuantity(sl.quantityPerSale ?? 1, sl.unit, ing.unit);
+        maxServable = perUnit > 0 ? Math.floor((Number(ing.currentStock) || 0) / perUnit) : 0;
+      }
+
+      const newIsAvailable = maxServable > 0;
+      if (newIsAvailable !== mi.isAvailable) {
+        menuUpdates.push({
+          updateOne: {
+            filter: { _id: mi._id, restaurantId: rid },
+            update: { $set: { isAvailable: newIsAvailable } },
+          },
+        });
+        changes.push({ menuItemId: String(mi._id), isAvailable: newIsAvailable, reason: 'stock' });
+      }
+    }
+  }
+
   // 5. Combo resolution (one level deep) — any combo whose components changed.
   const changedMenuIds = new Set(changes.map((c) => c.menuItemId));
   if (changedMenuIds.size) {

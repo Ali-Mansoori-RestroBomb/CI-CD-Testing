@@ -131,6 +131,27 @@ const MenuItemSchema = new Schema(
       importId: { type: Schema.Types.ObjectId, ref: 'ConnectImport', index: true },
       importedAt: { type: Date },
     },
+    /**
+     * Direct stock-link for beverage / per-piece items that ARE an ingredient and need no recipe.
+     * When set, each sale deducts `resolveLineQuantity(stockLink, variant)` converted to the
+     * ingredient's base unit from `Ingredient.currentStock` via the stock mutator.
+     * Back-compat: items with neither recipe nor stockLink deduct nothing (unchanged behaviour).
+     */
+    stockLink: {
+      type: {
+        ingredientId: { type: Schema.Types.ObjectId, ref: 'Ingredient' },
+        /** Quantity consumed per sale in `unit` (default 1). Overridden by variantQuantities when variant matches. */
+        quantityPerSale: { type: Number, default: 1 },
+        /** Entry unit for quantityPerSale / variantQuantities (e.g. 'ml', 'g', 'piece'). */
+        unit: { type: String },
+        /** Per-variant quantity overrides (same shape as Recipe.ingredients[].variantQuantities). */
+        variantQuantities: {
+          type: [{ _id: false, variantKey: String, variantLabel: String, quantity: Number }],
+          default: undefined,
+        },
+      },
+      default: undefined,
+    },
   },
   { timestamps: true }
 );

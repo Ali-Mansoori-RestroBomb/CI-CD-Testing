@@ -35,6 +35,14 @@ let momoMenuItemId;
 let kgMenuItemId;
 let noUnitLineMenuItemId;
 
+// Task 5: stockLink direct-deduct fixtures
+let cokeIngId;
+let cokeMenuItemId;
+let sodaIngId;
+let sodaMenuItemId;
+let noLinkMenuItemId;
+let dummyIngId; // sanity-check ingredient for "no deduction" test
+
 describe('deductRecipeStock — variant + unit conversion', () => {
   before(async () => {
     mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
@@ -128,6 +136,53 @@ describe('deductRecipeStock — variant + unit conversion', () => {
         // intentionally no unit, no variantQuantities
       }],
     });
+
+    // ── Task 5: stockLink fixtures ─────────────────────────────────────────
+    // Ingredient: Coke Can (piece, stock 50)
+    const cokeIng = await Ingredient.create({
+      restaurantId, name: 'Coke Can', unit: 'piece', currentStock: 50,
+    });
+    cokeIngId = cokeIng._id;
+
+    // MenuItem: Coke 330ml — stockLink pointing at cokeIng, no recipe
+    const cokeItem = await MenuItem.create({
+      restaurantId, name: 'Coke 330ml', price: 60, category: 'Beverages',
+      stockLink: { ingredientId: cokeIngId, quantityPerSale: 1 },
+    });
+    cokeMenuItemId = cokeItem._id;
+
+    // Ingredient: Soda Water (litre, stock 10)
+    const sodaIng = await Ingredient.create({
+      restaurantId, name: 'Soda Water', unit: 'litre', currentStock: 10,
+    });
+    sodaIngId = sodaIng._id;
+
+    // MenuItem: Soda — stockLink with variantQuantities (500ml vs 1L)
+    const sodaItem = await MenuItem.create({
+      restaurantId, name: 'Soda', price: 40, category: 'Beverages',
+      stockLink: {
+        ingredientId: sodaIngId,
+        quantityPerSale: 500,
+        unit: 'ml',
+        variantQuantities: [
+          { variantKey: '500ml', quantity: 500 },
+          { variantKey: '1L', quantity: 1000 },
+        ],
+      },
+    });
+    sodaMenuItemId = sodaItem._id;
+
+    // MenuItem: Plain Toast — no recipe and no stockLink (back-compat "no deduction" test)
+    const noLinkItem = await MenuItem.create({
+      restaurantId, name: 'Plain Toast', price: 30, category: 'Bakery',
+    });
+    noLinkMenuItemId = noLinkItem._id;
+
+    // Dummy ingredient: solely used to prove the no-link item deducts nothing
+    const dummyIng = await Ingredient.create({
+      restaurantId, name: 'Dummy Pantry Item', unit: 'piece', currentStock: 100,
+    });
+    dummyIngId = dummyIng._id;
   });
 
   after(async () => {
@@ -182,5 +237,56 @@ describe('deductRecipeStock — variant + unit conversion', () => {
     const ing = await Ingredient.findById(noUnitLineIngId);
     // 2 × 10 = 20 deducted; 50 - 20 = 30 (variantKey 'large' has no match → falls back to raw)
     assert.equal(ing.currentStock, 30, 'should deduct 2 × 10 = 20 raw units, leaving 30');
+  });
+
+  // ── Task 5: stockLink direct-deduct tests ────────────────────────────────
+
+  it('stockLink (no recipe): deducts ingredient directly, quantity:3 → stock 47', async () => {
+    // cokeIng starts at 50; quantityPerSale=1, order qty=3 → deduct 3
+    await deductRecipeStock(
+      [{ menuItemId: cokeMenuItemId, quantity: 3 }],
+      restaurantId,
+      {},
+    );
+    const ing = await Ingredient.findById(cokeIngId);
+    assert.equal(ing.currentStock, 47, 'should deduct 3 × 1 can, leaving 47');
+  });
+
+  it('stockLink with variantQuantities (500ml): deducts resolved+converted qty', async () => {
+    // sodaIng starts at 10L; order 2 × 500ml = 1L → stock 9L
+    await deductRecipeStock(
+      [{ menuItemId: sodaMenuItemId, quantity: 2, variantKey: '500ml' }],
+      restaurantId,
+      {},
+    );
+    const ing = await Ingredient.findById(sodaIngId);
+    // 2 × 500ml → 2 × 0.5L = 1L; 10 - 1 = 9
+    assert.ok(Math.abs(ing.currentStock - 9) < 1e-9, `expected 9L, got ${ing.currentStock}`);
+  });
+
+  it('stockLink with variantQuantities (1L): deducts 1L per unit', async () => {
+    // sodaIng is now 9L; order 1 × 1L → stock 8L
+    await deductRecipeStock(
+      [{ menuItemId: sodaMenuItemId, quantity: 1, variantKey: '1L' }],
+      restaurantId,
+      {},
+    );
+    const ing = await Ingredient.findById(sodaIngId);
+    // 1 × 1000ml → 1L; 9 - 1 = 8
+    assert.ok(Math.abs(ing.currentStock - 8) < 1e-9, `expected 8L, got ${ing.currentStock}`);
+  });
+
+  it('no recipe AND no stockLink: no deduction on any ingredient', async () => {
+    // dummyIng has stock=100 and is not linked to noLinkMenuItemId by recipe or stockLink
+    await deductRecipeStock(
+      [{ menuItemId: noLinkMenuItemId, quantity: 5 }],
+      restaurantId,
+      {},
+    );
+    const dummy = await Ingredient.findById(dummyIngId);
+    assert.equal(dummy.currentStock, 100, 'no-link item must not deduct stock');
+    // Also verify cokeIng is still 47 (unchanged by this call)
+    const coke = await Ingredient.findById(cokeIngId);
+    assert.equal(coke.currentStock, 47, 'unrelated coke stock must remain 47');
   });
 });

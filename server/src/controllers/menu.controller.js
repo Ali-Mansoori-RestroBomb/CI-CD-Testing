@@ -350,6 +350,7 @@ export async function updateItem(req, res, next) {
       'comboSavings',
       'zonePricingMode',
       'zonePrices',
+      'stockLink',
     ];
     const filtered = {};
     for (const k of allowed) {

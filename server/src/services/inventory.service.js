@@ -59,6 +59,48 @@ export async function deductRecipeStock(orderItems, restaurantId, options = {}) 
       }
     }
 
+    // --- stockLink deduction ---
+    // For items that ARE an ingredient (beverage/pc) and have a stockLink but no recipe,
+    // deduct directly into recipeInc (the same aggregated delta map).
+    {
+      const slDocs = await MenuItem.find(
+        { _id: { $in: menuItemIds }, restaurantId, 'stockLink.ingredientId': { $exists: true } },
+      ).select('_id stockLink').lean();
+      const stockLinkMap = new Map(slDocs.map((m) => [m._id.toString(), m.stockLink]));
+
+      if (stockLinkMap.size > 0) {
+        const linkedIngIds = [...new Set([...stockLinkMap.values()].map((sl) => sl.ingredientId.toString()))];
+        const linkedIngDocs = linkedIngIds.length
+          ? await Ingredient.find({ _id: { $in: linkedIngIds }, restaurantId }).select('_id unit').lean()
+          : [];
+        const linkedIngUnitById = Object.fromEntries(linkedIngDocs.map((i) => [i._id.toString(), i.unit]));
+
+        for (const orderItem of orderItems) {
+          const qty = orderItem.quantity || 1;
+          const orderVariant = { variantKey: orderItem.variantKey, variantLabel: orderItem.variantLabel };
+          const componentIds = collectIds(orderItem);
+          for (const mid of componentIds) {
+            const sl = stockLinkMap.get(mid);
+            if (!sl?.ingredientId) continue;
+            const slIngId = sl.ingredientId.toString();
+            const ingUnit = linkedIngUnitById[slIngId];
+            // Treat stockLink like a one-line recipe: resolve variant quantity then convert units.
+            const slLine = {
+              quantity: sl.quantityPerSale ?? 1,
+              unit: sl.unit,
+              variantQuantities: sl.variantQuantities,
+            };
+            const rawQty = resolveLineQuantity(slLine, orderVariant);
+            const baseQty = toBaseQuantity(rawQty, sl.unit, ingUnit);
+            const deduction = baseQty * qty;
+            if (deduction > 0) {
+              recipeInc.set(slIngId, (recipeInc.get(slIngId) || 0) + deduction);
+            }
+          }
+        }
+      }
+    }
+
     const hasMods = orderItems.some((oi) => Array.isArray(oi.selectedModifiers) && oi.selectedModifiers.length > 0);
     if (hasMods) {
       const menuItems = await MenuItem.find({ _id: { $in: menuItemIds }, restaurantId }).lean();
@@ -203,6 +245,45 @@ export async function restoreRecipeStock(orderItems, restaurantId, options = {})
       }
     }
 
+    // --- stockLink restoration (symmetric to deductRecipeStock) ---
+    {
+      const slDocs = await MenuItem.find(
+        { _id: { $in: menuItemIds }, restaurantId, 'stockLink.ingredientId': { $exists: true } },
+      ).select('_id stockLink').lean();
+      const stockLinkMap = new Map(slDocs.map((m) => [m._id.toString(), m.stockLink]));
+
+      if (stockLinkMap.size > 0) {
+        const linkedIngIds = [...new Set([...stockLinkMap.values()].map((sl) => sl.ingredientId.toString()))];
+        const linkedIngDocs = linkedIngIds.length
+          ? await Ingredient.find({ _id: { $in: linkedIngIds }, restaurantId }).select('_id unit').lean()
+          : [];
+        const linkedIngUnitById = Object.fromEntries(linkedIngDocs.map((i) => [i._id.toString(), i.unit]));
+
+        for (const orderItem of orderItems) {
+          const qty = orderItem.quantity || 1;
+          const orderVariant = { variantKey: orderItem.variantKey, variantLabel: orderItem.variantLabel };
+          const componentIds = collectIds(orderItem);
+          for (const mid of componentIds) {
+            const sl = stockLinkMap.get(mid);
+            if (!sl?.ingredientId) continue;
+            const slIngId = sl.ingredientId.toString();
+            const ingUnit = linkedIngUnitById[slIngId];
+            const slLine = {
+              quantity: sl.quantityPerSale ?? 1,
+              unit: sl.unit,
+              variantQuantities: sl.variantQuantities,
+            };
+            const rawQty = resolveLineQuantity(slLine, orderVariant);
+            const baseQty = toBaseQuantity(rawQty, sl.unit, ingUnit);
+            const restoration = baseQty * qty;
+            if (restoration > 0) {
+              recipeInc.set(slIngId, (recipeInc.get(slIngId) || 0) + restoration);
+            }
+          }
+        }
+      }
+    }
+
     const hasMods = orderItems.some((oi) => Array.isArray(oi.selectedModifiers) && oi.selectedModifiers.length > 0);
     if (hasMods) {
       const menuItems = await MenuItem.find({ _id: { $in: menuItemIds }, restaurantId }).lean();
@@ -287,6 +368,29 @@ export async function restoreRecipeStock(orderItems, restaurantId, options = {})
   } catch (err) {
     console.error('[inventory] restoreRecipeStock error:', err.message);
   }
+}
+
+/**
+ * Compute the ingredient cost for a stockLink item at a given variant.
+ * Returns 0 if no costPerUnit or the ingredient is missing.
+ *
+ * Usage: `computeStockLinkCost(menuItem.stockLink, ingredient, orderVariant)`
+ *
+ * @param {{ quantityPerSale: number, unit?: string, variantQuantities?: Array }} stockLink
+ * @param {{ unit: string, costPerUnit: number }} ingredient
+ * @param {{ variantKey?: string, variantLabel?: string }} [orderVariant]
+ * @returns {number}
+ */
+export function computeStockLinkCost(stockLink, ingredient, orderVariant = {}) {
+  if (!stockLink?.ingredientId || !ingredient) return 0;
+  const slLine = {
+    quantity: stockLink.quantityPerSale ?? 1,
+    unit: stockLink.unit,
+    variantQuantities: stockLink.variantQuantities,
+  };
+  const rawQty = resolveLineQuantity(slLine, orderVariant);
+  const baseQty = toBaseQuantity(rawQty, stockLink.unit, ingredient.unit);
+  return baseQty * (ingredient.costPerUnit || 0);
 }
 
 /**
