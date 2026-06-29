@@ -153,6 +153,27 @@ export default function OwnerLayout() {
   const periodEnd = restaurant?.plan?.currentPeriodEndsAt;
   const isExpired = periodEnd && new Date(periodEnd) <= new Date();
 
+  // Notification bell: shown for owner/manager/cashier. When the Ask bar is
+  // present (owner/manager + brainAsk), the bell rides on its right; otherwise
+  // it falls back to the sidebar header so cashiers/non-brainAsk keep it.
+  const showBell = !!restaurant && ['owner', 'manager', 'cashier'].includes(role);
+  const askBarShown =
+    !!restaurant && (role === 'owner' || role === 'manager') && hasPlanFeature(restaurant, 'brainAsk');
+  const bellEl = showBell ? (
+    <NotificationBell
+      restaurantId={restaurant._id}
+      items={notifHook.items}
+      unreadCount={notifHook.unreadCount}
+      settings={notifHook.settings}
+      markRead={notifHook.markRead}
+      markAllRead={notifHook.markAllRead}
+      muted={notifHook.muted}
+      setMuted={notifHook.setMuted}
+      open={bellOpen}
+      onOpenChange={setBellOpen}
+    />
+  ) : null;
+
   return (
     <ProtectedOwner>
       <BillRequestAlert
@@ -182,7 +203,7 @@ export default function OwnerLayout() {
             (role === 'owner' || role === 'manager') &&
             hasPlanFeature(restaurant, 'brainAsk') && (
               <>
-                <AskSpotlight onAsk={handleAskFromSpotlight} />
+                <AskSpotlight onAsk={handleAskFromSpotlight} rightSlot={bellEl} />
                 <AskPanel
                   restaurantId={restaurant._id}
                   isOpen={askOpen}
@@ -198,22 +219,7 @@ export default function OwnerLayout() {
             userEmail={userEmail}
             planLabel={planLabel}
             agentStatusPill={<AgentStatusPill printerType={restaurant?.settings?.printerType} />}
-            headerRight={
-              restaurant && ['owner', 'manager', 'cashier'].includes(role) && (
-                <NotificationBell
-                  restaurantId={restaurant._id}
-                  items={notifHook.items}
-                  unreadCount={notifHook.unreadCount}
-                  settings={notifHook.settings}
-                  markRead={notifHook.markRead}
-                  markAllRead={notifHook.markAllRead}
-                  muted={notifHook.muted}
-                  setMuted={notifHook.setMuted}
-                  open={bellOpen}
-                  onOpenChange={setBellOpen}
-                />
-              )
-            }
+            headerRight={askBarShown ? null : bellEl}
             ticker={
               restaurant && ['owner', 'manager', 'cashier'].includes(role) && (
                 <NotificationTicker
