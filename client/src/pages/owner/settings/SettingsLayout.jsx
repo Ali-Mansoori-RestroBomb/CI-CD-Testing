@@ -78,7 +78,7 @@ export default function SettingsLayout() {
         */}
         <div
           data-testid="settings-rail-wrapper"
-          className={hasCategoryParam ? 'hidden md:flex' : 'flex'}
+          className={`${hasCategoryParam ? 'hidden md:flex' : 'flex'} md:sticky md:top-4 md:self-start md:max-h-[calc(100vh-5rem)] md:overflow-y-auto`}
         >
           <SettingsRail categories={cats} activeId={activeId} />
         </div>

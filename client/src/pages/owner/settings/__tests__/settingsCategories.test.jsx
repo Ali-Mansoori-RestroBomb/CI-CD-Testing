@@ -4,10 +4,19 @@ import { SETTINGS_CATEGORIES, getVisibleCategories } from '../settingsCategories
 const base = { _id: 'r1', segment: 'restro', settings: {}, plan: { tier: 'growth', isActive: true } };
 
 describe('settings registry', () => {
-  it('has 8 categories with stable ids', () => {
+  it('has 9 categories with stable ids', () => {
     expect(SETTINGS_CATEGORIES.map((c) => c.id)).toEqual(
-      ['general', 'ordering', 'fast-pos', 'kitchen', 'billing', 'delivery', 'notifications', 'account']
+      ['general', 'ordering', 'upsell', 'fast-pos', 'kitchen', 'billing', 'delivery', 'notifications', 'account']
     );
+  });
+
+  it('exposes Upsell as its own category (gated on the upsell plan feature)', () => {
+    const upsell = getVisibleCategories(base).find((c) => c.id === 'upsell');
+    expect(upsell).toBeTruthy();
+    expect(upsell.sections.map((s) => s.id)).toContain('upsell');
+    // not buried under ordering anymore
+    const ordering = getVisibleCategories(base).find((c) => c.id === 'ordering');
+    expect(ordering.sections.find((s) => s.id === 'upsell')).toBeUndefined();
   });
   it('hides Delivery unless delivery is enabled', () => {
     const ids = getVisibleCategories(base).map((c) => c.id);

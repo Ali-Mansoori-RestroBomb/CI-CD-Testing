@@ -21,7 +21,6 @@ import {
   saveSubscription as savePushSubscriptionToDb,
   saveMarketingSubscription,
   isPushConfigured,
-  sendPushToStaffByRole,
 } from '../services/push.service.js';
 import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
 import { getPlanFeatures, hasPlanFeature } from '../config/plans.js';
@@ -2740,23 +2739,7 @@ export async function callStaff(req, res, next) {
         meta: { ...payload },
       });
     } catch (e) { console.error('[notif] staff:call', e); }
-    const baseUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
-    const url = `${baseUrl}/orders`;
-    if (type === 'waiter') {
-      await sendPushToStaffByRole(restaurantId, ['captain', 'supervisor', 'cashier'], {
-        title: 'Guest calling',
-        body: `Table ${tableNum}: customer is calling for service`,
-        url,
-        tag: 'call-waiter',
-      });
-    } else {
-      await sendPushToStaffByRole(restaurantId, ['manager'], {
-        title: 'Assistance needed',
-        body: `Table ${tableNum}: customer needs assistance`,
-        url,
-        tag: 'call-assistance',
-      });
-    }
+    // Web push is now fired centrally by createNotification above.
     res.json({ ok: true });
   } catch (err) {
     next(err);

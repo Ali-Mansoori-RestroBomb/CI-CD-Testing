@@ -1,6 +1,28 @@
 import Notification from '../models/Notification.js';
+import { sendPushToStaffByRole } from './push.service.js';
 
 const STAFF_SOURCES = ['manual', 'counter', 'upsell', 'checkout_upsell', 'reorder', 'mood', 'waiter'];
+
+/**
+ * Roles to notify via web push for each notification type.
+ * Preserves existing audiences:
+ *   pwa_order / order_punched  → all staff (mirrors sendPushForNewOrder which had no role filter)
+ *   bill_asked / waiter_call   → floor staff + manager (mirrors the waiter-call seam in public.controller)
+ *   low_stock / expiring_stock → owner + manager
+ *
+ * sendPushToStaffByRole already no-ops when VAPID keys are absent, so no extra
+ * plan gate is needed here — it degrades gracefully with no subscriptions.
+ */
+const PUSH_ROLES = {
+  pwa_order:      ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain'],
+  order_punched:  ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain'],
+  bill_asked:     ['owner', 'manager', 'captain', 'supervisor', 'cashier'],
+  waiter_call:    ['owner', 'manager', 'captain', 'supervisor', 'cashier'],
+  low_stock:      ['owner', 'manager'],
+  expiring_stock: ['owner', 'manager'],
+};
+
+const DASHBOARD_BASE_URL = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
 
 export function orderNotificationType(order) {
   const src = order?.source || order?.createdVia || '';
@@ -10,6 +32,24 @@ export function orderNotificationType(order) {
 
 function emit(io, restaurantId, event, payload) {
   try { io?.to?.(`restaurant:${restaurantId}`)?.emit?.(event, payload); } catch { /* best-effort */ }
+}
+
+/**
+ * Fire web push for a genuinely-new notification doc.
+ * Called ONLY after Notification.create() succeeds — not on dedupe or race-condition paths.
+ * Errors are caught and logged so push failures never throw into createNotification.
+ */
+function fireStaffPush(doc) {
+  const roles = PUSH_ROLES[doc.type];
+  if (!roles) return; // unknown type — no push
+  const deepLink = doc.deepLink || '/dashboard';
+  const url = deepLink.startsWith('http') ? deepLink : `${DASHBOARD_BASE_URL}${deepLink}`;
+  sendPushToStaffByRole(String(doc.restaurantId), roles, {
+    title: doc.title,
+    body: doc.body || '',
+    url,
+    tag: doc.type,
+  }).catch((err) => console.error('[push] createNotification push failed', doc.type, err.message));
 }
 
 export async function createNotification(io, opts) {
@@ -29,10 +69,12 @@ export async function createNotification(io, opts) {
       lastAlertedAt: new Date(),
     });
     emit(io, restaurantId, 'notification:new', doc.toObject());
+    // Fire web push only for the genuinely-new doc (dedupe and race paths return above).
+    fireStaffPush(doc);
     return doc;
   } catch (err) {
     // Race backstop: another concurrent writer beat us to the insert.
-    // Return the existing open doc instead of throwing.
+    // Return the existing open doc instead of throwing. Do NOT fire push here.
     if (err.code === 11000) {
       return Notification.findOne({ restaurantId, type, refId, status: { $ne: 'resolved' } });
     }

@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import NotificationSettings from '../NotificationSettings.jsx';
+import { useNotificationStore } from '../../../store/notificationStore.js';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -181,5 +182,56 @@ describe('NotificationSettings', () => {
     await waitFor(() => {
       expect(screen.getByText(/saved/i)).toBeInTheDocument();
     });
+  });
+
+  it('propagates saved settings into the shared notification store so the live hook updates without reload', async () => {
+    const user = userEvent.setup();
+
+    // Make saveSettings return muteAll: true so we can verify it lands in the store.
+    saveSettings.mockResolvedValueOnce({ ...DEFAULT_SETTINGS, muteAll: true });
+
+    // Reset store to a known state before this test.
+    useNotificationStore.getState().setSettings({ muteAll: false, types: {} });
+
+    renderComponent();
+    await waitFor(() => expect(screen.getByText('PWA order')).toBeInTheDocument());
+
+    // Toggle mute-all on then save.
+    const muteToggle = screen.getByRole('checkbox', { name: /mute all/i });
+    await user.click(muteToggle);
+
+    const saveBtn = screen.getByRole('button', { name: /save/i });
+    await user.click(saveBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText(/saved/i)).toBeInTheDocument();
+    });
+
+    // The shared store must now reflect muteAll: true so the running re-alert
+    // loop respects the new setting without a page reload.
+    expect(useNotificationStore.getState().settings.muteAll).toBe(true);
+  });
+
+  it('store setSettings is called with the server-returned settings after save', async () => {
+    const user = userEvent.setup();
+    const serverResult = { ...DEFAULT_SETTINGS, muteAll: true };
+    saveSettings.mockResolvedValueOnce(serverResult);
+
+    // Spy on the store's setSettings action.
+    const setSettingsSpy = vi.spyOn(useNotificationStore.getState(), 'setSettings');
+
+    renderComponent();
+    await waitFor(() => expect(screen.getByText('PWA order')).toBeInTheDocument());
+
+    const muteToggle = screen.getByRole('checkbox', { name: /mute all/i });
+    await user.click(muteToggle);
+
+    const saveBtn = screen.getByRole('button', { name: /save/i });
+    await user.click(saveBtn);
+
+    await waitFor(() => expect(screen.getByText(/saved/i)).toBeInTheDocument());
+
+    expect(setSettingsSpy).toHaveBeenCalledWith(serverResult);
+    setSettingsSpy.mockRestore();
   });
 });
