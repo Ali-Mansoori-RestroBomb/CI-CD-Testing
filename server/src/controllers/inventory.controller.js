@@ -340,7 +340,7 @@ export async function updateRecipe(req, res, next) {
 
     const updated = await Recipe.findById(recipe._id)
       .populate('menuItemId', 'name category price')
-      .populate('ingredients.ingredientId', 'name unit')
+      .populate('ingredients.ingredientId', 'name unit costPerUnit')
       .lean();
     res.json(updated);
   } catch (err) {
