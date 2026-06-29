@@ -328,32 +328,6 @@ function IngRow({ row, idx, ingredients, onUpdate, onRemove, ingSelectClass, pri
           <IconX />
         </button>
       </div>
-
-      {/* Per-variant quantities — only shown when menu item has priceVariants */}
-      {priceVariants.length > 0 && (
-        <div className="ml-2 mt-1 space-y-1 border-l-2 border-gray-100 pl-3">
-          <span className="text-xs text-gray-400">Qty per variant (blank = use base)</span>
-          {priceVariants.map((v) => {
-            const vKey = v.key ?? v.label;
-            const vLabel = v.label;
-            return (
-              <div key={vKey} className="flex items-center gap-2">
-                <span className="w-14 shrink-0 truncate text-xs text-gray-500">{vLabel}</span>
-                <Input
-                  type="number"
-                  min={0}
-                  step="any"
-                  aria-label={`Qty for ${vLabel} (row ${idx})`}
-                  value={getVariantQty(vKey)}
-                  onChange={(e) => onUpdateVariantQty?.(idx, vKey, vLabel, e.target.value)}
-                  placeholder="Base"
-                  className={`w-20 tabular-nums ${NUM_INPUT_CLASS}`}
-                />
-              </div>
-            );
-          })}
-        </div>
-      )}
     </div>
   );
 }
@@ -537,31 +511,6 @@ function RecipesSection({ restaurantId }) {
         );
       }
 
-      // Optional stock-link: PATCH menu item if configured
-      const menuItemIdToLink = editingId
-        ? (() => {
-            const rec = recipes.find((x) => x._id === editingId);
-            return rec?.menuItemId?._id ?? rec?.menuItemId ?? null;
-          })()
-        : form.menuItemId;
-
-      if (
-        form.stockLink.ingredientId &&
-        form.stockLink.quantityPerSale &&
-        menuItemIdToLink
-      ) {
-        await axios.patch(
-          `/restaurants/${restaurantId}/menu/items/${menuItemIdToLink}`,
-          {
-            stockLink: {
-              ingredientId: form.stockLink.ingredientId,
-              quantityPerSale: Number(form.stockLink.quantityPerSale),
-              ...(form.stockLink.unit ? { unit: form.stockLink.unit } : {}),
-            },
-          }
-        );
-      }
-
       resetForm();
       fetchAll();
     } catch (err) {
@@ -693,88 +642,6 @@ function RecipesSection({ restaurantId }) {
             ))}
           </div>
 
-          {/* ── Draws from stock (direct-deduct for beverages / pc items) ── */}
-          <CollapsibleRow
-            label="Draws from stock"
-            open={form.showStockLink}
-            onToggle={() => setForm((p) => ({ ...p, showStockLink: !p.showStockLink }))}
-            icon={<IconLink />}
-          >
-            <p className="mb-2 text-xs text-gray-400">
-              For beverages and piece items: deduct a stock ingredient directly per
-              sale (no recipe BOM needed). Leave blank to skip.
-            </p>
-            <div className="space-y-2">
-              <select
-                aria-label="Stock link ingredient"
-                value={form.stockLink.ingredientId}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  const ing = ingredients.find((i) => i._id === val);
-                  setForm((p) => ({
-                    ...p,
-                    stockLink: {
-                      ...p.stockLink,
-                      ingredientId: val,
-                      unit: ing ? subUnitFor(ing.unit) : p.stockLink.unit,
-                    },
-                  }));
-                }}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm transition focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
-              >
-                <option value="">Select ingredient...</option>
-                {ingredients.map((ing) => (
-                  <option key={ing._id} value={ing._id}>
-                    {ing.name} ({ing.unit})
-                  </option>
-                ))}
-              </select>
-              <div className="flex items-center gap-2">
-                <Input
-                  type="number"
-                  min={0}
-                  step="any"
-                  aria-label="Qty per sale"
-                  value={form.stockLink.quantityPerSale}
-                  onChange={(e) =>
-                    setForm((p) => ({
-                      ...p,
-                      stockLink: { ...p.stockLink, quantityPerSale: e.target.value },
-                    }))
-                  }
-                  placeholder="Qty"
-                  className={`w-24 tabular-nums ${NUM_INPUT_CLASS}`}
-                />
-                {form.stockLink.ingredientId && (
-                  <select
-                    aria-label="Stock link unit"
-                    value={
-                      form.stockLink.unit ||
-                      (ingredients.find((i) => i._id === form.stockLink.ingredientId)?.unit ?? '')
-                    }
-                    onChange={(e) =>
-                      setForm((p) => ({
-                        ...p,
-                        stockLink: { ...p.stockLink, unit: e.target.value },
-                      }))
-                    }
-                    className="w-20 rounded-lg border border-gray-300 px-2 py-2 text-sm tabular-nums transition focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
-                  >
-                    {(() => {
-                      const ing = ingredients.find(
-                        (i) => i._id === form.stockLink.ingredientId
-                      );
-                      return ing
-                        ? entryUnitOptions(ing.unit).map((u) => (
-                            <option key={u} value={u}>{u}</option>
-                          ))
-                        : null;
-                    })()}
-                  </select>
-                )}
-              </div>
-            </div>
-          </CollapsibleRow>
 
           {/* Sauce blend notes */}
           <div>
