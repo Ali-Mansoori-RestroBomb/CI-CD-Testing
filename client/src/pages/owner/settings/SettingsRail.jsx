@@ -45,7 +45,7 @@ export default function SettingsRail({ categories, activeId }) {
   const trimmedQuery = query.trim().toLowerCase();
 
   return (
-    <nav className="w-56 shrink-0" aria-label="Settings navigation">
+    <nav className="w-full md:w-56 shrink-0" aria-label="Settings navigation">
       {/* Search input */}
       <div className="relative mb-3">
         <span
@@ -100,6 +100,7 @@ export default function SettingsRail({ categories, activeId }) {
                 aria-current={isActive ? 'page' : undefined}
                 className={[
                   'flex flex-col rounded-lg px-3 py-2.5 text-sm transition-colors',
+                  'min-h-[44px] justify-center',
                   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-1',
                   isActive
                     ? 'bg-orange-50 text-orange-700 font-semibold'

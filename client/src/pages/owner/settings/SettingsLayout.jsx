@@ -1,4 +1,4 @@
-import { useParams, Navigate } from 'react-router-dom';
+import { useParams, Navigate, Link } from 'react-router-dom';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
 import {
   useRestaurant,
@@ -60,17 +60,61 @@ export default function SettingsLayout() {
     return <Navigate to={`/settings/${cats[0].id}`} replace />;
   }
 
+  // True only when the URL has an explicit :category segment.
+  // Used to drive the mobile list→detail split:
+  //   mobile + no param  → show rail only (list view)
+  //   mobile + param     → show content only (detail view) + Back link
+  //   desktop (md+)      → always show both panes
+  const hasCategoryParam = Boolean(categoryParam);
+
   return (
     <div className="mx-auto max-w-5xl">
       <PageHeader title="Settings" />
 
       <div className="flex gap-8">
-        <SettingsRail categories={cats} activeId={activeId} />
-        <SettingsContent
-          category={active}
-          restaurant={restaurant}
-          refetch={refetchRestaurant}
-        />
+        {/* Rail wrapper
+            • no category param (mobile list):  show full-width, flex
+            • category param active (mobile):   hidden md:flex (hidden on mobile, visible desktop)
+        */}
+        <div
+          data-testid="settings-rail-wrapper"
+          className={hasCategoryParam ? 'hidden md:flex' : 'flex'}
+        >
+          <SettingsRail categories={cats} activeId={activeId} />
+        </div>
+
+        {/* Content wrapper
+            • no category param (mobile list):  hidden md:block md:min-w-0 md:flex-1
+            • category param active:            min-w-0 flex-1
+        */}
+        <div
+          data-testid="settings-content-wrapper"
+          className={
+            hasCategoryParam
+              ? 'min-w-0 flex-1'
+              : 'hidden md:block md:min-w-0 md:flex-1'
+          }
+        >
+          {/* Mobile-only back-to-list control (desktop shows both panes) */}
+          {hasCategoryParam && (
+            <Link
+              to="/settings"
+              className="md:hidden mb-3 inline-flex min-h-[44px] items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/60 rounded-lg"
+              aria-label="Back to all settings"
+            >
+              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M19 12H5" />
+                <path d="M12 19l-7-7 7-7" />
+              </svg>
+              Back
+            </Link>
+          )}
+          <SettingsContent
+            category={active}
+            restaurant={restaurant}
+            refetch={refetchRestaurant}
+          />
+        </div>
       </div>
     </div>
   );

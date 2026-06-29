@@ -123,6 +123,65 @@ describe('SettingsLayout', () => {
 // Rail search — via SettingsLayout (mock categories: General, Billing)
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Task 7 — Mobile list→detail responsive behavior
+// ---------------------------------------------------------------------------
+
+describe('SettingsLayout responsive — mobile list→detail', () => {
+  it('on /settings (no category param) rail wrapper does NOT have hidden class', () => {
+    const { container } = renderAt('/settings');
+    const railWrapper = container.querySelector('[data-testid="settings-rail-wrapper"]');
+    expect(railWrapper).toBeTruthy();
+    expect(railWrapper.className).not.toContain('hidden');
+  });
+
+  it('on /settings/:category the rail wrapper has hidden md:flex classes', () => {
+    const { container } = renderAt('/settings/billing');
+    const railWrapper = container.querySelector('[data-testid="settings-rail-wrapper"]');
+    expect(railWrapper).toBeTruthy();
+    expect(railWrapper.className).toContain('hidden');
+    expect(railWrapper.className).toContain('md:flex');
+  });
+
+  it('on /settings/:category shows a Back link pointing to /settings with md:hidden class', () => {
+    renderAt('/settings/billing');
+    // The Back control should be a link
+    const backLinks = screen.getAllByRole('link').filter((l) => /back/i.test(l.textContent));
+    expect(backLinks.length).toBeGreaterThan(0);
+    const backLink = backLinks[0];
+    expect(backLink).toHaveAttribute('href', '/settings');
+    // Must be hidden on desktop only
+    expect(backLink.className).toContain('md:hidden');
+  });
+
+  it('on /settings/:category the Back link contains an SVG arrow', () => {
+    const { container } = renderAt('/settings/billing');
+    const backLinks = Array.from(container.querySelectorAll('a[href="/settings"]'));
+    expect(backLinks.length).toBeGreaterThan(0);
+    const backLink = backLinks[0];
+    expect(backLink.querySelector('svg')).toBeTruthy();
+  });
+
+  it('on /settings (no param) the content wrapper carries hidden class on mobile', () => {
+    const { container } = renderAt('/settings');
+    const contentWrapper = container.querySelector('[data-testid="settings-content-wrapper"]');
+    expect(contentWrapper).toBeTruthy();
+    expect(contentWrapper.className).toContain('hidden');
+  });
+
+  it('on /settings/:category the content wrapper does not carry top-level hidden class', () => {
+    const { container } = renderAt('/settings/billing');
+    const contentWrapper = container.querySelector('[data-testid="settings-content-wrapper"]');
+    expect(contentWrapper).toBeTruthy();
+    // visible on all breakpoints — not hidden at the base
+    expect(contentWrapper.className.split(' ').filter((c) => c === 'hidden')).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Rail search — via SettingsLayout (mock categories: General, Billing)
+// ---------------------------------------------------------------------------
+
 describe('SettingsLayout rail search', () => {
   it('renders a search input in the rail', () => {
     renderAt('/settings/general');
