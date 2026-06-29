@@ -5,6 +5,7 @@ import Ingredient from '../models/Ingredient.js';
 import { updateIngredientStock } from './stockMutator.service.js';
 import { toBaseQuantity } from '../utils/unitConvert.js';
 import { resolveLineQuantity } from '../utils/resolveLineQuantity.js';
+import { resolveStockLinkPieces } from '../utils/resolveStockLinkPieces.js';
 
 /**
  * Deduct ingredient stock from recipes and from preparation-linked modifier options when an order is placed.
@@ -85,18 +86,9 @@ export async function deductRecipeStock(orderItems, restaurantId, options = {}) 
             if (!sl?.ingredientId) continue;
             const slIngId = sl.ingredientId.toString();
             const ingUnit = linkedIngUnitById[slIngId];
-            // Treat stockLink like a one-line recipe: resolve variant quantity then convert units.
-            const slLine = {
-              quantity: sl.quantityPerSale ?? 1,
-              unit: sl.unit,
-              variantQuantities: sl.variantQuantities,
-            };
-            const rawQty = resolveLineQuantity(slLine, orderVariant);
-            const baseQty = toBaseQuantity(rawQty, sl.unit, ingUnit);
-            const deduction = baseQty * qty;
-            if (deduction > 0) {
-              recipeInc.set(slIngId, (recipeInc.get(slIngId) || 0) + deduction);
-            }
+            const perSale = resolveStockLinkPieces(sl, ingUnit, orderVariant);
+            const deduction = perSale * qty;
+            if (deduction > 0) recipeInc.set(slIngId, (recipeInc.get(slIngId) || 0) + deduction);
           }
         }
       }
@@ -270,17 +262,9 @@ export async function restoreRecipeStock(orderItems, restaurantId, options = {})
             if (!sl?.ingredientId) continue;
             const slIngId = sl.ingredientId.toString();
             const ingUnit = linkedIngUnitById[slIngId];
-            const slLine = {
-              quantity: sl.quantityPerSale ?? 1,
-              unit: sl.unit,
-              variantQuantities: sl.variantQuantities,
-            };
-            const rawQty = resolveLineQuantity(slLine, orderVariant);
-            const baseQty = toBaseQuantity(rawQty, sl.unit, ingUnit);
-            const restoration = baseQty * qty;
-            if (restoration > 0) {
-              recipeInc.set(slIngId, (recipeInc.get(slIngId) || 0) + restoration);
-            }
+            const perSale = resolveStockLinkPieces(sl, ingUnit, orderVariant);
+            const restoration = perSale * qty;
+            if (restoration > 0) recipeInc.set(slIngId, (recipeInc.get(slIngId) || 0) + restoration);
           }
         }
       }
