@@ -17,12 +17,12 @@ describe('routeForNotification', () => {
     expect(routeForNotification({ refType: 'order' })).toBe('/orders');
     expect(routeForNotification({ refType: 'session' })).toBe('/table-map');
     expect(routeForNotification({ refType: 'table' })).toBe('/table-map');
-    expect(routeForNotification({ refType: 'ingredient' })).toBe('/inventory');
+    expect(routeForNotification({ refType: 'ingredient' })).toBe('/inventory/restock');
   });
 
   it('falls back by type when refType is absent (e.g. legacy notifications)', () => {
-    expect(routeForNotification({ type: 'low_stock' })).toBe('/inventory');
-    expect(routeForNotification({ type: 'expiring_stock' })).toBe('/inventory');
+    expect(routeForNotification({ type: 'low_stock' })).toBe('/inventory/restock');
+    expect(routeForNotification({ type: 'expiring_stock' })).toBe('/inventory/restock');
     expect(routeForNotification({ type: 'pwa_order', refId: 'o2' })).toBe('/orders?focus=o2');
     expect(routeForNotification({ type: 'order_punched' })).toBe('/orders');
     // Without spotMapOrdering flag (or no opts) → full-service restaurants keep '/table-map'

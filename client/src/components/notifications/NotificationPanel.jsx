@@ -68,14 +68,15 @@ export function routeForNotification(item, { spotMapOrdering = false } = {}) {
     case 'table':
       return '/table-map';
     case 'ingredient':
-      return '/inventory';
+      // Restock lists both below-par/out AND expiring-soon items.
+      return '/inventory/restock';
     default:
       break;
   }
   switch (item.type) {
     case 'low_stock':
     case 'expiring_stock':
-      return '/inventory';
+      return '/inventory/restock';
     case 'pwa_order':
     case 'order_punched':
       return item.refId ? `/orders?focus=${item.refId}` : '/orders';

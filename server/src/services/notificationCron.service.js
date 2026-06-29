@@ -18,7 +18,7 @@ export async function scanLowStock(io, restaurantId) {
         severity: 'warning',
         refType: 'ingredient',
         refId: i._id,
-        deepLink: '/inventory',
+        deepLink: '/inventory/restock',
         meta: { name: i.name, currentStock: i.currentStock, minimumStock: i.minimumStock },
       });
     } else {
@@ -41,7 +41,7 @@ export async function scanExpiringStock(io, restaurantId) {
       severity: 'warning',
       refType: 'ingredient',
       refId: i._id,
-      deepLink: '/inventory',
+      deepLink: '/inventory/restock',
       meta: { name: i.name, expiryDate: i.expiryDate },
     });
   }
