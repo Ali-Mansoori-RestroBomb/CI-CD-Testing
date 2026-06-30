@@ -1180,8 +1180,9 @@ export async function createManualOrder(req, res, next) {
       await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
     }
 
-    // Bill: only print when a payment was captured at punch time.
-    if (paid) {
+    // Bill: print when a payment was captured at punch time, unless the caller
+    // settled without printing (print: false).
+    if (paid && req.body?.print !== false) {
       await printOrderReceipt(order, restaurant);
     }
 
@@ -2779,7 +2780,8 @@ export async function settleCounterOrder(req, res, next) {
     }
     // ---------- End loyalty ----------
 
-    await printOrderReceipt(order, restaurant);
+    // Print the bill receipt unless the caller settled without printing (print: false).
+    if (req.body?.print !== false) await printOrderReceipt(order, restaurant);
 
     return res.status(200).json(order);
   } catch (err) {
