@@ -150,7 +150,8 @@ export default function CartPage() {
   const autoAppliedRef = useRef(false);
   useEffect(() => {
     if (appliedOffer || !activeOffers?.length || autoAppliedRef.current) return;
-    const noCodeOffers = activeOffers.filter((o) => !o.code);
+    // price_override offers apply automatically per item — never as a cart-level discount.
+    const noCodeOffers = activeOffers.filter((o) => !o.code && o.type !== 'price_override');
     if (noCodeOffers.length === 0) return;
     const applicable = noCodeOffers.filter((o) => {
       const minAmt = Number(o.minOrderAmount) || 0;
