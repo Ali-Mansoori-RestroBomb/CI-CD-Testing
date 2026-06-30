@@ -386,7 +386,7 @@ export default function SettleSheet({
   // ── Primary action ──────────────────────────────────────────────────────────
   const canSettle = payMode !== 'split' || splitBalanced;
 
-  async function handleSettle() {
+  async function handleSettle(print = true) {
     if (!canSettle || settling) return;
     setSettling(true);
     setError('');
@@ -407,6 +407,10 @@ export default function SettleSheet({
       if (showLoyaltyRedeem && redeemParsed > 0 && !offerSelected) {
         body = { ...body, loyaltyRedeemPoints: redeemParsed };
       }
+
+      // "Settle" (no print) → tell the server to skip the bill receipt.
+      // Default (Settle & print) sends nothing, so existing behavior is unchanged.
+      if (!print) body = { ...body, print: false };
 
       if (isSession) {
         // Session mode: when an offer is selected, send offerId/offerCode directly to
@@ -1017,13 +1021,22 @@ export default function SettleSheet({
 
         </div>{/* end scrollable body */}
 
-        {/* ── Sticky footer: primary action ───────────────────────────── */}
-        <div className="px-4 pt-2 pb-4 border-t border-gray-100 bg-white">
+        {/* ── Sticky footer: Settle (no print) + Settle & print ──────────── */}
+        <div className="px-4 pt-2 pb-4 border-t border-gray-100 bg-white flex gap-2">
           <button
-            onClick={handleSettle}
+            onClick={() => handleSettle(false)}
+            disabled={settling || !canSettle}
+            aria-label="Settle without printing"
+            className="flex-1 flex items-center justify-center bg-white border border-gray-300 text-gray-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl py-3.5 text-base font-bold transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60"
+            style={{ minHeight: 52 }}
+          >
+            {settling ? 'Settling…' : 'Settle'}
+          </button>
+          <button
+            onClick={() => handleSettle(true)}
             disabled={settling || !canSettle}
             aria-label={primaryLabel}
-            className="w-full flex items-center justify-center gap-2 bg-green-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3.5 text-base font-black transition-colors hover:bg-green-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500/60"
+            className="flex-[1.5] flex items-center justify-center gap-2 bg-green-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3.5 text-base font-black transition-colors hover:bg-green-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500/60"
             style={{ minHeight: 52 }}
           >
             <PrintIcon className="w-5 h-5" />

@@ -222,6 +222,26 @@ describe('SettleSheet', () => {
     await waitFor(() => expect(onSettled).toHaveBeenCalled());
   });
 
+  it('"Settle" sends print:false; "Settle & print bill" does not', async () => {
+    axios.post.mockResolvedValue({ data: { ok: true } });
+    const { unmount } = render(<SettleSheet {...defaultProps} onSettled={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /settle without printing/i }));
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        '/restaurants/r1/tables/tbl1/bill-done',
+        expect.objectContaining({ print: false }),
+      ),
+    );
+    unmount();
+    axios.post.mockClear();
+
+    render(<SettleSheet {...defaultProps} onSettled={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /settle & print bill/i }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const billCall = axios.post.mock.calls.find((c) => String(c[0]).includes('bill-done'));
+    expect(billCall?.[1]?.print).not.toBe(false);
+  });
+
   it('shows UPI QR when UPI method chosen and upiId present', async () => {
     render(<SettleSheet {...defaultProps} />);
 
