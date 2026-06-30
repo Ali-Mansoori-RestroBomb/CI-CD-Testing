@@ -7,7 +7,7 @@
  * no emoji.  ui-ux-pro-max data-dense dashboard style.
  */
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
@@ -41,6 +41,66 @@ const UNITS = [
   // bulk weight
   'quintal',
 ];
+
+/**
+ * UnitCombobox — free-text unit input with a dropdown that opens on click/focus
+ * and shows the FULL option list even when a value is already selected (clicking
+ * a selected "kg" still reveals every unit). Typing filters; any custom unit is allowed.
+ */
+function UnitCombobox({ id, value, onChange, options }) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef(null);
+  useEffect(() => {
+    function onDown(e) {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
+    }
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, []);
+  const q = (value || '').trim().toLowerCase();
+  const exact = options.some((o) => o.toLowerCase() === q);
+  // Empty or an exact match (a chosen value) → show all; partial typing → filter.
+  const filtered = !q || exact ? options : options.filter((o) => o.toLowerCase().includes(q));
+  return (
+    <div ref={wrapRef} className="relative">
+      <input
+        id={id}
+        aria-label="Unit"
+        role="combobox"
+        aria-expanded={open}
+        aria-autocomplete="list"
+        autoComplete="off"
+        required
+        value={value}
+        onChange={(e) => { onChange(e.target.value); setOpen(true); }}
+        onFocus={() => setOpen(true)}
+        onClick={() => setOpen(true)}
+        onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }}
+        placeholder="e.g. kg, litre, crate..."
+        className="w-full rounded-lg border border-gray-300 px-3 py-2 pr-8 text-sm text-gray-900 shadow-sm transition focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+      />
+      <svg className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+        <path d="M6 8l4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+      {open && filtered.length > 0 && (
+        <ul role="listbox" className="absolute z-30 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg ring-1 ring-black/5">
+          {filtered.map((u) => (
+            <li key={u} role="option" aria-selected={u === value}>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => { onChange(u); setOpen(false); }}
+                className={`block w-full px-3 py-2 text-left text-sm transition-colors hover:bg-orange-50 focus-visible:bg-orange-50 focus-visible:outline-none ${u === value ? 'bg-orange-50 font-semibold text-orange-700' : 'text-gray-800'}`}
+              >
+                {u}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 const NUM_INPUT_CLASS =
   '[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none ' +
@@ -401,7 +461,6 @@ function IngredientDrawer({ open, onClose, restaurantId, editingItem, suppliers,
 
   // All units seen in current ingredients (passed via props or from form state)
   // — datalist is built from UNITS + any custom unit already in form
-  const unitDatalistId = 'as-unit-list';
 
   return (
     <>
@@ -514,20 +573,12 @@ function IngredientDrawer({ open, onClose, restaurantId, editingItem, suppliers,
               >
                 Unit *
               </label>
-              <input
+              <UnitCombobox
                 id="as-unit"
-                list={unitDatalistId}
-                required
                 value={form.unit}
-                onChange={(e) => set('unit', e.target.value)}
-                placeholder="e.g. kg, litre, crate..."
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 shadow-sm transition focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                onChange={(v) => set('unit', v)}
+                options={[...new Set([...UNITS, ...knownUnits])]}
               />
-              <datalist id={unitDatalistId}>
-                {[...new Set([...UNITS, ...knownUnits])].map((u) => (
-                  <option key={u} value={u} />
-                ))}
-              </datalist>
               <p className="mt-1 text-xs text-gray-400">
                 Pick from the list or type a custom unit (e.g. crate, tray, sack).
               </p>

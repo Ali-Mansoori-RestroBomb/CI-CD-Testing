@@ -461,6 +461,26 @@ describe('AllStock', () => {
     });
   });
 
+  it('unit combobox shows the full option list on click even when a value is selected', async () => {
+    render(<AllStock />);
+    await waitFor(() => expect(screen.getByText('Whole Milk')).toBeDefined());
+
+    fireEvent.click(screen.getByRole('button', { name: /add item/i }));
+    await waitFor(() => screen.getByRole('dialog'));
+
+    const unitField = screen.getByRole('combobox', { name: /unit/i });
+    // pick a value first
+    fireEvent.change(unitField, { target: { value: 'kg' } });
+    // clicking the filled field should reveal the FULL list (litre/piece options present)
+    fireEvent.click(unitField);
+    await waitFor(() => {
+      const opts = screen.getAllByRole('option').map((o) => o.textContent);
+      expect(opts).toContain('kg');
+      expect(opts).toContain('litre');
+      expect(opts).toContain('piece');
+    });
+  });
+
   it('contains no emoji characters in rendered output', async () => {
     const { container } = render(<AllStock />);
     await waitFor(() => screen.getByText('Whole Milk'));
