@@ -22,6 +22,8 @@ const MENU_ITEM_ID = 'abc123';
 const mockSetOfferCode = vi.fn();
 const mockSetOfferId = vi.fn();
 const mockHandlePlaceOrder = vi.fn();
+// Mutable per-test overrides merged into the mocked session (e.g. activeOffers).
+const sessionExtra = {};
 
 vi.mock('../context/CustomerSessionContext.jsx', () => ({
   useCustomerSession: () => ({
@@ -73,6 +75,8 @@ vi.mock('../context/CustomerSessionContext.jsx', () => ({
     setIsTakeaway: vi.fn(),
     upsellConfig: {},
     setLastCheckoutSuggestions: vi.fn(),
+    comboProgress: [],
+    ...sessionExtra,
   }),
 }));
 
@@ -85,9 +89,19 @@ function Wrapper({ children }) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  for (const k of Object.keys(sessionExtra)) delete sessionExtra[k];
 });
 
 describe('CartPage promo code', () => {
+  it('does not auto-apply offers — shows an Apply button instead', async () => {
+    sessionExtra.activeOffers = [{ id: 'o1', label: '10% off', minOrderAmount: 0 }];
+    render(<CartPage />, { wrapper: Wrapper });
+    // offer is listed as available, but NOT auto-applied on mount
+    expect(await screen.findByText('10% off')).toBeInTheDocument();
+    expect(screen.getByText(/available offers/i)).toBeInTheDocument();
+    expect(mockSetOfferId).not.toHaveBeenCalled();
+  });
+
   it('renders promo code input section', async () => {
     render(<CartPage />, { wrapper: Wrapper });
     expect(screen.getByText(/have a promo code/i)).toBeTruthy();
