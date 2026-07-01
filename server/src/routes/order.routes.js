@@ -2,6 +2,7 @@ import express from 'express';
 import {
   requireOrdersTableMap,
   requireKitchen,
+  requireOrdersOps,
   requireTableMapOrBilling,
   authenticate,
   requireRestaurantRole,
@@ -26,9 +27,10 @@ router.get(
   requireActivePlan,
   orderController.ordersSummary
 );
+// Order list also feeds the QSR counter view on TablesPage (cashier) → include cashier.
 router.get(
   '/:restaurantId/orders',
-  requireKitchen,
+  requireOrdersOps,
   requireActivePlan,
   orderController.listOrders
 );
@@ -63,9 +65,10 @@ router.get(
   requireActivePlan,
   orderController.getOrderReceiptEscpos
 );
+// Status transitions drive both KDS and the QSR counter collect-payment flow (cashier).
 router.patch(
   '/:restaurantId/orders/:orderId/status',
-  requireKitchen,
+  requireOrdersOps,
   requireActivePlan,
   orderController.updateOrderStatus
 );

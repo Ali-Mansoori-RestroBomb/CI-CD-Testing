@@ -51,7 +51,9 @@ export default function QsrPosPage() {
 
   useEffect(() => {
     if (!restaurantId || !restaurant || !hasPlanFeature(restaurant, 'fastPos')) return;
-    axios.get(`/restaurants/${restaurantId}/menu/items`).then(({ data }) => {
+    // /menu/order-items (requireOrdersTableMap) — supervisor-accessible, unlike the
+    // owner-only /menu/items. Fast POS must load for supervisors too.
+    axios.get(`/restaurants/${restaurantId}/menu/order-items`).then(({ data }) => {
       setMenuItems(Array.isArray(data) ? data : data.items || []);
     }).catch(() => {});
     axios.get('/restaurants/me/frequent-items').then(({ data }) => {

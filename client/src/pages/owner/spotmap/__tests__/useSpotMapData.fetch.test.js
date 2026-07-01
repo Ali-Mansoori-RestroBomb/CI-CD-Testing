@@ -34,12 +34,12 @@ describe('useSpotMapData fetch URLs', () => {
     expect(counterCall).toBeFalsy();
   });
 
-  it('fetches exactly 4 endpoints: active-by-table, menu/items, frequent-items, offers', async () => {
+  it('fetches exactly 4 endpoints: active-by-table, menu/order-items, frequent-items, offers', async () => {
     renderHook(() => useSpotMapData('r1'));
     await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(4));
     const urls = axios.get.mock.calls.map((c) => c[0]);
     expect(urls).toContain('/restaurants/r1/orders/active-by-table');
-    expect(urls).toContain('/restaurants/r1/menu/items');
+    expect(urls).toContain('/restaurants/r1/menu/order-items');
     expect(urls).toContain('/restaurants/me/frequent-items');
     expect(urls).toContain('/restaurants/r1/offers?activeOnly=true');
   });
