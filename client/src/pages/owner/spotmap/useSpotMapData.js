@@ -25,7 +25,7 @@ export function useSpotMapData(restaurantId) {
     if (!restaurantId) return;
     Promise.allSettled([
       axios.get(`/restaurants/${restaurantId}/orders/active-by-table`),
-      axios.get(`/restaurants/${restaurantId}/menu/items`),
+      axios.get(`/restaurants/${restaurantId}/menu/order-items`),
       axios.get(`/restaurants/me/frequent-items`),
       axios.get(`/restaurants/${restaurantId}/offers?activeOnly=true`),
     ]).then(([t, m, f, o]) => {

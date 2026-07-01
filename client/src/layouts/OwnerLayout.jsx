@@ -141,6 +141,16 @@ export default function OwnerLayout() {
   if (role === 'accountant' && !['/reports', '/reports/pnl', '/reports/gst', '/reports/shifts', '/reports/expenses', '/expenses'].includes(location.pathname)) {
     return <Navigate to="/reports/pnl" replace />;
   }
+  // Supervisor is an operational role: POS / order-taking / kitchen only — never the
+  // owner dashboard. Gate on `restaurant` so the landing is segment-correct (cafe/qsr
+  // → Fast POS, else Take order). Allowed pages mirror the supervisor sidebar links.
+  if (role === 'supervisor' && restaurant) {
+    const supervisorPaths = ['/kitchen', '/table-map', '/take-order', '/qsr-pos', '/orders'];
+    if (!supervisorPaths.includes(location.pathname)) {
+      const cafeOrQsr = restaurant.segment === 'cafe' || restaurant.segment === 'qsr';
+      return <Navigate to={cafeOrQsr ? '/qsr-pos' : '/take-order'} replace />;
+    }
+  }
 
   const sidebarGroups = buildSidebarGroups(restaurant, role);
   const planLabel = role === 'owner' && restaurant

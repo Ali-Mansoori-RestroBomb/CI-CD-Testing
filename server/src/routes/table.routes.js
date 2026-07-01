@@ -1,5 +1,5 @@
 import express from 'express';
-import { requireOwnerOrManager, requireOrdersTableMap, requireBilling } from '../middleware/auth.middleware.js';
+import { requireOwnerOrManager, requireOrdersTableMap, requireBilling, requireTableMapOrBilling } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as tableController from '../controllers/table.controller.js';
@@ -13,9 +13,10 @@ router.get(
   requireActivePlan,
   tableController.list
 );
+// Table list feeds both the billing views (cashier) and the floor/table map (supervisor).
 router.get(
   '/:restaurantId/tables',
-  requireBilling,
+  requireTableMapOrBilling,
   requireActivePlan,
   tableController.list
 );

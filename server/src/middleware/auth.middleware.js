@@ -90,6 +90,12 @@ export const requireCaptain = [authenticate, requireRestaurantRole('owner', 'man
 export const requireBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier')];
 /** Table map data (active-by-table). Cashier can see table status / asked for bill. */
 export const requireTableMapOrBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'cashier')];
+/** Financial reports the accountant reviews (GST, shift summaries). P&L uses requireOwnerOrAccountant. Shift *close* stays owner/manager (operational). */
+export const requireReports = [authenticate, requireRestaurantRole('owner', 'manager', 'accountant')];
+/** Expense ledger read + record. Cashier records petty cash; accountant reviews/records. Approve / void / settings stay owner(-or-manager). */
+export const requireExpenseAccess = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier', 'accountant')];
+/** Order list + status transitions: shared by the KDS (kitchen/supervisor) and the QSR counter (cashier collects → advances the order). */
+export const requireOrdersOps = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen', 'cashier')];
 
 /** Any authenticated user with restaurantId (for GET /me). */
 export function requireRestaurantAuth(req, res, next) {
