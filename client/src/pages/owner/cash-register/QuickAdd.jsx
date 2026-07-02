@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Card from '../../../components/ui/Card.jsx';
 import Button from '../../../components/ui/Button.jsx';
 import Input from '../../../components/ui/Input.jsx';
@@ -8,6 +9,7 @@ import VendorPicker from '../expenses/VendorPicker.jsx';
 const CHIP_CATS = ['Vegetables & Fruits', 'Dairy / Milk', 'Bakery / Bread', 'Groceries / Kirana', 'Beverages'];
 
 export default function QuickAdd({ rid, onAdded }) {
+  const navigate = useNavigate();
   const [mode, setMode] = useState(null); // 'expense' | 'withdrawal'
   const [cats, setCats] = useState([]);
   const [amount, setAmount] = useState('');
@@ -58,7 +60,7 @@ export default function QuickAdd({ rid, onAdded }) {
       <div className="grid grid-cols-1 gap-2">
         <Button onClick={() => setMode('expense')}>+ Expense</Button>
         <Button variant="secondary" onClick={() => setMode('withdrawal')}>+ Personal use</Button>
-        <Button as="a" href="/inventory?quickPurchase=1" variant="secondary">+ Stock purchase</Button>
+        <Button variant="secondary" onClick={() => navigate('/inventory')}>+ Stock purchase</Button>
       </div>
 
       {mode && (
