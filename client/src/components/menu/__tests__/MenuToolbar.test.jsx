@@ -25,4 +25,19 @@ describe('MenuToolbar', () => {
     await userEvent.type(screen.getByPlaceholderText(/search/i), 'x');
     expect(onFilterChange).toHaveBeenCalledWith('search', 'x');
   });
+
+  it('hides Import CSV when canImportCsv is false', async () => {
+    render(<MenuToolbar {...baseProps} canImportCsv={false} />);
+    await userEvent.click(screen.getByRole('button', { name: /more/i }));
+    expect(screen.queryByRole('menuitem', { name: /import csv/i })).toBeNull();
+    expect(screen.getByRole('menuitem', { name: /download csv template/i })).toBeInTheDocument();
+  });
+
+  it('closes the dropdown on outside click', async () => {
+    render(<MenuToolbar {...baseProps} />);
+    await userEvent.click(screen.getByRole('button', { name: /more/i }));
+    expect(screen.getByRole('menuitem', { name: /download csv template/i })).toBeInTheDocument();
+    await userEvent.click(document.body);
+    expect(screen.queryByRole('menuitem', { name: /download csv template/i })).toBeNull();
+  });
 });
