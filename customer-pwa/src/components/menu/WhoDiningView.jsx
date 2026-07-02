@@ -1,3 +1,5 @@
+import { isValidPhone, isValidCustomerName } from '../../utils/phone.js';
+
 export default function WhoDiningView({
   restaurantName,
   customerName,
@@ -9,6 +11,9 @@ export default function WhoDiningView({
   loading,
   error,
 }) {
+  const phoneEntered = !!customerPhone?.trim();
+  const phoneOk = isValidPhone(customerPhone);
+  const nameOk = !customerName?.trim() || isValidCustomerName(customerName);
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-gray-50 p-6">
       <h1 className="mb-2 text-2xl font-semibold text-gray-900">{restaurantName}</h1>
@@ -28,16 +33,20 @@ export default function WhoDiningView({
         />
         <input
           type="tel"
+          inputMode="numeric"
           placeholder="Phone number"
           value={customerPhone}
           onChange={(e) => setCustomerPhone(e.target.value)}
           className="w-full rounded-lg border border-gray-300 px-4 py-3 text-gray-900"
         />
+        {phoneEntered && !phoneOk && (
+          <p className="text-sm text-red-600">Enter a valid 10-digit mobile number.</p>
+        )}
         <div className="flex gap-3">
           <button
             type="button"
             onClick={onContinue}
-            disabled={loading || !customerPhone?.trim()}
+            disabled={loading || !phoneOk || !nameOk}
             className="flex-1 rounded-lg bg-primary-600 py-3 font-medium text-white disabled:opacity-50"
           >
             {loading ? '…' : 'Continue'}

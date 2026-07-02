@@ -30,6 +30,7 @@ import {
 import SettleSheet from './SettleSheet.jsx';
 import ItemPickerSheet from './ItemPickerSheet.jsx';
 import { evaluateOffers } from './offerEligibility.js';
+import { isValidPhone, isValidCustomerName } from '../../../utils/phone.js';
 import { resolveZonePrice } from '../../../utils/zonePrice.js';
 import { hasPlanFeature } from '../../../config/plans.js';
 import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
@@ -585,6 +586,17 @@ export default function OrderScreen({
    */
   async function punchWithPayload({ paymentFields = {}, manualDiscount = null, overrideOfferId = null } = {}) {
     if (placing || cart.length === 0) return;
+    // Validate captured contact when present (format must be a real mobile / name).
+    if (captureCustomer) {
+      if (customerPhone.trim() && !isValidPhone(customerPhone)) {
+        alert('Enter a valid 10-digit mobile number, or clear the phone field.');
+        return;
+      }
+      if (customerName.trim() && !isValidCustomerName(customerName)) {
+        alert('Enter a valid customer name, or clear the name field.');
+        return;
+      }
+    }
     setPlacing(true);
     try {
       const payload = {
