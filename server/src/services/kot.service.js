@@ -11,7 +11,9 @@ function bufLine(text) {
   const s = String(text ?? '').replace(/[^\x20-\x7E\n\r]/g, '?');
   return Buffer.from(`${s}\n`, 'utf8');
 }
-function bufCut() { return Buffer.from(`${GS}V\x00`, 'binary'); }
+// Feed clear of the cutter before the full cut — the head sits ~2-3cm above the blade,
+// so cutting immediately (GS V 0) chops off the last line(s).
+function bufCut() { return Buffer.from(`\n\n\n\n\n${GS}V\x00`, 'binary'); }
 
 function channelLabel(order) {
   if (order.source === 'swiggy') return 'SWIGGY';

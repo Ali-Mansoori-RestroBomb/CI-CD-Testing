@@ -50,7 +50,10 @@ function bufLine(text) {
 }
 
 function bufCut() {
-  return Buffer.from(`${GS}V\x00`, 'binary');
+  // Feed the last lines clear of the cutter BEFORE the full cut. The print head sits
+  // ~2-3cm above the blade, so cutting immediately (GS V 0) chops off the footer
+  // (totals / GST / thank-you). Five line-feeds ≈ 2cm advances it past the blade.
+  return Buffer.from(`\n\n\n\n\n${GS}V\x00`, 'binary');
 }
 
 function currencyLabel(restaurant) {
