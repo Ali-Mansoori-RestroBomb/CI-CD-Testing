@@ -72,20 +72,23 @@ export default function QsrPosPage() {
   useEffect(() => { fetchTables(); }, [fetchTables]);
 
   const categories = useMemo(() => {
-    const cats = [...new Set(menuItems.filter((i) => i.isAvailable !== false).map((i) => i.category))];
+    // Include categories that hold only out-of-stock items — those items stay visible
+    // (shown as disabled "Out of stock"), so their category must remain navigable.
+    const cats = [...new Set(menuItems.map((i) => i.category))];
     const hasCombos = menuItems.some((i) => i.isCombo);
     return ['All', ...cats, ...(hasCombos ? ['Combos'] : [])];
   }, [menuItems]);
 
   const filteredItems = useMemo(() => {
-    const available = menuItems.filter((i) => i.isAvailable !== false);
+    // Keep out-of-stock items in the grid (rendered disabled) instead of hiding them.
+    const all = menuItems;
     const q = query.trim().toLowerCase();
     if (q) {
-      return available.filter((i) => i.name?.toLowerCase().includes(q));
+      return all.filter((i) => i.name?.toLowerCase().includes(q));
     }
-    if (activeCategory === 'All') return available;
-    if (activeCategory === 'Combos') return available.filter((i) => i.isCombo);
-    return available.filter((i) => i.category === activeCategory);
+    if (activeCategory === 'All') return all;
+    if (activeCategory === 'Combos') return all.filter((i) => i.isCombo);
+    return all.filter((i) => i.category === activeCategory);
   }, [menuItems, activeCategory, query]);
 
   const addToCart = useCallback((item, variantKey, variantLabel, price) => {
@@ -108,6 +111,7 @@ export default function QsrPosPage() {
   }, []);
 
   const handleItemClick = useCallback((item) => {
+    if (item.isAvailable === false) return; // out of stock — visible but not orderable
     if (item.priceVariants?.length > 0) {
       setVariantModal(item);
     } else {
@@ -498,13 +502,22 @@ export default function QsrPosPage() {
                 </p>
               ) : (
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4">
-                  {filteredItems.map((item, idx) => (
+                  {filteredItems.map((item, idx) => {
+                    const soldOut = item.isAvailable === false;
+                    return (
                     <button
                       key={item._id}
                       onClick={() => handleItemClick(item)}
-                      className="relative flex flex-col items-center rounded-xl border bg-white p-3 text-center shadow-sm transition hover:shadow-md sm:p-4"
+                      disabled={soldOut}
+                      aria-disabled={soldOut}
+                      className={`relative flex flex-col items-center rounded-xl border bg-white p-3 text-center shadow-sm transition sm:p-4 ${soldOut ? 'cursor-not-allowed opacity-60' : 'hover:shadow-md'}`}
                     >
-                      {item.priceVariants?.length > 0 && (
+                      {soldOut && (
+                        <span className="absolute inset-x-0 top-2 z-10 mx-auto w-max rounded bg-gray-800 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                          Out of stock
+                        </span>
+                      )}
+                      {item.priceVariants?.length > 0 && !soldOut && (
                         <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-blue-500" />
                       )}
                       {item.isCombo && (
@@ -529,7 +542,8 @@ export default function QsrPosPage() {
                       <span className="mt-1 text-base font-bold text-gray-900">₹{item.price}</span>
                       <span className="mt-1 hidden text-xs text-gray-400 sm:inline">{idx + 1}</span>
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

@@ -14,6 +14,67 @@ export function statusColor(status) {
   return COLORS[status] || COLORS.free;
 }
 
+/**
+ * Flatten a session's orders[] (from GET /tables/:id/bill) into display line items
+ * for RunningOrderSheet, MERGING identical non-voided items across order rounds so a
+ * repeated item shows as one line with a summed quantity (e.g. "2 × Momo") instead of
+ * two separate "1 ×" lines. The merge key is menuItemId + variant + modifiers + price.
+ *
+ * Each returned line keeps `refs: [{ orderId, itemId }]` for every underlying order-item,
+ * so voiding the line cancels all of them. Voided items and items without a menuItemId
+ * are never merged — each keeps its own row (voided ones render struck-through).
+ */
+export function flattenBillOrders(orders) {
+  const modSig = (mods) =>
+    (Array.isArray(mods) ? mods : [])
+      .map((m) => `${m.modifierGroupId}:${m.optionId}`)
+      .sort()
+      .join(',');
+
+  const byKey = new Map();
+  const result = [];
+
+  for (const o of orders ?? []) {
+    for (const item of o.items ?? []) {
+      const voided = item.billAdjustment?.voided === true;
+      const menuItemId = item.menuItemId ? String(item.menuItemId) : undefined;
+      const line = {
+        name: item.name,
+        quantity: item.quantity,
+        price: item.price,
+        lineTotal: item.quantity * item.price,
+        orderId: o._id,
+        itemId: item._id,
+        voided,
+        menuItemId,
+        variantKey: item.variantKey,
+        variantLabel: item.variantLabel,
+        selectedModifiers: Array.isArray(item.selectedModifiers) ? item.selectedModifiers : undefined,
+        refs: [{ orderId: o._id, itemId: item._id }],
+      };
+
+      // Voided lines and lines we can't safely re-add/merge stay as their own row.
+      if (voided || !menuItemId) {
+        result.push(line);
+        continue;
+      }
+
+      const key = `${menuItemId}|${line.variantKey ?? ''}|${modSig(line.selectedModifiers)}|${line.price}`;
+      const existing = byKey.get(key);
+      if (existing) {
+        existing.quantity += line.quantity;
+        existing.lineTotal += line.lineTotal;
+        existing.refs.push({ orderId: o._id, itemId: item._id });
+      } else {
+        byKey.set(key, line);
+        result.push(line);
+      }
+    }
+  }
+
+  return result;
+}
+
 export function useSpotMapData(restaurantId) {
   const [tables, setTables] = useState([]);
   const [menu, setMenu] = useState([]);

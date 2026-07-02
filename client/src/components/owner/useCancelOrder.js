@@ -6,9 +6,13 @@
 import { useState, useCallback } from 'react';
 import { cancelOrder } from '../../api/orders.js';
 
-export const CANCEL_TERMINAL = ['cancelled', 'served', 'delivered'];
+// Truly terminal — already cancelled or rejected. Served / delivered orders stay
+// cancellable so a manager can cancel/refund even after the bill was marked done
+// (which flips spot-map orders to 'served'). Settled orders still require the account
+// password — see isOrderSettled below + the server-side settled gate in cancelOrder.
+export const CANCEL_TERMINAL = ['cancelled', 'rejected'];
 
-/** An order can be cancelled unless it's in a terminal state. */
+/** An order can be cancelled unless it's already cancelled/rejected. */
 export function canCancelOrder(order) {
   return !!order && !CANCEL_TERMINAL.includes(order.status);
 }

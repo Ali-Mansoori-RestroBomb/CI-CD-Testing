@@ -230,9 +230,11 @@ function finderBodyGuard(req, res, next) {
 // Catch-all for all /finder/* traffic — runs after the specific mounts above.
 app.use('/finder', finderLimiter, finderBodyGuard, finderProxy);
 
-// JSON body: 1MB global; 10MB only for upload-photo (base64 images)
+// JSON body: 1MB global; 14MB only for upload-photo (an 8MB image base64-encodes to
+// ~10.7MB, plus headroom so the controller's own 8MB check is what rejects — with a
+// clear message — rather than a confusing body-parser 413).
 app.use((req, res, next) => {
-  const limit = req.originalUrl?.includes('/upload-photo') ? '10mb' : '1mb';
+  const limit = req.originalUrl?.includes('/upload-photo') ? '14mb' : '1mb';
   return express.json({ limit })(req, res, next);
 });
 app.use(sanitizeBody);

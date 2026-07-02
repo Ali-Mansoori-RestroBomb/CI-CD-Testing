@@ -315,6 +315,42 @@ describe('updateIngredientStock', () => {
     }
   });
 
+  it('setting mode (flag off, settings.inventory.autoDisableOnZeroStock=true): flips ARE persisted', async () => {
+    let priorCallDone = false;
+    const ingFindSpy = mock.method(Ingredient, 'find', () => {
+      if (!priorCallDone) { priorCallDone = true; return selectLean([{ _id: ING1, currentStock: 5 }]); }
+      return selectLean([{ _id: ING1, currentStock: 0, isActive: true }]);
+    });
+    const ingBulkSpy = mock.method(Ingredient, 'bulkWrite', async () => ({ modifiedCount: 1 }));
+    const logSpy = mock.method(StockLog, 'insertMany', async () => []);
+    const recipeSpy = mock.method(Recipe, 'find', () => lean([
+      { menuItemId: MI1, ingredients: [{ ingredientId: ING1, quantity: 1 }] },
+    ]));
+    const miFindSpy = mock.method(MenuItem, 'find', () => selectLean([
+      { _id: MI1, isAvailable: true, availabilityMode: 'auto' },
+    ]));
+    let miBulkCalled = false;
+    const miBulkSpy = mock.method(MenuItem, 'bulkWrite', async () => { miBulkCalled = true; return { modifiedCount: 1 }; });
+    // Platform flag OFF, but the owner enabled the Settings toggle → flips must persist.
+    const restSpy = mock.method(Restaurant, 'findById', () =>
+      findByIdSelectLean({ flags: { unifiedInventory: false }, settings: { inventory: { autoDisableOnZeroStock: true } } }));
+
+    try {
+      const result = await updateIngredientStock(RID, [{ ingredientId: ING1, set: 0 }], { source: 'manual' });
+      assert.equal(miBulkCalled, true, 'MenuItem.bulkWrite must run when the Settings toggle is on');
+      assert.equal(result.affectedMenuItemIds.length, 1);
+      assert.equal(result.changes[0].isAvailable, false);
+    } finally {
+      ingFindSpy.mock.restore();
+      ingBulkSpy.mock.restore();
+      logSpy.mock.restore();
+      recipeSpy.mock.restore();
+      miFindSpy.mock.restore();
+      miBulkSpy.mock.restore();
+      restSpy.mock.restore();
+    }
+  });
+
   it('skips manual-mode menu items (respects manualUnavailableUntil)', async () => {
     let priorCallDone = false;
     const ingFindSpy = mock.method(Ingredient, 'find', () => {

@@ -353,10 +353,18 @@ export async function recomputeAvailability(restaurantId, ingredientIds) {
     }
   }
 
-  // 6. Shadow-mode gate: only persist flips if the restaurant has unifiedInventory enabled.
+  // 6. Gate: only persist availability flips when auto-disable is enabled — either the
+  //    platform unifiedInventory flag OR the owner's Settings toggle
+  //    (settings.inventory.autoDisableOnZeroStock, off by default). Otherwise run in
+  //    shadow mode: compute what WOULD flip, log it, but leave availability untouched.
   if (menuUpdates.length) {
-    const restaurant = await Restaurant.findById(rid).select('flags').lean();
-    if (restaurant?.flags?.unifiedInventory) {
+    const restaurant = await Restaurant.findById(rid)
+      .select('flags.unifiedInventory settings.inventory.autoDisableOnZeroStock')
+      .lean();
+    const enabled =
+      restaurant?.flags?.unifiedInventory === true ||
+      restaurant?.settings?.inventory?.autoDisableOnZeroStock === true;
+    if (enabled) {
       await MenuItem.bulkWrite(menuUpdates, { ordered: false });
     } else {
       console.log(
@@ -467,6 +475,42 @@ export function emitAvailabilityChange(restaurantId, menuItemIds, reason = 'stoc
     io.of('/customer').to(`menu:${restaurantId}`).emit('menu:availability_changed', payload);
   }, DEBOUNCE_MS);
   timersByRestaurant.set(restaurantId, timer);
+}
+
+/**
+ * Turn-ON transition for settings.inventory.autoDisableOnZeroStock: apply current stock
+ * levels to dish availability across the whole menu (disables anything already at zero).
+ * Assumes the setting is already saved as true (recomputeAvailability re-reads it).
+ */
+export async function applyAutoAvailability(restaurantId) {
+  const rid = toObjectId(restaurantId);
+  if (!rid) return { affectedMenuItemIds: [] };
+  const ings = await Ingredient.find({ restaurantId: rid, isActive: true }).select('_id').lean();
+  const ids = ings.map((i) => String(i._id));
+  if (!ids.length) return { affectedMenuItemIds: [] };
+  const { affectedMenuItemIds } = await recomputeAvailability(rid, ids);
+  if (affectedMenuItemIds.length) emitAvailabilityChange(String(rid), affectedMenuItemIds, 'stock');
+  return { affectedMenuItemIds };
+}
+
+/**
+ * Turn-OFF transition: re-enable any auto-mode dish that this feature had disabled, so
+ * nothing is left stuck unavailable. Manual disables use availabilityMode:'manual', so an
+ * auto-mode item that's currently unavailable was only turned off by the stock feature.
+ */
+export async function clearStockDisables(restaurantId) {
+  const rid = toObjectId(restaurantId);
+  if (!rid) return { affectedMenuItemIds: [] };
+  const stuck = await MenuItem.find({
+    restaurantId: rid,
+    isAvailable: false,
+    availabilityMode: { $ne: 'manual' },
+  }).select('_id').lean();
+  const ids = stuck.map((m) => String(m._id));
+  if (!ids.length) return { affectedMenuItemIds: [] };
+  await MenuItem.updateMany({ _id: { $in: stuck.map((m) => m._id) } }, { $set: { isAvailable: true } });
+  emitAvailabilityChange(String(rid), ids, 'stock');
+  return { affectedMenuItemIds: ids };
 }
 
 // ---------- aggregator sync stub ----------

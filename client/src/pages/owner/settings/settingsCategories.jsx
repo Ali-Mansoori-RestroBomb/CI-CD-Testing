@@ -35,6 +35,7 @@ import QsrCounterSection from './sections/QsrCounterSection.jsx';
 import TableSessionsSection from './sections/TableSessionsSection.jsx';
 import PwaApprovalSection from './sections/PwaApprovalSection.jsx';
 import PwaCustomerCaptureSection from './sections/PwaCustomerCaptureSection.jsx';
+import StockAvailabilitySection from './sections/StockAvailabilitySection.jsx';
 import UpsellSection from './sections/UpsellSection.jsx';
 import FastPosTogglesSection from './sections/FastPosTogglesSection.jsx';
 import ZonePricingSection from './sections/ZonePricingSection.jsx';
@@ -298,6 +299,18 @@ export const SETTINGS_CATEGORIES = [
         gate: (r) => r?.segment !== 'cloud_kitchen',
         render: ({ restaurant, refetch, notify, save }) => (
           <PwaCustomerCaptureSection
+            restaurant={restaurant}
+            refetch={refetch}
+            notify={notify}
+            save={save}
+          />
+        ),
+      },
+      {
+        id: 'stock-availability',
+        label: 'Out-of-stock dishes',
+        render: ({ restaurant, refetch, notify, save }) => (
+          <StockAvailabilitySection
             restaurant={restaurant}
             refetch={refetch}
             notify={notify}

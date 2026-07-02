@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { statusColor } from './useSpotMapData.js';
 import { PlusIcon, ReceiptIcon, XIcon, ArrowRightIcon } from './spotIcons.jsx';
-import { cancelOrder as cancelOrderApi, voidOrderItem } from '../../../api/orders.js';
+import { cancelOrder as cancelOrderApi, voidOrderItem, addSpotItem } from '../../../api/orders.js';
 import { transferTableSession } from '../../../api/spotmap.js';
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
@@ -43,11 +43,16 @@ function VoidItemForm({ item, isSettled, restaurantId, onSuccess, onCancel }) {
     }
     setLoading(true);
     try {
-      const result = await voidOrderItem(restaurantId, item.orderId, item.itemId, {
-        reason,
-        reasonNote: note.trim() || undefined,
-        password:   needsPassword ? password : undefined,
-      });
+      // A merged line can back onto several order rounds — void every underlying item.
+      const refs = item.refs?.length ? item.refs : [{ orderId: item.orderId, itemId: item.itemId }];
+      let result;
+      for (const ref of refs) {
+        result = await voidOrderItem(restaurantId, ref.orderId, ref.itemId, {
+          reason,
+          reasonNote: note.trim() || undefined,
+          password:   needsPassword ? password : undefined,
+        });
+      }
       onSuccess(result);
     } catch (err) {
       const status  = err?.response?.status;
@@ -302,6 +307,9 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
   const [cancelError, setCancelError] = useState('');
   // Which item's VoidItemForm is currently open (by itemId). Only one at a time.
   const [voidingItemId, setVoidingItemId] = useState(null);
+  // itemId currently being incremented via the + button, plus any add error.
+  const [addingItemId, setAddingItemId] = useState(null);
+  const [addError, setAddError] = useState('');
   const [showTransfer, setShowTransfer] = useState(false);
   const [transferTarget, setTransferTarget] = useState('');
   const [transferBusy, setTransferBusy] = useState(false);
@@ -314,8 +322,28 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
   async function handleConfirmCancel({ reason, password }) {
     setCancelBusy(true);
     setCancelError('');
+    // A spot's running order can span several order rounds (each Add-items / + punch is
+    // its own Order). "Cancel order" must cancel them ALL, not just table.orderId — else
+    // it only clears one round and the next click hits an already-cancelled order (400).
+    const orderIds = [
+      ...new Set(
+        items
+          .flatMap((it) => (it.refs?.length ? it.refs.map((r) => r.orderId) : [it.orderId]))
+          .filter(Boolean)
+          .map(String)
+      ),
+    ];
+    if (!orderIds.length && table.orderId) orderIds.push(String(table.orderId));
     try {
-      await cancelOrderApi(restaurantId, table.orderId, { reason, password });
+      for (const oid of orderIds) {
+        try {
+          await cancelOrderApi(restaurantId, oid, { reason, password });
+        } catch (err) {
+          // Already cancelled/rejected (e.g. a previously voided-out round) → skip, keep going.
+          if (err?.response?.status === 400) continue;
+          throw err; // 401 wrong password / 403 needs password / network → surface below
+        }
+      }
       setShowCancel(false);
       onClose();
     } catch (err) {
@@ -330,6 +358,23 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
     setVoidingItemId(null);
     // Re-fetch the bill in-place (sheet stays open, voided line renders struck-through).
     onItemsChanged?.();
+  }
+
+  // + button: add one more of an already-ordered item without opening the item grid.
+  // Posts a fresh single-item round (its own KOT), then re-fetches so the merged line
+  // shows the higher quantity.
+  async function handleAddOne(item) {
+    if (!item.menuItemId || addingItemId) return;
+    setAddingItemId(item.itemId);
+    setAddError('');
+    try {
+      await addSpotItem(restaurantId, table.tableId, item);
+      onItemsChanged?.();
+    } catch (err) {
+      setAddError(err?.response?.data?.error || 'Failed to add item. Try again.');
+    } finally {
+      setAddingItemId(null);
+    }
   }
 
   async function handleTransfer() {
@@ -409,10 +454,22 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
                             <span className="ml-2 text-xs font-semibold text-gray-400 not-italic">Voided</span>
                           )}
                         </span>
-                        <div className="flex items-center gap-2 ml-2">
+                        <div className="flex items-center gap-1.5 ml-2">
                           <span className={`text-sm tabular-nums ${voided ? 'line-through text-gray-400' : 'text-slate-500'}`}>
                             {rupee(item.lineTotal ?? item.quantity * item.price)}
                           </span>
+                          {/* + button — add one more of this item (skips the item grid) */}
+                          {!voided && item.menuItemId && (
+                            <button
+                              aria-label={`Add one more ${item.name}`}
+                              onClick={() => handleAddOne(item)}
+                              disabled={addingItemId === item.itemId}
+                              className="p-1 rounded-lg text-blue-600 hover:bg-blue-50 transition-colors disabled:opacity-40"
+                              style={{ minWidth: 32, minHeight: 32 }}
+                            >
+                              <PlusIcon className="w-4 h-4" />
+                            </button>
+                          )}
                           {/* Cancel button — only for non-voided items that have ids */}
                           {!voided && hasIds(item) && (
                             <button
@@ -448,6 +505,10 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
                 })}
               </ul>
             ) : null}
+
+            {addError && (
+              <p className="pt-1 text-xs text-red-600 font-semibold" role="alert">{addError}</p>
+            )}
 
             {/* Grand total row */}
             <div className="flex justify-between items-center pt-2 pb-1">

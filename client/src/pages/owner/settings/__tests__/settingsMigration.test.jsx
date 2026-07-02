@@ -29,6 +29,7 @@ const CANONICAL_SECTION_IDS = [
   'table-sessions',
   'pwa-approval',
   'pwa-customer-capture',
+  'stock-availability',
   'upsell',
   'fast-pos-toggles',
   'category-colours',

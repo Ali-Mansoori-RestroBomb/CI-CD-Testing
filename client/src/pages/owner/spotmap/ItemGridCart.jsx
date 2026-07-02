@@ -29,7 +29,8 @@ export default function ItemGridCart({ restaurantId, menu, favorites, presetChar
     let list = cat === 'favorites' ? favorites : menu;
     if (cat !== 'favorites' && cat !== 'all') list = menu.filter((m) => m.category === cat);
     if (q.trim()) list = (menu).filter((m) => m.name.toLowerCase().includes(q.trim().toLowerCase()));
-    return (list || []).filter((m) => m.isAvailable !== false);
+    // Keep out-of-stock items visible (rendered disabled) rather than hiding them.
+    return (list || []);
   }, [cat, q, menu, favorites]);
 
   const qtyOf = (id) => cart.find((c) => c.menuItemId === id)?.quantity || 0;
@@ -95,13 +96,26 @@ export default function ItemGridCart({ restaurantId, menu, favorites, presetChar
           ))}
         </div>
         <div className="grid grid-cols-3 gap-2.5">
-          {shown.map((m) => (
-            <button key={m._id} onClick={() => add(m)} className={`relative text-left bg-white rounded-xl overflow-hidden border-2 ${qtyOf(m._id) ? 'border-blue-600' : 'border-gray-200'}`}>
+          {shown.map((m) => {
+            const soldOut = m.isAvailable === false;
+            return (
+            <button
+              key={m._id}
+              onClick={() => { if (!soldOut) add(m); }}
+              disabled={soldOut}
+              aria-disabled={soldOut}
+              className={`relative text-left bg-white rounded-xl overflow-hidden border-2 ${qtyOf(m._id) ? 'border-blue-600' : 'border-gray-200'} ${soldOut ? 'opacity-60 cursor-not-allowed' : ''}`}
+            >
               <div className="h-14 bg-gradient-to-br from-amber-200 to-rose-300" style={m.imageUrl ? { backgroundImage: `url(${m.imageUrl})`, backgroundSize: 'cover' } : undefined} />
               <div className="p-2"><div className="text-[13px] font-semibold leading-tight">{m.name}</div><div className="text-[15px] font-black">{rupee(m.price)}</div></div>
-              <span className={`absolute top-1.5 right-1.5 w-6 h-6 rounded-full flex items-center justify-center font-black text-xs text-white ${qtyOf(m._id) ? 'bg-blue-600' : 'bg-green-500'}`}>{qtyOf(m._id) || '+'}</span>
+              {soldOut ? (
+                <span className="absolute top-1.5 right-1.5 rounded-full bg-gray-800 text-white text-[10px] font-bold px-2 py-0.5">Out of stock</span>
+              ) : (
+                <span className={`absolute top-1.5 right-1.5 w-6 h-6 rounded-full flex items-center justify-center font-black text-xs text-white ${qtyOf(m._id) ? 'bg-blue-600' : 'bg-green-500'}`}>{qtyOf(m._id) || '+'}</span>
+              )}
             </button>
-          ))}
+            );
+          })}
         </div>
       </div>
 
