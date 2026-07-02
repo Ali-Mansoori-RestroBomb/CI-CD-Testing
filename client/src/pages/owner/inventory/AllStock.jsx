@@ -12,6 +12,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { getUnifiedInventory, adjustIngredientStock, quickPurchaseStock, produceBatch } from '../../../api/inventory.js';
+import { listExpenseCategories } from '../../../api/expenses.js';
 import axios from '../../../api/axiosInstance.js';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
 import Button from '../../../components/ui/Button.jsx';
@@ -1228,7 +1229,7 @@ function stockPriority(item) {
  * natural tab order; Escape / backdrop click → cancel.
  */
 function emptyQP() {
-  return { ingredientId: '', quantity: '', unitCost: '', note: '' };
+  return { ingredientId: '', quantity: '', unitCost: '', note: '', logAsExpense: false, expenseAmount: '', expenseCategoryId: '' };
 }
 
 function QuickAddStockDrawer({ open, onClose, restaurantId, ingredients, preselectedId, onSaved }) {
@@ -1236,6 +1237,7 @@ function QuickAddStockDrawer({ open, onClose, restaurantId, ingredients, presele
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [expenseCategories, setExpenseCategories] = useState([]);
 
   // Reset & pre-select whenever the drawer opens
   useEffect(() => {
@@ -1244,6 +1246,14 @@ function QuickAddStockDrawer({ open, onClose, restaurantId, ingredients, presele
     setError('');
     setSuccess('');
   }, [open, preselectedId]);
+
+  // Expense categories for the optional "also log as expense" section.
+  useEffect(() => {
+    if (!open || expenseCategories.length) return;
+    listExpenseCategories(restaurantId)
+      .then(({ data }) => setExpenseCategories((data?.items || data || []).filter((c) => c.kind === 'expense' && !c.archived)))
+      .catch(() => setExpenseCategories([]));
+  }, [open, restaurantId, expenseCategories.length]);
 
   // Escape key closes
   useEffect(() => {
@@ -1274,6 +1284,16 @@ function QuickAddStockDrawer({ open, onClose, restaurantId, ingredients, presele
       body.unitCost = unitCostNum;
     }
     if (form.note.trim()) body.note = form.note.trim();
+
+    // Optional: also book this purchase as a cash expense (adds it to the expense ledger,
+    // reversible on void). Stock is already added by quick-purchase — no double count.
+    const expAmt = Number(form.expenseAmount);
+    if (form.logAsExpense && Number.isFinite(expAmt) && expAmt > 0 && form.expenseCategoryId) {
+      body.logAsExpense = true;
+      body.expenseAmount = expAmt;
+      body.expenseCategoryId = form.expenseCategoryId;
+      body.paymentMode = 'cash';
+    }
 
     try {
       await quickPurchaseStock(restaurantId, body);
@@ -1449,6 +1469,28 @@ function QuickAddStockDrawer({ open, onClose, restaurantId, ingredients, presele
                 onChange={(e) => set('note', e.target.value)}
                 className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 shadow-sm transition focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
               />
+            </div>
+
+            {/* Also log as expense — books the cash spend in the expense ledger */}
+            <div className="rounded-lg border border-gray-200 p-3">
+              <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
+                <input type="checkbox" checked={form.logAsExpense}
+                  onChange={(e) => set('logAsExpense', e.target.checked)}
+                  className="h-4 w-4 rounded border-gray-300" />
+                Also log this as a cash expense
+              </label>
+              {form.logAsExpense && (
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <input type="number" min="0" step="0.01" placeholder="Amount paid ₹"
+                    value={form.expenseAmount} onChange={(e) => set('expenseAmount', e.target.value)}
+                    className={`rounded-lg border border-gray-300 px-3 py-2 text-sm ${NUM_INPUT_CLASS}`} aria-label="Expense amount" />
+                  <select value={form.expenseCategoryId} onChange={(e) => set('expenseCategoryId', e.target.value)}
+                    className="rounded-lg border border-gray-300 px-3 py-2 text-sm" aria-label="Expense category">
+                    <option value="">Category…</option>
+                    {expenseCategories.map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
+                  </select>
+                </div>
+              )}
             </div>
 
             {/* Footer */}

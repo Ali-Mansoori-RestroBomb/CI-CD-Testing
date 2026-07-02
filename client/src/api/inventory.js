@@ -26,6 +26,10 @@ export const getDashboard = (rid) =>
 export const quickPurchaseStock = (rid, body) =>
   axios.post(`/restaurants/${rid}/inventory/quick-purchase`, body);
 
+/** Suppliers (used as the "vendor" list on expenses). */
+export const listSuppliers = (rid) => axios.get(`/restaurants/${rid}/inventory/suppliers`);
+export const createSupplier = (rid, body) => axios.post(`/restaurants/${rid}/inventory/suppliers`, body);
+
 /**
  * POST /restaurants/:rid/inventory/items/:id/produce
  * Produce N batches of a Made item, consuming components and incrementing

@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import Expense from '../models/Expense.js';
 import Ingredient from '../models/Ingredient.js';
 import Supplier from '../models/Supplier.js';
 import Recipe from '../models/Recipe.js';
@@ -699,6 +700,30 @@ export async function quickPurchase(req, res, next) {
         note: note ? String(note).slice(0, 500) : 'Quick stock add',
       }
     );
+
+    // Optional: also record this purchase as a cash expense (void-reversible via inventoryItems).
+    // Stock was already added above, so this just books the spend — no double-add.
+    if (req.body.logAsExpense) {
+      const expAmt = Math.round((Number(req.body.expenseAmount) || 0) * 100) / 100;
+      const catId = req.body.expenseCategoryId;
+      if (expAmt > 0 && catId && mongoose.Types.ObjectId.isValid(String(catId))) {
+        const now = new Date();
+        const recorderName = req.user?.name || req.user?.email || '';
+        await Expense.create({
+          restaurantId, type: 'expense', amount: expAmt, occurredAt: now,
+          category: catId, paymentMode: req.body.paymentMode || 'cash', paidTo: req.body.paidTo || '',
+          spentBy: { staffId: null, name: recorderName },
+          recordedBy: { userId: req.user?.id || null, name: recorderName, role: req.user?.role || '' },
+          approval: { status: 'approved', by: req.user?.id || null, byName: recorderName, at: now, note: '' },
+          inventoryItems: [{ ingredientId, name: ing.name, unit: ing.unit, quantity: qty, amount: expAmt }],
+          notes: 'Quick purchase',
+        });
+        // Set cost from this purchase when a unit cost wasn't explicitly given.
+        if (!(unitCost != null && Number(unitCost) > 0)) {
+          await Ingredient.updateOne({ _id: ingredientId, restaurantId }, { $set: { costPerUnit: Math.round((expAmt / qty) * 100) / 100 } });
+        }
+      }
+    }
 
     const updated = await Ingredient.findOne({ _id: ingredientId, restaurantId });
     res.json(updated);
