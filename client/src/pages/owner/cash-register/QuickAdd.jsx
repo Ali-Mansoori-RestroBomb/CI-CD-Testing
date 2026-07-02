@@ -20,22 +20,32 @@ export default function QuickAdd({ rid, onAdded }) {
 
   useEffect(() => {
     if (!rid) return;
-    listExpenseCategories(rid).then(({ data }) => setCats((data?.items || data || []).filter((c) => c.kind === 'expense' && !c.archived))).catch(() => setCats([]));
+    listExpenseCategories(rid).then(({ data }) => setCats(data?.categories || [])).catch(() => setCats([]));
   }, [rid]);
+
+  const expenseCats = cats.filter((c) => c.kind === 'expense' && !c.archived);
+  // Withdrawal-kind categories are required by the server too, but the quick-add sheet keeps
+  // the sheet to just an optional note — auto-pick the default "Owner Withdrawal / Drawings"
+  // seeded category (falls back to the first withdrawal-kind category) instead of showing a picker.
+  const withdrawalCats = cats.filter((c) => c.kind === 'withdrawal' && !c.archived);
+  const defaultWithdrawalCat = withdrawalCats.find((c) => /owner.*withdraw|drawing/i.test(c.name)) || withdrawalCats[0];
 
   const reset = () => { setAmount(''); setCategoryId(''); setPaidTo(''); setSupplierId(null); setNote(''); setError(''); };
   const close = () => { setMode(null); reset(); };
-  const catByName = (n) => cats.find((c) => c.name === n);
+  const catByName = (n) => expenseCats.find((c) => c.name === n);
 
   const submit = async () => {
     const amt = Number(amount);
     if (!Number.isFinite(amt) || amt <= 0) { setError('Enter an amount'); return; }
+    const withdrawalCatId = defaultWithdrawalCat?._id;
     if (mode === 'expense' && !categoryId) { setError('Pick a category'); return; }
+    if (mode === 'withdrawal' && !withdrawalCatId) { setError('No withdrawal category set up'); return; }
     setSaving(true);
     try {
       await createExpense(rid, {
         type: mode, amount: amt, paymentMode: 'cash',
-        ...(mode === 'expense' ? { category: categoryId, paidTo: paidTo.trim(), ...(supplierId ? { supplierId } : {}) } : {}),
+        category: mode === 'expense' ? categoryId : withdrawalCatId,
+        ...(mode === 'expense' ? { paidTo: paidTo.trim(), ...(supplierId ? { supplierId } : {}) } : {}),
         notes: note.trim(),
       });
       close(); onAdded?.();
@@ -75,7 +85,7 @@ export default function QuickAdd({ rid, onAdded }) {
                 <label className="mt-3 block text-sm font-medium text-gray-700">Other category
                   <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm">
                     <option value="">Select…</option>
-                    {cats.map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
+                    {expenseCats.map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
                   </select>
                 </label>
                 <div className="mt-3">
