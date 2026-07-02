@@ -11,6 +11,7 @@ const requireShift = requirePlanFeature('shiftReports');
 
 // Close is an operational cash-reconciliation action → owner/manager only.
 router.post('/:restaurantId/shifts/close', requireOwnerOrManager, requireActivePlan, requireShift, shiftController.closeShift);
+router.post('/:restaurantId/shifts/open', requireOwnerOrManager, requireActivePlan, requireShift, shiftController.openShift);
 // Reads are report views → owner/manager/accountant.
 router.get('/:restaurantId/shifts', requireReports, requireActivePlan, requireShift, shiftController.listShifts);
 router.get('/:restaurantId/shifts/:shiftId', requireReports, requireActivePlan, requireShift, shiftController.getShift);

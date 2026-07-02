@@ -153,3 +153,30 @@ export async function getShift(req, res, next) {
     next(err);
   }
 }
+
+export async function openShift(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const existing = await ShiftReport.findOne({ restaurantId, status: 'open' }).lean();
+    if (existing) return res.status(409).json({ error: 'A drawer is already open. Close it before opening a new one.' });
+
+    const openingFloat = Math.max(0, Number(req.body?.openingFloat) || 0);
+    const now = new Date();
+    try {
+      const shift = await ShiftReport.create({
+        restaurantId,
+        status: 'open',
+        shiftDate: now,
+        openedAt: now,
+        openedBy: req.user.id,
+        openedByName: req.user.name || req.user.email,
+        openingFloat,
+      });
+      res.status(201).json({ shift });
+    } catch (err) {
+      // Partial-unique index lost a race → another drawer opened first.
+      if (err?.code === 11000) return res.status(409).json({ error: 'A drawer is already open.' });
+      throw err;
+    }
+  } catch (err) { next(err); }
+}
