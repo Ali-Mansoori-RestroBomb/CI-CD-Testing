@@ -1,2 +1,70 @@
-// Temporary stub — Task 11 fills this in with the count-and-close bottom sheet.
-export default function CloseDrawerSheet() { return null; }
+import { useState } from 'react';
+import Button from '../../../components/ui/Button.jsx';
+import { closeShift } from '../../../api/cashRegister.js';
+import { sumDenominations, varianceState } from './cashMath.js';
+
+const NOTES = [500, 200, 100, 50, 20, 10, 5, 2, 1];
+const money = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN')}`;
+const TONE = { positive: 'text-green-600', warning: 'text-amber-600', negative: 'text-red-600' };
+
+export default function CloseDrawerSheet({ rid, current, onClose, onClosed }) {
+  const [counts, setCounts] = useState({});
+  const [notes, setNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const rows = NOTES.map((note) => ({ note, count: Number(counts[note]) || 0 }));
+  const counted = sumDenominations(rows);
+  const expected = current?.cash?.expected || 0;
+  const variance = Math.round((counted - expected) * 100) / 100;
+  const vs = varianceState(variance);
+
+  const submit = async () => {
+    setSaving(true); setError('');
+    try {
+      await closeShift(rid, {
+        actualCash: counted,
+        denominations: rows.filter((r) => r.count > 0),
+        notes: notes.trim() || undefined,
+      });
+      onClosed?.();
+    } catch (e) { setError(e.response?.data?.error || 'Could not close the drawer'); }
+    finally { setSaving(false); }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true">
+      <div className="absolute inset-0 bg-black/50" onClick={onClose} aria-hidden />
+      <div className="relative z-10 w-full max-w-lg rounded-t-2xl bg-white p-4 shadow-xl sm:rounded-2xl">
+        <h3 className="mb-3 text-base font-bold">Count the drawer</h3>
+        {error && <p className="mb-2 text-sm text-red-600">{error}</p>}
+        <div className="max-h-72 space-y-1 overflow-y-auto">
+          {NOTES.map((note) => (
+            <div key={note} className="flex items-center gap-3">
+              <span className="w-16 text-sm text-gray-600">₹{note}</span>
+              <span className="text-gray-400">×</span>
+              <input type="number" min={0} inputMode="numeric" aria-label={`₹${note} count`}
+                value={counts[note] ?? ''} onChange={(e) => setCounts((p) => ({ ...p, [note]: e.target.value }))}
+                className="w-20 rounded-lg border border-gray-200 px-2 py-2 text-sm" />
+              <span className="ml-auto tabular-nums text-sm text-gray-500">{money((Number(counts[note]) || 0) * note)}</span>
+            </div>
+          ))}
+        </div>
+        <div className="mt-3 space-y-1 border-t border-gray-100 pt-3 text-sm">
+          <div className="flex justify-between"><span>Expected</span><span className="tabular-nums">{money(expected)}</span></div>
+          <div className="flex justify-between font-bold"><span>Counted</span><span data-testid="counted-total" className="tabular-nums">{money(counted)}</span></div>
+          <div className="flex justify-between font-bold">
+            <span>Variance</span>
+            <span data-testid="variance" className={`tabular-nums ${TONE[vs.tone]}`}>{vs.label}</span>
+          </div>
+        </div>
+        <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notes (optional)"
+          className="mt-3 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm" />
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button onClick={submit} loading={saving}>Close day</Button>
+        </div>
+      </div>
+    </div>
+  );
+}
