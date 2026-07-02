@@ -48,9 +48,19 @@ describe('MenuItemCard', () => {
     expect(onEdit).toHaveBeenCalledTimes(1);
   });
 
-  it('shows Confirm? for the item awaiting delete confirmation', () => {
+  it('shows Confirm? in the kebab for the item awaiting delete confirmation', async () => {
     setup({ deleteConfirmId: 'i1' });
-    // open menu to see the delete row
-    expect(screen.getByText('Paneer Tikka')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /more actions/i }));
+    expect(screen.getByRole('menuitem', { name: /confirm\?/i })).toBeInTheDocument();
+  });
+
+  it('keyboard Enter on the kebab opens the menu instead of editing', async () => {
+    const onEdit = vi.fn();
+    setup({ onEdit });
+    const kebab = screen.getByRole('button', { name: /more actions/i });
+    kebab.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByRole('menuitem', { name: /^edit$/i })).toBeInTheDocument();
+    expect(onEdit).not.toHaveBeenCalled();
   });
 });

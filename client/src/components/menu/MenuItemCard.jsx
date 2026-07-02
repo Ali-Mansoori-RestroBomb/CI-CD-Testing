@@ -35,9 +35,9 @@ export default function MenuItemCard({ item, labels, deleteConfirmId, onEdit, on
       role="button"
       tabIndex={0}
       onClick={openEdit}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openEdit(); } }}
+      onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openEdit(); } }}
       className={`group flex cursor-pointer flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-card transition duration-200 hover:shadow-card-hover focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 motion-safe:hover:-translate-y-0.5 ${
-        on ? '' : 'opacity-95'
+        on ? '' : 'opacity-70'
       }`}
     >
       <div className="relative aspect-[4/3] w-full overflow-hidden bg-surface-50">
