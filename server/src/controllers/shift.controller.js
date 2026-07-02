@@ -17,10 +17,17 @@ function assertRestaurantMatch(req) {
 export async function closeShift(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { openedAt, actualCash, notes } = req.body;
+    const { actualCash, notes } = req.body;
 
-    const shiftStart = openedAt ? new Date(openedAt) : new Date(new Date().setHours(0, 0, 0, 0));
+    // Prefer the currently-open drawer; fall back to the legacy ad-hoc window.
+    const openDrawer = await ShiftReport.findOne({ restaurantId, status: 'open' });
+    const shiftStart = openDrawer?.openedAt
+      ? new Date(openDrawer.openedAt)
+      : (req.body.openedAt ? new Date(req.body.openedAt) : new Date(new Date().setHours(0, 0, 0, 0)));
     const shiftEnd = new Date();
+    const openingFloatResolved = openDrawer
+      ? (openDrawer.openingFloat || 0)
+      : Math.max(0, Number(req.body.openingFloat) || 0);
 
     const orders = await Order.find({
       restaurantId,
@@ -38,10 +45,10 @@ export async function closeShift(req, res, next) {
     for (const order of orders) {
       if (order.status === 'cancelled') {
         cancelledOrders++;
-        cancelledAmount += order.totalAmount || 0;
+        cancelledAmount += order.total || 0;
         continue;
       }
-      const amount = order.totalAmount || 0;
+      const amount = order.total || 0;
       totalRevenue += amount;
       switch (order.paymentMethod) {
         case 'cash':
@@ -61,7 +68,6 @@ export async function closeShift(req, res, next) {
 
     const cashSales = cashExpected; // the loop above summed cash-payment orders
 
-    const openingFloat = Math.max(0, Number(req.body.openingFloat) || 0);
     const denominations = Array.isArray(req.body.denominations)
       ? req.body.denominations
           .filter((d) => d && typeof d === 'object')
@@ -87,18 +93,19 @@ export async function closeShift(req, res, next) {
       else if (row._id === 'withdrawal') cashWithdrawalsTotal = row.total || 0;
       else if (row._id === 'deposit') cashDepositsTotal = row.total || 0;
     }
-    const expectedCash = openingFloat + cashSales + cashDepositsTotal - cashExpensesTotal - cashWithdrawalsTotal;
+    const expectedCash = openingFloatResolved + cashSales + cashDepositsTotal - cashExpensesTotal - cashWithdrawalsTotal;
 
-    const report = await ShiftReport.create({
+    const reportFields = {
       restaurantId,
+      status: 'closed',
       shiftDate: shiftStart,
       openedAt: shiftStart,
       closedAt: shiftEnd,
       closedBy: req.user.id,
       closedByName: req.user.name || req.user.email,
-      openingFloat,
-      openedBy: req.user.id,
-      openedByName: req.user.name || req.user.email,
+      openingFloat: openingFloatResolved,
+      openedBy: openDrawer?.openedBy || req.user.id,
+      openedByName: openDrawer?.openedByName || req.user.name || req.user.email,
       denominations,
       paymentSummary: {
         cash: {
@@ -118,7 +125,15 @@ export async function closeShift(req, res, next) {
       cancelledOrders,
       cancelledAmount,
       notes: notes || '',
-    });
+    };
+
+    let report;
+    if (openDrawer) {
+      openDrawer.set(reportFields);
+      report = await openDrawer.save();
+    } else {
+      report = await ShiftReport.create(reportFields);
+    }
 
     res.status(201).json(report);
   } catch (err) {
