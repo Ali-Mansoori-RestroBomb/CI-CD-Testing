@@ -5,7 +5,6 @@ import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Button from '../../components/ui/Button.jsx';
-import Input from '../../components/ui/Input.jsx';
 import Card from '../../components/ui/Card.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
@@ -19,7 +18,7 @@ export default function ShiftReportsPage() {
   if (restaurant && !hasPlanFeature(restaurant, 'shiftReports')) {
     return (
       <div>
-        <PageHeader title="Shift Reports (Z-Report)" subtitle="Close shifts and review daily summaries" />
+        <PageHeader title="Shift Reports (Z-Report)" subtitle="Daily Z-report history and cash variance" />
         <Alert variant="info">Shift Reports are available on Growth plans and above. Please upgrade to access this feature.</Alert>
       </div>
     );
@@ -27,11 +26,6 @@ export default function ShiftReportsPage() {
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [showClose, setShowClose] = useState(false);
-  const [openingFloat, setOpeningFloat] = useState('');
-  const [actualCash, setActualCash] = useState('');
-  const [notes, setNotes] = useState('');
-  const [closing, setClosing] = useState(false);
   const [detailId, setDetailId] = useState(null);
   const [detail, setDetail] = useState(null);
 
@@ -46,23 +40,6 @@ export default function ShiftReportsPage() {
 
   useEffect(() => { fetchReports(); }, [fetchReports]);
 
-  const handleCloseShift = () => {
-    setClosing(true);
-    setError('');
-    axios.post(`/restaurants/${restaurantId}/shifts/close`, {
-      openingFloat: openingFloat !== '' ? Number(openingFloat) : undefined,
-      actualCash: actualCash !== '' ? Number(actualCash) : undefined,
-      notes: notes.trim() || undefined,
-    }).then(() => {
-      setShowClose(false);
-      setOpeningFloat('');
-      setActualCash('');
-      setNotes('');
-      fetchReports();
-    }).catch((err) => setError(err.response?.data?.error || 'Close shift failed'))
-      .finally(() => setClosing(false));
-  };
-
   const viewDetail = (id) => {
     setDetailId(id);
     axios.get(`/restaurants/${restaurantId}/shifts/${id}`)
@@ -74,34 +51,8 @@ export default function ShiftReportsPage() {
 
   return (
     <div>
-      <PageHeader title="Shift Reports (Z-Report)" subtitle="Close shifts and review daily summaries" />
+      <PageHeader title="Shift Reports (Z-Report)" subtitle="Daily Z-report history and cash variance" />
       {error && <Alert variant="danger" className="mb-4">{error}</Alert>}
-
-      <div className="mb-6 flex justify-end">
-        <Button onClick={() => setShowClose(!showClose)}>{showClose ? 'Cancel' : 'Close Current Shift'}</Button>
-      </div>
-
-      {showClose && (
-        <Card title="Close Shift" className="mb-6">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Opening float (₹)</label>
-              <Input type="number" min={0} value={openingFloat} onChange={(e) => setOpeningFloat(e.target.value)} placeholder="Cash in the drawer at open (default 0)" />
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Actual Cash in Drawer (₹)</label>
-              <Input type="number" min={0} value={actualCash} onChange={(e) => setActualCash(e.target.value)} placeholder="Leave blank to match expected" />
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Notes</label>
-              <Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Any notes about the shift..." />
-            </div>
-          </div>
-          <div className="mt-4 flex justify-end">
-            <Button onClick={handleCloseShift} loading={closing}>Close Shift &amp; Generate Report</Button>
-          </div>
-        </Card>
-      )}
 
       {detail && (
         <Card title={`Shift Report — ${new Date(detail.closedAt).toLocaleString('en-IN')}`} className="mb-6">
@@ -184,7 +135,7 @@ export default function ShiftReportsPage() {
                   </td>
                 </tr>
               ))}
-              {reports.length === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center text-gray-400">No shift reports yet. Close your first shift to generate a Z-Report.</td></tr>}
+              {reports.length === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center text-gray-400">No day-close reports yet. Close a day from the Cash Register.</td></tr>}
             </tbody>
           </table>
         </div>
