@@ -15,7 +15,7 @@ import { useSearchParams } from 'react-router-dom';
 import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
-import { useSpotMapData } from './useSpotMapData.js';
+import { useSpotMapData, flattenBillOrders } from './useSpotMapData.js';
 import { useParkedCarts } from './useParkedCarts.js';
 import SpotGrid from './SpotGrid.jsx';
 import OrderScreen from './OrderScreen.jsx';
@@ -150,18 +150,8 @@ export default function SpotMapPage({ fullscreen = false }) {
       .get(`/restaurants/${restaurantId}/tables/${sheet.tableId}/bill`)
       .then(({ data }) => {
         if (cancelled) return;
-        const items = (data?.orders ?? []).flatMap((o) =>
-          (o.items ?? []).map((item) => ({
-            name:     item.name,
-            quantity: item.quantity,
-            price:    item.price,
-            lineTotal: item.quantity * item.price,
-            orderId:  o._id,
-            itemId:   item._id,
-            voided:   item.billAdjustment?.voided === true,
-          }))
-        );
-        setSheetItems(items);
+        // Merge identical rounds so a repeated item shows as one line (qty summed).
+        setSheetItems(flattenBillOrders(data?.orders));
       })
       .catch(() => {
         // Silently fall back to total-only

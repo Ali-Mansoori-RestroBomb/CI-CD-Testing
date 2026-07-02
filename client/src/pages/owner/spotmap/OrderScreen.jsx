@@ -284,19 +284,14 @@ export default function OrderScreen({
   );
 
   const shown = useMemo(() => {
+    // Out-of-stock items stay visible (rendered disabled), not hidden.
     // Search overrides category
     if (q.trim()) {
-      return (menu || []).filter(
-        (m) =>
-          m.isAvailable !== false &&
-          m.name.toLowerCase().includes(q.trim().toLowerCase())
-      );
+      return (menu || []).filter((m) => m.name.toLowerCase().includes(q.trim().toLowerCase()));
     }
-    let list;
-    if (cat === 'favorites') list = favorites || [];
-    else if (cat === 'all') list = menu || [];
-    else list = (menu || []).filter((m) => m.category === cat);
-    return list.filter((m) => m.isAvailable !== false);
+    if (cat === 'favorites') return favorites || [];
+    if (cat === 'all') return menu || [];
+    return (menu || []).filter((m) => m.category === cat);
   }, [cat, q, menu, favorites]);
 
   /* ── keyboard fast-keys (E4) ──────────────────────────── */
@@ -505,6 +500,7 @@ export default function OrderScreen({
    * Combo offer items are added via the direct `add()` call (not through here).
    */
   const handleItemTap = (item) => {
+    if (item?.isAvailable === false) return; // out of stock — visible but not orderable
     const m = fullItem(item);
     if (needsPicker(m)) {
       setPickerItem(m);
@@ -1081,18 +1077,28 @@ export default function OrderScreen({
                 const base = baseDisplayPrice(m);
                 const effective = effectivePrice(m);
                 const hasOffer = effective < base;
+                const soldOut = m.isAvailable === false;
                 return (
                   <button
                     key={m._id}
                     onClick={() => handleItemTap(m)}
-                    className={`relative text-left bg-white rounded-xl overflow-hidden transition-all cursor-pointer active:scale-[0.98] motion-reduce:active:scale-100 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
-                      qty
-                        ? 'border-2 border-blue-600 shadow-md'
-                        : 'border border-slate-200 hover:border-slate-300 hover:shadow-sm'
+                    disabled={soldOut}
+                    aria-disabled={soldOut}
+                    className={`relative text-left bg-white rounded-xl overflow-hidden transition-all motion-reduce:active:scale-100 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
+                      soldOut
+                        ? 'cursor-not-allowed opacity-60 border border-slate-200'
+                        : `cursor-pointer active:scale-[0.98] ${qty
+                            ? 'border-2 border-blue-600 shadow-md'
+                            : 'border border-slate-200 hover:border-slate-300 hover:shadow-sm'}`
                     }`}
                     style={{ borderTopColor: colour, borderTopWidth: 4 }}
-                    aria-label={`${m.name} — ${rupee(effective)}`}
+                    aria-label={soldOut ? `${m.name} — out of stock` : `${m.name} — ${rupee(effective)}`}
                   >
+                    {soldOut && (
+                      <span className="absolute inset-x-0 top-1/2 z-20 -translate-y-1/2 mx-auto w-max rounded bg-gray-900/90 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                        Out of stock
+                      </span>
+                    )}
                     {/* Fast-key keycap (E4 wires the handler; render-only here) */}
                     {idx < 9 && (
                       <span

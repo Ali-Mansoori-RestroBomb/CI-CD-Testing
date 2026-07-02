@@ -8,6 +8,7 @@ import { hasPlanFeature } from '../config/plans.js';
 import { sendPushForMarketing, isPushConfigured, saveOwnerPushSubscription } from '../services/push.service.js';
 import { encryptSecret } from '../services/payment.service.js';
 import { validateTreeNodes } from '../utils/validateTreeNodes.js';
+import { applyAutoAvailability, clearStockDisables } from '../services/stockMutator.service.js';
 import { buildEscPosOrderReceipt, queuePrintJob } from '../services/printer.service.js';
 import { buildEscPosKOTSample } from '../services/kot.service.js';
 
@@ -199,6 +200,13 @@ export async function patchMe(req, res, next) {
         if (['kds', 'kot_only'].includes(incoming.kitchen.mode)) validKitchen.mode = incoming.kitchen.mode;
         incoming.kitchen = { ...(current?.settings?.kitchen || {}), ...validKitchen };
       }
+      if (incoming.inventory && typeof incoming.inventory === 'object') {
+        const validInv = {};
+        if (typeof incoming.inventory.autoDisableOnZeroStock === 'boolean') {
+          validInv.autoDisableOnZeroStock = incoming.inventory.autoDisableOnZeroStock;
+        }
+        incoming.inventory = { ...(current?.settings?.inventory || {}), ...validInv };
+      }
       updates.settings = { ...(current?.settings || {}), ...incoming };
       if (updates.settings.deliveryEnabled === true && !hasPlanFeature(current, 'delivery')) {
         updates.settings.deliveryEnabled = false;
@@ -255,6 +263,12 @@ export async function patchMe(req, res, next) {
         updates.paymentConfig = { ...(current?.paymentConfig || {}), ...incomingPaymentConfig };
       }
     }
+    // Detect an auto-disable-on-zero-stock toggle so we can apply/clear it after saving.
+    const prevAutoStock = current?.settings?.inventory?.autoDisableOnZeroStock === true;
+    const nextAutoStock = updates.settings
+      ? updates.settings?.inventory?.autoDisableOnZeroStock === true
+      : prevAutoStock;
+
     const restaurant = await Restaurant.findByIdAndUpdate(
       restaurantId,
       { $set: updates },
@@ -263,6 +277,16 @@ export async function patchMe(req, res, next) {
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
+
+    // Toggled ON  → apply current stock levels (disable anything already at zero).
+    // Toggled OFF → clear stock-driven disables so no dish is left stuck unavailable.
+    if (nextAutoStock !== prevAutoStock) {
+      const run = nextAutoStock ? applyAutoAvailability : clearStockDisables;
+      run(restaurantId).catch((e) =>
+        console.error('[updateSettings] auto-availability transition failed:', e.message)
+      );
+    }
+
     res.json(restaurant);
   } catch (err) {
     next(err);

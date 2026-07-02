@@ -361,19 +361,34 @@ export default function MenuManager() {
 
   const handleImageUpload = (e) => {
     const file = e.target?.files?.[0];
-    if (!file || !file.type.startsWith('image/')) return;
+    e.target.value = ''; // allow re-selecting the same file after an error
+    if (!file) return;
+    // Clear, specific reasons up-front — don't silently drop the file.
+    if (file.type && !file.type.startsWith('image/')) {
+      setError(`That file is not an image (${file.type}). Please choose an image file.`);
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setError(`Image is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Maximum allowed is 8 MB.`);
+      return;
+    }
+    setError('');
     setUploadingImage(true);
     const reader = new FileReader();
+    reader.onerror = () => {
+      setError('Could not read that file. Please try a different image.');
+      setUploadingImage(false);
+    };
     reader.onload = () => {
       const dataUrl = reader.result;
       axios
         .post('/public/upload-photo', { image: dataUrl })
         .then(({ data }) => setForm((p) => ({ ...p, imageUrl: data.url || '' })))
-        .catch(() => setError('Image upload failed'))
+        // Surface the server's specific reason (too large / not an image / corrupt …).
+        .catch((err) => setError(err.response?.data?.error || 'Image upload failed. Please try again.'))
         .finally(() => setUploadingImage(false));
     };
     reader.readAsDataURL(file);
-    e.target.value = '';
   };
 
   const handleSubmit = (e) => {
@@ -1201,7 +1216,7 @@ export default function MenuManager() {
                 )}
                 <input
                   type="file"
-                  accept="image/jpeg,image/png,image/gif,image/webp"
+                  accept="image/*"
                   onChange={handleImageUpload}
                   disabled={uploadingImage}
                   className="text-sm"

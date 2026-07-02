@@ -6,6 +6,35 @@ export async function markItemsServed(restaurantId, entries) {
 }
 
 /**
+ * Add one more of an item to a spot's running order — a fresh single-item order
+ * round (its own KOT), same path "Add items" uses. `item` comes from the bill line
+ * and must carry menuItemId (+ optional variant / selectedModifiers) so the re-add
+ * reconstructs the exact same line.
+ */
+export async function addSpotItem(restaurantId, tableId, item, quantity = 1) {
+  const line = {
+    menuItemId: item.menuItemId,
+    quantity,
+    // Server contract: variant price only; it re-resolves modifiers and adds their total.
+    price: item.price,
+    ...(item.variantKey ? { variantKey: item.variantKey, variantLabel: item.variantLabel } : {}),
+    ...(Array.isArray(item.selectedModifiers) && item.selectedModifiers.length
+      ? {
+          selectedModifiers: item.selectedModifiers.map((m) => ({
+            modifierGroupId: m.modifierGroupId,
+            optionId: m.optionId,
+          })),
+        }
+      : {}),
+  };
+  const { data } = await axios.post(`/restaurants/${restaurantId}/orders/manual`, {
+    tableId,
+    items: [line],
+  });
+  return data;
+}
+
+/**
  * Cancel an order.
  * For unsettled orders, only reason is required.
  * For settled orders, password is also required (server enforces this).

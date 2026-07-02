@@ -136,37 +136,30 @@ function prevDay(date) {
   return d;
 }
 
-async function calcOpeningStock(restaurantId, ingredientId, date) {
-  const yesterday = await DailyStock.findOne({
-    restaurantId,
-    date: prevDay(date),
-  }).lean();
+const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
+
+// Yesterday's physically-counted closing, if any — the authoritative start-of-day figure.
+async function getYesterdayClosing(restaurantId, ingredientId, date) {
+  const yesterday = await DailyStock.findOne({ restaurantId, date: prevDay(date) }).lean();
   if (yesterday) {
     const entry = yesterday.entries.find((e) => e.ingredientId.toString() === ingredientId.toString());
-    if (entry && entry.closingStock !== null) return entry.closingStock;
+    if (entry && entry.closingStock !== null && entry.closingStock !== undefined) return entry.closingStock;
   }
-
-  const rid = new mongoose.Types.ObjectId(restaurantId);
-  const iid = new mongoose.Types.ObjectId(ingredientId);
-  const agg = await StockLog.aggregate([
-    { $match: { restaurantId: rid, ingredientId: iid, createdAt: { $lt: date } } },
-    { $group: { _id: null, total: { $sum: '$quantity' } } },
-  ]);
-  return agg.length > 0 ? (agg[0].total || 0) : 0;
+  return null;
 }
 
-async function calcSystemExpected(restaurantId, ingredientId, openingStock, date) {
+// Net stock movement logged during `date` (today). Used only to back out a start-of-day
+// opening from the live currentStock (opening = currentStock − todayDelta).
+async function calcDayDelta(restaurantId, ingredientId, date) {
   const rid = new mongoose.Types.ObjectId(restaurantId);
   const iid = new mongoose.Types.ObjectId(ingredientId);
   const endOfDay = new Date(date);
   endOfDay.setUTCDate(endOfDay.getUTCDate() + 1);
-
   const agg = await StockLog.aggregate([
     { $match: { restaurantId: rid, ingredientId: iid, createdAt: { $gte: date, $lt: endOfDay } } },
     { $group: { _id: null, total: { $sum: '$quantity' } } },
   ]);
-  const dayDelta = agg.length > 0 ? (agg[0].total || 0) : 0;
-  return Math.round((openingStock + dayDelta) * 1000) / 1000;
+  return agg.length > 0 ? (agg[0].total || 0) : 0;
 }
 
 // ---------- Daily Stock CRUD ----------
@@ -179,35 +172,41 @@ export async function getDailyStock(req, res, next) {
 
     let doc = await DailyStock.findOne({ restaurantId, date });
 
+    // Ingredient.currentStock is the single source of truth. The stock-take's "in stock"
+    // (systemExpected) must equal it — NOT a re-sum of the whole StockLog ledger, which
+    // drifts from currentStock over time and made this screen disagree with All Stock.
+    const ingredients = await Ingredient.find({ restaurantId, isActive: true })
+      .select('name unit category categoryId currentStock')
+      .lean();
+    const ingMap = Object.fromEntries(ingredients.map((i) => [i._id.toString(), i]));
+
     if (!doc) {
-      const ingredients = await Ingredient.find({ restaurantId, isActive: true }).lean();
       const entries = [];
       for (const ing of ingredients) {
-        const opening = await calcOpeningStock(restaurantId, ing._id, date);
-        const systemExpected = await calcSystemExpected(restaurantId, ing._id, opening, date);
+        const current = round3(ing.currentStock);
+        const yClosing = await getYesterdayClosing(restaurantId, ing._id, date);
+        const dayDelta = await calcDayDelta(restaurantId, ing._id, date);
         entries.push({
           ingredientId: ing._id,
-          openingStock: Math.round(opening * 1000) / 1000,
-          systemExpected: Math.round(systemExpected * 1000) / 1000,
+          // Opening = yesterday's counted close, else back it out of live stock.
+          openingStock: yClosing != null ? round3(yClosing) : round3(current - dayDelta),
+          systemExpected: current,
         });
       }
       doc = await DailyStock.create({ restaurantId, date, entries });
-    } else {
+    } else if (doc.status === 'draft') {
+      // Keep a draft register's expected value in step with live currentStock.
       let changed = false;
       for (const entry of doc.entries) {
-        const newExpected = await calcSystemExpected(restaurantId, entry.ingredientId, entry.openingStock, date);
-        if (Math.abs((entry.systemExpected || 0) - newExpected) > 0.001) {
-          entry.systemExpected = newExpected;
+        const current = round3(ingMap[entry.ingredientId.toString()]?.currentStock);
+        if (Math.abs((entry.systemExpected || 0) - current) > 0.001) {
+          entry.systemExpected = current;
           changed = true;
         }
       }
-      if (changed && doc.status === 'draft') await doc.save();
+      if (changed) await doc.save();
     }
-
-    const ingredients = await Ingredient.find({ restaurantId, isActive: true })
-      .select('name unit category categoryId')
-      .lean();
-    const ingMap = Object.fromEntries(ingredients.map((i) => [i._id.toString(), i]));
+    // Submitted registers keep their stored historical figures untouched.
 
     const categories = await IngredientCategory.find({ restaurantId }).sort({ sortOrder: 1, name: 1 }).lean();
 

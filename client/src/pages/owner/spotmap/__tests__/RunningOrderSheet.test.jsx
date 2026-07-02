@@ -80,6 +80,32 @@ describe('RunningOrderSheet', () => {
     );
   });
 
+  it('Cancel order cancels EVERY order round when the spot spans multiple orders', async () => {
+    const multiOrderTable = {
+      ...unsettledTable,
+      tableId: 't4',
+      orderId: 'order-1',
+      items: [
+        { name: 'Momo', quantity: 2, price: 180, lineTotal: 360, menuItemId: 'm1',
+          refs: [{ orderId: 'order-1', itemId: 'i1' }, { orderId: 'order-2', itemId: 'i2' }] },
+        { name: 'Coffee', quantity: 1, price: 120, lineTotal: 120, menuItemId: 'm2',
+          refs: [{ orderId: 'order-3', itemId: 'i3' }] },
+      ],
+    };
+    render(<RunningOrderSheet table={multiOrderTable} restaurantId="r1" onAddItems={() => {}} onBill={() => {}} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: /cancel order/i }));
+    const confirmBtn = await screen.findByRole('button', { name: /confirm cancel/i });
+    fireEvent.click(confirmBtn);
+    await waitFor(() => {
+      const cancelUrls = axios.post.mock.calls.map(([u]) => u).filter((u) => u.includes('/cancel'));
+      expect(cancelUrls).toContain('/restaurants/r1/orders/order-1/cancel');
+      expect(cancelUrls).toContain('/restaurants/r1/orders/order-2/cancel');
+      expect(cancelUrls).toContain('/restaurants/r1/orders/order-3/cancel');
+      // exactly the three distinct rounds — no dupes, nothing missed
+      expect(cancelUrls).toHaveLength(3);
+    });
+  });
+
   it('Cancel order on a settled order shows a password prompt before calling cancelOrder', async () => {
     render(<RunningOrderSheet table={settledTable} restaurantId="r1" onAddItems={() => {}} onBill={() => {}} onClose={() => {}} />);
     const cancelBtn = screen.getByRole('button', { name: /cancel order/i });

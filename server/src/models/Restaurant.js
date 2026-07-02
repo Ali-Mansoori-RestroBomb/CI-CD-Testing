@@ -149,6 +149,12 @@ const RestaurantSchema = new Schema(
         enabled: { type: Boolean, default: true },
         printForTakeaway: { type: Boolean, default: true },
       },
+      inventory: {
+        // When true, a dish auto-flips to "unavailable" the moment any ingredient in its
+        // recipe (or its stock-link) hits zero, and flips back when restocked. OFF by
+        // default — availability stays manual unless the owner opts in from Settings.
+        autoDisableOnZeroStock: { type: Boolean, default: false },
+      },
       orderingFlow: {
         mode: { type: String, enum: ['direct', 'guided'], default: 'direct' },
         decisionTree: {

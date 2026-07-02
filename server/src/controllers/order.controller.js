@@ -2458,7 +2458,8 @@ export async function bulkStatus(req, res, next) {
  *   - If unsettled: cancel is allowed without a password (but password is still verified if provided).
  *
  * Guards:
- *   - Already cancelled / served / delivered → 400 "Order cannot be cancelled"
+ *   - Already cancelled / rejected → 400 "Order cannot be cancelled". Served / delivered
+ *     orders remain cancellable (cancel/refund after bill-done); settled ones need the password.
  *   - Inventory restore is idempotent — only runs if order was not already cancelled.
  *
  * Auth: requireOwnerOrManager middleware must be applied before this controller.
@@ -2475,8 +2476,11 @@ export async function cancelOrder(req, res, next) {
       return res.status(404).json({ error: 'Order not found' });
     }
 
-    // 2. Guard: already terminal
-    const TERMINAL = ['cancelled', 'served', 'delivered'];
+    // 2. Guard: only already-cancelled / rejected orders can't be cancelled. Served /
+    // delivered orders CAN still be cancelled (e.g. a cancel/refund after the bill was
+    // marked done — markBillDone flips spot-map orders to 'served'). If the order or its
+    // session is settled, step 4 below still requires the manager's account password.
+    const TERMINAL = ['cancelled', 'rejected'];
     if (TERMINAL.includes(order.status)) {
       return res.status(400).json({ error: 'Order cannot be cancelled' });
     }
