@@ -361,7 +361,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                     onChange={() => patchForm((p) => ({ ...p, priceVariants: [] }))}
                     className="rounded border-gray-300"
                   />
-                  Single
+                  Single price
                 </label>
                 <label className="flex items-center gap-2">
                   <input
@@ -371,7 +371,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                     onChange={() => { if (!form.priceVariants.length) { addPriceVariant(); patchForm((p) => ({ ...p, variantType: p.variantType || 'custom' })); } }}
                     className="rounded border-gray-300"
                   />
-                  Variants
+                  Price variants
                 </label>
               </div>
               {usePriceVariants && (
@@ -392,7 +392,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
               {!usePriceVariants ? (
                 <Input
                   type="number"
-                  step="any"
+                  step="0.01"
                   label="Price (₹)"
                   value={form.price}
                   onChange={(e) => patchForm((p) => ({ ...p, price: e.target.value }))}

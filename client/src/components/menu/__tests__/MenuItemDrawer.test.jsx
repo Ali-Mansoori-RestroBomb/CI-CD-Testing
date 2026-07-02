@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -30,8 +30,8 @@ describe('MenuItemDrawer', () => {
     render(<MenuItemDrawer {...baseProps} mode="create" item={null} onClose={() => {}} onSaved={onSaved} />);
     await userEvent.type(screen.getByLabelText(/category/i), 'Starters');
     await userEvent.type(screen.getByLabelText(/^name$/i), 'Paneer Tikka');
-    await userEvent.type(screen.getByLabelText(/price/i), '220');
-    await userEvent.click(screen.getByRole('button', { name: /^add$/i }));
+    await userEvent.type(screen.getByLabelText('Price (₹)'), '220');
+    fireEvent.submit(screen.getByRole('button', { name: /^add$/i }).closest('form'));
     await waitFor(() => expect(axios.post).toHaveBeenCalled());
     const [url, payload] = axios.post.mock.calls[0];
     expect(url).toContain('/restaurants/r1/menu/items');
@@ -44,7 +44,7 @@ describe('MenuItemDrawer', () => {
     const item = { _id: 'm1', name: 'Dal', category: 'Starters', price: 180, isVeg: true, priceVariants: [] };
     render(<MenuItemDrawer {...baseProps} mode="edit" item={item} onClose={() => {}} onSaved={onSaved} />);
     expect(screen.getByDisplayValue('Dal')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    fireEvent.submit(screen.getByRole('button', { name: /^save$/i }).closest('form'));
     await waitFor(() => expect(axios.patch).toHaveBeenCalled());
     expect(axios.patch.mock.calls[0][0]).toContain('/menu/items/m1');
   });
