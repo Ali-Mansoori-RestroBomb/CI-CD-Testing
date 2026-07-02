@@ -10,6 +10,9 @@ import Alert from '../../../components/ui/Alert.jsx';
 import Skeleton from '../../../components/ui/Skeleton.jsx';
 import { getCurrentShift, openShift } from '../../../api/cashRegister.js';
 import DrawerSummary from './DrawerSummary.jsx';
+import EntriesList from './EntriesList.jsx';
+import QuickAdd from './QuickAdd.jsx';
+import CloseDrawerSheet from './CloseDrawerSheet.jsx';
 
 const money = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN')}`;
 
@@ -83,7 +86,8 @@ export default function CashRegisterPage() {
             <EntriesList entries={current.entries} creditPOs={current.creditPOs} onChanged={refresh} rid={rid} canOperate={canOperate} />
           </div>
           <div className="space-y-4">
-            <Card title="Digital payments" subtitle="Not in drawer">
+            <Card title="Digital payments">
+              <p className="mb-1 text-xs text-gray-400">Not in drawer</p>
               <div className="space-y-1 text-sm">
                 <div className="flex justify-between"><span>UPI</span><span className="tabular-nums">{money(current.digital.upi)}</span></div>
                 <div className="flex justify-between"><span>Card</span><span className="tabular-nums">{money(current.digital.card)}</span></div>
@@ -101,8 +105,3 @@ export default function CashRegisterPage() {
     </div>
   );
 }
-
-// Placeholder child components — implemented in Tasks 10 & 11.
-function EntriesList() { return null; }
-function QuickAdd() { return null; }
-function CloseDrawerSheet() { return null; }
