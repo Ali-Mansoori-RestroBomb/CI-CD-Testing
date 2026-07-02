@@ -647,6 +647,26 @@ export async function receivePurchaseOrder(req, res, next) {
       });
     }
 
+    // Cash payment → book a linked cash expense so it flows into the Cash Register.
+    if (req.body?.paymentMode === 'cash' && po.paymentStatus !== 'paid') {
+      const now = new Date();
+      const recorderName = req.user?.name || req.user?.email || '';
+      const catId = req.body.expenseCategoryId && mongoose.Types.ObjectId.isValid(String(req.body.expenseCategoryId))
+        ? req.body.expenseCategoryId : null;
+      const exp = await Expense.create({
+        restaurantId, type: 'expense', amount: Math.round((Number(po.totalAmount) || 0) * 100) / 100,
+        occurredAt: now, category: catId, paymentMode: 'cash',
+        paidTo: '', supplierId: po.supplierId || null, poId: po._id,
+        spentBy: { staffId: null, name: recorderName },
+        recordedBy: { userId: req.user?.id || null, name: recorderName, role: req.user?.role || '' },
+        approval: { status: 'approved', by: req.user?.id || null, byName: recorderName, at: now, note: '' },
+        notes: `Cash payment for PO ${po._id}`,
+      });
+      po.paymentStatus = 'paid';
+      po.paidExpenseId = exp._id;
+      await po.save();
+    }
+
     res.json(po);
   } catch (err) {
     next(err);
