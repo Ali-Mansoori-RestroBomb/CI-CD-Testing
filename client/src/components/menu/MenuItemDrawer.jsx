@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import axios from '../../api/axiosInstance.js';
 import Button from '../ui/Button.jsx';
 import Input from '../ui/Input.jsx';
@@ -99,6 +99,7 @@ function seedFromItem(item, mode) {
 }
 
 export default function MenuItemDrawer({ open, mode, item, restaurant, categories, items, preparations, labels, flags, onClose, onSaved }) {
+  const panelRef = useRef(null);
   const [form, setForm] = useState(BLANK);
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState('');
@@ -128,6 +129,38 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [open, dirty]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Focus management: move focus into the dialog on open, trap Tab within it,
+  // and restore focus to the previously focused element on close.
+  useEffect(() => {
+    if (!open) return undefined;
+    const previouslyFocused = document.activeElement;
+    const panel = panelRef.current;
+    const getFocusable = () =>
+      panel
+        ? Array.from(
+            panel.querySelectorAll(
+              'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            )
+          )
+        : [];
+    const focusables = getFocusable();
+    if (focusables[0]) focusables[0].focus();
+    const onKeyDown = (e) => {
+      if (e.key !== 'Tab') return;
+      const items = getFocusable();
+      if (!items.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    };
+    panel?.addEventListener('keydown', onKeyDown);
+    return () => {
+      panel?.removeEventListener('keydown', onKeyDown);
+      if (previouslyFocused && typeof previouslyFocused.focus === 'function') previouslyFocused.focus();
+    };
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const patchForm = (updater) => { setDirty(true); setForm(updater); };
 
@@ -273,6 +306,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
     <div className="fixed inset-0 z-40">
       <div className="absolute inset-0 bg-black/50" onClick={requestClose} aria-hidden="true" />
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label={editingId ? 'Edit menu item' : 'Add menu item'}

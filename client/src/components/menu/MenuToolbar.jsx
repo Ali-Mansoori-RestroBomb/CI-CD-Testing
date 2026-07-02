@@ -22,7 +22,10 @@ export default function MenuToolbar({
     <div className="mb-4 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <div ref={moreRef} className="relative">
-          <Button variant="secondary" size="sm" aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)}>More ▾</Button>
+          <Button variant="secondary" size="sm" aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)}>
+            More
+            <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden="true"><path d="M5.5 7.5L10 12l4.5-4.5z" /></svg>
+          </Button>
           {moreOpen && (
             <div role="menu" className="absolute left-0 z-20 mt-1 w-56 rounded-lg border border-gray-200 bg-white shadow-dropdown">
               <button role="menuitem" type="button" className="block w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50"

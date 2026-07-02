@@ -495,12 +495,15 @@ export default function MenuManager() {
 
       <MenuToolbar
         filters={{ category: categoryFilter, availability: availabilityFilter, veg: vegFilter, search: searchQuery }}
-        onFilterChange={(k, v) => ({
-          category: setCategoryFilter,
-          availability: setAvailabilityFilter,
-          veg: setVegFilter,
-          search: setSearchQuery,
-        }[k](v))}
+        onFilterChange={(k, v) => {
+          const setters = {
+            category: setCategoryFilter,
+            availability: setAvailabilityFilter,
+            veg: setVegFilter,
+            search: setSearchQuery,
+          };
+          setters[k]?.(v);
+        }}
         categories={categories.length ? categories : [...new Set(items.map((i) => i.category))].filter(Boolean).sort()}
         onAdd={openCreate}
         onImport={() => { setShowImport(true); setImportResult(null); setImportFile(null); setZomatoSyncMessage(null); }}
