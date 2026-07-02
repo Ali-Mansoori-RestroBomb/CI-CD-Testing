@@ -1,0 +1,62 @@
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('../../../api/axiosInstance.js', () => ({
+  default: { post: vi.fn(() => Promise.resolve({ data: {} })), patch: vi.fn(() => Promise.resolve({ data: {} })) },
+}));
+import axios from '../../../api/axiosInstance.js';
+import MenuItemDrawer from '../MenuItemDrawer.jsx';
+
+const flags = { isCafe: false, isCafeOrQsr: false, isRestroLike: true, isCloudKitchen: false, canInventory: false, canFixedCombo: false };
+const baseProps = {
+  open: true, restaurant: { _id: 'r1', segment: 'restro', settings: {} },
+  categories: ['Starters'], items: [], preparations: [], labels: {
+    todaysSpecial: 'TS', chefSpecial: 'CS', prepTime: 'Prep', course: 'Course', station: 'Station',
+    starters: 'Starters', mainCourse: 'Mains', riceBread: 'Rice/Bread', desserts: 'Desserts', beverages: 'Beverages',
+  }, flags,
+};
+
+beforeEach(() => { axios.post.mockClear(); axios.patch.mockClear(); });
+
+describe('MenuItemDrawer', () => {
+  it('renders nothing when closed', () => {
+    const { container } = render(<MenuItemDrawer {...baseProps} open={false} mode="create" item={null} onClose={() => {}} onSaved={() => {}} />);
+    expect(container.firstChild).toBeNull();
+  });
+
+  it('creates a new item (POST) with the entered fields', async () => {
+    const onSaved = vi.fn();
+    render(<MenuItemDrawer {...baseProps} mode="create" item={null} onClose={() => {}} onSaved={onSaved} />);
+    await userEvent.type(screen.getByLabelText(/category/i), 'Starters');
+    await userEvent.type(screen.getByLabelText(/^name$/i), 'Paneer Tikka');
+    await userEvent.type(screen.getByLabelText('Price (₹)'), '220');
+    fireEvent.submit(screen.getByRole('button', { name: /^add$/i }).closest('form'));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const [url, payload] = axios.post.mock.calls[0];
+    expect(url).toContain('/restaurants/r1/menu/items');
+    expect(payload).toMatchObject({ name: 'Paneer Tikka', category: 'Starters', price: 220 });
+    expect(onSaved).toHaveBeenCalled();
+  });
+
+  it('seeds fields in edit mode and PATCHes', async () => {
+    const onSaved = vi.fn();
+    const item = { _id: 'm1', name: 'Dal', category: 'Starters', price: 180, isVeg: true, priceVariants: [] };
+    render(<MenuItemDrawer {...baseProps} mode="edit" item={item} onClose={() => {}} onSaved={onSaved} />);
+    expect(screen.getByDisplayValue('Dal')).toBeInTheDocument();
+    fireEvent.submit(screen.getByRole('button', { name: /^save$/i }).closest('form'));
+    await waitFor(() => expect(axios.patch).toHaveBeenCalled());
+    expect(axios.patch.mock.calls[0][0]).toContain('/menu/items/m1');
+  });
+
+  it('confirms discard on dirty close', async () => {
+    const onClose = vi.fn();
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    render(<MenuItemDrawer {...baseProps} mode="create" item={null} onClose={onClose} onSaved={() => {}} />);
+    await userEvent.type(screen.getByLabelText(/^name$/i), 'X');
+    await userEvent.click(screen.getByRole('button', { name: /cancel/i }));
+    expect(confirmSpy).toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    confirmSpy.mockRestore();
+  });
+});
