@@ -62,6 +62,7 @@ import PackagingRules from './pages/owner/inventory/PackagingRules.jsx';
 import PrepToday from './pages/owner/PrepToday.jsx';
 import ShiftReportsPage from './pages/owner/ShiftReportsPage.jsx';
 import ExpensesPage from './pages/owner/expenses/ExpensesPage.jsx';
+import CashRegisterPage from './pages/owner/cash-register/CashRegisterPage.jsx';
 import SettingsPage from './pages/owner/SettingsPage.jsx';
 import SwitchGuidePage from './pages/help/SwitchGuidePage.jsx';
 import QsrPosPage from './pages/owner/QsrPosPage.jsx';
@@ -170,6 +171,7 @@ function App() {
             <Route path="expenses" element={<ExpenseReportPage />} />
           </Route>
           <Route path="expenses" element={<ExpensesPage />} />
+          <Route path="cash-register" element={<CashRegisterPage />} />
           <Route path="onboarding" element={<OnboardingWizard />} />
           <Route path="onboarding/menu" element={<MenuFirst />} />
           <Route path="launchpad" element={<Launchpad />} />
