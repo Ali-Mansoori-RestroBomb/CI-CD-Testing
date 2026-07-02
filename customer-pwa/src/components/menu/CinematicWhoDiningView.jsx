@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { getCustomerHistory } from '../../api.js';
+import { isValidPhone, isValidCustomerName } from '../../utils/phone.js';
 
 export default function CinematicWhoDiningView({
   restaurantName,
@@ -17,11 +18,12 @@ export default function CinematicWhoDiningView({
   mandatory = false,
 }) {
   const isReturning = Boolean(customerName || customerPhone);
-  // When the owner makes capture mandatory, require BOTH name + a valid mobile.
-  const phoneOk = (customerPhone || '').replace(/\D/g, '').length >= 10;
-  const canContinue = mandatory
-    ? Boolean(customerName?.trim()) && phoneOk
-    : Boolean(customerPhone?.trim());
+  // Enforce a real 10-digit mobile (starts 6-9), not just "10+ digits". When capture is
+  // mandatory, also require a valid name. When optional, Continue still needs a valid phone
+  // (Skip is available for customers who don't want to share).
+  const phoneOk = isValidPhone(customerPhone);
+  const nameOk = isValidCustomerName(customerName);
+  const canContinue = mandatory ? (nameOk && phoneOk) : phoneOk;
   const [showPhone, setShowPhone] = useState(isReturning);
   const [usualHistory, setUsualHistory] = useState(null);
   const [usualLoading, setUsualLoading] = useState(false);
@@ -109,7 +111,11 @@ export default function CinematicWhoDiningView({
               onKeyDown={handleKeyDown}
               className="w-full rounded-2xl border-2 border-gray-200 bg-white px-5 py-4 text-lg text-gray-900 outline-none transition-colors focus:border-primary-500"
               autoComplete="tel"
+              inputMode="numeric"
             />
+            {customerPhone?.trim() && !phoneOk && (
+              <p className="mt-1.5 px-1 text-sm text-red-600">Enter a valid 10-digit mobile number.</p>
+            )}
           </div>
 
           {usualLoading && (

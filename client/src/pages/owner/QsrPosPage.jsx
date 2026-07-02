@@ -5,6 +5,7 @@ import PageHeader from '../../components/ui/PageHeader.jsx';
 import Card from '../../components/ui/Card.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
 import { getLabels } from '../../utils/labels.js';
+import { isValidPhone, isValidCustomerName } from '../../utils/phone.js';
 import TreeFlowBuilder from './TreeFlowBuilder.jsx';
 import B2BInvoiceFields from '../../components/billing/B2BInvoiceFields.jsx';
 
@@ -137,6 +138,17 @@ export default function QsrPosPage() {
     if (cafeSpotMode && !selectedTableId) {
       alert(`Please select a ${labels.table.toLowerCase()}`);
       return;
+    }
+    // Validate captured contact when present (can't OTP-verify, but the format must be real).
+    if (captureCustomer) {
+      if (customerPhone.trim() && !isValidPhone(customerPhone)) {
+        alert('Enter a valid 10-digit mobile number, or clear the phone field.');
+        return;
+      }
+      if (customerName.trim() && !isValidCustomerName(customerName)) {
+        alert('Enter a valid customer name, or clear the name field.');
+        return;
+      }
     }
     setPlacing(true);
     try {

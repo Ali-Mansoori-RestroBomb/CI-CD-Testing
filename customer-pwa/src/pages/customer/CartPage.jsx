@@ -4,6 +4,7 @@ import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
 import { getUpsellCheckoutSuggestions, trackUpsell, getComboProgress, validateOffer } from '../../api.js';
 import ComboProgressBanner from '../../components/menu/ComboProgressBanner.jsx';
 import { getItemBadge } from '../../components/menu/UpsellCard.jsx';
+import { isValidPhone } from '../../utils/phone.js';
 import ServingArrangement from '../../components/cart/ServingArrangement.jsx';
 
 function PencilIcon({ className = 'h-4 w-4' }) {
@@ -805,6 +806,15 @@ export default function CartPage() {
                 type="button"
                 onClick={() => {
                   setError('');
+                  // Validate contact numbers before ordering (no OTP, but format must be real).
+                  if (deliveryPhone?.trim() && !isValidPhone(deliveryPhone)) {
+                    setError('Enter a valid 10-digit delivery mobile number.');
+                    return;
+                  }
+                  if (customerPhone?.trim() && !isValidPhone(customerPhone)) {
+                    setError('Enter a valid 10-digit mobile number.');
+                    return;
+                  }
                   if (incompleteCombo) {
                     setShowContinueWithoutComboModal(true);
                   } else {

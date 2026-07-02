@@ -22,6 +22,7 @@ import {
   sendEscPosToLan,
   queuePrintJob,
 } from '../services/printer.service.js';
+import { isValidPhone, isValidCustomerName } from '../utils/phone.js';
 import { printOrderKOT, buildEscPosKOT } from '../services/kot.service.js';
 import { sendPushForOrder, getOrderPushContext } from '../services/push.service.js';
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
@@ -222,6 +223,13 @@ export async function createOrder(req, res, next) {
     if (items.length > MAX_ITEMS) {
       return res.status(400).json({ error: `Maximum ${MAX_ITEMS} items per order` });
     }
+    // Validate customer contact when provided (we can't OTP-verify, but the format must be real).
+    if (customerPhone != null && String(customerPhone).trim() && !isValidPhone(customerPhone)) {
+      return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+    }
+    if (customerName != null && String(customerName).trim() && !isValidCustomerName(customerName)) {
+      return res.status(400).json({ error: 'Enter a valid name.' });
+    }
     for (const line of items) {
       const q = Number(line.quantity);
       if (!Number.isInteger(q) || q < 1 || q > MAX_QTY) {
@@ -259,6 +267,9 @@ export async function createOrder(req, res, next) {
       }
       if (!deliveryPayload?.pinCode || String(deliveryPayload.pinCode).trim().length !== 6) {
         return res.status(400).json({ error: '6-digit pin code required for delivery' });
+      }
+      if (deliveryPayload?.phone != null && String(deliveryPayload.phone).trim() && !isValidPhone(deliveryPayload.phone)) {
+        return res.status(400).json({ error: 'Enter a valid 10-digit delivery mobile number.' });
       }
       const restaurant = await Restaurant.findById(restaurantId).select('settings plan.tier segment').lean();
       const deliveryAllowed = restaurant?.settings?.deliveryEnabled === true || restaurant?.segment === 'cloud_kitchen';
@@ -709,6 +720,14 @@ export async function createManualOrder(req, res, next) {
       customerName,
       customerPhone,
     } = req.body;
+
+    // Validate customer contact when provided (format must be a real mobile / name).
+    if (customerPhone != null && String(customerPhone).trim() && !isValidPhone(customerPhone)) {
+      return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+    }
+    if (customerName != null && String(customerName).trim() && !isValidCustomerName(customerName)) {
+      return res.status(400).json({ error: 'Enter a valid name.' });
+    }
 
     // Pay-&-punch inputs
     const skipKot = Boolean(req.body?.skipKot);
