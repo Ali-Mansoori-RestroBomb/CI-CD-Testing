@@ -1,5 +1,5 @@
 import express from 'express';
-import { requireOwner, requireOwnerOrManager, requireRestaurant } from '../middleware/auth.middleware.js';
+import { requireOwner, requireOwnerOrManager, requireRestaurant, requireTableMapOrBilling } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import * as restaurantController from '../controllers/restaurant.controller.js';
 import { exportData } from '../controllers/dataExport.controller.js';
@@ -59,7 +59,9 @@ router.get('/me/data/export', requireOwner, auditMiddleware('export.full'), expo
 router.delete('/me/data', requireOwner, (_req, res) => res.status(501).json({ error: 'Not implemented yet', code: 'NOT_IMPLEMENTED' }));
 
 // ── Order cancellation ──
-router.post('/:restaurantId/orders/:orderId/cancel', requireOwnerOrManager, requireActivePlan, cancelOrder);
-router.post('/:restaurantId/orders/:orderId/items/:itemId/cancel', requireOwnerOrManager, requireActivePlan, voidOrderItem);
+// Spot-map cancel/void: floor + billing staff (owner/manager/supervisor/cashier). Settled
+// orders still require the acting user's password inside the controller.
+router.post('/:restaurantId/orders/:orderId/cancel', requireTableMapOrBilling, requireActivePlan, cancelOrder);
+router.post('/:restaurantId/orders/:orderId/items/:itemId/cancel', requireTableMapOrBilling, requireActivePlan, voidOrderItem);
 
 export default router;
