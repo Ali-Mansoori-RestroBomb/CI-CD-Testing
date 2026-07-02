@@ -1,5 +1,5 @@
 import express from 'express';
-import { requireOwnerOrManager, requireOrdersTableMap, requireBilling, requireTableMapOrBilling } from '../middleware/auth.middleware.js';
+import { requireOwnerOrManager, requireOrdersTableMap, requireTableMapOrBilling } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as tableController from '../controllers/table.controller.js';
@@ -77,106 +77,105 @@ router.get(
 );
 router.get(
   '/:restaurantId/tables/:tableId/bill',
-  requireBilling,
+  requireTableMapOrBilling,
   requireActivePlan,
   tableController.getTableBill
 );
 router.get(
   '/:restaurantId/tables/:tableId/bill-pdf',
-  requireBilling,
+  requireTableMapOrBilling,
   requireActivePlan,
   tableController.getBillPdf
 );
 router.patch(
   '/:restaurantId/tables/:tableId/session-guest',
-  requireOwnerOrManager,
-  requireBilling,
+  requireTableMapOrBilling,
   requireActivePlan,
   tableController.patchSessionGuest
 );
 router.get(
   '/:restaurantId/tables/:tableId/invoice-pdf',
-  requireBilling,
+  requireTableMapOrBilling,
   requireActivePlan,
   requirePlanFeature('invoice'),
   tableController.getInvoicePdf
 );
 router.get(
   '/:restaurantId/tables/:tableId/invoice-escpos',
-  requireBilling,
+  requireTableMapOrBilling,
   requireActivePlan,
   requirePlanFeature('invoice'),
   tableController.getInvoiceEscpos
 );
 router.post(
   '/:restaurantId/tables/:tableId/invoice-email',
-  requireBilling,
+  requireTableMapOrBilling,
   requireActivePlan,
   requirePlanFeature('invoice'),
   tableController.postInvoiceEmail
 );
 router.post(
   '/:restaurantId/tables/:tableId/print-invoice',
-  requireBilling,
+  requireTableMapOrBilling,
   requireActivePlan,
   requirePlanFeature('invoice'),
   tableController.postPrintInvoice
 );
 router.post(
   '/:restaurantId/tables/:tableId/close-session',
-  requireBilling,
+  requireTableMapOrBilling,
   requireActivePlan,
   tableController.closeSession
 );
 router.post(
   '/:restaurantId/tables/:tableId/bill-done',
-  requireBilling,
+  requireTableMapOrBilling,
   requireActivePlan,
   tableController.markBillDone
 );
 router.post(
   '/:restaurantId/tables/:tableId/discount',
   requireOwnerOrManager,
-  requireBilling,
+  requireTableMapOrBilling,
   requireActivePlan,
   tableController.applyDiscountPreset
 );
 router.post(
   '/:restaurantId/tables/:tableId/manual-discount',
   requireOwnerOrManager,
-  requireBilling,
+  requireTableMapOrBilling,
   requireActivePlan,
   tableController.postManualDiscount
 );
 router.delete(
   '/:restaurantId/tables/:tableId/manual-discount',
   requireOwnerOrManager,
-  requireBilling,
+  requireTableMapOrBilling,
   requireActivePlan,
   tableController.deleteManualDiscount
 );
 router.patch(
   '/:restaurantId/tables/:tableId/bill-items',
   requireOwnerOrManager,
-  requireBilling,
+  requireTableMapOrBilling,
   requireActivePlan,
   tableController.patchBillItems
 );
 router.get(
   '/:restaurantId/bill-requests',
-  requireBilling,
+  requireTableMapOrBilling,
   requireActivePlan,
   tableController.getBillRequests
 );
 router.patch(
   '/:restaurantId/bill-requests/:sessionId/acknowledge',
-  requireBilling,
+  requireTableMapOrBilling,
   requireActivePlan,
   tableController.acknowledgeBillRequest
 );
 router.post(
   '/:restaurantId/tables/:tableId/transfer-session',
-  requireBilling,
+  requireTableMapOrBilling,
   requireActivePlan,
   tableController.transferSession
 );

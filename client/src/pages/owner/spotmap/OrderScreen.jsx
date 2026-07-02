@@ -31,6 +31,7 @@ import SettleSheet from './SettleSheet.jsx';
 import ItemPickerSheet from './ItemPickerSheet.jsx';
 import { evaluateOffers } from './offerEligibility.js';
 import { isValidPhone, isValidCustomerName } from '../../../utils/phone.js';
+import CustomerAutocomplete from './CustomerAutocomplete.jsx';
 import { resolveZonePrice } from '../../../utils/zonePrice.js';
 import { hasPlanFeature } from '../../../config/plans.js';
 import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
@@ -723,23 +724,14 @@ export default function OrderScreen({
         </div>
         {/* Compact customer inputs — md+ only, same state as mobile row below */}
         {captureCustomer && (
-          <div data-testid="header-customer-inputs" className="hidden md:flex items-center gap-2 shrink-0">
-            <input
-              className="h-9 w-32 border border-slate-200 rounded-lg px-2.5 text-sm text-slate-800 placeholder-slate-400 outline-none focus:border-blue-400"
-              placeholder="Name"
-              value={customerName}
-              onChange={(e) => setCustomerName(e.target.value)}
-              autoComplete="off"
-              aria-label="Customer name (header)"
-            />
-            <input
-              className="h-9 w-28 border border-slate-200 rounded-lg px-2.5 text-sm text-slate-800 placeholder-slate-400 outline-none focus:border-blue-400"
-              placeholder="Phone"
-              value={customerPhone}
-              onChange={(e) => setCustomerPhone(e.target.value)}
-              inputMode="tel"
-              autoComplete="off"
-              aria-label="Mobile number (header)"
+          <div data-testid="header-customer-inputs" className="hidden md:block shrink-0">
+            <CustomerAutocomplete
+              variant="header"
+              restaurantId={restaurantId}
+              customerName={customerName}
+              customerPhone={customerPhone}
+              setCustomerName={setCustomerName}
+              setCustomerPhone={setCustomerPhone}
             />
           </div>
         )}
@@ -748,22 +740,13 @@ export default function OrderScreen({
       {/* ── Customer capture row — narrow only (< md) ── */}
       {captureCustomer && (
         <div className="md:hidden flex gap-2 px-3.5 py-2 bg-white border-b border-slate-200 shrink-0">
-          <input
-            className="flex-1 h-11 border border-slate-200 rounded-lg px-3 text-sm text-slate-800 placeholder-slate-400 outline-none focus:border-blue-400"
-            placeholder="Customer name"
-            value={customerName}
-            onChange={(e) => setCustomerName(e.target.value)}
-            autoComplete="off"
-            aria-label="Customer name"
-          />
-          <input
-            className="flex-1 h-11 border border-slate-200 rounded-lg px-3 text-sm text-slate-800 placeholder-slate-400 outline-none focus:border-blue-400"
-            placeholder="Mobile number"
-            value={customerPhone}
-            onChange={(e) => setCustomerPhone(e.target.value)}
-            inputMode="tel"
-            autoComplete="off"
-            aria-label="Mobile number"
+          <CustomerAutocomplete
+            variant="row"
+            restaurantId={restaurantId}
+            customerName={customerName}
+            customerPhone={customerPhone}
+            setCustomerName={setCustomerName}
+            setCustomerPhone={setCustomerPhone}
           />
         </div>
       )}

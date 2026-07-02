@@ -38,6 +38,7 @@ import { useState, useMemo, useCallback, useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import axios from '../../../api/axiosInstance.js';
 import { evaluateOffers } from './offerEligibility.js';
+import { isValidPhone } from '../../../utils/phone.js';
 
 // ─── Inline SVG Icons (no emoji) ─────────────────────────────────────────────
 
@@ -236,6 +237,7 @@ export default function SettleSheet({
   const [custName, setCustName] = useState('');
   const [custPhone, setCustPhone] = useState('');
   const [savingCust, setSavingCust] = useState(false);
+  const [recognizedCust, setRecognizedCust] = useState(null); // { name, loyaltyPoints, totalOrders }
   // Loyalty redeem
   const [redeemPoints, setRedeemPoints] = useState('');
   // Offers
@@ -347,8 +349,29 @@ export default function SettleSheet({
   }
 
   // ── Save customer details (open session) ────────────────────────────────────
+  // Recognize a returning customer once a valid mobile is entered — prefill the name.
+  useEffect(() => {
+    if (!restaurantId || !table?.tableId || !isValidPhone(custPhone)) { setRecognizedCust(null); return; }
+    let cancelled = false;
+    axios
+      .get(`/restaurants/${restaurantId}/customers/by-phone`, { params: { phone: custPhone.trim() } })
+      .then(({ data }) => {
+        if (cancelled) return;
+        if (data?.found) {
+          setRecognizedCust(data);
+          if (data.name) setCustName((prev) => (prev.trim() ? prev : data.name));
+        } else setRecognizedCust(null);
+      })
+      .catch(() => { if (!cancelled) setRecognizedCust(null); });
+    return () => { cancelled = true; };
+  }, [custPhone, restaurantId, table?.tableId]);
+
   async function saveCustomer() {
     if (savingCust || (!custName.trim() && !custPhone.trim())) return;
+    if (custPhone.trim() && !isValidPhone(custPhone)) {
+      setError('Enter a valid 10-digit mobile number.');
+      return;
+    }
     setSavingCust(true);
     setError('');
     try {
@@ -814,6 +837,15 @@ export default function SettleSheet({
                       autoComplete="off"
                     />
                   </div>
+                  {custPhone.trim() && !isValidPhone(custPhone) && (
+                    <p className="mt-1 text-xs font-semibold text-red-600">Enter a valid 10-digit mobile number.</p>
+                  )}
+                  {recognizedCust && (
+                    <p className="mt-1 text-xs font-semibold text-green-700">
+                      Returning customer{recognizedCust.totalOrders ? ` · ${recognizedCust.totalOrders} orders` : ''}
+                      {recognizedCust.loyaltyPoints ? ` · ${recognizedCust.loyaltyPoints} pts` : ''}
+                    </p>
+                  )}
                   <button
                     onClick={saveCustomer}
                     disabled={savingCust || (!custName.trim() && !custPhone.trim())}

@@ -8,6 +8,7 @@ import { generateTableToken, getQrUrlForToken, generateQRPdf, generateSingleTabl
 import { generateInvoicePdf } from '../services/invoice.service.js';
 import { sendInvoiceEmail } from '../services/email.service.js';
 import { buildEscPosSessionInvoice, queuePrintJob } from '../services/printer.service.js';
+import { isValidPhone, isValidCustomerName, normalizePhone } from '../utils/phone.js';
 import { getTableLimit, hasPlanFeature } from '../config/plans.js';
 import {
   computeSessionBill,
@@ -1197,10 +1198,14 @@ export async function patchSessionGuest(req, res, next) {
 
     const $set = {};
     if (body.customerName !== undefined) {
-      $set.customerName = String(body.customerName).trim().slice(0, 120);
+      const nm = String(body.customerName).trim();
+      if (nm && !isValidCustomerName(nm)) return res.status(400).json({ error: 'Enter a valid name.' });
+      $set.customerName = nm.slice(0, 120);
     }
     if (body.customerPhone !== undefined) {
-      $set.customerPhone = String(body.customerPhone).trim().slice(0, 20);
+      const ph = String(body.customerPhone).trim();
+      if (ph && !isValidPhone(ph)) return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+      $set.customerPhone = ph.slice(0, 20);
     }
 
     if (Object.keys($set).length === 0) {
