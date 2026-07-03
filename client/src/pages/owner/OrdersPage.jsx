@@ -764,7 +764,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                           Settle / Pay
                         </button>
                       )}
-                      {isCounterOrder(order) && isCounterPaid(order) && (
+                      {isCounterPaid(order) && (
                         <span className="inline-flex items-center rounded-full bg-green-50 px-2.5 py-0.5 text-[11px] font-semibold text-green-700 border border-green-200">
                           <svg className="mr-1 w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                             <path d="m9 12 2 2 4-4" />
