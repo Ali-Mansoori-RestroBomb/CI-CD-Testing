@@ -14,6 +14,7 @@ router.post('/:restaurantId/shifts/close', requireOwnerOrManager, requireActiveP
 router.post('/:restaurantId/shifts/open', requireOwnerOrManager, requireActivePlan, requireShift, shiftController.openShift);
 // Live drawer view is operational → owner/manager/cashier.
 router.get('/:restaurantId/shifts/current', requireBilling, requireActivePlan, requireShift, shiftController.getCurrentShift);
+router.get('/:restaurantId/shifts/report', requireBilling, requireActivePlan, requireShift, shiftController.getDailyReport);
 // Reads are report views → owner/manager/accountant.
 router.get('/:restaurantId/shifts', requireReports, requireActivePlan, requireShift, shiftController.listShifts);
 router.get('/:restaurantId/shifts/:shiftId', requireReports, requireActivePlan, requireShift, shiftController.getShift);

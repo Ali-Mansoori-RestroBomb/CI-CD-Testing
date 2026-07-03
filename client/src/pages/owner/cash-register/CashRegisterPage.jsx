@@ -3,6 +3,7 @@ import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../../config/plans.js';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
+import DailyReport from './DailyReport.jsx';
 import Card from '../../../components/ui/Card.jsx';
 import Button from '../../../components/ui/Button.jsx';
 import Input from '../../../components/ui/Input.jsx';
@@ -28,6 +29,7 @@ export default function CashRegisterPage() {
   const [openingFloat, setOpeningFloat] = useState('');
   const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState(false); // toggles State C (Task 11)
+  const [showReport, setShowReport] = useState(false);
 
   const refresh = useCallback(() => {
     if (!rid) return;
@@ -59,6 +61,11 @@ export default function CashRegisterPage() {
     <div>
       <PageHeader title="Cash Register" subtitle="Open the drawer, run the day, count & close" />
       {error && <Alert variant="danger" className="mb-4">{error}</Alert>}
+
+      <div className="mb-4 flex justify-end">
+        <Button variant="secondary" onClick={() => setShowReport(true)}>Daily report</Button>
+      </div>
+      {showReport && <DailyReport rid={rid} onClose={() => setShowReport(false)} />}
 
       {!current?.open ? (
         <Card title="Drawer is closed" className="mx-auto max-w-md text-center">

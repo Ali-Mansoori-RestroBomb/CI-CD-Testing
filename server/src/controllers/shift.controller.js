@@ -3,6 +3,7 @@ import Order from '../models/Order.js';
 import mongoose from 'mongoose';
 import Expense from '../models/Expense.js';
 import PurchaseOrder from '../models/PurchaseOrder.js';
+import Restaurant from '../models/Restaurant.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -280,6 +281,89 @@ export async function getCurrentShift(req, res, next) {
       digital: { upi, card, online },
       entries, creditPOs,
       orders: { count, revenue },
+    });
+  } catch (err) { next(err); }
+}
+
+/**
+ * GET /shifts/report — the full daily report for the current (or last-closed) drawer,
+ * shaped for the 9 Teas-style day sheet: dining sale by payment, online sale by
+ * aggregator, itemised expenses grouped by category, personal use, and cash-in-hand
+ * vs cash-in-drawer. Read-only aggregation over Orders + the Expense ledger.
+ */
+export async function getDailyReport(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const rid = new mongoose.Types.ObjectId(restaurantId);
+
+    let shift = await ShiftReport.findOne({ restaurantId, status: 'open' }).lean();
+    if (!shift) shift = await ShiftReport.findOne({ restaurantId, status: 'closed' }).sort({ closedAt: -1 }).lean();
+    if (!shift) return res.json({ hasData: false });
+
+    const from = shift.openedAt || shift.createdAt;
+    const to = shift.status === 'closed' ? (shift.closedAt || new Date()) : new Date();
+    const restaurant = await Restaurant.findById(rid).select('name').lean();
+
+    // ---- Sales (exclude cancelled) ----
+    const orders = await Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, status: { $ne: 'cancelled' } })
+      .select('total paymentMethod source').lean();
+    const dining = { total: 0, cash: 0, upi: 0, card: 0, online: 0 };
+    const online = { swiggy: 0, zomato: 0 };
+    for (const o of orders) {
+      const amt = o.total || 0;
+      if (o.source === 'swiggy') { online.swiggy += amt; continue; }
+      if (o.source === 'zomato') { online.zomato += amt; continue; }
+      dining.total += amt;
+      const m = (o.paymentMethod === 'cash' || o.paymentMethod === 'manual') ? 'cash'
+        : o.paymentMethod === 'upi' ? 'upi' : o.paymentMethod === 'card' ? 'card' : 'online';
+      dining[m] += amt;
+    }
+
+    // ---- Expenses / personal use / deposits (cash, approved, in window) ----
+    const expDocs = await Expense.find({
+      restaurantId: rid, paymentMode: 'cash', 'approval.status': 'approved',
+      'voided.isVoided': { $ne: true }, occurredAt: { $gte: from, $lte: to },
+    }).select('type amount paidTo subCategory notes category inventoryItems poId').populate('category', 'name').lean();
+
+    const groups = {}; // categoryName -> items[]
+    const personalUse = [];
+    let expenseTotal = 0, personalTotal = 0, depositTotal = 0;
+    for (const e of expDocs) {
+      const amt = e.amount || 0;
+      if (e.type === 'withdrawal') { personalUse.push({ name: e.subCategory || e.notes || e.paidTo || 'Personal use', amount: amt }); personalTotal += amt; continue; }
+      if (e.type === 'deposit') { depositTotal += amt; continue; }
+      expenseTotal += amt;
+      const cat = e.category?.name || 'Other';
+      const item = Array.isArray(e.inventoryItems) && e.inventoryItems[0] ? e.inventoryItems[0] : null;
+      (groups[cat] = groups[cat] || []).push({
+        name: item?.name || e.subCategory || e.paidTo || (e.poId ? 'PO payment' : 'Expense'),
+        qty: item ? item.quantity : null, unit: item ? item.unit : null, amount: amt,
+      });
+    }
+    const expenses = Object.entries(groups)
+      .map(([category, items]) => ({ category, items, subtotal: items.reduce((s, i) => s + i.amount, 0) }))
+      .sort((a, b) => b.subtotal - a.subtotal);
+
+    const openingFloat = shift.openingFloat || 0;
+    const cashSales = dining.cash;
+    const cashInHand = openingFloat + cashSales + depositTotal - expenseTotal - personalTotal;
+    const counted = shift.status === 'closed' ? (shift.paymentSummary?.cash?.actual ?? null) : null;
+
+    res.json({
+      hasData: true,
+      restaurantName: restaurant?.name || '',
+      date: to,
+      status: shift.status,
+      openedAt: shift.openedAt,
+      dining,
+      online,
+      expenses: { groups: expenses, total: expenseTotal },
+      personalUse: { items: personalUse, total: personalTotal },
+      deposits: depositTotal,
+      cash: {
+        openingFloat, cashSales, deposits: depositTotal, expenses: expenseTotal, personalUse: personalTotal,
+        cashInHand, cashInDrawer: counted, variance: counted != null ? Math.round((counted - cashInHand) * 100) / 100 : null,
+      },
     });
   } catch (err) { next(err); }
 }
