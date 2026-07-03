@@ -448,7 +448,10 @@ export default function SettleSheet({
             ...(promoCode && !selectedOfferId ? { offerCode: promoCode } : {}),
           };
         }
-        await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/bill-done`, body);
+        const { data: settleRes } = await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/bill-done`, body);
+        if (settleRes?.luckyBill) {
+          window.alert('LUCKY BILL!\n\nThis order is FREE — collect ₹0 from the customer.');
+        }
         onSettled?.();
       } else {
         // cart/order mode: hand off to parent; no HTTP call here.
