@@ -851,6 +851,20 @@ export async function closeSession(req, res, next) {
 }
 
 /** Mark bill done (manual payment received) and close session. Used from table map. */
+// Predict whether the NEXT settle will be the free "lucky" bill, so the settle sheet can
+// show ₹0 up-front. The server's atomic counter at settle remains authoritative.
+export async function luckyBillNext(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const r = await Restaurant.findById(restaurantId).select('settings.luckyBill').lean();
+    const lb = r?.settings?.luckyBill;
+    if (!lb?.enabled) return res.json({ enabled: false, nextIsFree: false });
+    const everyN = Math.max(1, Number(lb.everyN) || 90);
+    const count = Number(lb.count) || 0;
+    res.json({ enabled: true, everyN, count, nextIsFree: (count + 1) % everyN === 0 });
+  } catch (err) { next(err); }
+}
+
 export async function markBillDone(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
@@ -996,7 +1010,36 @@ export async function markBillDone(req, res, next) {
     }
     // ---------- End loyalty redeem setup ----------
 
-    const { grandTotal } = computeSessionBill(sessionDoc.toObject ? sessionDoc.toObject() : sessionDoc, orders, gstRate);
+    // Lucky bill: every Nth settled bill is automatically free (100% off). The counter is
+    // separate from order numbers. Atomic $inc + modulo makes it race-safe (no reset needed:
+    // count 90, 180, 270… are the free ones). It overrides any other discount on that bill.
+    let luckyBillHit = false;
+    if (restaurantRow?.settings?.luckyBill?.enabled) {
+      const everyN = Math.max(1, Number(restaurantRow.settings.luckyBill.everyN) || 90);
+      const bumped = await Restaurant.findOneAndUpdate(
+        { _id: restaurantId, 'settings.luckyBill.enabled': true },
+        { $inc: { 'settings.luckyBill.count': 1 } },
+        { new: true, projection: { 'settings.luckyBill.count': 1 } },
+      ).lean();
+      const newCount = bumped?.settings?.luckyBill?.count || 0;
+      if (newCount > 0 && newCount % everyN === 0) {
+        luckyBillHit = true;
+        sessionDoc.manualDiscount = {
+          name: 'Lucky bill — FREE',
+          discountType: 'percentage',
+          value: 100,
+          reason: 'other',                 // enum-safe; label lives in name/reasonNote
+          reasonNote: `Every ${everyN} bills, this one is free`,
+          replacedOffer: true,
+        };
+        sessionDoc.markModified('manualDiscount');
+      }
+    }
+
+    const billForSession = computeSessionBill(sessionDoc.toObject ? sessionDoc.toObject() : sessionDoc, orders, gstRate);
+    const { grandTotal } = billForSession;
+    // Record the total ₹ discount (offer + manual/lucky) so daily reports can tally give-aways.
+    sessionDoc.discountAmount = Math.round(((billForSession.offerDiscountTotal || 0) + (billForSession.manualDiscountAmount || 0)) * 100) / 100;
 
     let splits;
     try {
@@ -1167,7 +1210,7 @@ export async function markBillDone(req, res, next) {
       }
     }
 
-    res.json({ success: true, session: sessionDoc, grandTotal, message: 'Bill marked paid; table is free.' });
+    res.json({ success: true, session: sessionDoc, grandTotal, luckyBill: luckyBillHit, message: luckyBillHit ? 'Lucky bill — this one is FREE!' : 'Bill marked paid; table is free.' });
   } catch (err) {
     next(err);
   }

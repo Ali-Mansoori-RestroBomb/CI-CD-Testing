@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import Expense from '../models/Expense.js';
 import PurchaseOrder from '../models/PurchaseOrder.js';
 import Restaurant from '../models/Restaurant.js';
+import TableSession from '../models/TableSession.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -95,7 +96,14 @@ export async function closeShift(req, res, next) {
       else if (row._id === 'withdrawal') cashWithdrawalsTotal = row.total || 0;
       else if (row._id === 'deposit') cashDepositsTotal = row.total || 0;
     }
-    const expectedCash = openingFloatResolved + cashSales + cashDepositsTotal - cashExpensesTotal - cashWithdrawalsTotal;
+    // Net out give-away discounts (incl. lucky free bills) on cash bills — cashSales counts
+    // orders at full total, so without this a free bill causes a false drawer shortage.
+    const discSessionsClose = await TableSession.find({
+      restaurantId, 'payment.status': 'paid', 'payment.method': { $in: ['cash', 'manual'] },
+      'payment.paidAt': { $gte: shiftStart, $lte: shiftEnd }, discountAmount: { $gt: 0 },
+    }).select('discountAmount').lean();
+    const cashDiscountsTotal = Math.round(discSessionsClose.reduce((s, x) => s + (x.discountAmount || 0), 0) * 100) / 100;
+    const expectedCash = openingFloatResolved + cashSales + cashDepositsTotal - cashExpensesTotal - cashWithdrawalsTotal - cashDiscountsTotal;
 
     const reportFields = {
       restaurantId,
@@ -259,8 +267,16 @@ export async function getCurrentShift(req, res, next) {
     }
     entries.sort((a, b) => new Date(b.at) - new Date(a.at));
 
+    // Discounts on cash-settled bills (incl. lucky free bills) — cash sales count orders at
+    // full total, so net the give-away out or a free bill shows as a false shortage at count.
+    const discSessions = await TableSession.find({
+      restaurantId: rid, 'payment.status': 'paid', 'payment.method': { $in: ['cash', 'manual'] },
+      'payment.paidAt': { $gte: from, $lte: to }, discountAmount: { $gt: 0 },
+    }).select('discountAmount').lean();
+    const discounts = Math.round(discSessions.reduce((s, x) => s + (x.discountAmount || 0), 0) * 100) / 100;
+
     const openingFloat = shift.openingFloat || 0;
-    const expected = openingFloat + cashSales + depositTotal - expenseTotal - withdrawalTotal;
+    const expected = openingFloat + cashSales - discounts + depositTotal - expenseTotal - withdrawalTotal;
 
     // Credit POs received (unpaid) in window → non-cash notes.
     const creditPOsRaw = await PurchaseOrder.find({
@@ -277,7 +293,7 @@ export async function getCurrentShift(req, res, next) {
       shiftId: String(shift._id),
       openedAt: shift.openedAt, openedByName: shift.openedByName || '',
       openingFloat,
-      cash: { sales: cashSales, deposits: depositTotal, expenses: expenseTotal, withdrawals: withdrawalTotal, expected },
+      cash: { sales: cashSales, discounts, deposits: depositTotal, expenses: expenseTotal, withdrawals: withdrawalTotal, expected },
       digital: { upi, card, online },
       entries, creditPOs,
       orders: { count, revenue },
@@ -344,9 +360,18 @@ export async function getDailyReport(req, res, next) {
       .map(([category, items]) => ({ category, items, subtotal: items.reduce((s, i) => s + i.amount, 0) }))
       .sort((a, b) => b.subtotal - a.subtotal);
 
+    // Discounts / give-aways (incl. lucky free bills) on cash-settled bills in the window.
+    // dining.cash counts orders at their FULL total, so the discount must be netted out —
+    // otherwise a free bill would show as cash never collected and cause a false shortage.
+    const cashSessions = await TableSession.find({
+      restaurantId: rid, 'payment.status': 'paid', 'payment.method': { $in: ['cash', 'manual'] },
+      'payment.paidAt': { $gte: from, $lte: to }, discountAmount: { $gt: 0 },
+    }).select('discountAmount').lean();
+    const discounts = Math.round(cashSessions.reduce((s, x) => s + (x.discountAmount || 0), 0) * 100) / 100;
+
     const openingFloat = shift.openingFloat || 0;
     const cashSales = dining.cash;
-    const cashInHand = openingFloat + cashSales + depositTotal - expenseTotal - personalTotal;
+    const cashInHand = Math.round((openingFloat + cashSales - discounts + depositTotal - expenseTotal - personalTotal) * 100) / 100;
     const counted = shift.status === 'closed' ? (shift.paymentSummary?.cash?.actual ?? null) : null;
 
     res.json({
@@ -360,8 +385,9 @@ export async function getDailyReport(req, res, next) {
       expenses: { groups: expenses, total: expenseTotal },
       personalUse: { items: personalUse, total: personalTotal },
       deposits: depositTotal,
+      discounts,
       cash: {
-        openingFloat, cashSales, deposits: depositTotal, expenses: expenseTotal, personalUse: personalTotal,
+        openingFloat, cashSales, discounts, deposits: depositTotal, expenses: expenseTotal, personalUse: personalTotal,
         cashInHand, cashInDrawer: counted, variance: counted != null ? Math.round((counted - cashInHand) * 100) / 100 : null,
       },
     });

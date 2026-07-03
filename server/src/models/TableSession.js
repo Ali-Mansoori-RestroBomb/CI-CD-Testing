@@ -55,6 +55,9 @@ const TableSessionSchema = new Schema(
       split: { type: [PaymentSplitLineSchema], default: undefined },
     },
     manualDiscount: { type: ManualDiscountSchema, default: undefined },
+    // ₹ discount actually applied on this bill (offer + manual/lucky). Stamped at settle so
+    // reports can tally give-aways without re-deriving from orders.
+    discountAmount: { type: Number, default: 0 },
   },
   { timestamps: true }
 );
