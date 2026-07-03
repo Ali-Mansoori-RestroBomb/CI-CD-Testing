@@ -15,6 +15,7 @@ const ExpenseSchema = new Schema(
     paymentMode: { type: String, enum: ['cash', 'upi', 'card', 'bank', 'credit'], required: true },
     paidTo: { type: String, trim: true, default: '' },
     supplierId: { type: Schema.Types.ObjectId, ref: 'Supplier', default: null },
+    poId: { type: Schema.Types.ObjectId, ref: 'PurchaseOrder', default: null },
 
     spentBy: {
       staffId: { type: Schema.Types.ObjectId, ref: 'Staff', default: null },
@@ -34,6 +35,21 @@ const ExpenseSchema = new Schema(
     },
     notes: { type: String, default: '' },
     receiptUrl: { type: String, default: '' },
+
+    // When present, this expense is a stock purchase: each line was also added to
+    // inventory (StockLog referenceType 'expense', reversed on void). Empty for a
+    // plain cash expense.
+    inventoryItems: {
+      type: [{
+        _id: false,
+        ingredientId: { type: Schema.Types.ObjectId, ref: 'Ingredient', required: true },
+        name: { type: String, default: '' },
+        quantity: { type: Number, required: true, min: 0 },
+        unit: { type: String, default: '' },
+        amount: { type: Number, required: true, min: 0 },
+      }],
+      default: undefined,
+    },
 
     voided: {
       isVoided: { type: Boolean, default: false },

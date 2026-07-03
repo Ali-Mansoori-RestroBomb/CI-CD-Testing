@@ -27,6 +27,7 @@ const NAV_GROUPS = [
     { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', hideForCafe: true, hideForCloudKitchen: true, hideForQsr: true, roles: ['owner', 'manager', 'supervisor', 'cashier'] },
     { to: '/take-order', cafeTo: '/qsr-pos', label: 'Take order', cafeLabel: 'Fast POS', cloudLabel: 'New order', hideForQsr: true, roles: ['owner', 'manager', 'supervisor'] },
     { to: '/orders', label: 'Orders', roles: ['owner', 'manager', 'supervisor'] },
+    { to: '/cash-register', label: 'Cash Register', feature: 'shiftReports', roles: ['owner', 'manager', 'cashier'] },
   ]},
   { section: 'Menu & Spots', cafeSection: 'Menu & Spots', cloudSection: 'Menu', qsrSection: 'Menu & Counter', links: [
     { to: '/menu', label: 'Menu', roles: ['owner', 'manager'] },

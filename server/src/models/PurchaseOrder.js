@@ -28,6 +28,8 @@ const PurchaseOrderSchema = new Schema(
     sentAt: { type: Date },
     expectedDeliveryAt: { type: Date },
     receivedAt: { type: Date },
+    paymentStatus: { type: String, enum: ['unpaid', 'paid'], default: 'unpaid' },
+    paidExpenseId: { type: Schema.Types.ObjectId, ref: 'Expense', default: null },
     notes: { type: String },
   },
   { timestamps: true }

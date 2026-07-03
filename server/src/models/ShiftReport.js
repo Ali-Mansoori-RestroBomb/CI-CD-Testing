@@ -32,10 +32,17 @@ const ShiftReportSchema = new Schema(
     cancelledOrders: { type: Number, default: 0 },
     cancelledAmount: { type: Number, default: 0 },
     notes: { type: String },
+    status: { type: String, enum: ['open', 'closed'], default: 'closed' },
   },
   { timestamps: true }
 );
 
 ShiftReportSchema.index({ restaurantId: 1, shiftDate: -1 });
+
+// At most one OPEN shift (drawer) per restaurant.
+ShiftReportSchema.index(
+  { restaurantId: 1 },
+  { unique: true, partialFilterExpression: { status: 'open' } },
+);
 
 export default mongoose.model('ShiftReport', ShiftReportSchema);

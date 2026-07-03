@@ -1018,6 +1018,16 @@ export async function markBillDone(req, res, next) {
     sessionDoc.payment.split = splits;
     sessionDoc.markModified('payment');
 
+    // Stamp the settled payment method on EVERY order in this session. Session settle
+    // records the method on the session only; orders already marked 'served' during the
+    // meal otherwise keep no paymentMethod, so order-level reports (Cash Register live
+    // drawer, today-summary byPayment) miscount the sale — e.g. a cash bill lands in
+    // "online". primaryMethod is 'manual' for split payments (folds into cash downstream).
+    await Order.updateMany(
+      { restaurantId, sessionId: sessionDoc._id, status: { $ne: 'cancelled' } },
+      { $set: { paymentMethod: primaryMethod } },
+    );
+
     // Phase 2: when spot-map ordering is on, settling auto-serves any still-open items.
     const rstFlags = await Restaurant.findById(restaurantId).select('flags').lean();
     if (rstFlags?.flags?.spotMapOrdering) {
