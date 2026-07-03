@@ -1011,11 +1011,12 @@ export async function markBillDone(req, res, next) {
       if (newCount > 0 && newCount % everyN === 0) {
         luckyBillHit = true;
         sessionDoc.manualDiscount = {
+          name: 'Lucky bill — FREE',
           discountType: 'percentage',
           value: 100,
-          reason: `Lucky bill — every ${everyN}th is FREE`,
+          reason: 'other',                 // enum-safe; label lives in name/reasonNote
+          reasonNote: `Every ${everyN} bills, this one is free`,
           replacedOffer: true,
-          luckyBill: true,
         };
         sessionDoc.markModified('manualDiscount');
       }
