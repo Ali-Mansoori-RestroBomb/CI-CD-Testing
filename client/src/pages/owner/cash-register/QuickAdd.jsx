@@ -173,7 +173,7 @@ export default function QuickAdd({ rid, onAdded }) {
 
             {mode === 'withdrawal' && (
               <label className="mt-3 block text-sm font-medium text-gray-700">Who / what for?
-                <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Owner nasta, Amit bhaiya" />
+                <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Owner, nasta, tea" />
               </label>
             )}
 
