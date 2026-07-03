@@ -218,7 +218,7 @@ export function buildEscPosSessionInvoice({
   }
   if (billSummary && billSummary.manualDiscountAmount > 0) {
     parts.push(
-      bufLine(`Manager discount: -${sym}${Number(billSummary.manualDiscountAmount).toFixed(2)}`)
+      bufLine(`${billSummary.manualDiscountLabel || 'Manager discount'}: -${sym}${Number(billSummary.manualDiscountAmount).toFixed(2)}`)
     );
   }
 

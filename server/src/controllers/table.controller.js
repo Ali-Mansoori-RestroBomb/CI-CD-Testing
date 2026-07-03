@@ -1022,7 +1022,10 @@ export async function markBillDone(req, res, next) {
       }
     }
 
-    const { grandTotal } = computeSessionBill(sessionDoc.toObject ? sessionDoc.toObject() : sessionDoc, orders, gstRate);
+    const billForSession = computeSessionBill(sessionDoc.toObject ? sessionDoc.toObject() : sessionDoc, orders, gstRate);
+    const { grandTotal } = billForSession;
+    // Record the total ₹ discount (offer + manual/lucky) so daily reports can tally give-aways.
+    sessionDoc.discountAmount = Math.round(((billForSession.offerDiscountTotal || 0) + (billForSession.manualDiscountAmount || 0)) * 100) / 100;
 
     let splits;
     try {

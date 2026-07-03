@@ -173,6 +173,7 @@ export function computeSessionBill(session, orders, gstRatePercent) {
     offerDiscountTotal,
     subtotalAfterOffers,
     manualDiscountAmount,
+    manualDiscountLabel: (md?.name || md?.reasonNote || '').toString().slice(0, 40) || null,
     replacedOfferApplied: replaced,
     charges,
     chargesTotal: bill.chargesTotal,
