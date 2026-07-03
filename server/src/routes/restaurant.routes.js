@@ -48,9 +48,11 @@ router.put(
 router.patch('/me/dismissed-flags', requireOwner, restaurantController.updateDismissedFlags);
 
 // ── Print agent ──
-router.get('/me/print-agent/status', requireOwner, restaurantController.getPrintAgentStatus);
-router.post('/me/print-agent-token', requireOwner, restaurantController.generatePrintAgentToken);
-router.delete('/me/print-agent/:agentId', requireOwner, restaurantController.revokePrintAgent);
+// Paired-device status is a shared operational view — visible to every restaurant role
+// (owner/manager/supervisor/kitchen/captain/cashier), so the header pill works for everyone.
+router.get('/me/print-agent/status', requireRestaurant, restaurantController.getPrintAgentStatus);
+router.post('/me/print-agent-token', requireOwnerOrManager, restaurantController.generatePrintAgentToken);
+router.delete('/me/print-agent/:agentId', requireOwnerOrManager, restaurantController.revokePrintAgent);
 
 router.use('/sessions', sessionsRouter);
 

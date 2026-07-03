@@ -1,6 +1,6 @@
 import express from 'express';
 import rateLimit from 'express-rate-limit';
-import { requireOwner } from '../middleware/auth.middleware.js';
+import { requireOwnerOrManager } from '../middleware/auth.middleware.js';
 import { startPairing, claimPairing, getAgentVersion } from '../controllers/pairing.controller.js';
 
 const claimRateLimit = rateLimit({
@@ -13,7 +13,7 @@ const claimRateLimit = rateLimit({
 
 /** Authenticated start — mounted under /api/v1/restaurants/me/print-agent in app.js */
 export const restaurantPairingRouter = express.Router();
-restaurantPairingRouter.post('/pair/start', requireOwner, startPairing);
+restaurantPairingRouter.post('/pair/start', requireOwnerOrManager, startPairing);
 
 /** Public claim + version — mounted under /api/v1/print-agent in app.js */
 export const publicPairingRouter = express.Router();
