@@ -292,3 +292,14 @@ export function IconConnect() {
     </svg>
   );
 }
+
+// Cash register / drawer — banknote with a coin
+export function IconCashRegister() {
+  return (
+    <svg className={iconClass} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <rect x="2.5" y="6.5" width="19" height="11" rx="2" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="12" cy="12" r="2.25" strokeLinecap="round" strokeLinejoin="round" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M5.5 9.5v.01M18.5 14.5v.01" />
+    </svg>
+  );
+}
