@@ -1068,7 +1068,12 @@ export async function markBillDone(req, res, next) {
     // "online". primaryMethod is 'manual' for split payments (folds into cash downstream).
     await Order.updateMany(
       { restaurantId, sessionId: sessionDoc._id, status: { $ne: 'cancelled' } },
-      { $set: { paymentMethod: primaryMethod } },
+      { $set: {
+        paymentMethod: primaryMethod,
+        'payment.status': 'paid',
+        'payment.method': primaryMethod,
+        'payment.paidAt': now,
+      } },
     );
 
     // Phase 2: when spot-map ordering is on, settling auto-serves any still-open items.
