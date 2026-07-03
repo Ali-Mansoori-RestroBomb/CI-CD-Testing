@@ -6,19 +6,18 @@ import axios from '../../../api/axiosInstance.js';
 import { createExpense, listExpenseCategories } from '../../../api/expenses.js';
 import VendorPicker from '../expenses/VendorPicker.jsx';
 
-const CHIP_CATS = ['Vegetables & Fruits', 'Dairy / Milk', 'Bakery / Bread', 'Groceries / Kirana', 'Beverages'];
-
 export default function QuickAdd({ rid, onAdded }) {
   const [mode, setMode] = useState(null); // 'expense' | 'withdrawal' | 'stock'
   const [cats, setCats] = useState([]);
   const [ingredients, setIngredients] = useState([]);
   const [amount, setAmount] = useState('');
   const [categoryId, setCategoryId] = useState('');
+  const [whatFor, setWhatFor] = useState('');
   const [paidTo, setPaidTo] = useState('');
   const [supplierId, setSupplierId] = useState(null);
   const [note, setNote] = useState('');
   // stock mode
-  const [ingCat, setIngCat] = useState('');      // selected ingredient category (filter)
+  const [ingCat, setIngCat] = useState('');
   const [ingredientId, setIngredientId] = useState('');
   const [qty, setQty] = useState('');
   const [saving, setSaving] = useState(false);
@@ -29,7 +28,6 @@ export default function QuickAdd({ rid, onAdded }) {
     listExpenseCategories(rid).then(({ data }) => setCats(data?.categories || [])).catch(() => setCats([]));
   }, [rid]);
 
-  // Ingredients are only needed once the stock sheet is opened.
   useEffect(() => {
     if (mode !== 'stock' || !rid || ingredients.length) return;
     axios.get(`/restaurants/${rid}/inventory/ingredients`)
@@ -38,16 +36,16 @@ export default function QuickAdd({ rid, onAdded }) {
   }, [mode, rid, ingredients.length]);
 
   const expenseCats = cats.filter((c) => c.kind === 'expense' && !c.archived);
+  // Food / raw-material (COGS) categories belong to "+ Stock purchase" (they hit inventory),
+  // so the plain expense picker only shows non-COGS operating expenses (gas, rent, repairs…).
+  const generalCats = expenseCats.filter((c) => c.pnlGroup !== 'cogs');
   const withdrawalCats = cats.filter((c) => c.kind === 'withdrawal' && !c.archived);
   const defaultWithdrawalCat = withdrawalCats.find((c) => /owner.*withdraw|drawing/i.test(c.name)) || withdrawalCats[0];
 
-  // Stock: ingredient categories (from the ingredients themselves) drive the filter chips.
   const ingCategories = [...new Set(ingredients.map((i) => i.category || 'Other'))].sort();
   const filteredIngredients = ingCat ? ingredients.filter((i) => (i.category || 'Other') === ingCat) : ingredients;
   const selectedIng = ingredients.find((i) => String(i._id) === String(ingredientId));
 
-  // Resolve the P&L expense category for a stock purchase without asking: fuzzy-match the
-  // ingredient category to an expense category, else fall back to a COGS/raw-material one.
   const resolveStockExpenseCat = () => {
     const ic = (ingCat || selectedIng?.category || '').toLowerCase();
     const byName = expenseCats.find((c) => ic && c.name.toLowerCase().includes(ic.split(/[\s/&]+/)[0]));
@@ -58,11 +56,10 @@ export default function QuickAdd({ rid, onAdded }) {
   };
 
   const reset = () => {
-    setAmount(''); setCategoryId(''); setPaidTo(''); setSupplierId(null); setNote('');
+    setAmount(''); setCategoryId(''); setWhatFor(''); setPaidTo(''); setSupplierId(null); setNote('');
     setIngCat(''); setIngredientId(''); setQty(''); setError('');
   };
   const close = () => { setMode(null); reset(); };
-  const catByName = (n) => expenseCats.find((c) => c.name === n);
 
   const submit = async () => {
     const amt = Number(amount);
@@ -80,16 +77,20 @@ export default function QuickAdd({ rid, onAdded }) {
           paidTo: paidTo.trim(), ...(supplierId ? { supplierId } : {}),
           inventoryItems: [{ ingredientId, quantity: q, amount: amt }],
         });
-      } else {
-        const withdrawalCatId = defaultWithdrawalCat?._id;
-        if (mode === 'expense' && !categoryId) { setError('Pick a category'); return; }
-        if (mode === 'withdrawal' && !withdrawalCatId) { setError('No withdrawal category set up'); return; }
+      } else if (mode === 'expense') {
+        if (!categoryId) { setError('Pick a category'); return; }
         setSaving(true);
         await createExpense(rid, {
-          type: mode, amount: amt, paymentMode: 'cash',
-          category: mode === 'expense' ? categoryId : withdrawalCatId,
-          ...(mode === 'expense' ? { paidTo: paidTo.trim(), ...(supplierId ? { supplierId } : {}) } : {}),
-          notes: note.trim(),
+          type: 'expense', amount: amt, paymentMode: 'cash', category: categoryId,
+          subCategory: whatFor.trim(), paidTo: paidTo.trim(), ...(supplierId ? { supplierId } : {}),
+        });
+      } else { // withdrawal
+        const withdrawalCatId = defaultWithdrawalCat?._id;
+        if (!withdrawalCatId) { setError('No withdrawal category set up'); return; }
+        setSaving(true);
+        await createExpense(rid, {
+          type: 'withdrawal', amount: amt, paymentMode: 'cash', category: withdrawalCatId,
+          subCategory: note.trim(), notes: note.trim(),
         });
       }
       close(); onAdded?.();
@@ -119,32 +120,25 @@ export default function QuickAdd({ rid, onAdded }) {
 
             {mode === 'expense' && (
               <>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {CHIP_CATS.map((n) => {
-                    const c = catByName(n); if (!c) return null;
-                    const active = categoryId === c._id;
-                    return (
-                      <button key={n} type="button" onClick={() => setCategoryId(c._id)}
-                        className={`rounded-full px-3 py-1.5 text-sm ${active ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-700'}`}>{c.name}</button>
-                    );
-                  })}
-                </div>
-                <label className="mt-3 block text-sm font-medium text-gray-700">Other category
+                <label className="mt-3 block text-sm font-medium text-gray-700">What for?
+                  <Input value={whatFor} onChange={(e) => setWhatFor(e.target.value)} placeholder="e.g. Gas cylinder, Maggi, cleaning" />
+                </label>
+                <label className="mt-3 block text-sm font-medium text-gray-700">Category
                   <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm">
                     <option value="">Select…</option>
-                    {expenseCats.map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
+                    {generalCats.map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
                   </select>
                 </label>
                 <div className="mt-3">
-                  <VendorPicker restaurantId={rid} label="Bought from" value={paidTo} supplierId={supplierId}
+                  <VendorPicker restaurantId={rid} label="Paid to" value={paidTo} supplierId={supplierId}
                     onChange={({ name, supplierId: sid }) => { setPaidTo(name); setSupplierId(sid || null); }} />
                 </div>
+                <p className="mt-2 text-xs text-gray-400">Buying vegetables / ingredients? Use <b>+ Stock purchase</b> so it also updates inventory.</p>
               </>
             )}
 
             {mode === 'stock' && (
               <>
-                {/* ingredient category chips (inventory categories) — filter the ingredient list */}
                 {ingCategories.length > 0 && (
                   <div className="mt-3 flex flex-wrap gap-2">
                     {ingCategories.map((n) => {
@@ -163,14 +157,12 @@ export default function QuickAdd({ rid, onAdded }) {
                     {filteredIngredients.map((i) => <option key={i._id} value={String(i._id)}>{i.name}</option>)}
                   </select>
                 </label>
-                <div className="mt-3 flex items-end gap-2">
-                  <label className="flex-1 text-sm font-medium text-gray-700">How much bought
-                    <div className="mt-1 flex items-center gap-2">
-                      <Input type="number" min={0} step="0.001" inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} placeholder="Qty" />
-                      <span className="w-12 shrink-0 text-sm text-gray-500">{selectedIng?.unit || ''}</span>
-                    </div>
-                  </label>
-                </div>
+                <label className="mt-3 block text-sm font-medium text-gray-700">How much bought
+                  <div className="mt-1 flex items-center gap-2">
+                    <Input type="number" min={0} step="0.001" inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} placeholder="Qty" />
+                    <span className="w-12 shrink-0 text-sm text-gray-500">{selectedIng?.unit || ''}</span>
+                  </div>
+                </label>
                 <div className="mt-3">
                   <VendorPicker restaurantId={rid} label="Bought from" value={paidTo} supplierId={supplierId}
                     onChange={({ name, supplierId: sid }) => { setPaidTo(name); setSupplierId(sid || null); }} />
@@ -180,8 +172,8 @@ export default function QuickAdd({ rid, onAdded }) {
             )}
 
             {mode === 'withdrawal' && (
-              <label className="mt-3 block text-sm font-medium text-gray-700">Who / what (optional)
-                <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Owner" />
+              <label className="mt-3 block text-sm font-medium text-gray-700">Who / what for?
+                <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Owner nasta, Amit bhaiya" />
               </label>
             )}
 

@@ -229,7 +229,8 @@ export async function getCurrentShift(req, res, next) {
     const expenses = await Expense.find({
       restaurantId: rid, paymentMode: 'cash', 'approval.status': 'approved',
       'voided.isVoided': { $ne: true }, occurredAt: { $gte: from, $lte: to },
-    }).select('type amount paidTo category subCategory poId occurredAt').lean();
+    }).select('type amount paidTo category subCategory poId occurredAt notes inventoryItems')
+      .populate('category', 'name').lean();
 
     let expenseTotal = 0, withdrawalTotal = 0, depositTotal = 0;
     const entries = [];
@@ -238,9 +239,20 @@ export async function getCurrentShift(req, res, next) {
       if (e.type === 'expense') expenseTotal += amt;
       else if (e.type === 'withdrawal') withdrawalTotal += amt;
       else if (e.type === 'deposit') depositTotal += amt;
+      const item = Array.isArray(e.inventoryItems) && e.inventoryItems[0] ? e.inventoryItems[0] : null;
+      const categoryName = e.category?.name || '';
+      // Primary title = what was bought / paid, in plain words.
+      const title = item?.name
+        || (e.poId ? 'Stock purchase (PO)' : null)
+        || (e.type === 'withdrawal' ? (e.subCategory || e.notes || e.paidTo || 'Personal use') : null)
+        || e.subCategory || e.paidTo || categoryName || (e.type === 'deposit' ? 'Cash deposit' : 'Expense');
       entries.push({
         id: String(e._id), kind: e.type,
-        label: e.poId ? `PO payment` : (e.paidTo || e.subCategory || (e.type === 'withdrawal' ? 'Personal use' : 'Expense')),
+        label: title, title,
+        category: categoryName,
+        vendor: e.paidTo || '',
+        note: e.notes || '',
+        item: item ? { name: item.name, quantity: item.quantity, unit: item.unit } : null,
         amount: amt, at: e.occurredAt, poId: e.poId ? String(e.poId) : null,
       });
     }

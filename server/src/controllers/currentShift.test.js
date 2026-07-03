@@ -11,6 +11,8 @@ before(async () => {
   await ShiftReport.syncIndexes();
   ({ default: Order } = await import('../models/Order.js'));
   ({ default: Expense } = await import('../models/Expense.js'));
+  await import('../models/ExpenseCategory.js'); // registered for entries[].category populate
+  await import('../models/PurchaseOrder.js');   // registered for creditPOs populate
   ({ openShift, getCurrentShift } = await import('./shift.controller.js'));
 });
 after(async () => { await mongoose.disconnect(); await mem.stop(); });
