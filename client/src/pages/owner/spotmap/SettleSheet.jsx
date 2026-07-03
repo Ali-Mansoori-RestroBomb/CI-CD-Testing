@@ -302,6 +302,15 @@ export default function SettleSheet({
     }
   }, [isSession, restaurantId, table.tableId]);
 
+  // Lucky-bill preview: will the next settle be the free one? (show ₹0 up-front)
+  const [luckyFree, setLuckyFree] = useState(false);
+  useEffect(() => {
+    if (!isSession || !restaurantId) return;
+    axios.get(`/restaurants/${restaurantId}/lucky-bill/next`)
+      .then(({ data }) => setLuckyFree(!!data?.nextIsFree))
+      .catch(() => setLuckyFree(false));
+  }, [isSession, restaurantId]);
+
   // ── Mount fetch — parent passes bill={null}; self-populate on open (session) ─
   useEffect(() => {
     if (isSession && !initialBill) {
@@ -958,10 +967,24 @@ export default function SettleSheet({
               </div>
             )}
 
+            {luckyFree && (
+              <div className="mt-2 flex items-center justify-between rounded-lg bg-green-50 px-3 py-2">
+                <span className="text-sm font-bold text-green-700">Lucky bill — this order is FREE</span>
+                <span className="text-xs font-semibold text-green-600 tabular-nums">−{rupee(grandTotal)}</span>
+              </div>
+            )}
+
             {/* Total */}
             <div className="flex justify-between items-baseline pt-2 border-t-2 border-dashed border-gray-200 mt-1">
               <span className="text-base font-black text-gray-900">Total</span>
-              <span className="text-xl font-black text-gray-900 tabular-nums">{rupee(grandTotal)}</span>
+              {luckyFree ? (
+                <span className="flex items-baseline gap-2">
+                  <span className="text-sm text-gray-400 line-through tabular-nums">{rupee(grandTotal)}</span>
+                  <span className="text-xl font-black text-green-600 tabular-nums">{rupee(0)}</span>
+                </span>
+              ) : (
+                <span className="text-xl font-black text-gray-900 tabular-nums">{rupee(grandTotal)}</span>
+              )}
             </div>
           </div>
 

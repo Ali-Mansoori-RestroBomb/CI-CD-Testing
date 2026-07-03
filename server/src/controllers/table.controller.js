@@ -851,6 +851,20 @@ export async function closeSession(req, res, next) {
 }
 
 /** Mark bill done (manual payment received) and close session. Used from table map. */
+// Predict whether the NEXT settle will be the free "lucky" bill, so the settle sheet can
+// show ₹0 up-front. The server's atomic counter at settle remains authoritative.
+export async function luckyBillNext(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const r = await Restaurant.findById(restaurantId).select('settings.luckyBill').lean();
+    const lb = r?.settings?.luckyBill;
+    if (!lb?.enabled) return res.json({ enabled: false, nextIsFree: false });
+    const everyN = Math.max(1, Number(lb.everyN) || 90);
+    const count = Number(lb.count) || 0;
+    res.json({ enabled: true, everyN, count, nextIsFree: (count + 1) % everyN === 0 });
+  } catch (err) { next(err); }
+}
+
 export async function markBillDone(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
