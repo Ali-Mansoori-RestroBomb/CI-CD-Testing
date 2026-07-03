@@ -67,7 +67,10 @@ function escPosOrderBody(order, restaurant) {
   const sym = currencyLabel(restaurant);
   const parts = [];
   parts.push(bufLine(`Order #${o.orderNumber || o._id}`));
-  parts.push(bufLine(new Date(o.createdAt || Date.now()).toLocaleString('en-IN')));
+  // Render in the restaurant's timezone (default IST) — the prod server runs UTC, so a bare
+  // toLocaleString would print ~5.5h behind local time on the receipt.
+  const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
+  parts.push(bufLine(new Date(o.createdAt || Date.now()).toLocaleString('en-IN', { timeZone: tz, dateStyle: 'medium', timeStyle: 'short' })));
   if (o.tableNumber != null) parts.push(bufLine(`Table: ${o.tableNumber}`));
   if (o.tokenNumber != null) parts.push(bufLine(`Token: #${o.tokenNumber}`));
   if (o.isTakeaway) parts.push(bufLine('** TAKEAWAY **'));
@@ -176,7 +179,7 @@ export function buildEscPosSessionInvoice({
     bufLine('--------------------------------'),
     bufLine(`Invoice: ${invoiceNumber}`),
     bufLine(
-      `Date: ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}`
+      `Date: ${new Date().toLocaleDateString('en-IN', { timeZone: restaurant?.settings?.timezone || 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' })}`
     ),
     bufLine(`Table: ${table?.tableNumber ?? '—'}`),
     bufLine('--------------------------------'),
