@@ -59,12 +59,12 @@ export default function CashRegisterPage() {
 
   return (
     <div>
-      <PageHeader title="Cash Register" subtitle="Open the drawer, run the day, count & close" />
+      <PageHeader
+        title="Cash Register"
+        description="Open the drawer, run the day, count & close"
+        actions={<Button variant="secondary" onClick={() => setShowReport(true)}>Daily report</Button>}
+      />
       {error && <Alert variant="danger" className="mb-4">{error}</Alert>}
-
-      <div className="mb-4 flex justify-end">
-        <Button variant="secondary" onClick={() => setShowReport(true)}>Daily report</Button>
-      </div>
       {showReport && <DailyReport rid={rid} onClose={() => setShowReport(false)} />}
 
       {!current?.open ? (
