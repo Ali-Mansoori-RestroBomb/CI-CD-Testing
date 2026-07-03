@@ -245,6 +245,20 @@ export default function MenuManager() {
       .catch(() => setError('Reset failed'));
   };
 
+  const handleToggleTodaysSpecial = (item) => {
+    const next = !item.isTodaysSpecial;
+    // Optimistic update
+    setItems((prev) => prev.map((i) => (i._id === item._id ? { ...i, isTodaysSpecial: next } : i)));
+    axios
+      .patch(`/restaurants/${restaurantId}/menu/items/${item._id}`, { isTodaysSpecial: next })
+      .then(() => { fetchItems(); })
+      .catch(() => {
+        // Roll back optimistic update
+        setItems((prev) => prev.map((i) => (i._id === item._id ? { ...i, isTodaysSpecial: item.isTodaysSpecial } : i)));
+        setError('Update failed');
+      });
+  };
+
   const handleDelete = (itemId) => {
     if (deleteConfirmId !== itemId) {
       setDeleteConfirmId(itemId);
@@ -298,6 +312,7 @@ export default function MenuManager() {
     onDelete: handleDelete,
     onToggle: handleToggleAvailable,
     onReset: handleResetAvailability,
+    onToggleTodaysSpecial: handleToggleTodaysSpecial,
   };
 
   return (

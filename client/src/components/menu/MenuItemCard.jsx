@@ -13,7 +13,7 @@ function priceLabel(item) {
   return `₹${item.price}`;
 }
 
-export default function MenuItemCard({ item, labels, deleteConfirmId, onEdit, onDuplicate, onDelete, onToggle, onReset }) {
+export default function MenuItemCard({ item, labels, deleteConfirmId, onEdit, onDuplicate, onDelete, onToggle, onReset, onToggleTodaysSpecial }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef(null);
   const on = item.isAvailable !== false;
@@ -51,6 +51,17 @@ export default function MenuItemCard({ item, labels, deleteConfirmId, onEdit, on
         {!on && (
           <span className="absolute left-2 top-2 rounded-full bg-danger-600 px-2 py-0.5 text-[11px] font-semibold text-white">Off</span>
         )}
+        <button
+          type="button"
+          aria-label={item.isTodaysSpecial ? `Remove ${labels.todaysSpecial}` : `Mark ${labels.todaysSpecial}`}
+          aria-pressed={!!item.isTodaysSpecial}
+          onClick={stop(() => onToggleTodaysSpecial?.(item))}
+          className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-white/90 shadow-sm backdrop-blur transition hover:bg-white focus:outline-none focus:ring-2 focus:ring-primary-500 before:absolute before:left-1/2 before:top-1/2 before:h-11 before:w-11 before:-translate-x-1/2 before:-translate-y-1/2 before:content-['']"
+        >
+          <svg viewBox="0 0 20 20" className={`h-5 w-5 ${item.isTodaysSpecial ? 'text-warning-500' : 'text-gray-400'}`} fill={item.isTodaysSpecial ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+            <path strokeLinejoin="round" d="M10 2.5l2.35 4.76 5.25.76-3.8 3.7.9 5.23L10 14.98l-4.7 2.47.9-5.23-3.8-3.7 5.25-.76z" />
+          </svg>
+        </button>
       </div>
 
       <div className="flex flex-1 flex-col gap-1.5 p-3">

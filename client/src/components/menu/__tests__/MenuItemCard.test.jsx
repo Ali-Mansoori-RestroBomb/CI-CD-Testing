@@ -33,6 +33,15 @@ describe('MenuItemCard', () => {
     expect(screen.getByText(/₹120 · ₹220/)).toBeInTheDocument();
   });
 
+  it('toggles today’s special via the star without opening edit', async () => {
+    const onToggleTodaysSpecial = vi.fn();
+    const onEdit = vi.fn();
+    setup({ onToggleTodaysSpecial, onEdit });
+    await userEvent.click(screen.getByRole('button', { name: /mark today's special/i }));
+    expect(onToggleTodaysSpecial).toHaveBeenCalledWith(item);
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
   it('opens edit when the card body is clicked', async () => {
     const onEdit = vi.fn();
     setup({ onEdit });
