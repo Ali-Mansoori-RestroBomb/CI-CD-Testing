@@ -39,4 +39,18 @@ describe('closeShift (drawer)', () => {
     // the open drawer is now closed → none open
     assert.equal(await ShiftReport.countDocuments({ restaurantId: rid, status: 'open' }), 0);
   });
+
+  it('counts manual-payment orders as cash (matches getCurrentShift)', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const ridStr = String(rid);
+    const user = { restaurantId: ridStr, id: String(new mongoose.Types.ObjectId()), name: 'R' };
+    await openShift({ params: { restaurantId: ridStr }, user, body: { openingFloat: 1000 } }, mockRes(), (e) => { if (e) throw e; });
+    await Order.create({ restaurantId: rid, orderNumber: 'ORD-M', orderType: 'dine_in', total: 500, paymentMethod: 'manual', status: 'served' });
+
+    const res = mockRes();
+    await closeShift({ params: { restaurantId: ridStr }, user, body: { actualCash: 1500 } }, res, (e) => { if (e) throw e; });
+    assert.equal(res.body.paymentSummary.cash.expected, 1500);       // 1000 float + 500 manual-as-cash
+    assert.equal(res.body.paymentSummary.online.total, 0);           // manual must NOT fall through to online
+    assert.equal(res.body.paymentSummary.cash.variance, 0);
+  });
 });

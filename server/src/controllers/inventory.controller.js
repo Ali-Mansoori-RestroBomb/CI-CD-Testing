@@ -648,7 +648,7 @@ export async function receivePurchaseOrder(req, res, next) {
     }
 
     // Cash payment → book a linked cash expense so it flows into the Cash Register.
-    if (req.body?.paymentMode === 'cash' && po.paymentStatus !== 'paid') {
+    if (req.body?.paymentMode === 'cash' && po.paymentStatus !== 'paid' && Number(po.totalAmount) > 0) {
       const now = new Date();
       const recorderName = req.user?.name || req.user?.email || '';
       const catId = req.body.expenseCategoryId && mongoose.Types.ObjectId.isValid(String(req.body.expenseCategoryId))

@@ -52,6 +52,7 @@ export async function closeShift(req, res, next) {
       totalRevenue += amount;
       switch (order.paymentMethod) {
         case 'cash':
+        case 'manual': // manual folds into cash — must match getCurrentShift's live drawer math
           cashExpected += amount;
           break;
         case 'card':

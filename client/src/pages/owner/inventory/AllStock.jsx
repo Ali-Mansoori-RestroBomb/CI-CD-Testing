@@ -1251,7 +1251,7 @@ function QuickAddStockDrawer({ open, onClose, restaurantId, ingredients, presele
   useEffect(() => {
     if (!open || expenseCategories.length) return;
     listExpenseCategories(restaurantId)
-      .then(({ data }) => setExpenseCategories((data?.items || data || []).filter((c) => c.kind === 'expense' && !c.archived)))
+      .then(({ data }) => setExpenseCategories((data?.categories || []).filter((c) => c.kind === 'expense' && !c.archived)))
       .catch(() => setExpenseCategories([]));
   }, [open, restaurantId, expenseCategories.length]);
 

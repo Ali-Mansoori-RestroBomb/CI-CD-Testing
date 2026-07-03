@@ -89,6 +89,11 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
     if (e && e.preventDefault) e.preventDefault();
     setError('');
 
+    // A date-only "today" string parses as UTC midnight (05:30 IST) — before the cash
+    // drawer's open time — which would hide the entry from the live Cash Register and the
+    // saved Z-report. Send a real timestamp for today so it lands inside the open window.
+    const occAt = occurredAt === todayStr() ? new Date().toISOString() : occurredAt;
+
     // Stock purchase: build inventory lines; amount is the sum (server authoritative).
     if (stockMode) {
       const items = rows
@@ -101,7 +106,7 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
         let receiptUrl = '';
         if (file) { const up = await uploadReceipt(restaurantId, file); receiptUrl = up.data?.url || ''; }
         await createExpense(restaurantId, {
-          type: 'expense', occurredAt, paymentMode, notes: notes.trim(), receiptUrl,
+          type: 'expense', occurredAt: occAt, paymentMode, notes: notes.trim(), receiptUrl,
           category: categoryId, paidTo: paidTo.trim(), spentBy: resolveSpentBy(), inventoryItems: items,
           ...(supplierId ? { supplierId } : {}),
         });
@@ -123,7 +128,7 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
         const up = await uploadReceipt(restaurantId, file);
         receiptUrl = up.data?.url || '';
       }
-      const body = { type, amount: amt, occurredAt, paymentMode, notes: notes.trim(), receiptUrl };
+      const body = { type, amount: amt, occurredAt: occAt, paymentMode, notes: notes.trim(), receiptUrl };
       if (!isDeposit) {
         body.category = categoryId;
         body.paidTo = paidTo.trim();
