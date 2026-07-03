@@ -1068,10 +1068,11 @@ export async function markBillDone(req, res, next) {
     // "online". primaryMethod is 'manual' for split payments (folds into cash downstream).
     await Order.updateMany(
       { restaurantId, sessionId: sessionDoc._id, status: { $ne: 'cancelled' } },
+      // NOTE: do NOT set payment.method here — its sub-schema enum differs from the top-level
+      // paymentMethod (e.g. no 'upi'), and a later lo.save() runs full validation and throws.
       { $set: {
         paymentMethod: primaryMethod,
         'payment.status': 'paid',
-        'payment.method': primaryMethod,
         'payment.paidAt': now,
       } },
     );
