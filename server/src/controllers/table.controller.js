@@ -996,6 +996,31 @@ export async function markBillDone(req, res, next) {
     }
     // ---------- End loyalty redeem setup ----------
 
+    // Lucky bill: every Nth settled bill is automatically free (100% off). The counter is
+    // separate from order numbers. Atomic $inc + modulo makes it race-safe (no reset needed:
+    // count 90, 180, 270… are the free ones). It overrides any other discount on that bill.
+    let luckyBillHit = false;
+    if (restaurantRow?.settings?.luckyBill?.enabled) {
+      const everyN = Math.max(1, Number(restaurantRow.settings.luckyBill.everyN) || 90);
+      const bumped = await Restaurant.findOneAndUpdate(
+        { _id: restaurantId, 'settings.luckyBill.enabled': true },
+        { $inc: { 'settings.luckyBill.count': 1 } },
+        { new: true, projection: { 'settings.luckyBill.count': 1 } },
+      ).lean();
+      const newCount = bumped?.settings?.luckyBill?.count || 0;
+      if (newCount > 0 && newCount % everyN === 0) {
+        luckyBillHit = true;
+        sessionDoc.manualDiscount = {
+          discountType: 'percentage',
+          value: 100,
+          reason: `Lucky bill — every ${everyN}th is FREE`,
+          replacedOffer: true,
+          luckyBill: true,
+        };
+        sessionDoc.markModified('manualDiscount');
+      }
+    }
+
     const { grandTotal } = computeSessionBill(sessionDoc.toObject ? sessionDoc.toObject() : sessionDoc, orders, gstRate);
 
     let splits;
@@ -1167,7 +1192,7 @@ export async function markBillDone(req, res, next) {
       }
     }
 
-    res.json({ success: true, session: sessionDoc, grandTotal, message: 'Bill marked paid; table is free.' });
+    res.json({ success: true, session: sessionDoc, grandTotal, luckyBill: luckyBillHit, message: luckyBillHit ? 'Lucky bill — this one is FREE!' : 'Bill marked paid; table is free.' });
   } catch (err) {
     next(err);
   }
