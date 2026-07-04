@@ -26,6 +26,9 @@ import { isValidPhone, isValidCustomerName } from '../utils/phone.js';
 import { printOrderKOT, buildEscPosKOT } from '../services/kot.service.js';
 import { sendPushForOrder, getOrderPushContext } from '../services/push.service.js';
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
+import { buildOrderInvoiceBuffer } from '../services/whatsapp/orderInvoice.js';
+import { sendEbillWhatsApp } from '../services/whatsapp/ebillDelivery.js';
+import { setConsent } from '../services/whatsapp/consent.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { resolveAppliedOffer } from '../services/offer.service.js';
 import { getActivePriceOverrides } from '../services/offerPrice.service.js';
@@ -920,7 +923,7 @@ export async function createManualOrder(req, res, next) {
       return res.status(400).json({ error: 'No valid items' });
     }
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings name flags plan').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('settings name legalName address addressLine2 city state stateCode pincode gstin flags plan').lean();
     let session = null;
     if (!isCounter) {
       session = await TableSession.findOne({
@@ -1203,6 +1206,21 @@ export async function createManualOrder(req, res, next) {
     // settled without printing (print: false).
     if (paid && req.body?.print !== false) {
       await printOrderReceipt(order, restaurant);
+    }
+
+    // Fast POS e-bill: WhatsApp the invoice PDF to the customer, if the cashier
+    // requested it and the restaurant has it configured. Fire-and-forget — the order
+    // is already placed, so nothing here can fail the response.
+    if (paid && req.body?.sendEbill && order.customerPhone && restaurant?.settings?.whatsapp?.ebillEnabled) {
+      try {
+        const pdf = await buildOrderInvoiceBuffer(order, restaurant, restaurant.settings?.gstRatePercent);
+        // Customer handed over their number at the counter and asked for the e-bill → record consent.
+        await setConsent(restaurantId, order.customerPhone, 'in', 'fast_pos');
+        sendEbillWhatsApp({ restaurant, customerPhone: order.customerPhone, pdfBuffer: pdf, invoiceNumber: order.orderNumber })
+          .catch((e) => console.error('[createManualOrder] e-bill whatsapp failed:', e.message));
+      } catch (e) {
+        console.error('[createManualOrder] e-bill build failed (order already placed):', e.message);
+      }
     }
 
     res.status(201).json(order);
