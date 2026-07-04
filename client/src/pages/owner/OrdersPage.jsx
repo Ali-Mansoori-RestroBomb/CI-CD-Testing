@@ -144,6 +144,52 @@ function TotalCell({ order }) {
   return <span className="text-sm font-semibold text-gray-900">₹{order.total}</span>;
 }
 
+// A dine-in table's rounds share one session (one bill). On the Orders list we show the whole
+// table as ONE row (one order number, combined items + total) — the underlying per-round orders
+// stay separate for the kitchen/KDS. Counter/delivery/room-service and internal punches are
+// never merged.
+const STATUS_RANK = { pending_approval: -1, received: 0, preparing: 1, ready: 2, out_for_delivery: 3, payment_pending: 3, served: 4, delivered: 4, cancelled: 9, rejected: 9 };
+function pickGroupStatus(rounds) {
+  const active = rounds.filter((r) => r.status !== 'cancelled' && r.status !== 'rejected');
+  const list = active.length ? active : rounds;
+  return list.reduce((min, r) => ((STATUS_RANK[r.status] ?? 5) < (STATUS_RANK[min.status] ?? 5) ? r : min), list[0]).status;
+}
+function mergeDineInBySession(orders) {
+  const groups = new Map();
+  const out = [];
+  for (const o of orders) {
+    const groupable = o.sessionId && !o.internal?.isInternal
+      && (o.orderType === 'dine_in' || o.tableType === 'dine_in' || o.tableType === 'room');
+    if (!groupable) { out.push(o); continue; }
+    const k = String(o.sessionId);
+    if (!groups.has(k)) { groups.set(k, []); out.push({ __groupKey: k }); }
+    groups.get(k).push(o);
+  }
+  return out.map((e) => {
+    if (!e.__groupKey) return e;
+    const rounds = [...groups.get(e.__groupKey)].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+    if (rounds.length === 1) return rounds[0];
+    const first = rounds[0];
+    return {
+      ...first,
+      _isGroup: true,
+      _rounds: rounds,
+      _roundCount: rounds.length,
+      items: rounds.flatMap((r) => r.items || []),
+      total: rounds.reduce((s, r) => s + (Number(r.total) || 0), 0),
+      status: pickGroupStatus(rounds),
+    };
+  });
+}
+function RoundsTag({ order }) {
+  if (!order?._isGroup) return null;
+  return (
+    <span className="ml-1.5 inline-flex items-center rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] font-bold text-gray-500">
+      {order._roundCount} rounds
+    </span>
+  );
+}
+
 function isCounterOrder(order) {
   return order.orderType === 'counter';
 }
@@ -310,6 +356,20 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       .then(() => { fetchOrders(); fetchSummary(); })
       .catch((err) => setError(err.response?.data?.error || 'Update failed'));
   };
+
+  // Advance a row's status — for a merged dine-in table this advances every round it contains.
+  const advanceOrder = (order, status) => {
+    if (order?._isGroup) {
+      Promise.all(order._rounds.map((r) => axios.patch(`/restaurants/${restaurantId}/orders/${r._id}/status`, { status })))
+        .then(() => { fetchOrders(); fetchSummary(); })
+        .catch((err) => setError(err.response?.data?.error || 'Update failed'));
+      return;
+    }
+    updateStatus(order._id, status);
+  };
+
+  // Orders list with a dine-in table's rounds merged into one row.
+  const displayOrders = useMemo(() => mergeDineInBySession(orders), [orders]);
 
   const assignRider = (orderId, riderId) => {
     if (!riderId) return;
@@ -680,7 +740,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
-                {orders.map((order) => {
+                {displayOrders.map((order) => {
                   const action = getNextAction(order);
                   return (
                     <tr key={order._id} onClick={() => setSelectedOrder(order)}
@@ -707,13 +767,13 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                         <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
                           {order.status?.replace(/_/g, ' ')}
                         </Badge>
-                        <InternalBadge order={order} />
+                        <InternalBadge order={order} /><RoundsTag order={order} />
                         <DynoSyncStatus order={order} />
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                           {action && (
-                            <button onClick={() => updateStatus(order._id, action.next)}
+                            <button onClick={() => advanceOrder(order, action.next)}
                               className="rounded-full bg-gray-900 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-gray-800">
                               {action.label}
                             </button>
@@ -758,7 +818,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
         ) : (
           /* CARD VIEW */
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {orders.map((order) => {
+            {displayOrders.map((order) => {
               const action = getNextAction(order);
               return (
                 <div key={order._id} onClick={() => setSelectedOrder(order)}
@@ -771,7 +831,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                       <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
                         {order.status?.replace(/_/g, ' ')}
                       </Badge>
-                      <InternalBadge order={order} />
+                      <InternalBadge order={order} /><RoundsTag order={order} />
                       <DynoSyncStatus order={order} />
                     </div>
                   </div>
@@ -783,7 +843,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                     <TotalCell order={order} />
                     <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
                       {action && (
-                        <button onClick={() => updateStatus(order._id, action.next)}
+                        <button onClick={() => advanceOrder(order, action.next)}
                           className="rounded-full bg-gray-900 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-gray-800">
                           {action.label}
                         </button>
