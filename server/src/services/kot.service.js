@@ -73,7 +73,9 @@ export function buildEscPosKOT(order, restaurant, opts = {}) {
   }).formatToParts(created);
   const hh = timeParts.find((p) => p.type === 'hour')?.value ?? '00';
   const mm = timeParts.find((p) => p.type === 'minute')?.value ?? '00';
-  parts.push(bufLine(`${o.orderNumber || ''}          ${hh}:${mm}`));
+  const checkNo = o.checkNumber || o.orderNumber || '';
+  const roundSuffix = o.roundSeq && o.roundSeq > 1 ? ` · Round ${o.roundSeq}` : '';
+  parts.push(bufLine(`${checkNo}${roundSuffix}          ${hh}:${mm}`));
   const meta = [];
   if (o.tableNumber != null) meta.push(`Table ${o.tableNumber}`);
   if (o.tokenNumber != null) meta.push(`Token #${o.tokenNumber}`);
