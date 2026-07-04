@@ -96,6 +96,8 @@ export default function SpotMapPage({ fullscreen = false }) {
   const [sheetItems, setSheetItems] = useState(null);  // enriched items for RunningOrderSheet
   const [billRefetchKey, setBillRefetchKey] = useState(0); // increment to re-fetch bill in-place
   const [settling, setSettling] = useState(null);       // { table } — shows SettleSheet
+  const [takeawayOrders, setTakeawayOrders] = useState([]); // unpaid counter/takeaway orders
+  const [settlingOrder, setSettlingOrder] = useState(null); // counter order — order-mode SettleSheet
   const [addSpotOpen, setAddSpotOpen] = useState(false);
   const [parkedOpen, setParkedOpen] = useState(false);
   const [resumedCart, setResumedCart] = useState(null); // cart to resume in OrderScreen
@@ -141,6 +143,28 @@ export default function SpotMapPage({ fullscreen = false }) {
 
   // Counter target used in takeaway mode (no tableId)
   const takeawayTarget = { label: 'Counter / Takeaway' };
+
+  // Unpaid takeaway/counter orders — surfaced on the spot map so they can be settled here
+  // instead of on the Orders page. Polled so newly-punched takeaways appear.
+  const fetchTakeaway = useCallback(() => {
+    if (!restaurantId) return;
+    axios.get(`/restaurants/${restaurantId}/orders`, {
+      params: { scope: 'counter', paymentStatus: 'unpaid', status: 'received,preparing,ready,served', limit: 50 },
+    })
+      .then(({ data }) => setTakeawayOrders(Array.isArray(data) ? data : (data.orders || [])))
+      .catch(() => {});
+  }, [restaurantId]);
+
+  useEffect(() => {
+    fetchTakeaway();
+    const id = setInterval(fetchTakeaway, 8000);
+    return () => clearInterval(id);
+  }, [fetchTakeaway]);
+
+  const settleTakeaway = (orderId, payment) =>
+    axios.post(`/restaurants/${restaurantId}/orders/${orderId}/settle`, payment)
+      .then(() => { setSettlingOrder(null); fetchTakeaway(); refresh(); })
+      .catch((err) => window.alert(err.response?.data?.error || 'Settle failed'));
 
   // Fetch bill items whenever the RunningOrderSheet opens for an occupied spot
   useEffect(() => {
@@ -312,6 +336,25 @@ export default function SpotMapPage({ fullscreen = false }) {
       )}
 
       <div className="flex-1 min-h-0 overflow-y-auto bg-slate-50 rounded-xl p-3">
+        {takeawayOrders.length > 0 && (
+          <div className="mb-3">
+            <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">Takeaway · {takeawayOrders.length}</p>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+              {takeawayOrders.map((o) => (
+                <button
+                  key={o._id}
+                  onClick={() => setSettlingOrder(o)}
+                  aria-label={`Settle takeaway ${o.tokenNumber ? `token ${o.tokenNumber}` : o.orderNumber}`}
+                  className="flex flex-col items-start rounded-xl border border-amber-300 bg-amber-50 p-3 text-left transition-colors hover:bg-amber-100"
+                >
+                  <span className="text-sm font-black text-amber-800">{o.tokenNumber ? `#${o.tokenNumber}` : o.orderNumber}</span>
+                  <span className="w-full truncate text-xs text-slate-600">{o.customerName || 'Walk-in'}</span>
+                  <span className="mt-1 text-sm font-bold text-slate-800">₹{Number(o.total ?? 0).toFixed(0)}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {loading ? (
           <div className="text-sm text-gray-500">Loading...</div>
         ) : (
@@ -355,6 +398,31 @@ export default function SpotMapPage({ fullscreen = false }) {
           ebillEnabled={restaurant?.settings?.whatsapp?.ebillEnabled ?? false}
           onSettled={handleSettled}
           onClose={() => { setSettling(null); refresh(); }}
+        />
+      )}
+
+      {/* SettleSheet — takeaway/counter order (order mode) */}
+      {settlingOrder && (
+        <SettleSheet
+          mode="order"
+          restaurantId={restaurantId}
+          table={{ tableId: null, tableNumber: settlingOrder.tokenNumber ? `Token #${settlingOrder.tokenNumber}` : settlingOrder.orderNumber }}
+          lineItems={(settlingOrder.items || []).map((it) => ({ name: it.name, quantity: it.quantity, price: it.price }))}
+          total={settlingOrder.total}
+          discounts={discounts}
+          charges={presetCharges}
+          upiId={upiId}
+          primaryLabel="Pay & print bill"
+          customerPhone={settlingOrder.customerPhone || undefined}
+          ebillEnabled={restaurant?.settings?.whatsapp?.ebillEnabled ?? false}
+          offers={offers}
+          onConfirm={(payment, manualDiscount, offerPayload) => {
+            const extra = offerPayload?.offerId
+              ? { offerId: offerPayload.offerId, ...(offerPayload.offerCode ? { offerCode: offerPayload.offerCode } : {}) }
+              : manualDiscount ? { manualDiscount } : {};
+            settleTakeaway(settlingOrder._id, { ...payment, ...extra });
+          }}
+          onClose={() => setSettlingOrder(null)}
         />
       )}
 
