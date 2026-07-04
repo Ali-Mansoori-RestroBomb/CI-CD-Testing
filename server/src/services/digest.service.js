@@ -34,6 +34,7 @@ export async function generateDigestForRestaurant(restaurantId) {
   const orders = await Order.find({
     restaurantId,
     status: { $in: ['served', 'delivered'] },
+    'internal.isInternal': { $ne: true },
     createdAt: { $gte: from, $lte: to },
   })
     .select('total items createdAt')

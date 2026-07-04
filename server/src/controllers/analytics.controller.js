@@ -30,6 +30,7 @@ export async function getOverview(req, res, next) {
     const filter = {
       restaurantId,
       status: { $in: ['served', 'delivered'] },
+      'internal.isInternal': { $ne: true },
     };
     if (from || to) {
       filter.createdAt = {};
@@ -87,6 +88,7 @@ export async function getRevenue(req, res, next) {
     const filter = {
       restaurantId,
       status: { $in: ['served', 'delivered'] },
+      'internal.isInternal': { $ne: true },
     };
     if (from || to) {
       filter.createdAt = {};
@@ -163,6 +165,7 @@ export async function getDishes(req, res, next) {
     const filter = {
       restaurantId,
       status: { $in: ['served', 'delivered'] },
+      'internal.isInternal': { $ne: true },
     };
     if (from || to) {
       filter.createdAt = {};
@@ -193,6 +196,7 @@ export async function getDishes(req, res, next) {
         const prevFilter = {
           restaurantId,
           status: { $in: ['served', 'delivered'] },
+          'internal.isInternal': { $ne: true },
           createdAt: { $gte: fromPrev, $lte: toPrev },
         };
         const prevOrders = await Order.find(prevFilter).select('items').lean();
@@ -217,6 +221,7 @@ export async function getCustomerSegments(req, res, next) {
     const orderFilter = {
       restaurantId,
       status: { $in: ['served', 'delivered'] },
+      'internal.isInternal': { $ne: true },
       customerId: { $exists: true, $ne: null },
     };
     if (from || to) {
@@ -283,6 +288,7 @@ export async function getSizeBreakdown(req, res, next) {
     const filter = {
       restaurantId,
       status: { $in: ['served', 'delivered'] },
+      'internal.isInternal': { $ne: true },
     };
     if (from || to) {
       filter.createdAt = {};
@@ -343,6 +349,7 @@ export async function getUpsellStats(req, res, next) {
       Order.find({
         restaurantId,
         status: { $in: ['served', 'delivered'] },
+        'internal.isInternal': { $ne: true },
         ...(hasDateRange && { createdAt: dateFilter }),
       })
         .select('items total')
@@ -446,6 +453,7 @@ export async function getDishProfitability(req, res, next) {
     const filter = {
       restaurantId,
       status: { $in: ['served', 'delivered'] },
+      'internal.isInternal': { $ne: true },
     };
     if (from || to) {
       filter.createdAt = {};
@@ -518,6 +526,7 @@ export async function getMenuMatrix(req, res, next) {
     const filter = {
       restaurantId,
       status: { $in: ['served', 'delivered'] },
+      'internal.isInternal': { $ne: true },
     };
     if (from || to) {
       filter.createdAt = {};
@@ -602,6 +611,7 @@ export async function getPurchaseSuggestions(req, res, next) {
     const orders = await Order.find({
       restaurantId,
       status: { $in: ['served', 'delivered'] },
+      'internal.isInternal': { $ne: true },
       createdAt: { $gte: thirtyDaysAgo },
     }).select('items').lean();
 
