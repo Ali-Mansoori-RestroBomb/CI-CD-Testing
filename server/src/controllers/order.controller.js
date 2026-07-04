@@ -32,6 +32,7 @@ import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
 import { deductRecipeStock, restoreRecipeStock } from '../services/inventory.service.js';
+import { computeInternalValues } from '../utils/internalPunch.js';
 import { deductPackaging, restorePackaging } from '../services/packaging.service.js';
 import { comparePassword } from '../services/auth.service.js';
 import Staff from '../models/Staff.js';
@@ -737,6 +738,17 @@ export async function createManualOrder(req, res, next) {
     const offerIdBody = req.body?.offerId || null;
     const offerCodeBody = req.body?.offerCode || null;
 
+    // Bogus / internal punch — whole order is free and NOT a sale.
+    const internalBody = req.body?.internal;
+    const isInternalPunch = internalBody?.isInternal === true;
+    if (isInternalPunch) {
+      const REASONS = ['staff_meal', 'complimentary', 'tasting', 'owner', 'remake'];
+      if (!REASONS.includes(internalBody.reason)) return res.status(400).json({ error: 'A reason is required for a bogus punch' });
+      if (!internalBody.staffId || !mongoose.Types.ObjectId.isValid(String(internalBody.staffId))) {
+        return res.status(400).json({ error: 'A staff member is required for a bogus punch' });
+      }
+    }
+
     // Mutual exclusivity: offer + other discount at the same time is disallowed.
     if ((offerIdBody || offerCodeBody) && (manualDiscountBody || (req.body?.loyaltyRedeemPoints != null && Number(req.body.loyaltyRedeemPoints) > 0))) {
       return res.status(400).json({ error: 'Only one discount can be applied' });
@@ -1002,6 +1014,7 @@ export async function createManualOrder(req, res, next) {
       subtotal,
       deliveryCharge: 0,
       total: finalTotal,
+      ...(isInternalPunch ? { total: 0, subtotal: 0, paymentMethod: null } : {}),
       charges: orderCharges,
       roundOff,
       ...(manualAppliedOffer && { appliedOffer: manualAppliedOffer }),
@@ -1019,6 +1032,21 @@ export async function createManualOrder(req, res, next) {
       orderData.tokenNumber = await getNextToken(restaurantId, tz);
     }
     const order = new Order(orderData);
+    if (isInternalPunch) {
+      const { menuValue, costValue } = await computeInternalValues(orderItems, restaurantId);
+      order.internal = {
+        isInternal: true,
+        reason: internalBody.reason,
+        staffId: internalBody.staffId,
+        staffName: String(internalBody.staffName || '').slice(0, 80),
+        menuValue, costValue,
+      };
+      order.payment = order.payment || {};
+      order.payment.status = 'paid';
+      order.payment.method = 'cash'; // enum-safe placeholder; total is 0
+      order.markModified('internal');
+      order.markModified('payment');
+    }
     await order.save();
 
     // Best-effort: bump usageCount after successful save (mirrors createOrder).
