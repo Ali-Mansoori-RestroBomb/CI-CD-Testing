@@ -175,6 +175,7 @@ function mergeDineInBySession(orders) {
       _isGroup: true,
       _rounds: rounds,
       _roundCount: rounds.length,
+      checkNumber: first.checkNumber || first.orderNumber,
       items: rounds.flatMap((r) => r.items || []),
       total: rounds.reduce((s, r) => s + (Number(r.total) || 0), 0),
       status: pickGroupStatus(rounds),
@@ -747,7 +748,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                       className="cursor-pointer transition hover:bg-gray-50/50">
                       <td className="px-4 py-3">
                         <span className="font-mono text-sm font-semibold text-gray-900">
-                          {order.orderType === 'counter' && order.tokenNumber ? `Token #${order.tokenNumber}` : `#${order.orderNumber}`}
+                          {order.orderType === 'counter' && order.tokenNumber ? `Token #${order.tokenNumber}` : `#${order.checkNumber || order.orderNumber}`}
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3">
@@ -825,7 +826,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                   className="cursor-pointer rounded-2xl bg-white p-4 shadow-sm transition hover:shadow-md">
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-sm font-semibold text-gray-900">
-                      {order.orderType === 'counter' && order.tokenNumber ? `Token #${order.tokenNumber}` : `#${order.orderNumber}`}
+                      {order.orderType === 'counter' && order.tokenNumber ? `Token #${order.tokenNumber}` : `#${order.checkNumber || order.orderNumber}`}
                     </span>
                     <div className="flex flex-col items-end gap-1">
                       <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
