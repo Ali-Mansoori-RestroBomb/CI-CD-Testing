@@ -114,6 +114,21 @@ function getNextAction(order) {
   return null;
 }
 
+const INTERNAL_REASON_LABEL = {
+  staff_meal: 'Staff meal', complimentary: 'Complimentary', tasting: 'Tasting', owner: 'Owner', remake: 'Remake',
+};
+
+function InternalBadge({ order }) {
+  if (!order?.internal?.isInternal) return null;
+  const reason = INTERNAL_REASON_LABEL[order.internal.reason] || 'Internal';
+  const staff = order.internal.staffName ? ` · ${order.internal.staffName}` : '';
+  return (
+    <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+      Internal · {reason}{staff}
+    </span>
+  );
+}
+
 function isCounterOrder(order) {
   return order.orderType === 'counter';
 }
@@ -573,6 +588,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
             { id: 'delivery', label: 'Delivery' },
             { id: 'counter', label: 'Counter' },
             { id: 'room', label: 'Room service' },
+            { id: 'internal', label: 'Internal' },
           ].map((tab) => (
             <button key={tab.id} type="button" onClick={() => setTypeTab(tab.id)}
               className={`rounded-full px-3 py-1.5 text-[13px] font-medium transition ${
@@ -676,6 +692,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                         <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
                           {order.status?.replace(/_/g, ' ')}
                         </Badge>
+                        <InternalBadge order={order} />
                         <DynoSyncStatus order={order} />
                       </td>
                       <td className="px-4 py-3">
@@ -739,6 +756,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                       <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
                         {order.status?.replace(/_/g, ' ')}
                       </Badge>
+                      <InternalBadge order={order} />
                       <DynoSyncStatus order={order} />
                     </div>
                   </div>

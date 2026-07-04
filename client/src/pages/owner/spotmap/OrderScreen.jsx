@@ -1507,7 +1507,9 @@ export default function OrderScreen({
                 {cart.length > 0 && (
                   <button
                     onClick={() => setBogusOpen(true)}
-                    className="w-full mt-2 text-[12px] font-bold text-slate-400 hover:text-slate-600 transition-colors py-1"
+                    className="w-full mt-2 border border-amber-300 bg-amber-50 text-amber-700 rounded-xl py-2.5 text-[13px] font-black hover:bg-amber-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
+                    style={{ minHeight: 44 }}
+                    aria-label="Bogus punch — internal, not a sale"
                   >
                     Bogus punch
                   </button>
@@ -1537,7 +1539,9 @@ export default function OrderScreen({
                 {cart.length > 0 && (
                   <button
                     onClick={() => setBogusOpen(true)}
-                    className="w-full mt-2 text-[12px] font-bold text-slate-400 hover:text-slate-600 transition-colors py-1"
+                    className="w-full mt-2 border border-amber-300 bg-amber-50 text-amber-700 rounded-xl py-2.5 text-[13px] font-black hover:bg-amber-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
+                    style={{ minHeight: 44 }}
+                    aria-label="Bogus punch — internal, not a sale"
                   >
                     Bogus punch
                   </button>
@@ -1795,7 +1799,9 @@ export default function OrderScreen({
                   {cart.length > 0 && (
                     <button
                       onClick={() => { setShowCartSheet(false); setBogusOpen(true); }}
-                      className="w-full mt-2 text-[12px] font-bold text-slate-400 hover:text-slate-600 transition-colors py-1"
+                      className="w-full mt-2 border border-amber-300 bg-amber-50 text-amber-700 rounded-xl py-2.5 text-[13px] font-black hover:bg-amber-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
+                      style={{ minHeight: 44 }}
+                      aria-label="Bogus punch — internal, not a sale"
                     >
                       Bogus punch
                     </button>
@@ -1825,7 +1831,9 @@ export default function OrderScreen({
                   {cart.length > 0 && (
                     <button
                       onClick={() => { setShowCartSheet(false); setBogusOpen(true); }}
-                      className="w-full mt-2 text-[12px] font-bold text-slate-400 hover:text-slate-600 transition-colors py-1"
+                      className="w-full mt-2 border border-amber-300 bg-amber-50 text-amber-700 rounded-xl py-2.5 text-[13px] font-black hover:bg-amber-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
+                      style={{ minHeight: 44 }}
+                      aria-label="Bogus punch — internal, not a sale"
                     >
                       Bogus punch
                     </button>

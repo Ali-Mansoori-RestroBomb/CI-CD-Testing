@@ -1631,6 +1631,13 @@ export async function listOrders(req, res, next) {
     } else if (scope === 'room') {
       filter.tableType = 'room';
     }
+    // Bogus/internal punches are a separate section: shown only under the Internal tab, kept out
+    // of the normal management tabs. The kitchen view (KDS) is exempt — internal punches still cook.
+    if (scope === 'internal') {
+      filter['internal.isInternal'] = true;
+    } else if (view !== 'kitchen') {
+      filter['internal.isInternal'] = { $ne: true };
+    }
     if (startDate && endDate) {
       filter.createdAt = {
         $gte: new Date(String(startDate)),
@@ -1703,8 +1710,11 @@ export async function ordersSummary(req, res, next) {
         $lte: new Date(`${String(endDate).slice(0, 10)}T23:59:59.999Z`),
       };
     }
+    // Bogus/internal punches aren't sales — count them separately and keep them out of the totals.
+    const internalMatch = { ...match, 'internal.isInternal': true };
+    match['internal.isInternal'] = { $ne: true };
 
-    const [totals, byKind, topItem] = await Promise.all([
+    const [totals, byKind, topItem, internalCount] = await Promise.all([
       Order.aggregate([
         { $match: match },
         { $group: { _id: null, count: { $sum: 1 }, revenue: { $sum: { $ifNull: ['$total', 0] } } } },
@@ -1728,10 +1738,11 @@ export async function ordersSummary(req, res, next) {
         { $sort: { qty: -1 } },
         { $limit: 1 },
       ]),
+      Order.countDocuments(internalMatch),
     ]);
 
     const t = totals[0] || { count: 0, revenue: 0 };
-    const countsByTab = { all: t.count, dine_in: 0, delivery: 0, counter: 0, room: 0 };
+    const countsByTab = { all: t.count, dine_in: 0, delivery: 0, counter: 0, room: 0, internal: internalCount };
     const revenueByTab = { dine_in: 0, delivery: 0, counter: 0, room: 0 };
     for (const b of byKind) {
       const k = b._id;
