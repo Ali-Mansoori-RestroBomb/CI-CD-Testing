@@ -203,6 +203,7 @@ export default function SettleSheet({
   lineItems,
   total: propTotal,
   primaryLabel = 'Settle & print bill',
+  ebillEnabled = false,
   onConfirm,
   // loyalty
   // { enabled, balance, redeemValuePerPoint, minRedeemPoints }
@@ -417,9 +418,17 @@ export default function SettleSheet({
 
   // ── Primary action ──────────────────────────────────────────────────────────
   const canSettle = payMode !== 'split' || splitBalanced;
+  const [ebillWantPhone, setEbillWantPhone] = useState(false);
 
-  async function handleSettle(print = true) {
+  async function handleSettle(print = true, ebill = false) {
     if (!canSettle || settling) return;
+    // E-bill needs a customer phone — reveal the customer form and prompt if missing.
+    if (ebill && !effectivePhone.trim()) {
+      setEbillWantPhone(true);
+      setShowCustForm(true);
+      setError('Add the customer’s phone number to send the e-bill.');
+      return;
+    }
     setSettling(true);
     setError('');
     try {
@@ -443,6 +452,7 @@ export default function SettleSheet({
       // "Settle" (no print) → tell the server to skip the bill receipt.
       // Default (Settle & print) sends nothing, so existing behavior is unchanged.
       if (!print) body = { ...body, print: false };
+      if (ebill) body = { ...body, sendEbill: true };
 
       if (isSession) {
         // Session mode: when an offer is selected, send offerId/offerCode directly to
@@ -803,7 +813,7 @@ export default function SettleSheet({
           )}
 
           {/* ── Customer details — collapsible add when none captured (session only) ─── */}
-          {isSession && !bill?.customerName && !bill?.customerPhone && (
+          {isSession && ((!bill?.customerName && !bill?.customerPhone) || ebillWantPhone) && (
             <div className="px-4 pt-1 pb-1">
               {!showCustForm ? (
                 <button
@@ -1079,8 +1089,8 @@ export default function SettleSheet({
 
         </div>{/* end scrollable body */}
 
-        {/* ── Sticky footer: Settle (no print) + Settle & print ──────────── */}
-        <div className="px-4 pt-2 pb-4 border-t border-gray-100 bg-white flex gap-2">
+        {/* ── Sticky footer: Settle (no print) + Settle & print + Settle & e-bill ── */}
+        <div className="px-4 pt-2 pb-4 border-t border-gray-100 bg-white flex flex-wrap gap-2">
           <button
             onClick={() => handleSettle(false)}
             disabled={settling || !canSettle}
@@ -1100,6 +1110,20 @@ export default function SettleSheet({
             <PrintIcon className="w-5 h-5" />
             {settling ? 'Settling…' : primaryLabel}
           </button>
+          {ebillEnabled && (
+            <button
+              onClick={() => handleSettle(false, true)}
+              disabled={settling || !canSettle}
+              aria-label="Settle and send e-bill on WhatsApp"
+              className="flex-1 flex items-center justify-center gap-1.5 bg-white border border-emerald-600 text-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl py-3.5 text-sm font-bold transition-colors hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
+              style={{ minHeight: 52 }}
+            >
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" className="w-4 h-4" aria-hidden="true">
+                <path d="M10 3.5a6 6 0 00-5.2 9l-.8 3 3.1-.8A6 6 0 1010 3.5z" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              {settling ? 'Settling…' : 'Settle & e-bill'}
+            </button>
+          )}
         </div>
       </div>
     </div>

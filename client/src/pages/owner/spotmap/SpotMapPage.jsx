@@ -352,6 +352,7 @@ export default function SpotMapPage({ fullscreen = false }) {
           charges={presetCharges}
           upiId={upiId}
           offers={offers}
+          ebillEnabled={restaurant?.settings?.whatsapp?.ebillEnabled ?? false}
           onSettled={handleSettled}
           onClose={() => { setSettling(null); refresh(); }}
         />

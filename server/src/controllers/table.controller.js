@@ -9,6 +9,7 @@ import { generateInvoicePdf } from '../services/invoice.service.js';
 import { sendInvoiceEmail } from '../services/email.service.js';
 import { buildEscPosSessionInvoice, queuePrintJob } from '../services/printer.service.js';
 import { sendEbillWhatsApp } from '../services/whatsapp/ebillDelivery.js';
+import { setConsent } from '../services/whatsapp/consent.service.js';
 import { isValidPhone, isValidCustomerName, normalizePhone } from '../utils/phone.js';
 import { getTableLimit, hasPlanFeature } from '../config/plans.js';
 import {
@@ -1191,7 +1192,8 @@ export async function markBillDone(req, res, next) {
     // receives is the exact same invoice (same number, same format) that prints.
     // Guarded so nothing here can break the HTTP response — settle already committed.
     const wantPrint = req.body?.print !== false; // "Settle" sends print:false; "Settle & print" omits it
-    const wantEbill = !!(restaurantRow?.settings?.whatsapp?.ebillEnabled && sessionDoc.customerPhone);
+    // E-bill is opt-in per settle — only the "Settle & e-bill" button sends sendEbill:true.
+    const wantEbill = !!(req.body?.sendEbill && restaurantRow?.settings?.whatsapp?.ebillEnabled && sessionDoc.customerPhone);
     let invoiceResult = null;
     if (wantPrint || wantEbill) {
       try {
@@ -1227,6 +1229,8 @@ export async function markBillDone(req, res, next) {
 
     // E-bill over WhatsApp (fire-and-forget) — the same tax-invoice PDF as the print.
     if (wantEbill && invoiceResult?.buffer) {
+      // Customer gave their number at settle and the cashier chose e-bill → record consent.
+      await setConsent(restaurantId, sessionDoc.customerPhone, 'in', 'settle_ebill');
       sendEbillWhatsApp({
         restaurant: { _id: restaurantId, name: restaurantName, settings: restaurantRow.settings },
         customerPhone: sessionDoc.customerPhone,
