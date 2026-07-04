@@ -11,6 +11,7 @@ import { checkAndIncrementBudget } from '../services/claudeBudget.js';
 import client, { AI_MODELS } from '../services/claudeClient.js';
 import DynoStockChange from '../models/DynoStockChange.js';
 import { getActivePriceOverrides } from '../services/offerPrice.service.js';
+import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
 
 async function enqueueStockSync(restaurant, item) {
   if (!restaurant?.integrations?.dyno?.enabled) return;
@@ -78,7 +79,19 @@ export async function listItems(req, res, next) {
           return override !== undefined ? { ...item, offerPrice: override } : item;
         });
 
-    res.json(itemsWithOfferPrice);
+    // Ordering surfaces (Fast POS / take-order via /menu/order-items) hide items outside the
+    // current service slot — same as the customer PWA. The owner menu editor (/menu/items) is
+    // left untouched so all items stay editable. If no slot is active, everything shows.
+    let finalItems = itemsWithOfferPrice;
+    if (req.originalUrl?.includes('/order-items')) {
+      const rest = await Restaurant.findById(restaurantId).select('settings.serviceSlots settings.timezone').lean();
+      const currentSlotIds = getCurrentSlotIds(rest);
+      if (currentSlotIds.length > 0) {
+        finalItems = itemsWithOfferPrice.filter((item) => currentSlotIds.some((sid) => isItemAvailableInSlot(item, sid)));
+      }
+    }
+
+    res.json(finalItems);
   } catch (err) {
     next(err);
   }
