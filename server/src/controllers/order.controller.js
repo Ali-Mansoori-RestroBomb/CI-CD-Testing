@@ -537,8 +537,9 @@ export async function createOrder(req, res, next) {
     }
 
     let sessionId = null;
+    let session = null;
     if (!isDelivery && table && !isCounter) {
-      const session = await upsertOpenSession({ restaurantId, tableId: table._id, now: new Date() });
+      session = await upsertOpenSession({ restaurantId, tableId: table._id, now: new Date() });
       sessionId = session._id;
     }
 
@@ -632,8 +633,19 @@ export async function createOrder(req, res, next) {
       const tz = settings.timezone || 'Asia/Kolkata';
       orderData.tokenNumber = await getNextToken(restaurantId, tz);
     }
+
+    // Dine-in check numbering: a later round on an open session gets a suffixed number sharing the
+    // session's check; the first round / standalone orders fall through to the base generator.
+    const roundNumbering = await reserveRoundNumbering(session);
+    if (roundNumbering) {
+      orderData.orderNumber = roundNumbering.orderNumber;
+      orderData.checkNumber = roundNumbering.checkNumber;
+      orderData.roundSeq = roundNumbering.roundSeq;
+    }
+
     const order = new Order(orderData);
     await order.save();
+    await finalizeFirstCheck(session, order); // first round → record the session's check number
 
     if (appliedOffer?.offerId) {
       Offer.updateOne({ _id: appliedOffer.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mem, Order, MenuItem, Table, TableSession, createManualOrder;
+let mem, Order, MenuItem, Table, TableSession, createManualOrder, createOrder;
 before(async () => {
   mem = await MongoMemoryServer.create();
   await mongoose.connect(mem.getUri());
@@ -12,7 +12,7 @@ before(async () => {
   ({ default: Table } = await import('../models/Table.js'));
   ({ default: TableSession } = await import('../models/TableSession.js'));
   await import('../models/Restaurant.js'); await import('../models/StockLog.js'); await import('../models/Ingredient.js');
-  ({ createManualOrder } = await import('./order.controller.js'));
+  ({ createManualOrder, createOrder } = await import('./order.controller.js'));
 });
 after(async () => { await mongoose.disconnect(); await mem.stop(); });
 beforeEach(async () => { for (const c of Object.values(mongoose.connection.collections)) await c.deleteMany({}); });
@@ -79,5 +79,47 @@ describe('createManualOrder check numbering', () => {
     const o = await Order.findOne({ restaurantId: rid, orderType: 'counter' }).lean();
     assert.match(o.orderNumber, /^ORD-\d+$/);
     assert.ok(!o.checkNumber);
+  });
+});
+
+// PWA public-order path (customer-facing, no auth) — shares the same session-based
+// check numbering as the Fast POS / manual-order path above.
+function pwaReq(rid, table, mi, overrides = {}) {
+  return {
+    body: {
+      restaurantId: String(rid),
+      tableToken: table.qrToken,
+      orderType: 'dine_in',
+      items: [{ menuItemId: String(mi._id), name: 'Tea', price: 50, quantity: 1 }],
+      ...overrides,
+    },
+    app: { get: () => null },
+  };
+}
+
+describe('createOrder (PWA) check numbering', () => {
+  it('second round on the same table via PWA → suffixed number sharing the check', async () => {
+    const { rid, table, mi } = await seed();
+
+    const res1 = mockRes();
+    await createOrder(pwaReq(rid, table, mi), res1, (e) => { if (e) throw e; });
+    assert.ok(res1.statusCode < 400, JSON.stringify(res1.body));
+
+    const res2 = mockRes();
+    await createOrder(pwaReq(rid, table, mi), res2, (e) => { if (e) throw e; });
+    assert.ok(res2.statusCode < 400, JSON.stringify(res2.body));
+
+    const orders = await Order.find({ restaurantId: rid }).sort({ createdAt: 1 }).lean();
+    assert.equal(orders.length, 2);
+    const base = orders[0].orderNumber;                 // e.g. ORD-0001
+    assert.match(base, /^ORD-\d+$/);
+    assert.ok(!orders[0].checkNumber);                  // first round → no checkNumber on the order itself
+    assert.equal(orders[1].orderNumber, `${base}-2`);   // round 2 suffixed
+    assert.equal(orders[1].checkNumber, base);
+    assert.equal(orders[1].roundSeq, 2);
+
+    const sess = await TableSession.findOne({ restaurantId: rid, tableId: table._id }).lean();
+    assert.equal(sess.checkNumber, base);
+    assert.equal(sess.roundCount, 2);
   });
 });
