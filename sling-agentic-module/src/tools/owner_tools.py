@@ -74,7 +74,11 @@ async def query_orders(
         return {"total_orders": 0, "total_revenue": 0, "avg_order_value": 0, "orders_by_group": []}
 
     rid = _parse_rid(restaurant_id)
-    match: dict = {"restaurantId": rid, "status": {"$in": ["served", "delivered"]}}
+    match: dict = {
+        "restaurantId": rid,
+        "status": {"$in": ["served", "delivered"]},
+        "internal.isInternal": {"$ne": True},
+    }
     match.update(_time_filter(time_start, time_end))
 
     if dish_name:
@@ -181,7 +185,11 @@ async def query_top_items(
         return {"items": []}
 
     rid = _parse_rid(restaurant_id)
-    match: dict = {"restaurantId": rid, "status": {"$in": ["served", "delivered"]}}
+    match: dict = {
+        "restaurantId": rid,
+        "status": {"$in": ["served", "delivered"]},
+        "internal.isInternal": {"$ne": True},
+    }
     match.update(_time_filter(time_start, time_end))
 
     coll = db["orders"]
@@ -243,6 +251,7 @@ async def query_item_performance(
         "restaurantId": rid,
         "status": {"$in": ["served", "delivered"]},
         "items.name": _dish_regex(item_name_or_id),
+        "internal.isInternal": {"$ne": True},
     }
     match.update(_time_filter(time_start, time_end))
 
@@ -296,6 +305,7 @@ async def query_item_performance(
             "status": {"$in": ["served", "delivered"]},
             "items.name": _dish_regex(item_name_or_id),
             "createdAt": {"$gte": prev_start, "$lt": start_dt},
+            "internal.isInternal": {"$ne": True},
         }
         prev_cursor = coll.find(prev_match, {"items": 1}).limit(1000)
         prev_orders = await prev_cursor.to_list(length=1000)
@@ -331,7 +341,11 @@ async def query_time_patterns(
         return {"patterns": [], "peak": None, "slowest": None}
 
     rid = _parse_rid(restaurant_id)
-    match: dict = {"restaurantId": rid, "status": {"$in": ["served", "delivered"]}}
+    match: dict = {
+        "restaurantId": rid,
+        "status": {"$in": ["served", "delivered"]},
+        "internal.isInternal": {"$ne": True},
+    }
     match.update(_time_filter(time_start, time_end))
 
     coll = db["orders"]
@@ -446,7 +460,11 @@ async def query_customers(
         return {"total_unique": 0, "new_vs_returning": {}, "top": []}
 
     rid = _parse_rid(restaurant_id)
-    match: dict = {"restaurantId": rid, "status": {"$in": ["served", "delivered"]}}
+    match: dict = {
+        "restaurantId": rid,
+        "status": {"$in": ["served", "delivered"]},
+        "internal.isInternal": {"$ne": True},
+    }
     match.update(_time_filter(time_start, time_end))
 
     coll = db["orders"]

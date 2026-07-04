@@ -7,7 +7,14 @@ async def generate_menu_insights(restaurant_id: str, mongo_db, anthropic_client)
     since = datetime.utcnow() - timedelta(days=30)
 
     pipeline = [
-        {"$match": {"restaurantId": restaurant_id, "createdAt": {"$gte": since}, "status": {"$in": ["served", "delivered"]}}},
+        {
+            "$match": {
+                "restaurantId": restaurant_id,
+                "createdAt": {"$gte": since},
+                "status": {"$in": ["served", "delivered"]},
+                "internal.isInternal": {"$ne": True},
+            }
+        },
         {"$unwind": "$items"},
         {"$group": {"_id": {"id": "$items.menuItemId", "name": "$items.name"}, "qty": {"$sum": "$items.quantity"}, "revenue": {"$sum": {"$multiply": ["$items.price", "$items.quantity"]}}}},
         {"$sort": {"qty": -1}},

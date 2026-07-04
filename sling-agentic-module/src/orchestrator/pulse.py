@@ -65,6 +65,7 @@ async def _query_orders_for_day(restaurant_id: str, day: date) -> tuple[list[dic
             "restaurantId": rid,
             "status": {"$in": ["served", "delivered"]},
             "createdAt": {"$gte": start_utc, "$lt": end_utc},
+            "internal.isInternal": {"$ne": True},
         },
         {"items": 1, "total": 1},
     )
@@ -133,6 +134,7 @@ async def _query_previous_period_revenue(restaurant_id: str, pulse_date: date) -
             "restaurantId": rid,
             "status": {"$in": ["served", "delivered"]},
             "createdAt": {"$gte": start_utc, "$lt": end_utc},
+            "internal.isInternal": {"$ne": True},
         },
         {"total": 1},
     )
@@ -175,6 +177,7 @@ async def _query_dead_hours(restaurant_id: str, pulse_date: date) -> list[str]:
                 "restaurantId": rid,
                 "createdAt": {"$gte": week_start, "$lt": end_utc},
                 "status": {"$in": ["served", "delivered"]},
+                "internal.isInternal": {"$ne": True},
             }
         },
         {"$group": {"_id": {"$hour": "$createdAt"}, "count": {"$sum": 1}}},

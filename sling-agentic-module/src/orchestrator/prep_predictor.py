@@ -66,6 +66,7 @@ async def _get_historical_orders(restaurant_id: str, weekday: int) -> list[dict]
                 "restaurantId": rid,
                 "status": {"$in": ["served", "delivered"]},
                 "createdAt": {"$gte": since},
+                "internal.isInternal": {"$ne": True},
                 "$expr": {"$eq": [{"$dayOfWeek": "$createdAt"}, mongo_dow]},
             }
         },

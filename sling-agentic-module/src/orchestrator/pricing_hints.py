@@ -7,7 +7,14 @@ async def generate_pricing_hints(restaurant_id: str, mongo_db, anthropic_client)
     since = datetime.utcnow() - timedelta(days=30)
 
     hourly_pipeline = [
-        {"$match": {"restaurantId": restaurant_id, "createdAt": {"$gte": since}, "status": {"$in": ["served", "delivered"]}}},
+        {
+            "$match": {
+                "restaurantId": restaurant_id,
+                "createdAt": {"$gte": since},
+                "status": {"$in": ["served", "delivered"]},
+                "internal.isInternal": {"$ne": True},
+            }
+        },
         {"$group": {"_id": {"$hour": "$createdAt"}, "count": {"$sum": 1}, "revenue": {"$sum": "$total"}}},
         {"$sort": {"_id": 1}},
     ]
@@ -20,7 +27,7 @@ async def generate_pricing_hints(restaurant_id: str, mongo_db, anthropic_client)
     slow_hours = [h for h in hourly if h["count"] < avg_count * 0.5]
 
     top_items_pipeline = [
-        {"$match": {"restaurantId": restaurant_id, "createdAt": {"$gte": since}}},
+        {"$match": {"restaurantId": restaurant_id, "createdAt": {"$gte": since}, "internal.isInternal": {"$ne": True}}},
         {"$unwind": "$items"},
         {"$group": {"_id": "$items.name", "qty": {"$sum": "$items.quantity"}, "revenue": {"$sum": {"$multiply": ["$items.price", "$items.quantity"]}}}},
         {"$sort": {"qty": -1}},

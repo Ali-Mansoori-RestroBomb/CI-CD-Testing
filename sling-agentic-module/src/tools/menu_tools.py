@@ -89,7 +89,14 @@ async def get_order_counts_by_item(restaurant_id: str, days: int = 30, top_n: in
 
     since = datetime.utcnow() - timedelta(days=days)
     pipeline = [
-        {"$match": {"restaurantId": rid, "status": {"$in": ["served", "delivered"]}, "createdAt": {"$gte": since}}},
+        {
+            "$match": {
+                "restaurantId": rid,
+                "status": {"$in": ["served", "delivered"]},
+                "createdAt": {"$gte": since},
+                "internal.isInternal": {"$ne": True},
+            }
+        },
         {"$unwind": "$items"},
         {"$group": {"_id": "$items.menuItemId", "count": {"$sum": "$items.quantity"}}},
         {"$sort": {"count": -1}},

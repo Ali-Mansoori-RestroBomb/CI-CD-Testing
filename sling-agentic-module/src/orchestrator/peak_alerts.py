@@ -7,7 +7,14 @@ async def generate_peak_alerts(restaurant_id: str, mongo_db, anthropic_client) -
     since = datetime.utcnow() - timedelta(days=14)
 
     hourly_pipeline = [
-        {"$match": {"restaurantId": restaurant_id, "createdAt": {"$gte": since}, "status": {"$in": ["served", "delivered"]}}},
+        {
+            "$match": {
+                "restaurantId": restaurant_id,
+                "createdAt": {"$gte": since},
+                "status": {"$in": ["served", "delivered"]},
+                "internal.isInternal": {"$ne": True},
+            }
+        },
         {"$group": {"_id": {"$hour": "$createdAt"}, "count": {"$sum": 1}}},
         {"$sort": {"count": -1}},
     ]
@@ -18,7 +25,7 @@ async def generate_peak_alerts(restaurant_id: str, mongo_db, anthropic_client) -
 
     peak = hourly[0]
     top_items_pipeline = [
-        {"$match": {"restaurantId": restaurant_id, "createdAt": {"$gte": since}}},
+        {"$match": {"restaurantId": restaurant_id, "createdAt": {"$gte": since}, "internal.isInternal": {"$ne": True}}},
         {"$unwind": "$items"},
         {"$group": {"_id": "$items.name", "qty": {"$sum": "$items.quantity"}}},
         {"$sort": {"qty": -1}},

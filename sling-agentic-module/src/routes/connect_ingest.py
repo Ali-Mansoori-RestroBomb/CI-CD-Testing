@@ -79,7 +79,7 @@ async def aggregate(req: AggregateRequest, request: Request, x_brain_internal_ke
 
     db = mongo.get_default_database()
     cursor = db["orders"].find(
-        {"dataOrigin.importId": req.importId},
+        {"dataOrigin.importId": req.importId, "internal.isInternal": {"$ne": True}},
         # Project only the fields the safe mapper reads. Belt-and-braces: even if
         # we projected everything, the mapper copies only safe fields and the
         # CanonicalOrder model would reject extras.
