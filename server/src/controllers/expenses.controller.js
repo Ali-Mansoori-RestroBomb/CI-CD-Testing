@@ -3,6 +3,8 @@ import crypto from 'crypto';
 import Expense from '../models/Expense.js';
 import ExpenseCategory from '../models/ExpenseCategory.js';
 import Restaurant from '../models/Restaurant.js';
+import Ingredient from '../models/Ingredient.js';
+import { updateIngredientStock } from '../services/stockMutator.service.js';
 import { putPublicObject } from '../services/storage.service.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
@@ -35,7 +37,32 @@ export async function createExpense(req, res, next) {
     const type = String(b.type || '');
     if (!VALID_TYPES.includes(type)) return res.status(400).json({ error: 'Invalid type' });
 
-    const amount = Number(b.amount);
+    // Optional stock-purchase lines: each is also added to inventory. Amount = sum of lines.
+    let inventoryItems = null;
+    if (Array.isArray(b.inventoryItems) && b.inventoryItems.length) {
+      if (type !== 'expense') return res.status(400).json({ error: 'Stock purchases must be type "expense"' });
+      const cleaned = [];
+      for (const it of b.inventoryItems) {
+        const q = Number(it.quantity), amt = Number(it.amount);
+        if (!it.ingredientId || !mongoose.Types.ObjectId.isValid(String(it.ingredientId)))
+          return res.status(400).json({ error: 'Each stock line needs a valid ingredient' });
+        if (!Number.isFinite(q) || q <= 0) return res.status(400).json({ error: 'Each stock line needs a quantity greater than 0' });
+        if (!Number.isFinite(amt) || amt < 0) return res.status(400).json({ error: 'Each stock line needs a valid amount' });
+        cleaned.push({ ingredientId: String(it.ingredientId), quantity: q, amount: amt });
+      }
+      const uniqIds = [...new Set(cleaned.map((c) => c.ingredientId))];
+      const ings = await Ingredient.find({ _id: { $in: uniqIds }, restaurantId }).select('name unit').lean();
+      if (ings.length !== uniqIds.length) return res.status(400).json({ error: 'One or more ingredients not found' });
+      const ingMap = new Map(ings.map((i) => [String(i._id), i]));
+      inventoryItems = cleaned.map((c) => ({
+        ingredientId: c.ingredientId, name: ingMap.get(c.ingredientId)?.name || '',
+        unit: ingMap.get(c.ingredientId)?.unit || '', quantity: c.quantity, amount: c.amount,
+      }));
+    }
+
+    const amount = inventoryItems
+      ? Math.round(inventoryItems.reduce((s, i) => s + i.amount, 0) * 100) / 100
+      : Number(b.amount);
     if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: 'amount must be greater than 0' });
     if (amount > 10_000_000) return res.status(400).json({ error: 'amount exceeds the maximum of 10000000' });
 
@@ -94,9 +121,28 @@ export async function createExpense(req, res, next) {
       approval,
       notes: b.notes || '',
       receiptUrl: b.receiptUrl || '',
+      ...(inventoryItems ? { inventoryItems } : {}),
     };
 
     const created = await Expense.create(doc);
+
+    // Stock purchase → add each ingredient to inventory (traceable to this expense) and
+    // refresh its cost. Best-effort: a stock failure must not undo the recorded cash.
+    if (inventoryItems && inventoryItems.length) {
+      try {
+        await updateIngredientStock(
+          restaurantId,
+          inventoryItems.map((i) => ({ ingredientId: i.ingredientId, delta: i.quantity })),
+          { source: 'purchase_order', referenceType: 'expense', referenceId: created._id, performedBy: req.user?.id, note: `Stock purchase (expense ${created._id})` },
+        );
+        await Ingredient.bulkWrite(inventoryItems.filter((i) => i.quantity > 0).map((i) => ({
+          updateOne: { filter: { _id: i.ingredientId, restaurantId }, update: { $set: { costPerUnit: Math.round((i.amount / i.quantity) * 100) / 100 } } },
+        })));
+      } catch (stockErr) {
+        console.error('[createExpense] stock add failed (expense already saved):', stockErr.message);
+      }
+    }
+
     res.status(201).json(created);
   } catch (err) { next(err); }
 }
@@ -167,6 +213,20 @@ export async function voidExpense(req, res, next) {
       { new: true }
     ).lean();
     if (!updated) return res.status(404).json({ error: 'Expense not found or already voided' });
+
+    // Stock purchase → reverse the stock it added (the atomic guard above means this runs once).
+    const invItems = Array.isArray(updated.inventoryItems) ? updated.inventoryItems : [];
+    if (invItems.length) {
+      try {
+        await updateIngredientStock(
+          restaurantId,
+          invItems.filter((i) => Number(i.quantity) > 0).map((i) => ({ ingredientId: i.ingredientId, delta: -Number(i.quantity) })),
+          { source: 'manual', referenceType: 'expense_void', referenceId: updated._id, performedBy: req.user?.id, note: `Reversed stock purchase (expense ${updated._id})` },
+        );
+      } catch (stockErr) {
+        console.error('[voidExpense] stock reversal failed (expense voided):', stockErr.message);
+      }
+    }
     res.json(updated);
   } catch (err) { next(err); }
 }

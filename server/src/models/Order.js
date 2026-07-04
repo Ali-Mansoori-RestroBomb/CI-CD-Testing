@@ -137,7 +137,9 @@ const OrderSchema = new Schema(
     payment: {
       method: {
         type: String,
-        enum: ['cash', 'razorpay', 'cashfree', 'phonepe', 'paytm', 'manual'],
+        // Gateway kinds (razorpay/…) + the general settle methods (cash/upi/card/online/manual)
+        // so a dine-in settle can stamp the actual tender used.
+        enum: ['cash', 'razorpay', 'cashfree', 'phonepe', 'paytm', 'manual', 'upi', 'card', 'online'],
         default: 'cash',
       },
       status: {

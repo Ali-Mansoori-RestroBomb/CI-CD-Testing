@@ -2,84 +2,88 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { lazy, Suspense, useState, useEffect } from 'react';
 import { useAuthStore } from './store/authStore.js';
 import OwnerLogin from './pages/owner/OwnerLogin.jsx';
-import ForgotPasswordPage from './pages/owner/ForgotPasswordPage.jsx';
+// Eager: login, layouts, route gates, landing — needed for first paint / to host lazy children.
 import SuperadminLogin from './pages/superadmin/SuperadminLogin.jsx';
-import OnboardingWizard from './pages/owner/OnboardingWizard.jsx';
-import QuickIdentity from './pages/owner/onboarding/QuickIdentity.jsx';
-import MenuFirst from './pages/owner/onboarding/MenuFirst.jsx';
-import Launchpad from './pages/owner/Launchpad.jsx';
-import Dashboard from './pages/owner/Dashboard.jsx';
-import MenuManager from './pages/owner/MenuManager.jsx';
-import UpsellConfig from './pages/owner/UpsellConfig.jsx';
-import MenuIntelligencePage from './pages/owner/MenuIntelligencePage.jsx';
 import OwnerLayout from './layouts/OwnerLayout.jsx';
 import ReportsLayout from './layouts/ReportsLayout.jsx';
-import ReportsGstPage from './pages/owner/ReportsGstPage.jsx';
-import ReportsPnlPage from './pages/owner/ReportsPnlPage.jsx';
-import ExpenseReportPage from './pages/owner/ExpenseReportPage.jsx';
 import SuperadminLayout from './layouts/SuperadminLayout.jsx';
-import SuperadminDashboard from './pages/superadmin/SuperadminDashboard.jsx';
-import KitchenDisplay from './pages/kitchen/KitchenDisplay.jsx';
-import CaptainQueue from './pages/captain/CaptainQueue.jsx';
-import RoomsPage from './pages/owner/RoomsPage.jsx';
-import RoomOrdersPage from './pages/owner/RoomOrdersPage.jsx';
-import ReviewsPage from './pages/owner/ReviewsPage.jsx';
-import ComplaintsPage from './pages/owner/ComplaintsPage.jsx';
-import CustomersPage from './pages/owner/CustomersPage.jsx';
-import SupportPage from './pages/owner/SupportPage.jsx';
-import RidersPage from './pages/owner/RidersPage.jsx';
-import OrdersPage from './pages/owner/OrdersPage.jsx';
-import ComplaintsQueue from './pages/superadmin/ComplaintsQueue.jsx';
-import SupportQueuePage from './pages/superadmin/SupportQueuePage.jsx';
-import AlertsPage from './pages/superadmin/AlertsPage.jsx';
-import LandingPage from './pages/LandingPage.jsx';
-import LeadsPage from './pages/superadmin/LeadsPage.jsx';
-import CreateRestaurantPage from './pages/superadmin/CreateRestaurantPage.jsx';
-import RestaurantsPage from './pages/superadmin/RestaurantsPage.jsx';
-const AnalyticsPage = lazy(() => import('./pages/owner/AnalyticsPage.jsx'));
-import MenuDoctor from './pages/owner/MenuDoctor.jsx';
-import TableMapPage from './pages/owner/TableMapPage.jsx';
-import TablesPage from './pages/owner/TablesPage.jsx';
-import TakeOrderPage from './pages/owner/TakeOrderPage.jsx';
-import StaffPage from './pages/owner/StaffPage.jsx';
-import OffersPage from './pages/owner/OffersPage.jsx';
-import ServiceSlotsPage from './pages/owner/ServiceSlotsPage.jsx';
-import MarketingPage from './pages/owner/MarketingPage.jsx';
-import InventoryPage from './pages/owner/InventoryPage.jsx';
-import AggregatorHubPage from './pages/owner/AggregatorHubPage.jsx';
-import UnifiedInventoryPage from './pages/owner/UnifiedInventoryPage.jsx';
 import InventoryRouteGate from './pages/owner/InventoryRouteGate.jsx';
-import InventoryHome from './pages/owner/inventory/InventoryHome.jsx';
-import StockTakeToday from './pages/owner/inventory/StockTakeToday.jsx';
-import AllStock from './pages/owner/inventory/AllStock.jsx';
-import Restock from './pages/owner/inventory/Restock.jsx';
-import OrderSupplies from './pages/owner/inventory/OrderSupplies.jsx';
-import RecipesMixes from './pages/owner/inventory/RecipesMixes.jsx';
-import StockLinkPage from './pages/owner/inventory/StockLinkPage.jsx';
-import InventoryReports from './pages/owner/inventory/InventoryReports.jsx';
-import LogWaste from './pages/owner/inventory/LogWaste.jsx';
-import PackagingRules from './pages/owner/inventory/PackagingRules.jsx';
-import PrepToday from './pages/owner/PrepToday.jsx';
-import ShiftReportsPage from './pages/owner/ShiftReportsPage.jsx';
-import ExpensesPage from './pages/owner/expenses/ExpensesPage.jsx';
-import SettingsPage from './pages/owner/SettingsPage.jsx';
-import SwitchGuidePage from './pages/help/SwitchGuidePage.jsx';
-import QsrPosPage from './pages/owner/QsrPosPage.jsx';
 import SpotMapRouteGate from './pages/owner/SpotMapRouteGate.jsx';
-import SpotMapPage from './pages/owner/spotmap/SpotMapPage.jsx';
-import FullScreenPos from './pages/owner/spotmap/FullScreenPos.jsx';
-import ComboTemplateManager from './pages/owner/ComboTemplateManager.jsx';
-import ConnectConsentPage from './pages/owner/connect/ConnectConsentPage.jsx';
-import ConnectImportPage from './pages/owner/connect/ConnectImportPage.jsx';
-import ConnectFirstPulsePage from './pages/owner/connect/ConnectFirstPulsePage.jsx';
-import DecisionTreeBuilder from './pages/owner/DecisionTreeBuilder.jsx';
-import ChangePasswordPage from './pages/superadmin/ChangePasswordPage.jsx';
-import AdminManagementPage from './pages/superadmin/AdminManagementPage.jsx';
-import RestaurantDetailPage from './pages/superadmin/RestaurantDetailPage.jsx';
-import PaymentsPage from './pages/superadmin/PaymentsPage.jsx';
-import RevenuePage from './pages/superadmin/RevenuePage.jsx';
-import PipelinePage from './pages/superadmin/PipelinePage.jsx';
-import DynoHealthPage from './pages/superadmin/DynoHealthPage.jsx';
+import LandingPage from './pages/LandingPage.jsx';
+
+// Lazy: every page is its own chunk so the initial bundle stays small (fast first load).
+const ForgotPasswordPage = lazy(() => import('./pages/owner/ForgotPasswordPage.jsx'));
+const OnboardingWizard = lazy(() => import('./pages/owner/OnboardingWizard.jsx'));
+const QuickIdentity = lazy(() => import('./pages/owner/onboarding/QuickIdentity.jsx'));
+const MenuFirst = lazy(() => import('./pages/owner/onboarding/MenuFirst.jsx'));
+const Launchpad = lazy(() => import('./pages/owner/Launchpad.jsx'));
+const Dashboard = lazy(() => import('./pages/owner/Dashboard.jsx'));
+const MenuManager = lazy(() => import('./pages/owner/MenuManager.jsx'));
+const UpsellConfig = lazy(() => import('./pages/owner/UpsellConfig.jsx'));
+const MenuIntelligencePage = lazy(() => import('./pages/owner/MenuIntelligencePage.jsx'));
+const ReportsGstPage = lazy(() => import('./pages/owner/ReportsGstPage.jsx'));
+const ReportsPnlPage = lazy(() => import('./pages/owner/ReportsPnlPage.jsx'));
+const ExpenseReportPage = lazy(() => import('./pages/owner/ExpenseReportPage.jsx'));
+const SuperadminDashboard = lazy(() => import('./pages/superadmin/SuperadminDashboard.jsx'));
+const KitchenDisplay = lazy(() => import('./pages/kitchen/KitchenDisplay.jsx'));
+const CaptainQueue = lazy(() => import('./pages/captain/CaptainQueue.jsx'));
+const RoomsPage = lazy(() => import('./pages/owner/RoomsPage.jsx'));
+const RoomOrdersPage = lazy(() => import('./pages/owner/RoomOrdersPage.jsx'));
+const ReviewsPage = lazy(() => import('./pages/owner/ReviewsPage.jsx'));
+const ComplaintsPage = lazy(() => import('./pages/owner/ComplaintsPage.jsx'));
+const CustomersPage = lazy(() => import('./pages/owner/CustomersPage.jsx'));
+const SupportPage = lazy(() => import('./pages/owner/SupportPage.jsx'));
+const RidersPage = lazy(() => import('./pages/owner/RidersPage.jsx'));
+const OrdersPage = lazy(() => import('./pages/owner/OrdersPage.jsx'));
+const ComplaintsQueue = lazy(() => import('./pages/superadmin/ComplaintsQueue.jsx'));
+const SupportQueuePage = lazy(() => import('./pages/superadmin/SupportQueuePage.jsx'));
+const AlertsPage = lazy(() => import('./pages/superadmin/AlertsPage.jsx'));
+const LeadsPage = lazy(() => import('./pages/superadmin/LeadsPage.jsx'));
+const CreateRestaurantPage = lazy(() => import('./pages/superadmin/CreateRestaurantPage.jsx'));
+const RestaurantsPage = lazy(() => import('./pages/superadmin/RestaurantsPage.jsx'));
+const AnalyticsPage = lazy(() => import('./pages/owner/AnalyticsPage.jsx'));
+const MenuDoctor = lazy(() => import('./pages/owner/MenuDoctor.jsx'));
+const TableMapPage = lazy(() => import('./pages/owner/TableMapPage.jsx'));
+const TablesPage = lazy(() => import('./pages/owner/TablesPage.jsx'));
+const TakeOrderPage = lazy(() => import('./pages/owner/TakeOrderPage.jsx'));
+const StaffPage = lazy(() => import('./pages/owner/StaffPage.jsx'));
+const OffersPage = lazy(() => import('./pages/owner/OffersPage.jsx'));
+const ServiceSlotsPage = lazy(() => import('./pages/owner/ServiceSlotsPage.jsx'));
+const MarketingPage = lazy(() => import('./pages/owner/MarketingPage.jsx'));
+const InventoryPage = lazy(() => import('./pages/owner/InventoryPage.jsx'));
+const AggregatorHubPage = lazy(() => import('./pages/owner/AggregatorHubPage.jsx'));
+const UnifiedInventoryPage = lazy(() => import('./pages/owner/UnifiedInventoryPage.jsx'));
+const InventoryHome = lazy(() => import('./pages/owner/inventory/InventoryHome.jsx'));
+const StockTakeToday = lazy(() => import('./pages/owner/inventory/StockTakeToday.jsx'));
+const AllStock = lazy(() => import('./pages/owner/inventory/AllStock.jsx'));
+const Restock = lazy(() => import('./pages/owner/inventory/Restock.jsx'));
+const OrderSupplies = lazy(() => import('./pages/owner/inventory/OrderSupplies.jsx'));
+const RecipesMixes = lazy(() => import('./pages/owner/inventory/RecipesMixes.jsx'));
+const StockLinkPage = lazy(() => import('./pages/owner/inventory/StockLinkPage.jsx'));
+const InventoryReports = lazy(() => import('./pages/owner/inventory/InventoryReports.jsx'));
+const LogWaste = lazy(() => import('./pages/owner/inventory/LogWaste.jsx'));
+const PackagingRules = lazy(() => import('./pages/owner/inventory/PackagingRules.jsx'));
+const PrepToday = lazy(() => import('./pages/owner/PrepToday.jsx'));
+const ShiftReportsPage = lazy(() => import('./pages/owner/ShiftReportsPage.jsx'));
+const ExpensesPage = lazy(() => import('./pages/owner/expenses/ExpensesPage.jsx'));
+const CashRegisterPage = lazy(() => import('./pages/owner/cash-register/CashRegisterPage.jsx'));
+const SettingsPage = lazy(() => import('./pages/owner/SettingsPage.jsx'));
+const SwitchGuidePage = lazy(() => import('./pages/help/SwitchGuidePage.jsx'));
+const QsrPosPage = lazy(() => import('./pages/owner/QsrPosPage.jsx'));
+const SpotMapPage = lazy(() => import('./pages/owner/spotmap/SpotMapPage.jsx'));
+const FullScreenPos = lazy(() => import('./pages/owner/spotmap/FullScreenPos.jsx'));
+const ComboTemplateManager = lazy(() => import('./pages/owner/ComboTemplateManager.jsx'));
+const ConnectConsentPage = lazy(() => import('./pages/owner/connect/ConnectConsentPage.jsx'));
+const ConnectImportPage = lazy(() => import('./pages/owner/connect/ConnectImportPage.jsx'));
+const ConnectFirstPulsePage = lazy(() => import('./pages/owner/connect/ConnectFirstPulsePage.jsx'));
+const DecisionTreeBuilder = lazy(() => import('./pages/owner/DecisionTreeBuilder.jsx'));
+const ChangePasswordPage = lazy(() => import('./pages/superadmin/ChangePasswordPage.jsx'));
+const AdminManagementPage = lazy(() => import('./pages/superadmin/AdminManagementPage.jsx'));
+const RestaurantDetailPage = lazy(() => import('./pages/superadmin/RestaurantDetailPage.jsx'));
+const PaymentsPage = lazy(() => import('./pages/superadmin/PaymentsPage.jsx'));
+const RevenuePage = lazy(() => import('./pages/superadmin/RevenuePage.jsx'));
+const PipelinePage = lazy(() => import('./pages/superadmin/PipelinePage.jsx'));
+const DynoHealthPage = lazy(() => import('./pages/superadmin/DynoHealthPage.jsx'));
 const SystemHealthPage = lazy(() => import('./pages/superadmin/SystemHealthPage.jsx'));
 const FinderInsightsPage = lazy(() => import('./pages/superadmin/FinderInsightsPage.jsx'));
 const BrainPage = lazy(() => import('./pages/owner/BrainPage.jsx'));
@@ -102,6 +106,7 @@ function App() {
 
   return (
     <BrowserRouter>
+      <Suspense fallback={<div className="flex min-h-screen items-center justify-center"><div className="h-8 w-8 animate-spin rounded-full border-b-2 border-orange-500" /></div>}>
       <Routes>
         <Route path="/landing" element={<LandingPage />} />
         <Route path="/login" element={<OwnerLogin />} />
@@ -170,6 +175,7 @@ function App() {
             <Route path="expenses" element={<ExpenseReportPage />} />
           </Route>
           <Route path="expenses" element={<ExpensesPage />} />
+          <Route path="cash-register" element={<CashRegisterPage />} />
           <Route path="onboarding" element={<OnboardingWizard />} />
           <Route path="onboarding/menu" element={<MenuFirst />} />
           <Route path="launchpad" element={<Launchpad />} />
@@ -206,6 +212,7 @@ function App() {
         </Route>
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
+      </Suspense>
     </BrowserRouter>
   );
 }

@@ -13,6 +13,12 @@ router.get(
   requireActivePlan,
   tableController.list
 );
+// Lucky-bill preview — is the NEXT settle free? (for the settle sheet to show ₹0 up-front)
+router.get(
+  '/:restaurantId/lucky-bill/next',
+  requireTableMapOrBilling,
+  tableController.luckyBillNext
+);
 // Table list feeds both the billing views (cashier) and the floor/table map (supervisor).
 router.get(
   '/:restaurantId/tables',

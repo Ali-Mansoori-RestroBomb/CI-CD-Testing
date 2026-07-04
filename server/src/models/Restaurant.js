@@ -155,6 +155,13 @@ const RestaurantSchema = new Schema(
         // default — availability stays manual unless the owner opts in from Settings.
         autoDisableOnZeroStock: { type: Boolean, default: false },
       },
+      // Lucky bill: when enabled, every Nth settled bill is auto-discounted 100% (free).
+      // `count` is a monotonic running tally; the Nth, 2Nth, … settle is the free one.
+      luckyBill: {
+        enabled: { type: Boolean, default: false },
+        everyN: { type: Number, default: 90 },
+        count: { type: Number, default: 0 },
+      },
       orderingFlow: {
         mode: { type: String, enum: ['direct', 'guided'], default: 'direct' },
         decisionTree: {

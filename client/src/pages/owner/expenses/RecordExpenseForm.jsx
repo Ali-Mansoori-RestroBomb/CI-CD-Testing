@@ -1,9 +1,12 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { createExpense, uploadReceipt } from '../../../api/expenses.js';
+import axios from '../../../api/axiosInstance.js';
+import { useAuthStore } from '../../../store/authStore.js';
 import Card from '../../../components/ui/Card.jsx';
 import Button from '../../../components/ui/Button.jsx';
 import Input from '../../../components/ui/Input.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
+import VendorPicker from './VendorPicker.jsx';
 
 const TYPES = ['expense', 'withdrawal', 'deposit'];
 const MODES = ['cash', 'upi', 'card', 'bank', 'credit'];
@@ -12,6 +15,8 @@ function todayStr() {
   return new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD (local)
 }
 
+const emptyRow = () => ({ ingredientId: '', quantity: '', amount: '' });
+
 export default function RecordExpenseForm({ restaurantId, categories, staff, defaultSpentByName, onCreated }) {
   const [type, setType] = useState('expense');
   const [amount, setAmount] = useState('');
@@ -19,6 +24,7 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
   const [categoryId, setCategoryId] = useState('');
   const [paymentMode, setPaymentMode] = useState('cash');
   const [paidTo, setPaidTo] = useState('');
+  const [supplierId, setSupplierId] = useState(null); // set when a saved vendor is picked/created
   const [spentByStaffId, setSpentByStaffId] = useState(''); // '' = the person recording (me)
   const [notes, setNotes] = useState('');
   const [file, setFile] = useState(null);
@@ -26,11 +32,32 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
+  // Stock-purchase mode: this expense also adds ingredients to inventory. Owner/manager only
+  // (they have inventory access — needed to load the ingredient list).
+  const role = useAuthStore((s) => s.user?.role);
+  const canStock = role === 'owner' || role === 'manager';
+  const [stockMode, setStockMode] = useState(false);
+  const [ingredients, setIngredients] = useState([]);
+  const [rows, setRows] = useState([emptyRow()]);
+
   // 'deposit' is just cash into the drawer — no category / vendor / spent-by.
   const isDeposit = type === 'deposit';
   const categoryKind = type === 'withdrawal' ? 'withdrawal' : 'expense';
   const visibleCategories = (categories || []).filter((c) => c.kind === categoryKind && !c.archived);
   const staffList = (staff || []).filter((s) => s.isActive !== false);
+
+  useEffect(() => {
+    if (!stockMode || !canStock || ingredients.length) return;
+    axios.get(`/restaurants/${restaurantId}/inventory/ingredients`)
+      .then(({ data }) => setIngredients(Array.isArray(data) ? data : (data.items || data.ingredients || [])))
+      .catch(() => setIngredients([]));
+  }, [stockMode, canStock, restaurantId, ingredients.length]);
+
+  const ingById = (id) => ingredients.find((i) => String(i._id) === String(id));
+  const rowsTotal = Math.round(rows.reduce((s, r) => s + (Number(r.amount) || 0), 0) * 100) / 100;
+  const setRow = (i, patch) => setRows((rs) => rs.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
+  const addRow = () => setRows((rs) => [...rs, emptyRow()]);
+  const removeRow = (i) => setRows((rs) => (rs.length > 1 ? rs.filter((_, idx) => idx !== i) : rs));
 
   const resolveSpentBy = () => {
     if (!spentByStaffId) return { staffId: null, name: (defaultSpentByName || '').trim() };
@@ -39,18 +66,58 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
   };
 
   const reset = () => {
-    setAmount(''); setPaidTo(''); setNotes(''); setFile(null); setCategoryId('');
+    setAmount(''); setPaidTo(''); setSupplierId(null); setNotes(''); setFile(null); setCategoryId('');
+    setRows([emptyRow()]);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const onTypeChange = (e) => {
     setType(e.target.value);
     setCategoryId(''); // a category from the previous kind must not carry over
+    if (e.target.value !== 'expense') setStockMode(false);
+  };
+
+  const toggleStock = (on) => {
+    setStockMode(on);
+    if (on && !categoryId) {
+      const pref = visibleCategories.find((c) => /vegetable|raw material|grocer|dairy|bread|meat/i.test(c.name));
+      if (pref) setCategoryId(String(pref._id));
+    }
   };
 
   const submit = async (e) => {
     if (e && e.preventDefault) e.preventDefault();
     setError('');
+
+    // A date-only "today" string parses as UTC midnight (05:30 IST) — before the cash
+    // drawer's open time — which would hide the entry from the live Cash Register and the
+    // saved Z-report. Send a real timestamp for today so it lands inside the open window.
+    const occAt = occurredAt === todayStr() ? new Date().toISOString() : occurredAt;
+
+    // Stock purchase: build inventory lines; amount is the sum (server authoritative).
+    if (stockMode) {
+      const items = rows
+        .map((r) => ({ ingredientId: r.ingredientId, quantity: Number(r.quantity), amount: Number(r.amount) }))
+        .filter((r) => r.ingredientId && Number.isFinite(r.quantity) && r.quantity > 0 && Number.isFinite(r.amount) && r.amount >= 0);
+      if (!items.length) { setError('Add at least one ingredient with quantity and amount'); return; }
+      if (!categoryId) { setError('Choose a category'); return; }
+      setSaving(true);
+      try {
+        let receiptUrl = '';
+        if (file) { const up = await uploadReceipt(restaurantId, file); receiptUrl = up.data?.url || ''; }
+        await createExpense(restaurantId, {
+          type: 'expense', occurredAt: occAt, paymentMode, notes: notes.trim(), receiptUrl,
+          category: categoryId, paidTo: paidTo.trim(), spentBy: resolveSpentBy(), inventoryItems: items,
+          ...(supplierId ? { supplierId } : {}),
+        });
+        reset(); setStockMode(false);
+        onCreated?.();
+      } catch (err) {
+        setError(err?.response?.data?.error || 'Could not save the entry');
+      } finally { setSaving(false); }
+      return;
+    }
+
     const amt = Number(amount);
     if (!Number.isFinite(amt) || amt <= 0) { setError('Enter an amount greater than 0'); return; }
     if (!isDeposit && !categoryId) { setError('Choose a category'); return; }
@@ -61,18 +128,12 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
         const up = await uploadReceipt(restaurantId, file);
         receiptUrl = up.data?.url || '';
       }
-      const body = {
-        type,
-        amount: amt,
-        occurredAt,
-        paymentMode,
-        notes: notes.trim(),
-        receiptUrl,
-      };
+      const body = { type, amount: amt, occurredAt: occAt, paymentMode, notes: notes.trim(), receiptUrl };
       if (!isDeposit) {
         body.category = categoryId;
         body.paidTo = paidTo.trim();
         body.spentBy = resolveSpentBy();
+        if (supplierId) body.supplierId = supplierId;
       }
       await createExpense(restaurantId, body);
       reset();
@@ -96,8 +157,19 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
           </select>
         </label>
 
-        <Input label="Amount (₹)" name="amount" type="number" min="0" step="0.01"
-          value={amount} onChange={(e) => setAmount(e.target.value)} />
+        {/* Stock-purchase toggle (owner/manager, expense only) */}
+        {type === 'expense' && canStock && (
+          <label className="flex items-center gap-2 self-end text-sm font-medium text-gray-700">
+            <input type="checkbox" checked={stockMode} onChange={(e) => toggleStock(e.target.checked)}
+              className="h-4 w-4 rounded border-gray-300" aria-label="Stock purchase (adds to inventory)" />
+            Stock purchase — also add to inventory
+          </label>
+        )}
+
+        {!stockMode && (
+          <Input label="Amount (₹)" name="amount" type="number" min="0" step="0.01"
+            value={amount} onChange={(e) => setAmount(e.target.value)} />
+        )}
 
         <Input label="Date" name="occurredAt" type="date" max={todayStr()}
           value={occurredAt} onChange={(e) => setOccurredAt(e.target.value)} />
@@ -113,6 +185,43 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
           </label>
         )}
 
+        {/* Ingredient rows — stock-purchase mode */}
+        {stockMode && (
+          <div className="sm:col-span-2 rounded-xl border border-gray-200 p-3">
+            <div className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-500">Items bought</div>
+            <div className="space-y-2">
+              {rows.map((r, i) => {
+                const ing = ingById(r.ingredientId);
+                return (
+                  <div key={i} className="flex items-center gap-2">
+                    <select aria-label={`Ingredient ${i + 1}`} value={r.ingredientId}
+                      onChange={(e) => setRow(i, { ingredientId: e.target.value })}
+                      className="min-w-0 flex-[2] rounded-lg border border-gray-200 px-2 py-2 text-sm">
+                      <option value="">Ingredient…</option>
+                      {ingredients.map((x) => <option key={x._id} value={String(x._id)}>{x.name}</option>)}
+                    </select>
+                    <div className="flex items-center gap-1">
+                      <input aria-label={`Quantity ${i + 1}`} type="number" min="0" step="0.001" placeholder="Qty"
+                        value={r.quantity} onChange={(e) => setRow(i, { quantity: e.target.value })}
+                        className="w-20 rounded-lg border border-gray-200 px-2 py-2 text-sm" />
+                      <span className="w-10 text-xs text-gray-400">{ing?.unit || ''}</span>
+                    </div>
+                    <input aria-label={`Amount ${i + 1}`} type="number" min="0" step="0.01" placeholder="₹ Amount"
+                      value={r.amount} onChange={(e) => setRow(i, { amount: e.target.value })}
+                      className="w-24 rounded-lg border border-gray-200 px-2 py-2 text-sm" />
+                    <button type="button" onClick={() => removeRow(i)} aria-label="Remove row"
+                      className="rounded-lg px-2 py-1 text-gray-400 hover:bg-gray-100 hover:text-red-500">×</button>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="mt-2 flex items-center justify-between">
+              <button type="button" onClick={addRow} className="text-sm font-semibold text-blue-600 hover:underline">+ Add item</button>
+              <div className="text-sm font-black text-gray-900">Total ₹{rowsTotal.toFixed(2)}</div>
+            </div>
+          </div>
+        )}
+
         <label className="text-sm font-medium text-gray-700">
           Payment mode
           <select aria-label="Payment mode" value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)}
@@ -122,7 +231,14 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
         </label>
 
         {!isDeposit && (
-          <Input label="Paid to" name="paidTo" value={paidTo} onChange={(e) => setPaidTo(e.target.value)} placeholder="Vendor / party" />
+          <VendorPicker
+            restaurantId={restaurantId}
+            label={stockMode ? 'Bought from' : 'Paid to'}
+            placeholder={stockMode ? 'Local market / shop' : 'Vendor / party'}
+            value={paidTo}
+            supplierId={supplierId}
+            onChange={({ name, supplierId: sid }) => { setPaidTo(name); setSupplierId(sid || null); }}
+          />
         )}
 
         {!isDeposit && (
@@ -153,7 +269,7 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
         </label>
 
         <div className="sm:col-span-2">
-          <Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save entry'}</Button>
+          <Button type="submit" disabled={saving}>{saving ? 'Saving…' : (stockMode ? 'Save & add to stock' : 'Save entry')}</Button>
         </div>
       </form>
     </Card>
