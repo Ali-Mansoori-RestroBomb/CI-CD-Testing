@@ -57,6 +57,7 @@ const ALL_FALSE = {
   brainSuggestedPar: false,
   pnl: false,
   loyaltyProgram: false,
+  whatsapp: false,
 };
 
 export const PLAN_FEATURES = {
@@ -73,6 +74,7 @@ export const PLAN_FEATURES = {
     mood: true,
     analytics: true,
     digest: true,
+    whatsapp: true,
     delivery: true,
     waitlist: true,
     groupOrder: true,
@@ -110,6 +112,7 @@ export const PLAN_FEATURES = {
     mood: true,
     analytics: true,
     digest: true,
+    whatsapp: true,
     delivery: true,
     waitlist: true,
     groupOrder: true,
@@ -147,6 +150,7 @@ export const PLAN_FEATURES = {
     mood: true,
     analytics: true,
     digest: true,
+    whatsapp: true,
     delivery: true,
     waitlist: true,
     groupOrder: true,
