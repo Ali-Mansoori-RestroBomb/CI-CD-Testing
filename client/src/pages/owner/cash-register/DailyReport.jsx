@@ -10,6 +10,8 @@ const dateStr = (d) => { try { return new Date(d).toLocaleDateString('en-IN', { 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
 // One HTML string, used both for the on-screen preview and the print window (DRY + print fidelity).
+const REASON_LABELS = { staff_meal: 'Staff meal', complimentary: 'Complimentary', tasting: 'Tasting', owner: 'Owner', remake: 'Remake' };
+
 function reportHtml(r) {
   const row = (a, b, cls = '') => `<tr class="${cls}"><td>${a}</td><td class="amt">${b}</td></tr>`;
   const expRows = (r.expenses?.groups || []).map((g) => (
@@ -18,6 +20,21 @@ function reportHtml(r) {
   )).join('');
   const puRows = (r.personalUse?.items || []).map((i) => row(esc(i.name), money(i.amount))).join('');
   const c = r.cash || {};
+  const inc = r.internal || { total: { count: 0, cost: 0, menu: 0 }, byReason: [], byStaff: [] };
+  const internalBlock = (inc.total?.count || 0) === 0 ? '' : `
+        <table>
+          <thead><tr><th colspan="2">Internal / given away (not sales)</th></tr></thead>
+          <tbody>
+            ${inc.byReason.map((x) => row(`${esc(REASON_LABELS[x.reason] || x.reason)} <span class="q">×${x.count}</span>`, `${money(x.menu)} <span class="q">(cost ${money(x.cost)})</span>`)).join('')}
+            ${row('<b>Total given away</b>', `<b>${money(inc.total.menu)}</b> <span class="q">(cost ${money(inc.total.cost)})</span>`, 'tot')}
+          </tbody>
+        </table>
+        <table>
+          <thead><tr><th colspan="2">By staff</th></tr></thead>
+          <tbody>
+            ${inc.byStaff.map((s) => row(`${esc(s.staffName)} <span class="q">×${s.count}</span>`, `${money(s.menu)} <span class="q">(cost ${money(s.cost)})</span>`)).join('') || '<tr><td colspan="2" class="empty">None</td></tr>'}
+          </tbody>
+        </table>`;
   return `
   <div class="rpt">
     <div class="hd">
@@ -40,6 +57,7 @@ function reportHtml(r) {
             ${row('<b>TOTAL P.USE</b>', `<b>${money(r.personalUse?.total)}</b>`, 'tot')}
           </tbody>
         </table>
+        ${internalBlock}
       </div>
       <div class="col">
         <table>
