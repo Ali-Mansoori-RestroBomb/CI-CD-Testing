@@ -1,5 +1,6 @@
 import { sessionManager } from './sessionManager.js';
 import { evaluateSend, DEFAULT_POLICY } from './antiBanPolicy.js';
+import { updateHealth, shouldPause } from './health.js';
 import { isOptedIn } from './consent.service.js';
 import { normalizePhone } from './phone.js';
 import WhatsappInstance from '../../models/WhatsappInstance.js';
@@ -33,7 +34,9 @@ class Gateway {
     const log = (status, reason = '') =>
       WhatsappSendLog.create({ instanceKey, restaurantId, to: normalizePhone(to), kind, status, reason });
 
-    if (!inst || inst.status !== 'connected') {
+    // 'connected' and 'cooling' both mean the socket is up; 'cooling' sends are
+    // then blocked downstream by the anti-ban health gate (reason 'cooling').
+    if (!inst || !['connected', 'cooling'].includes(inst.status)) {
       await log('blocked', 'not_connected');
       return { status: 'blocked', reason: 'not_connected' };
     }
@@ -57,12 +60,16 @@ class Gateway {
 
     await this._sleep(ev.delayMs);
     const res = await this._sender(instanceKey, jid(to), content(kind, payload));
-    await WhatsappInstance.updateOne({ instanceKey }, {
-      $set: {
-        'warmup.dailyCount': ev.nextState.dailyCount, 'warmup.dailyYmd': ev.nextState.dailyYmd,
-        'warmup.hourlyCount': ev.nextState.hourlyCount, 'warmup.hourStart': ev.nextState.hourStart,
-      },
-    });
+
+    const nextHealth = updateHealth(inst.healthScore, res.ok ? 'sent' : 'failed');
+    const patch = {
+      'warmup.dailyCount': ev.nextState.dailyCount, 'warmup.dailyYmd': ev.nextState.dailyYmd,
+      'warmup.hourlyCount': ev.nextState.hourlyCount, 'warmup.hourStart': ev.nextState.hourStart,
+      healthScore: nextHealth,
+    };
+    if (shouldPause(nextHealth)) patch.status = 'cooling';
+    await WhatsappInstance.updateOne({ instanceKey }, { $set: patch });
+
     if (res.ok) { await log('sent'); return { status: 'sent', reason: '' }; }
     await log('failed', res.error || 'send_failed');
     return { status: 'failed', reason: res.error || 'send_failed' };

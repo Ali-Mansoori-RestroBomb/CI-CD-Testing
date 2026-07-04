@@ -39,3 +39,14 @@ test('sends when connected + opted in; writes a send log and increments warmup',
   assert.equal(inst.warmup.dailyCount, 1);
   assert.equal(await WhatsappSendLog.countDocuments({ instanceKey: 'r1', status: 'sent' }), 1);
 });
+
+test('a failed send decays health and auto-pauses (cooling) past the floor', async () => {
+  await WhatsappInstance.create({ instanceKey: 'r1', restaurantId: rid, purpose: 'restaurant', status: 'connected', linkedAt: new Date(noon - 30 * 86400000), healthScore: 50 });
+  await setConsent(rid, '9876543210', 'in', 'test');
+  whatsappGateway.__setSender(async () => ({ ok: false, error: 'boom' })); // send fails
+  const r = await whatsappGateway.whatsappSend({ instanceKey: 'r1', restaurantId: rid, to: '9876543210', kind: 'text', payload: { text: 'hi' }, now: noon, rng: () => 0.5 });
+  assert.equal(r.status, 'failed');
+  const inst = await WhatsappInstance.findOne({ instanceKey: 'r1' });
+  assert.equal(inst.healthScore, 35); // 50 - 15
+  assert.equal(inst.status, 'cooling'); // below floor 40
+});

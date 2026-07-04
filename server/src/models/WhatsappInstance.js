@@ -5,7 +5,7 @@ const schema = new mongoose.Schema({
   restaurantId: { type: mongoose.Schema.Types.ObjectId, ref: 'Restaurant', default: null, index: true },
   purpose: { type: String, enum: ['platform', 'restaurant'], required: true },
   phone: { type: String, default: '' },
-  status: { type: String, enum: ['connecting', 'qr', 'connected', 'logged_out', 'banned'], default: 'connecting' },
+  status: { type: String, enum: ['connecting', 'qr', 'connected', 'cooling', 'logged_out', 'banned'], default: 'connecting' },
   linkedAt: { type: Date, default: null },
   warmup: {
     dailyCount: { type: Number, default: 0 },
