@@ -939,6 +939,16 @@ export async function createManualOrder(req, res, next) {
     }
 
     if (orderItems.length === 0) {
+      // Name the culprit when the requested items were dropped for being unavailable — the bare
+      // "No valid items" is confusing when the item looked orderable (e.g. a stale Fast POS grid).
+      if (!isInternalPunch && menuItemIds.length) {
+        const requested = await MenuItem.find({ _id: { $in: menuItemIds }, restaurantId }).select('name isAvailable').lean();
+        const off = requested.filter((m) => m.isAvailable === false).map((m) => m.name);
+        if (off.length) {
+          const plural = off.length > 1;
+          return res.status(400).json({ error: `${off.join(', ')} ${plural ? 'are' : 'is'} currently unavailable. Mark ${plural ? 'them' : 'it'} available to sell, or use a Bogus punch.` });
+        }
+      }
       return res.status(400).json({ error: 'No valid items' });
     }
 
