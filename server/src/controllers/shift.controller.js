@@ -34,6 +34,7 @@ export async function closeShift(req, res, next) {
     const orders = await Order.find({
       restaurantId,
       createdAt: { $gte: shiftStart, $lte: shiftEnd },
+      'internal.isInternal': { $ne: true },
     }).lean();
 
     let cashExpected = 0;
@@ -221,7 +222,7 @@ export async function getCurrentShift(req, res, next) {
     const to = new Date();
 
     // Orders in window (exclude cancelled) → cash sales + digital totals + sale entries.
-    const orders = await Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to } })
+    const orders = await Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, 'internal.isInternal': { $ne: true } })
       .select('total paymentMethod status orderNumber createdAt tableNumber').lean();
     let cashSales = 0, upi = 0, card = 0, online = 0, revenue = 0, count = 0;
     const saleEntries = [];
@@ -332,7 +333,7 @@ export async function getDailyReport(req, res, next) {
     const restaurant = await Restaurant.findById(rid).select('name').lean();
 
     // ---- Sales (exclude cancelled) ----
-    const orders = await Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, status: { $ne: 'cancelled' } })
+    const orders = await Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, status: { $ne: 'cancelled' }, 'internal.isInternal': { $ne: true } })
       .select('total paymentMethod source').lean();
     const dining = { total: 0, cash: 0, upi: 0, card: 0, online: 0 };
     const online = { swiggy: 0, zomato: 0 };
