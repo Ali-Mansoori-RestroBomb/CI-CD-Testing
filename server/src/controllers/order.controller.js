@@ -794,7 +794,9 @@ export async function createManualOrder(req, res, next) {
       }
     }
 
-    const isCounter = orderTypeBody === 'counter';
+    // Bogus/internal punches are standalone — route them through the counter path so they never
+    // create/join a TableSession or mark a dine-in table occupied, even when started from a table.
+    const isCounter = orderTypeBody === 'counter' || isInternalPunch;
     let table;
     if (isCounter) {
       table = await Table.findOne({ restaurantId, tableType: 'counter', isActive: true });

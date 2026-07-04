@@ -76,6 +76,33 @@ describe('createManualOrder internal punch', () => {
     assert.ok(!o.payment.amount);
   });
 
+  it('stays standalone — an internal punch from a dine-in table never occupies it', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    await mongoose.connection.collection('restaurants').insertOne({ _id: rid, name: 'X', settings: {} });
+    const Table = mongoose.model('Table');
+    const TableSession = mongoose.model('TableSession');
+    const table = await Table.create({ restaurantId: rid, tableNumber: 2, tableType: 'dine_in', isActive: true, qrToken: `t_${rid}_2` });
+    const mi = await MenuItem.create({ restaurantId: rid, name: 'Tea', price: 90, category: 'Bev', isAvailable: true });
+    const req = {
+      params: { restaurantId: String(rid) },
+      user: { restaurantId: String(rid), id: String(new mongoose.Types.ObjectId()), role: 'manager', name: 'Mgr' },
+      app: { get: () => null },
+      body: {
+        orderType: 'dine_in', tableId: String(table._id),
+        items: [{ menuItemId: String(mi._id), name: 'Tea', price: 90, quantity: 1 }],
+        internal: { isInternal: true, reason: 'complimentary', staffId: String(new mongoose.Types.ObjectId()), staffName: 'Sita' },
+      },
+    };
+    const res = mockRes();
+    await createManualOrder(req, res, (e) => { if (e) throw e; });
+    assert.ok(res.statusCode < 400, JSON.stringify(res.body));
+    const o = await Order.findOne({ restaurantId: rid, 'internal.isInternal': true }).lean();
+    assert.equal(o.orderType, 'counter');   // routed standalone, not dine_in
+    assert.ok(!o.sessionId, 'internal punch must not create/join a table session');
+    const sess = await TableSession.findOne({ restaurantId: rid, tableId: table._id });
+    assert.equal(sess, null, 'the dine-in table must stay free (no session)');
+  });
+
   it('rejects an internal punch with no reason', async () => {
     const rid = new mongoose.Types.ObjectId();
     await mongoose.connection.collection('restaurants').insertOne({ _id: rid, name: 'X', settings: {} });
