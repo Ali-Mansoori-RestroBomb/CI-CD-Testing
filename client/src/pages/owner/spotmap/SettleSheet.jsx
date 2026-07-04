@@ -422,12 +422,21 @@ export default function SettleSheet({
 
   async function handleSettle(print = true, ebill = false) {
     if (!canSettle || settling) return;
-    // E-bill needs a customer phone — reveal the customer form and prompt if missing.
-    if (ebill && !effectivePhone.trim()) {
-      setEbillWantPhone(true);
-      setShowCustForm(true);
-      setError('Add the customer’s phone number to send the e-bill.');
-      return;
+    // E-bill needs a customer phone. Session mode has an in-sheet customer form; order
+    // mode (no session) falls back to a quick prompt.
+    let ebillPhone = effectivePhone.trim();
+    if (ebill && !ebillPhone) {
+      if (isSession) {
+        setEbillWantPhone(true);
+        setShowCustForm(true);
+        setError('Add the customer’s phone number to send the e-bill.');
+        return;
+      }
+      ebillPhone = (window.prompt('Enter the customer’s WhatsApp number for the e-bill:') || '').trim();
+      if (!isValidPhone(ebillPhone)) {
+        setError('A valid mobile number is required for the e-bill.');
+        return;
+      }
     }
     setSettling(true);
     setError('');
@@ -452,7 +461,9 @@ export default function SettleSheet({
       // "Settle" (no print) → tell the server to skip the bill receipt.
       // Default (Settle & print) sends nothing, so existing behavior is unchanged.
       if (!print) body = { ...body, print: false };
-      if (ebill) body = { ...body, sendEbill: true };
+      // Session mode reads the phone from the session (set via the customer form);
+      // order mode passes the prompted phone through explicitly.
+      if (ebill) body = { ...body, sendEbill: true, ...(isSession ? {} : { customerPhone: ebillPhone }) };
 
       if (isSession) {
         // Session mode: when an offer is selected, send offerId/offerCode directly to

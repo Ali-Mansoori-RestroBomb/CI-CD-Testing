@@ -858,6 +858,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           primaryLabel="Pay & print bill"
           loyalty={settleSheetLoyalty || undefined}
           customerPhone={settleSheetOrder.customerPhone || undefined}
+          ebillEnabled={restaurant?.settings?.whatsapp?.ebillEnabled ?? false}
           offers={restaurant?.offers || []}
           onConfirm={(payment, manualDiscount, offerPayload) => {
             const extra = offerPayload?.offerId

@@ -2824,6 +2824,21 @@ export async function settleCounterOrder(req, res, next) {
     // Print the bill receipt unless the caller settled without printing (print: false).
     if (req.body?.print !== false) await printOrderReceipt(order, restaurant);
 
+    // Fast POS e-bill on settle (Orders page): WhatsApp the invoice PDF, if requested +
+    // configured. Fire-and-forget — the order is already settled.
+    const ebillPhone = order.customerPhone || (req.body?.customerPhone ? String(req.body.customerPhone).trim() : '');
+    if (req.body?.sendEbill && ebillPhone && restaurant?.settings?.whatsapp?.ebillEnabled) {
+      try {
+        if (!order.customerPhone) order.customerPhone = ebillPhone; // in-memory, for the PDF header
+        const pdf = await buildOrderInvoiceBuffer(order, restaurant, restaurant.settings?.gstRatePercent);
+        await setConsent(restaurantId, ebillPhone, 'in', 'orders_settle');
+        sendEbillWhatsApp({ restaurant, customerPhone: ebillPhone, pdfBuffer: pdf, invoiceNumber: order.orderNumber })
+          .catch((e) => console.error('[settleCounterOrder] e-bill whatsapp failed:', e.message));
+      } catch (e) {
+        console.error('[settleCounterOrder] e-bill build failed (order already settled):', e.message);
+      }
+    }
+
     return res.status(200).json(order);
   } catch (err) {
     next(err);
