@@ -8,6 +8,7 @@ import { generateTableToken, getQrUrlForToken, generateQRPdf, generateSingleTabl
 import { generateInvoicePdf } from '../services/invoice.service.js';
 import { sendInvoiceEmail } from '../services/email.service.js';
 import { buildEscPosSessionInvoice, queuePrintJob } from '../services/printer.service.js';
+import { sendEbillWhatsApp } from '../services/whatsapp/ebillDelivery.js';
 import { isValidPhone, isValidCustomerName, normalizePhone } from '../utils/phone.js';
 import { getTableLimit, hasPlanFeature } from '../config/plans.js';
 import {
@@ -1213,6 +1214,24 @@ export async function markBillDone(req, res, next) {
       } catch (printErr) {
         console.error('[markBillDone] auto-print failed (settle already committed):', printErr.message);
       }
+    }
+
+    // E-bill over WhatsApp (fire-and-forget; settle already committed). Non-allocating
+    // build so it never consumes a new invoice number (the printed bill owns that).
+    try {
+      if (restaurantRow?.settings?.whatsapp?.ebillEnabled && sessionDoc.customerPhone) {
+        const ebillResult = await buildInvoiceBuffer(restaurantId, String(table._id), null, String(sessionDoc._id), { allocateInvoiceNumber: false });
+        if (ebillResult?.buffer) {
+          sendEbillWhatsApp({
+            restaurant: { _id: restaurantId, name: restaurantName, settings: restaurantRow.settings },
+            customerPhone: sessionDoc.customerPhone,
+            pdfBuffer: ebillResult.buffer,
+            invoiceNumber: ebillResult.invoiceNumber,
+          }).catch((e) => console.error('[markBillDone] e-bill whatsapp failed:', e.message));
+        }
+      }
+    } catch (ebillErr) {
+      console.error('[markBillDone] e-bill build failed (settle already committed):', ebillErr.message);
     }
 
     res.json({ success: true, session: sessionDoc, grandTotal, luckyBill: luckyBillHit, message: luckyBillHit ? 'Lucky bill — this one is FREE!' : 'Bill marked paid; table is free.' });
