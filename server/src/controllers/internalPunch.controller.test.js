@@ -49,6 +49,33 @@ describe('createManualOrder internal punch', () => {
     assert.equal(o.payment.status, 'paid');
   });
 
+  it('ignores paymentMethod sent alongside an internal punch — stays free', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    await mongoose.connection.collection('restaurants').insertOne({ _id: rid, name: 'X', settings: {} });
+    const mi = await MenuItem.create({ restaurantId: rid, name: 'Tea', price: 90, category: 'Bev', isAvailable: true });
+    await Recipe.create({ restaurantId: rid, menuItemId: mi._id, calculatedCost: 40, ingredients: [] });
+    const staffId = new mongoose.Types.ObjectId();
+    const req = {
+      params: { restaurantId: String(rid) },
+      user: { restaurantId: String(rid), id: String(new mongoose.Types.ObjectId()), role: 'manager', name: 'Mgr' },
+      app: { get: () => null },
+      body: {
+        orderType: 'counter',
+        items: [{ menuItemId: String(mi._id), name: 'Tea', price: 90, quantity: 2 }],
+        internal: { isInternal: true, reason: 'staff_meal', staffId: String(staffId), staffName: 'Ramesh' },
+        paymentMethod: 'cash',
+      },
+    };
+    const res = mockRes();
+    await createManualOrder(req, res, (e) => { if (e) throw e; });
+    assert.ok(res.statusCode < 400, JSON.stringify(res.body));
+    const o = await Order.findOne({ restaurantId: rid }).lean();
+    assert.equal(o.total, 0);
+    assert.equal(o.paymentMethod, null);
+    assert.equal(o.payment.status, 'paid');
+    assert.ok(!o.payment.amount);
+  });
+
   it('rejects an internal punch with no reason', async () => {
     const rid = new mongoose.Types.ObjectId();
     await mongoose.connection.collection('restaurants').insertOne({ _id: rid, name: 'X', settings: {} });

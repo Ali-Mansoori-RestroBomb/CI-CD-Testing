@@ -732,11 +732,11 @@ export async function createManualOrder(req, res, next) {
 
     // Pay-&-punch inputs
     const skipKot = Boolean(req.body?.skipKot);
-    const paymentMethodBody = req.body?.paymentMethod || null;
-    const paymentSplitsBody = req.body?.paymentSplits || null;
-    const manualDiscountBody = req.body?.manualDiscount || null;
-    const offerIdBody = req.body?.offerId || null;
-    const offerCodeBody = req.body?.offerCode || null;
+    let paymentMethodBody = req.body?.paymentMethod || null;
+    let paymentSplitsBody = req.body?.paymentSplits || null;
+    let manualDiscountBody = req.body?.manualDiscount || null;
+    let offerIdBody = req.body?.offerId || null;
+    let offerCodeBody = req.body?.offerCode || null;
 
     // Bogus / internal punch — whole order is free and NOT a sale.
     const internalBody = req.body?.internal;
@@ -747,6 +747,14 @@ export async function createManualOrder(req, res, next) {
       if (!internalBody.staffId || !mongoose.Types.ObjectId.isValid(String(internalBody.staffId))) {
         return res.status(400).json({ error: 'A staff member is required for a bogus punch' });
       }
+      // Internal punches are always free and already marked paid — make any
+      // payment/offer/discount inputs the caller sent inert so the pay-&-punch
+      // and offer-resolution blocks below never re-monetize the order.
+      paymentMethodBody = null;
+      paymentSplitsBody = null;
+      manualDiscountBody = null;
+      offerIdBody = null;
+      offerCodeBody = null;
     }
 
     // Mutual exclusivity: offer + other discount at the same time is disallowed.
