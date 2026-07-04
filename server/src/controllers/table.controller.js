@@ -1186,52 +1186,53 @@ export async function markBillDone(req, res, next) {
       io.of('/customer').to(`table:${restaurantId}:${table._id}`).emit('session:closed', { restaurantName });
     }
 
-    // Auto-print the bill on settle — UNLESS the client sent print:false (the plain
-    // "Settle" button; "Settle & print bill" omits it). Guarded in try/catch so a print
-    // failure never breaks the HTTP response — settle has already committed here.
-    if (req.body?.print !== false) {
+    // Build the tax invoice PDF ONCE (allocates the real invoice number) and reuse it
+    // for BOTH the thermal print and the WhatsApp e-bill — so the e-bill the customer
+    // receives is the exact same invoice (same number, same format) that prints.
+    // Guarded so nothing here can break the HTTP response — settle already committed.
+    const wantPrint = req.body?.print !== false; // "Settle" sends print:false; "Settle & print" omits it
+    const wantEbill = !!(restaurantRow?.settings?.whatsapp?.ebillEnabled && sessionDoc.customerPhone);
+    let invoiceResult = null;
+    if (wantPrint || wantEbill) {
       try {
-        const printResult = await buildInvoiceBuffer(restaurantId, String(table._id), null, String(sessionDoc._id), {});
-        if (printResult) {
-          const printSettings = printResult.restaurant?.settings || {};
-          if (printSettings.printerType && printSettings.printerType !== 'none') {
-            const escBuf = buildEscPosSessionInvoice({
-              restaurant: printResult.restaurant,
-              table: printResult.table,
-              orders: printResult.orders,
-              gstBreakdown: printResult.gstBreakdown,
-              invoiceNumber: printResult.invoiceNumber,
-              paymentInfo: printResult.paymentInfo,
-              billSummary: printResult.billSummary,
-            });
-            await queuePrintJob(restaurantId, escBuf, {
-              type: 'invoice',
-              printerKey: 'bill',
-              label: `Invoice #${printResult.invoiceNumber} (settle)`,
-            });
-          }
+        invoiceResult = await buildInvoiceBuffer(restaurantId, String(table._id), null, String(sessionDoc._id), {});
+      } catch (invErr) {
+        console.error('[markBillDone] invoice build failed (settle already committed):', invErr.message);
+      }
+    }
+
+    if (wantPrint && invoiceResult) {
+      try {
+        const printSettings = invoiceResult.restaurant?.settings || {};
+        if (printSettings.printerType && printSettings.printerType !== 'none') {
+          const escBuf = buildEscPosSessionInvoice({
+            restaurant: invoiceResult.restaurant,
+            table: invoiceResult.table,
+            orders: invoiceResult.orders,
+            gstBreakdown: invoiceResult.gstBreakdown,
+            invoiceNumber: invoiceResult.invoiceNumber,
+            paymentInfo: invoiceResult.paymentInfo,
+            billSummary: invoiceResult.billSummary,
+          });
+          await queuePrintJob(restaurantId, escBuf, {
+            type: 'invoice',
+            printerKey: 'bill',
+            label: `Invoice #${invoiceResult.invoiceNumber} (settle)`,
+          });
         }
       } catch (printErr) {
         console.error('[markBillDone] auto-print failed (settle already committed):', printErr.message);
       }
     }
 
-    // E-bill over WhatsApp (fire-and-forget; settle already committed). Non-allocating
-    // build so it never consumes a new invoice number (the printed bill owns that).
-    try {
-      if (restaurantRow?.settings?.whatsapp?.ebillEnabled && sessionDoc.customerPhone) {
-        const ebillResult = await buildInvoiceBuffer(restaurantId, String(table._id), null, String(sessionDoc._id), { allocateInvoiceNumber: false });
-        if (ebillResult?.buffer) {
-          sendEbillWhatsApp({
-            restaurant: { _id: restaurantId, name: restaurantName, settings: restaurantRow.settings },
-            customerPhone: sessionDoc.customerPhone,
-            pdfBuffer: ebillResult.buffer,
-            invoiceNumber: ebillResult.invoiceNumber,
-          }).catch((e) => console.error('[markBillDone] e-bill whatsapp failed:', e.message));
-        }
-      }
-    } catch (ebillErr) {
-      console.error('[markBillDone] e-bill build failed (settle already committed):', ebillErr.message);
+    // E-bill over WhatsApp (fire-and-forget) — the same tax-invoice PDF as the print.
+    if (wantEbill && invoiceResult?.buffer) {
+      sendEbillWhatsApp({
+        restaurant: { _id: restaurantId, name: restaurantName, settings: restaurantRow.settings },
+        customerPhone: sessionDoc.customerPhone,
+        pdfBuffer: invoiceResult.buffer,
+        invoiceNumber: invoiceResult.invoiceNumber,
+      }).catch((e) => console.error('[markBillDone] e-bill whatsapp failed:', e.message));
     }
 
     res.json({ success: true, session: sessionDoc, grandTotal, luckyBill: luckyBillHit, message: luckyBillHit ? 'Lucky bill — this one is FREE!' : 'Bill marked paid; table is free.' });
