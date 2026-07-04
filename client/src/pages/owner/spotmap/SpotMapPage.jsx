@@ -16,6 +16,7 @@ import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { useSpotMapData, flattenBillOrders } from './useSpotMapData.js';
+import { useSocket } from '../../../hooks/useSocket.js';
 import { useParkedCarts } from './useParkedCarts.js';
 import SpotGrid from './SpotGrid.jsx';
 import OrderScreen from './OrderScreen.jsx';
@@ -88,6 +89,16 @@ export default function SpotMapPage({ fullscreen = false }) {
   const upiId = restaurant?.paymentConfig?.upiId || null;
 
   const { tables, menu, favorites, offers, loading, refresh } = useSpotMapData(restaurantId);
+
+  // Live availability: when any item is flipped available/unavailable (toggle, stock, aggregator),
+  // re-fetch the menu so the Fast POS grid greys/ungreys it immediately — no stale, no hard-refresh.
+  const socket = useSocket();
+  useEffect(() => {
+    if (!socket) return;
+    const onAvail = () => refresh();
+    socket.on('menu:availability_changed', onAvail);
+    return () => { socket.off('menu:availability_changed', onAvail); };
+  }, [socket, refresh]);
   const { parked, park, resume, remove } = useParkedCarts(restaurantId);
 
   // Screen state
