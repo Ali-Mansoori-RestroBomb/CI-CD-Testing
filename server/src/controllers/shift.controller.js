@@ -386,6 +386,31 @@ export async function getDailyReport(req, res, next) {
     const cashInHand = Math.round((openingFloat + cashSales - discounts + depositTotal - expenseTotal - personalTotal) * 100) / 100;
     const counted = shift.status === 'closed' ? (shift.paymentSummary?.cash?.actual ?? null) : null;
 
+    // Internal / given-away (bogus punches) in the window — by reason and by staff.
+    const internalOrders = await Order.find({
+      restaurantId: rid, createdAt: { $gte: from, $lte: to }, status: { $ne: 'cancelled' }, 'internal.isInternal': true,
+    }).select('internal').lean();
+    const reasonMap = new Map();
+    const staffMap = new Map();
+    let intCount = 0, intCost = 0, intMenu = 0;
+    for (const o of internalOrders) {
+      const i = o.internal || {};
+      const cost = Number(i.costValue) || 0, menu = Number(i.menuValue) || 0;
+      intCount += 1; intCost += cost; intMenu += menu;
+      const rk = i.reason || 'other';
+      const r = reasonMap.get(rk) || { reason: rk, count: 0, cost: 0, menu: 0 };
+      r.count += 1; r.cost += cost; r.menu += menu; reasonMap.set(rk, r);
+      const sk = i.staffId ? String(i.staffId) : 'unknown';
+      const s = staffMap.get(sk) || { staffId: sk, staffName: i.staffName || 'Unknown', count: 0, cost: 0, menu: 0 };
+      s.count += 1; s.cost += cost; s.menu += menu; staffMap.set(sk, s);
+    }
+    const round2 = (n) => Math.round(n * 100) / 100;
+    const internal = {
+      total: { count: intCount, cost: round2(intCost), menu: round2(intMenu) },
+      byReason: [...reasonMap.values()].map((r) => ({ ...r, cost: round2(r.cost), menu: round2(r.menu) })).sort((a, b) => b.menu - a.menu),
+      byStaff: [...staffMap.values()].map((s) => ({ ...s, cost: round2(s.cost), menu: round2(s.menu) })).sort((a, b) => b.menu - a.menu),
+    };
+
     res.json({
       hasData: true,
       restaurantName: restaurant?.name || '',
@@ -398,6 +423,7 @@ export async function getDailyReport(req, res, next) {
       personalUse: { items: personalUse, total: personalTotal },
       deposits: depositTotal,
       discounts,
+      internal,
       cash: {
         openingFloat, cashSales, discounts, deposits: depositTotal, expenses: expenseTotal, personalUse: personalTotal,
         cashInHand, cashInDrawer: counted, variance: counted != null ? Math.round((counted - cashInHand) * 100) / 100 : null,
