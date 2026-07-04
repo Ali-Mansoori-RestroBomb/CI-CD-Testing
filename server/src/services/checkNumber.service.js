@@ -1,0 +1,30 @@
+import TableSession from '../models/TableSession.js';
+
+/**
+ * Reserve a numbering slot for a punch on a table session.
+ * Returns null for the FIRST round (no checkNumber yet) or when there is no session —
+ * the caller then creates a normal base order (pre-save assigns ORD-N; checkNumber left null).
+ * For a later round, atomically bumps roundCount and returns the suffixed order number.
+ */
+export async function reserveRoundNumbering(session) {
+  if (!session || !session.checkNumber) return null;
+  const updated = await TableSession.findOneAndUpdate(
+    { _id: session._id },
+    { $inc: { roundCount: 1 } },
+    { new: true },
+  ).lean();
+  const roundSeq = updated.roundCount;
+  return { orderNumber: `${updated.checkNumber}-${roundSeq}`, checkNumber: updated.checkNumber, roundSeq };
+}
+
+/**
+ * After a base (first-round) order saves, stamp its number onto the session as the check number.
+ * No-op for standalone orders (no session) or a session that already has a check number.
+ */
+export async function finalizeFirstCheck(session, order) {
+  if (!session || session.checkNumber || !order?.orderNumber) return;
+  await TableSession.updateOne(
+    { _id: session._id, checkNumber: null },
+    { $set: { checkNumber: order.orderNumber, roundCount: 1 } },
+  );
+}
