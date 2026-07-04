@@ -73,6 +73,10 @@ const OrderSchema = new Schema(
   {
     restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
     orderNumber: { type: String },
+    // Dine-in check numbering: a table's bill number (one per session). Null on standalone
+    // orders → reads fall back to orderNumber. Later rounds set it to the session's base number.
+    checkNumber: { type: String, index: true },
+    roundSeq: { type: Number, default: 1 }, // 1 = first round / standalone; 2,3… = later rounds
     tokenNumber: { type: Number },
     orderType: { type: String, enum: ['dine_in', 'delivery', 'counter'], required: true },
     tableId: { type: Schema.Types.ObjectId, ref: 'Table' },
