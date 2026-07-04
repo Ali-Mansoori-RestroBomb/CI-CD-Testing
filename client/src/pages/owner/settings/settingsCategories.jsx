@@ -45,6 +45,7 @@ import KitchenAbsorbedSection from './sections/KitchenAbsorbedSection.jsx';
 import BrowserPushSection from './sections/BrowserPushSection.jsx';
 import ActiveSessionsSection from './sections/ActiveSessionsSection.jsx';
 import CurrentPlanSection from './sections/CurrentPlanSection.jsx';
+import WhatsappSection from './sections/WhatsappSection.jsx';
 
 // ---------------------------------------------------------------------------
 // Inline SVG icons — 20×20 viewBox, 1.5 stroke-width, currentColor, no fill.
@@ -219,6 +220,24 @@ const IconAccount = (
 // ---------------------------------------------------------------------------
 // Category registry
 // ---------------------------------------------------------------------------
+
+const IconWhatsapp = (
+  <svg
+    viewBox="0 0 20 20"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    width="20"
+    height="20"
+    aria-hidden="true"
+  >
+    {/* Chat bubble with tail */}
+    <path d="M10 3.5 a6 6 0 00-5.2 9l-.8 3 3.1-.8 A6 6 0 1010 3.5z" />
+    <path d="M7.5 8.5 c0 2.5 2 4.5 4.5 4.5 M7.5 8.5 c.3-.6.9-.7 1.3-.3 l.6.7-.7.9 c.4.6 1 .9 1.5 1" />
+  </svg>
+);
 
 export const SETTINGS_CATEGORIES = [
   // ── 1. General ────────────────────────────────────────────────────────────
@@ -583,6 +602,21 @@ export const SETTINGS_CATEGORIES = [
         label: 'Active sessions & devices',
         render: ({ restaurant }) => (
           <ActiveSessionsSection restaurant={restaurant} />
+        ),
+      },
+    ],
+  },
+  {
+    id: 'whatsapp',
+    label: 'WhatsApp',
+    icon: IconWhatsapp,
+    gate: (r) => hasPlanFeature(r, 'whatsapp'),
+    sections: [
+      {
+        id: 'whatsapp',
+        label: 'WhatsApp connection & e-bill',
+        render: ({ restaurant, refetch, notify }) => (
+          <WhatsappSection restaurant={restaurant} refetch={refetch} notify={notify} />
         ),
       },
     ],

@@ -16,6 +16,7 @@ import {
 } from './moodPresets.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { sendWhatsApp } from './whatsapp.service.js';
+import { deliverPulse } from './whatsapp/pulseDelivery.js';
 import { sendPushForOrder, getOrderPushContext } from './push.service.js';
 import { buildCooccurrenceMap, shouldBuildForRestaurant } from './cooccurrence.service.js';
 import { enrichOrderPayloadWithQueuePosition } from './queuePosition.service.js';
@@ -577,7 +578,7 @@ export function startDailyPulseCron() {
             const pulse = await brain.pulse(r._id.toString(), ymd);
             if (!pulse || !pulse.order_count) continue;
             const msg = formatPulseWhatsApp(r.name, pulse);
-            await sendWhatsApp(r.owner.phone, msg);
+            await deliverPulse(r, msg);
           } catch (e) {
             console.error(`[pulse] whatsapp failed for ${r._id}:`, e.message);
           }

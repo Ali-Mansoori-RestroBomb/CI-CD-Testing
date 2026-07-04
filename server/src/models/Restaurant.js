@@ -131,6 +131,10 @@ const RestaurantSchema = new Schema(
       },
       businessDayStart: { type: String, default: '00:00' },
       whatsappOrderAlerts: { type: Boolean, default: false },
+      whatsapp: {
+        ebillEnabled: { type: Boolean, default: false },
+        pulseEnabled: { type: Boolean, default: false },
+      },
       kitchen: {
         railModeEnabled: { type: Boolean, default: false },
         cafeMode: { type: Boolean, default: false },
@@ -438,6 +442,9 @@ const RestaurantSchema = new Schema(
           lastPolledAt: { type: Date },
           lastWebhookAt: { type: Date },
         },
+      },
+      whatsapp: {
+        instanceKey: { type: String, default: '' },
       },
     },
     ownerLastLoginAt: { type: Date },

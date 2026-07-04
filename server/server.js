@@ -10,6 +10,7 @@ import http from 'http';
 import mongoose from 'mongoose';
 import { Server } from 'socket.io';
 import connectDB from './src/config/db.js';
+import { bootWhatsapp } from './src/services/whatsapp/boot.js';
 import app from './src/app.js';
 import { attachOrderSocket } from './src/sockets/order.socket.js';
 import { attachFinderSocket } from './src/sockets/finder.socket.js';
@@ -98,6 +99,9 @@ connectDB().then(() => {
     startManualAvailabilityExpiryCron();
     startOrphanRecipeCleanupCron();
     startNotificationCron(io);
+    // Reconnect previously-linked WhatsApp numbers (staggered, non-blocking). Only the
+    // primary worker owns the in-process Baileys sessions — same gating as the crons.
+    bootWhatsapp().catch((e) => console.error('[whatsapp] boot reconnect failed:', e.message));
   }
   server.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
