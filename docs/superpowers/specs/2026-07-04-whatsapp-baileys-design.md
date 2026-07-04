@@ -48,9 +48,10 @@ Chosen mechanism: an **open-source, in-process [Baileys](https://github.com/Whis
 ```
 
 Key properties:
-- **In-process** (no HTTP hop, no extra service). Each Baileys socket's errors are caught at the socket boundary and **never propagate to crash the API** (robust per-socket error isolation). The module is structured behind a clean interface so it can later be extracted into a separate PM2 worker if isolation is needed at scale (noted, not built).
-- **Sender abstraction** is the single choke point every caller uses; transport (Baileys now / official Graph later) is chosen per-number, invisible to callers.
-- **Auth-state in Mongo** (not files) so sessions survive restarts and work in one place.
+- **In-process for v1** (no HTTP hop, no extra service). Each Baileys socket's errors are caught at the socket boundary and **never propagate to crash the API** (robust per-socket error isolation).
+- **Extraction-ready by construction (hard requirement).** The whole module sits behind a single **process-agnostic facade** — `whatsappGateway` — whose methods (`linkNumber`, `getStatus`, `unlink`, `whatsappSend`, and an event subscription) are shaped **as if they were remote calls** (async, serializable args/returns, no shared in-memory objects leaking to callers). In v1 the facade is a direct in-process call; extracting Baileys to its own PM2 worker (or its own VM) later = swapping the facade's internals for a thin local transport (HTTP/IPC/queue) **with zero caller changes and no schema changes** (auth-state already lives in shared Mongo). No caller ever imports Baileys or a socket directly — only `whatsappGateway`. This is the migration path the pilot scale (§8) may force.
+- **Sender abstraction** (`whatsappSend`) is the single choke point every caller uses; transport (Baileys now / official Graph later) is chosen per-number, invisible to callers. It composes *under* the gateway facade so both the transport swap (Baileys↔official) and the process swap (in-process↔worker) are independent and caller-invisible.
+- **Auth-state in Mongo** (not files) so sessions survive restarts, are shared across in-process/worker deployments, and work in one place.
 
 ## 4. Components & Files
 
@@ -120,11 +121,15 @@ A deterministic, observable policy layer every send passes through. **Precision 
 
 **Observability:** `WhatsappSendLog` + per-number counters power an ops view (sends, delivery ratio, health, state) and alerting. Kill-switches: global + per-number pause.
 
-## 8. Ops / Infra (4 GB box)
+## 8. Ops / Infra (4 GB box, ~26 concurrent sessions)
 
-- **No new services** — Baileys runs in the existing Node process. Footprint ≈ **tens of MB per linked session** (auth-state in Mongo, not RAM-resident chats). A handful of pilot restaurants ≈ ~100–300 MB total — fits alongside the current Node + brain.
-- **Resilience:** per-socket error boundaries; module extractable into a dedicated PM2 worker later if session load or crash-isolation demands it (interface designed for this; not built in v1).
-- Verify headroom with `free -h` before pilot; document per-session RAM and the max recommended concurrent sessions for 4 GB.
+**Pilot scale: 20–25 restaurants** → ~**25 restaurant sessions + 1 platform (our-number) session ≈ 26 concurrent Baileys sockets.**
+
+- **RAM math (honest).** With **no in-memory message store** (we keep *only* auth-state, persisted to Mongo), a Baileys socket runs ≈ **25–45 MB**. So ~26 sessions ≈ **~0.7–1.2 GB**. On a 4 GB box already running the Node API + Python brain, that is **feasible but genuinely tight** — plan for it, don't assume slack.
+- **Memory discipline (required):** do **not** instantiate Baileys' in-memory store; disable history sync / unnecessary event buffering; cap per-socket buffers; keep chat/message data out of RAM (we only need send + status + opt-out signals).
+- **Extraction is a likely *pilot-time* need, not just "later."** At ~26 sessions the RAM pressure alone may justify moving the `whatsappGateway` into its **own PM2 process** (still same box, still no Docker) so WhatsApp memory/crashes are isolated from the API. Because the facade (§3) is built process-agnostic from day one, this is a **deployment change, not a rewrite**. A further step (own small VM) is the same swap. Sequence: ship in-process → watch `free -h`/RSS under real session load → flip to worker if headroom < comfortable.
+- **Resilience:** per-socket error boundaries; staggered reconnects on boot (don't reconnect all 26 at once — jittered startup to avoid a thundering herd / rate-limit).
+- **Before pilot:** measure actual RSS per connected session on the box with `free -h` and per-process RSS, publish the concrete per-session number and the safe max for 4 GB, and decide in-process vs worker from that measurement.
 
 ## 9. Risks & Caveats (honest)
 
@@ -146,6 +151,8 @@ A deterministic, observable policy layer every send passes through. **Precision 
 7. The **sender abstraction** is the sole send path; a number can be pointed at the official Graph transport later **without changing any caller**.
 8. No new external service, no Docker; only `@whiskeysockets/baileys` added. Existing Meta-Graph sends on `main` are untouched.
 9. A pathological error in one Baileys socket does not crash the Node process (error-boundary test).
+10. **Extraction-ready:** no caller imports Baileys or a raw socket — every access goes through the `whatsappGateway` facade, whose methods are async with serializable args/returns (enforced by a boundary test/lint). Moving the gateway to a separate PM2 worker requires **zero caller changes and zero data-model changes**.
+11. **Memory discipline:** no Baileys in-memory store is instantiated; per-connected-session RSS is measured on the target box and the documented total for ~26 sessions fits the 4 GB budget alongside the API + brain; boot uses staggered/jittered reconnects.
 
 ## 11. Out of Scope / Deferred
 
