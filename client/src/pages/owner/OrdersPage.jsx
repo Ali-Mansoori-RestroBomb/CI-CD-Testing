@@ -129,6 +129,21 @@ function InternalBadge({ order }) {
   );
 }
 
+// For a bogus/internal order the real total is ₹0 (free); show its menu value (what it
+// would have sold for) so the Orders list conveys what was given away.
+function TotalCell({ order }) {
+  if (order?.internal?.isInternal) {
+    const v = Number(order.internal?.menuValue) || 0;
+    return (
+      <span title="Given away — menu value (not a sale)" className="whitespace-nowrap">
+        <span className="text-sm font-semibold text-gray-500">₹{v.toLocaleString('en-IN')}</span>
+        <span className="ml-1 text-[10px] font-bold uppercase tracking-wide text-amber-600">value</span>
+      </span>
+    );
+  }
+  return <span className="text-sm font-semibold text-gray-900">₹{order.total}</span>;
+}
+
 function isCounterOrder(order) {
   return order.orderType === 'counter';
 }
@@ -508,7 +523,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                   <p className="text-[12px] text-gray-400 mt-0.5 truncate">{truncateItems(order.items)}</p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
-                  <span className="text-sm font-semibold text-gray-800">₹{order.total}</span>
+                  <TotalCell order={order} />
                   {/* Inline Accept */}
                   <button
                     aria-label="Accept"
@@ -686,7 +701,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                         <p className="truncate text-[12px] text-gray-500">{truncateItems(order.items)}</p>
                       </td>
                       <td className="px-4 py-3">
-                        <span className="text-sm font-semibold text-gray-900">₹{order.total}</span>
+                        <TotalCell order={order} />
                       </td>
                       <td className="px-4 py-3">
                         <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
@@ -765,7 +780,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                   <p className="text-[12px] text-gray-400">{getOrderContext(order, labels)}</p>
                   <p className="mt-2 truncate text-[12px] text-gray-500">{truncateItems(order.items)}</p>
                   <div className="mt-3 flex items-center justify-between">
-                    <span className="text-sm font-semibold text-gray-900">₹{order.total}</span>
+                    <TotalCell order={order} />
                     <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
                       {action && (
                         <button onClick={() => updateStatus(order._id, action.next)}
