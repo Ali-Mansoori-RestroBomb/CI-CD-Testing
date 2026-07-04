@@ -1,0 +1,41 @@
+import { test, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import WhatsappInstance from '../../models/WhatsappInstance.js';
+import WhatsappSendLog from '../../models/WhatsappSendLog.js';
+import { setConsent } from './consent.service.js';
+import { whatsappGateway } from './gateway.js';
+
+let mongod;
+before(async () => { mongod = await MongoMemoryServer.create(); await mongoose.connect(mongod.getUri()); });
+after(async () => { await mongoose.disconnect(); await mongod.stop(); });
+beforeEach(async () => {
+  await WhatsappInstance.deleteMany({}); await WhatsappSendLog.deleteMany({});
+  whatsappGateway.__setSender(async () => ({ ok: true })); // fake sendRaw
+  whatsappGateway.__setSleeper(async () => {}); // no real delay
+});
+const rid = new mongoose.Types.ObjectId();
+const noon = Date.UTC(2026, 6, 6, 12, 0, 0);
+
+test('blocks when instance not connected', async () => {
+  await WhatsappInstance.create({ instanceKey: 'r1', restaurantId: rid, purpose: 'restaurant', status: 'connecting' });
+  const r = await whatsappGateway.whatsappSend({ instanceKey: 'r1', restaurantId: rid, to: '9876543210', kind: 'text', payload: { text: 'hi' }, now: noon, rng: () => 0.5 });
+  assert.equal(r.status, 'blocked'); assert.equal(r.reason, 'not_connected');
+});
+
+test('blocks when recipient not opted in', async () => {
+  await WhatsappInstance.create({ instanceKey: 'r1', restaurantId: rid, purpose: 'restaurant', status: 'connected', linkedAt: new Date(noon - 30 * 86400000) });
+  const r = await whatsappGateway.whatsappSend({ instanceKey: 'r1', restaurantId: rid, to: '9876543210', kind: 'text', payload: { text: 'hi' }, now: noon, rng: () => 0.5 });
+  assert.equal(r.reason, 'not_opted_in');
+});
+
+test('sends when connected + opted in; writes a send log and increments warmup', async () => {
+  await WhatsappInstance.create({ instanceKey: 'r1', restaurantId: rid, purpose: 'restaurant', status: 'connected', linkedAt: new Date(noon - 30 * 86400000) });
+  await setConsent(rid, '9876543210', 'in', 'test');
+  const r = await whatsappGateway.whatsappSend({ instanceKey: 'r1', restaurantId: rid, to: '9876543210', kind: 'text', payload: { text: 'hi' }, now: noon, rng: () => 0.5 });
+  assert.equal(r.status, 'sent');
+  const inst = await WhatsappInstance.findOne({ instanceKey: 'r1' });
+  assert.equal(inst.warmup.dailyCount, 1);
+  assert.equal(await WhatsappSendLog.countDocuments({ instanceKey: 'r1', status: 'sent' }), 1);
+});
