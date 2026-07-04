@@ -1583,7 +1583,7 @@ function buildCafeMakeNext(orders) {
 export async function listOrders(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { status, limit = 25, skip = 0, search, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate, source } =
+    const { status, limit = 25, skip = 0, search, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate, source, paymentStatus } =
       req.query;
     /** `scope` is canonical; `orderType` is accepted as an alias for API/doc parity. */
     const scope = scopeFromQuery || orderType;
@@ -1613,6 +1613,8 @@ export async function listOrders(req, res, next) {
     } else if (scope === 'room') {
       filter.tableType = 'room';
     }
+    if (paymentStatus === 'unpaid') filter['payment.status'] = { $ne: 'paid' };
+    else if (paymentStatus === 'paid') filter['payment.status'] = 'paid';
     if (startDate && endDate) {
       filter.createdAt = {
         $gte: new Date(String(startDate)),
