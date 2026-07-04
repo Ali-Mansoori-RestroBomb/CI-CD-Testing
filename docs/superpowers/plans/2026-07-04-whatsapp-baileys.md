@@ -450,10 +450,9 @@ test('clear removes the persisted state', async () => {
 
 ```js
 // server/src/services/whatsapp/mongoAuthState.js
-import baileys from '@whiskeysockets/baileys';
+// Baileys 7.x uses NAMED ESM exports.
+import { initAuthCreds, BufferJSON } from '@whiskeysockets/baileys';
 import WhatsappAuthState from '../../models/WhatsappAuthState.js';
-
-const { initAuthCreds, BufferJSON } = baileys;
 
 // Round-trip through BufferJSON so Baileys' Buffers/Uint8Arrays survive Mongo.
 const enc = (v) => JSON.parse(JSON.stringify(v, BufferJSON.replacer));
@@ -595,11 +594,10 @@ test('sendRaw on an unknown instance returns ok:false, does not throw', async ()
 ```js
 // server/src/services/whatsapp/sessionManager.js
 import { EventEmitter } from 'node:events';
-import baileys from '@whiskeysockets/baileys';
+// Baileys 7.x uses NAMED ESM exports.
+import { makeWASocket, DisconnectReason, fetchLatestBaileysVersion } from '@whiskeysockets/baileys';
 import WhatsappInstance from '../../models/WhatsappInstance.js';
 import { useMongoAuthState, clearMongoAuthState } from './mongoAuthState.js';
-
-const { default: makeWASocket, DisconnectReason, fetchLatestBaileysVersion } = baileys;
 
 class SessionManager extends EventEmitter {
   constructor() { super(); this.sockets = new Map(); this.socketFactory = null; }
