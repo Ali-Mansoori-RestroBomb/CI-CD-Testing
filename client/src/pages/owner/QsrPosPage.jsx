@@ -22,6 +22,7 @@ export default function QsrPosPage() {
   const [isTakeaway, setIsTakeaway] = useState(false);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
+  const [sendEbill, setSendEbill] = useState(false);
   const [placing, setPlacing] = useState(false);
   const [tokenFlash, setTokenFlash] = useState(null);
   const [variantModal, setVariantModal] = useState(null);
@@ -38,6 +39,7 @@ export default function QsrPosPage() {
   const isCafe = restaurant?.segment === 'cafe';
   const labels = getLabels(restaurant?.segment);
   const captureCustomer = restaurant?.settings?.fastPos?.captureCustomer ?? true;
+  const ebillEnabled = restaurant?.settings?.whatsapp?.ebillEnabled ?? false;
   const showImages = restaurant?.settings?.fastPos?.showImages ?? false;
 
   useEffect(() => {
@@ -150,6 +152,11 @@ export default function QsrPosPage() {
         return;
       }
     }
+    // E-bill requires a customer phone — prompt for it if the cashier asked to send one.
+    if (sendEbill && !customerPhone.trim()) {
+      alert('Enter the customer’s phone number to send the e-bill.');
+      return;
+    }
     setPlacing(true);
     try {
       const payload = {
@@ -164,6 +171,7 @@ export default function QsrPosPage() {
         billing: billing.isB2B
           ? { gstin: billing.gstin, legalName: billing.legalName, isB2B: true }
           : undefined,
+        sendEbill: sendEbill && !!customerPhone.trim() ? true : undefined,
       };
       if (cafeSpotMode) {
         payload.tableId = selectedTableId;
@@ -183,6 +191,7 @@ export default function QsrPosPage() {
       setCart([]);
       setCustomerName('');
       setCustomerPhone('');
+      setSendEbill(false);
       setIsTakeaway(false);
       setSelectedTableId('');
       setBilling({ gstin: null, legalName: null, isB2B: false, valid: true });
@@ -194,7 +203,7 @@ export default function QsrPosPage() {
     } finally {
       setPlacing(false);
     }
-  }, [placing, cart, restaurantId, isTakeaway, customerName, customerPhone, captureCustomer, isCafe, orderMode, selectedTableId, tables, labels, fetchTables, billing]);
+  }, [placing, cart, restaurantId, isTakeaway, customerName, customerPhone, sendEbill, captureCustomer, isCafe, orderMode, selectedTableId, tables, labels, fetchTables, billing]);
 
   const catIdxRef = useRef(0);
   useEffect(() => {
@@ -435,6 +444,17 @@ export default function QsrPosPage() {
                   className="rounded-lg border px-3 py-2 text-sm sm:w-44"
                 />
               </div>
+              {ebillEnabled && (
+                <label className="mt-2 flex items-center gap-2 text-sm text-gray-700">
+                  <input
+                    type="checkbox"
+                    checked={sendEbill}
+                    onChange={(e) => setSendEbill(e.target.checked)}
+                    className="h-4 w-4"
+                  />
+                  Send e-bill to customer on WhatsApp
+                </label>
+              )}
             </div>
           )}
 
