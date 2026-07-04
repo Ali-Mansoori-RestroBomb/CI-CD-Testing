@@ -8,10 +8,13 @@ class SessionManager extends EventEmitter {
   constructor() {
     super();
     this.sockets = new Map();
+    this.lastQr = new Map(); // instanceKey -> latest unscanned QR string
     this.socketFactory = null; // injected in tests; null => real Baileys
   }
 
   configure({ socketFactory }) { this.socketFactory = socketFactory; }
+
+  getQr(instanceKey) { return this.lastQr.get(instanceKey) || null; }
 
   async _setStatus(instanceKey, status, extra = {}) {
     await WhatsappInstance.updateOne(
@@ -44,10 +47,12 @@ class SessionManager extends EventEmitter {
     sock.ev.on('connection.update', async (u) => {
       try {
         if (u.qr) {
+          this.lastQr.set(instanceKey, u.qr);
           await this._setStatus(instanceKey, 'qr');
           this.emit('qr', { instanceKey, qr: u.qr });
         }
         if (u.connection === 'open') {
+          this.lastQr.delete(instanceKey);
           await this._setStatus(instanceKey, 'connected', { linkedAt: new Date() });
         }
         if (u.connection === 'close') {
