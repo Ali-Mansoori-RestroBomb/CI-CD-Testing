@@ -469,7 +469,7 @@ export default function TablesPage() {
               ) : (
                 <ul className="space-y-3">
                   {counterOrders.map((order) => {
-                    const tokenLabel = order.tokenNumber ? `Token #${order.tokenNumber}` : `#${order.orderNumber}`;
+                    const tokenLabel = order.tokenNumber ? `Token #${order.tokenNumber}` : `#${order.checkNumber || order.orderNumber}`;
                     const isServed = order.status === 'served';
                     const statusColors = {
                       received: 'bg-blue-100 text-blue-800',
@@ -1026,7 +1026,7 @@ export default function TablesPage() {
                       {billData.orders.map((order) => (
                         <div key={order._id} className="mb-4 rounded-lg border border-gray-100 bg-gray-50 p-3">
                           <div className="flex justify-between text-sm font-medium text-gray-700">
-                            <span>Order #{order.orderNumber}</span>
+                            <span>Order #{order.checkNumber || order.orderNumber}</span>
                             <span>
                               {order.createdAt
                                 ? new Date(order.createdAt).toLocaleString(undefined, {

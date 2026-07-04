@@ -636,6 +636,8 @@ export async function createOrder(req, res, next) {
 
     // Dine-in check numbering: a later round on an open session gets a suffixed number sharing the
     // session's check; the first round / standalone orders fall through to the base generator.
+    // Safe: roundSeq is reserved atomically ($inc) + checkNumber is immutable once set, so a round's
+    // suffixed orderNumber can never collide → never hits the base-regen E11000 retry.
     const roundNumbering = await reserveRoundNumbering(session);
     if (roundNumbering) {
       orderData.orderNumber = roundNumbering.orderNumber;
@@ -1067,6 +1069,8 @@ export async function createManualOrder(req, res, next) {
 
     // Dine-in check numbering: a later round on an open session gets a suffixed number sharing the
     // session's check; the first round / standalone orders fall through to the base generator.
+    // Safe: roundSeq is reserved atomically ($inc) + checkNumber is immutable once set, so a round's
+    // suffixed orderNumber can never collide → never hits the base-regen E11000 retry.
     const roundNumbering = await reserveRoundNumbering(session);
     if (roundNumbering) {
       orderData.orderNumber = roundNumbering.orderNumber;
@@ -2176,7 +2180,7 @@ export async function updateOrderStatus(req, res, next) {
         .catch((err) => console.error('[push]', err.message));
       const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
       if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
-        sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'preparing', etaMin)
+        sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'preparing', etaMin, order.checkNumber)
           .catch((err) => console.error('[whatsapp] order alert failed:', err.message));
       }
     }
@@ -2190,7 +2194,7 @@ export async function updateOrderStatus(req, res, next) {
         .catch((err) => console.error('[push]', err.message));
       const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
       if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
-        sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'ready')
+        sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'ready', undefined, order.checkNumber)
           .catch((err) => console.error('[whatsapp] order alert failed:', err.message));
       }
     }

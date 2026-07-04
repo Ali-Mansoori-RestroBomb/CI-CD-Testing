@@ -380,7 +380,7 @@ export default function OrderDetailDrawer({
               <h2 className="text-lg font-semibold text-gray-900">
                 {order.orderType === 'counter' && order.tokenNumber
                   ? `Token #${order.tokenNumber}`
-                  : `#${order.orderNumber}`}
+                  : `#${order.checkNumber || order.orderNumber}`}
               </h2>
               <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
                 {order.status?.replace(/_/g, ' ')}

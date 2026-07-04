@@ -573,7 +573,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <div className="min-w-0">
                   <span className="font-mono text-sm font-semibold text-gray-900">
-                    #{order.orderNumber}
+                    #{order.checkNumber || order.orderNumber}
                   </span>
                   {order.customerName && (
                     <span className="ml-2 text-[12px] text-gray-500">{order.customerName}</span>
@@ -939,7 +939,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
             tableId: null,
             tableNumber: settleSheetOrder.tokenNumber
               ? `Token #${settleSheetOrder.tokenNumber}`
-              : settleSheetOrder.orderNumber,
+              : (settleSheetOrder.checkNumber || settleSheetOrder.orderNumber),
           }}
           lineItems={(settleSheetOrder.items || []).map((it) => ({
             name: it.name,
