@@ -38,6 +38,7 @@ import { comparePassword } from '../services/auth.service.js';
 import Staff from '../models/Staff.js';
 import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
 import { scheduleBrainCustomerMemoryUpdate } from '../services/customerMemory.service.js';
+import { reserveRoundNumbering, finalizeFirstCheck } from '../services/checkNumber.service.js';
 import AggregatorAlert from '../models/AggregatorAlert.js';
 import { setDynoTargetStatus } from '../services/dynoStatusTransition.service.js';
 import { isValidGstin } from '../utils/gstin.js';
@@ -1051,6 +1052,16 @@ export async function createManualOrder(req, res, next) {
       const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
       orderData.tokenNumber = await getNextToken(restaurantId, tz);
     }
+
+    // Dine-in check numbering: a later round on an open session gets a suffixed number sharing the
+    // session's check; the first round / standalone orders fall through to the base generator.
+    const roundNumbering = await reserveRoundNumbering(session);
+    if (roundNumbering) {
+      orderData.orderNumber = roundNumbering.orderNumber;
+      orderData.checkNumber = roundNumbering.checkNumber;
+      orderData.roundSeq = roundNumbering.roundSeq;
+    }
+
     const order = new Order(orderData);
     if (isInternalPunch) {
       const { menuValue, costValue } = await computeInternalValues(orderItems, restaurantId);
@@ -1068,6 +1079,7 @@ export async function createManualOrder(req, res, next) {
       order.markModified('payment');
     }
     await order.save();
+    await finalizeFirstCheck(session, order); // first round → record the session's check number
 
     // Best-effort: bump usageCount after successful save (mirrors createOrder).
     if (manualAppliedOffer?.offerId) {
