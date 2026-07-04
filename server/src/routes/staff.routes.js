@@ -1,5 +1,10 @@
 import express from 'express';
-import { requireOwner, requireOwnerOrManager, requireStaffPushSubscribe } from '../middleware/auth.middleware.js';
+import {
+  requireOwner,
+  requireOwnerOrManager,
+  requireStaffPushSubscribe,
+  requireTableMapOrBilling,
+} from '../middleware/auth.middleware.js';
 import { requireActivePlan } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as staffController from '../controllers/staff.controller.js';
@@ -9,6 +14,12 @@ router.use(validateObjectId('restaurantId', 'staffId'));
 
 router.get('/:restaurantId/staff', requireOwnerOrManager, requireActivePlan, staffController.list);
 router.post('/:restaurantId/staff', requireOwnerOrManager, requireActivePlan, staffController.create);
+router.get(
+  '/:restaurantId/staff/names',
+  ...requireTableMapOrBilling,
+  requireActivePlan,
+  staffController.listNames
+);
 router.post(
   '/:restaurantId/staff/push-subscribe',
   ...requireStaffPushSubscribe,
