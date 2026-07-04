@@ -590,7 +590,8 @@ export default function OrderScreen({
   async function punchWithPayload({ paymentFields = {}, manualDiscount = null, overrideOfferId = null, internal = null } = {}) {
     if (placing || cart.length === 0) return;
     // Validate captured contact when present (format must be a real mobile / name).
-    if (captureCustomer) {
+    // Bogus/internal punches never capture a customer — skip the gate entirely.
+    if (captureCustomer && !internal) {
       if (customerPhone.trim() && !isValidPhone(customerPhone)) {
         alert('Enter a valid 10-digit mobile number, or clear the phone field.');
         return;
@@ -643,9 +644,10 @@ export default function OrderScreen({
       // OrderScreen-level chip selection since SettleSheet enforces mutual exclusivity).
       const effectiveOfferId = overrideOfferId || selectedOfferId;
       if (effectiveOfferId) payload.offerId = effectiveOfferId;
-      if (captureCustomer && customerName.trim())
+      // Bogus/internal punches carry no customer (staff meal / comp — not a customer visit).
+      if (captureCustomer && !internal && customerName.trim())
         payload.customerName = customerName.trim();
-      if (captureCustomer && customerPhone.trim())
+      if (captureCustomer && !internal && customerPhone.trim())
         payload.customerPhone = customerPhone.trim();
       if (charges.length)
         payload.charges = charges.map((c) => ({ name: c.name, amount: c.amount }));
