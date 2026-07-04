@@ -103,6 +103,28 @@ describe('createManualOrder internal punch', () => {
     assert.equal(sess, null, 'the dine-in table must stay free (no session)');
   });
 
+  it('allows an UNAVAILABLE item on a bogus punch (comp/staff meal of an out-of-stock item)', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    await mongoose.connection.collection('restaurants').insertOne({ _id: rid, name: 'X', settings: {} });
+    const mi = await MenuItem.create({ restaurantId: rid, name: 'Cappuccino', price: 180, category: 'Bev', isAvailable: false });
+    const req = {
+      params: { restaurantId: String(rid) },
+      user: { restaurantId: String(rid), id: String(new mongoose.Types.ObjectId()), role: 'manager', name: 'Mgr' },
+      app: { get: () => null },
+      body: {
+        orderType: 'counter',
+        items: [{ menuItemId: String(mi._id), name: 'Cappuccino', price: 180, quantity: 1 }],
+        internal: { isInternal: true, reason: 'complimentary', staffId: String(new mongoose.Types.ObjectId()), staffName: 'Sita' },
+      },
+    };
+    const res = mockRes();
+    await createManualOrder(req, res, (e) => { if (e) throw e; });
+    assert.ok(res.statusCode < 400, `should punch an unavailable item, got: ${JSON.stringify(res.body)}`);
+    const o = await Order.findOne({ restaurantId: rid, 'internal.isInternal': true }).lean();
+    assert.ok(o, 'internal order should be created even though the item is unavailable');
+    assert.equal(o.total, 0);
+  });
+
   it('rejects an internal punch with no reason', async () => {
     const rid = new mongoose.Types.ObjectId();
     await mongoose.connection.collection('restaurants').insertOne({ _id: rid, name: 'X', settings: {} });

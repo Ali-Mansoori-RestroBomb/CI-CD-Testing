@@ -817,7 +817,7 @@ export async function createManualOrder(req, res, next) {
         ? MenuItem.find({
             _id: { $in: menuItemIds },
             restaurantId,
-            isAvailable: true,
+            ...(isInternalPunch ? {} : { isAvailable: true }), // bogus/internal punch: allow unavailable items
           }).lean()
         : Promise.resolve([]),
     ]);
@@ -858,7 +858,7 @@ export async function createManualOrder(req, res, next) {
       if (isBuildYourComboRequestLine(line)) continue;
       const menuItem = menuMap.get(line.menuItemId?.toString());
       if (!menuItem || !line.quantity || line.quantity < 1) continue;
-      if (currentSlotIds.length > 0 && !currentSlotIds.some((sid) => isItemAvailableInSlot(menuItem, sid))) {
+      if (!isInternalPunch && currentSlotIds.length > 0 && !currentSlotIds.some((sid) => isItemAvailableInSlot(menuItem, sid))) {
         return res.status(400).json({
           error: 'One or more items are not available in the current service slot. Please check the menu.',
         });
