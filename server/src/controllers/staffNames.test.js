@@ -24,4 +24,20 @@ describe('listNames', () => {
     assert.equal(res.body.length, 1);
     assert.equal(res.body[0].name, 'Ramesh');
   });
+
+  it('rejects cross-tenant access with 403', async () => {
+    const rid1 = new mongoose.Types.ObjectId();
+    const rid2 = new mongoose.Types.ObjectId();
+    await Staff.create({ restaurantId: rid1, name: 'RestaurantA Staff', role: 'kitchen', isActive: true, email: 'a@example.com', passwordHash: 'x' });
+    const res = mockRes();
+    let caughtError;
+    await listNames(
+      { params: { restaurantId: String(rid1) }, user: { restaurantId: String(rid2) } },
+      res,
+      (e) => { caughtError = e; }
+    );
+    assert.ok(caughtError, 'Error should be thrown');
+    assert.equal(caughtError.status, 403, 'Error status should be 403');
+    assert.equal(caughtError.message, 'Forbidden', 'Error message should be Forbidden');
+  });
 });
