@@ -11,6 +11,7 @@ import Alert from '../../../components/ui/Alert.jsx';
 import Skeleton from '../../../components/ui/Skeleton.jsx';
 import { getCurrentShift, openShift } from '../../../api/cashRegister.js';
 import DrawerSummary from './DrawerSummary.jsx';
+import OnlineDrawer from './OnlineDrawer.jsx';
 import EntriesList from './EntriesList.jsx';
 import QuickAdd from './QuickAdd.jsx';
 import CloseDrawerSheet from './CloseDrawerSheet.jsx';
@@ -83,26 +84,29 @@ export default function CashRegisterPage() {
           )}
         </Card>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-3">
-          <div className="lg:col-span-2 space-y-4">
-            <div className="flex items-center justify-between">
-              <p className="text-sm text-gray-500">Drawer open since {new Date(current.openedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} · {current.openedByName}</p>
-              {canOperate && <Button variant="secondary" onClick={() => setClosing(true)}>Count &amp; close</Button>}
-            </div>
-            <DrawerSummary current={current} />
-            <EntriesList entries={current.entries} creditPOs={current.creditPOs} onChanged={refresh} rid={rid} canOperate={canOperate} />
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <p className="text-sm text-gray-500">Drawer open since {new Date(current.openedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} · {current.openedByName}</p>
+            {canOperate && <Button variant="secondary" onClick={() => setClosing(true)}>Count &amp; close</Button>}
           </div>
-          <div className="space-y-4">
-            <Card title="Digital payments">
-              <p className="mb-1 text-xs text-gray-400">Not in drawer</p>
-              <div className="space-y-1 text-sm">
-                <div className="flex justify-between"><span>UPI</span><span className="tabular-nums">{money(current.digital.upi)}</span></div>
-                <div className="flex justify-between"><span>Card</span><span className="tabular-nums">{money(current.digital.card)}</span></div>
-                <div className="flex justify-between"><span>Online</span><span className="tabular-nums">{money(current.digital.online)}</span></div>
-              </div>
-            </Card>
+
+          {/* Cash drawer · Online drawer · Quick add */}
+          <div className="grid gap-4 lg:grid-cols-3">
+            <DrawerSummary current={current} />
+            <OnlineDrawer digital={current.digital} />
             <QuickAdd rid={rid} onAdded={refresh} />
           </div>
+
+          {/* Cash + Online = in-all total */}
+          <div className="flex items-center justify-between rounded-2xl bg-gray-900 px-5 py-4">
+            <div>
+              <p className="text-sm font-semibold text-gray-300">Cash + Online — in all</p>
+              <p className="text-xs text-gray-500">Expected in drawer {money(current.cash?.expected)} + Online {money(current.digital?.total)}</p>
+            </div>
+            <span className="tabular-nums text-2xl font-black text-white">{money(current.inAllTotal)}</span>
+          </div>
+
+          <EntriesList entries={current.entries} creditPOs={current.creditPOs} onChanged={refresh} rid={rid} canOperate={canOperate} />
         </div>
       )}
 
