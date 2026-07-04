@@ -220,18 +220,27 @@ export async function getCurrentShift(req, res, next) {
     const from = shift.openedAt || shift.createdAt;
     const to = new Date();
 
-    // Orders in window (exclude cancelled) → cash sales + digital totals.
+    // Orders in window (exclude cancelled) → cash sales + digital totals + sale entries.
     const orders = await Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to } })
-      .select('total paymentMethod status').lean();
+      .select('total paymentMethod status orderNumber createdAt tableNumber').lean();
     let cashSales = 0, upi = 0, card = 0, online = 0, revenue = 0, count = 0;
+    const saleEntries = [];
     for (const o of orders) {
       if (o.status === 'cancelled') continue;
       const amt = o.total || 0;
       revenue += amt; count += 1;
-      if (o.paymentMethod === 'cash' || o.paymentMethod === 'manual') cashSales += amt;
+      const isCashSale = o.paymentMethod === 'cash' || o.paymentMethod === 'manual';
+      if (isCashSale) cashSales += amt;
       else if (o.paymentMethod === 'upi') upi += amt;
       else if (o.paymentMethod === 'card') card += amt;
       else online += amt;
+      saleEntries.push({
+        id: String(o._id), kind: 'sale', channel: isCashSale ? 'cash' : 'online',
+        title: o.tableNumber != null ? `Table ${o.tableNumber}` : (o.orderNumber || 'Sale'),
+        label: o.orderNumber || 'Sale',
+        method: o.paymentMethod || 'online',
+        amount: amt, at: o.createdAt,
+      });
     }
 
     // Cash ledger rows in window (approved, not voided).
@@ -256,7 +265,7 @@ export async function getCurrentShift(req, res, next) {
         || (e.type === 'withdrawal' ? (e.subCategory || e.notes || e.paidTo || 'Personal use') : null)
         || e.subCategory || e.paidTo || categoryName || (e.type === 'deposit' ? 'Cash deposit' : 'Expense');
       entries.push({
-        id: String(e._id), kind: e.type,
+        id: String(e._id), kind: e.type, channel: 'cash',
         label: title, title,
         category: categoryName,
         vendor: e.paidTo || '',
@@ -265,7 +274,8 @@ export async function getCurrentShift(req, res, next) {
         amount: amt, at: e.occurredAt, poId: e.poId ? String(e.poId) : null,
       });
     }
-    entries.sort((a, b) => new Date(b.at) - new Date(a.at));
+    // Unified feed: sales (cash/online) + cash ledger movements, newest first.
+    const allEntries = [...saleEntries, ...entries].sort((a, b) => new Date(b.at) - new Date(a.at));
 
     // Discounts on cash-settled bills (incl. lucky free bills) — cash sales count orders at
     // full total, so net the give-away out or a free bill shows as a false shortage at count.
@@ -294,8 +304,9 @@ export async function getCurrentShift(req, res, next) {
       openedAt: shift.openedAt, openedByName: shift.openedByName || '',
       openingFloat,
       cash: { sales: cashSales, discounts, deposits: depositTotal, expenses: expenseTotal, withdrawals: withdrawalTotal, expected },
-      digital: { upi, card, online },
-      entries, creditPOs,
+      digital: { upi, card, online, total: Math.round((upi + card + online) * 100) / 100 },
+      inAllTotal: Math.round((expected + upi + card + online) * 100) / 100,
+      entries: allEntries, creditPOs,
       orders: { count, revenue },
     });
   } catch (err) { next(err); }

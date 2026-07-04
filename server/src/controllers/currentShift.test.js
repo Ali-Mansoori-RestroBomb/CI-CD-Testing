@@ -55,6 +55,14 @@ describe('getCurrentShift', () => {
     assert.equal(res.body.cash.withdrawals, 500);
     assert.equal(res.body.cash.expected, 2000 + 8450 - 1200 - 500); // 8750
     assert.equal(res.body.digital.upi, 4200);
-    assert.equal(res.body.entries.length, 2);
+    assert.equal(res.body.digital.total, 4200);                 // upi+card+online
+    assert.equal(res.body.inAllTotal, 8750 + 4200);             // cash expected + digital
+    // Unified feed = sales (cash ORD-1, online ORD-2) + cash movements (expense, withdrawal).
+    const cashMoves = res.body.entries.filter((e) => e.kind !== 'sale');
+    assert.equal(cashMoves.length, 2);
+    assert.ok(cashMoves.every((e) => e.channel === 'cash'));
+    const sales = res.body.entries.filter((e) => e.kind === 'sale');
+    assert.equal(sales.length, 2);
+    assert.equal(sales.filter((s) => s.channel === 'online').length, 1); // the UPI order
   });
 });
