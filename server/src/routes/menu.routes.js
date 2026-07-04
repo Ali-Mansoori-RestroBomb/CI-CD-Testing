@@ -34,8 +34,7 @@ router.get('/:restaurantId/menu/categories', requireOwnerOrManager, requireActiv
 router.get('/:restaurantId/menu/upsell-intelligence', requireOwnerOrManager, requireActivePlan, requirePlanFeature('upsell'), menuController.getUpsellIntelligence);
 router.get('/:restaurantId/menu/intelligence', requireOwnerOrManager, requireActivePlan, requirePlanFeature('analytics'), menuController.getMenuIntelligence);
 router.get('/:restaurantId/menu/items', requireOwnerOrManager, requireActivePlan, menuController.listItems);
-// Ordering surface — flag the request so listItems applies service-slot (shift-hours) filtering.
-router.get('/:restaurantId/menu/order-items', requireOrdersTableMap, requireActivePlan, (req, _res, next) => { req.orderingMenu = true; next(); }, menuController.listItems);
+router.get('/:restaurantId/menu/order-items', requireOrdersTableMap, requireActivePlan, menuController.listItems);
 router.get('/:restaurantId/menu/order-categories', requireOrdersTableMap, requireActivePlan, menuController.listCategories);
 router.get('/:restaurantId/menu/csv-template', requireOwnerOrManager, requireActivePlan, menuController.getCsvTemplate);
 router.post('/:restaurantId/menu/items', requireOwnerOrManager, requireActivePlan, menuController.createItem);

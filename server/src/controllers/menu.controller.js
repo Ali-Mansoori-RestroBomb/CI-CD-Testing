@@ -83,7 +83,7 @@ export async function listItems(req, res, next) {
     // current service slot — same as the customer PWA. The owner menu editor (/menu/items) is
     // left untouched so all items stay editable. If no slot is active, everything shows.
     let finalItems = itemsWithOfferPrice;
-    if (req.orderingMenu) {
+    if (req.originalUrl?.includes('/order-items')) {
       const rest = await Restaurant.findById(restaurantId).select('settings.serviceSlots settings.timezone').lean();
       const currentSlotIds = getCurrentSlotIds(rest);
       if (currentSlotIds.length > 0) {
