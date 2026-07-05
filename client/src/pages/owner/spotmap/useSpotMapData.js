@@ -3,19 +3,29 @@ import axios from '../../../api/axiosInstance.js';
 import { idbAll } from '../../../services/offlineDb.js';
 
 /** Overlay queued offline orders onto the tile state so a spot punched offline shows
- *  as "Making" (it isn't in the cached active-by-table until it syncs). */
-async function withOfflineOrders(baseTables) {
+ *  as "Making" with its items + total (it isn't in the cached active-by-table until it
+ *  syncs). Item names are resolved from the cached menu. */
+async function withOfflineOrders(baseTables, menuItems) {
   let ops = [];
   try { ops = await idbAll('outbox'); } catch { /* ignore */ }
   if (!ops.length) return baseTables;
+  const nameById = {};
+  for (const mi of (menuItems || [])) nameById[String(mi._id || mi.id)] = mi.name;
   const byTable = {};
   for (const op of ops) {
     if (op.opType !== 'create_order') continue;
     const tid = op.payload?.tableId;
     if (!tid) continue;
-    const subtotal = (op.payload.items || []).reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.quantity) || 1), 0);
-    const cur = byTable[tid] || { total: 0, startedAt: op.clientTs };
+    const items = (op.payload.items || []).map((it) => ({
+      name: it.name || nameById[String(it.menuItemId)] || 'Item',
+      quantity: Number(it.quantity) || 1,
+      price: Number(it.price) || 0,
+    }));
+    const subtotal = items.reduce((s, i) => s + i.price * i.quantity, 0);
+    const cur = byTable[tid] || { total: 0, items: [], startedAt: op.clientTs, clientOpIds: [] };
     cur.total += subtotal;
+    cur.items.push(...items);
+    cur.clientOpIds.push(op.clientOpId);
     if (new Date(op.clientTs) < new Date(cur.startedAt)) cur.startedAt = op.clientTs;
     byTable[tid] = cur;
   }
@@ -27,8 +37,11 @@ async function withOfflineOrders(baseTables) {
       ...t,
       status: isFree ? 'received' : t.status,
       total: (Number(t.total) || 0) + off.total,
+      runningTotal: (Number(t.runningTotal) || 0) + off.total,
+      items: [...(Array.isArray(t.items) ? t.items : []), ...off.items],
       sessionStartedAt: t.sessionStartedAt || off.startedAt,
       offlinePending: true,
+      offlineClientOpIds: off.clientOpIds,
     };
   });
 }
@@ -147,7 +160,7 @@ export function useSpotMapData(restaurantId) {
         ? (Array.isArray(m.value.data) ? m.value.data : m.value.data.items || [])
         : [];
       const baseTables = t.status === 'fulfilled' ? (t.value.data.tables || t.value.data || []) : [];
-      setTables(await withOfflineOrders(baseTables));
+      setTables(await withOfflineOrders(baseTables, menuItems));
       setMenu(menuItems);
       const fav = f.status === 'fulfilled' && Array.isArray(f.value.data) ? f.value.data : [];
       setFavorites(fav.length ? fav : menuItems);

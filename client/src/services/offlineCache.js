@@ -7,6 +7,7 @@ const READ_PATTERNS = [
   /\/menu\/order-items/,
   /\/frequent-items/,
   /\/offers(\?|$)/,
+  /\/tables\/[^/]+\/bill(\?|$)/, // running-order sheet items (last-known when offline)
 ];
 
 export function isCacheableGet(url) {

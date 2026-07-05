@@ -3,6 +3,7 @@ import { statusColor } from './useSpotMapData.js';
 import { PlusIcon, ReceiptIcon, XIcon, ArrowRightIcon } from './spotIcons.jsx';
 import { cancelOrder as cancelOrderApi, voidOrderItem, addSpotItem } from '../../../api/orders.js';
 import { transferTableSession } from '../../../api/spotmap.js';
+import { removeOp } from '../../../services/offlineOutbox.js';
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
 
@@ -322,6 +323,21 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
   async function handleConfirmCancel({ reason, password }) {
     setCancelBusy(true);
     setCancelError('');
+    // Offline-pending spot: the order was never sent to the server — just drop it from the
+    // outbox (undo the punch) instead of cancelling a server order that doesn't exist.
+    if (table.offlinePending && Array.isArray(table.offlineClientOpIds)) {
+      try {
+        for (const opId of table.offlineClientOpIds) await removeOp(opId);
+        setShowCancel(false);
+        onItemsChanged?.(); // parent refresh → tile back to Free
+        onClose();
+      } catch (_) {
+        setCancelError('Failed to remove offline order');
+      } finally {
+        setCancelBusy(false);
+      }
+      return;
+    }
     // A spot's running order can span several order rounds (each Add-items / + punch is
     // its own Order). "Cancel order" must cancel them ALL, not just table.orderId — else
     // it only clears one round and the next click hits an already-cancelled order (400).
