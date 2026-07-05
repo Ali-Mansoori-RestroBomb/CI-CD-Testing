@@ -1,6 +1,7 @@
 import { NavLink, Outlet } from 'react-router-dom';
 
 const TABS = [
+  { to: '/reports/sales', label: 'Sales' },
   { to: '/reports/gst', label: 'GST' },
   { to: '/reports/pnl', label: 'P&L' },
   { to: '/reports/shifts', label: 'Day Close' },
