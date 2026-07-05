@@ -11,6 +11,7 @@ from bson import ObjectId
 
 from src.config.database import get_mongo_client
 from src.config.settings import settings
+from src.orchestrator.tz_util import get_business_tz, to_local
 
 log = structlog.get_logger()
 
@@ -116,11 +117,12 @@ async def query_orders(
     total_orders = len(orders)
     avg_value = total_revenue / total_orders if total_orders else 0
 
+    tz = await get_business_tz(db, restaurant_id)
     groups = []
     if group_by == "day":
         by_day: dict = {}
         for o in orders:
-            day = o["createdAt"].strftime("%Y-%m-%d") if o.get("createdAt") else "unknown"
+            day = to_local(o["createdAt"], tz).strftime("%Y-%m-%d") if o.get("createdAt") else "unknown"
             by_day.setdefault(day, {"date": day, "orders": 0, "revenue": 0})
             by_day[day]["orders"] += 1
             by_day[day]["revenue"] += float(o.get("total") or 0)
@@ -128,7 +130,7 @@ async def query_orders(
     elif group_by == "weekday":
         by_wd: dict = {}
         for o in orders:
-            wd = o["createdAt"].strftime("%A") if o.get("createdAt") else "unknown"
+            wd = to_local(o["createdAt"], tz).strftime("%A") if o.get("createdAt") else "unknown"
             by_wd.setdefault(wd, {"weekday": wd, "orders": 0, "revenue": 0})
             by_wd[wd]["orders"] += 1
             by_wd[wd]["revenue"] += float(o.get("total") or 0)
@@ -136,7 +138,7 @@ async def query_orders(
     elif group_by == "hour":
         by_hr: dict = {}
         for o in orders:
-            hr = o["createdAt"].hour if o.get("createdAt") else 0
+            hr = to_local(o["createdAt"], tz).hour if o.get("createdAt") else 0
             label = f"{hr:02d}:00"
             by_hr.setdefault(label, {"hour": label, "orders": 0, "revenue": 0})
             by_hr[label]["orders"] += 1
@@ -352,11 +354,13 @@ async def query_time_patterns(
     cursor = coll.find(match, {"total": 1, "createdAt": 1}).limit(2000)
     orders = await cursor.to_list(length=2000)
 
+    tz = await get_business_tz(db, restaurant_id)
     buckets: dict = {}
     for o in orders:
         dt = o.get("createdAt")
         if not dt:
             continue
+        dt = to_local(dt, tz)
         if granularity == "hour":
             slot = f"{dt.hour:02d}:00"
         elif granularity == "day":

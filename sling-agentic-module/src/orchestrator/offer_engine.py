@@ -8,6 +8,8 @@ from datetime import datetime, timedelta, timezone
 
 import structlog
 from anthropic import AsyncAnthropic
+
+from src.orchestrator.tz_util import get_business_tz
 from bson import ObjectId
 
 from src.config.database import get_mongo_client
@@ -204,6 +206,7 @@ async def _check_dead_hours_trigger(restaurant_id: str) -> tuple[list[dict], dic
     if db is None:
         return [], {}
     rid = _parse_rid(restaurant_id)
+    tz = await get_business_tz(db, restaurant_id)
     week_ago = _naive_utc() - timedelta(days=7)
 
     # Aggregate order counts by hour over last 7 days
@@ -218,7 +221,7 @@ async def _check_dead_hours_trigger(restaurant_id: str) -> tuple[list[dict], dic
         },
         {
             "$group": {
-                "_id": {"$hour": "$createdAt"},
+                "_id": {"$hour": {"date": "$createdAt", "timezone": tz}},
                 "count": {"$sum": 1},
                 "revenue": {"$sum": "$total"},
             }

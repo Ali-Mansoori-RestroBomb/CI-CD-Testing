@@ -8,6 +8,7 @@ import structlog
 from bson import ObjectId
 
 from src.config.database import get_mongo_client
+from src.orchestrator.tz_util import get_business_tz
 
 log = structlog.get_logger()
 
@@ -33,6 +34,7 @@ async def get_revenue_forecast(restaurant_id: str, days: int = 7) -> dict:
         return {"forecast": [], "summary": "Database unavailable"}
 
     rid = _parse_rid(restaurant_id)
+    tz = await get_business_tz(db, restaurant_id)
     orders_col = db["orders"]
     lookback = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(weeks=8)
 
@@ -46,8 +48,8 @@ async def get_revenue_forecast(restaurant_id: str, days: int = 7) -> dict:
         }},
         {"$group": {
             "_id": {
-                "date": {"$dateToString": {"format": "%Y-%m-%d", "date": "$createdAt"}},
-                "dayOfWeek": {"$dayOfWeek": "$createdAt"},  # 1=Sun, 7=Sat
+                "date": {"$dateToString": {"format": "%Y-%m-%d", "date": "$createdAt", "timezone": tz}},
+                "dayOfWeek": {"$dayOfWeek": {"date": "$createdAt", "timezone": tz}},  # 1=Sun, 7=Sat
             },
             "revenue": {"$sum": "$total"},
             "order_count": {"$sum": 1},

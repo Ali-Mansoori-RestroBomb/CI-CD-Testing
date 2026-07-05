@@ -33,15 +33,27 @@ describe('getOverview comparison + hourly', () => {
     assert.equal(res.body.comparison.totalRevenue, 500); // prior window
   });
 
-  it('returns hourly for a single-day range', async () => {
+  it('returns hourly (IST wall-clock) for a single-day range', async () => {
     const rid = new mongoose.Types.ObjectId();
-    await order(rid, 300, '2026-07-05T13:00:00Z');
-    await order(rid, 200, '2026-07-05T20:00:00Z');
+    await order(rid, 300, '2026-07-05T07:30:00Z'); // 13:00 IST → hour 13
+    await order(rid, 200, '2026-07-05T14:30:00Z'); // 20:00 IST → hour 20
     const req = { params: { restaurantId: String(rid) }, user: { restaurantId: String(rid), role: 'owner' }, query: { from: '2026-07-05', to: '2026-07-05' } };
     const res = mockRes();
     await getOverview(req, res, (e) => { if (e) throw e; });
     assert.ok(Array.isArray(res.body.hourly), 'has hourly array');
-    const h13 = res.body.hourly.find((h) => h.hour === 13);
-    assert.equal(h13?.revenue, 300);
+    assert.equal(res.body.hourly.find((h) => h.hour === 13)?.revenue, 300);
+    assert.equal(res.body.hourly.find((h) => h.hour === 20)?.revenue, 200);
+  });
+
+  it('groups daily by the IST business day, not the UTC calendar day', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    // 2026-07-05T20:00Z = 2026-07-06 01:30 IST → belongs to business day 2026-07-06
+    await order(rid, 400, '2026-07-05T20:00:00Z');
+    const req = { params: { restaurantId: String(rid) }, user: { restaurantId: String(rid), role: 'owner' }, query: { from: '2026-07-05', to: '2026-07-06' } };
+    const res = mockRes();
+    await getOverview(req, res, (e) => { if (e) throw e; });
+    const dates = res.body.daily.map((d) => d.date);
+    assert.ok(dates.includes('2026-07-06'), `expected IST day 2026-07-06 in ${JSON.stringify(dates)}`);
+    assert.ok(!dates.includes('2026-07-05'), 'UTC day 2026-07-05 must NOT be the bucket');
   });
 });

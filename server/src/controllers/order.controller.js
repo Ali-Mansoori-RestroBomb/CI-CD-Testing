@@ -46,6 +46,7 @@ import AggregatorAlert from '../models/AggregatorAlert.js';
 import { setDynoTargetStatus } from '../services/dynoStatusTransition.service.js';
 import { isValidGstin } from '../utils/gstin.js';
 import { isRestaurantOpen } from '../utils/operatingHours.js';
+import { businessWindow } from '../utils/businessWindow.js';
 import {
   resolveCustomer,
   creditLoyaltyPoints,
@@ -1699,10 +1700,11 @@ export async function listOrders(req, res, next) {
       filter['internal.isInternal'] = { $ne: true };
     }
     if (startDate && endDate) {
-      filter.createdAt = {
-        $gte: new Date(String(startDate)),
-        $lte: new Date(`${String(endDate).slice(0, 10)}T23:59:59.999Z`),
-      };
+      // Interpret the date range in the outlet's business day (timezone + businessDayStart),
+      // not UTC — so "Today" on the orders page matches the outlet's set hours.
+      const rDoc = await Restaurant.findById(restaurantId).select('settings.timezone settings.businessDayStart').lean();
+      const { start, end } = businessWindow(rDoc, startDate, endDate);
+      filter.createdAt = { $gte: start, $lt: end };
     }
     if (search) {
       const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -1775,10 +1777,10 @@ export async function ordersSummary(req, res, next) {
     const { startDate, endDate } = req.query;
     const match = { restaurantId: new mongoose.Types.ObjectId(restaurantId) };
     if (startDate && endDate) {
-      match.createdAt = {
-        $gte: new Date(String(startDate)),
-        $lte: new Date(`${String(endDate).slice(0, 10)}T23:59:59.999Z`),
-      };
+      // Business-day window (outlet timezone + businessDayStart), consistent with listOrders.
+      const rDoc = await Restaurant.findById(restaurantId).select('settings.timezone settings.businessDayStart').lean();
+      const { start, end } = businessWindow(rDoc, startDate, endDate);
+      match.createdAt = { $gte: start, $lt: end };
     }
     // Bogus/internal punches aren't sales — count them separately and keep them out of the totals.
     const internalMatch = { ...match, 'internal.isInternal': true };

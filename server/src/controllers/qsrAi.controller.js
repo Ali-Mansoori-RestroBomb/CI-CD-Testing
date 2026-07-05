@@ -18,6 +18,9 @@ function assertRestaurantMatch(req) {
 
 async function getOrderAnalyticsData(restaurantId, days = 30) {
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+  // Bucket hour-of-day and day-of-week in the outlet's timezone, not UTC.
+  const rDoc = await Restaurant.findById(restaurantId).select('settings.timezone').lean();
+  const timezone = rDoc?.settings?.timezone || 'Asia/Kolkata';
   const [itemStats, hourly, dayOfWeek] = await Promise.all([
     Order.aggregate([
       { $match: { restaurantId: new mongoose.Types.ObjectId(restaurantId), createdAt: { $gte: since }, status: { $in: ['served', 'delivered'] } } },
@@ -28,12 +31,12 @@ async function getOrderAnalyticsData(restaurantId, days = 30) {
     ]),
     Order.aggregate([
       { $match: { restaurantId: new mongoose.Types.ObjectId(restaurantId), createdAt: { $gte: since }, status: { $in: ['served', 'delivered'] } } },
-      { $group: { _id: { $hour: '$createdAt' }, count: { $sum: 1 }, revenue: { $sum: '$total' } } },
+      { $group: { _id: { $hour: { date: '$createdAt', timezone } }, count: { $sum: 1 }, revenue: { $sum: '$total' } } },
       { $sort: { _id: 1 } },
     ]),
     Order.aggregate([
       { $match: { restaurantId: new mongoose.Types.ObjectId(restaurantId), createdAt: { $gte: since }, status: { $in: ['served', 'delivered'] } } },
-      { $group: { _id: { $dayOfWeek: '$createdAt' }, count: { $sum: 1 }, revenue: { $sum: '$total' } } },
+      { $group: { _id: { $dayOfWeek: { date: '$createdAt', timezone } }, count: { $sum: 1 }, revenue: { $sum: '$total' } } },
       { $sort: { count: -1 } },
     ]),
   ]);

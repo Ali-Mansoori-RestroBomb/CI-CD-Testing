@@ -1,10 +1,13 @@
 """Dynamic Pricing Hints — identifies slow periods and suggests pricing strategies."""
 from datetime import datetime, timedelta
 
+from src.orchestrator.tz_util import get_business_tz
+
 
 async def generate_pricing_hints(restaurant_id: str, mongo_db, anthropic_client) -> list[dict]:
     orders_col = mongo_db["orders"]
     since = datetime.utcnow() - timedelta(days=30)
+    tz = await get_business_tz(mongo_db, restaurant_id)
 
     hourly_pipeline = [
         {
@@ -15,7 +18,7 @@ async def generate_pricing_hints(restaurant_id: str, mongo_db, anthropic_client)
                 "internal.isInternal": {"$ne": True},
             }
         },
-        {"$group": {"_id": {"$hour": "$createdAt"}, "count": {"$sum": 1}, "revenue": {"$sum": "$total"}}},
+        {"$group": {"_id": {"$hour": {"date": "$createdAt", "timezone": tz}}, "count": {"$sum": 1}, "revenue": {"$sum": "$total"}}},
         {"$sort": {"_id": 1}},
     ]
     hourly = await orders_col.aggregate(hourly_pipeline).to_list(length=24)
