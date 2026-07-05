@@ -108,7 +108,7 @@ export function startDigestCron() {
           if (!hasPlanFeature(r, 'digest')) continue;
           try {
             const brainUrl = process.env.BRAIN_URL || 'http://127.0.0.1:8080';
-            const today = new Date().toISOString().slice(0, 10);
+            const today = getTodayYmdIST();
             const res = await fetch(`${brainUrl}/brain/pulse/generate`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -466,6 +466,18 @@ export function startStockResetCron() {
     { timezone: 'Asia/Kolkata' }
   );
   console.log('[cron] Stock reset midnight cron started (midnight Asia/Kolkata)');
+}
+
+/** Calendar today YYYY-MM-DD in Asia/Kolkata (pulse report date). */
+function getTodayYmdIST() {
+  const parts = new Intl.DateTimeFormat('en', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const g = (t) => parts.find((p) => p.type === t).value;
+  return `${g('year')}-${g('month')}-${g('day')}`;
 }
 
 /** Calendar yesterday YYYY-MM-DD in Asia/Kolkata (pulse report date). */

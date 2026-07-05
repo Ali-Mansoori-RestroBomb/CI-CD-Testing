@@ -7,6 +7,7 @@ import TableSession from '../models/TableSession.js';
 import WaitlistEntry from '../models/WaitlistEntry.js';
 import MergedTable from '../models/MergedTable.js';
 import Restaurant from '../models/Restaurant.js';
+import { localHour } from '../utils/analyticsPeriod.js';
 
 const FAIRNESS_DECAY_MINUTES = 15;
 const PRIORITY_WEIGHT = 0.5;
@@ -26,16 +27,23 @@ function getSizeKey(partySize) {
   return 'xlarge';
 }
 
-function getDayPart(date) {
-  const hour = new Date(date).getHours();
+// Day-part (lunch/dinner/other) by the outlet's wall-clock hour, not the server's.
+function getDayPart(date, tz) {
+  const hour = localHour(date, tz || 'Asia/Kolkata');
   if (hour >= 11 && hour < 15) return 'lunch';
   if (hour >= 18 && hour < 22) return 'dinner';
   return 'other';
 }
 
+async function resolveTimezone(restaurantId) {
+  const r = await Restaurant.findById(restaurantId).select('settings.timezone').lean();
+  return r?.settings?.timezone || 'Asia/Kolkata';
+}
+
 /** Segment-aware average dining minutes. Falls back to null if insufficient data. */
-export async function getSmartAvgDining(restaurantId) {
+export async function getSmartAvgDining(restaurantId, tz) {
   const cutoff = new Date(Date.now() - THIRTY_DAYS_MS);
+  const timezone = tz || (await resolveTimezone(restaurantId));
   const sessions = await TableSession.find({
     restaurantId,
     endedAt: { $exists: true, $ne: null },
@@ -49,7 +57,7 @@ export async function getSmartAvgDining(restaurantId) {
     const duration = (new Date(s.endedAt).getTime() - new Date(s.startedAt).getTime()) / 60000;
     if (duration < LEARNED_DINING_OUTLIER_MIN || duration > LEARNED_DINING_OUTLIER_MAX) return;
     const sizeKey = getSizeKey(s.partySize ?? 2);
-    const dayPart = getDayPart(s.startedAt);
+    const dayPart = getDayPart(s.startedAt, timezone);
     const key = `${sizeKey}_${dayPart}`;
     if (!segments[key]) segments[key] = [];
     segments[key].push(duration);
@@ -66,10 +74,11 @@ export async function getSmartAvgDining(restaurantId) {
 
 /** Get single avg dining minute for a party (segment-aware or fallback). */
 export async function getAvgDiningForParty(restaurantId, partySize, startedAt, fallbackAvg) {
-  const smart = await getSmartAvgDining(restaurantId);
+  const timezone = await resolveTimezone(restaurantId);
+  const smart = await getSmartAvgDining(restaurantId, timezone);
   if (smart) {
     const sizeKey = getSizeKey(partySize ?? 2);
-    const dayPart = getDayPart(startedAt || Date.now());
+    const dayPart = getDayPart(startedAt || Date.now(), timezone);
     const key = `${sizeKey}_${dayPart}`;
     if (smart[key] != null) return smart[key];
     const anyKey = Object.keys(smart).find((k) => k.startsWith(sizeKey));
