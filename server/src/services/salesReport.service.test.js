@@ -60,12 +60,15 @@ describe('salesReport.service', () => {
     assert.ok(eightySix.some((x) => x.name === 'Samosa'));
   });
 
-  test('category rollup via menuitem lookup', async () => {
+  test('category rollup via menuitem lookup + nested items', async () => {
     const { categories } = await svc.salesByCategory(rid, start, end);
     const drinks = categories.find((c) => c.category === 'Drinks');
     const snacks = categories.find((c) => c.category === 'Snacks');
     assert.equal(drinks.revenue, 300);
     assert.equal(snacks.revenue, 40);
+    // drill-down: each category carries its items
+    assert.ok(drinks.items.some((i) => i.name === 'Latte' && i.revenue === 300));
+    assert.ok(snacks.items.some((i) => i.name === 'Samosa' && i.qty === 2));
   });
 
   test('payments + channels breakdown', async () => {

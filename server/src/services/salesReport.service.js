@@ -149,20 +149,42 @@ export async function salesItems(rid, start, end) {
   return { items, eightySix: soldOut.map((m) => ({ name: m.name, category: m.category || null })) };
 }
 
-/** Sales by category (menu item → category via lookup). */
+/** Sales by category (menu item → category via lookup), with the items nested under
+ *  each category so the UI can expand a category to see its items. */
 export async function salesByCategory(rid, start, end) {
   const rows = await Order.aggregate([
     { $match: liveMatch(rid, start, end) },
     { $unwind: '$items' },
     { $lookup: { from: 'menuitems', localField: 'items.menuItemId', foreignField: '_id', as: 'mi' } },
+    // Per item+variant within its category…
     { $group: {
-      _id: { $ifNull: [{ $arrayElemAt: ['$mi.category', 0] }, 'Uncategorized'] },
+      _id: {
+        category: { $ifNull: [{ $arrayElemAt: ['$mi.category', 0] }, 'Uncategorized'] },
+        name: '$items.name',
+        variant: { $ifNull: ['$items.variantLabel', null] },
+      },
       qty: { $sum: { $ifNull: ['$items.quantity', 0] } },
       revenue: { $sum: { $multiply: [{ $ifNull: ['$items.quantity', 0] }, { $ifNull: ['$items.price', 0] }] } },
     } },
+    // …then roll up per category, pushing the items.
+    { $group: {
+      _id: '$_id.category',
+      qty: { $sum: '$qty' },
+      revenue: { $sum: '$revenue' },
+      items: { $push: { name: '$_id.name', variant: '$_id.variant', qty: '$qty', revenue: '$revenue' } },
+    } },
     { $sort: { revenue: -1 } },
   ]);
-  return { categories: rows.map((r) => ({ category: r._id, qty: r.qty, revenue: round2(r.revenue) })) };
+  return {
+    categories: rows.map((r) => ({
+      category: r._id,
+      qty: r.qty,
+      revenue: round2(r.revenue),
+      items: (r.items || [])
+        .map((i) => ({ name: i.name || 'Unknown', variant: i.variant, qty: i.qty, revenue: round2(i.revenue) }))
+        .sort((a, b) => b.revenue - a.revenue),
+    })),
+  };
 }
 
 /** Payment-type breakdown. */

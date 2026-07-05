@@ -24,7 +24,14 @@ function toCsv(type, d) {
     case 'trend': return csvRows([['Bucket', 'Orders', 'Net sales'], ...d.series.map((s) => [s.bucket, s.orders, s.netSales])]);
     case 'hourly': return csvRows([['Hour', 'Orders', 'Net sales'], ...d.hourly.map((h) => [h.hour, h.orders, h.netSales])]);
     case 'items': return csvRows([['Item', 'Variant', 'Qty', 'Revenue'], ...d.items.map((i) => [i.name, i.variant || '', i.qty, i.revenue])]);
-    case 'category': return csvRows([['Category', 'Qty', 'Revenue'], ...d.categories.map((c) => [c.category, c.qty, c.revenue])]);
+    case 'category': {
+      const rows = [['Category', 'Item', 'Variant', 'Qty', 'Revenue']];
+      for (const c of d.categories) {
+        rows.push([c.category, '', '', c.qty, c.revenue]);
+        for (const i of (c.items || [])) rows.push(['', i.name, i.variant || '', i.qty, i.revenue]);
+      }
+      return csvRows(rows);
+    }
     case 'payments': return csvRows([['Method', 'Orders', 'Revenue'], ...d.payments.map((p) => [p.method, p.orders, p.revenue])]);
     case 'channels': return csvRows([['Channel', 'Orders', 'Revenue'], ...d.byChannel.map((c) => [c.channel, c.orders, c.revenue]),
       [], ['Source', 'Orders', 'Revenue'], ...d.bySource.map((s) => [s.source, s.orders, s.revenue])]);

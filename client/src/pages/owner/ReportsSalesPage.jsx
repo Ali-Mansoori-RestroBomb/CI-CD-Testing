@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, Fragment } from 'react';
 import { useAuthStore } from '../../store/authStore.js';
 import { fetchSalesReport, downloadSalesReportCsv } from '../../api/reports.js';
 
@@ -43,6 +43,56 @@ function Table({ head, rows, right = [] }) {
             <tr key={i} className="hover:bg-gray-50">
               {r.map((c, j) => <td key={j} className={`px-3 py-2 ${right.includes(j) ? 'text-right tabular-nums' : ''}`}>{c}</td>)}
             </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Chevron({ open }) {
+  return (
+    <svg viewBox="0 0 20 20" width="12" height="12" fill="currentColor" aria-hidden="true"
+      className={`mr-1 inline-block text-gray-400 transition-transform ${open ? 'rotate-90' : ''}`}>
+      <path d="M7 5l6 5-6 5z" />
+    </svg>
+  );
+}
+
+/** Category rows that expand to reveal their items. */
+function CategoryTable({ categories }) {
+  const [open, setOpen] = useState({});
+  const toggle = (c) => setOpen((o) => ({ ...o, [c]: !o[c] }));
+  return (
+    <div className="overflow-x-auto rounded-lg border border-gray-200">
+      <table className="min-w-full text-sm">
+        <thead className="bg-gray-50 text-gray-600">
+          <tr>
+            <th className="px-3 py-2 text-left font-medium">Category</th>
+            <th className="px-3 py-2 text-right font-medium">Qty</th>
+            <th className="px-3 py-2 text-right font-medium">Revenue</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-gray-100">
+          {categories.length === 0 && <tr><td colSpan={3} className="px-3 py-6 text-center text-gray-400">No data for this period.</td></tr>}
+          {categories.map((c) => (
+            <Fragment key={c.category}>
+              <tr className="cursor-pointer hover:bg-gray-50" onClick={() => toggle(c.category)}>
+                <td className="px-3 py-2 font-medium text-gray-900">
+                  <Chevron open={!!open[c.category]} />{c.category}
+                  <span className="ml-2 text-xs font-normal text-gray-400">{c.items?.length || 0} item{(c.items?.length || 0) !== 1 ? 's' : ''}</span>
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums">{c.qty}</td>
+                <td className="px-3 py-2 text-right font-medium tabular-nums">{inr(c.revenue)}</td>
+              </tr>
+              {open[c.category] && (c.items || []).map((i, j) => (
+                <tr key={j} className="bg-gray-50/60 text-gray-600">
+                  <td className="py-1.5 pl-9 pr-3">{i.name}{i.variant ? <span className="text-gray-400"> · {i.variant}</span> : null}</td>
+                  <td className="px-3 py-1.5 text-right tabular-nums">{i.qty}</td>
+                  <td className="px-3 py-1.5 text-right tabular-nums">{inr(i.revenue)}</td>
+                </tr>
+              ))}
+            </Fragment>
           ))}
         </tbody>
       </table>
@@ -159,7 +209,7 @@ export default function ReportsSalesPage() {
               {data.eightySix?.length > 0 && <p className="text-xs text-amber-600">86 (sold out): {data.eightySix.map((x) => x.name).join(', ')}</p>}
             </div>
           )}
-          {type === 'category' && <Table head={['Category', 'Qty', 'Revenue']} right={[1, 2]} rows={(data.categories || []).map((c) => [c.category, c.qty, inr(c.revenue)])} />}
+          {type === 'category' && <CategoryTable categories={data.categories || []} />}
           {type === 'payments' && <Table head={['Method', 'Orders', 'Revenue']} right={[1, 2]} rows={(data.payments || []).map((p) => [p.method.toUpperCase(), p.orders, inr(p.revenue)])} />}
           {type === 'channels' && (
             <div className="grid gap-4 md:grid-cols-2">
