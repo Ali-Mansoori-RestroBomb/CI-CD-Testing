@@ -1,8 +1,16 @@
 /* global self */
 /// <reference lib="webworker" />
-import { precacheAndRoute } from 'workbox-precaching';
+import { precacheAndRoute, createHandlerBoundToURL } from 'workbox-precaching';
+import { registerRoute, NavigationRoute } from 'workbox-routing';
 
 precacheAndRoute(self.__WB_MANIFEST);
+
+// SPA offline: serve the cached app shell for any navigation so a deep-link reload
+// (e.g. /qsr-pos) works with no network. API calls are fetches, not navigations, so
+// they're unaffected; the axios layer + IndexedDB handle offline data.
+registerRoute(new NavigationRoute(createHandlerBoundToURL('index.html'), {
+  denylist: [/^\/api\//],
+}));
 
 self.addEventListener('install', () => {
   self.skipWaiting();

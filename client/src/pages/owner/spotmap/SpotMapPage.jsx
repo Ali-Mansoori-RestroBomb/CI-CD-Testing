@@ -99,6 +99,13 @@ export default function SpotMapPage({ fullscreen = false }) {
     socket.on('menu:availability_changed', onAvail);
     return () => { socket.off('menu:availability_changed', onAvail); };
   }, [socket, refresh]);
+
+  // Offline outbox synced → re-fetch so the offline overlay is replaced by real orders.
+  useEffect(() => {
+    const onSynced = () => refresh();
+    window.addEventListener('rb-offline-synced', onSynced);
+    return () => window.removeEventListener('rb-offline-synced', onSynced);
+  }, [refresh]);
   const { parked, park, resume, remove } = useParkedCarts(restaurantId);
 
   // Screen state
@@ -472,8 +479,16 @@ export default function SpotMapPage({ fullscreen = false }) {
       {settling && (
         <SettleSheet
           restaurantId={restaurantId}
+          /* Offline spot: synthesize the bill from the queued items so the sheet shows a
+             total + can settle (the server /bill fetch fails offline). */
+          bill={settling.table.offlinePending ? {
+            grandTotal: settling.table.runningTotal || settling.table.total || 0,
+            billBreakdown: { rawSubtotal: settling.table.runningTotal || settling.table.total || 0 },
+            orders: [{ items: settling.table.items || [] }],
+            customerName: settling.table.customerName,
+            customerPhone: settling.table.customerPhone,
+          } : null}
           table={settling.table}
-          bill={null}
           discounts={discounts}
           charges={presetCharges}
           upiId={upiId}

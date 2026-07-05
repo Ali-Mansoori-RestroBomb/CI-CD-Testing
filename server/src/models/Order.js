@@ -87,6 +87,14 @@ const OrderSchema = new Schema(
     customerPhone: { type: String },
     /** Order source for cloud kitchens: direct (PWA), swiggy, zomato, other. */
     source: { type: String, enum: ['direct', 'swiggy', 'zomato', 'other'], default: 'direct' },
+    /** Offline-mode provenance — set when an order was created on a disconnected
+     *  device and replayed on reconnect. clientOpId is the idempotency key. */
+    offline: {
+      clientOpId: { type: String },
+      deviceId: { type: String },
+      leaseId: { type: String },
+      origin: { type: String, enum: ['offline_device', 'offline_relay'] },
+    },
     delivery: {
       address: { type: String },
       landmark: { type: String },
@@ -285,18 +293,30 @@ const OrderSchema = new Schema(
  * never use COUNT(*) — we use MAX(suffix) + 1.
  */
 async function computeNextOrderNumber(restaurantId) {
-  const result = await mongoose.model('Order').aggregate([
-    { $match: { restaurantId, orderNumber: { $regex: /^ORD-\d+$/ } } },
-    {
-      $project: {
-        num: {
-          $toLong: { $arrayElemAt: [{ $split: ['$orderNumber', '-'] }, 1] },
+  // Also skip past any active offline number leases so online orders never collide
+  // with a range reserved to a disconnected device. Guarded — no-op if the offline
+  // feature (NumberLease model) isn't loaded.
+  const NumberLease = mongoose.models.NumberLease;
+  const [result, leaseAgg] = await Promise.all([
+    mongoose.model('Order').aggregate([
+      { $match: { restaurantId, orderNumber: { $regex: /^ORD-\d+$/ } } },
+      {
+        $project: {
+          num: {
+            $toLong: { $arrayElemAt: [{ $split: ['$orderNumber', '-'] }, 1] },
+          },
         },
       },
-    },
-    { $group: { _id: null, max: { $max: '$num' } } },
+      { $group: { _id: null, max: { $max: '$num' } } },
+    ]),
+    NumberLease
+      ? NumberLease.aggregate([
+          { $match: { restaurantId, status: 'active', 'orderNumber.end': { $ne: null } } },
+          { $group: { _id: null, max: { $max: '$orderNumber.end' } } },
+        ])
+      : Promise.resolve([]),
   ]);
-  const next = (result[0]?.max ?? 0) + 1;
+  const next = Math.max(result[0]?.max ?? 0, leaseAgg[0]?.max ?? 0) + 1;
   return `ORD-${String(next).padStart(4, '0')}`;
 }
 
@@ -384,6 +404,11 @@ OrderSchema.statics.create = async function (...args) {
 };
 
 OrderSchema.index({ restaurantId: 1, orderNumber: 1 }, { unique: true });
+// Idempotency: a given offline clientOpId maps to at most one order per restaurant.
+OrderSchema.index(
+  { restaurantId: 1, 'offline.clientOpId': 1 },
+  { unique: true, partialFilterExpression: { 'offline.clientOpId': { $type: 'string' } } },
+);
 OrderSchema.index({ restaurantId: 1, status: 1 });
 OrderSchema.index({ restaurantId: 1, status: 1, tableType: 1 });
 OrderSchema.index({ sessionId: 1 });

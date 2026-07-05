@@ -57,6 +57,7 @@ const ALL_FALSE = {
   pnl: false,
   loyaltyProgram: false,
   whatsapp: false,
+  offlineMode: false,
 };
 
 const QSR_STARTER_OVERRIDES = {
@@ -136,6 +137,7 @@ export const PLAN_FEATURES = {
     analytics: true,
     digest: true,
     whatsapp: true,
+    offlineMode: true,
     delivery: true,
     waitlist: true,
     groupOrder: true,
@@ -173,6 +175,7 @@ export const PLAN_FEATURES = {
     analytics: true,
     digest: true,
     whatsapp: true,
+    offlineMode: true,
     delivery: true,
     waitlist: true,
     groupOrder: true,
@@ -209,6 +212,7 @@ export const PLAN_FEATURES = {
     analytics: true,
     digest: true,
     whatsapp: true,
+    offlineMode: true,
     delivery: true,
     waitlist: true,
     groupOrder: true,

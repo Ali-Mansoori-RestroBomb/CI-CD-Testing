@@ -1,5 +1,71 @@
 import { useState, useEffect, useCallback } from 'react';
 import axios from '../../../api/axiosInstance.js';
+import { idbAll } from '../../../services/offlineDb.js';
+
+/** Overlay queued offline orders onto the tile state so a spot punched offline shows
+ *  as "Making" with its items + total (it isn't in the cached active-by-table until it
+ *  syncs). Item names are resolved from the cached menu. */
+async function withOfflineOrders(baseTables, menuItems) {
+  let ops = [];
+  try { ops = await idbAll('outbox'); } catch { /* ignore */ }
+  if (!ops.length) return baseTables;
+  const nameById = {};
+  for (const mi of (menuItems || [])) nameById[String(mi._id || mi.id)] = mi.name;
+  const byTable = {};
+  const settled = new Set();      // tableIds with a queued bill_done → spot is done (Free)
+  const transfers = {};           // source tableId → target tableId
+  for (const op of ops) {
+    if (op.opType === 'create_order') {
+      const tid = op.payload?.tableId;
+      if (!tid) continue;
+      const items = (op.payload.items || []).map((it) => ({
+        name: it.name || nameById[String(it.menuItemId)] || 'Item',
+        quantity: Number(it.quantity) || 1,
+        price: Number(it.price) || 0,
+      }));
+      const subtotal = items.reduce((s, i) => s + i.price * i.quantity, 0);
+      const cur = byTable[tid] || { total: 0, items: [], startedAt: op.clientTs, clientOpIds: [] };
+      cur.total += subtotal;
+      cur.items.push(...items);
+      cur.clientOpIds.push(op.clientOpId);
+      if (new Date(op.clientTs) < new Date(cur.startedAt)) cur.startedAt = op.clientTs;
+      byTable[tid] = cur;
+    } else if (op.opType === 'bill_done' && op.tableId) {
+      settled.add(String(op.tableId));
+    } else if (op.opType === 'transfer_session' && op.tableId && op.targetTableId) {
+      transfers[String(op.tableId)] = String(op.targetTableId);
+    }
+  }
+  // Move a punched-offline spot to its transfer target.
+  for (const [src, tgt] of Object.entries(transfers)) {
+    if (!byTable[src]) continue;
+    const s = byTable[src];
+    const t = byTable[tgt] || { total: 0, items: [], startedAt: s.startedAt, clientOpIds: [] };
+    t.total += s.total; t.items.push(...s.items); t.clientOpIds.push(...s.clientOpIds);
+    byTable[tgt] = t;
+    delete byTable[src];
+  }
+  return baseTables.map((t) => {
+    // Settled offline (a real synced spot OR an offline-created one) → show Free
+    // optimistically; the queued bill_done closes the session on sync.
+    if (settled.has(String(t.tableId))) {
+      return { ...t, status: 'free', runningTotal: 0, total: 0, items: [], offlineSettled: true };
+    }
+    const off = byTable[String(t.tableId)];
+    if (!off) return t;
+    const isFree = !t.status || t.status === 'free';
+    return {
+      ...t,
+      status: isFree ? 'received' : t.status,
+      total: (Number(t.total) || 0) + off.total,
+      runningTotal: (Number(t.runningTotal) || 0) + off.total,
+      items: [...(Array.isArray(t.items) ? t.items : []), ...off.items],
+      sessionStartedAt: t.sessionStartedAt || off.startedAt,
+      offlinePending: true,
+      offlineClientOpIds: off.clientOpIds,
+    };
+  });
+}
 
 const COLORS = {
   free:        { key: 'free',     label: 'Free',       dot: '#22c55e', border: '#22c55e', tint: '#ffffff', text: '#16a34a' },
@@ -110,11 +176,12 @@ export function useSpotMapData(restaurantId) {
       axios.get(`/restaurants/${restaurantId}/menu/order-items`),
       axios.get(`/restaurants/me/frequent-items`),
       axios.get(`/restaurants/${restaurantId}/offers?activeOnly=true`),
-    ]).then(([t, m, f, o]) => {
+    ]).then(async ([t, m, f, o]) => {
       const menuItems = m.status === 'fulfilled'
         ? (Array.isArray(m.value.data) ? m.value.data : m.value.data.items || [])
         : [];
-      setTables(t.status === 'fulfilled' ? (t.value.data.tables || t.value.data || []) : []);
+      const baseTables = t.status === 'fulfilled' ? (t.value.data.tables || t.value.data || []) : [];
+      setTables(await withOfflineOrders(baseTables, menuItems));
       setMenu(menuItems);
       const fav = f.status === 'fulfilled' && Array.isArray(f.value.data) ? f.value.data : [];
       setFavorites(fav.length ? fav : menuItems);

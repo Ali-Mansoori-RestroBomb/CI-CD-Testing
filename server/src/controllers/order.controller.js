@@ -1082,6 +1082,22 @@ export async function createManualOrder(req, res, next) {
       orderData.roundSeq = roundNumbering.roundSeq;
     }
 
+    // Offline replay: use the device's leased numbers + stamp the idempotency key.
+    // The (restaurantId, offline.clientOpId) unique index makes a re-sent op fail on
+    // save (E11000) so it can never double-create.
+    if (req._offlineReplay && req.body?._offline) {
+      const off = req.body._offline;
+      if (off.orderNumber) orderData.orderNumber = off.orderNumber; // pre-assigned → pre-save hook skips
+      if (off.tokenNumber != null) orderData.tokenNumber = off.tokenNumber;
+      orderData.offline = {
+        clientOpId: off.clientOpId,
+        deviceId: off.deviceId,
+        leaseId: off.leaseId,
+        origin: 'offline_device',
+      };
+      if (off.clientTs) orderData.placedAt = new Date(off.clientTs);
+    }
+
     const order = new Order(orderData);
     if (isInternalPunch) {
       const { menuValue, costValue } = await computeInternalValues(orderItems, restaurantId);
