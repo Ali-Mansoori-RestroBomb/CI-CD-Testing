@@ -1,6 +1,6 @@
 /**
- * WhatsappSection — link the restaurant's WhatsApp number (QR), toggle e-bill /
- * daily-Pulse delivery, and record customer opt-ins.
+ * WhatsappSection — link the restaurant's WhatsApp number (QR), toggle e-bill on
+ * settle, and manage which customers may be messaged (opt-out model).
  *
  * Props: { restaurant, refetch, notify }  — notify(type, msg): 'success' | 'error'
  * Self-manages via src/api/whatsapp.js (does NOT use the shell `save`).
@@ -10,7 +10,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import Button from '../../../../components/ui/Button.jsx';
 import {
   linkWhatsapp, getWhatsappQr, getWhatsappStatus, unlinkWhatsapp,
-  updateWhatsappSettings, setWhatsappConsent,
+  updateWhatsappSettings, setWhatsappConsent, getWhatsappCustomers,
 } from '../../../../api/whatsapp.js';
 
 const STATUS_LABEL = {
@@ -42,10 +42,10 @@ export default function WhatsappSection({ restaurant, refetch, notify }) {
   const [qr, setQr] = useState(null);
   const [linking, setLinking] = useState(false);
   const [ebill, setEbill] = useState(wa.ebillEnabled ?? false);
-  const [pulse, setPulse] = useState(wa.pulseEnabled ?? false);
   const [savingToggles, setSavingToggles] = useState(false);
-  const [consentPhone, setConsentPhone] = useState('');
-  const [consentSaving, setConsentSaving] = useState(false);
+  const [customers, setCustomers] = useState([]);
+  const [custLoading, setCustLoading] = useState(true);
+  const [custSearch, setCustSearch] = useState('');
   const pollRef = useRef(null);
 
   const stopPolling = () => { if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; } };
@@ -56,7 +56,20 @@ export default function WhatsappSection({ restaurant, refetch, notify }) {
     return stopPolling;
   }, [rid]);
 
-  useEffect(() => { setEbill(wa.ebillEnabled ?? false); setPulse(wa.pulseEnabled ?? false); }, [restaurant]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setEbill(wa.ebillEnabled ?? false); }, [restaurant]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Load customers (debounced on search).
+  useEffect(() => {
+    if (!rid) return;
+    setCustLoading(true);
+    const t = setTimeout(() => {
+      getWhatsappCustomers(rid, custSearch.trim() || undefined)
+        .then((d) => setCustomers(d.customers || []))
+        .catch(() => setCustomers([]))
+        .finally(() => setCustLoading(false));
+    }, 300);
+    return () => clearTimeout(t);
+  }, [rid, custSearch]);
 
   const startPolling = () => {
     stopPolling();
@@ -82,24 +95,24 @@ export default function WhatsappSection({ restaurant, refetch, notify }) {
     catch (e) { notify('error', e.response?.data?.error || 'Failed to disconnect'); }
   };
 
-  const saveToggles = async (next) => {
+  const toggleEbill = async () => {
+    const v = !ebill;
+    setEbill(v);
     setSavingToggles(true);
-    try { await updateWhatsappSettings(rid, next); refetch(); }
-    catch (e) {
-      notify('error', e.response?.data?.error || 'Failed to save');
-      setEbill(wa.ebillEnabled ?? false); setPulse(wa.pulseEnabled ?? false); // revert
-    } finally { setSavingToggles(false); }
+    try { await updateWhatsappSettings(rid, { ebillEnabled: v }); refetch(); }
+    catch (e) { notify('error', e.response?.data?.error || 'Failed to save'); setEbill(wa.ebillEnabled ?? false); }
+    finally { setSavingToggles(false); }
   };
-  const toggleEbill = () => { const v = !ebill; setEbill(v); saveToggles({ ebillEnabled: v }); };
-  const togglePulse = () => { const v = !pulse; setPulse(v); saveToggles({ pulseEnabled: v }); };
 
-  const addConsent = async () => {
-    const phone = consentPhone.trim();
-    if (!phone) return;
-    setConsentSaving(true);
-    try { await setWhatsappConsent(rid, phone, 'in'); setConsentPhone(''); notify('success', 'Customer opted in.'); }
-    catch (e) { notify('error', e.response?.data?.error || 'Failed to opt in'); }
-    finally { setConsentSaving(false); }
+  const toggleOptOut = async (c) => {
+    const willBeOptedOut = !c.optedOut; // toggle is checked when opted IN; clicking flips it
+    setCustomers((prev) => prev.map((x) => (x.phone === c.phone ? { ...x, optedOut: willBeOptedOut } : x)));
+    try {
+      await setWhatsappConsent(rid, c.phone, willBeOptedOut ? 'out' : 'in');
+    } catch (e) {
+      notify('error', e.response?.data?.error || 'Failed to update');
+      setCustomers((prev) => prev.map((x) => (x.phone === c.phone ? { ...x, optedOut: !willBeOptedOut } : x)));
+    }
   };
 
   const connected = status === 'connected';
@@ -143,8 +156,8 @@ export default function WhatsappSection({ restaurant, refetch, notify }) {
         </div>
       )}
 
-      {/* Delivery toggles */}
-      <div className="space-y-4">
+      {/* E-bill toggle (Daily Pulse is platform-managed and sent from RestroBomb's number) */}
+      <div className="space-y-2">
         <div className="flex items-center justify-between">
           <div>
             <p className="font-medium text-gray-900">Send e-bill on settle</p>
@@ -152,35 +165,45 @@ export default function WhatsappSection({ restaurant, refetch, notify }) {
           </div>
           <Toggle checked={ebill} onChange={toggleEbill} label="Send e-bill on settle" />
         </div>
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="font-medium text-gray-900">Daily Pulse to owner</p>
-            <p className="text-sm text-gray-500">Get your daily performance summary on WhatsApp.</p>
-          </div>
-          <Toggle checked={pulse} onChange={togglePulse} label="Daily Pulse to owner" />
-        </div>
         {savingToggles && <p className="text-xs text-gray-400">Saving…</p>}
-        {!connected && (ebill || pulse) && (
-          <p className="text-xs text-amber-600">Messages will start sending once your number is connected above.</p>
+        {!connected && ebill && (
+          <p className="text-xs text-amber-600">E-bills will start sending once your number is connected above.</p>
         )}
       </div>
 
-      {/* Customer consent */}
+      {/* Customer messaging — opt-out model: everyone opted in by default */}
       <div>
-        <p className="font-medium text-gray-900">Customer opt-in</p>
+        <p className="font-medium text-gray-900">Customer messaging</p>
         <p className="mb-2 text-sm text-gray-500">
-          We only message customers who have opted in. Add a phone number a customer has consented to.
+          All your saved customers get e-bills by default. Turn anyone off to stop messaging them.
         </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="tel" inputMode="tel" value={consentPhone} onChange={(e) => setConsentPhone(e.target.value)}
-            placeholder="Customer phone (e.g. 9876543210)"
-            className="min-w-[220px] flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
-          />
-          <Button variant="secondary" onClick={addConsent} disabled={consentSaving || !consentPhone.trim()}>
-            {consentSaving ? 'Saving…' : 'Opt in'}
-          </Button>
-        </div>
+        <input
+          type="search" value={custSearch} onChange={(e) => setCustSearch(e.target.value)}
+          placeholder="Search name or phone"
+          className="mb-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
+        />
+        {custLoading ? (
+          <p className="text-sm text-gray-400">Loading customers…</p>
+        ) : customers.length === 0 ? (
+          <p className="text-sm text-gray-400">{custSearch ? 'No matching customers.' : 'No saved customers yet.'}</p>
+        ) : (
+          <div className="max-h-72 divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-200">
+            {customers.map((c) => (
+              <div key={c.phone} className="flex items-center justify-between gap-3 px-3 py-2">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-gray-900">{c.name || 'Customer'}</p>
+                  <p className="text-xs text-gray-500">{c.phone}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className={`text-xs font-medium ${c.optedOut ? 'text-gray-400' : 'text-green-700'}`}>
+                    {c.optedOut ? 'Off' : 'On'}
+                  </span>
+                  <Toggle checked={!c.optedOut} onChange={() => toggleOptOut(c)} label={`Toggle messaging for ${c.phone}`} />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

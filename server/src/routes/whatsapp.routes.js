@@ -13,6 +13,7 @@ router.get('/:restaurantId/whatsapp/qr', guard, ctrl.getQr);
 router.get('/:restaurantId/whatsapp/status', guard, ctrl.getStatus);
 router.delete('/:restaurantId/whatsapp/link', guard, ctrl.unlinkNumber);
 router.patch('/:restaurantId/whatsapp/settings', guard, ctrl.updateSettings);
+router.get('/:restaurantId/whatsapp/customers', guard, ctrl.listCustomers);
 router.post('/:restaurantId/whatsapp/consent', guard, ctrl.setConsentHandler);
 
 export default router;

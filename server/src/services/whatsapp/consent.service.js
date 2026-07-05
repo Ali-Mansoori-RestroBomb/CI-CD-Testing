@@ -10,8 +10,10 @@ export async function setConsent(restaurantId, phone, status, source = '') {
   );
 }
 
+// Opt-OUT model: a customer is messageable unless they've explicitly opted out.
+// (Only an explicit status:'out' record blocks them.)
 export async function isOptedIn(restaurantId, phone) {
   const p = normalizePhone(phone);
   const rec = await WhatsappOptIn.findOne({ restaurantId, phone: p }).lean();
-  return rec?.status === 'in';
+  return rec?.status !== 'out';
 }

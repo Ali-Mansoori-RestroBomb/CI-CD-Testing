@@ -18,3 +18,6 @@ export const updateWhatsappSettings = (rid, body) =>
 
 export const setWhatsappConsent = (rid, phone, status) =>
   axios.post(`/restaurants/${rid}/whatsapp/consent`, { phone, status }).then((r) => r.data);
+
+export const getWhatsappCustomers = (rid, search) =>
+  axios.get(`/restaurants/${rid}/whatsapp/customers`, { params: search ? { search } : {} }).then((r) => r.data);
