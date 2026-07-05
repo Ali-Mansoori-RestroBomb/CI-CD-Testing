@@ -2736,6 +2736,10 @@ export async function settleCounterOrder(req, res, next) {
       return res.status(409).json({ error: 'Order already settled' });
     }
 
+    // Customer details entered at settle (takeaway has no session to hold them).
+    if (req.body?.customerName && !order.customerName) order.customerName = String(req.body.customerName).trim().slice(0, 100);
+    if (req.body?.customerPhone && !order.customerPhone) order.customerPhone = String(req.body.customerPhone).trim().slice(0, 20);
+
     const restaurant = await Restaurant.findById(restaurantId).lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
