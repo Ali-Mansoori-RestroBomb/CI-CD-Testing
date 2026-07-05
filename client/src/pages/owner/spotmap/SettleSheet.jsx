@@ -1100,36 +1100,38 @@ export default function SettleSheet({
 
         </div>{/* end scrollable body */}
 
-        {/* ── Sticky footer: Settle (no print) + Settle & print + Settle & e-bill ── */}
-        <div className="px-4 pt-2 pb-4 border-t border-gray-100 bg-white flex flex-wrap gap-2">
-          <button
-            onClick={() => handleSettle(false)}
-            disabled={settling || !canSettle}
-            aria-label="Settle without printing"
-            className="flex-1 flex items-center justify-center bg-white border border-gray-300 text-gray-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl py-3.5 text-base font-bold transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60"
-            style={{ minHeight: 52 }}
-          >
-            {settling ? 'Settling…' : 'Settle'}
-          </button>
-          <button
-            onClick={() => handleSettle(true)}
-            disabled={settling || !canSettle}
-            aria-label={primaryLabel}
-            className="flex-[1.5] flex items-center justify-center gap-2 bg-green-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3.5 text-base font-black transition-colors hover:bg-green-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500/60"
-            style={{ minHeight: 52 }}
-          >
-            <PrintIcon className="w-5 h-5" />
-            {settling ? 'Settling…' : primaryLabel}
-          </button>
+        {/* ── Sticky footer: row 1 Settle + Settle & print · row 2 Settle & e-bill ── */}
+        <div className="px-4 pt-2 pb-4 border-t border-gray-100 bg-white flex flex-col gap-2">
+          <div className="flex gap-2">
+            <button
+              onClick={() => handleSettle(false)}
+              disabled={settling || !canSettle}
+              aria-label="Settle without printing"
+              className="flex-1 flex items-center justify-center bg-white border border-gray-300 text-gray-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl py-3.5 text-base font-bold transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60"
+              style={{ minHeight: 52 }}
+            >
+              {settling ? 'Settling…' : 'Settle'}
+            </button>
+            <button
+              onClick={() => handleSettle(true)}
+              disabled={settling || !canSettle}
+              aria-label={primaryLabel}
+              className="flex-[1.6] flex items-center justify-center gap-2 bg-green-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3.5 text-base font-black transition-colors hover:bg-green-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500/60"
+              style={{ minHeight: 52 }}
+            >
+              <PrintIcon className="w-5 h-5" />
+              {settling ? 'Settling…' : primaryLabel}
+            </button>
+          </div>
           {ebillEnabled && (
             <button
               onClick={() => handleSettle(false, true)}
               disabled={settling || !canSettle}
               aria-label="Settle and send e-bill on WhatsApp"
-              className="flex-1 flex items-center justify-center gap-1.5 bg-white border border-emerald-600 text-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl py-3.5 text-sm font-bold transition-colors hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
-              style={{ minHeight: 52 }}
+              className="w-full flex items-center justify-center gap-2 bg-white border border-emerald-600 text-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl py-3 text-base font-bold transition-colors hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
+              style={{ minHeight: 48 }}
             >
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" className="w-4 h-4" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" className="w-5 h-5" aria-hidden="true">
                 <path d="M10 3.5a6 6 0 00-5.2 9l-.8 3 3.1-.8A6 6 0 1010 3.5z" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
               {settling ? 'Settling…' : 'Settle & e-bill'}
