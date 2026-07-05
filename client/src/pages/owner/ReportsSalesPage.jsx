@@ -21,13 +21,28 @@ const PRESETS = [
 
 const inr = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
-function Kpi({ label, value, sub }) {
+function Kpi({ label, value, sub, hero }) {
   return (
-    <div className="rounded-lg border border-gray-200 p-3">
-      <div className="text-xs text-gray-500">{label}</div>
-      <div className="text-lg font-semibold text-gray-900">{value}</div>
-      {sub != null && <div className="text-xs text-gray-400">{sub}</div>}
+    <div className={`rounded-xl border p-4 ${hero ? 'border-primary-200 bg-primary-50/50' : 'border-gray-200 bg-white'}`}>
+      <div className="text-xs font-medium text-gray-500">{label}</div>
+      <div className={`mt-1 font-semibold tabular-nums ${hero ? 'text-2xl text-primary-700' : 'text-lg text-gray-900'}`}>{value}</div>
+      {sub != null && <div className="mt-0.5 text-xs text-gray-400">{sub}</div>}
     </div>
+  );
+}
+
+function DownloadIcon() {
+  return (
+    <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M10 3v9m0 0l3.5-3.5M10 12L6.5 8.5M4 15h12" />
+    </svg>
+  );
+}
+function CalendarIcon() {
+  return (
+    <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="4.5" width="14" height="12" rx="2" /><path d="M3 8h14M7 3v3M13 3v3" />
+    </svg>
   );
 }
 function Table({ head, rows, right = [] }) {
@@ -135,7 +150,7 @@ function SummaryView({ d }) {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Kpi label="Net sales" value={inr(d.netSales)} sub={`${d.orders} orders`} />
+        <Kpi label="Net sales" value={inr(d.netSales)} sub={`${d.orders} orders`} hero />
         <Kpi label="Item sales" value={inr(d.itemSales)} />
         <Kpi label="Discounts" value={inr(d.discounts)} />
         <Kpi label="Charges" value={inr(d.charges)} />
@@ -164,17 +179,19 @@ export default function ReportsSalesPage() {
   const [type, setType] = useState('summary');
   const [preset, setPreset] = useState('today');
   const [custom, setCustom] = useState({ from: '', to: '' });
+  const [customOpen, setCustomOpen] = useState(false);
   const [granularity, setGranularity] = useState('day');
   const [data, setData] = useState(null);
   const [meta, setMeta] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  const usingCustom = customOpen && custom.from && custom.to;
   const params = useCallback(() => {
-    const p = custom.from && custom.to ? { from: custom.from, to: custom.to } : { preset };
+    const p = usingCustom ? { from: custom.from, to: custom.to } : { preset };
     if (type === 'trend') p.granularity = granularity;
     return p;
-  }, [custom, preset, type, granularity]);
+  }, [usingCustom, custom, preset, type, granularity]);
 
   const load = useCallback(async () => {
     if (!restaurantId) return;
@@ -194,37 +211,74 @@ export default function ReportsSalesPage() {
     downloadSalesReportCsv(restaurantId, type, params(), hint).catch(() => setError('Export failed'));
   };
 
-  const chip = (active) => `rounded-full px-3 py-1 text-sm ${active ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`;
+  const pickPreset = (key) => { setCustomOpen(false); setCustom({ from: '', to: '' }); setPreset(key); };
+  const datePill = (on) =>
+    `rounded-lg px-3 py-1.5 text-sm font-medium transition ${on ? 'bg-primary-600 text-white shadow-sm' : 'bg-white text-gray-600 ring-1 ring-inset ring-gray-200 hover:bg-gray-50'}`;
 
   return (
-    <div className="space-y-4 px-4 pb-8">
-      {/* Report-type nav */}
-      <div className="flex flex-wrap gap-2">
-        {TYPES.map((t) => (
-          <button key={t.key} type="button" className={chip(type === t.key)}
-            onClick={() => { if (t.key !== type) { setData(null); setType(t.key); } }}>{t.label}</button>
-        ))}
+    <div className="space-y-5 px-4 pb-8">
+      {/* Report-type switcher — segmented control */}
+      <div className="flex flex-wrap gap-1 rounded-xl bg-gray-100 p-1">
+        {TYPES.map((t) => {
+          const on = type === t.key;
+          return (
+            <button key={t.key} type="button"
+              onClick={() => { if (t.key !== type) { setData(null); setType(t.key); } }}
+              className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition ${on ? 'bg-white text-gray-900 shadow-sm ring-1 ring-black/5' : 'text-gray-500 hover:text-gray-900'}`}>
+              {t.label}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Date range + export */}
+      {/* Filter toolbar — period presets · granularity · export */}
       <div className="flex flex-wrap items-center gap-2">
-        {PRESETS.map((p) => (
-          <button key={p.key} type="button" className={chip(!custom.from && preset === p.key)}
-            onClick={() => { setCustom({ from: '', to: '' }); setPreset(p.key); }}>{p.label}</button>
-        ))}
-        <span className="mx-1 text-gray-300">|</span>
-        <input type="date" value={custom.from} onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))} className="rounded border border-gray-300 px-2 py-1 text-sm" />
-        <span className="text-gray-400">to</span>
-        <input type="date" value={custom.to} onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))} className="rounded border border-gray-300 px-2 py-1 text-sm" />
+        <div className="flex flex-wrap items-center gap-1.5">
+          {PRESETS.map((p) => (
+            <button key={p.key} type="button" className={datePill(!customOpen && preset === p.key)}
+              onClick={() => pickPreset(p.key)}>{p.label}</button>
+          ))}
+          <button type="button" onClick={() => setCustomOpen((v) => !v)}
+            className={`inline-flex items-center gap-1.5 ${datePill(customOpen)}`}>
+            <CalendarIcon />Custom
+          </button>
+        </div>
+
         {type === 'trend' && (
-          <select value={granularity} onChange={(e) => setGranularity(e.target.value)} className="rounded border border-gray-300 px-2 py-1 text-sm">
-            <option value="day">Daily</option><option value="week">Weekly</option><option value="month">Monthly</option>
-          </select>
+          <div className="flex items-center gap-0.5 rounded-lg bg-gray-100 p-0.5">
+            {[['day', 'Daily'], ['week', 'Weekly'], ['month', 'Monthly']].map(([v, l]) => (
+              <button key={v} type="button" onClick={() => setGranularity(v)}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${granularity === v ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}>{l}</button>
+            ))}
+          </div>
         )}
-        <button type="button" onClick={exportCsv} className="ml-auto rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium hover:bg-gray-50">Export CSV</button>
+
+        <button type="button" onClick={exportCsv}
+          className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50">
+          <DownloadIcon />Export CSV
+        </button>
       </div>
 
-      {meta && <div className="text-sm text-gray-500">{meta.label} · {meta.days} day{meta.days > 1 ? 's' : ''}</div>}
+      {/* Custom date range — revealed only when Custom is chosen */}
+      {customOpen && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
+          <span className="text-sm font-medium text-gray-600">Range</span>
+          <input type="date" value={custom.from} onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))}
+            className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-gray-700 focus:border-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-100" />
+          <span className="text-sm text-gray-400">to</span>
+          <input type="date" value={custom.to} onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))}
+            className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-gray-700 focus:border-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-100" />
+          {!usingCustom && <span className="text-xs text-gray-400">Pick both dates to apply</span>}
+        </div>
+      )}
+
+      {meta && (
+        <div className="flex items-center gap-2 text-sm text-gray-500">
+          <span className="font-medium text-gray-700">{meta.label}</span>
+          <span className="text-gray-300">·</span>
+          <span>{meta.days} day{meta.days > 1 ? 's' : ''}</span>
+        </div>
+      )}
 
       {loading && <div className="py-10 text-center text-gray-400">Loading…</div>}
       {error && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
