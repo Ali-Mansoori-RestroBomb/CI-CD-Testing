@@ -620,6 +620,7 @@ export const SETTINGS_CATEGORIES = [
     ],
   },
   {
+    id: 'offline',
     label: 'Offline mode',
     icon: IconOffline,
     gate: (r) => hasPlanFeature(r, 'offlineMode'),
