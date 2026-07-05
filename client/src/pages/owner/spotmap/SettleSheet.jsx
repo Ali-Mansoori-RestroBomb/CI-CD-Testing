@@ -432,21 +432,14 @@ export default function SettleSheet({
 
   async function handleSettle(print = true, ebill = false) {
     if (!canSettle || settling) return;
-    // E-bill needs a customer phone. Session mode has an in-sheet customer form; order
-    // mode (no session) falls back to a quick prompt.
-    let ebillPhone = effectivePhone.trim();
+    // E-bill needs a customer phone — both session and takeaway have the in-sheet
+    // customer form, so expand it and prompt inline (no browser alert).
+    const ebillPhone = effectivePhone.trim();
     if (ebill && !ebillPhone) {
-      if (isSession) {
-        setEbillWantPhone(true);
-        setShowCustForm(true);
-        setError('Add the customer’s phone number to send the e-bill.');
-        return;
-      }
-      ebillPhone = (window.prompt('Enter the customer’s WhatsApp number for the e-bill:') || '').trim();
-      if (!isValidPhone(ebillPhone)) {
-        setError('A valid mobile number is required for the e-bill.');
-        return;
-      }
+      setEbillWantPhone(true);
+      setShowCustForm(true);
+      setError('Add the customer’s phone number to send the e-bill.');
+      return;
     }
     setSettling(true);
     setError('');
