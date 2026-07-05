@@ -21,7 +21,8 @@ export async function syncNow() {
       `/restaurants/${rid}/offline/replay`,
       { ops: sorted.map((o) => ({
         clientOpId: o.clientOpId, opType: o.opType, orderNumber: o.orderNumber,
-        tokenNumber: o.tokenNumber, targetOrderId: o.targetOrderId, deviceId: o.deviceId,
+        tokenNumber: o.tokenNumber, targetOrderId: o.targetOrderId, tableId: o.tableId,
+        targetTableId: o.targetTableId, invoiceNumber: o.invoiceNumber, deviceId: o.deviceId,
         leaseId: o.leaseId, clientTs: o.clientTs, payload: o.payload,
       })) },
       { _skipOfflineQueue: true },

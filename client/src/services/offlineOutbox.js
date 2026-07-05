@@ -1,14 +1,16 @@
 import { idbAll, idbSet, idbDel } from './offlineDb.js';
 import { getDeviceId } from './offlineDevice.js';
-import { nextOrderNumber, nextToken, leaseId } from './offlineLease.js';
+import { nextOrderNumber, nextToken, nextInvoiceNumber, leaseId } from './offlineLease.js';
 import { useConnectionStore } from '../store/connectionStore.js';
 
 // POST endpoints we queue while offline (url → opType). Settle/cancel capture the
 // target order id from the URL (may be a tmp- id of a still-unsynced offline order).
 const QUEUEABLE = [
   { test: /\/orders\/manual$/, opType: 'create_order' },
-  { test: /\/orders\/([^/]+)\/settle$/, opType: 'settle', targetGroup: 1 },
-  { test: /\/orders\/([^/]+)\/cancel$/, opType: 'cancel', targetGroup: 1 },
+  { test: /\/orders\/([^/]+)\/settle$/, opType: 'settle', captureAs: 'order' },
+  { test: /\/orders\/([^/]+)\/cancel$/, opType: 'cancel', captureAs: 'order' },
+  { test: /\/tables\/([^/]+)\/bill-done$/, opType: 'bill_done', captureAs: 'table' },
+  { test: /\/tables\/([^/]+)\/transfer-session$/, opType: 'transfer_session', captureAs: 'table' },
 ];
 
 export function matchQueueable(config) {
@@ -16,7 +18,11 @@ export function matchQueueable(config) {
   const url = config.url || '';
   for (const q of QUEUEABLE) {
     const m = q.test.exec(url);
-    if (m) return { opType: q.opType, targetOrderId: q.targetGroup ? m[q.targetGroup] : null };
+    if (!m) continue;
+    const out = { opType: q.opType };
+    if (q.captureAs === 'order') out.targetOrderId = m[1];
+    else if (q.captureAs === 'table') out.tableId = m[1];
+    return out;
   }
   return null;
 }
@@ -55,6 +61,35 @@ export async function queueWrite(config) {
     await idbSet('outbox', clientOpId, op);
     await refreshUnsynced();
     const optimistic = { ok: true, _id: match.targetOrderId, opType: match.opType, offlineQueued: true };
+    config._queuedOpId = clientOpId;
+    config._optimistic = optimistic;
+    return optimistic;
+  }
+
+  // dine-in settle: lease a GST invoice number for the offline bill; keyed by tableId.
+  if (match?.opType === 'bill_done') {
+    const invoiceNumber = await nextInvoiceNumber();
+    const op = {
+      clientOpId, opType: 'bill_done', tableId: match.tableId, invoiceNumber,
+      deviceId: getDeviceId(), leaseId: await leaseId(), clientTs: new Date().toISOString(), payload: body,
+    };
+    await idbSet('outbox', clientOpId, op);
+    await refreshUnsynced();
+    const optimistic = { success: true, offlineQueued: true, session: { payment: { status: 'paid' } } };
+    config._queuedOpId = clientOpId;
+    config._optimistic = optimistic;
+    return optimistic;
+  }
+
+  // transfer a spot's session to another table (no number lease).
+  if (match?.opType === 'transfer_session') {
+    const op = {
+      clientOpId, opType: 'transfer_session', tableId: match.tableId, targetTableId: body?.targetTableId,
+      deviceId: getDeviceId(), leaseId: await leaseId(), clientTs: new Date().toISOString(), payload: body,
+    };
+    await idbSet('outbox', clientOpId, op);
+    await refreshUnsynced();
+    const optimistic = { ok: true, offlineQueued: true };
     config._queuedOpId = clientOpId;
     config._optimistic = optimistic;
     return optimistic;

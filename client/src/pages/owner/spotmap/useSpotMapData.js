@@ -12,23 +12,42 @@ async function withOfflineOrders(baseTables, menuItems) {
   const nameById = {};
   for (const mi of (menuItems || [])) nameById[String(mi._id || mi.id)] = mi.name;
   const byTable = {};
+  const settled = new Set();      // tableIds with a queued bill_done → spot is done (Free)
+  const transfers = {};           // source tableId → target tableId
   for (const op of ops) {
-    if (op.opType !== 'create_order') continue;
-    const tid = op.payload?.tableId;
-    if (!tid) continue;
-    const items = (op.payload.items || []).map((it) => ({
-      name: it.name || nameById[String(it.menuItemId)] || 'Item',
-      quantity: Number(it.quantity) || 1,
-      price: Number(it.price) || 0,
-    }));
-    const subtotal = items.reduce((s, i) => s + i.price * i.quantity, 0);
-    const cur = byTable[tid] || { total: 0, items: [], startedAt: op.clientTs, clientOpIds: [] };
-    cur.total += subtotal;
-    cur.items.push(...items);
-    cur.clientOpIds.push(op.clientOpId);
-    if (new Date(op.clientTs) < new Date(cur.startedAt)) cur.startedAt = op.clientTs;
-    byTable[tid] = cur;
+    if (op.opType === 'create_order') {
+      const tid = op.payload?.tableId;
+      if (!tid) continue;
+      const items = (op.payload.items || []).map((it) => ({
+        name: it.name || nameById[String(it.menuItemId)] || 'Item',
+        quantity: Number(it.quantity) || 1,
+        price: Number(it.price) || 0,
+      }));
+      const subtotal = items.reduce((s, i) => s + i.price * i.quantity, 0);
+      const cur = byTable[tid] || { total: 0, items: [], startedAt: op.clientTs, clientOpIds: [] };
+      cur.total += subtotal;
+      cur.items.push(...items);
+      cur.clientOpIds.push(op.clientOpId);
+      if (new Date(op.clientTs) < new Date(cur.startedAt)) cur.startedAt = op.clientTs;
+      byTable[tid] = cur;
+    } else if (op.opType === 'bill_done' && op.tableId) {
+      settled.add(String(op.tableId));
+    } else if (op.opType === 'transfer_session' && op.tableId && op.targetTableId) {
+      transfers[String(op.tableId)] = String(op.targetTableId);
+    }
   }
+  // Move a punched-offline spot to its transfer target.
+  for (const [src, tgt] of Object.entries(transfers)) {
+    if (!byTable[src]) continue;
+    const s = byTable[src];
+    const t = byTable[tgt] || { total: 0, items: [], startedAt: s.startedAt, clientOpIds: [] };
+    t.total += s.total; t.items.push(...s.items); t.clientOpIds.push(...s.clientOpIds);
+    byTable[tgt] = t;
+    delete byTable[src];
+  }
+  // A settled-offline spot is done — drop the overlay so the tile shows Free.
+  for (const tid of settled) delete byTable[String(tid)];
+
   return baseTables.map((t) => {
     const off = byTable[String(t.tableId)];
     if (!off) return t;
