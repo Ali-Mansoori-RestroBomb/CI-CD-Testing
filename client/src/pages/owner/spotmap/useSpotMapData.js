@@ -14,6 +14,27 @@ export function statusColor(status) {
   return COLORS[status] || COLORS.free;
 }
 
+/** "Just now" / "12m" / "1h 5m" for a timer since `startedAtMs`. */
+export function elapsedLabel(startedAtMs, nowMs) {
+  const min = Math.floor((nowMs - startedAtMs) / 60000);
+  if (!Number.isFinite(min) || min < 1) return 'Just now';
+  if (min < 60) return `${min}m`;
+  return `${Math.floor(min / 60)}h ${min % 60}m`;
+}
+
+/** Allowed minutes before a tile is "overdue": prep + buffer when known, else the flat limit. */
+export function allowedMinutes(prepMinutes, limitMin, bufferMin) {
+  const prep = Number(prepMinutes) || 0;
+  return prep > 0 ? prep + (Number(bufferMin) || 0) : (Number(limitMin) || 30);
+}
+
+/** True when elapsed since `startedAtMs` has passed the allowed budget. */
+export function isOverdue(startedAtMs, nowMs, prepMinutes, limitMin, bufferMin) {
+  if (!startedAtMs) return false;
+  const elapsedMin = (nowMs - startedAtMs) / 60000;
+  return elapsedMin >= allowedMinutes(prepMinutes, limitMin, bufferMin);
+}
+
 /**
  * Flatten a session's orders[] (from GET /tables/:id/bill) into display line items
  * for RunningOrderSheet, MERGING identical non-voided items across order rounds so a
