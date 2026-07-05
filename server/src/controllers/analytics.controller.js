@@ -5,6 +5,7 @@ import UpsellEvent from '../models/UpsellEvent.js';
 import Recipe from '../models/Recipe.js';
 import Ingredient from '../models/Ingredient.js';
 import PurchaseOrder from '../models/PurchaseOrder.js';
+import { isSingleDay, comparisonRange } from '../utils/analyticsPeriod.js';
 
 function assertOwnerAccess(req) {
   const restaurantId = req.params.restaurantId;
@@ -32,10 +33,14 @@ export async function getOverview(req, res, next) {
       status: { $in: ['served', 'delivered'] },
       'internal.isInternal': { $ne: true },
     };
-    if (from || to) {
+    // Normalise to full-day boundaries so a bare `to` (e.g. 2026-07-05) includes the WHOLE day,
+    // not just 00:00 — essential for single-day views and correct for any range's last day.
+    const fromDate = from ? new Date(`${String(from).slice(0, 10)}T00:00:00.000Z`) : null;
+    const toDate = to ? new Date(`${String(to).slice(0, 10)}T23:59:59.999Z`) : null;
+    if (fromDate || toDate) {
       filter.createdAt = {};
-      if (from) filter.createdAt.$gte = new Date(from);
-      if (to) filter.createdAt.$lte = new Date(to);
+      if (fromDate) filter.createdAt.$gte = fromDate;
+      if (toDate) filter.createdAt.$lte = toDate;
     }
     const orders = await Order.find(filter)
       .select('total createdAt tableId tableNumber')
@@ -67,6 +72,36 @@ export async function getOverview(req, res, next) {
     const revenueByTimeSlot = Object.entries(bySlot).map(([slot, revenue]) => ({ slot, revenue }));
     const revenueByTable = Object.values(byTable).sort((a, b) => a.tableNumber - b.tableNumber);
     const aov = orderCount > 0 ? totalRevenue / orderCount : 0;
+
+    // Period-over-period comparison (prior range per analyticsPeriod: single day →
+    // same weekday last week; multi-day → the preceding same-length range).
+    let comparison = { totalRevenue: 0, orderCount: 0, aov: 0 };
+    if (fromDate && toDate) {
+      const cmp = comparisonRange(fromDate.toISOString(), toDate.toISOString());
+      const cmpOrders = await Order.find({
+        restaurantId,
+        status: { $in: ['served', 'delivered'] },
+        'internal.isInternal': { $ne: true },
+        createdAt: { $gte: new Date(cmp.from), $lte: new Date(cmp.to) },
+      }).select('total').lean();
+      const cmpRev = cmpOrders.reduce((s, o) => s + (Number(o.total) || 0), 0);
+      const cmpCount = cmpOrders.length;
+      comparison = { totalRevenue: cmpRev, orderCount: cmpCount, aov: cmpCount ? cmpRev / cmpCount : 0 };
+    }
+
+    // Single-day range → hour-by-hour breakdown for the trend chart.
+    let hourly;
+    if (fromDate && toDate && isSingleDay(fromDate.toISOString(), toDate.toISOString())) {
+      const byHour = {};
+      for (const o of orders) {
+        const h = new Date(o.createdAt).getUTCHours();
+        if (!byHour[h]) byHour[h] = { hour: h, revenue: 0, orders: 0 };
+        byHour[h].revenue += Number(o.total) || 0;
+        byHour[h].orders += 1;
+      }
+      hourly = Object.values(byHour).sort((a, b) => a.hour - b.hour);
+    }
+
     res.json({
       totalRevenue,
       orderCount,
@@ -75,6 +110,8 @@ export async function getOverview(req, res, next) {
       orderVolumeByDay,
       revenueByTimeSlot,
       revenueByTable,
+      comparison,
+      ...(hourly ? { hourly } : {}),
     });
   } catch (err) {
     next(err);
