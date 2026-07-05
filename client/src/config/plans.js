@@ -56,6 +56,7 @@ const ALL_FALSE = {
   brainSuggestedPar: false,
   pnl: false,
   loyaltyProgram: false,
+  whatsapp: false,
 };
 
 const QSR_STARTER_OVERRIDES = {
@@ -134,6 +135,7 @@ export const PLAN_FEATURES = {
     mood: true,
     analytics: true,
     digest: true,
+    whatsapp: true,
     delivery: true,
     waitlist: true,
     groupOrder: true,
@@ -170,6 +172,7 @@ export const PLAN_FEATURES = {
     mood: true,
     analytics: true,
     digest: true,
+    whatsapp: true,
     delivery: true,
     waitlist: true,
     groupOrder: true,
@@ -205,6 +208,7 @@ export const PLAN_FEATURES = {
     mood: true,
     analytics: true,
     digest: true,
+    whatsapp: true,
     delivery: true,
     waitlist: true,
     groupOrder: true,
@@ -579,6 +583,7 @@ export const FEATURE_LABELS = {
   adaptiveEta: 'Adaptive ETA learning',
   captainApp: 'Captain App',
   whatsappKitchenAlerts: 'WhatsApp kitchen alerts',
+  whatsapp: 'WhatsApp (e-bill + daily Pulse)',
   inventory: 'Inventory management (ingredients, suppliers, recipes, POs, waste)',
   shiftReports: 'Shift close / Z-Report',
   splitBill: 'Split bill',
