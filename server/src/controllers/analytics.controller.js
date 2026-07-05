@@ -204,10 +204,12 @@ export async function getDishes(req, res, next) {
       status: { $in: ['served', 'delivered'] },
       'internal.isInternal': { $ne: true },
     };
-    if (from || to) {
+    const fromDate = from ? new Date(`${String(from).slice(0, 10)}T00:00:00.000Z`) : null;
+    const toDate = to ? new Date(`${String(to).slice(0, 10)}T23:59:59.999Z`) : null;
+    if (fromDate || toDate) {
       filter.createdAt = {};
-      if (from) filter.createdAt.$gte = new Date(from);
-      if (to) filter.createdAt.$lte = new Date(to);
+      if (fromDate) filter.createdAt.$gte = fromDate;
+      if (toDate) filter.createdAt.$lte = toDate;
     }
     const orders = await Order.find(filter).select('items').lean();
     const map = buildDishMapFromOrders(orders);
@@ -245,7 +247,39 @@ export async function getDishes(req, res, next) {
       }
       dishes = computeDishLabels(dishes, prevQuantityMap, prepTimeMap);
     }
-    res.json(dishes);
+
+    // Movers: single-day = top/quiet by count; multi-day = % change vs the comparison range.
+    const qtyThreshold = (q) => q >= 3;
+    const curByName = new Map();
+    for (const d of dishes) curByName.set(d.name, d.quantity);
+    let movers;
+    if (fromDate && toDate && isSingleDay(fromDate.toISOString(), toDate.toISOString())) {
+      const sorted = [...curByName.entries()].map(([name, qty]) => ({ name, qty, pct: null })).sort((a, b) => b.qty - a.qty);
+      movers = { mode: 'count', up: sorted.slice(0, 3), down: sorted.filter((x) => x.qty > 0).slice(-3).reverse() };
+    } else if (fromDate && toDate) {
+      const cmp = comparisonRange(fromDate.toISOString(), toDate.toISOString());
+      const prevOrders = await Order.find({
+        restaurantId,
+        status: { $in: ['served', 'delivered'] },
+        'internal.isInternal': { $ne: true },
+        createdAt: { $gte: new Date(cmp.from), $lte: new Date(cmp.to) },
+      }).select('items').lean();
+      const prevByName = new Map();
+      for (const o of prevOrders) for (const it of (o.items || [])) prevByName.set(it.name, (prevByName.get(it.name) || 0) + (Number(it.quantity) || 0));
+      const changes = [...curByName.entries()].map(([name, qty]) => {
+        const prev = prevByName.get(name) || 0;
+        const pct = prev > 0 ? Math.round(((qty - prev) / prev) * 100) : null;
+        return { name, qty, pct };
+      }).filter((c) => c.pct != null && qtyThreshold(c.qty));
+      movers = {
+        mode: 'change',
+        up: changes.filter((c) => c.pct > 0).sort((a, b) => b.pct - a.pct).slice(0, 3),
+        down: changes.filter((c) => c.pct < 0).sort((a, b) => a.pct - b.pct).slice(0, 3),
+      };
+    } else {
+      movers = { mode: 'count', up: [], down: [] };
+    }
+    res.json({ dishes, movers });
   } catch (err) {
     next(err);
   }
