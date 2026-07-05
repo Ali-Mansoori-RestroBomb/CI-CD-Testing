@@ -93,6 +93,11 @@ export async function updateIngredientStock(restaurantId, updates, meta = {}) {
       referenceId: meta.referenceId,
       performedBy,
       note: meta.note,
+      // Offline replay: preserve the original movement time + a dedup key so replayed
+      // deductions log correctly (StockLog.timestamp/externalRefId built for this).
+      ...(meta.timestamp ? { timestamp: meta.timestamp } : {}),
+      ...(meta.externalRefId ? { externalRefId: meta.externalRefId } : {}),
+      ...(meta.dataOrigin ? { dataOrigin: meta.dataOrigin } : {}),
     });
   }
   if (logs.length) {

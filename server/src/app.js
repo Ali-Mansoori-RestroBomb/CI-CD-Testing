@@ -16,6 +16,7 @@ import tableRoutes from './routes/table.routes.js';
 import waitlistRoutes from './routes/waitlist.routes.js';
 import staffRoutes from './routes/staff.routes.js';
 import menuRoutes from './routes/menu.routes.js';
+import offlineRoutes from './routes/offline.routes.js';
 import whatsappRoutes from './routes/whatsapp.routes.js';
 import orderRoutes from './routes/order.routes.js';
 import reviewRoutes from './routes/review.routes.js';
@@ -256,7 +257,8 @@ app.get('/api/v1/health', (req, res) => {
   const db = process.env.MONGODB_URI
     ? (mongoose.connection.readyState === 1 ? 'connected' : 'disconnected')
     : 'not configured';
-  res.json({ status: 'ok', db });
+  // `server` + `ok` let the offline detector reject captive-portal HTML that returns 200.
+  res.json({ status: 'ok', ok: true, server: 'restrobomb', db });
 });
 
 app.get('/api/v1/brain/health', async (req, res) => {
@@ -274,6 +276,7 @@ app.use('/api/v1/restaurants', tableRoutes);
 app.use('/api/v1/restaurants', waitlistRoutes);
 app.use('/api/v1/restaurants', staffRoutes);
 app.use('/api/v1/restaurants', menuRoutes);
+app.use('/api/v1/restaurants', offlineRoutes);
 app.use('/api/v1/restaurants', whatsappRoutes);
 app.use('/api/v1/restaurants', menuTemplateRoutes);
 app.use('/api/v1/restaurants', orderRoutes);
