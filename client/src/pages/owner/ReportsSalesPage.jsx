@@ -85,18 +85,49 @@ function CategoryTable({ categories }) {
                 <td className="px-3 py-2 text-right tabular-nums">{c.qty}</td>
                 <td className="px-3 py-2 text-right font-medium tabular-nums">{inr(c.revenue)}</td>
               </tr>
-              {open[c.category] && (c.items || []).map((i, j) => (
-                <tr key={j} className="bg-gray-50/60 text-gray-600">
-                  <td className="py-1.5 pl-9 pr-3">{i.name}{i.variant ? <span className="text-gray-400"> · {i.variant}</span> : null}</td>
-                  <td className="px-3 py-1.5 text-right tabular-nums">{i.qty}</td>
-                  <td className="px-3 py-1.5 text-right tabular-nums">{inr(i.revenue)}</td>
-                </tr>
-              ))}
+              {open[c.category] && (c.items || []).map((i, j) => <ItemRow key={j} item={i} indent />)}
             </Fragment>
           ))}
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** An item row that expands to its variants + add-ons. Used standalone (Items report)
+ *  and nested inside a category (indent). Renders <tr>s into the parent <tbody>. */
+function ItemRow({ item, indent = false }) {
+  const [open, setOpen] = useState(false);
+  const optCount = (item.variants?.length || 0) + (item.addons?.length || 0);
+  const expandable = optCount > 0;
+  const namePad = indent ? 'pl-9' : 'pl-3';
+  const subPad = indent ? 'pl-16' : 'pl-9';
+  return (
+    <Fragment>
+      <tr className={expandable ? 'cursor-pointer hover:bg-gray-50' : ''} onClick={expandable ? () => setOpen((o) => !o) : undefined}>
+        <td className={`py-2 pr-3 text-gray-900 ${namePad}`}>
+          {expandable ? <Chevron open={open} /> : <span className="mr-1 inline-block w-3" />}
+          {item.name}
+          {expandable && <span className="ml-2 text-xs text-gray-400">{optCount} option{optCount !== 1 ? 's' : ''}</span>}
+        </td>
+        <td className="px-3 py-2 text-right tabular-nums">{item.qty}</td>
+        <td className="px-3 py-2 text-right tabular-nums">{inr(item.revenue)}</td>
+      </tr>
+      {open && (item.variants || []).map((v, j) => (
+        <tr key={`v${j}`} className="bg-gray-50/60 text-gray-600">
+          <td className={`py-1.5 pr-3 ${subPad}`}><span className="text-gray-400">variant ·</span> {v.variant}</td>
+          <td className="px-3 py-1.5 text-right tabular-nums">{v.qty}</td>
+          <td className="px-3 py-1.5 text-right tabular-nums">{inr(v.revenue)}</td>
+        </tr>
+      ))}
+      {open && (item.addons || []).map((a, j) => (
+        <tr key={`a${j}`} className="bg-gray-50/60 text-gray-600">
+          <td className={`py-1.5 pr-3 ${subPad}`}><span className="text-gray-400">add-on +</span> {a.label}</td>
+          <td className="px-3 py-1.5 text-right tabular-nums">{a.qty}</td>
+          <td className="px-3 py-1.5 text-right tabular-nums">{inr(a.revenue)}</td>
+        </tr>
+      ))}
+    </Fragment>
   );
 }
 
@@ -205,7 +236,21 @@ export default function ReportsSalesPage() {
           {type === 'hourly' && <Table head={['Hour', 'Orders', 'Net sales']} right={[1, 2]} rows={(data.hourly || []).filter((h) => h.orders > 0).map((h) => [`${String(h.hour).padStart(2, '0')}:00`, h.orders, inr(h.netSales)])} />}
           {type === 'items' && (
             <div className="space-y-3">
-              <Table head={['Item', 'Variant', 'Qty', 'Revenue']} right={[2, 3]} rows={(data.items || []).map((i) => [i.name, i.variant || '—', i.qty, inr(i.revenue)])} />
+              <div className="overflow-x-auto rounded-lg border border-gray-200">
+                <table className="min-w-full text-sm">
+                  <thead className="bg-gray-50 text-gray-600">
+                    <tr>
+                      <th className="px-3 py-2 text-left font-medium">Item</th>
+                      <th className="px-3 py-2 text-right font-medium">Qty</th>
+                      <th className="px-3 py-2 text-right font-medium">Revenue</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {(data.items || []).length === 0 && <tr><td colSpan={3} className="px-3 py-6 text-center text-gray-400">No data for this period.</td></tr>}
+                    {(data.items || []).map((i, idx) => <ItemRow key={idx} item={i} />)}
+                  </tbody>
+                </table>
+              </div>
               {data.eightySix?.length > 0 && <p className="text-xs text-amber-600">86 (sold out): {data.eightySix.map((x) => x.name).join(', ')}</p>}
             </div>
           )}

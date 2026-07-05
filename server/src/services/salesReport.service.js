@@ -130,61 +130,96 @@ export async function salesHourly(rid, start, end, timezone) {
   return { hourly, byTimeSlot };
 }
 
-/** Item-wise sales register / Product Mix — qty + revenue per item+variant, sorted by revenue. */
+const QTY = { $sum: { $ifNull: ['$items.quantity', 0] } };
+const ITEM_REVENUE = { $sum: { $multiply: [{ $ifNull: ['$items.quantity', 0] }, { $ifNull: ['$items.price', 0] }] } };
+const MOD_REVENUE = { $sum: { $multiply: [{ $ifNull: ['$items.quantity', 0] }, { $ifNull: ['$items.selectedModifiers.priceAdjust', 0] }] } };
+
+/** Assemble {name → item} with nested variants + add-ons from the two grouped row sets.
+ *  Rows are keyed by _id.{name, variant} and _id.{name, label}. Variants are only kept
+ *  when a real (non-Standard) variant exists — so plain items aren't needlessly expandable. */
+function assembleItems(variantRows, modRows) {
+  const map = new Map();
+  for (const r of variantRows) {
+    const name = r._id.name || 'Unknown';
+    const it = map.get(name) || { name, qty: 0, revenue: 0, variants: [], addons: [] };
+    it.qty += r.qty; it.revenue += r.revenue;
+    it.variants.push({ variant: r._id.variant || 'Standard', qty: r.qty, revenue: r.revenue });
+    map.set(name, it);
+  }
+  for (const r of modRows) {
+    const it = map.get(r._id.name || 'Unknown');
+    if (it && r._id.label) it.addons.push({ label: r._id.label, qty: r.qty, revenue: r.revenue });
+  }
+  return [...map.values()].map((it) => {
+    const hasRealVariant = it.variants.some((v) => v.variant !== 'Standard');
+    return {
+      name: it.name,
+      qty: it.qty,
+      revenue: round2(it.revenue),
+      variants: hasRealVariant ? it.variants.map((v) => ({ ...v, revenue: round2(v.revenue) })).sort((a, b) => b.revenue - a.revenue) : [],
+      addons: it.addons.map((a) => ({ ...a, revenue: round2(a.revenue) })).sort((a, b) => b.revenue - a.revenue),
+    };
+  }).sort((a, b) => b.revenue - a.revenue);
+}
+
+/** Item-wise register / Product Mix — each item carries its variants + add-ons (expandable). */
 export async function salesItems(rid, start, end) {
-  const rows = await Order.aggregate([
+  const [agg] = await Order.aggregate([
     { $match: liveMatch(rid, start, end) },
-    { $unwind: '$items' },
-    { $group: {
-      _id: { menuItemId: '$items.menuItemId', name: '$items.name', variant: { $ifNull: ['$items.variantLabel', null] } },
-      qty: { $sum: { $ifNull: ['$items.quantity', 0] } },
-      revenue: { $sum: { $multiply: [{ $ifNull: ['$items.quantity', 0] }, { $ifNull: ['$items.price', 0] }] } },
+    { $facet: {
+      byVariant: [
+        { $unwind: '$items' },
+        { $group: { _id: { name: '$items.name', variant: { $ifNull: ['$items.variantLabel', null] } }, qty: QTY, revenue: ITEM_REVENUE } },
+      ],
+      modifiers: [
+        { $unwind: '$items' },
+        { $unwind: { path: '$items.selectedModifiers', preserveNullAndEmptyArrays: false } },
+        { $group: { _id: { name: '$items.name', label: '$items.selectedModifiers.label' }, qty: QTY, revenue: MOD_REVENUE } },
+      ],
     } },
-    { $sort: { revenue: -1 } },
-    { $limit: 500 },
   ]);
-  const items = rows.map((r) => ({ menuItemId: r._id.menuItemId ? String(r._id.menuItemId) : null, name: r._id.name || 'Unknown', variant: r._id.variant, qty: r.qty, revenue: round2(r.revenue) }));
-  // "86" — currently sold-out menu items.
+  const items = assembleItems(agg?.byVariant || [], agg?.modifiers || []);
   const soldOut = await MenuItem.find({ restaurantId: rid, isAvailable: false }).select('name category').lean();
   return { items, eightySix: soldOut.map((m) => ({ name: m.name, category: m.category || null })) };
 }
 
-/** Sales by category (menu item → category via lookup), with the items nested under
- *  each category so the UI can expand a category to see its items. */
+const CAT = { $ifNull: [{ $arrayElemAt: ['$mi.category', 0] }, 'Uncategorized'] };
+
+/** Sales by category → items → (variants + add-ons). Each category expands to its items,
+ *  and each item expands to its variants + add-ons (same shape as the Items report). */
 export async function salesByCategory(rid, start, end) {
-  const rows = await Order.aggregate([
+  const [agg] = await Order.aggregate([
     { $match: liveMatch(rid, start, end) },
-    { $unwind: '$items' },
-    { $lookup: { from: 'menuitems', localField: 'items.menuItemId', foreignField: '_id', as: 'mi' } },
-    // Per item+variant within its category…
-    { $group: {
-      _id: {
-        category: { $ifNull: [{ $arrayElemAt: ['$mi.category', 0] }, 'Uncategorized'] },
-        name: '$items.name',
-        variant: { $ifNull: ['$items.variantLabel', null] },
-      },
-      qty: { $sum: { $ifNull: ['$items.quantity', 0] } },
-      revenue: { $sum: { $multiply: [{ $ifNull: ['$items.quantity', 0] }, { $ifNull: ['$items.price', 0] }] } },
+    { $facet: {
+      byVariant: [
+        { $unwind: '$items' },
+        { $lookup: { from: 'menuitems', localField: 'items.menuItemId', foreignField: '_id', as: 'mi' } },
+        { $group: { _id: { category: CAT, name: '$items.name', variant: { $ifNull: ['$items.variantLabel', null] } }, qty: QTY, revenue: ITEM_REVENUE } },
+      ],
+      modifiers: [
+        { $unwind: '$items' },
+        { $lookup: { from: 'menuitems', localField: 'items.menuItemId', foreignField: '_id', as: 'mi' } },
+        { $unwind: { path: '$items.selectedModifiers', preserveNullAndEmptyArrays: false } },
+        { $group: { _id: { category: CAT, name: '$items.name', label: '$items.selectedModifiers.label' }, qty: QTY, revenue: MOD_REVENUE } },
+      ],
     } },
-    // …then roll up per category, pushing the items.
-    { $group: {
-      _id: '$_id.category',
-      qty: { $sum: '$qty' },
-      revenue: { $sum: '$revenue' },
-      items: { $push: { name: '$_id.name', variant: '$_id.variant', qty: '$qty', revenue: '$revenue' } },
-    } },
-    { $sort: { revenue: -1 } },
   ]);
-  return {
-    categories: rows.map((r) => ({
-      category: r._id,
-      qty: r.qty,
-      revenue: round2(r.revenue),
-      items: (r.items || [])
-        .map((i) => ({ name: i.name || 'Unknown', variant: i.variant, qty: i.qty, revenue: round2(i.revenue) }))
-        .sort((a, b) => b.revenue - a.revenue),
-    })),
-  };
+  // Partition rows by category, then assemble items (with variants+addons) per category.
+  const byCatV = new Map(); const byCatM = new Map();
+  for (const r of agg?.byVariant || []) { const c = r._id.category; (byCatV.get(c) || byCatV.set(c, []).get(c)).push(r); }
+  for (const r of agg?.modifiers || []) { const c = r._id.category; (byCatM.get(c) || byCatM.set(c, []).get(c)).push(r); }
+  const categories = [];
+  for (const [category, vRows] of byCatV) {
+    const items = assembleItems(vRows, byCatM.get(category) || []);
+    categories.push({
+      category,
+      qty: items.reduce((s, i) => s + i.qty, 0),
+      revenue: round2(items.reduce((s, i) => s + i.revenue, 0)),
+      items,
+    });
+  }
+  categories.sort((a, b) => b.revenue - a.revenue);
+  return { categories };
 }
 
 /** Payment-type breakdown. */

@@ -23,12 +23,24 @@ function toCsv(type, d) {
     }
     case 'trend': return csvRows([['Bucket', 'Orders', 'Net sales'], ...d.series.map((s) => [s.bucket, s.orders, s.netSales])]);
     case 'hourly': return csvRows([['Hour', 'Orders', 'Net sales'], ...d.hourly.map((h) => [h.hour, h.orders, h.netSales])]);
-    case 'items': return csvRows([['Item', 'Variant', 'Qty', 'Revenue'], ...d.items.map((i) => [i.name, i.variant || '', i.qty, i.revenue])]);
+    case 'items': {
+      const rows = [['Item', 'Detail', 'Qty', 'Revenue']];
+      for (const i of d.items) {
+        rows.push([i.name, '', i.qty, i.revenue]);
+        for (const v of (i.variants || [])) rows.push(['', `variant: ${v.variant}`, v.qty, v.revenue]);
+        for (const a of (i.addons || [])) rows.push(['', `add-on: ${a.label}`, a.qty, a.revenue]);
+      }
+      return csvRows(rows);
+    }
     case 'category': {
-      const rows = [['Category', 'Item', 'Variant', 'Qty', 'Revenue']];
+      const rows = [['Category', 'Item', 'Detail', 'Qty', 'Revenue']];
       for (const c of d.categories) {
         rows.push([c.category, '', '', c.qty, c.revenue]);
-        for (const i of (c.items || [])) rows.push(['', i.name, i.variant || '', i.qty, i.revenue]);
+        for (const i of (c.items || [])) {
+          rows.push(['', i.name, '', i.qty, i.revenue]);
+          for (const v of (i.variants || [])) rows.push(['', '', `variant: ${v.variant}`, v.qty, v.revenue]);
+          for (const a of (i.addons || [])) rows.push(['', '', `add-on: ${a.label}`, a.qty, a.revenue]);
+        }
       }
       return csvRows(rows);
     }

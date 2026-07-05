@@ -28,9 +28,9 @@ describe('salesReport.service', () => {
     // 3 live orders + 1 cancelled
     await Order.create([
       { restaurantId: rid, orderNumber: 'ORD-0001', orderType: 'dine_in', source: 'direct', status: 'served', paymentMethod: 'cash', subtotal: 200, total: 210, charges: [{ name: 'Service', amount: 10 }], createdAt: base,
-        items: [{ menuItemId: latte._id, name: 'Latte', quantity: 2, price: 100 }] },
+        items: [{ menuItemId: latte._id, name: 'Latte', quantity: 2, price: 100, variantLabel: 'Hot', selectedModifiers: [{ label: 'Oat milk', priceAdjust: 10 }] }] },
       { restaurantId: rid, orderNumber: 'ORD-0002', orderType: 'delivery', source: 'swiggy', status: 'delivered', paymentMethod: 'online', subtotal: 100, total: 90, manualDiscount: { amount: 10 }, createdAt: base,
-        items: [{ menuItemId: latte._id, name: 'Latte', quantity: 1, price: 100 }] },
+        items: [{ menuItemId: latte._id, name: 'Latte', quantity: 1, price: 100, variantLabel: 'Iced' }] },
       { restaurantId: rid, orderNumber: 'ORD-0003', orderType: 'counter', source: 'direct', status: 'served', paymentMethod: 'upi', subtotal: 40, total: 40, createdAt: base,
         items: [{ menuItemId: samosa._id, name: 'Samosa', quantity: 2, price: 20 }] },
       { restaurantId: rid, orderNumber: 'ORD-0004', orderType: 'dine_in', status: 'cancelled', total: 500, createdAt: base, items: [{ name: 'X', quantity: 1, price: 500 }] },
@@ -53,10 +53,18 @@ describe('salesReport.service', () => {
     assert.equal(s.byChannel.delivery.revenue, 90);
   });
 
-  test('items: register sorted by revenue + 86 list', async () => {
+  test('items: grouped by name with nested variants + add-ons + 86 list', async () => {
     const { items, eightySix } = await svc.salesItems(rid, start, end);
     assert.equal(items[0].name, 'Latte'); // 300 revenue, top
-    assert.equal(items.find((i) => i.name === 'Latte').qty, 3);
+    const latte = items.find((i) => i.name === 'Latte');
+    assert.equal(latte.qty, 3);
+    assert.equal(latte.revenue, 300);
+    assert.ok(latte.variants.some((v) => v.variant === 'Hot' && v.qty === 2), 'Hot variant');
+    assert.ok(latte.variants.some((v) => v.variant === 'Iced'), 'Iced variant');
+    assert.ok(latte.addons.some((a) => a.label === 'Oat milk' && a.revenue === 20), 'Oat milk add-on (2×10)');
+    const samosa = items.find((i) => i.name === 'Samosa');
+    assert.equal(samosa.variants.length, 0); // no real variant → not expandable
+    assert.equal(samosa.addons.length, 0);
     assert.ok(eightySix.some((x) => x.name === 'Samosa'));
   });
 
@@ -66,8 +74,11 @@ describe('salesReport.service', () => {
     const snacks = categories.find((c) => c.category === 'Snacks');
     assert.equal(drinks.revenue, 300);
     assert.equal(snacks.revenue, 40);
-    // drill-down: each category carries its items
-    assert.ok(drinks.items.some((i) => i.name === 'Latte' && i.revenue === 300));
+    // drill-down: category → items → (variants + add-ons)
+    const latte = drinks.items.find((i) => i.name === 'Latte');
+    assert.equal(latte.revenue, 300);
+    assert.ok(latte.variants.some((v) => v.variant === 'Hot'));
+    assert.ok(latte.addons.some((a) => a.label === 'Oat milk'));
     assert.ok(snacks.items.some((i) => i.name === 'Samosa' && i.qty === 2));
   });
 
