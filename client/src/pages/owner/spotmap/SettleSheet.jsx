@@ -239,6 +239,7 @@ export default function SettleSheet({
   const [custPhone, setCustPhone] = useState('');
   const [savingCust, setSavingCust] = useState(false);
   const [recognizedCust, setRecognizedCust] = useState(null); // { name, loyaltyPoints, totalOrders }
+  const [orderCust, setOrderCust] = useState(null); // order-mode captured customer { name, phone }
   // Loyalty redeem
   const [redeemPoints, setRedeemPoints] = useState('');
   // Offers
@@ -281,7 +282,7 @@ export default function SettleSheet({
 
   // Loyalty redeem: session mode falls back to bill?.loyalty when no loyalty prop passed
   const effectiveLoyalty = loyalty || (isSession ? bill?.loyalty : null);
-  const effectivePhone = isSession ? (bill?.customerPhone || '') : (customerPhoneProp || '');
+  const effectivePhone = isSession ? (bill?.customerPhone || '') : (orderCust?.phone || customerPhoneProp || '');
   const redeemBalance = effectiveLoyalty?.balance ?? 0;
   const showLoyaltyRedeem = !!(effectiveLoyalty?.enabled && effectivePhone && redeemBalance > 0);
   const redeemValuePerPoint = effectiveLoyalty?.redeemValuePerPoint ?? 0;
@@ -382,6 +383,15 @@ export default function SettleSheet({
       setError('Enter a valid 10-digit mobile number.');
       return;
     }
+    // Order mode (takeaway) has no session to patch — capture locally and send it with
+    // the settle call (server saves it onto the order).
+    if (!isSession) {
+      setOrderCust({ name: custName.trim(), phone: custPhone.trim() });
+      setEbillWantPhone(false);
+      setShowCustForm(false);
+      setError('');
+      return;
+    }
     setSavingCust(true);
     setError('');
     try {
@@ -461,9 +471,13 @@ export default function SettleSheet({
       // "Settle" (no print) → tell the server to skip the bill receipt.
       // Default (Settle & print) sends nothing, so existing behavior is unchanged.
       if (!print) body = { ...body, print: false };
-      // Session mode reads the phone from the session (set via the customer form);
-      // order mode passes the prompted phone through explicitly.
-      if (ebill) body = { ...body, sendEbill: true, ...(isSession ? {} : { customerPhone: ebillPhone }) };
+      if (ebill) body = { ...body, sendEbill: true };
+      // Order mode (takeaway) has no session — send the captured customer with the settle
+      // so the server saves it onto the order (and uses it for the receipt + e-bill).
+      if (!isSession) {
+        if (orderCust?.name) body = { ...body, customerName: orderCust.name };
+        if (ebillPhone) body = { ...body, customerPhone: ebillPhone };
+      }
 
       if (isSession) {
         // Session mode: when an offer is selected, send offerId/offerCode directly to
@@ -560,11 +574,15 @@ export default function SettleSheet({
             <div id="settle-sheet-title" className="text-base font-black text-gray-900">
               Settle — Spot {table.tableNumber}
             </div>
-            {(bill?.customerName || bill?.customerPhone) && (
-              <div className="text-xs text-gray-500 mt-0.5">
-                {[bill.customerName, bill.customerPhone].filter(Boolean).join(' · ')}
-              </div>
-            )}
+            {(() => {
+              const cName = isSession ? bill?.customerName : orderCust?.name;
+              const cPhone = isSession ? bill?.customerPhone : (orderCust?.phone || customerPhoneProp);
+              return (cName || cPhone) ? (
+                <div className="text-xs text-gray-500 mt-0.5">
+                  {[cName, cPhone].filter(Boolean).join(' · ')}
+                </div>
+              ) : null;
+            })()}
           </div>
           <button
             onClick={onClose}
@@ -823,8 +841,10 @@ export default function SettleSheet({
             </div>
           )}
 
-          {/* ── Customer details — collapsible add when none captured (session only) ─── */}
-          {isSession && ((!bill?.customerName && !bill?.customerPhone) || ebillWantPhone) && (
+          {/* ── Customer details — collapsible add when none captured (session or takeaway) ─── */}
+          {(((isSession
+              ? (!bill?.customerName && !bill?.customerPhone)
+              : (!orderCust && !customerPhoneProp)) || ebillWantPhone)) && (
             <div className="px-4 pt-1 pb-1">
               {!showCustForm ? (
                 <button
