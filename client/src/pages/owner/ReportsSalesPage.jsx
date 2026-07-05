@@ -120,7 +120,8 @@ export default function ReportsSalesPage() {
       {/* Report-type nav */}
       <div className="flex flex-wrap gap-2">
         {TYPES.map((t) => (
-          <button key={t.key} type="button" className={chip(type === t.key)} onClick={() => setType(t.key)}>{t.label}</button>
+          <button key={t.key} type="button" className={chip(type === t.key)}
+            onClick={() => { if (t.key !== type) { setData(null); setType(t.key); } }}>{t.label}</button>
         ))}
       </div>
 
@@ -149,23 +150,23 @@ export default function ReportsSalesPage() {
 
       {!loading && !error && data && (
         <div>
-          {type === 'summary' && <SummaryView d={data} />}
-          {type === 'trend' && <Table head={['Period', 'Orders', 'Net sales']} right={[1, 2]} rows={data.series.map((s) => [s.bucket, s.orders, inr(s.netSales)])} />}
-          {type === 'hourly' && <Table head={['Hour', 'Orders', 'Net sales']} right={[1, 2]} rows={data.hourly.filter((h) => h.orders > 0).map((h) => [`${String(h.hour).padStart(2, '0')}:00`, h.orders, inr(h.netSales)])} />}
+          {type === 'summary' && data.byPayment && <SummaryView d={data} />}
+          {type === 'trend' && <Table head={['Period', 'Orders', 'Net sales']} right={[1, 2]} rows={(data.series || []).map((s) => [s.bucket, s.orders, inr(s.netSales)])} />}
+          {type === 'hourly' && <Table head={['Hour', 'Orders', 'Net sales']} right={[1, 2]} rows={(data.hourly || []).filter((h) => h.orders > 0).map((h) => [`${String(h.hour).padStart(2, '0')}:00`, h.orders, inr(h.netSales)])} />}
           {type === 'items' && (
             <div className="space-y-3">
-              <Table head={['Item', 'Variant', 'Qty', 'Revenue']} right={[2, 3]} rows={data.items.map((i) => [i.name, i.variant || '—', i.qty, inr(i.revenue)])} />
+              <Table head={['Item', 'Variant', 'Qty', 'Revenue']} right={[2, 3]} rows={(data.items || []).map((i) => [i.name, i.variant || '—', i.qty, inr(i.revenue)])} />
               {data.eightySix?.length > 0 && <p className="text-xs text-amber-600">86 (sold out): {data.eightySix.map((x) => x.name).join(', ')}</p>}
             </div>
           )}
-          {type === 'category' && <Table head={['Category', 'Qty', 'Revenue']} right={[1, 2]} rows={data.categories.map((c) => [c.category, c.qty, inr(c.revenue)])} />}
-          {type === 'payments' && <Table head={['Method', 'Orders', 'Revenue']} right={[1, 2]} rows={data.payments.map((p) => [p.method.toUpperCase(), p.orders, inr(p.revenue)])} />}
+          {type === 'category' && <Table head={['Category', 'Qty', 'Revenue']} right={[1, 2]} rows={(data.categories || []).map((c) => [c.category, c.qty, inr(c.revenue)])} />}
+          {type === 'payments' && <Table head={['Method', 'Orders', 'Revenue']} right={[1, 2]} rows={(data.payments || []).map((p) => [p.method.toUpperCase(), p.orders, inr(p.revenue)])} />}
           {type === 'channels' && (
             <div className="grid gap-4 md:grid-cols-2">
               <div><div className="mb-1 text-sm font-medium text-gray-700">By channel</div>
-                <Table head={['Channel', 'Orders', 'Revenue']} right={[1, 2]} rows={data.byChannel.map((c) => [c.channel.replace('_', '-'), c.orders, inr(c.revenue)])} /></div>
+                <Table head={['Channel', 'Orders', 'Revenue']} right={[1, 2]} rows={(data.byChannel || []).map((c) => [c.channel.replace('_', '-'), c.orders, inr(c.revenue)])} /></div>
               <div><div className="mb-1 text-sm font-medium text-gray-700">By source (aggregators)</div>
-                <Table head={['Source', 'Orders', 'Revenue']} right={[1, 2]} rows={data.bySource.map((s) => [s.source, s.orders, inr(s.revenue)])} /></div>
+                <Table head={['Source', 'Orders', 'Revenue']} right={[1, 2]} rows={(data.bySource || []).map((s) => [s.source, s.orders, inr(s.revenue)])} /></div>
             </div>
           )}
         </div>
