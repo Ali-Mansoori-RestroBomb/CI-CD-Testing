@@ -15,12 +15,14 @@ export async function syncNow() {
   if (!ops.length) return;
   syncing = true;
   try {
+    // Sort by clientTs so a create always replays before its settle/cancel.
+    const sorted = [...ops].sort((a, b) => new Date(a.clientTs) - new Date(b.clientTs));
     const { data } = await axios.post(
       `/restaurants/${rid}/offline/replay`,
-      { ops: ops.map((o) => ({
+      { ops: sorted.map((o) => ({
         clientOpId: o.clientOpId, opType: o.opType, orderNumber: o.orderNumber,
-        tokenNumber: o.tokenNumber, deviceId: o.deviceId, leaseId: o.leaseId,
-        clientTs: o.clientTs, payload: o.payload,
+        tokenNumber: o.tokenNumber, targetOrderId: o.targetOrderId, deviceId: o.deviceId,
+        leaseId: o.leaseId, clientTs: o.clientTs, payload: o.payload,
       })) },
       { _skipOfflineQueue: true },
     );

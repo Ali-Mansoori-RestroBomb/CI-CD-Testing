@@ -3,13 +3,22 @@ import { getDeviceId } from './offlineDevice.js';
 import { nextOrderNumber, nextToken, leaseId } from './offlineLease.js';
 import { useConnectionStore } from '../store/connectionStore.js';
 
-// POST endpoints we queue while offline (url → opType). Order-create for Slice C;
-// settle/cancel/void added in Slice E.
-const QUEUEABLE = [{ test: /\/orders\/manual$/, opType: 'create_order' }];
+// POST endpoints we queue while offline (url → opType). Settle/cancel capture the
+// target order id from the URL (may be a tmp- id of a still-unsynced offline order).
+const QUEUEABLE = [
+  { test: /\/orders\/manual$/, opType: 'create_order' },
+  { test: /\/orders\/([^/]+)\/settle$/, opType: 'settle', targetGroup: 1 },
+  { test: /\/orders\/([^/]+)\/cancel$/, opType: 'cancel', targetGroup: 1 },
+];
 
 export function matchQueueable(config) {
   if (!config || (config.method || '').toLowerCase() !== 'post') return null;
-  return QUEUEABLE.find((q) => q.test.test(config.url || '')) || null;
+  const url = config.url || '';
+  for (const q of QUEUEABLE) {
+    const m = q.test.exec(url);
+    if (m) return { opType: q.opType, targetOrderId: q.targetGroup ? m[q.targetGroup] : null };
+  }
+  return null;
 }
 
 function parseBody(data) {
@@ -36,6 +45,21 @@ export async function queueWrite(config) {
   const match = matchQueueable(config);
   const body = parseBody(config.data);
   const clientOpId = crypto?.randomUUID?.() || `op-${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
+
+  // settle / cancel: no number lease needed — just record the action + target order.
+  if (match?.opType === 'settle' || match?.opType === 'cancel') {
+    const op = {
+      clientOpId, opType: match.opType, targetOrderId: match.targetOrderId,
+      deviceId: getDeviceId(), leaseId: await leaseId(), clientTs: new Date().toISOString(), payload: body,
+    };
+    await idbSet('outbox', clientOpId, op);
+    await refreshUnsynced();
+    const optimistic = { ok: true, _id: match.targetOrderId, opType: match.opType, offlineQueued: true };
+    config._queuedOpId = clientOpId;
+    config._optimistic = optimistic;
+    return optimistic;
+  }
+
   const orderNumber = await nextOrderNumber();
   const tokenNumber = await nextToken();
   const op = {

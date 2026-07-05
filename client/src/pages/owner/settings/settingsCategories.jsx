@@ -46,6 +46,7 @@ import BrowserPushSection from './sections/BrowserPushSection.jsx';
 import ActiveSessionsSection from './sections/ActiveSessionsSection.jsx';
 import CurrentPlanSection from './sections/CurrentPlanSection.jsx';
 import WhatsappSection from './sections/WhatsappSection.jsx';
+import OfflineSection from './sections/OfflineSection.jsx';
 
 // ---------------------------------------------------------------------------
 // Inline SVG icons — 20×20 viewBox, 1.5 stroke-width, currentColor, no fill.
@@ -225,6 +226,14 @@ const IconWhatsapp = (
   <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20" aria-hidden="true">
     {/* WhatsApp glyph — speech bubble with phone handset */}
     <path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21h.01c5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0012.04 2zm0 1.67c2.2 0 4.26.86 5.82 2.42a8.18 8.18 0 012.41 5.82c0 4.54-3.7 8.24-8.25 8.24-1.48 0-2.93-.4-4.19-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.19 8.19 0 01-1.26-4.38c.01-4.54 3.7-8.24 8.26-8.24zm-4.53 4.93c-.16 0-.42.06-.64.3-.22.24-.84.82-.84 2s.86 2.32.98 2.48c.12.16 1.69 2.58 4.1 3.62.57.25 1.02.4 1.37.51.57.18 1.1.16 1.51.1.46-.07 1.42-.58 1.62-1.14.2-.56.2-1.04.14-1.14-.06-.1-.22-.16-.46-.28-.24-.12-1.42-.7-1.64-.78-.22-.08-.38-.12-.54.12-.16.24-.62.78-.76.94-.14.16-.28.18-.52.06-.24-.12-1.01-.37-1.93-1.19-.71-.63-1.19-1.42-1.33-1.66-.14-.24-.02-.37.1-.49.11-.11.24-.28.36-.42.12-.14.16-.24.24-.4.08-.16.04-.3-.02-.42-.06-.12-.54-1.3-.74-1.78-.2-.47-.4-.4-.54-.41h-.46z" />
+  </svg>
+);
+
+const IconOffline = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" width="20" height="20" aria-hidden="true">
+    {/* cloud with a sync/offline slash */}
+    <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
+    <path d="M3 3l18 18" />
   </svg>
 );
 
@@ -607,6 +616,18 @@ export const SETTINGS_CATEGORIES = [
         render: ({ restaurant, refetch, notify }) => (
           <WhatsappSection restaurant={restaurant} refetch={refetch} notify={notify} />
         ),
+      },
+    ],
+  },
+  {
+    label: 'Offline mode',
+    icon: IconOffline,
+    gate: (r) => hasPlanFeature(r, 'offlineMode'),
+    sections: [
+      {
+        id: 'offline',
+        label: 'Offline mode & sync',
+        render: () => <OfflineSection />,
       },
     ],
   },

@@ -5,7 +5,7 @@ import Order from '../models/Order.js';
 import NumberLease from '../models/NumberLease.js';
 import DailyCounter from '../models/DailyCounter.js';
 import OfflineOpAudit from '../models/OfflineOpAudit.js';
-import { createManualOrder } from './order.controller.js';
+import { createManualOrder, settleCounterOrder, cancelOrder } from './order.controller.js';
 
 const DEFAULT_LEASE_SIZE = 200;
 const MAX_LEASE_SIZE = 500;
@@ -76,11 +76,11 @@ export async function dispenseLeases(req, res, next) {
  * Invoke an existing controller with a synthetic req/res so replay reuses the real
  * write path (no parallel logic). Returns { code, body }.
  */
-async function invokeController(controller, parentReq, restaurantId, body) {
+async function invokeController(controller, parentReq, restaurantId, body, extraParams = {}) {
   const io = parentReq.app?.get?.('io');
   const fakeReq = {
     user: parentReq.user,
-    params: { restaurantId },
+    params: { restaurantId, ...extraParams },
     body,
     query: {},
     app: { get: (k) => (k === 'io' ? io : undefined) },
@@ -115,6 +115,23 @@ async function dispatchOp(parentReq, restaurantId, op) {
     if (code >= 400) throw new Error(resBody?.error || `create failed (${code})`);
     return { refId: resBody._id, orderNumber: resBody.orderNumber };
   }
+
+  // settle / cancel target an order that may still be an offline create (tmp-<createClientOpId>).
+  if (op.opType === 'settle' || op.opType === 'cancel') {
+    const ref = op.targetOrderId;
+    let target = null;
+    if (ref && String(ref).startsWith('tmp-')) {
+      target = await Order.findOne({ restaurantId, 'offline.clientOpId': String(ref).slice(4) }).select('_id orderNumber').lean();
+    } else if (ref) {
+      target = await Order.findOne({ restaurantId, _id: ref }).select('_id orderNumber').lean();
+    }
+    if (!target) throw new Error(`${op.opType}: target order not found`);
+    const controller = op.opType === 'settle' ? settleCounterOrder : cancelOrder;
+    const { code, body: resBody } = await invokeController(controller, parentReq, restaurantId, op.payload || {}, { orderId: String(target._id) });
+    if (code >= 400) throw new Error(resBody?.error || `${op.opType} failed (${code})`);
+    return { refId: target._id, orderNumber: target.orderNumber };
+  }
+
   throw new Error(`unsupported opType: ${op.opType}`);
 }
 
