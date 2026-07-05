@@ -69,5 +69,7 @@ export async function queueWrite(config) {
   };
   config._queuedOpId = clientOpId;
   config._optimistic = optimistic;
+  // Let the offline printer attempt a KOT (server auto-print is unavailable offline).
+  try { window.dispatchEvent(new CustomEvent('rb-offline-order-queued', { detail: { order: optimistic } })); } catch { /* ignore */ }
   return optimistic;
 }

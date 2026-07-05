@@ -2,6 +2,9 @@ import axios from '../api/axiosInstance.js';
 import { printEscPosViaBluetooth, isBluetoothSupported } from './bluetoothPrinter.js';
 import { printOrderReceiptViaBrowser, printInvoiceViaBrowser } from './browserPrinter.js';
 import { getAgentStatus } from '../api/printAgent.js';
+import { useConnectionStore } from '../store/connectionStore.js';
+import { buildKotBytes } from './escpos/kot.js';
+import { buildBillBytes, buildSessionBillBytes } from './escpos/bill.js';
 
 /**
  * Manual print dispatch.
@@ -36,7 +39,7 @@ export async function dispatchPrint({ restaurant, order, bill, type, source }) {
     }
     // No agent connected — graceful fallback. Prefer Web Bluetooth if supported.
     if (isBluetoothSupported()) {
-      await runWebBluetoothPath({ restaurantId, order, bill, type });
+      await runWebBluetoothPath({ restaurantId, order, bill, type, restaurant });
       return {
         dispatchedVia: 'web-bluetooth',
         message: 'Agent offline — printed via Web Bluetooth from this browser',
@@ -51,7 +54,7 @@ export async function dispatchPrint({ restaurant, order, bill, type, source }) {
     if (!isBluetoothSupported()) {
       throw new Error('Web Bluetooth not supported in this browser. Use Chrome or Edge.');
     }
-    await runWebBluetoothPath({ restaurantId, order, bill, type });
+    await runWebBluetoothPath({ restaurantId, order, bill, type, restaurant });
     return { dispatchedVia: 'web-bluetooth', message: 'Printed via Web Bluetooth' };
   }
 
@@ -85,7 +88,20 @@ async function postServerSidePrint({ restaurantId, order, bill, type }) {
   });
 }
 
-async function runWebBluetoothPath({ restaurantId, order, bill, type }) {
+async function runWebBluetoothPath({ restaurantId, order, bill, type, restaurant }) {
+  // Offline (or an optimistic offline order with a tmp id): build ESC/POS bytes in the
+  // browser instead of fetching them from the cloud — the whole point of offline print.
+  const isOptimistic = order && String(order._id || '').startsWith('tmp-');
+  const offline = isOptimistic || !useConnectionStore.getState().online;
+  if (offline) {
+    let bytes;
+    if (type === 'kot') bytes = buildKotBytes(order, restaurant);
+    else if (type === 'invoice') bytes = buildSessionBillBytes(bill, restaurant);
+    else bytes = buildBillBytes(order, restaurant); // order | bill
+    await printEscPosViaBluetooth(bytes);
+    return;
+  }
+
   if (type === 'invoice') {
     const tableId = bill?.tableId || bill?.table?._id;
     if (!tableId) throw new Error('Bill has no tableId');

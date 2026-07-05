@@ -6,6 +6,7 @@ import App from './App.jsx';
 // Offline mode: start connectivity detection + outbox sync loop (side-effect imports).
 import './store/connectionStore.js';
 import './services/offlineSync.js';
+import './services/offlinePrint.js';
 
 const vapidSet = !!import.meta.env.VITE_VAPID_PUBLIC_KEY;
 if (import.meta.env.PROD || vapidSet) {
