@@ -165,7 +165,11 @@ export async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null,
   };
 
   let invoiceNumber;
-  if (allocateInvoiceNumber) {
+  if (options.invoiceNumber) {
+    // Offline replay: use the number the device already leased/printed — no $inc (the
+    // lease already reserved it), so the GST sequence stays gap-free + matches the receipt.
+    invoiceNumber = String(options.invoiceNumber);
+  } else if (allocateInvoiceNumber) {
     const updated = await Restaurant.findByIdAndUpdate(
       restaurantId,
       { $inc: { lastInvoiceNumber: 1 } },
@@ -1197,7 +1201,9 @@ export async function markBillDone(req, res, next) {
     let invoiceResult = null;
     if (wantPrint || wantEbill) {
       try {
-        invoiceResult = await buildInvoiceBuffer(restaurantId, String(table._id), null, String(sessionDoc._id), {});
+        // Offline replay carries the invoice number the device already leased/printed.
+        const offlineInv = req._offlineReplay ? req.body?._offline?.invoiceNumber : undefined;
+        invoiceResult = await buildInvoiceBuffer(restaurantId, String(table._id), null, String(sessionDoc._id), offlineInv ? { invoiceNumber: offlineInv } : {});
       } catch (invErr) {
         console.error('[markBillDone] invoice build failed (settle already committed):', invErr.message);
       }

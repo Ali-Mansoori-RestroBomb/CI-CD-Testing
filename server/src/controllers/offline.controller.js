@@ -6,6 +6,7 @@ import NumberLease from '../models/NumberLease.js';
 import DailyCounter from '../models/DailyCounter.js';
 import OfflineOpAudit from '../models/OfflineOpAudit.js';
 import { createManualOrder, settleCounterOrder, cancelOrder } from './order.controller.js';
+import { markBillDone, transferSession } from './table.controller.js';
 
 const DEFAULT_LEASE_SIZE = 200;
 const MAX_LEASE_SIZE = 500;
@@ -130,6 +131,24 @@ async function dispatchOp(parentReq, restaurantId, op) {
     const { code, body: resBody } = await invokeController(controller, parentReq, restaurantId, op.payload || {}, { orderId: String(target._id) });
     if (code >= 400) throw new Error(resBody?.error || `${op.opType} failed (${code})`);
     return { refId: target._id, orderNumber: target.orderNumber };
+  }
+
+  // dine-in session settle → markBillDone (keyed by tableId; session was created by the
+  // replayed create_order rounds earlier in the batch). Uses the device's leased invoice #.
+  if (op.opType === 'bill_done') {
+    if (!op.tableId) throw new Error('bill_done: missing tableId');
+    const body = { ...(op.payload || {}), _offline: { invoiceNumber: op.invoiceNumber } };
+    const { code, body: resBody } = await invokeController(markBillDone, parentReq, restaurantId, body, { tableId: String(op.tableId) });
+    if (code >= 400) throw new Error(resBody?.error || `bill_done failed (${code})`);
+    return { refId: resBody?.session?._id || null, orderNumber: null };
+  }
+
+  // move an open session to another table (no numbers; naturally idempotent).
+  if (op.opType === 'transfer_session') {
+    if (!op.tableId || !op.targetTableId) throw new Error('transfer_session: missing table ids');
+    const { code, body: resBody } = await invokeController(transferSession, parentReq, restaurantId, { targetTableId: String(op.targetTableId) }, { tableId: String(op.tableId) });
+    if (code >= 400) throw new Error(resBody?.error || `transfer_session failed (${code})`);
+    return { refId: resBody?.session?._id || null, orderNumber: null };
   }
 
   throw new Error(`unsupported opType: ${op.opType}`);
