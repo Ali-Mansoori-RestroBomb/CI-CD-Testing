@@ -106,9 +106,33 @@ Dashboard (React) ── online ──▶ cloud (/orders/manual, /settle, …)
 16. Settings → Offline Mode page (enable, lease counts, force-offline test); telemetry.
 17. E2E (Playwright) — block cloud mid-session, verify zero loss / zero dup / numbers.
 
-## 6. Explicitly deferred to Phase 2
+## 6. Phase 2 — multi-device offline (the relay is a ROLE, not a Windows box)
 
-Counter-PC **relay** (SQLite/mDNS/embedded server → multi-device + PC persistence), **KDS** live offline sharing, customer scan-PWA + rider offline, refund/void offline, A4/B2B PDF offline, UPS pre-cut warning, lease-audit report for the CA.
+Phase 1 already covers **every single-device shop** (one tablet/phone) with zero native work. Phase 2 adds **live multi-device sharing during an outage** (waiter tablets + KDS see the same orders) and counter persistence.
+
+**Hard constraint:** a browser/PWA cannot bind a listening port, so the offline **hub must be a native app** — never the dashboard tab. We already ship two native agents that can host it:
+
+| Shop | Hub host |
+|---|---|
+| **Android-only** (common for Indian small cafes) | **`print-agent-android` (Kotlin)** gains the relay — Room DB + local HTTP/WS server (`0.0.0.0:7180`) + NSD/mDNS. Android apps *can* bind ports. |
+| Windows counter PC | `print-agent-desktop` EXE gains the relay (SQLite + local server + mDNS). |
+| 1 device / no agent | No hub — Phase-1 device-only mode. |
+
+Both hosts implement the **identical relay contract** and reuse the **same Phase-1 cloud backbone** (`/offline/leases`, `/offline/replay`, `OfflineOpAudit`, shared billing-math). Only the shell (Kotlin vs Node) differs.
+
+**Device tiers at runtime:**
+1. **Single device** → Phase 1 (own outbox + leased range). No hub.
+2. **Multi-device + hub present** → dashboards/KDS discover the hub on the LAN (NSD/mDNS, stored-IP fallback); POST orders to it; hub assigns leased numbers, deducts stock, fans out `order:new` to KDS, batches the sync to cloud on reconnect.
+3. **Multi-device, no hub** → each device runs device-only with a **disjoint lease range** (numbers never collide); each syncs independently. Cost: KDS doesn't see other devices' offline orders live — they reconcile at sync. Acceptable for 1–2 device cafes; surfaced honestly in the banner.
+
+**Phase 2 build order (Android hub FIRST — matches the Indian small-cafe reality):**
+- **2A — Android hub** (relay inside `print-agent-android`): Room schema, local HTTP/WS server on `0.0.0.0:7180`, **NSD** advertise (`restrobomb-relay`), JWT verify against cached secret, order-create + **lease dispense** + stock mirror, **bill render** (shared ESC/POS builders), **cloud sync worker**, and a **foreground service + wake-lock** so the hub tablet stays reachable/awake. Reuses the Windows relay design (Tasks 7–15 of the May plan) ported to Kotlin.
+- **2B — Client relay-mode:** connection state machine adds a `relay` state; discovery (NSD/mDNS + `rb-relay-ip` fallback); axios baseURL switches to the relay; **KDS subscribes to the relay's socket** (same `order:new`/`order:updated` shapes).
+- **2C — Windows EXE relay:** parallel port of 2A into `print-agent-desktop` for PC-counter shops.
+- **2D — Multi-device conflict handling:** last-write-wins by `clientTs` on pre-existing orders; `AggregatorAlert(type:'offline_duplicate_suspect')` when two devices hit the same table session; `offline_stock_negative` alert.
+- **2E — Long tail:** refund/void offline, A4/B2B GSTIN PDF offline, customer scan-PWA + rider PWA offline, UPS pre-cut warning, lease-audit report for the CA.
+
+**Serverless alternative (noted, not chosen):** Android **Nearby Connections / Wi-Fi Direct** could form a hubless mesh, but it's native-only and more complex than a designated-host LAN server; the host-relay path above matches the Windows design and is easier to reason about.
 
 ## 7. Risks / open questions
 
