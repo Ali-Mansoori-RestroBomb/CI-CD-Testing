@@ -39,6 +39,8 @@ export const useConnectionStore = create((set, get) => ({
   /** Ping /health and require a real restrobomb body (defeats captive portals). */
   ping: async () => {
     if (get().forcedOffline) { get().setOnline(false); return false; }
+    // The browser's own signal is instant + authoritative when false (no network at all).
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) { get().setOnline(false); return false; }
     try {
       const res = await axios.get('/health', { timeout: PING_TIMEOUT, _skipOfflineQueue: true });
       // Server must be reachable AND its DB connected. A server that can't reach its
