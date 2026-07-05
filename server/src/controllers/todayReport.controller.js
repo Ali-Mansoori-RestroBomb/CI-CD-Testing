@@ -106,7 +106,7 @@ function finalizeWindow({ fromYmd, toYmd, mode, preset, label }, timezone, today
  * Priority: preset > from/to > date > default(today). All "now" math is in restaurant TZ.
  * Returns { error } on bad input, else { start, end, fromYmd, toYmd, mode, preset, label, days, isLive, today }.
  */
-function resolveWindow(query, timezone, offset = 0) {
+export function resolveWindow(query, timezone, offset = 0) {
   const today = todayInTZ(timezone);
 
   if (query.preset != null && String(query.preset).trim() !== '') {

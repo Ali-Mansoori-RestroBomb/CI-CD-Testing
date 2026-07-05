@@ -21,6 +21,7 @@ const Dashboard = lazy(() => import('./pages/owner/Dashboard.jsx'));
 const MenuManager = lazy(() => import('./pages/owner/MenuManager.jsx'));
 const UpsellConfig = lazy(() => import('./pages/owner/UpsellConfig.jsx'));
 const MenuIntelligencePage = lazy(() => import('./pages/owner/MenuIntelligencePage.jsx'));
+const ReportsSalesPage = lazy(() => import('./pages/owner/ReportsSalesPage.jsx'));
 const ReportsGstPage = lazy(() => import('./pages/owner/ReportsGstPage.jsx'));
 const ReportsPnlPage = lazy(() => import('./pages/owner/ReportsPnlPage.jsx'));
 const ExpenseReportPage = lazy(() => import('./pages/owner/ExpenseReportPage.jsx'));
@@ -169,7 +170,8 @@ function App() {
           <Route path="prep-today" element={<PrepToday />} />
           <Route path="shift-reports" element={<Navigate to="/reports/shifts" replace />} />
           <Route path="reports" element={<ReportsLayout />}>
-            <Route index element={<Navigate to="/reports/gst" replace />} />
+            <Route index element={<Navigate to="/reports/sales" replace />} />
+            <Route path="sales" element={<ReportsSalesPage />} />
             <Route path="gst" element={<ReportsGstPage />} />
             <Route path="pnl" element={<ReportsPnlPage />} />
             <Route path="shifts" element={<ShiftReportsPage />} />
