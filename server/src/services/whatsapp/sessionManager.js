@@ -80,7 +80,8 @@ class SessionManager extends EventEmitter {
 
   async getStatus(instanceKey) {
     const i = await WhatsappInstance.findOne({ instanceKey }).lean();
-    return { status: i?.status || 'connecting' };
+    // No instance yet = never linked → "not connected" (not the transient 'connecting').
+    return { status: i?.status || 'logged_out' };
   }
 
   async sendRaw(instanceKey, jid, content) {

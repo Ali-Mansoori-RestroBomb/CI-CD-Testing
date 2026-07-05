@@ -24,8 +24,9 @@ test('blocks when instance not connected', async () => {
   assert.equal(r.status, 'blocked'); assert.equal(r.reason, 'not_connected');
 });
 
-test('blocks when recipient not opted in', async () => {
+test('blocks a recipient who has opted OUT', async () => {
   await WhatsappInstance.create({ instanceKey: 'r1', restaurantId: rid, purpose: 'restaurant', status: 'connected', linkedAt: new Date(noon - 30 * 86400000) });
+  await setConsent(rid, '9876543210', 'out', 'test');
   const r = await whatsappGateway.whatsappSend({ instanceKey: 'r1', restaurantId: rid, to: '9876543210', kind: 'text', payload: { text: 'hi' }, now: noon, rng: () => 0.5 });
   assert.equal(r.reason, 'not_opted_in');
 });

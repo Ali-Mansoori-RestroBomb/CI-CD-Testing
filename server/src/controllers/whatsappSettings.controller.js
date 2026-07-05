@@ -1,8 +1,11 @@
 import Restaurant from '../models/Restaurant.js';
+import Customer from '../models/Customer.js';
+import WhatsappOptIn from '../models/WhatsappOptIn.js';
 import { whatsappGateway } from '../services/whatsapp/gateway.js';
 import { sessionManager } from '../services/whatsapp/sessionManager.js';
 import { instanceKeyFor } from '../services/whatsapp/instanceKey.js';
 import { setConsent } from '../services/whatsapp/consent.service.js';
+import { normalizePhone } from '../services/whatsapp/phone.js';
 
 function keyFor(req) {
   const restaurantId = req.user.restaurantId;
@@ -57,6 +60,31 @@ export async function updateSettings(req, res, next) {
     if (Object.keys(patch).length) await Restaurant.updateOne({ _id: restaurantId }, { $set: patch });
     const r = await Restaurant.findById(restaurantId).select('settings.whatsapp').lean();
     res.json({ whatsapp: r?.settings?.whatsapp || {} });
+  } catch (err) { next(err); }
+}
+
+// GET /whatsapp/customers — saved customers with their opt-out status (opt-out model:
+// everyone is opted in by default; owner can opt any customer out).
+export async function listCustomers(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const { search } = req.query;
+    const filter = { restaurantId, phone: { $exists: true, $ne: '' } };
+    if (search) {
+      const re = new RegExp(String(search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ name: re }, { phone: re }];
+    }
+    const [customers, optOuts] = await Promise.all([
+      Customer.find(filter).sort({ lastSeenAt: -1 }).limit(200).select('name phone').lean(),
+      WhatsappOptIn.find({ restaurantId, status: 'out' }).select('phone').lean(),
+    ]);
+    const outSet = new Set(optOuts.map((o) => o.phone));
+    const list = customers.map((c) => ({
+      name: c.name || '',
+      phone: c.phone,
+      optedOut: outSet.has(normalizePhone(c.phone)),
+    }));
+    res.json({ customers: list });
   } catch (err) { next(err); }
 }
 

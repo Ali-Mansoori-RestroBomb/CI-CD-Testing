@@ -12,8 +12,8 @@ beforeEach(async () => { await WhatsappOptIn.deleteMany({}); });
 
 const rid = new mongoose.Types.ObjectId();
 
-test('a phone with no record is NOT opted in (hard gate default)', async () => {
-  assert.equal(await isOptedIn(rid, '9876543210'), false);
+test('a phone with no record IS opted in (opt-out model default)', async () => {
+  assert.equal(await isOptedIn(rid, '9876543210'), true);
 });
 test('setConsent in → isOptedIn true; normalizes phone', async () => {
   await setConsent(rid, '09876543210', 'in', 'settle_prompt');
