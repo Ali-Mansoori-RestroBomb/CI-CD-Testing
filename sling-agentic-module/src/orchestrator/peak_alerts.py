@@ -1,10 +1,13 @@
 """Peak Hour Prep Alerts — predicts peak periods and prep suggestions."""
 from datetime import datetime, timedelta
 
+from src.orchestrator.tz_util import get_business_tz
+
 
 async def generate_peak_alerts(restaurant_id: str, mongo_db, anthropic_client) -> dict:
     orders_col = mongo_db["orders"]
     since = datetime.utcnow() - timedelta(days=14)
+    tz = await get_business_tz(mongo_db, restaurant_id)
 
     hourly_pipeline = [
         {
@@ -15,7 +18,7 @@ async def generate_peak_alerts(restaurant_id: str, mongo_db, anthropic_client) -
                 "internal.isInternal": {"$ne": True},
             }
         },
-        {"$group": {"_id": {"$hour": "$createdAt"}, "count": {"$sum": 1}}},
+        {"$group": {"_id": {"$hour": {"date": "$createdAt", "timezone": tz}}, "count": {"$sum": 1}}},
         {"$sort": {"count": -1}},
     ]
     hourly = await orders_col.aggregate(hourly_pipeline).to_list(length=24)

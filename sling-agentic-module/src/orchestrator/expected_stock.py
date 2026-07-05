@@ -25,6 +25,7 @@ import structlog
 from bson import ObjectId
 
 from src.config.database import get_mongo_client
+from src.orchestrator.tz_util import get_business_tz, to_local
 
 log = structlog.get_logger()
 
@@ -123,6 +124,9 @@ async def get_expected_stock(
     consumed_map: dict[str, float] = {str(r["_id"]): -float(r.get("total") or 0) for r in today_rows}
 
     # 4. Historical pattern — same weekday, last N weeks, up to the current hour of day.
+    # Weekday/hour are computed in the outlet's timezone (both the pipeline and the `now` reference).
+    tz = await get_business_tz(db, restaurant_id)
+    now_local = to_local(now, tz)
     hist_since = now - timedelta(weeks=LOOKBACK_WEEKS)
     hist_pipeline = [
         {
@@ -136,16 +140,16 @@ async def get_expected_stock(
             "$project": {
                 "ingredientId": 1,
                 "quantity": 1,
-                "dow": {"$dayOfWeek": "$createdAt"},
-                "hour": {"$hour": "$createdAt"},
-                "week": {"$isoWeek": "$createdAt"},
-                "year": {"$isoWeekYear": "$createdAt"},
+                "dow": {"$dayOfWeek": {"date": "$createdAt", "timezone": tz}},
+                "hour": {"$hour": {"date": "$createdAt", "timezone": tz}},
+                "week": {"$isoWeek": {"date": "$createdAt", "timezone": tz}},
+                "year": {"$isoWeekYear": {"date": "$createdAt", "timezone": tz}},
             }
         },
         {
             "$match": {
-                "dow": _mongo_dow(now.weekday()),
-                "hour": {"$lte": now.hour},
+                "dow": _mongo_dow(now_local.weekday()),
+                "hour": {"$lte": now_local.hour},
             }
         },
         {
@@ -166,7 +170,7 @@ async def get_expected_stock(
 
     # 5. Assemble response.
     items: list[dict] = []
-    weekday_label = now.strftime("%A")
+    weekday_label = now_local.strftime("%A")
     for ing in ingredients:
         iid = str(ing["_id"])
         opening = opening_map.get(iid, 0.0)

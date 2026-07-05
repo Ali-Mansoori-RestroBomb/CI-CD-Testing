@@ -21,6 +21,8 @@ from typing import Optional
 
 import structlog
 from bson import ObjectId
+
+from src.orchestrator.tz_util import get_business_tz
 from pymongo import UpdateOne
 
 from src.config.database import get_mongo_client
@@ -73,6 +75,7 @@ async def compute_and_store_par_suggestions(
 
     now = at_time or datetime.utcnow()
     since = now - timedelta(days=LOOKBACK_DAYS)
+    tz = await get_business_tz(db, restaurant_id)
 
     # 1. Aggregate usage by ingredient (consumption + production).
     pipeline = [
@@ -89,7 +92,7 @@ async def compute_and_store_par_suggestions(
                 "total_abs": {"$sum": {"$abs": "$quantity"}},
                 "days": {
                     "$addToSet": {
-                        "$dateToString": {"format": "%Y-%m-%d", "date": "$createdAt"}
+                        "$dateToString": {"format": "%Y-%m-%d", "date": "$createdAt", "timezone": tz}
                     }
                 },
             }

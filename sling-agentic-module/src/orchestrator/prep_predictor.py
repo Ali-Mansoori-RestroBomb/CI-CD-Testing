@@ -8,6 +8,8 @@ from datetime import date, datetime, timedelta
 from math import ceil
 
 import structlog
+
+from src.orchestrator.tz_util import get_business_tz
 from bson import ObjectId
 
 from src.config.database import get_mongo_client
@@ -49,12 +51,13 @@ async def _get_historical_orders(restaurant_id: str, weekday: int) -> list[dict]
     """
     Orders from the last LOOKBACK_WEEKS weeks on the same weekday.
     weekday: 0=Monday ... 6=Sunday (Python).
-    Hour bucket uses UTC hour + 5 as a rough IST shift (see comment below).
+    Weekday match and hour bucket are computed in the outlet's timezone.
     """
     db = _get_db()
     if db is None:
         return []
     rid = _parse_rid(restaurant_id)
+    tz = await get_business_tz(db, restaurant_id)
     since = datetime.utcnow() - timedelta(weeks=LOOKBACK_WEEKS)
 
     # MongoDB $dayOfWeek: 1=Sunday ... 7=Saturday
@@ -67,7 +70,7 @@ async def _get_historical_orders(restaurant_id: str, weekday: int) -> list[dict]
                 "status": {"$in": ["served", "delivered"]},
                 "createdAt": {"$gte": since},
                 "internal.isInternal": {"$ne": True},
-                "$expr": {"$eq": [{"$dayOfWeek": "$createdAt"}, mongo_dow]},
+                "$expr": {"$eq": [{"$dayOfWeek": {"date": "$createdAt", "timezone": tz}}, mongo_dow]},
             }
         },
         {"$unwind": "$items"},
@@ -76,8 +79,7 @@ async def _get_historical_orders(restaurant_id: str, weekday: int) -> list[dict]
                 "name": "$items.name",
                 "menuItemId": "$items.menuItemId",
                 "qty": "$items.quantity",
-                # Rough IST: prefer timezone-aware aggregation in a follow-up
-                "hour": {"$add": [{"$hour": "$createdAt"}, 5]},
+                "hour": {"$hour": {"date": "$createdAt", "timezone": tz}},
             }
         },
     ]

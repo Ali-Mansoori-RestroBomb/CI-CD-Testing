@@ -8,6 +8,8 @@ from zoneinfo import ZoneInfo
 
 import structlog
 from anthropic import AsyncAnthropic
+
+from src.orchestrator.tz_util import get_business_tz
 from bson import ObjectId
 
 from src.config.database import get_mongo_client
@@ -159,7 +161,7 @@ async def _query_avg_star_rating(restaurant_id: str, day: date) -> float | None:
 
 
 async def _query_dead_hours(restaurant_id: str, pulse_date: date) -> list[str]:
-    """Hours (UTC) with low order volume over the 7 days ending at end of pulse_date (IST)."""
+    """Hours (outlet timezone) with low order volume over the 7 days ending at end of pulse_date."""
     db = _get_db()
     if db is None:
         return []
@@ -167,6 +169,7 @@ async def _query_dead_hours(restaurant_id: str, pulse_date: date) -> list[str]:
     if rid is None:
         return []
 
+    tz = await get_business_tz(db, restaurant_id)
     _, end_utc = _utc_naive_range_for_ist_calendar_day(pulse_date)
     week_start = end_utc - timedelta(days=7)
 
@@ -180,7 +183,7 @@ async def _query_dead_hours(restaurant_id: str, pulse_date: date) -> list[str]:
                 "internal.isInternal": {"$ne": True},
             }
         },
-        {"$group": {"_id": {"$hour": "$createdAt"}, "count": {"$sum": 1}}},
+        {"$group": {"_id": {"$hour": {"date": "$createdAt", "timezone": tz}}, "count": {"$sum": 1}}},
     ]
     result = await coll.aggregate(pipeline).to_list(length=24)
     hour_map = {r["_id"]: r["count"] for r in result}
