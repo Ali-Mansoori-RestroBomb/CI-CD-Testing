@@ -14,15 +14,30 @@ const axiosInstance = axios.create({
 
 const isNetworkError = (err) => !err.response; // no HTTP response = offline / unreachable
 const queuedResponse = (config, data) => ({ data, status: 202, statusText: 'Queued (offline)', headers: {}, config, _queued: true });
+const cachedResponse = (config, data) => ({ data, status: 200, statusText: 'OK (offline cache)', headers: {}, config, _fromCache: true });
 
-// Request: when known-offline, short-circuit queueable writes into the outbox and
-// resolve optimistically (adapter override → no network call is made).
+// Request: when the app KNOWS it's offline, never touch the network (a dead network can
+// leave XHRs pending forever, which would hang the UI). Serve cacheable reads from
+// IndexedDB, queue writes into the outbox, and fail everything else fast.
 axiosInstance.interceptors.request.use(async (config) => {
-  if (config._skipOfflineQueue || config._offlineReplay) return config;
-  if (matchQueueable(config) && !useConnectionStore.getState().online) {
+  if (config._skipOfflineQueue || config._offlineReplay) return config; // health ping etc. must probe
+  if (useConnectionStore.getState().online) return config;
+
+  const method = (config.method || 'get').toLowerCase();
+  if (matchQueueable(config)) {
     const optimistic = await queueWrite(config);
     config.adapter = () => Promise.resolve(queuedResponse(config, optimistic));
+    return config;
   }
+  if (method === 'get' && isCacheableGet(config.url)) {
+    const cached = await readCache(config.url);
+    if (cached != null) {
+      config.adapter = () => Promise.resolve(cachedResponse(config, cached));
+      return config;
+    }
+  }
+  // Offline + not queueable + no cache → fail fast so callers' .catch runs (no hang).
+  config.adapter = () => Promise.reject(Object.assign(new Error('offline'), { config, code: 'ERR_OFFLINE', request: {} }));
   return config;
 });
 

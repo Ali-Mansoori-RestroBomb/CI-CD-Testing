@@ -18,8 +18,8 @@ const btn = 'rounded-lg border border-surface-300 px-3 py-1.5 text-sm font-mediu
 export default function OfflineSection() {
   const online = useConnectionStore((s) => s.online);
   const unsynced = useConnectionStore((s) => s.unsyncedCount);
-  const setOnline = useConnectionStore((s) => s.setOnline);
-  const ping = useConnectionStore((s) => s.ping);
+  const forcedOffline = useConnectionStore((s) => s.forcedOffline);
+  const setForcedOffline = useConnectionStore((s) => s.setForcedOffline);
   const [lease, setLease] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -56,9 +56,9 @@ export default function OfflineSection() {
         </button>
         <button
           type="button" className={btn}
-          onClick={() => (online ? setOnline(false) : ping())}
+          onClick={() => setForcedOffline(!forcedOffline)}
         >
-          {online ? 'Simulate offline (test)' : 'Go back online'}
+          {forcedOffline ? 'Go back online' : 'Simulate offline (test)'}
         </button>
       </div>
 

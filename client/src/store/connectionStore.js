@@ -22,8 +22,15 @@ export const useConnectionStore = create((set, get) => ({
   online: typeof navigator === 'undefined' ? true : navigator.onLine,
   lastCheck: 0,
   unsyncedCount: 0,
+  forcedOffline: false, // "Simulate offline (test)" — sticky, ignored by the ping
   setUnsyncedCount: (n) => set({ unsyncedCount: Number(n) || 0 }),
+  setForcedOffline: (v) => {
+    set({ forcedOffline: !!v });
+    if (v) get().setOnline(false);
+    else { fails = 0; get().ping(); }
+  },
   setOnline: (online) => {
+    if (online && get().forcedOffline) return; // forced-offline test mode wins over any in-flight ping
     if (get().online !== online) {
       set({ online });
       try { bc?.postMessage({ online }); } catch { /* ignore */ }
@@ -31,6 +38,7 @@ export const useConnectionStore = create((set, get) => ({
   },
   /** Ping /health and require a real restrobomb body (defeats captive portals). */
   ping: async () => {
+    if (get().forcedOffline) { get().setOnline(false); return false; }
     try {
       const res = await axios.get('/health', { timeout: PING_TIMEOUT, _skipOfflineQueue: true });
       const ok = res?.data?.server === 'restrobomb';
