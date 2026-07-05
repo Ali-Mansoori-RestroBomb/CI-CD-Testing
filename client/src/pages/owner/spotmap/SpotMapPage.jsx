@@ -99,6 +99,13 @@ export default function SpotMapPage({ fullscreen = false }) {
     socket.on('menu:availability_changed', onAvail);
     return () => { socket.off('menu:availability_changed', onAvail); };
   }, [socket, refresh]);
+
+  // Offline outbox synced → re-fetch so the offline overlay is replaced by real orders.
+  useEffect(() => {
+    const onSynced = () => refresh();
+    window.addEventListener('rb-offline-synced', onSynced);
+    return () => window.removeEventListener('rb-offline-synced', onSynced);
+  }, [refresh]);
   const { parked, park, resume, remove } = useParkedCarts(restaurantId);
 
   // Screen state
