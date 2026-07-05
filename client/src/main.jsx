@@ -3,6 +3,9 @@ import ReactDOM from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import './index.css';
 import App from './App.jsx';
+// Offline mode: start connectivity detection + outbox sync loop (side-effect imports).
+import './store/connectionStore.js';
+import './services/offlineSync.js';
 
 const vapidSet = !!import.meta.env.VITE_VAPID_PUBLIC_KEY;
 if (import.meta.env.PROD || vapidSet) {
