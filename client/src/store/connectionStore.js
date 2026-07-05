@@ -41,7 +41,10 @@ export const useConnectionStore = create((set, get) => ({
     if (get().forcedOffline) { get().setOnline(false); return false; }
     try {
       const res = await axios.get('/health', { timeout: PING_TIMEOUT, _skipOfflineQueue: true });
-      const ok = res?.data?.server === 'restrobomb';
+      // Server must be reachable AND its DB connected. A server that can't reach its
+      // database can't serve orders — treat that as offline (in dev the server is local
+      // so it answers /health even when the laptop's wifi — and thus Atlas — is down).
+      const ok = res?.data?.server === 'restrobomb' && res?.data?.db !== 'disconnected';
       if (ok) { fails = 0; get().setOnline(true); }
       else { fails += 1; if (fails >= FAIL_THRESHOLD) get().setOnline(false); }
       set({ lastCheck: Date.now() });
