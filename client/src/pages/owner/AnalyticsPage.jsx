@@ -7,10 +7,8 @@ import PageHeader from '../../components/ui/PageHeader.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
 import { getLabels } from '../../utils/labels.js';
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
-
 import { resolvePreset, weekdayName } from './analytics/periodPresets.js';
+import { buildAnalyticsPdf } from './analytics/analyticsPdf.js';
 import PeriodSwitch from './analytics/PeriodSwitch.jsx';
 import HeroSummary from './analytics/HeroSummary.jsx';
 import KpiRow from './analytics/KpiRow.jsx';
@@ -86,27 +84,13 @@ export default function AnalyticsPage() {
   }, [restaurantId, from, to]);
 
   const handleExportPdf = () => {
-    const doc = new jsPDF();
-    doc.setFontSize(16);
-    doc.text('Analytics Report', 14, 20);
-    doc.setFontSize(10);
-    doc.text(`Period: ${from} to ${to}`, 14, 28);
-    // jsPDF's core font has no ₹ glyph — use "Rs." so amounts render.
-    if (overview) {
-      doc.text(`Total revenue: Rs. ${(overview.totalRevenue ?? 0).toFixed(2)}`, 14, 36);
-      doc.text(`Orders: ${overview.orderCount ?? 0}`, 14, 42);
-      doc.text(`${labels.aov}: Rs. ${(overview.aov ?? 0).toFixed(2)}`, 14, 48);
-    }
-    if (dishes.length > 0) {
-      doc.text('Top dishes', 14, 58);
-      // jspdf-autotable v5 uses the functional API: autoTable(doc, {...}) (doc.autoTable was removed).
-      autoTable(doc, {
-        startY: 62,
-        head: [['Dish', 'Qty', 'Revenue', 'Labels']],
-        body: dishes.slice(0, 15).map((d) => [d.name?.slice(0, 25) ?? '', d.quantity ?? 0, `Rs. ${(d.revenue ?? 0).toFixed(0)}`, (d.labels || []).join(', ') || '—']),
-      });
-    }
-    doc.save(`analytics-${from}-${to}.pdf`);
+    const doc = buildAnalyticsPdf({
+      restaurant, period, periodLabel, comparisonLabel,
+      overview, dishes, movers, segments, upsellStats, profitability, purchaseSuggestions, labels,
+      generatedOn: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+    });
+    const slug = (restaurant?.name || 'analytics').replace(/\s+/g, '-').toLowerCase();
+    doc.save(`${slug}-analytics-${from}-${to}.pdf`);
   };
 
   const canAnalytics = restaurant && hasPlanFeature(restaurant, 'analytics');
