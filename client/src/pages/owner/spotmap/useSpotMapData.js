@@ -45,10 +45,12 @@ async function withOfflineOrders(baseTables, menuItems) {
     byTable[tgt] = t;
     delete byTable[src];
   }
-  // A settled-offline spot is done — drop the overlay so the tile shows Free.
-  for (const tid of settled) delete byTable[String(tid)];
-
   return baseTables.map((t) => {
+    // Settled offline (a real synced spot OR an offline-created one) → show Free
+    // optimistically; the queued bill_done closes the session on sync.
+    if (settled.has(String(t.tableId))) {
+      return { ...t, status: 'free', runningTotal: 0, total: 0, items: [], offlineSettled: true };
+    }
     const off = byTable[String(t.tableId)];
     if (!off) return t;
     const isFree = !t.status || t.status === 'free';
