@@ -6,6 +6,24 @@
 
 ---
 
+## Implementation status — Phase 1 BUILT (2026-07-05, branch `feat/offline-mode`)
+
+All five slices are implemented, committed, and test/regression-clean. NOT merged to main (client UI needs a real deploy to verify — it can't `vite build` on the dev Mac; server + pure-JS logic are fully tested).
+
+| Slice | Commit | What shipped | Tests |
+|---|---|---|---|
+| A | `91ae8f8c` | Leases + idempotent replay + models + stock plumbing + `offlineMode` flag + strict `/health` | 6 server |
+| B | `d4769d9a` | Connection store + persist-user (stay logged in offline) + IndexedDB read cache + banner | esbuild |
+| C | `e36dfac9` | IndexedDB outbox + lease client + optimistic ordering + sync engine + SPA offline shell | esbuild |
+| D | `c19db7d7` | Client ESC/POS (KOT+bill) over Web Bluetooth + offline auto-KOT | 2 (node) |
+| E | `c18a9e31` | settle/cancel replay (tmp-id resolution) + queueing + 50-op outage test + Settings→Offline page | 2 server |
+
+**Test totals:** 8 server offline tests + 2 escpos + **63/63 regression** (orderNumber, createManualOrder ×4, settle, cancel, stockMutator, plans) all green.
+
+**Deferred within Phase 1 (documented, low-risk):** local BOM stock-mirror (overselling guard during outage — single-device risk is low); dine-in `markBillDone` offline with invoice-lease (counter settle done; dine-in session settle is the harder invoice-numbering case); Web-Bluetooth auto-print is best-effort (needs a prior gesture-connection). Phase 2 (relay) unchanged below.
+
+---
+
 ## 0. Goal (unchanged)
 
 When the internet/wifi is down, staff must **stay logged in**, **take orders**, deduct stock locally, **print KOT + bill**, and mark payment — then **sync cleanly to the cloud** when the network returns, with **no lost orders, no duplicates, and GST-safe invoice numbers.**
