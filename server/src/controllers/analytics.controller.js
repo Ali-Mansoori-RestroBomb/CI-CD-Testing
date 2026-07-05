@@ -8,7 +8,7 @@ import PurchaseOrder from '../models/PurchaseOrder.js';
 import Restaurant from '../models/Restaurant.js';
 import { isSingleDay, comparisonYmdRange, businessDayKey, localHour } from '../utils/analyticsPeriod.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
-import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import { businessWindow } from '../utils/businessWindow.js';
 
 /**
  * Resolve the analytics window in the OUTLET'S business day: its timezone + businessDayStart, so
@@ -17,14 +17,7 @@ import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
  */
 async function tzWindow(restaurantId, from, to) {
   const r = await Restaurant.findById(restaurantId).select('settings.timezone settings.businessDayStart').lean();
-  const tz = r?.settings?.timezone || 'Asia/Kolkata';
-  const offset = businessDayOffsetMinutes(r);
-  let start = null, end = null;
-  if (from && to) {
-    start = dateRangeInTZ(String(from).slice(0, 10), tz, undefined, offset).start;
-    end = dateRangeInTZ(String(to).slice(0, 10), tz, undefined, offset).end;
-  }
-  return { tz, offset, start, end };
+  return businessWindow(r, from, to);
 }
 
 function assertOwnerAccess(req) {
