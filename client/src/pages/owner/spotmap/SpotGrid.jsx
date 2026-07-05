@@ -105,7 +105,7 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
                 isHighlighted
                   ? ' ring-2 ring-blue-500 ring-offset-2 motion-safe:animate-pulse'
                   : overdue
-                    ? ' ring-2 ring-red-500 motion-safe:animate-pulse'
+                    ? ' snake-border'
                     : ''
               }`}
               style={{
@@ -136,8 +136,8 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
             {/* Elapsed timer — occupied spots. Red + blink once past the allowed time. */}
             {occupied && startedAt && (
               <span
-                className={`pointer-events-none absolute top-1 right-1 z-10 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none shadow-sm ${
-                  overdue ? 'bg-red-600 text-white motion-safe:animate-pulse' : 'bg-white/90 text-gray-500 border border-gray-200'
+                className={`pointer-events-none absolute bottom-1 right-1 z-10 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none shadow-sm ${
+                  overdue ? 'bg-red-600 text-white' : 'bg-white/90 text-gray-500 border border-gray-200'
                 }`}
               >
                 {elapsedLabel(startedAt, now)}
