@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, Suspense } from 'react';
 import { Outlet, useNavigate, NavLink } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore.js';
 import Button from './Button.jsx';
@@ -517,7 +517,11 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
             </svg>
             Menu
           </button>
-          <Outlet />
+          {/* Content-area Suspense: lazy page chunks load here so the sidebar + header
+              stay mounted (no full-shell blank / "reload" on tab clicks). */}
+          <Suspense fallback={<div className="flex items-center justify-center py-20"><div className="h-8 w-8 animate-spin rounded-full border-b-2 border-orange-500" /></div>}>
+            <Outlet />
+          </Suspense>
         </div>
       </main>
     </div>
