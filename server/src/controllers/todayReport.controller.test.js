@@ -229,7 +229,9 @@ describe('todayReport.controller getTodaySummary', () => {
     const restaurant = { _id: RID, segment: 'restro', timezone: 'Asia/Kolkata' };
     let capturedPipeline = null;
     const aggSpy = mock.method(Order, 'aggregate', async (p) => {
-      capturedPipeline = p;
+      // getTodaySummary makes a 2nd aggregate call (serviceSpeed prep) with no $facet —
+      // capture only the $facet pipeline so this assertion checks the right one.
+      if (Array.isArray(p) && p.some((s) => s.$facet)) capturedPipeline = p;
       return [{
         totals: [], pipeline: [], byChannel: [], byPayment: [], hourly: [],
         byTimeSlot: [], topItems: [], deliveryStats: [],
