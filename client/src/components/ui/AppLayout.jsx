@@ -1,6 +1,7 @@
 import { useState, useCallback, Suspense } from 'react';
 import { Outlet, useNavigate, NavLink } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore.js';
+import OfflineBanner from '../owner/OfflineBanner.jsx';
 import Button from './Button.jsx';
 import {
   IconDashboard,
@@ -468,7 +469,9 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
   );
 
   return (
-    <div
+    <>
+      <OfflineBanner />
+      <div
       className="flex min-h-screen bg-surface-50"
       style={{ '--rb-content-left': sidebarCollapsed ? '4rem' : '16rem' }}
     >
@@ -524,6 +527,7 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
           </Suspense>
         </div>
       </main>
-    </div>
+      </div>
+    </>
   );
 }
